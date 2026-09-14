@@ -1,0 +1,17 @@
+set(Boost_FOUND TRUE)
+set(Boost_VERSION "@ARTICULUS_BOOST_VERSION@")
+set(Boost_VERSION_STRING "@ARTICULUS_BOOST_VERSION@")
+set(Boost_INCLUDE_DIRS "@ARTICULUS_BOOST_INCLUDE_DIR@")
+set(Boost_LIBRARIES Boost::filesystem Boost::serialization)
+set(Boost_FILESYSTEM_LIBRARY Boost::filesystem)
+set(Boost_SERIALIZATION_LIBRARY Boost::serialization)
+
+if(NOT TARGET Boost::headers)
+    add_library(Boost::headers INTERFACE IMPORTED)
+    set_target_properties(Boost::headers PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES "@ARTICULUS_BOOST_INCLUDE_DIR@")
+endif()
+if(NOT TARGET Boost::boost)
+    add_library(Boost::boost INTERFACE IMPORTED)
+    set_property(TARGET Boost::boost APPEND PROPERTY INTERFACE_LINK_LIBRARIES Boost::headers)
+endif()

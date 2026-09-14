@@ -1,0 +1,44 @@
+#pragma once
+
+#include <articulus/spatial/force.hpp>
+
+namespace articulus {
+
+// X maps a spatial motion expressed in a parent body frame into the child
+// body frame. E maps parent-frame vectors to child-frame vectors, while r is
+// the child origin expressed in the parent frame.
+template<class T>
+struct SpatialTransform {
+    Mat3<T> E = Mat3<T>::identity();
+    Vec3<T> r{};
+
+    ARTICULUS_HD static SpatialTransform identity() { return {}; }
+
+    ARTICULUS_HD static SpatialTransform from_pose(const SE3<T>& child_to_parent) {
+        return {child_to_parent.rotation.matrix().transpose(), child_to_parent.translation};
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE SE3<T> to_pose() const {
+        return {SO3<T>(E.transpose()), r};
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialMotion<T> apply_motion(
+        const SpatialMotion<T>& parent_motion) const {
+        return {
+            E * parent_motion.angular,
+            E * (parent_motion.linear - r.cross(parent_motion.angular)),
+        };
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> apply_force_to_parent(
+        const SpatialForce<T>& child_force) const {
+        const Mat3<T> Et = E.transpose();
+        const Vec3<T> parent_force = Et * child_force.force;
+        return {
+            Et * child_force.torque + r.cross(parent_force),
+            parent_force,
+        };
+    }
+};
+
+} // namespace articulus

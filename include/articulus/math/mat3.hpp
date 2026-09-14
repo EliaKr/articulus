@@ -1,0 +1,164 @@
+#pragma once
+
+#include <articulus/config.hpp>
+#include <articulus/math/vec3.hpp>
+
+#include <cmath>
+
+namespace articulus {
+
+template<class T>
+struct Mat3 {
+    T v[9]{};
+
+    ARTICULUS_HD constexpr Mat3() = default;
+
+    ARTICULUS_HD constexpr Mat3(
+        T m00, T m01, T m02,
+        T m10, T m11, T m12,
+        T m20, T m21, T m22)
+        : v{m00, m01, m02, m10, m11, m12, m20, m21, m22} {}
+
+    ARTICULUS_HD static constexpr Mat3 identity() {
+        return {T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(1)};
+    }
+
+    ARTICULUS_HD static constexpr Mat3 zero() {
+        return {};
+    }
+
+    ARTICULUS_HD static constexpr Mat3 skew(const Vec3<T>& a) {
+        return {
+            T(0), -a.z, a.y,
+            a.z, T(0), -a.x,
+            -a.y, a.x, T(0),
+        };
+    }
+
+    ARTICULUS_HD static Mat3 rotation_x(T angle) {
+        using std::cos;
+        using std::sin;
+        const T c = cos(angle);
+        const T s = sin(angle);
+        return {T(1), T(0), T(0), T(0), c, -s, T(0), s, c};
+    }
+
+    ARTICULUS_HD static Mat3 rotation_y(T angle) {
+        using std::cos;
+        using std::sin;
+        const T c = cos(angle);
+        const T s = sin(angle);
+        return {c, T(0), s, T(0), T(1), T(0), -s, T(0), c};
+    }
+
+    ARTICULUS_HD static Mat3 rotation_z(T angle) {
+        using std::cos;
+        using std::sin;
+        const T c = cos(angle);
+        const T s = sin(angle);
+        return {c, -s, T(0), s, c, T(0), T(0), T(0), T(1)};
+    }
+
+    ARTICULUS_HD static Mat3 from_axis_angle(Vec3<T> axis, T angle) {
+        axis = axis.normalized();
+        const Mat3 K = skew(axis);
+        const Mat3 K2 = K * K;
+        using std::cos;
+        using std::sin;
+        const T c = cos(angle);
+        const T s = sin(angle);
+        Mat3 result = identity();
+        result += K * s;
+        result += K2 * (T(1) - c);
+        return result;
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE T& operator()(int row, int col) {
+        return v[row * 3 + col];
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE const T& operator()(int row, int col) const {
+        return v[row * 3 + col];
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3& operator+=(const Mat3& other) {
+        for (int i = 0; i < 9; ++i) {
+            v[i] += other.v[i];
+        }
+        return *this;
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3& operator-=(const Mat3& other) {
+        for (int i = 0; i < 9; ++i) {
+            v[i] -= other.v[i];
+        }
+        return *this;
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3& operator*=(T scalar) {
+        for (T& value : v) {
+            value *= scalar;
+        }
+        return *this;
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE Vec3<T> operator*(const Vec3<T>& x) const {
+        return {
+            v[0] * x.x + v[1] * x.y + v[2] * x.z,
+            v[3] * x.x + v[4] * x.y + v[5] * x.z,
+            v[6] * x.x + v[7] * x.y + v[8] * x.z,
+        };
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3 operator*(const Mat3& other) const {
+        Mat3 result = zero();
+        for (int row = 0; row < 3; ++row) {
+            for (int col = 0; col < 3; ++col) {
+                for (int k = 0; k < 3; ++k) {
+                    result(row, col) += (*this)(row, k) * other(k, col);
+                }
+            }
+        }
+        return result;
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3 transpose() const {
+        return {
+            v[0], v[3], v[6],
+            v[1], v[4], v[7],
+            v[2], v[5], v[8],
+        };
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE T trace() const {
+        return v[0] + v[4] + v[8];
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE T determinant() const {
+        return v[0] * (v[4] * v[8] - v[5] * v[7])
+             - v[1] * (v[3] * v[8] - v[5] * v[6])
+             + v[2] * (v[3] * v[7] - v[4] * v[6]);
+    }
+};
+
+template<class T>
+ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3<T> operator+(Mat3<T> lhs, const Mat3<T>& rhs) {
+    return lhs += rhs;
+}
+
+template<class T>
+ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3<T> operator-(Mat3<T> lhs, const Mat3<T>& rhs) {
+    return lhs -= rhs;
+}
+
+template<class T>
+ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3<T> operator*(Mat3<T> value, T scalar) {
+    return value *= scalar;
+}
+
+template<class T>
+ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3<T> operator*(T scalar, Mat3<T> value) {
+    return value *= scalar;
+}
+
+} // namespace articulus

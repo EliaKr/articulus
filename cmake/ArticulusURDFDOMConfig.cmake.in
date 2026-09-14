@@ -1,0 +1,3 @@
+set(urdfdom_FOUND TRUE)
+set(urdfdom_INCLUDE_DIRS "@ARTICULUS_URDFDOM_INCLUDE_DIR@")
+set(urdfdom_LIBRARIES urdfdom::urdf_parser)

@@ -1,0 +1,5 @@
+set(TinyXML2_FOUND TRUE)
+set(tinyxml2_FOUND TRUE)
+if(NOT TARGET TinyXML2::TinyXML2 AND TARGET tinyxml2::tinyxml2)
+    add_library(TinyXML2::TinyXML2 ALIAS tinyxml2::tinyxml2)
+endif()

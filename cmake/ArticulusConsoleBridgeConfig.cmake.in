@@ -1,0 +1,5 @@
+set(console_bridge_FOUND TRUE)
+set(console_bridge_INCLUDE_DIRS "@ARTICULUS_CONSOLE_BRIDGE_INCLUDE_DIR@")
+if(NOT TARGET console_bridge::console_bridge AND TARGET console_bridge)
+    add_library(console_bridge::console_bridge ALIAS console_bridge)
+endif()

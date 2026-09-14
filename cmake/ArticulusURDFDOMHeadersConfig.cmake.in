@@ -1,0 +1,7 @@
+set(urdfdom_headers_FOUND TRUE)
+set(urdfdom_headers_INCLUDE_DIRS "@ARTICULUS_URDFDOM_HEADERS_INCLUDE_DIR@")
+if(NOT TARGET urdfdom_headers::urdfdom_headers)
+    add_library(urdfdom_headers::urdfdom_headers INTERFACE IMPORTED)
+    set_target_properties(urdfdom_headers::urdfdom_headers PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES "@ARTICULUS_URDFDOM_HEADERS_INCLUDE_DIR@")
+endif()
