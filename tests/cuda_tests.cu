@@ -45,13 +45,6 @@ int main() {
             host_state.qdd_at(0)[env] = 0.0F;
         }
 
-        articulus::SingleWorkspace<float> host_workspace(model);
-        const float q[] = {0.0F};
-        const float qd[] = {0.0F};
-        const float qdd[] = {0.0F};
-        float expected[] = {0.0F};
-        articulus::rnea(model, q, qd, qdd, expected, host_workspace);
-
         articulus::cuda::DeviceModel<float> device_model(model);
         articulus::cuda::Batch<float> device_batch(device_model, batch_size);
         device_batch.upload_state(host_state);
@@ -62,8 +55,16 @@ int main() {
         }
         device_batch.download_tau(host_state);
 
+        articulus::SingleWorkspace<float> host_workspace(model);
         for (int env = 0; env < batch_size; ++env) {
-            expect_near(host_state.tau_at(0)[env], expected[0], 1e-4F, "CUDA RNEA differs from CPU");
+            const float q[] = {host_state.q_at(0)[env]};
+            const float qd[] = {host_state.qd_at(0)[env]};
+            const float qdd[] = {host_state.qdd_at(0)[env]};
+            float expected[] = {0.0F};
+            articulus::rnea(model, q, qd, qdd, expected, host_workspace);
+            expect_near(
+                host_state.tau_at(0)[env], expected[0], 1e-4F,
+                "CUDA RNEA differs from CPU");
         }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
