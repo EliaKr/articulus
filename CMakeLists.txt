@@ -4,9 +4,11 @@ project(articulus VERSION 0.1.0 LANGUAGES CXX)
 
 option(ARTICULUS_BUILD_TESTS "Build Articulus tests" ON)
 option(ARTICULUS_BUILD_URDF "Build the optional TinyXML2 URDF loader" ON)
-option(ARTICULUS_BUILD_PINOCCHIO_TESTS "Build optional Pinocchio comparison tests" ON)
+option(ARTICULUS_BUILD_PINOCCHIO_TESTS "Build optional Pinocchio comparison tests" OFF)
 option(ARTICULUS_BUILD_CUDA "Build the native CUDA backend" OFF)
 option(ARTICULUS_BUILD_BENCHMARKS "Build dependency-free microbenchmarks" OFF)
+option(ARTICULUS_HIDE_URDF_DEPENDENCIES
+    "Embed TinyXML2 in the static Articulus URDF archive when its sources are available" ON)
 set(ARTICULUS_DEPENDENCY_MODE "AUTO" CACHE STRING
     "Dependency provider: AUTO, SYSTEM, PREBUILT, or FETCH")
 set_property(CACHE ARTICULUS_DEPENDENCY_MODE PROPERTY STRINGS AUTO SYSTEM PREBUILT FETCH)
@@ -22,6 +24,8 @@ set(ARTICULUS_PINOCCHIO_DIR "" CACHE PATH "Pinocchio package directory")
 set(ARTICULUS_BOOST_DIR "" CACHE PATH "Boost package directory")
 set(ARTICULUS_TINYXML2_INCLUDE_DIR "" CACHE PATH "Raw pre-built TinyXML2 include directory")
 set(ARTICULUS_TINYXML2_LIBRARY "" CACHE FILEPATH "Raw pre-built TinyXML2 static library")
+set(ARTICULUS_TINYXML2_SOURCE_DIR "" CACHE PATH
+    "Private TinyXML2 source tree used to embed TinyXML2 in articulus_urdf")
 
 set(ARTICULUS_TINYXML2_GIT_REPOSITORY
     "https://github.com/leethomason/tinyxml2.git" CACHE STRING "TinyXML2 repository")
@@ -60,10 +64,39 @@ target_include_directories(articulus INTERFACE
 
 if(ARTICULUS_BUILD_URDF OR ARTICULUS_BUILD_PINOCCHIO_TESTS)
     if(ARTICULUS_TINYXML2_TARGET)
-        add_library(articulus_urdf STATIC src/urdf.cpp)
+        set(_articulus_urdf_sources src/urdf.cpp)
+        set(_articulus_tinyxml2_embedded OFF)
+        if(ARTICULUS_HIDE_URDF_DEPENDENCIES
+            AND ARTICULUS_TINYXML2_SOURCE_DIR
+            AND EXISTS "${ARTICULUS_TINYXML2_SOURCE_DIR}/tinyxml2.cpp")
+            add_library(articulus_private_tinyxml2 OBJECT
+                "${ARTICULUS_TINYXML2_SOURCE_DIR}/tinyxml2.cpp")
+            target_compile_features(articulus_private_tinyxml2 PRIVATE cxx_std_11)
+            target_compile_definitions(articulus_private_tinyxml2 PRIVATE _FILE_OFFSET_BITS=64)
+            target_include_directories(articulus_private_tinyxml2 PRIVATE
+                "${ARTICULUS_TINYXML2_SOURCE_DIR}")
+            list(APPEND _articulus_urdf_sources
+                $<TARGET_OBJECTS:articulus_private_tinyxml2>)
+            set(_articulus_tinyxml2_embedded ON)
+            message(STATUS "Embedding TinyXML2 in the static articulus_urdf archive")
+        elseif(ARTICULUS_HIDE_URDF_DEPENDENCIES)
+            message(WARNING
+                "TinyXML2 sources were not provided; articulus_urdf will retain a private "
+                "static link to the TinyXML2 archive. Set ARTICULUS_TINYXML2_SOURCE_DIR "
+                "to make the parser archive self-contained.")
+        endif()
+
+        add_library(articulus_urdf STATIC ${_articulus_urdf_sources})
         add_library(articulus::urdf ALIAS articulus_urdf)
         target_compile_features(articulus_urdf PUBLIC cxx_std_17)
-        target_link_libraries(articulus_urdf PUBLIC articulus ${ARTICULUS_TINYXML2_TARGET})
+        target_link_libraries(articulus_urdf PUBLIC articulus)
+        if(_articulus_tinyxml2_embedded)
+            target_include_directories(articulus_urdf PRIVATE
+                "${ARTICULUS_TINYXML2_SOURCE_DIR}")
+        endif()
+        if(NOT _articulus_tinyxml2_embedded)
+            target_link_libraries(articulus_urdf PRIVATE ${ARTICULUS_TINYXML2_TARGET})
+        endif()
         target_include_directories(articulus_urdf PUBLIC
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
             $<INSTALL_INTERFACE:include>

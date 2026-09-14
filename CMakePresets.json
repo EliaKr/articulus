@@ -1,0 +1,23 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "articulus-prebuilt-private",
+      "displayName": "Articulus using the private dependency cache",
+      "description": "Build Articulus against artifacts in build-dependencies/prefix.",
+      "binaryDir": "${sourceDir}/build-prebuilt-private",
+      "cacheVariables": {
+        "ARTICULUS_DEPENDENCY_MODE": "PREBUILT",
+        "ARTICULUS_PREBUILT_PREFIX": "${sourceDir}/build-dependencies/prefix",
+        "ARTICULUS_TINYXML2_SOURCE_DIR": "${sourceDir}/build-dependencies/external/tinyxml2/src/tinyxml2",
+        "ARTICULUS_BUILD_PINOCCHIO_TESTS": "OFF"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "articulus-prebuilt-private",
+      "configurePreset": "articulus-prebuilt-private"
+    }
+  ]
+}

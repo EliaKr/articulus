@@ -18,6 +18,12 @@ The current implementation supports:
 The core target is header-only and has no runtime dependency on TinyXML2,
 Eigen, Pinocchio, or any other third-party library.
 
+The optional `articulus_urdf` target is a static parser library. When the
+TinyXML2 source tree is available, its objects are compiled into that archive
+so TinyXML2 is not exposed as a link dependency. When only a pre-built
+TinyXML2 archive is available, it is still linked statically and privately for
+the build.
+
 ## Build and test
 
 ```sh
@@ -47,16 +53,50 @@ Boost filesystem and serialization archives first; if they are unavailable,
 it fetches and builds only those Boost components statically. Eigen is
 header-only, so it is fetched as headers rather than compiled as a library.
 
+Pinocchio and its dependency graph are only needed by the optional comparison
+tests. They can be built once into a private local artifact cache with the
+separate dependency-cache project. The default prefix is inside the build
+tree; it is not `/usr`, `/usr/local`, or the Articulus install prefix:
+
+```sh
+cmake -S cmake/dependencies -B build-dependencies \
+  -DARTICULUS_DEPENDENCY_CACHE_PREFIX=$PWD/build-dependencies/prefix
+cmake --build build-dependencies
+```
+
+Then reuse those artifacts without rebuilding them:
+
+```sh
+cmake --preset articulus-prebuilt-private
+cmake --build --preset articulus-prebuilt-private
+ctest --test-dir build-prebuilt-private --output-on-failure
+```
+
+The cache project has no public package-install step. Its prefix is simply a
+private directory containing static CMake package artifacts. To build the
+Pinocchio comparison tests against it, configure the main project with
+`ARTICULUS_BUILD_PINOCCHIO_TESTS=ON` and the same
+`ARTICULUS_PREBUILT_PREFIX`. If no static system Boost is available, the cache
+project fetches and builds only Boost filesystem and serialization statically.
+
 To reuse dependencies built and installed separately, use `PREBUILT` and
-point CMake at their package prefix or package directories:
+point CMake at their private package prefix or package directories:
 
 ```sh
 cmake -S . -B build-prebuilt \
   -DARTICULUS_DEPENDENCY_MODE=PREBUILT \
-  -DARTICULUS_PREBUILT_PREFIX=/opt/articulus-deps \
-  -DARTICULUS_TINYXML2_DIR=/opt/articulus-deps/lib/cmake/TinyXML2 \
-  -DARTICULUS_PINOCCHIO_DIR=/opt/articulus-deps/lib/cmake/pinocchio
+  -DARTICULUS_PREBUILT_PREFIX=$PWD/build-dependencies/prefix \
+  -DARTICULUS_TINYXML2_SOURCE_DIR=$PWD/build-dependencies/external/tinyxml2/src/tinyxml2 \
+  -DARTICULUS_TINYXML2_DIR=$PWD/build-dependencies/prefix/lib/cmake/tinyxml2 \
+  -DARTICULUS_PINOCCHIO_DIR=$PWD/build-dependencies/prefix/lib/pinocchio/cmake
 ```
+
+For a fully self-contained static `articulus_urdf` archive in a pre-built
+workflow, also provide the private TinyXML2 source checkout with
+`ARTICULUS_TINYXML2_SOURCE_DIR` (the dependency-cache project keeps it at
+`build-dependencies/external/tinyxml2/src/tinyxml2`). Otherwise the archive
+still uses the static TinyXML2 package privately, but a final static
+application link must include that archive as well.
 
 For a TinyXML2 build without a package file, set
 `ARTICULUS_TINYXML2_INCLUDE_DIR` and `ARTICULUS_TINYXML2_LIBRARY` to its

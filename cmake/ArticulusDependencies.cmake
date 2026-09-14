@@ -4,6 +4,11 @@ set(_ARTICULUS_DEPENDENCIES_MODULE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 if(POLICY CMP0169)
     cmake_policy(SET CMP0169 OLD)
 endif()
+if(POLICY CMP0167)
+    # We intentionally use FindBoost here because it honors
+    # Boost_USE_STATIC_LIBS and can select archive-only installations.
+    cmake_policy(SET CMP0167 OLD)
+endif()
 
 set(_ARTICULUS_DEPENDENCY_MODES AUTO SYSTEM PREBUILT FETCH)
 if(NOT ARTICULUS_DEPENDENCY_MODE IN_LIST _ARTICULUS_DEPENDENCY_MODES)
@@ -133,6 +138,16 @@ function(_articulus_patch_fetched_project source_dir uninstall_target)
 endfunction()
 
 function(_articulus_find_tinyxml2)
+    if(ARTICULUS_PREBUILT_PREFIX)
+        foreach(_articulus_package_dir
+                "${ARTICULUS_PREBUILT_PREFIX}/lib/cmake/tinyxml2"
+                "${ARTICULUS_PREBUILT_PREFIX}/lib/tinyxml2/cmake"
+                "${ARTICULUS_PREBUILT_PREFIX}/lib/TinyXML2/cmake")
+            if(IS_DIRECTORY "${_articulus_package_dir}")
+                list(PREPEND CMAKE_PREFIX_PATH "${_articulus_package_dir}")
+            endif()
+        endforeach()
+    endif()
     if(ARTICULUS_TINYXML2_DIR)
         set(tinyxml2_DIR "${ARTICULUS_TINYXML2_DIR}")
         list(PREPEND CMAKE_PREFIX_PATH "${ARTICULUS_TINYXML2_DIR}")
@@ -152,6 +167,49 @@ function(_articulus_find_tinyxml2)
             return()
         endif()
         message(STATUS "Ignoring non-static TinyXML2 target")
+
+        # A package may ship both shared and static archives while exporting
+        # only the shared target. Prefer the archive in that case so the URDF
+        # library remains statically linked.
+        set(_tinyxml2_library_dir)
+        foreach(_location_property
+                IMPORTED_LOCATION_RELEASE
+                IMPORTED_LOCATION_RELWITHDEBINFO
+                IMPORTED_LOCATION_MINSIZEREL
+                IMPORTED_LOCATION_DEBUG
+                IMPORTED_LOCATION_NOCONFIG
+                IMPORTED_LOCATION)
+            get_target_property(_location tinyxml2::tinyxml2 "${_location_property}")
+            if(_location AND NOT _location MATCHES "NOTFOUND")
+                get_filename_component(_tinyxml2_library_dir "${_location}" DIRECTORY)
+                break()
+            endif()
+        endforeach()
+        if(_tinyxml2_library_dir)
+            find_file(_tinyxml2_static_library
+                NAMES libtinyxml2.a tinyxml2.lib tinyxml2_static.lib
+                PATHS "${_tinyxml2_library_dir}" NO_DEFAULT_PATH NO_CACHE)
+            get_filename_component(_tinyxml2_prefix
+                "${_tinyxml2_library_dir}/.." ABSOLUTE)
+            find_path(_tinyxml2_include_dir
+                NAMES tinyxml2.h
+                PATHS "${_tinyxml2_prefix}/include"
+                NO_DEFAULT_PATH NO_CACHE)
+            if(_tinyxml2_static_library AND _tinyxml2_include_dir)
+                if(NOT TARGET articulus_prebuilt_tinyxml2)
+                    add_library(articulus_prebuilt_tinyxml2 STATIC IMPORTED GLOBAL)
+                    add_library(articulus::prebuilt_tinyxml2 ALIAS articulus_prebuilt_tinyxml2)
+                    set_target_properties(articulus_prebuilt_tinyxml2 PROPERTIES
+                        IMPORTED_LOCATION "${_tinyxml2_static_library}"
+                        INTERFACE_INCLUDE_DIRECTORIES "${_tinyxml2_include_dir}")
+                endif()
+                set(ARTICULUS_TINYXML2_TARGET
+                    articulus::prebuilt_tinyxml2 PARENT_SCOPE)
+                message(STATUS
+                    "Using static TinyXML2 archive: ${_tinyxml2_static_library}")
+                return()
+            endif()
+        endif()
     endif()
 
     if(ARTICULUS_TINYXML2_INCLUDE_DIR AND ARTICULUS_TINYXML2_LIBRARY)
@@ -177,22 +235,41 @@ function(_articulus_fetch_tinyxml2)
         GIT_TAG "${ARTICULUS_TINYXML2_GIT_TAG}"
         GIT_SHALLOW TRUE
     )
-    FetchContent_MakeAvailable(tinyxml2)
-    if(NOT TARGET tinyxml2::tinyxml2)
-        message(FATAL_ERROR "Fetched TinyXML2 did not define tinyxml2::tinyxml2")
+    FetchContent_GetProperties(tinyxml2)
+    if(NOT tinyxml2_POPULATED)
+        FetchContent_Populate(tinyxml2)
     endif()
-    _articulus_target_is_static(tinyxml2::tinyxml2 _tinyxml2_static)
-    if(ARTICULUS_REQUIRE_STATIC_DEPENDENCIES AND NOT _tinyxml2_static)
-        message(FATAL_ERROR "Fetched TinyXML2 did not produce a static target")
-    endif()
-    if(NOT TARGET TinyXML2::TinyXML2 AND TARGET tinyxml2)
-        add_library(TinyXML2::TinyXML2 ALIAS tinyxml2)
+    if(ARTICULUS_BUILD_PINOCCHIO_TESTS)
+        add_subdirectory(
+            "${tinyxml2_SOURCE_DIR}" "${tinyxml2_BINARY_DIR}" EXCLUDE_FROM_ALL)
+        if(NOT TARGET tinyxml2::tinyxml2)
+            message(FATAL_ERROR "Fetched TinyXML2 did not define tinyxml2::tinyxml2")
+        endif()
+        _articulus_target_is_static(tinyxml2::tinyxml2 _tinyxml2_static)
+        if(ARTICULUS_REQUIRE_STATIC_DEPENDENCIES AND NOT _tinyxml2_static)
+            message(FATAL_ERROR "Fetched TinyXML2 did not produce a static target")
+        endif()
+        if(NOT TARGET TinyXML2::TinyXML2 AND TARGET tinyxml2)
+            add_library(TinyXML2::TinyXML2 ALIAS tinyxml2)
+        endif()
+        set(ARTICULUS_TINYXML2_TARGET tinyxml2::tinyxml2 PARENT_SCOPE)
+    else()
+        # The parser embeds TinyXML2 below, so a linkable dependency target is
+        # unnecessary when Pinocchio's test-only URDF stack is disabled.
+        if(NOT TARGET articulus_fetched_tinyxml2)
+            add_library(articulus_fetched_tinyxml2 INTERFACE IMPORTED GLOBAL)
+            add_library(articulus::fetched_tinyxml2 ALIAS articulus_fetched_tinyxml2)
+            set_target_properties(articulus_fetched_tinyxml2 PROPERTIES
+                INTERFACE_INCLUDE_DIRECTORIES "${tinyxml2_SOURCE_DIR}")
+        endif()
+        set(ARTICULUS_TINYXML2_TARGET articulus::fetched_tinyxml2 PARENT_SCOPE)
     endif()
     _articulus_write_wrapper(
         TinyXML2 ArticulusTinyXML2Config.cmake.in "${ARTICULUS_TINYXML2_GIT_TAG}")
     set(TinyXML2_DIR "${TinyXML2_DIR}" CACHE PATH "" FORCE)
     set(tinyxml2_DIR "${TinyXML2_DIR}" CACHE PATH "" FORCE)
-    set(ARTICULUS_TINYXML2_TARGET tinyxml2::tinyxml2 PARENT_SCOPE)
+    set(ARTICULUS_TINYXML2_SOURCE_DIR
+        "${tinyxml2_SOURCE_DIR}" PARENT_SCOPE)
     set(ARTICULUS_TINYXML2_FETCHED TRUE PARENT_SCOPE)
 endfunction()
 
@@ -237,7 +314,31 @@ function(_articulus_find_or_fetch_boost)
     if(ARTICULUS_PREBUILT_PREFIX)
         list(PREPEND CMAKE_PREFIX_PATH "${ARTICULUS_PREBUILT_PREFIX}")
     endif()
-    find_package(Boost CONFIG QUIET COMPONENTS filesystem serialization)
+    # Prefer an explicitly supplied private Boost config. This prevents the
+    # module-mode fallback from accidentally selecting a different system
+    # installation when the cache contains its own Boost build.
+    set(_articulus_boost_config_dir)
+    if(ARTICULUS_BOOST_DIR)
+        set(_articulus_boost_config_dir "${ARTICULUS_BOOST_DIR}")
+    elseif(ARTICULUS_PREBUILT_PREFIX)
+        file(GLOB _articulus_boost_config_dirs
+            "${ARTICULUS_PREBUILT_PREFIX}/lib/cmake/Boost-*")
+        if(_articulus_boost_config_dirs)
+            list(GET _articulus_boost_config_dirs 0 _articulus_boost_config_dir)
+        endif()
+    endif()
+    if(_articulus_boost_config_dir)
+        set(Boost_DIR "${_articulus_boost_config_dir}")
+        find_package(Boost CONFIG QUIET COMPONENTS filesystem serialization)
+    endif()
+    # FindBoost honors Boost_USE_STATIC_LIBS and can select a static archive
+    # even when a shared Boost CMake package is also installed.
+    if(NOT TARGET Boost::filesystem OR NOT TARGET Boost::serialization)
+        find_package(Boost QUIET COMPONENTS filesystem serialization)
+    endif()
+    if(NOT TARGET Boost::filesystem OR NOT TARGET Boost::serialization)
+        find_package(Boost CONFIG QUIET COMPONENTS filesystem serialization)
+    endif()
     if(TARGET Boost::filesystem AND TARGET Boost::serialization)
         _articulus_target_is_static(Boost::filesystem _filesystem_static)
         _articulus_target_is_static(Boost::serialization _serialization_static)
@@ -427,7 +528,8 @@ function(_articulus_fetch_urdf_dependencies)
         file(WRITE "${_urdf_parser_header}" "${_urdf_parser_header_text}")
     endif()
     if(NOT TARGET urdfdom::urdf_parser)
-        add_subdirectory("${urdfdom_SOURCE_DIR}" "${urdfdom_BINARY_DIR}" EXCLUDE_FROM_ALL)
+        add_subdirectory(
+            "${urdfdom_SOURCE_DIR}" "${urdfdom_BINARY_DIR}" EXCLUDE_FROM_ALL)
     endif()
     if(NOT TARGET urdfdom::urdf_parser AND TARGET urdf_parser)
         add_library(urdfdom::urdf_parser ALIAS urdf_parser)
@@ -489,7 +591,8 @@ function(_articulus_fetch_pinocchio)
         "${pinocchio_SOURCE_DIR}/CMakeLists.txt"
         "${_pinocchio_root_cmake}")
     if(NOT TARGET pinocchio::pinocchio)
-        add_subdirectory("${pinocchio_SOURCE_DIR}" "${pinocchio_BINARY_DIR}" EXCLUDE_FROM_ALL)
+        add_subdirectory(
+            "${pinocchio_SOURCE_DIR}" "${pinocchio_BINARY_DIR}" EXCLUDE_FROM_ALL)
     endif()
     if(TARGET pinocchio::pinocchio)
         set(ARTICULUS_PINOCCHIO_TARGET pinocchio::pinocchio)
@@ -509,6 +612,19 @@ function(_articulus_fetch_pinocchio)
 endfunction()
 
 function(_articulus_find_pinocchio)
+    if(ARTICULUS_PREBUILT_PREFIX)
+        foreach(_articulus_package_dir
+                "${ARTICULUS_PREBUILT_PREFIX}/lib/cmake/tinyxml2"
+                "${ARTICULUS_PREBUILT_PREFIX}/lib/urdfdom_headers/cmake"
+                "${ARTICULUS_PREBUILT_PREFIX}/lib/console_bridge/cmake"
+                "${ARTICULUS_PREBUILT_PREFIX}/lib/urdfdom/cmake"
+                "${ARTICULUS_PREBUILT_PREFIX}/lib/pinocchio/cmake"
+                "${ARTICULUS_PREBUILT_PREFIX}/share/eigen3/cmake")
+            if(IS_DIRECTORY "${_articulus_package_dir}")
+                list(PREPEND CMAKE_PREFIX_PATH "${_articulus_package_dir}")
+            endif()
+        endforeach()
+    endif()
     if(ARTICULUS_PINOCCHIO_DIR)
         set(pinocchio_DIR "${ARTICULUS_PINOCCHIO_DIR}")
         list(PREPEND CMAKE_PREFIX_PATH "${ARTICULUS_PINOCCHIO_DIR}")
@@ -592,5 +708,7 @@ function(articulus_setup_dependencies)
     endif()
 
     set(ARTICULUS_TINYXML2_TARGET "${ARTICULUS_TINYXML2_TARGET}" PARENT_SCOPE)
+    set(ARTICULUS_TINYXML2_SOURCE_DIR
+        "${ARTICULUS_TINYXML2_SOURCE_DIR}" PARENT_SCOPE)
     set(ARTICULUS_PINOCCHIO_TARGET "${ARTICULUS_PINOCCHIO_TARGET}" PARENT_SCOPE)
 endfunction()
