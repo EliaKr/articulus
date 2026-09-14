@@ -7,10 +7,13 @@
       "description": "Build Articulus against artifacts in build-dependencies/prefix.",
       "binaryDir": "${sourceDir}/build-prebuilt-private",
       "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
         "ARTICULUS_DEPENDENCY_MODE": "PREBUILT",
         "ARTICULUS_PREBUILT_PREFIX": "${sourceDir}/build-dependencies/prefix",
         "ARTICULUS_TINYXML2_SOURCE_DIR": "${sourceDir}/build-dependencies/external/tinyxml2/src/tinyxml2",
-        "ARTICULUS_BUILD_PINOCCHIO_TESTS": "OFF"
+        "ARTICULUS_BUILD_PINOCCHIO_TESTS": "OFF",
+        "ARTICULUS_ENABLE_NATIVE_ARCHITECTURE": "ON",
+        "ARTICULUS_NATIVE_ARCHITECTURE": "native"
       }
     }
   ],

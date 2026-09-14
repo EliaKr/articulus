@@ -13,6 +13,9 @@ if(POLICY CMP0167)
     cmake_policy(SET CMP0167 OLD)
 endif()
 
+include("${CMAKE_CURRENT_LIST_DIR}/../ArticulusOptimization.cmake")
+articulus_configure_release_optimization_flags()
+
 include(ExternalProject)
 include(GNUInstallDirs)
 
@@ -97,6 +100,14 @@ endif()
 if(CMAKE_CXX_COMPILER)
     list(APPEND _articulus_cache_common_cmake_args
         -DCMAKE_CXX_COMPILER:FILEPATH=${CMAKE_CXX_COMPILER})
+endif()
+if(DEFINED CMAKE_CXX_FLAGS_RELEASE)
+    list(APPEND _articulus_cache_common_cmake_args
+        -DCMAKE_CXX_FLAGS_RELEASE:STRING=${CMAKE_CXX_FLAGS_RELEASE})
+endif()
+if(DEFINED CMAKE_C_FLAGS_RELEASE)
+    list(APPEND _articulus_cache_common_cmake_args
+        -DCMAKE_C_FLAGS_RELEASE:STRING=${CMAKE_C_FLAGS_RELEASE})
 endif()
 
 function(_articulus_cache_stage_source name source_dir output_var)

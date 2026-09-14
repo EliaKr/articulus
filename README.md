@@ -27,10 +27,18 @@ the build.
 ## Build and test
 
 ```sh
-cmake -S . -B build
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
+
+Release builds use `-O3` (or `/O2` with MSVC) and, by default, host-native
+CPU instructions (`-march=native` with GCC/Clang-family compilers). This is
+enabled for Articulus and for the private dependency-cache builds, including
+Pinocchio. Set `ARTICULUS_ENABLE_NATIVE_ARCHITECTURE=OFF` for portable
+artifacts, or set `ARTICULUS_NATIVE_ARCHITECTURE` to a deployment baseline such
+as `x86-64-v3`. The native setting is intentionally not applied to Debug
+builds.
 
 The dependency resolver defaults to `AUTO`. It searches for installed CMake
 packages and accepts only static TinyXML2, Boost, and Pinocchio targets by
@@ -42,6 +50,7 @@ For a reproducible local reference build, use CMake `FetchContent`:
 ```sh
 cmake -S . -B build-fetch \
   -DARTICULUS_DEPENDENCY_MODE=FETCH \
+  -DCMAKE_BUILD_TYPE=Release \
   -DARTICULUS_BUILD_PINOCCHIO_TESTS=ON
 cmake --build build-fetch
 ctest --test-dir build-fetch --output-on-failure

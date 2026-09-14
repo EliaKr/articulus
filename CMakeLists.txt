@@ -50,6 +50,9 @@ set(ARTICULUS_PINOCCHIO_GIT_REPOSITORY
     "https://github.com/stack-of-tasks/pinocchio.git" CACHE STRING "Pinocchio repository")
 set(ARTICULUS_PINOCCHIO_GIT_TAG "v4.1.0" CACHE STRING "Pinocchio git tag")
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ArticulusOptimization.cmake")
+articulus_configure_release_optimization_flags()
+
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ArticulusDependencies.cmake")
 articulus_setup_dependencies()
 
@@ -57,6 +60,7 @@ add_library(articulus INTERFACE)
 add_library(articulus::articulus ALIAS articulus)
 
 target_compile_features(articulus INTERFACE cxx_std_17)
+articulus_apply_release_optimization_flags(articulus INTERFACE)
 target_include_directories(articulus INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
