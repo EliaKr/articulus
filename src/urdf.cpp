@@ -7,21 +7,25 @@
 #include <stdexcept>
 #include <unordered_map>
 
-namespace articulus::urdf {
-    namespace {
+namespace articulus::urdf
+{
+    namespace
+    {
 
         using tinyxml2::XMLElement;
 
         double attribute_or(const XMLElement* element, const char* name, double fallback)
         {
             double value = fallback;
-            if (element != nullptr && element->QueryDoubleAttribute(name, &value) != tinyxml2::XML_SUCCESS) {
+            if (element != nullptr
+                && element->QueryDoubleAttribute(name, &value) != tinyxml2::XML_SUCCESS) {
                 return fallback;
             }
             return value;
         }
 
-        Vec3<double> vector_attribute(const XMLElement* element, const char* name, Vec3<double> fallback)
+        Vec3<double> vector_attribute(
+            const XMLElement* element, const char* name, Vec3<double> fallback)
         {
             if (element == nullptr) {
                 return fallback;
@@ -43,19 +47,18 @@ namespace articulus::urdf {
             if (element == nullptr) {
                 return SE3<double>::identity();
             }
-            const Vec3<double> xyz = vector_attribute(element, "xyz", {});
-            const Vec3<double> rpy = vector_attribute(element, "rpy", {});
+            const Vec3<double> xyz = vector_attribute(element, "xyz", { });
+            const Vec3<double> rpy = vector_attribute(element, "rpy", { });
             const Mat3<double> rotation = Mat3<double>::rotation_z(rpy.z)
-                * Mat3<double>::rotation_y(rpy.y)
-                * Mat3<double>::rotation_x(rpy.x);
-            return {SO3<double>(rotation), xyz};
+                * Mat3<double>::rotation_y(rpy.y) * Mat3<double>::rotation_x(rpy.x);
+            return { SO3<double>(rotation), xyz };
         }
 
         SpatialInertia<double> link_inertia(const XMLElement* link)
         {
             const XMLElement* inertial = link->FirstChildElement("inertial");
             if (inertial == nullptr) {
-                return {};
+                return { };
             }
 
             const XMLElement* mass_element = inertial->FirstChildElement("mass");
@@ -65,8 +68,7 @@ namespace articulus::urdf {
                 throw std::runtime_error("URDF inertial element is missing its inertia tensor");
             }
 
-            const Mat3<double> inertia_inertial(
-                attribute_or(inertia_element, "ixx", 0.0),
+            const Mat3<double> inertia_inertial(attribute_or(inertia_element, "ixx", 0.0),
                 attribute_or(inertia_element, "ixy", 0.0),
                 attribute_or(inertia_element, "ixz", 0.0),
                 attribute_or(inertia_element, "ixy", 0.0),
@@ -78,21 +80,24 @@ namespace articulus::urdf {
             const SE3<double> inertial_origin = origin_pose(inertial->FirstChildElement("origin"));
             const Mat3<double> rotation = inertial_origin.rotation.matrix();
             const Mat3<double> inertia_link = rotation * inertia_inertial * rotation.transpose();
-            return SpatialInertia<double>::from_com(mass, inertial_origin.translation, inertia_link);
+            return SpatialInertia<double>::from_com(
+                mass, inertial_origin.translation, inertia_link);
         }
 
-        struct LinkRecord {
+        struct LinkRecord
+        {
             std::string name;
             SpatialInertia<double> inertia;
         };
 
-        struct JointRecord {
+        struct JointRecord
+        {
             std::string name;
             std::string parent;
             std::string child;
             std::string type;
             SE3<double> origin;
-            Vec3<double> axis{1.0, 0.0, 0.0};
+            Vec3<double> axis { 1.0, 0.0, 0.0 };
         };
 
         JointType joint_type(const JointRecord& joint)
@@ -122,7 +127,8 @@ namespace articulus::urdf {
         tinyxml2::XMLDocument document;
         const auto status = document.Parse(xml.data(), xml.size());
         if (status != tinyxml2::XML_SUCCESS) {
-            throw std::runtime_error(std::string("Could not parse URDF XML: ") + document.ErrorStr());
+            throw std::runtime_error(
+                std::string("Could not parse URDF XML: ") + document.ErrorStr());
         }
 
         const XMLElement* robot = document.FirstChildElement("robot");
@@ -132,8 +138,7 @@ namespace articulus::urdf {
 
         std::vector<LinkRecord> links;
         std::unordered_map<std::string, int> link_index;
-        for (const XMLElement* link = robot->FirstChildElement("link");
-            link != nullptr;
+        for (const XMLElement* link = robot->FirstChildElement("link"); link != nullptr;
             link = link->NextSiblingElement("link")) {
             const char* name = link->Attribute("name");
             if (name == nullptr || *name == '\0') {
@@ -142,7 +147,7 @@ namespace articulus::urdf {
             if (!link_index.emplace(name, static_cast<int>(links.size())).second) {
                 throw std::runtime_error(std::string("Duplicate URDF link: ") + name);
             }
-            links.push_back({name, link_inertia(link)});
+            links.push_back({ name, link_inertia(link) });
         }
         if (links.empty()) {
             throw std::runtime_error("URDF contains no links");
@@ -150,8 +155,7 @@ namespace articulus::urdf {
 
         std::vector<JointRecord> joints;
         std::vector<bool> is_child(links.size(), false);
-        for (const XMLElement* joint = robot->FirstChildElement("joint");
-            joint != nullptr;
+        for (const XMLElement* joint = robot->FirstChildElement("joint"); joint != nullptr;
             joint = joint->NextSiblingElement("joint")) {
             JointRecord record;
             const char* name = joint->Attribute("name");
@@ -175,11 +179,10 @@ namespace articulus::urdf {
                 throw std::runtime_error("URDF joint references an unknown link");
             }
             record.origin = origin_pose(joint->FirstChildElement("origin"));
-            const bool has_scalar_axis = record.type == "revolute"
-                || record.type == "continuous" || record.type == "prismatic";
-            record.axis = vector_attribute(
-                joint->FirstChildElement("axis"), "xyz",
-                has_scalar_axis ? Vec3<double>{1.0, 0.0, 0.0} : Vec3<double>{})
+            const bool has_scalar_axis = record.type == "revolute" || record.type == "continuous"
+                || record.type == "prismatic";
+            record.axis = vector_attribute(joint->FirstChildElement("axis"), "xyz",
+                has_scalar_axis ? Vec3<double> { 1.0, 0.0, 0.0 } : Vec3<double> { })
                               .normalized();
             if (record.axis.squared_norm() == 0.0 && has_scalar_axis) {
                 throw std::runtime_error("Non-fixed URDF joint has a zero axis");
@@ -215,13 +218,9 @@ namespace articulus::urdf {
                     continue;
                 }
                 const JointRecord& joint = joints[i];
-                const int index = result.add_body(
-                    joint.child,
-                    body_index.at(joint.parent),
-                    joint_type(joint),
-                    joint.origin,
-                    joint.axis,
-                    links[link_index.at(joint.child)].inertia);
+                const int index
+                    = result.add_body(joint.child, body_index.at(joint.parent), joint_type(joint),
+                        joint.origin, joint.axis, links[link_index.at(joint.child)].inertia);
                 body_index.emplace(joint.child, index);
                 added[i] = true;
                 ++added_count;

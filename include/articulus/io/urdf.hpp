@@ -5,7 +5,8 @@
 #include <string>
 #include <string_view>
 
-namespace articulus::urdf {
+namespace articulus::urdf
+{
 
     // URDF loading is intentionally kept outside the dependency-free core. The
     // implementation is linked only when the optional TinyXML2 target is built.

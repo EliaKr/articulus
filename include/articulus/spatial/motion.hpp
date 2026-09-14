@@ -2,16 +2,18 @@
 
 #include <articulus/manifold/se3.hpp>
 
-namespace articulus {
+namespace articulus
+{
 
-    template <class T>
-    struct SpatialMotion {
-        Vec3<T> angular{};
-        Vec3<T> linear{};
+    template <class T> struct SpatialMotion
+    {
+        Vec3<T> angular { };
+        Vec3<T> linear { };
 
         ARTICULUS_HD constexpr SpatialMotion() = default;
-        ARTICULUS_HD constexpr SpatialMotion(const Vec3<T>& w, const Vec3<T>& v)
-            : angular(w), linear(v) {}
+        ARTICULUS_HD constexpr SpatialMotion(const Vec3<T>& w, const Vec3<T>& v) :
+            angular(w), linear(v)
+        { }
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialMotion& operator+=(const SpatialMotion& other)
         {
@@ -29,10 +31,9 @@ namespace articulus {
     }
 
     template <class T>
-    ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialMotion<T> operator-(
-        const SpatialMotion<T>& value)
+    ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialMotion<T> operator-(const SpatialMotion<T>& value)
     {
-        return {-value.angular, -value.linear};
+        return { -value.angular, -value.linear };
     }
 
     template <class T>

@@ -5,43 +5,29 @@
 
 #include <cmath>
 
-namespace articulus {
+namespace articulus
+{
 
-    template <class T>
-    struct Mat3 {
-        T v[9]{};
+    template <class T> struct Mat3
+    {
+        T v[9] { };
 
         ARTICULUS_HD constexpr Mat3() = default;
 
-        ARTICULUS_HD constexpr Mat3(
-            T m00, T m01, T m02,
-            T m10, T m11, T m12,
-            T m20, T m21, T m22)
-            : v{m00, m01, m02, m10, m11, m12, m20, m21, m22} {}
+        ARTICULUS_HD constexpr Mat3(T m00, T m01, T m02, T m10, T m11, T m12, T m20, T m21, T m22) :
+            v { m00, m01, m02, m10, m11, m12, m20, m21, m22 }
+        { }
 
         ARTICULUS_HD static constexpr Mat3 identity()
         {
-            return {T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(1)};
+            return { T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(1) };
         }
 
-        ARTICULUS_HD static constexpr Mat3 zero()
-        {
-            return {};
-        }
+        ARTICULUS_HD static constexpr Mat3 zero() { return { }; }
 
         ARTICULUS_HD static constexpr Mat3 skew(const Vec3<T>& a)
         {
-            return {
-                T(0),
-                -a.z,
-                a.y,
-                a.z,
-                T(0),
-                -a.x,
-                -a.y,
-                a.x,
-                T(0),
-            };
+            return { T(0), -a.z, a.y, a.z, T(0), -a.x, -a.y, a.x, T(0) };
         }
 
         ARTICULUS_HD static Mat3 rotation_x(T angle)
@@ -50,7 +36,7 @@ namespace articulus {
             using std::sin;
             const T c = cos(angle);
             const T s = sin(angle);
-            return {T(1), T(0), T(0), T(0), c, -s, T(0), s, c};
+            return { T(1), T(0), T(0), T(0), c, -s, T(0), s, c };
         }
 
         ARTICULUS_HD static Mat3 rotation_y(T angle)
@@ -59,7 +45,7 @@ namespace articulus {
             using std::sin;
             const T c = cos(angle);
             const T s = sin(angle);
-            return {c, T(0), s, T(0), T(1), T(0), -s, T(0), c};
+            return { c, T(0), s, T(0), T(1), T(0), -s, T(0), c };
         }
 
         ARTICULUS_HD static Mat3 rotation_z(T angle)
@@ -68,7 +54,7 @@ namespace articulus {
             using std::sin;
             const T c = cos(angle);
             const T s = sin(angle);
-            return {c, -s, T(0), s, c, T(0), T(0), T(0), T(1)};
+            return { c, -s, T(0), s, c, T(0), T(0), T(0), T(1) };
         }
 
         ARTICULUS_HD static Mat3 from_axis_angle(Vec3<T> axis, T angle)
@@ -144,28 +130,14 @@ namespace articulus {
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3 transpose() const
         {
-            return {
-                v[0],
-                v[3],
-                v[6],
-                v[1],
-                v[4],
-                v[7],
-                v[2],
-                v[5],
-                v[8],
-            };
+            return { v[0], v[3], v[6], v[1], v[4], v[7], v[2], v[5], v[8] };
         }
 
-        ARTICULUS_HD ARTICULUS_FORCEINLINE T trace() const
-        {
-            return v[0] + v[4] + v[8];
-        }
+        ARTICULUS_HD ARTICULUS_FORCEINLINE T trace() const { return v[0] + v[4] + v[8]; }
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE T determinant() const
         {
-            return v[0] * (v[4] * v[8] - v[5] * v[7])
-                - v[1] * (v[3] * v[8] - v[5] * v[6])
+            return v[0] * (v[4] * v[8] - v[5] * v[7]) - v[1] * (v[3] * v[8] - v[5] * v[6])
                 + v[2] * (v[3] * v[7] - v[4] * v[6]);
         }
     };
@@ -182,14 +154,12 @@ namespace articulus {
         return lhs -= rhs;
     }
 
-    template <class T>
-    ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3<T> operator*(Mat3<T> value, T scalar)
+    template <class T> ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3<T> operator*(Mat3<T> value, T scalar)
     {
         return value *= scalar;
     }
 
-    template <class T>
-    ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3<T> operator*(T scalar, Mat3<T> value)
+    template <class T> ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3<T> operator*(T scalar, Mat3<T> value)
     {
         return value *= scalar;
     }

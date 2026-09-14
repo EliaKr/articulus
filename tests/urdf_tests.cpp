@@ -5,7 +5,8 @@
 #include <iostream>
 #include <stdexcept>
 
-namespace {
+namespace
+{
 
     void expect(bool condition, const char* message)
     {
@@ -14,8 +15,7 @@ namespace {
         }
     }
 
-    template <class T>
-    void expect_near(T actual, T expected, T tolerance, const char* message)
+    template <class T> void expect_near(T actual, T expected, T tolerance, const char* message)
     {
         if (std::abs(actual - expected) > tolerance) {
             throw std::runtime_error(message);
@@ -77,7 +77,7 @@ int main()
         expect(model.body_index("link2") == 2, "URDF link2 index");
 
         articulus::SingleWorkspace<double> workspace(model);
-        const double q[] = {1.5707963267948966, 0.25};
+        const double q[] = { 1.5707963267948966, 0.25 };
         articulus::SE3<double> poses[3];
         articulus::forward_kinematics(model, q, workspace, poses);
 
@@ -89,13 +89,13 @@ int main()
         expect_near(poses[2].translation.z, 0.5, 1e-12, "URDF FK link2 z");
 
         const auto floating_model = articulus::urdf::parse(floating_robot_xml);
-        expect(floating_model.nq() == 7 && floating_model.nv() == 6,
-            "URDF floating joint dimensions");
+        expect(
+            floating_model.nq() == 7 && floating_model.nv() == 6, "URDF floating joint dimensions");
         expect(floating_model.joint_models()[1].type == articulus::JointType::Free,
             "URDF floating joint type");
-        const auto rotation = articulus::Quaternion<double>::exp({0.1, -0.2, 0.3});
-        const double floating_q[] = {
-            0.4, -0.5, 0.6, rotation.w, rotation.x, rotation.y, rotation.z};
+        const auto rotation = articulus::Quaternion<double>::exp({ 0.1, -0.2, 0.3 });
+        const double floating_q[]
+            = { 0.4, -0.5, 0.6, rotation.w, rotation.x, rotation.y, rotation.z };
         articulus::SingleWorkspace<double> floating_workspace(floating_model);
         articulus::SE3<double> floating_pose[2];
         articulus::forward_kinematics(
@@ -103,8 +103,7 @@ int main()
         expect_near(floating_pose[1].translation.x, 0.5, 1e-12, "URDF floating FK x");
         expect_near(floating_pose[1].translation.y, -0.3, 1e-12, "URDF floating FK y");
         expect_near(floating_pose[1].translation.z, 0.9, 1e-12, "URDF floating FK z");
-    }
-    catch (const std::exception& error) {
+    } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return EXIT_FAILURE;
     }

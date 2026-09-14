@@ -10,58 +10,49 @@
 #include <utility>
 #include <vector>
 
-namespace articulus {
+namespace articulus
+{
 
-    template <class T>
-    struct ModelView {
-        int njoints{};
-        int nq{};
-        int nv{};
-        const std::int32_t* parent{};
-        const JointModelView<T>* joint_models{};
-        const SpatialTransform<T>* Xtree{};
-        const SpatialInertia<T>* inertia{};
-        const std::int32_t* q_index{};
-        const std::int32_t* v_index{};
-        Vec3<T> gravity{T(0), T(0), T(-9.81)};
+    template <class T> struct ModelView
+    {
+        int njoints { };
+        int nq { };
+        int nv { };
+        const std::int32_t* parent { };
+        const JointModelView<T>* joint_models { };
+        const SpatialTransform<T>* Xtree { };
+        const SpatialInertia<T>* inertia { };
+        const std::int32_t* q_index { };
+        const std::int32_t* v_index { };
+        Vec3<T> gravity { T(0), T(0), T(-9.81) };
     };
 
-    template <class T>
-    class Model {
+    template <class T> class Model
+    {
     public:
         Model() = default;
 
-        int add_root(
-            std::string name = "universe",
-            const SpatialInertia<T>& root_inertia = SpatialInertia<T>{})
+        int add_root(std::string name = "universe",
+            const SpatialInertia<T>& root_inertia = SpatialInertia<T> { })
         {
             if (!parent_.empty()) {
                 throw std::logic_error("Articulus models may only have one root");
             }
-            return add_body_internal(
-                std::move(name), -1, JointModel<T>::fixed().view(), SpatialTransform<T>::identity(),
-                root_inertia);
+            return add_body_internal(std::move(name), -1, JointModel<T>::fixed().view(),
+                SpatialTransform<T>::identity(), root_inertia);
         }
 
-        int add_body(
-            std::string name,
-            int parent,
-            JointType type,
-            const SE3<T>& child_to_parent_at_zero,
-            const Vec3<T>& axis,
-            const SpatialInertia<T>& inertia = SpatialInertia<T>{})
+        int add_body(std::string name, int parent, JointType type,
+            const SE3<T>& child_to_parent_at_zero, const Vec3<T>& axis,
+            const SpatialInertia<T>& inertia = SpatialInertia<T> { })
         {
-            return add_body(
-                std::move(name), parent, JointModel<T>(type, axis),
+            return add_body(std::move(name), parent, JointModel<T>(type, axis),
                 child_to_parent_at_zero, inertia);
         }
 
-        int add_body(
-            std::string name,
-            int parent,
-            const JointModel<T>& joint,
+        int add_body(std::string name, int parent, const JointModel<T>& joint,
             const SE3<T>& child_to_parent_at_zero,
-            const SpatialInertia<T>& inertia = SpatialInertia<T>{})
+            const SpatialInertia<T>& inertia = SpatialInertia<T> { })
         {
             if (parent < 0 || parent >= num_bodies()) {
                 throw std::out_of_range("Articulus joint parent is not a valid body");
@@ -81,8 +72,7 @@ namespace articulus {
             if (descriptor.type == JointType::Revolute || descriptor.type == JointType::Prismatic) {
                 descriptor.axis = descriptor.axis.normalized();
             }
-            return add_body_internal(
-                std::move(name), parent, descriptor,
+            return add_body_internal(std::move(name), parent, descriptor,
                 SpatialTransform<T>::from_pose(child_to_parent_at_zero), inertia);
         }
 
@@ -135,14 +125,13 @@ namespace articulus {
             }
         }
 
-        template <class U>
-        Model<U> cast() const
+        template <class U> Model<U> cast() const
         {
             Model<U> result;
             result.set_gravity(cast_vec<U>(gravity_));
             for (int i = 0; i < num_bodies(); ++i) {
-                const SpatialTransform<U> x = {
-                    cast_mat<U>(Xtree_[i].E), cast_vec<U>(Xtree_[i].r)};
+                const SpatialTransform<U> x
+                    = { cast_mat<U>(Xtree_[i].E), cast_vec<U>(Xtree_[i].r) };
                 const SpatialInertia<U> I = {
                     static_cast<U>(inertia_[i].mass),
                     cast_vec<U>(inertia_[i].center),
@@ -150,10 +139,8 @@ namespace articulus {
                 };
                 if (i == 0) {
                     result.add_root(names_[i], I);
-                }
-                else {
-                    result.add_body(
-                        names_[i], parent_[i],
+                } else {
+                    result.add_body(names_[i], parent_[i],
                         JointModel<U>(static_cast<JointType>(joint_models_[i].type),
                             cast_vec<U>(joint_models_[i].axis)),
                         x.to_pose(), I);
@@ -163,14 +150,12 @@ namespace articulus {
         }
 
     private:
-        template <class U>
-        static Vec3<U> cast_vec(const Vec3<T>& value)
+        template <class U> static Vec3<U> cast_vec(const Vec3<T>& value)
         {
-            return {static_cast<U>(value.x), static_cast<U>(value.y), static_cast<U>(value.z)};
+            return { static_cast<U>(value.x), static_cast<U>(value.y), static_cast<U>(value.z) };
         }
 
-        template <class U>
-        static Mat3<U> cast_mat(const Mat3<T>& value)
+        template <class U> static Mat3<U> cast_mat(const Mat3<T>& value)
         {
             return {
                 static_cast<U>(value.v[0]),
@@ -185,12 +170,8 @@ namespace articulus {
             };
         }
 
-        int add_body_internal(
-            std::string name,
-            int parent,
-            const JointModelView<T>& joint,
-            const SpatialTransform<T>& xtree,
-            const SpatialInertia<T>& inertia)
+        int add_body_internal(std::string name, int parent, const JointModelView<T>& joint,
+            const SpatialTransform<T>& xtree, const SpatialInertia<T>& inertia)
         {
             if (name_to_index_.find(name) != name_to_index_.end()) {
                 throw std::invalid_argument("Duplicate Articulus body: " + name);
@@ -219,9 +200,9 @@ namespace articulus {
         std::vector<std::int32_t> v_index_;
         std::vector<std::string> names_;
         std::unordered_map<std::string, int> name_to_index_;
-        Vec3<T> gravity_{T(0), T(0), T(-9.81)};
-        int nq_{};
-        int nv_{};
+        Vec3<T> gravity_ { T(0), T(0), T(-9.81) };
+        int nq_ { };
+        int nv_ { };
     };
 
 } // namespace articulus

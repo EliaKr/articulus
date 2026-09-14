@@ -4,18 +4,19 @@
 
 #include <cmath>
 
-namespace articulus {
+namespace articulus
+{
 
-    template <class T>
-    struct SO3 {
+    template <class T> struct SO3
+    {
         Mat3<T> rotation = Mat3<T>::identity();
 
         ARTICULUS_HD constexpr SO3() = default;
-        ARTICULUS_HD explicit constexpr SO3(const Mat3<T>& matrix) : rotation(matrix) {}
-        ARTICULUS_HD explicit SO3(const Quaternion<T>& quaternion)
-            : rotation(quaternion.matrix()) {}
+        ARTICULUS_HD explicit constexpr SO3(const Mat3<T>& matrix) : rotation(matrix) { }
+        ARTICULUS_HD explicit SO3(const Quaternion<T>& quaternion) : rotation(quaternion.matrix())
+        { }
 
-        ARTICULUS_HD static constexpr SO3 identity() { return SO3{}; }
+        ARTICULUS_HD static constexpr SO3 identity() { return SO3 { }; }
 
         ARTICULUS_HD static SO3 exp(const Vec3<T>& tangent)
         {
@@ -28,8 +29,7 @@ namespace articulus {
             if (theta2 < T(1e-12)) {
                 a = T(1) - theta2 / T(6);
                 b = T(0.5) - theta2 / T(24);
-            }
-            else {
+            } else {
                 using std::cos;
                 using std::sin;
                 const T theta = sqrt_value(theta2);
@@ -50,10 +50,7 @@ namespace articulus {
             return Quaternion<T>::from_matrix(rotation);
         }
 
-        ARTICULUS_HD ARTICULUS_FORCEINLINE SO3 inverse() const
-        {
-            return SO3(rotation.transpose());
-        }
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SO3 inverse() const { return SO3(rotation.transpose()); }
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE Vec3<T> act(const Vec3<T>& value) const
         {
@@ -71,7 +68,7 @@ namespace articulus {
             using std::sin;
             const T cosine = clamp_value((rotation.trace() - T(1)) / T(2), T(-1), T(1));
             const T theta = acos(cosine);
-            const Vec3<T> antisymmetric{
+            const Vec3<T> antisymmetric {
                 rotation(2, 1) - rotation(1, 2),
                 rotation(0, 2) - rotation(2, 0),
                 rotation(1, 0) - rotation(0, 1),
@@ -82,8 +79,8 @@ namespace articulus {
             }
 
             if (T(3.14159265358979323846) - theta < T(1e-5)) {
-                // The antisymmetric part becomes poorly conditioned at pi. Select
-                // the largest diagonal entry to recover a stable axis.
+                // The antisymmetric part becomes poorly conditioned at pi.
+                // Select the largest diagonal entry to recover a stable axis.
                 const T xx = max_value(T(0), (rotation(0, 0) + T(1)) / T(2));
                 const T yy = max_value(T(0), (rotation(1, 1) + T(1)) / T(2));
                 const T zz = max_value(T(0), (rotation(2, 2) + T(1)) / T(2));
@@ -92,13 +89,11 @@ namespace articulus {
                     axis.x = sqrt_value(xx);
                     axis.y = (rotation(0, 1) + rotation(1, 0)) / (T(4) * axis.x);
                     axis.z = (rotation(0, 2) + rotation(2, 0)) / (T(4) * axis.x);
-                }
-                else if (yy >= zz) {
+                } else if (yy >= zz) {
                     axis.y = sqrt_value(yy);
                     axis.x = (rotation(0, 1) + rotation(1, 0)) / (T(4) * axis.y);
                     axis.z = (rotation(1, 2) + rotation(2, 1)) / (T(4) * axis.y);
-                }
-                else {
+                } else {
                     axis.z = sqrt_value(zz);
                     axis.x = (rotation(0, 2) + rotation(2, 0)) / (T(4) * axis.z);
                     axis.y = (rotation(1, 2) + rotation(2, 1)) / (T(4) * axis.z);
@@ -119,8 +114,7 @@ namespace articulus {
             if (theta2 < T(1e-12)) {
                 b = T(0.5) - theta2 / T(24);
                 c = T(1) / T(6) - theta2 / T(120);
-            }
-            else {
+            } else {
                 using std::cos;
                 using std::sin;
                 const T theta = sqrt_value(theta2);
@@ -146,8 +140,7 @@ namespace articulus {
             T a;
             if (theta2 < T(1e-12)) {
                 a = T(1) / T(12) + theta2 / T(720);
-            }
-            else {
+            } else {
                 using std::cos;
                 using std::sin;
                 const T theta = sqrt_value(theta2);
@@ -176,10 +169,7 @@ namespace articulus {
             return value < low ? low : (value > high ? high : value);
         }
 
-        ARTICULUS_HD static T max_value(T lhs, T rhs)
-        {
-            return lhs > rhs ? lhs : rhs;
-        }
+        ARTICULUS_HD static T max_value(T lhs, T rhs) { return lhs > rhs ? lhs : rhs; }
     };
 
 } // namespace articulus

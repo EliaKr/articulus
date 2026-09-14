@@ -5,9 +5,11 @@
 
 #include <cstdint>
 
-namespace articulus {
+namespace articulus
+{
 
-    enum class JointType : std::uint8_t {
+    enum class JointType : std::uint8_t
+    {
         Fixed = 0,
         Revolute = 1,
         Prismatic = 2,
@@ -15,13 +17,14 @@ namespace articulus {
         Free = 4,
     };
 
-    // A lightweight, trivially-copyable description of a joint's configuration and
-    // tangent spaces.  Keeping the dispatch here makes CPU and CUDA algorithms use
-    // precisely the same manifold convention without virtual calls or allocations.
-    template <class T>
-    struct JointModelView {
-        JointType type{JointType::Fixed};
-        Vec3<T> axis{};
+    // A lightweight, trivially-copyable description of a joint's configuration
+    // and tangent spaces.  Keeping the dispatch here makes CPU and CUDA
+    // algorithms use precisely the same manifold convention without virtual
+    // calls or allocations.
+    template <class T> struct JointModelView
+    {
+        JointType type { JointType::Fixed };
+        Vec3<T> axis { };
 
         ARTICULUS_HD int nq() const
         {
@@ -55,17 +58,17 @@ namespace articulus {
         {
             switch (type) {
             case JointType::Revolute:
-                return {SO3<T>::exp(axis * configuration[0]), Vec3<T>{}};
+                return { SO3<T>::exp(axis * configuration[0]), Vec3<T> { } };
             case JointType::Prismatic:
-                return {SO3<T>::identity(), axis * configuration[0]};
+                return { SO3<T>::identity(), axis * configuration[0] };
             case JointType::Spherical:
-                return {SO3<T>(Quaternion<T>{
-                            configuration[0], configuration[1], configuration[2], configuration[3]}),
-                    Vec3<T>{}};
+                return { SO3<T>(Quaternion<T> { configuration[0], configuration[1],
+                             configuration[2], configuration[3] }),
+                    Vec3<T> { } };
             case JointType::Free:
-                return {SO3<T>(Quaternion<T>{
-                            configuration[3], configuration[4], configuration[5], configuration[6]}),
-                    {configuration[0], configuration[1], configuration[2]}};
+                return { SO3<T>(Quaternion<T> { configuration[3], configuration[4],
+                             configuration[5], configuration[6] }),
+                    { configuration[0], configuration[1], configuration[2] } };
             case JointType::Fixed:
             default:
                 return SE3<T>::identity();
@@ -76,17 +79,17 @@ namespace articulus {
         {
             switch (type) {
             case JointType::Revolute:
-                return {axis * velocity[0], Vec3<T>{}};
+                return { axis * velocity[0], Vec3<T> { } };
             case JointType::Prismatic:
-                return {Vec3<T>{}, axis * velocity[0]};
+                return { Vec3<T> { }, axis * velocity[0] };
             case JointType::Spherical:
-                return {{velocity[0], velocity[1], velocity[2]}, Vec3<T>{}};
+                return { { velocity[0], velocity[1], velocity[2] }, Vec3<T> { } };
             case JointType::Free:
-                return {{velocity[0], velocity[1], velocity[2]},
-                    {velocity[3], velocity[4], velocity[5]}};
+                return { { velocity[0], velocity[1], velocity[2] },
+                    { velocity[3], velocity[4], velocity[5] } };
             case JointType::Fixed:
             default:
-                return {};
+                return { };
             }
         }
 
@@ -94,27 +97,27 @@ namespace articulus {
         {
             switch (type) {
             case JointType::Revolute:
-                return column == 0 ? SpatialMotion<T>{axis, Vec3<T>{}} : SpatialMotion<T>{};
+                return column == 0 ? SpatialMotion<T> { axis, Vec3<T> { } } : SpatialMotion<T> { };
             case JointType::Prismatic:
-                return column == 0 ? SpatialMotion<T>{Vec3<T>{}, axis} : SpatialMotion<T>{};
+                return column == 0 ? SpatialMotion<T> { Vec3<T> { }, axis } : SpatialMotion<T> { };
             case JointType::Spherical:
                 return column >= 0 && column < 3
-                    ? SpatialMotion<T>{unit_vector(column), Vec3<T>{}}
-                    : SpatialMotion<T>{};
+                    ? SpatialMotion<T> { unit_vector(column), Vec3<T> { } }
+                    : SpatialMotion<T> { };
             case JointType::Free:
                 return column >= 0 && column < 6
-                    ? (column < 3
-                              ? SpatialMotion<T>{unit_vector(column), Vec3<T>{}}
-                              : SpatialMotion<T>{Vec3<T>{}, unit_vector(column - 3)})
-                    : SpatialMotion<T>{};
+                    ? (column < 3 ? SpatialMotion<T> { unit_vector(column), Vec3<T> { } }
+                                  : SpatialMotion<T> { Vec3<T> { }, unit_vector(column - 3) })
+                    : SpatialMotion<T> { };
             case JointType::Fixed:
             default:
-                return {};
+                return { };
             }
         }
 
         // Integrate a tangent-space velocity using the right-trivialized joint
-        // convention used by motion(). For scalar joints this is ordinary addition.
+        // convention used by motion(). For scalar joints this is ordinary
+        // addition.
         ARTICULUS_HD void integrate(
             const T* configuration, const T* velocity, T dt, T* result) const
         {
@@ -124,10 +127,11 @@ namespace articulus {
                 result[0] = configuration[0] + velocity[0] * dt;
                 return;
             case JointType::Spherical: {
-                const Quaternion<T> current = Quaternion<T>{
-                    configuration[0], configuration[1], configuration[2], configuration[3]}
+                const Quaternion<T> current = Quaternion<T> { configuration[0], configuration[1],
+                    configuration[2], configuration[3] }
                                                   .normalized();
-                const Quaternion<T> next = current * Quaternion<T>::exp(Vec3<T>{velocity[0], velocity[1], velocity[2]} * dt);
+                const Quaternion<T> next = current
+                    * Quaternion<T>::exp(Vec3<T> { velocity[0], velocity[1], velocity[2] } * dt);
                 result[0] = next.w;
                 result[1] = next.x;
                 result[2] = next.y;
@@ -136,8 +140,9 @@ namespace articulus {
             }
             case JointType::Free: {
                 const SE3<T> current = pose(configuration);
-                const SE3<T> increment = SE3<T>::exp({{velocity[0] * dt, velocity[1] * dt, velocity[2] * dt},
-                    {velocity[3] * dt, velocity[4] * dt, velocity[5] * dt}});
+                const SE3<T> increment
+                    = SE3<T>::exp({ { velocity[0] * dt, velocity[1] * dt, velocity[2] * dt },
+                        { velocity[3] * dt, velocity[4] * dt, velocity[5] * dt } });
                 const SE3<T> next = current * increment;
                 const Quaternion<T> rotation = Quaternion<T>::from_matrix(next.rotation.matrix());
                 result[0] = next.translation.x;
@@ -155,8 +160,7 @@ namespace articulus {
             }
         }
 
-        ARTICULUS_HD void difference(
-            const T* from, const T* to, T* tangent) const
+        ARTICULUS_HD void difference(const T* from, const T* to, T* tangent) const
         {
             switch (type) {
             case JointType::Revolute:
@@ -164,10 +168,8 @@ namespace articulus {
                 tangent[0] = to[0] - from[0];
                 return;
             case JointType::Spherical: {
-                const Quaternion<T> from_rotation{
-                    from[0], from[1], from[2], from[3]};
-                const Quaternion<T> to_rotation{
-                    to[0], to[1], to[2], to[3]};
+                const Quaternion<T> from_rotation { from[0], from[1], from[2], from[3] };
+                const Quaternion<T> to_rotation { to[0], to[1], to[2], to[3] };
                 const Vec3<T> value = (from_rotation.conjugate() * to_rotation).log();
                 tangent[0] = value.x;
                 tangent[1] = value.y;
@@ -198,8 +200,7 @@ namespace articulus {
             }
             if (type == JointType::Spherical) {
                 configuration[0] = T(1);
-            }
-            else if (type == JointType::Free) {
+            } else if (type == JointType::Free) {
                 configuration[3] = T(1);
             }
         }
@@ -207,47 +208,45 @@ namespace articulus {
     private:
         ARTICULUS_HD static Vec3<T> unit_vector(int index)
         {
-            return index == 0 ? Vec3<T>{T(1), T(0), T(0)}
-                : index == 1  ? Vec3<T>{T(0), T(1), T(0)}
-                              : Vec3<T>{T(0), T(0), T(1)};
+            return index == 0 ? Vec3<T> { T(1), T(0), T(0) }
+                : index == 1  ? Vec3<T> { T(0), T(1), T(0) }
+                              : Vec3<T> { T(0), T(0), T(1) };
         }
     };
 
-    template <class T>
-    struct JointModel {
-        JointType type{JointType::Fixed};
-        Vec3<T> axis{};
+    template <class T> struct JointModel
+    {
+        JointType type { JointType::Fixed };
+        Vec3<T> axis { };
 
         ARTICULUS_HD constexpr JointModel() = default;
-        ARTICULUS_HD constexpr JointModel(JointType type_, const Vec3<T>& axis_)
-            : type(type_), axis(axis_) {}
+        ARTICULUS_HD constexpr JointModel(JointType type_, const Vec3<T>& axis_) :
+            type(type_), axis(axis_)
+        { }
 
         ARTICULUS_HD static constexpr JointModel fixed()
         {
-            return {JointType::Fixed, Vec3<T>{}};
+            return { JointType::Fixed, Vec3<T> { } };
         }
 
         ARTICULUS_HD static constexpr JointModel revolute(const Vec3<T>& axis)
         {
-            return {JointType::Revolute, axis};
+            return { JointType::Revolute, axis };
         }
 
         ARTICULUS_HD static constexpr JointModel prismatic(const Vec3<T>& axis)
         {
-            return {JointType::Prismatic, axis};
+            return { JointType::Prismatic, axis };
         }
 
         ARTICULUS_HD static constexpr JointModel spherical()
         {
-            return {JointType::Spherical, Vec3<T>{}};
+            return { JointType::Spherical, Vec3<T> { } };
         }
 
-        ARTICULUS_HD static constexpr JointModel free()
-        {
-            return {JointType::Free, Vec3<T>{}};
-        }
+        ARTICULUS_HD static constexpr JointModel free() { return { JointType::Free, Vec3<T> { } }; }
 
-        ARTICULUS_HD JointModelView<T> view() const { return {type, axis}; }
+        ARTICULUS_HD JointModelView<T> view() const { return { type, axis }; }
     };
 
 } // namespace articulus

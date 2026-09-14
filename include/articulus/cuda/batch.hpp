@@ -8,19 +8,21 @@
 #include <stdexcept>
 #include <string>
 
-namespace articulus::cuda {
+namespace articulus::cuda
+{
 
-    namespace detail {
+    namespace detail
+    {
 
         inline void check(cudaError_t status, const char* operation)
         {
             if (status != cudaSuccess) {
-                throw std::runtime_error(std::string(operation) + ": " + cudaGetErrorString(status));
+                throw std::runtime_error(
+                    std::string(operation) + ": " + cudaGetErrorString(status));
             }
         }
 
-        template <class T>
-        T* allocate(std::size_t count)
+        template <class T> T* allocate(std::size_t count)
         {
             if (count == 0) {
                 return nullptr;
@@ -30,19 +32,19 @@ namespace articulus::cuda {
             return result;
         }
 
-        template <class T>
-        void copy_to_device(T* destination, const T* source, std::size_t count)
+        template <class T> void copy_to_device(T* destination, const T* source, std::size_t count)
         {
             if (count == 0) {
                 return;
             }
-            check(cudaMemcpy(destination, source, count * sizeof(T), cudaMemcpyHostToDevice), "cudaMemcpy H2D");
+            check(cudaMemcpy(destination, source, count * sizeof(T), cudaMemcpyHostToDevice),
+                "cudaMemcpy H2D");
         }
 
     } // namespace detail
 
-    template <class T>
-    class DeviceModel {
+    template <class T> class DeviceModel
+    {
     public:
         explicit DeviceModel(const Model<T>& model) : njoints_(model.num_bodies())
         {
@@ -59,9 +61,8 @@ namespace articulus::cuda {
             detail::copy_to_device(d_inertia_, host.inertia, njoints_);
             detail::copy_to_device(d_q_index_, host.q_index, njoints_);
             detail::copy_to_device(d_v_index_, host.v_index, njoints_);
-            view_ = {
-                host.njoints, host.nq, host.nv,
-                d_parent_, d_joint_models_, d_Xtree_, d_inertia_, d_q_index_, d_v_index_, host.gravity};
+            view_ = { host.njoints, host.nq, host.nv, d_parent_, d_joint_models_, d_Xtree_,
+                d_inertia_, d_q_index_, d_v_index_, host.gravity };
         }
 
         DeviceModel(const DeviceModel&) = delete;
@@ -80,21 +81,38 @@ namespace articulus::cuda {
         ModelView<T> view() const { return view_; }
 
     private:
-        int njoints_{};
-        std::int32_t* d_parent_{};
-        JointModelView<T>* d_joint_models_{};
-        SpatialTransform<T>* d_Xtree_{};
-        SpatialInertia<T>* d_inertia_{};
-        std::int32_t* d_q_index_{};
-        std::int32_t* d_v_index_{};
-        ModelView<T> view_{};
+        int njoints_ { };
+        std::int32_t* d_parent_ { };
+        JointModelView<T>* d_joint_models_ { };
+        SpatialTransform<T>* d_Xtree_ { };
+        SpatialInertia<T>* d_inertia_ { };
+        std::int32_t* d_q_index_ { };
+        std::int32_t* d_v_index_ { };
+        ModelView<T> view_ { };
     };
 
-    template <class T>
-    class Batch {
+    template <class T> class Batch
+    {
     public:
-        Batch(const DeviceModel<T>& model, int batch_size)
-            : model_(model.view()), batch_size_(batch_size), q_(detail::allocate<T>(static_cast<std::size_t>(model_.nq) * batch_size_)), qd_(detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_)), qdd_(detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_)), tau_(detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_)), Xup_(detail::allocate<SpatialTransform<T>>(static_cast<std::size_t>(model_.njoints) * batch_size_)), v_(detail::allocate<SpatialMotion<T>>(static_cast<std::size_t>(model_.njoints) * batch_size_)), a_(detail::allocate<SpatialMotion<T>>(static_cast<std::size_t>(model_.njoints) * batch_size_)), c_(detail::allocate<SpatialMotion<T>>(static_cast<std::size_t>(model_.njoints) * batch_size_)), f_(detail::allocate<SpatialForce<T>>(static_cast<std::size_t>(model_.njoints) * batch_size_)), pose_(detail::allocate<SE3<T>>(static_cast<std::size_t>(model_.njoints) * batch_size_)) {}
+        Batch(const DeviceModel<T>& model, int batch_size) :
+            model_(model.view()),
+            batch_size_(batch_size),
+            q_(detail::allocate<T>(static_cast<std::size_t>(model_.nq) * batch_size_)),
+            qd_(detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_)),
+            qdd_(detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_)),
+            tau_(detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_)),
+            Xup_(detail::allocate<SpatialTransform<T>>(
+                static_cast<std::size_t>(model_.njoints) * batch_size_)),
+            v_(detail::allocate<SpatialMotion<T>>(
+                static_cast<std::size_t>(model_.njoints) * batch_size_)),
+            a_(detail::allocate<SpatialMotion<T>>(
+                static_cast<std::size_t>(model_.njoints) * batch_size_)),
+            c_(detail::allocate<SpatialMotion<T>>(
+                static_cast<std::size_t>(model_.njoints) * batch_size_)),
+            f_(detail::allocate<SpatialForce<T>>(
+                static_cast<std::size_t>(model_.njoints) * batch_size_)),
+            pose_(detail::allocate<SE3<T>>(static_cast<std::size_t>(model_.njoints) * batch_size_))
+        { }
 
         Batch(const Batch&) = delete;
         Batch& operator=(const Batch&) = delete;
@@ -116,8 +134,7 @@ namespace articulus::cuda {
         int batch_size() const { return batch_size_; }
         BatchWorkspaceView<T> workspace_view()
         {
-            return {
-                batch_size_, model_.njoints, Xup_, v_, a_, c_, f_, pose_};
+            return { batch_size_, model_.njoints, Xup_, v_, a_, c_, f_, pose_ };
         }
         T* q_device() { return q_; }
         T* qd_device() { return qd_; }
@@ -142,41 +159,43 @@ namespace articulus::cuda {
             if (state.batch_size != batch_size_) {
                 throw std::invalid_argument("CUDA batch size does not match BatchState");
             }
-            detail::check(cudaMemcpy(state.tau.data(), tau_, state.tau.size() * sizeof(T), cudaMemcpyDeviceToHost), "cudaMemcpy D2H");
+            detail::check(cudaMemcpy(state.tau.data(), tau_, state.tau.size() * sizeof(T),
+                              cudaMemcpyDeviceToHost),
+                "cudaMemcpy D2H");
         }
 
     private:
-        ModelView<T> model_{};
-        int batch_size_{};
-        T* q_{};
-        T* qd_{};
-        T* qdd_{};
-        T* tau_{};
-        SpatialTransform<T>* Xup_{};
-        SpatialMotion<T>* v_{};
-        SpatialMotion<T>* a_{};
-        SpatialMotion<T>* c_{};
-        SpatialForce<T>* f_{};
-        SE3<T>* pose_{};
+        ModelView<T> model_ { };
+        int batch_size_ { };
+        T* q_ { };
+        T* qd_ { };
+        T* qdd_ { };
+        T* tau_ { };
+        SpatialTransform<T>* Xup_ { };
+        SpatialMotion<T>* v_ { };
+        SpatialMotion<T>* a_ { };
+        SpatialMotion<T>* c_ { };
+        SpatialForce<T>* f_ { };
+        SE3<T>* pose_ { };
 
         template <class U>
         friend void forward_kinematics(cudaStream_t, const DeviceModel<U>&, Batch<U>&);
-        template <class U>
-        friend void rnea(cudaStream_t, const DeviceModel<U>&, Batch<U>&);
+        template <class U> friend void rnea(cudaStream_t, const DeviceModel<U>&, Batch<U>&);
     };
 
     template <class T>
     void forward_kinematics(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch);
 
-    template <class T>
-    void rnea(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch);
+    template <class T> void rnea(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch);
 
     extern template class DeviceModel<float>;
     extern template class DeviceModel<double>;
     extern template class Batch<float>;
     extern template class Batch<double>;
-    extern template void forward_kinematics<float>(cudaStream_t, const DeviceModel<float>&, Batch<float>&);
-    extern template void forward_kinematics<double>(cudaStream_t, const DeviceModel<double>&, Batch<double>&);
+    extern template void forward_kinematics<float>(
+        cudaStream_t, const DeviceModel<float>&, Batch<float>&);
+    extern template void forward_kinematics<double>(
+        cudaStream_t, const DeviceModel<double>&, Batch<double>&);
     extern template void rnea<float>(cudaStream_t, const DeviceModel<float>&, Batch<float>&);
     extern template void rnea<double>(cudaStream_t, const DeviceModel<double>&, Batch<double>&);
 
