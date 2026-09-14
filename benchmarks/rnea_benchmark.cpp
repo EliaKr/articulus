@@ -4,7 +4,8 @@
 #include <cmath>
 #include <iostream>
 
-int main() {
+int main()
+{
     using T = double;
     articulus::Model<T> model;
     model.add_root();
@@ -39,7 +40,8 @@ int main() {
         checksum += tau[0];
     }
     const auto elapsed = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - start).count();
+        std::chrono::steady_clock::now() - start)
+                             .count();
     std::cout << "7-DOF scalar RNEA: " << (elapsed * 1e9 / iterations)
               << " ns/call, checksum=" << checksum << '\n';
 }

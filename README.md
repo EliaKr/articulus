@@ -32,6 +32,16 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+Format C/C++/CUDA source files with the repository configuration:
+
+```sh
+scripts/format.sh
+scripts/format.sh --check
+```
+
+The formatter does not modify Markdown, CMake files, dependency caches, or
+build artifacts.
+
 Release builds use `-O3` (or `/O2` with MSVC) and, by default, host-native
 CPU instructions (`-march=native` with GCC/Clang-family compilers). This is
 enabled for Articulus and for the private dependency-cache builds, including
