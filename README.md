@@ -1,6 +1,6 @@
-# Articulus
+# Articulus Dynamics
 
-Articulus is a dependency-light rigid-body dynamics and kinematics library
+Articulus Dynamics is a dependency-light rigid-body dynamics and kinematics library
 intended for low-latency CPU execution and batched CPU/CUDA execution.
 
 The current implementation supports:
@@ -69,16 +69,24 @@ tree; it is not `/usr`, `/usr/local`, or the Articulus install prefix:
 
 ```sh
 cmake -S cmake/dependencies -B build-dependencies \
+  -DCMAKE_BUILD_TYPE=Release \
   -DARTICULUS_DEPENDENCY_CACHE_PREFIX=$PWD/build-dependencies/prefix
 cmake --build build-dependencies
 ```
 
-Then reuse those artifacts without rebuilding them:
+Then reuse those private artifacts and run the Pinocchio comparison tests:
 
 ```sh
-cmake --preset articulus-prebuilt-private
-cmake --build --preset articulus-prebuilt-private
-ctest --test-dir build-prebuilt-private --output-on-failure
+cmake -S . -B build-prebuilt-pinocchio \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DARTICULUS_DEPENDENCY_MODE=PREBUILT \
+  -DARTICULUS_BUILD_PINOCCHIO_TESTS=ON \
+  -DARTICULUS_PREBUILT_PREFIX=$PWD/build-dependencies/prefix \
+  -DARTICULUS_TINYXML2_SOURCE_DIR=$PWD/build-dependencies/external/tinyxml2/src/tinyxml2 \
+  -DARTICULUS_TINYXML2_DIR=$PWD/build-dependencies/prefix/lib/cmake/tinyxml2 \
+  -DARTICULUS_PINOCCHIO_DIR=$PWD/build-dependencies/prefix/lib/pinocchio/cmake
+cmake --build build-prebuilt-pinocchio
+ctest --test-dir build-prebuilt-pinocchio --output-on-failure
 ```
 
 The cache project has no public package-install step. Its prefix is simply a
