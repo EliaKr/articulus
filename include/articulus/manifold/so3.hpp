@@ -1,6 +1,6 @@
 #pragma once
 
-#include <articulus/math/mat3.hpp>
+#include <articulus/manifold/quaternion.hpp>
 
 #include <cmath>
 
@@ -12,6 +12,8 @@ struct SO3 {
 
     ARTICULUS_HD constexpr SO3() = default;
     ARTICULUS_HD explicit constexpr SO3(const Mat3<T>& matrix) : rotation(matrix) {}
+    ARTICULUS_HD explicit SO3(const Quaternion<T>& quaternion)
+        : rotation(quaternion.matrix()) {}
 
     ARTICULUS_HD static constexpr SO3 identity() { return SO3{}; }
 
@@ -40,6 +42,10 @@ struct SO3 {
     }
 
     ARTICULUS_HD ARTICULUS_FORCEINLINE const Mat3<T>& matrix() const { return rotation; }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE Quaternion<T> quaternion() const {
+        return Quaternion<T>::from_matrix(rotation);
+    }
 
     ARTICULUS_HD ARTICULUS_FORCEINLINE SO3 inverse() const {
         return SO3(rotation.transpose());

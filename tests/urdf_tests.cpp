@@ -51,6 +51,18 @@ const char* robot_xml = R"xml(
 </robot>
 )xml";
 
+const char* floating_robot_xml = R"xml(
+<robot name="articulus_floating_test">
+  <link name="base"/>
+  <link name="body"/>
+  <joint name="floating" type="floating">
+    <parent link="base"/>
+    <child link="body"/>
+    <origin xyz="0.1 0.2 0.3" rpy="0 0 0"/>
+  </joint>
+</robot>
+)xml";
+
 } // namespace
 
 int main() {
@@ -72,6 +84,22 @@ int main() {
         expect_near(poses[2].translation.x, 0.0, 1e-12, "URDF FK link2 x");
         expect_near(poses[2].translation.y, 1.25, 1e-12, "URDF FK link2 y");
         expect_near(poses[2].translation.z, 0.5, 1e-12, "URDF FK link2 z");
+
+        const auto floating_model = articulus::urdf::parse(floating_robot_xml);
+        expect(floating_model.nq() == 7 && floating_model.nv() == 6,
+               "URDF floating joint dimensions");
+        expect(floating_model.joint_models()[1].type == articulus::JointType::Free,
+               "URDF floating joint type");
+        const auto rotation = articulus::Quaternion<double>::exp({0.1, -0.2, 0.3});
+        const double floating_q[] = {
+            0.4, -0.5, 0.6, rotation.w, rotation.x, rotation.y, rotation.z};
+        articulus::SingleWorkspace<double> floating_workspace(floating_model);
+        articulus::SE3<double> floating_pose[2];
+        articulus::forward_kinematics(
+            floating_model, floating_q, floating_workspace, floating_pose);
+        expect_near(floating_pose[1].translation.x, 0.5, 1e-12, "URDF floating FK x");
+        expect_near(floating_pose[1].translation.y, -0.3, 1e-12, "URDF floating FK y");
+        expect_near(floating_pose[1].translation.z, 0.9, 1e-12, "URDF floating FK z");
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return EXIT_FAILURE;

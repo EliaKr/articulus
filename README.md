@@ -3,13 +3,14 @@
 Articulus is a dependency-light rigid-body dynamics and kinematics library
 intended for low-latency CPU execution and batched CPU/CUDA execution.
 
-The current first slice contains:
+The current implementation supports:
 
-- fixed, revolute, and prismatic runtime joints;
-- `Vec3`, `Mat3`, `SO3`, and `SE3` operations;
+- fixed, revolute, prismatic, spherical `SO(3)`, and free `SE(3)` runtime joints;
+- `JointModel`/`JointModelView` dispatch with variable configuration and tangent dimensions;
+- `Vec3`, `Mat3`, quaternion, `SO3`, and `SE3` operations;
 - spatial motion, force, transform, and inertia types;
 - explicit single-robot workspaces;
-- scalar CPU forward kinematics and RNEA;
+- single-robot CPU forward kinematics and RNEA;
 - an optional TinyXML2-based URDF loader;
 - optional Pinocchio comparison tests using either a pre-built or fetched
   Pinocchio reference build.
@@ -94,7 +95,13 @@ The runtime model stores one body/joint record per link, with body zero as the
 fixed root. Parent indices precede child indices. Joint axes are normalized and
 expressed in the joint/child frame at zero configuration.
 
-`SO3` currently uses a `Mat3` representation. That is an implementation
-choice, not a restriction of the manifold API: the API is expressed in group
-operations and tangent vectors so a quaternion-backed representation can be
-added later without changing the rigid-body mathematics.
+Joint configuration storage uses one scalar for revolute/prismatic joints, a
+unit quaternion in `(w, x, y, z)` order for spherical joints, and
+`(translation[3], quaternion[4])` for free joints. Free-joint tangent vectors
+use `(angular[3], linear[3])`, matching Articulus' `SpatialMotion` order.
+Pinocchio comparisons remap these coordinates to its conventions.
+
+`SO3` uses `Mat3` for spatial transforms because transforms are applied to
+vectors frequently and the fixed-size matrix is straightforward for SIMD and
+CUDA. Joint configurations use quaternions to avoid storing redundant nine-
+scalar rotation matrices; both representations expose the same manifold API.

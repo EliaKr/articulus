@@ -24,7 +24,15 @@ struct BatchState {
           q(static_cast<std::size_t>(nq) * batch_size),
           qd(static_cast<std::size_t>(nv) * batch_size),
           qdd(static_cast<std::size_t>(nv) * batch_size),
-          tau(static_cast<std::size_t>(nv) * batch_size) {}
+          tau(static_cast<std::size_t>(nv) * batch_size) {
+        std::vector<T> neutral(static_cast<std::size_t>(nq));
+        model.neutral_configuration(neutral.data());
+        for (int coordinate = 0; coordinate < nq; ++coordinate) {
+            for (int env = 0; env < batch_size; ++env) {
+                q_at(coordinate)[env] = neutral[coordinate];
+            }
+        }
+    }
 
     T* q_at(int dof) { return q.data() + static_cast<std::size_t>(dof) * batch_size; }
     T* qd_at(int dof) { return qd.data() + static_cast<std::size_t>(dof) * batch_size; }

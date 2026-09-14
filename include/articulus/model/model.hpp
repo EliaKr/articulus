@@ -1,20 +1,16 @@
 #pragma once
 
+#include <articulus/model/joint.hpp>
 #include <articulus/spatial/inertia.hpp>
 
 #include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace articulus {
-
-enum class JointType : std::uint8_t {
-    Fixed = 0,
-    Revolute = 1,
-    Prismatic = 2,
-};
 
 template<class T>
 struct ModelView {
@@ -22,10 +18,9 @@ struct ModelView {
     int nq{};
     int nv{};
     const std::int32_t* parent{};
-    const std::uint8_t* joint_type{};
+    const JointModelView<T>* joint_models{};
     const SpatialTransform<T>* Xtree{};
     const SpatialInertia<T>* inertia{};
-    const Vec3<T>* axis{};
     const std::int32_t* q_index{};
     const std::int32_t* v_index{};
     Vec3<T> gravity{T(0), T(0), T(-9.81)};
@@ -43,8 +38,8 @@ public:
             throw std::logic_error("Articulus models may only have one root");
         }
         return add_body_internal(
-            std::move(name), -1, JointType::Fixed, SpatialTransform<T>::identity(),
-            Vec3<T>{}, root_inertia);
+            std::move(name), -1, JointModel<T>::fixed().view(), SpatialTransform<T>::identity(),
+            root_inertia);
     }
 
     int add_body(
@@ -54,15 +49,38 @@ public:
         const SE3<T>& child_to_parent_at_zero,
         const Vec3<T>& axis,
         const SpatialInertia<T>& inertia = SpatialInertia<T>{}) {
+        return add_body(
+            std::move(name), parent, JointModel<T>(type, axis),
+            child_to_parent_at_zero, inertia);
+    }
+
+    int add_body(
+        std::string name,
+        int parent,
+        const JointModel<T>& joint,
+        const SE3<T>& child_to_parent_at_zero,
+        const SpatialInertia<T>& inertia = SpatialInertia<T>{}) {
         if (parent < 0 || parent >= num_bodies()) {
             throw std::out_of_range("Articulus joint parent is not a valid body");
         }
-        if (type == JointType::Fixed && (axis.squared_norm() != T(0))) {
+        JointModelView<T> descriptor = joint.view();
+        if (descriptor.type == JointType::Fixed && descriptor.axis.squared_norm() != T(0)) {
             throw std::invalid_argument("Fixed joints cannot have a joint axis");
         }
+        if ((descriptor.type == JointType::Revolute || descriptor.type == JointType::Prismatic)
+            && descriptor.axis.squared_norm() == T(0)) {
+            throw std::invalid_argument("Scalar joints require a non-zero joint axis");
+        }
+        if ((descriptor.type == JointType::Spherical || descriptor.type == JointType::Free)
+            && descriptor.axis.squared_norm() != T(0)) {
+            throw std::invalid_argument("Manifold joints cannot have a scalar joint axis");
+        }
+        if (descriptor.type == JointType::Revolute || descriptor.type == JointType::Prismatic) {
+            descriptor.axis = descriptor.axis.normalized();
+        }
         return add_body_internal(
-            std::move(name), parent, type,
-            SpatialTransform<T>::from_pose(child_to_parent_at_zero), axis, inertia);
+            std::move(name), parent, descriptor,
+            SpatialTransform<T>::from_pose(child_to_parent_at_zero), inertia);
     }
 
     void set_gravity(const Vec3<T>& gravity) { gravity_ = gravity; }
@@ -80,10 +98,9 @@ public:
     }
 
     const std::vector<std::int32_t>& parent() const { return parent_; }
-    const std::vector<std::uint8_t>& joint_type() const { return joint_type_; }
+    const std::vector<JointModelView<T>>& joint_models() const { return joint_models_; }
     const std::vector<SpatialTransform<T>>& Xtree() const { return Xtree_; }
     const std::vector<SpatialInertia<T>>& inertia() const { return inertia_; }
-    const std::vector<Vec3<T>>& axis() const { return axis_; }
     const std::vector<std::int32_t>& q_index() const { return q_index_; }
     const std::vector<std::int32_t>& v_index() const { return v_index_; }
     const Vec3<T>& gravity() const { return gravity_; }
@@ -91,9 +108,18 @@ public:
     ModelView<T> view() const {
         return {
             num_bodies(), nq_, nv_,
-            parent_.data(), joint_type_.data(), Xtree_.data(), inertia_.data(),
-            axis_.data(), q_index_.data(), v_index_.data(), gravity_,
+            parent_.data(), joint_models_.data(), Xtree_.data(), inertia_.data(),
+            q_index_.data(), v_index_.data(), gravity_,
         };
+    }
+
+    void neutral_configuration(T* configuration) const {
+        for (int i = 0; i < num_bodies(); ++i) {
+            const int qi = q_index_[i];
+            if (qi >= 0) {
+                joint_models_[i].neutral_configuration(configuration + qi);
+            }
+        }
     }
 
     template<class U>
@@ -113,8 +139,10 @@ public:
                 result.add_root(names_[i], I);
             } else {
                 result.add_body(
-                    names_[i], parent_[i], static_cast<JointType>(joint_type_[i]),
-                    x.to_pose(), cast_vec<U>(axis_[i]), I);
+                    names_[i], parent_[i],
+                    JointModel<U>(static_cast<JointType>(joint_models_[i].type),
+                                  cast_vec<U>(joint_models_[i].axis)),
+                    x.to_pose(), I);
             }
         }
         return result;
@@ -138,34 +166,32 @@ private:
     int add_body_internal(
         std::string name,
         int parent,
-        JointType type,
+        const JointModelView<T>& joint,
         const SpatialTransform<T>& xtree,
-        const Vec3<T>& axis,
         const SpatialInertia<T>& inertia) {
         if (name_to_index_.find(name) != name_to_index_.end()) {
             throw std::invalid_argument("Duplicate Articulus body: " + name);
         }
         const int index = num_bodies();
-        const int dofs = type == JointType::Fixed ? 0 : 1;
+        const int nq = joint.nq();
+        const int nv = joint.nv();
         parent_.push_back(parent);
-        joint_type_.push_back(static_cast<std::uint8_t>(type));
+        joint_models_.push_back(joint);
         Xtree_.push_back(xtree);
         inertia_.push_back(inertia);
-        axis_.push_back(axis);
-        q_index_.push_back(dofs == 0 ? -1 : nq_);
-        v_index_.push_back(dofs == 0 ? -1 : nv_);
+        q_index_.push_back(nq == 0 ? -1 : nq_);
+        v_index_.push_back(nv == 0 ? -1 : nv_);
         names_.push_back(std::move(name));
         name_to_index_[names_.back()] = index;
-        nq_ += dofs;
-        nv_ += dofs;
+        nq_ += nq;
+        nv_ += nv;
         return index;
     }
 
     std::vector<std::int32_t> parent_;
-    std::vector<std::uint8_t> joint_type_;
+    std::vector<JointModelView<T>> joint_models_;
     std::vector<SpatialTransform<T>> Xtree_;
     std::vector<SpatialInertia<T>> inertia_;
-    std::vector<Vec3<T>> axis_;
     std::vector<std::int32_t> q_index_;
     std::vector<std::int32_t> v_index_;
     std::vector<std::string> names_;

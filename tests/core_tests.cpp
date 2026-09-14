@@ -107,6 +107,83 @@ void test_float_and_batch_types() {
     expect(std::isfinite(tau[0]), "float RNEA");
 }
 
+void test_joint_models_and_variable_dimensions() {
+    using T = double;
+    const auto spherical = articulus::JointModel<T>::spherical().view();
+    const auto free_joint = articulus::JointModel<T>::free().view();
+    expect(spherical.nq() == 4 && spherical.nv() == 3, "spherical dimensions");
+    expect(free_joint.nq() == 7 && free_joint.nv() == 6, "free-joint dimensions");
+
+    const articulus::Vec3<T> rotation_vector{0.2, -0.1, 0.3};
+    const articulus::Quaternion<T> quaternion =
+        articulus::Quaternion<T>::exp(rotation_vector);
+    const T spherical_q[] = {quaternion.w, quaternion.x, quaternion.y, quaternion.z};
+    const auto spherical_pose = spherical.pose(spherical_q);
+    expect_near((spherical_pose.rotation.log() - rotation_vector).norm(), 0.0, 1e-10,
+                "spherical pose");
+
+    const T spherical_velocity[] = {0.4, -0.2, 0.1};
+    T spherical_next[4]{};
+    spherical.integrate(spherical_q, spherical_velocity, 0.01, spherical_next);
+    T spherical_difference[3]{};
+    spherical.difference(spherical_q, spherical_next, spherical_difference);
+    for (int i = 0; i < 3; ++i) {
+        expect_near(spherical_difference[i], 0.01 * spherical_velocity[i], 1e-10,
+                    "spherical integrate/difference");
+    }
+
+    const articulus::Vec3<T> free_rotation{0.1, 0.2, -0.15};
+    const articulus::Quaternion<T> free_quaternion =
+        articulus::Quaternion<T>::exp(free_rotation);
+    const T free_q[] = {
+        0.5, -0.2, 0.7,
+        free_quaternion.w, free_quaternion.x, free_quaternion.y, free_quaternion.z,
+    };
+    const T free_velocity[] = {0.2, -0.3, 0.1, 0.4, 0.1, -0.2};
+    T free_next[7]{};
+    free_joint.integrate(free_q, free_velocity, 0.02, free_next);
+    T free_difference[6]{};
+    free_joint.difference(free_q, free_next, free_difference);
+    for (int i = 0; i < 6; ++i) {
+        expect_near(free_difference[i], 0.02 * free_velocity[i], 1e-10,
+                    "free-joint integrate/difference");
+    }
+
+    articulus::Model<T> model;
+    model.add_root();
+    model.add_body(
+        "ball", 0, articulus::JointModel<T>::spherical(),
+        articulus::SE3<T>::identity());
+    model.add_body(
+        "floating", 1, articulus::JointModel<T>::free(),
+        articulus::SE3<T>{articulus::SO3<T>::identity(), {0.3, 0.0, 0.0}});
+    expect(model.nq() == 11 && model.nv() == 9, "model variable dimensions");
+    expect(model.q_index()[1] == 0 && model.v_index()[1] == 0, "spherical offsets");
+    expect(model.q_index()[2] == 4 && model.v_index()[2] == 3, "free-joint offsets");
+
+    T q[11]{};
+    model.neutral_configuration(q);
+    expect_near(q[0], 1.0, 1e-12, "spherical neutral quaternion");
+    expect_near(q[7], 1.0, 1e-12, "free-joint neutral quaternion");
+    for (int i = 0; i < 4; ++i) {
+        q[i] = spherical_q[i];
+    }
+    q[4] = 0.2;
+    q[5] = -0.1;
+    q[6] = 0.4;
+    for (int i = 0; i < 4; ++i) {
+        q[7 + i] = spherical_q[i];
+    }
+    const T qd[9] = {0.1, -0.2, 0.3, 0.2, -0.1, 0.4, -0.3, 0.2, 0.1};
+    const T qdd[9] = {-0.2, 0.1, 0.3, 0.1, 0.2, -0.2, 0.3, -0.1, 0.2};
+    T tau[9]{};
+    articulus::SingleWorkspace<T> workspace(model);
+    articulus::rnea(model, q, qd, qdd, tau, workspace);
+    for (T value : tau) {
+        expect(std::isfinite(value), "variable-dimension RNEA");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -114,6 +191,7 @@ int main() {
         test_spatial_math();
         test_one_link_rnea();
         test_float_and_batch_types();
+        test_joint_models_and_variable_dimensions();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return EXIT_FAILURE;

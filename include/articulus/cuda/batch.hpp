@@ -44,22 +44,20 @@ public:
     explicit DeviceModel(const Model<T>& model) : njoints_(model.num_bodies()) {
         const ModelView<T> host = model.view();
         d_parent_ = detail::allocate<std::int32_t>(njoints_);
-        d_joint_type_ = detail::allocate<std::uint8_t>(njoints_);
+        d_joint_models_ = detail::allocate<JointModelView<T>>(njoints_);
         d_Xtree_ = detail::allocate<SpatialTransform<T>>(njoints_);
         d_inertia_ = detail::allocate<SpatialInertia<T>>(njoints_);
-        d_axis_ = detail::allocate<Vec3<T>>(njoints_);
         d_q_index_ = detail::allocate<std::int32_t>(njoints_);
         d_v_index_ = detail::allocate<std::int32_t>(njoints_);
         detail::copy_to_device(d_parent_, host.parent, njoints_);
-        detail::copy_to_device(d_joint_type_, host.joint_type, njoints_);
+        detail::copy_to_device(d_joint_models_, host.joint_models, njoints_);
         detail::copy_to_device(d_Xtree_, host.Xtree, njoints_);
         detail::copy_to_device(d_inertia_, host.inertia, njoints_);
-        detail::copy_to_device(d_axis_, host.axis, njoints_);
         detail::copy_to_device(d_q_index_, host.q_index, njoints_);
         detail::copy_to_device(d_v_index_, host.v_index, njoints_);
         view_ = {
             host.njoints, host.nq, host.nv,
-            d_parent_, d_joint_type_, d_Xtree_, d_inertia_, d_axis_, d_q_index_, d_v_index_, host.gravity
+            d_parent_, d_joint_models_, d_Xtree_, d_inertia_, d_q_index_, d_v_index_, host.gravity
         };
     }
 
@@ -68,10 +66,9 @@ public:
 
     ~DeviceModel() {
         cudaFree(d_parent_);
-        cudaFree(d_joint_type_);
+        cudaFree(d_joint_models_);
         cudaFree(d_Xtree_);
         cudaFree(d_inertia_);
-        cudaFree(d_axis_);
         cudaFree(d_q_index_);
         cudaFree(d_v_index_);
     }
@@ -81,10 +78,9 @@ public:
 private:
     int njoints_{};
     std::int32_t* d_parent_{};
-    std::uint8_t* d_joint_type_{};
+    JointModelView<T>* d_joint_models_{};
     SpatialTransform<T>* d_Xtree_{};
     SpatialInertia<T>* d_inertia_{};
-    Vec3<T>* d_axis_{};
     std::int32_t* d_q_index_{};
     std::int32_t* d_v_index_{};
     ModelView<T> view_{};

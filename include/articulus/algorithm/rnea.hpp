@@ -15,12 +15,11 @@ void rnea(
     detail::compute_kinematics(model, q, workspace);
 
     for (int i = 0; i < model.njoints; ++i) {
-        const auto type = static_cast<JointType>(model.joint_type[i]);
         const SpatialMotion<T> vj = model.v_index[i] >= 0
-            ? detail::joint_motion(type, model.axis[i], qd[model.v_index[i]])
+            ? model.joint_models[i].motion(qd + model.v_index[i])
             : SpatialMotion<T>{};
         const SpatialMotion<T> qdd_motion = model.v_index[i] >= 0
-            ? detail::joint_motion(type, model.axis[i], qdd[model.v_index[i]])
+            ? model.joint_models[i].motion(qdd + model.v_index[i])
             : SpatialMotion<T>{};
 
         const int parent = model.parent[i];
@@ -40,11 +39,13 @@ void rnea(
     }
 
     for (int i = model.njoints - 1; i >= 0; --i) {
-        const auto type = static_cast<JointType>(model.joint_type[i]);
         const int vi = model.v_index[i];
         if (vi >= 0) {
-            const SpatialMotion<T> S = detail::joint_motion(type, model.axis[i], T(1));
-            tau[vi] = S.angular.dot(workspace.f[i].torque) + S.linear.dot(workspace.f[i].force);
+            for (int column = 0; column < model.joint_models[i].nv(); ++column) {
+                const SpatialMotion<T> S = model.joint_models[i].motion_subspace(column);
+                tau[vi + column] =
+                    S.angular.dot(workspace.f[i].torque) + S.linear.dot(workspace.f[i].force);
+            }
         }
         const int parent = model.parent[i];
         if (parent >= 0) {

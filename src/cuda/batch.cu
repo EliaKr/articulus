@@ -11,10 +11,15 @@ __global__ void forward_kinematics_kernel(ModelView<T> model, BatchWorkspaceView
         return;
     }
     for (int i = 0; i < model.njoints; ++i) {
-        const auto type = static_cast<JointType>(model.joint_type[i]);
         const int qi = model.q_index[i];
-        const T coordinate = qi >= 0 ? q[qi * workspace.batch_size + env] : T(0);
-        const SE3<T> motion = articulus::detail::joint_pose(type, model.axis[i], coordinate);
+        T configuration[7]{};
+        if (qi >= 0) {
+            for (int coordinate = 0; coordinate < model.joint_models[i].nq(); ++coordinate) {
+                configuration[coordinate] =
+                    q[(qi + coordinate) * workspace.batch_size + env];
+            }
+        }
+        const SE3<T> motion = model.joint_models[i].pose(configuration);
         const SE3<T> local = model.Xtree[i].to_pose() * motion;
         const std::size_t index = static_cast<std::size_t>(i) * workspace.batch_size + env;
         workspace.Xup[index] = SpatialTransform<T>::from_pose(local);
@@ -40,10 +45,15 @@ __global__ void rnea_kernel(
 
     for (int i = 0; i < model.njoints; ++i) {
         const std::size_t index = static_cast<std::size_t>(i) * workspace.batch_size + env;
-        const auto type = static_cast<JointType>(model.joint_type[i]);
         const int qi = model.q_index[i];
-        const T coordinate = qi >= 0 ? q[qi * workspace.batch_size + env] : T(0);
-        const SE3<T> motion = articulus::detail::joint_pose(type, model.axis[i], coordinate);
+        T configuration[7]{};
+        if (qi >= 0) {
+            for (int coordinate = 0; coordinate < model.joint_models[i].nq(); ++coordinate) {
+                configuration[coordinate] =
+                    q[(qi + coordinate) * workspace.batch_size + env];
+            }
+        }
+        const SE3<T> motion = model.joint_models[i].pose(configuration);
         const SE3<T> local = model.Xtree[i].to_pose() * motion;
         workspace.Xup[index] = SpatialTransform<T>::from_pose(local);
         const int parent = model.parent[i];
@@ -52,10 +62,16 @@ __global__ void rnea_kernel(
             : local;
 
         const int vi = model.v_index[i];
-        const T velocity = vi >= 0 ? qd[vi * workspace.batch_size + env] : T(0);
-        const T acceleration = vi >= 0 ? qdd[vi * workspace.batch_size + env] : T(0);
-        const SpatialMotion<T> vj = articulus::detail::joint_motion(type, model.axis[i], velocity);
-        const SpatialMotion<T> qdd_motion = articulus::detail::joint_motion(type, model.axis[i], acceleration);
+        T velocity[6]{};
+        T acceleration[6]{};
+        if (vi >= 0) {
+            for (int coordinate = 0; coordinate < model.joint_models[i].nv(); ++coordinate) {
+                velocity[coordinate] = qd[(vi + coordinate) * workspace.batch_size + env];
+                acceleration[coordinate] = qdd[(vi + coordinate) * workspace.batch_size + env];
+            }
+        }
+        const SpatialMotion<T> vj = model.joint_models[i].motion(velocity);
+        const SpatialMotion<T> qdd_motion = model.joint_models[i].motion(acceleration);
         const SpatialMotion<T> parent_velocity = parent >= 0
             ? workspace.v[static_cast<std::size_t>(parent) * workspace.batch_size + env]
             : SpatialMotion<T>{};
@@ -74,12 +90,14 @@ __global__ void rnea_kernel(
 
     for (int i = model.njoints - 1; i >= 0; --i) {
         const std::size_t index = static_cast<std::size_t>(i) * workspace.batch_size + env;
-        const auto type = static_cast<JointType>(model.joint_type[i]);
         const int vi = model.v_index[i];
         if (vi >= 0) {
-            const SpatialMotion<T> S = articulus::detail::joint_motion(type, model.axis[i], T(1));
-            tau[vi * workspace.batch_size + env] =
-                S.angular.dot(workspace.f[index].torque) + S.linear.dot(workspace.f[index].force);
+            for (int column = 0; column < model.joint_models[i].nv(); ++column) {
+                const SpatialMotion<T> S = model.joint_models[i].motion_subspace(column);
+                tau[(vi + column) * workspace.batch_size + env] =
+                    S.angular.dot(workspace.f[index].torque)
+                    + S.linear.dot(workspace.f[index].force);
+            }
         }
         const int parent = model.parent[i];
         if (parent >= 0) {

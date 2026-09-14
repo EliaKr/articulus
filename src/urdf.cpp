@@ -102,6 +102,12 @@ JointType joint_type(const JointRecord& joint) {
     if (joint.type == "prismatic") {
         return JointType::Prismatic;
     }
+    if (joint.type == "spherical") {
+        return JointType::Spherical;
+    }
+    if (joint.type == "floating") {
+        return JointType::Free;
+    }
     throw std::runtime_error("Unsupported URDF joint type: " + joint.type);
 }
 
@@ -164,8 +170,12 @@ Model<double> parse(std::string_view xml) {
             throw std::runtime_error("URDF joint references an unknown link");
         }
         record.origin = origin_pose(joint->FirstChildElement("origin"));
-        record.axis = vector_attribute(joint->FirstChildElement("axis"), "xyz", {1.0, 0.0, 0.0}).normalized();
-        if (record.axis.squared_norm() == 0.0 && record.type != "fixed") {
+        const bool has_scalar_axis = record.type == "revolute"
+            || record.type == "continuous" || record.type == "prismatic";
+        record.axis = vector_attribute(
+            joint->FirstChildElement("axis"), "xyz",
+            has_scalar_axis ? Vec3<double>{1.0, 0.0, 0.0} : Vec3<double>{}).normalized();
+        if (record.axis.squared_norm() == 0.0 && has_scalar_axis) {
             throw std::runtime_error("Non-fixed URDF joint has a zero axis");
         }
         is_child[link_index.at(record.child)] = true;
@@ -204,7 +214,7 @@ Model<double> parse(std::string_view xml) {
                 body_index.at(joint.parent),
                 joint_type(joint),
                 joint.origin,
-                joint.type == "fixed" ? Vec3<double>{} : joint.axis,
+                joint.axis,
                 links[link_index.at(joint.child)].inertia);
             body_index.emplace(joint.child, index);
             added[i] = true;

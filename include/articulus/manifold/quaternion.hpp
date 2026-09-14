@@ -1,0 +1,137 @@
+#pragma once
+
+#include <articulus/math/mat3.hpp>
+
+#include <cmath>
+
+namespace articulus {
+
+// Unit quaternions are used for joint configuration storage.  The scalar is
+// first: q = w + xi + yj + zk.  They represent the same active rotation as
+// SO3 and are normalized at the boundary where configurations are consumed.
+template<class T>
+struct Quaternion {
+    T w{T(1)};
+    T x{};
+    T y{};
+    T z{};
+
+    ARTICULUS_HD constexpr Quaternion() = default;
+    ARTICULUS_HD constexpr Quaternion(T w_, T x_, T y_, T z_)
+        : w(w_), x(x_), y(y_), z(z_) {}
+
+    ARTICULUS_HD static constexpr Quaternion identity() { return {}; }
+
+    ARTICULUS_HD static Quaternion exp(const Vec3<T>& tangent) {
+        const T half_angle = tangent.norm() * T(0.5);
+        if (half_angle < T(1e-7)) {
+            return Quaternion(T(1), tangent.x * T(0.5), tangent.y * T(0.5), tangent.z * T(0.5))
+                .normalized();
+        }
+        using std::cos;
+        using std::sin;
+        const T scale = sin(half_angle) / (T(2) * half_angle);
+        return {cos(half_angle), tangent.x * scale, tangent.y * scale, tangent.z * scale};
+    }
+
+    ARTICULUS_HD static Quaternion from_matrix(const Mat3<T>& matrix) {
+        using std::sqrt;
+        const T trace = matrix.trace();
+        Quaternion result;
+        if (trace > T(0)) {
+            const T scale = sqrt(trace + T(1)) * T(2);
+            result.w = scale * T(0.25);
+            result.x = (matrix(2, 1) - matrix(1, 2)) / scale;
+            result.y = (matrix(0, 2) - matrix(2, 0)) / scale;
+            result.z = (matrix(1, 0) - matrix(0, 1)) / scale;
+        } else if (matrix(0, 0) > matrix(1, 1) && matrix(0, 0) > matrix(2, 2)) {
+            const T scale = sqrt(T(1) + matrix(0, 0) - matrix(1, 1) - matrix(2, 2)) * T(2);
+            result.w = (matrix(2, 1) - matrix(1, 2)) / scale;
+            result.x = scale * T(0.25);
+            result.y = (matrix(0, 1) + matrix(1, 0)) / scale;
+            result.z = (matrix(0, 2) + matrix(2, 0)) / scale;
+        } else if (matrix(1, 1) > matrix(2, 2)) {
+            const T scale = sqrt(T(1) + matrix(1, 1) - matrix(0, 0) - matrix(2, 2)) * T(2);
+            result.w = (matrix(0, 2) - matrix(2, 0)) / scale;
+            result.x = (matrix(0, 1) + matrix(1, 0)) / scale;
+            result.y = scale * T(0.25);
+            result.z = (matrix(1, 2) + matrix(2, 1)) / scale;
+        } else {
+            const T scale = sqrt(T(1) + matrix(2, 2) - matrix(0, 0) - matrix(1, 1)) * T(2);
+            result.w = (matrix(1, 0) - matrix(0, 1)) / scale;
+            result.x = (matrix(0, 2) + matrix(2, 0)) / scale;
+            result.y = (matrix(1, 2) + matrix(2, 1)) / scale;
+            result.z = scale * T(0.25);
+        }
+        return result.normalized();
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE T squared_norm() const {
+        return w * w + x * x + y * y + z * z;
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE Quaternion normalized() const {
+        using std::sqrt;
+        const T length = sqrt(squared_norm());
+        return length > T(0) ? Quaternion(w / length, x / length, y / length, z / length)
+                             : identity();
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE Quaternion conjugate() const {
+        return {w, -x, -y, -z};
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE Vec3<T> log() const {
+        Quaternion value = normalized();
+        if (value.w < T(0)) {
+            value = {-value.w, -value.x, -value.y, -value.z};
+        }
+        using std::acos;
+        const T vector_norm = sqrt_value(value.x * value.x + value.y * value.y + value.z * value.z);
+        if (vector_norm < T(1e-7)) {
+            return {T(2) * value.x, T(2) * value.y, T(2) * value.z};
+        }
+        const T angle = T(2) * acos(clamp_value(value.w, T(-1), T(1)));
+        const T scale = angle / vector_norm;
+        return {value.x * scale, value.y * scale, value.z * scale};
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3<T> matrix() const {
+        const Quaternion value = normalized();
+        const T xx = value.x * value.x;
+        const T yy = value.y * value.y;
+        const T zz = value.z * value.z;
+        const T xy = value.x * value.y;
+        const T xz = value.x * value.z;
+        const T yz = value.y * value.z;
+        const T wx = value.w * value.x;
+        const T wy = value.w * value.y;
+        const T wz = value.w * value.z;
+        return {
+            T(1) - T(2) * (yy + zz), T(2) * (xy - wz), T(2) * (xz + wy),
+            T(2) * (xy + wz), T(1) - T(2) * (xx + zz), T(2) * (yz - wx),
+            T(2) * (xz - wy), T(2) * (yz + wx), T(1) - T(2) * (xx + yy),
+        };
+    }
+
+    ARTICULUS_HD ARTICULUS_FORCEINLINE Quaternion operator*(const Quaternion& other) const {
+        return {
+            w * other.w - x * other.x - y * other.y - z * other.z,
+            w * other.x + x * other.w + y * other.z - z * other.y,
+            w * other.y - x * other.z + y * other.w + z * other.x,
+            w * other.z + x * other.y - y * other.x + z * other.w,
+        };
+    }
+
+private:
+    ARTICULUS_HD static T sqrt_value(T value) {
+        using std::sqrt;
+        return sqrt(value);
+    }
+
+    ARTICULUS_HD static T clamp_value(T value, T low, T high) {
+        return value < low ? low : (value > high ? high : value);
+    }
+};
+
+} // namespace articulus
