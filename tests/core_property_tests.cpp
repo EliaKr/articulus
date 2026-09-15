@@ -355,6 +355,26 @@ namespace
                 pose.inverse() * pose, articulus::SE3<T>::identity(), 4e-9, "SE(3) inverse edge");
         }
 
+        const std::array<articulus::Vec3<T>, 3> se3_near_pi_axes = {
+            articulus::Vec3<T> { 1.0, 2.0, -3.0 }.normalized(),
+            articulus::Vec3<T> { -4.0, 1.0, 2.0 }.normalized(),
+            articulus::Vec3<T> { 0.2, -0.9, 0.4 }.normalized(),
+        };
+        for (const auto& axis : se3_near_pi_axes) {
+            for (const T distance : { 1e-4, 1e-6, 1e-8, 1e-10 }) {
+                const articulus::Twist6<T> tangent { axis * (pi - distance),
+                    { 2.5, -1.75, 0.625 } };
+                const articulus::SE3<T> pose = articulus::SE3<T>::exp(tangent);
+                const articulus::Twist6<T> recovered = pose.log();
+                expect_vec_near(recovered.angular, tangent.angular, 3e-8,
+                    "SE(3) arbitrary near-pi angular logarithm");
+                expect_vec_near(recovered.linear, tangent.linear, 3e-8,
+                    "SE(3) arbitrary near-pi linear logarithm");
+                expect_pose_near(articulus::SE3<T>::exp(recovered), pose, 3e-10,
+                    "SE(3) arbitrary near-pi reconstruction");
+            }
+        }
+
         for (int iteration = 0; iteration < 512; ++iteration) {
             const articulus::Twist6<T> first_tangent {
                 random.axis() * random.uniform(-pi + 1e-6, pi - 1e-6), random.vector(-2.0, 2.0)
@@ -370,6 +390,24 @@ namespace
             const articulus::Twist6<T> probe { random.vector(-1.0, 1.0), random.vector(-1.0, 1.0) };
             expect_twist_near((first * second).adjoint(probe), first.adjoint(second.adjoint(probe)),
                 3e-12, "SE(3) adjoint composition");
+        }
+    }
+
+    void test_se3_float_log_edges()
+    {
+        using T = float;
+        const T float_pi = static_cast<T>(pi);
+        const articulus::Vec3<T> axis = articulus::Vec3<T> { 1.0F, -2.0F, 3.0F }.normalized();
+        const std::array<T, 5> angles { 0.0F, 1e-7F, 1e-5F, 1e-3F, float_pi - 1e-5F };
+
+        for (const T angle : angles) {
+            const articulus::Twist6<T> tangent { axis * angle, { 2.5F, -1.75F, 0.625F } };
+            const articulus::SE3<T> pose = articulus::SE3<T>::exp(tangent);
+            const articulus::Twist6<T> recovered = pose.log();
+            const articulus::SE3<T> reconstructed = articulus::SE3<T>::exp(recovered);
+            expect_pose_near(reconstructed, pose, 2e-5F, "SE(3) float exp/log edge");
+            expect_vec_near(
+                recovered.linear, tangent.linear, 2e-5F, "SE(3) float linear logarithm edge");
         }
     }
 
@@ -827,6 +865,7 @@ int main()
         test_vectors_and_matrices();
         test_so2_so3_and_quaternion_edges();
         test_se2_and_se3_manifolds();
+        test_se3_float_log_edges();
         test_spatial_identities();
         test_joint_manifold_properties();
         test_model_algorithms_and_edges();

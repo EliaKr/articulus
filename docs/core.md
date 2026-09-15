@@ -131,7 +131,9 @@ non-negative scalar representative, so `q` and `-q` denote the same rotation.
 `Quaternion::log` uses `atan2` and a small-angle Taylor expansion. `SO3::log`
 operates directly on the matrix: it uses the antisymmetric part and `atan2` in
 the regular case, a Taylor expansion near identity, and diagonal-based axis
-recovery near pi.
+recovery near pi. `SE3::log` applies the corresponding inverse translational
+Jacobian with a small-angle Taylor expansion and a stable `1-cos(theta)` form
+near pi, so rotational and translational components remain coupled correctly.
 
 ## Joint collection and layouts
 

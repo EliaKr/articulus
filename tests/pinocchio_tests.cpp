@@ -5,6 +5,7 @@
 #include <pinocchio/algorithm/rnea.hpp>
 #include <pinocchio/multibody.hpp>
 #include <pinocchio/parsers/urdf.hpp>
+#include <pinocchio/spatial.hpp>
 
 #include <array>
 #include <cmath>
@@ -17,6 +18,8 @@
 
 namespace
 {
+
+    constexpr double pi = 3.141592653589793238462643383279502884;
 
     const char* robot_xml = R"xml(
 <robot name="articulus_pinocchio_test">
@@ -366,6 +369,43 @@ namespace
         }
     }
 
+    void test_se3_log_against_pinocchio()
+    {
+        using T = double;
+        const std::array<articulus::Vec3<T>, 3> axes = {
+            articulus::Vec3<T> { 1.0, 2.0, -3.0 }.normalized(),
+            articulus::Vec3<T> { -4.0, 1.0, 2.0 }.normalized(),
+            articulus::Vec3<T> { 0.2, -0.9, 0.4 }.normalized(),
+        };
+        const std::array<T, 6> angles { 0.0, 1e-7, 1e-4, 0.8, -2.4, pi - 1e-2 };
+
+        for (std::size_t i = 0; i < axes.size(); ++i) {
+            for (const T angle : angles) {
+                const articulus::SE3<T> pose {
+                    articulus::SO3<T>::exp(axes[i] * angle),
+                    { 0.35 + 0.2 * i, -1.1 + 0.15 * angle, 2.0 - 0.1 * i },
+                };
+                const pinocchio::SE3 pin_pose(
+                    to_eigen(pose.rotation.matrix()), to_eigen(pose.translation));
+                const articulus::Twist6<T> actual = pose.log();
+                const pinocchio::Motion expected = pinocchio::log6(pin_pose);
+
+                expect_near(actual.angular.x, expected.angular()[0], 2e-9,
+                    "SE(3) angular logarithm differs from Pinocchio");
+                expect_near(actual.angular.y, expected.angular()[1], 2e-9,
+                    "SE(3) angular logarithm differs from Pinocchio");
+                expect_near(actual.angular.z, expected.angular()[2], 2e-9,
+                    "SE(3) angular logarithm differs from Pinocchio");
+                expect_near(actual.linear.x, expected.linear()[0], 2e-9,
+                    "SE(3) linear logarithm differs from Pinocchio");
+                expect_near(actual.linear.y, expected.linear()[1], 2e-9,
+                    "SE(3) linear logarithm differs from Pinocchio");
+                expect_near(actual.linear.z, expected.linear()[2], 2e-9,
+                    "SE(3) linear logarithm differs from Pinocchio");
+            }
+        }
+    }
+
 } // namespace
 
 int main()
@@ -393,6 +433,7 @@ int main()
         for (int i = 0; i < 2; ++i) {
             expect_near(articulus_tau[i], pin_tau[i], 1e-9, "RNEA differs from Pinocchio");
         }
+        test_se3_log_against_pinocchio();
         test_manifold_joints_against_pinocchio();
         test_random_scalar_chain_against_pinocchio();
     } catch (const std::exception& error) {

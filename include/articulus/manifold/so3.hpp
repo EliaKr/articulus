@@ -25,7 +25,7 @@ namespace articulus
 
             T a;
             T b;
-            if (theta2 < T(1e-12)) {
+            if (theta2 < T(1e-4)) {
                 a = T(1) - theta2 / T(6);
                 b = T(0.5) - theta2 / T(24);
             } else {
@@ -83,7 +83,7 @@ namespace articulus
             }
 
             const T theta = math::atan2(sine, cosine);
-            if (cosine < T(0) && antisymmetric_squared < T(1e-12)) {
+            if (cosine < T(0) && antisymmetric_squared < T(1e-6)) {
                 // The antisymmetric part vanishes at pi. Recover the axis from
                 // the largest diagonal component and the symmetric terms.
                 const T one_minus_cosine = T(1) - cosine;
@@ -135,7 +135,7 @@ namespace articulus
             const Mat3<T> K2 = K * K;
             T b;
             T c;
-            if (theta2 < T(1e-12)) {
+            if (theta2 < T(1e-4)) {
                 b = T(0.5) - theta2 / T(24);
                 c = T(1) / T(6) - theta2 / T(120);
             } else {
@@ -160,11 +160,13 @@ namespace articulus
             const Mat3<T> K = Mat3<T>::skew(tangent);
             const Mat3<T> K2 = K * K;
             T a;
-            if (theta2 < T(1e-12)) {
+            if (theta2 < T(1e-4)) {
                 a = T(1) / T(12) + theta2 / T(720);
             } else {
                 const T theta = math::sqrt(theta2);
-                a = T(1) / theta2 - (T(1) + math::cos(theta)) / (T(2) * theta * math::sin(theta));
+                // This form is equivalent to (1 + cos(theta)) / sin(theta),
+                // but avoids cancellation in the numerator near pi.
+                a = T(1) / theta2 - math::sin(theta) / (T(2) * theta * (T(1) - math::cos(theta)));
             }
             Mat3<T> result = Mat3<T>::identity();
             result -= K * T(0.5);

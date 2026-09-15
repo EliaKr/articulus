@@ -31,7 +31,34 @@ namespace articulus
         ARTICULUS_HD Twist6<T> log() const
         {
             const Vec3<T> angular = rotation.log();
-            return { angular, SO3<T>::left_jacobian_inverse(angular) * translation };
+            const T theta2 = angular.squared_norm();
+
+            // The inverse translational Jacobian is
+            //
+            //   J^{-1}(w) p = alpha p - 1/2 (w x p) + beta (w . p) w.
+            //
+            // Use its Taylor expansion near the identity and the equivalent
+            // 1-cos(theta) form away from it. The latter remains well
+            // conditioned as theta approaches pi.
+            T alpha;
+            T beta;
+            // This cutoff also keeps float arithmetic away from the
+            // cancellation in 1-cos(theta) and in the beta difference.
+            if (theta2 < T(1e-4)) {
+                const T theta4 = theta2 * theta2;
+                alpha = T(1) - theta2 / T(12) - theta4 / T(720);
+                beta = T(1) / T(12) + theta2 / T(720);
+            } else {
+                const T theta = math::sqrt(theta2);
+                const T sine = math::sin(theta);
+                const T one_minus_cosine = T(1) - math::cos(theta);
+                alpha = theta * sine / (T(2) * one_minus_cosine);
+                beta = T(1) / theta2 - sine / (T(2) * theta * one_minus_cosine);
+            }
+
+            const Vec3<T> linear = translation * alpha - angular.cross(translation) * T(0.5)
+                + angular * (angular.dot(translation) * beta);
+            return { angular, linear };
         }
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE SE3 inverse() const
