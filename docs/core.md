@@ -208,6 +208,10 @@ The CPU algorithms are:
   at the target body/frame origin.
 * `rnea(model, workspace, q, v, a, tau)` performs recursive Newton-Euler inverse
   dynamics. It computes joint torques in concatenated `v`/`a` order.
+* `rnea(model, workspace, q, v, a, external_forces, tau)` additionally accepts
+  one `SpatialForce<T>` per body, including the root. Each force is expressed
+  in its body frame and is treated as an applied external wrench; pass `nullptr`
+  to select the no-external-force case.
 
 The algorithms assume a valid model and correctly sized input/output storage.
 They overwrite the relevant workspace fields each call. Empty models are valid;
@@ -235,6 +239,11 @@ inside each column:
 ```text
 output[(6 * column + row) * batch_size + environment]
 ```
+
+CUDA RNEA consumes optional external forces uploaded through
+`Batch::upload_external_forces()`. The input is body-major with
+environment-fastest storage: `forces[body * batch_size + environment]`.
+`Batch::clear_external_forces()` restores the no-external-force behavior.
 
 The device model also replicates the coordinate-expanded limit arrays and a
 CUDA-safe `JointInfoView<T>` for every body. `JointInfoView<T>` contains the

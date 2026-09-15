@@ -435,6 +435,29 @@ int main()
         for (int i = 0; i < 2; ++i) {
             expect_near(articulus_tau[i], pin_tau[i], 1e-9, "RNEA differs from Pinocchio");
         }
+
+        using T = double;
+        const std::array<articulus::SpatialForce<T>, 3> external_forces = {
+            articulus::SpatialForce<T> { },
+            articulus::SpatialForce<T> { { 0.0, 0.0, 0.4 }, { 0.2, -0.1, 0.3 } },
+            articulus::SpatialForce<T> { { -0.3, 0.25, 0.15 }, { -0.4, 0.2, 0.1 } },
+        };
+        double articulus_external_tau[2] { };
+        articulus::rnea(
+            articulus_model, workspace, q, v, a, external_forces.data(), articulus_external_tau);
+
+        std::vector<pinocchio::Force> pin_external(
+            static_cast<std::size_t>(pinocchio_model.njoints), pinocchio::Force::Zero());
+        for (int body = 1; body < 3; ++body) {
+            pin_external[body] = pinocchio::Force(
+                to_eigen(external_forces[body].force), to_eigen(external_forces[body].torque));
+        }
+        const Eigen::VectorXd pin_external_tau
+            = pinocchio::rnea(pinocchio_model, data, pin_q, pin_v, pin_a, pin_external);
+        for (int i = 0; i < 2; ++i) {
+            expect_near(articulus_external_tau[i], pin_external_tau[i], 1e-9,
+                "RNEA external forces differ from Pinocchio");
+        }
         test_se3_log_against_pinocchio();
         test_manifold_joints_against_pinocchio();
         test_random_scalar_chain_against_pinocchio();

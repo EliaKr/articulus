@@ -160,6 +160,7 @@ namespace articulus::cuda
             cudaFree(c_);
             cudaFree(f_);
             cudaFree(pose_);
+            cudaFree(external_forces_);
             cudaFree(frame_pose_);
             cudaFree(body_jacobian_);
             cudaFree(jacobian_);
@@ -175,6 +176,23 @@ namespace articulus::cuda
         T* v_device() { return v_device_; }
         T* a_device() { return a_device_; }
         T* tau_device() { return tau_; }
+
+        // Forces are body-major with environment-fastest storage:
+        // forces[body * batch_size + environment]. They are expressed in the
+        // corresponding body frame, including the root at body zero.
+        void upload_external_forces(const std::vector<SpatialForce<T>>& forces)
+        {
+            const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
+            if (forces.size() != count) {
+                throw std::invalid_argument("CUDA external-force input has an incorrect size");
+            }
+            ensure_external_force_storage();
+            detail::copy_to_device(external_forces_, forces.data(), count);
+            has_external_forces_ = count != 0;
+        }
+
+        void clear_external_forces() { has_external_forces_ = false; }
+
         SE3<T>* frame_pose_device()
         {
             ensure_frame_pose_storage();
@@ -262,6 +280,8 @@ namespace articulus::cuda
         SpatialMotion<T>* c_ { };
         SpatialForce<T>* f_ { };
         SE3<T>* pose_ { };
+        SpatialForce<T>* external_forces_ { };
+        bool has_external_forces_ { false };
         SE3<T>* frame_pose_ { };
         SpatialMotion<T>* body_jacobian_ { };
         T* jacobian_ { };
@@ -272,6 +292,19 @@ namespace articulus::cuda
                 frame_pose_ = detail::allocate<SE3<T>>(
                     static_cast<std::size_t>(model_.nframes) * batch_size_);
             }
+        }
+
+        void ensure_external_force_storage()
+        {
+            if (external_forces_ == nullptr) {
+                external_forces_ = detail::allocate<SpatialForce<T>>(
+                    static_cast<std::size_t>(model_.njoints) * batch_size_);
+            }
+        }
+
+        const SpatialForce<T>* external_forces_device() const
+        {
+            return has_external_forces_ ? external_forces_ : nullptr;
         }
 
         void ensure_jacobian_storage()

@@ -127,7 +127,7 @@ namespace articulus::cuda
 
         template <class T>
         __global__ void rnea_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q,
-            const T* v, const T* a, T* tau)
+            const T* v, const T* a, const SpatialForce<T>* external_forces, T* tau)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -179,6 +179,10 @@ namespace articulus::cuda
                 const SpatialForce<T> momentum = model.inertia[i].momentum(workspace.v[index]);
                 workspace.f[index] = model.inertia[i].mul(workspace.a[index])
                     + cross_force(workspace.v[index], momentum);
+                if (external_forces != nullptr) {
+                    workspace.f[index].torque -= external_forces[index].torque;
+                    workspace.f[index].force -= external_forces[index].force;
+                }
             }
 
             for (int i = model.njoints - 1; i >= 0; --i) {
@@ -266,7 +270,8 @@ namespace articulus::cuda
         const int threads = 128;
         const int blocks = (batch.batch_size() + threads - 1) / threads;
         rnea_kernel<<<blocks, threads, 0, stream>>>(model.view(), batch.workspace_view(),
-            batch.q_device(), batch.v_device(), batch.a_device(), batch.tau_device());
+            batch.q_device(), batch.v_device(), batch.a_device(), batch.external_forces_device(),
+            batch.tau_device());
         detail::check(cudaGetLastError(), "rnea kernel launch");
     }
 

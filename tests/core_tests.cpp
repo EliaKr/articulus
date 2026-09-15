@@ -97,6 +97,21 @@ namespace
         // so gravity produces a +Y torque and the required actuator torque is
         // -Y.
         expect_near(tau[0], -19.62, 1e-10, "one-link gravity torque");
+
+        const articulus::SpatialForce<T> external_forces[] = {
+            { { 0.0, 0.0, 0.0 }, { 0.0, 0.0, 0.0 } },
+            { { 0.0, 3.0, 0.0 }, { 0.0, 0.0, 0.0 } },
+        };
+        T tau_with_external_force[] = { 0.0 };
+        articulus::rnea(model, workspace, q, v, a, external_forces, tau_with_external_force);
+        expect_near(
+            tau_with_external_force[0], -22.62, 1e-10, "one-link external torque contribution");
+
+        T tau_with_null_external_forces[] = { 0.0 };
+        articulus::rnea(model, workspace, q, v, a,
+            static_cast<const articulus::SpatialForce<T>*>(nullptr), tau_with_null_external_forces);
+        expect_near(
+            tau_with_null_external_forces[0], tau[0], 1e-10, "null external forces change RNEA");
     }
 
     void test_static_joint_collection()

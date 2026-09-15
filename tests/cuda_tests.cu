@@ -164,6 +164,8 @@ int main()
 
         constexpr int batch_size = 16;
         articulus::BatchState<float> host_state(model, batch_size);
+        std::vector<articulus::SpatialForce<float>> external_forces(
+            static_cast<std::size_t>(model.num_bodies()) * batch_size);
         for (int env = 0; env < batch_size; ++env) {
             const float scale = static_cast<float>(env);
             const auto ball_rotation = articulus::Quaternion<float>::exp(
@@ -187,11 +189,16 @@ int main()
                 host_state.a_at(coordinate)[env]
                     = -0.015F * (static_cast<float>(coordinate) - 4.0F) + 0.0005F * scale;
             }
+            external_forces[static_cast<std::size_t>(1) * batch_size + env]
+                = { { 0.02F * scale, -0.01F, 0.015F }, { 0.1F, -0.04F, 0.03F } };
+            external_forces[static_cast<std::size_t>(2) * batch_size + env]
+                = { { -0.03F, 0.025F * scale, 0.01F }, { -0.05F, 0.02F, 0.06F } };
         }
 
         articulus::cuda::DeviceModel<float> device_model(model);
         articulus::cuda::Batch<float> device_batch(device_model, batch_size);
         device_batch.upload_state(host_state);
+        device_batch.upload_external_forces(external_forces);
         articulus::cuda::rnea(device_model, device_batch);
         const cudaError_t sync_status = cudaDeviceSynchronize();
         if (sync_status != cudaSuccess) {
@@ -248,7 +255,12 @@ int main()
                 a[coordinate] = host_state.a_at(coordinate)[env];
             }
             float expected[9] { };
-            articulus::rnea(model, host_workspace, q, v, a, expected);
+            articulus::SpatialForce<float> external_force_at_body[3] { };
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                external_force_at_body[body]
+                    = external_forces[static_cast<std::size_t>(body) * batch_size + env];
+            }
+            articulus::rnea(model, host_workspace, q, v, a, external_force_at_body, expected);
             for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
                 expect_near(host_state.tau_at(coordinate)[env], expected[coordinate], 3e-3F,
                     "CUDA RNEA differs from CPU");
