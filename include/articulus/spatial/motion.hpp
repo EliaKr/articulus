@@ -37,6 +37,20 @@ namespace articulus
     }
 
     template <class T>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialMotion<T> operator*(SpatialMotion<T> value, T scalar)
+    {
+        value.angular *= scalar;
+        value.linear *= scalar;
+        return value;
+    }
+
+    template <class T>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialMotion<T> operator*(T scalar, SpatialMotion<T> value)
+    {
+        return value * scalar;
+    }
+
+    template <class T>
     ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialMotion<T> cross_motion(
         const SpatialMotion<T>& v, const SpatialMotion<T>& w)
     {

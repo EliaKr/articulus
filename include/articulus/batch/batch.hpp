@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/model/model.hpp>
+#include <articulus/spatial/matrix6.hpp>
 
 #include <cstddef>
 #include <vector>
@@ -58,6 +59,13 @@ namespace articulus
         // Frame poses use frame-major storage: frame * batch_size + environment.
         SE3<T>* frame_pose { };
         SpatialMotion<T>* body_jacobian { };
+        SpatialMotion<T>* frame_v { };
+        SpatialMotion<T>* frame_a { };
+        SpatialMatrix6<T>* articulated_inertia { };
+        SpatialForce<T>* articulated_U { };
+        SpatialForce<T>* articulated_bias { };
+        T* articulated_D_inverse { };
+        T* articulated_u { };
     };
 
     template <class T> struct BatchWorkspace

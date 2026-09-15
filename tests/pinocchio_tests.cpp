@@ -1,6 +1,7 @@
 #include "go2_fixture.hpp"
 #include <articulus/articulus.hpp>
 
+#include <pinocchio/algorithm/aba.hpp>
 #include <pinocchio/algorithm/frames.hpp>
 #include <pinocchio/algorithm/jacobian.hpp>
 #include <pinocchio/algorithm/kinematics.hpp>
@@ -197,6 +198,15 @@ namespace
             pin_parent = pin_joint;
         }
 
+        const articulus::SE3<T> tip_placement { articulus::SO3<T>::exp({ 0.1, -0.15, 0.2 }),
+            { 0.3, -0.2, 0.4 } };
+        const int articulus_tip_frame = articulus_model.add_frame("tip", 8, tip_placement);
+        const pinocchio::FrameIndex pin_tip_frame
+            = pinocchio_model.addFrame(pinocchio::Frame("tip", pin_parent,
+                pinocchio::SE3(
+                    to_eigen(tip_placement.rotation.matrix()), to_eigen(tip_placement.translation)),
+                pinocchio::OP_FRAME));
+
         expect(articulus_model.nq() == pinocchio_model.nq
                 && articulus_model.nv() == pinocchio_model.nv,
             "random scalar model dimensions differ from Pinocchio");
@@ -206,6 +216,19 @@ namespace
         std::vector<T> v(articulus_model.nv());
         std::vector<T> a(articulus_model.nv());
         std::vector<T> tau(articulus_model.nv());
+        std::vector<T> aba_a(articulus_model.nv());
+        std::vector<articulus::SpatialMotion<T>> body_velocities(articulus_model.num_bodies());
+        std::vector<articulus::SpatialMotion<T>> world_body_velocities(
+            articulus_model.num_bodies());
+        std::vector<articulus::SpatialMotion<T>> body_accelerations(articulus_model.num_bodies());
+        std::vector<articulus::SpatialMotion<T>> world_body_accelerations(
+            articulus_model.num_bodies());
+        std::vector<articulus::SpatialMotion<T>> frame_velocities(articulus_model.num_frames());
+        std::vector<articulus::SpatialMotion<T>> world_frame_velocities(
+            articulus_model.num_frames());
+        std::vector<articulus::SpatialMotion<T>> frame_accelerations(articulus_model.num_frames());
+        std::vector<articulus::SpatialMotion<T>> world_frame_accelerations(
+            articulus_model.num_frames());
         std::vector<T> local_jacobian(6 * articulus_model.nv());
         std::vector<T> world_jacobian(6 * articulus_model.nv());
 
@@ -224,7 +247,28 @@ namespace
                 v[i] = state_distribution(generator);
                 a[i] = state_distribution(generator);
             }
-            articulus::forward_kinematics(articulus_model, workspace, q.data());
+            articulus::forward_frame_velocities(
+                articulus_model, workspace, q.data(), v.data(), body_velocities.data());
+            articulus::forward_frame_velocities(articulus_model, workspace, q.data(), v.data(),
+                world_body_velocities.data(), static_cast<articulus::SpatialMotion<T>*>(nullptr),
+                articulus::ReferenceFrame::World);
+            articulus::update_frame_velocities(articulus_model, workspace, frame_velocities.data(),
+                articulus::ReferenceFrame::Local);
+            articulus::update_frame_velocities(articulus_model, workspace,
+                world_frame_velocities.data(), articulus::ReferenceFrame::World);
+            articulus::forward_frame_accelerations(articulus_model, workspace, q.data(), v.data(),
+                a.data(), body_accelerations.data(),
+                static_cast<articulus::SpatialMotion<T>*>(nullptr),
+                articulus::ReferenceFrame::Local);
+            articulus::forward_frame_accelerations(articulus_model, workspace, q.data(), v.data(),
+                a.data(), world_body_accelerations.data(),
+                static_cast<articulus::SpatialMotion<T>*>(nullptr),
+                articulus::ReferenceFrame::World);
+            articulus::update_frame_accelerations(articulus_model, workspace,
+                frame_accelerations.data(), articulus::ReferenceFrame::Local);
+            articulus::update_frame_accelerations(articulus_model, workspace,
+                world_frame_accelerations.data(), articulus::ReferenceFrame::World);
+            articulus::update_frames(articulus_model, workspace);
             articulus::rnea(articulus_model, workspace, q.data(), v.data(), a.data(), tau.data());
 
             Eigen::VectorXd pin_q(articulus_model.nq());
@@ -235,7 +279,8 @@ namespace
                 pin_v[i] = v[i];
                 pin_a[i] = a[i];
             }
-            pinocchio::forwardKinematics(pinocchio_model, data, pin_q);
+            pinocchio::forwardKinematics(pinocchio_model, data, pin_q, pin_v, pin_a);
+            pinocchio::updateFramePlacements(pinocchio_model, data);
             const Eigen::VectorXd pin_tau
                 = pinocchio::rnea(pinocchio_model, data, pin_q, pin_v, pin_a);
             for (int i = 0; i < articulus_model.nv(); ++i) {
@@ -244,6 +289,78 @@ namespace
             for (std::size_t i = 0; i < pin_joints.size(); ++i) {
                 expect_pose_near(workspace.pose[i + 1], data.oMi[pin_joints[i]], 3e-11,
                     "random scalar FK differs from Pinocchio");
+                const pinocchio::Motion pin_velocity = pinocchio::getVelocity(
+                    pinocchio_model, data, pin_joints[i], pinocchio::LOCAL);
+                const pinocchio::Motion pin_acceleration = pinocchio::getAcceleration(
+                    pinocchio_model, data, pin_joints[i], pinocchio::LOCAL);
+                expect_near(body_velocities[i + 1].angular.x, pin_velocity.angular()[0], 3e-10,
+                    "body angular velocity differs from Pinocchio");
+                expect_near(body_velocities[i + 1].angular.y, pin_velocity.angular()[1], 3e-10,
+                    "body angular velocity differs from Pinocchio");
+                expect_near(body_velocities[i + 1].angular.z, pin_velocity.angular()[2], 3e-10,
+                    "body angular velocity differs from Pinocchio");
+                const pinocchio::Motion pin_world_velocity = pinocchio::getVelocity(
+                    pinocchio_model, data, pin_joints[i], pinocchio::LOCAL_WORLD_ALIGNED);
+                const pinocchio::Motion pin_world_acceleration = pinocchio::getAcceleration(
+                    pinocchio_model, data, pin_joints[i], pinocchio::LOCAL_WORLD_ALIGNED);
+                expect_near(world_body_velocities[i + 1].linear.x, pin_world_velocity.linear()[0],
+                    3e-10, "world linear velocity differs from Pinocchio");
+                expect_near(world_body_velocities[i + 1].linear.y, pin_world_velocity.linear()[1],
+                    3e-10, "world linear velocity differs from Pinocchio");
+                expect_near(world_body_velocities[i + 1].linear.z, pin_world_velocity.linear()[2],
+                    3e-10, "world linear velocity differs from Pinocchio");
+                expect_near(body_accelerations[i + 1].linear.x, pin_acceleration.linear()[0], 3e-10,
+                    "body linear acceleration differs from Pinocchio");
+                expect_near(body_accelerations[i + 1].linear.y, pin_acceleration.linear()[1], 3e-10,
+                    "body linear acceleration differs from Pinocchio");
+                expect_near(body_accelerations[i + 1].linear.z, pin_acceleration.linear()[2], 3e-10,
+                    "body linear acceleration differs from Pinocchio");
+                expect_near(world_body_accelerations[i + 1].angular.x,
+                    pin_world_acceleration.angular()[0], 3e-10,
+                    "world angular acceleration differs from Pinocchio");
+                expect_near(world_body_accelerations[i + 1].angular.y,
+                    pin_world_acceleration.angular()[1], 3e-10,
+                    "world angular acceleration differs from Pinocchio");
+                expect_near(world_body_accelerations[i + 1].angular.z,
+                    pin_world_acceleration.angular()[2], 3e-10,
+                    "world angular acceleration differs from Pinocchio");
+            }
+            const pinocchio::Motion pin_frame_velocity = pinocchio::getFrameVelocity(
+                pinocchio_model, data, pin_tip_frame, pinocchio::LOCAL);
+            const pinocchio::Motion pin_world_frame_velocity = pinocchio::getFrameVelocity(
+                pinocchio_model, data, pin_tip_frame, pinocchio::LOCAL_WORLD_ALIGNED);
+            const pinocchio::Motion pin_frame_acceleration = pinocchio::getFrameAcceleration(
+                pinocchio_model, data, pin_tip_frame, pinocchio::LOCAL);
+            const pinocchio::Motion pin_world_frame_acceleration = pinocchio::getFrameAcceleration(
+                pinocchio_model, data, pin_tip_frame, pinocchio::LOCAL_WORLD_ALIGNED);
+            expect_pose_near(workspace.frame_pose[articulus_tip_frame], data.oMf[pin_tip_frame],
+                3e-11, "frame FK differs from Pinocchio");
+            expect_near(frame_velocities[articulus_tip_frame].linear.x,
+                pin_frame_velocity.linear()[0], 3e-10,
+                "frame linear velocity differs from Pinocchio");
+            expect_near(frame_velocities[articulus_tip_frame].linear.y,
+                pin_frame_velocity.linear()[1], 3e-10,
+                "frame linear velocity differs from Pinocchio");
+            expect_near(frame_velocities[articulus_tip_frame].linear.z,
+                pin_frame_velocity.linear()[2], 3e-10,
+                "frame linear velocity differs from Pinocchio");
+            expect_near(world_frame_velocities[articulus_tip_frame].angular.z,
+                pin_world_frame_velocity.angular()[2], 3e-10,
+                "world frame angular velocity differs from Pinocchio");
+            expect_near(frame_accelerations[articulus_tip_frame].angular.x,
+                pin_frame_acceleration.angular()[0], 3e-10,
+                "frame angular acceleration differs from Pinocchio");
+            expect_near(world_frame_accelerations[articulus_tip_frame].linear.y,
+                pin_world_frame_acceleration.linear()[1], 3e-10,
+                "world frame linear acceleration differs from Pinocchio");
+
+            const Eigen::VectorXd pin_aba_a
+                = pinocchio::aba(pinocchio_model, data, pin_q, pin_v, pin_tau);
+            articulus::aba(
+                articulus_model, workspace, q.data(), v.data(), tau.data(), aba_a.data());
+            for (int coordinate = 0; coordinate < articulus_model.nv(); ++coordinate) {
+                expect_near(
+                    aba_a[coordinate], pin_aba_a[coordinate], 3e-9, "ABA differs from Pinocchio");
             }
 
             pinocchio::computeJointJacobians(pinocchio_model, data, pin_q);
@@ -321,6 +438,7 @@ namespace
         std::vector<T> pin_q(pinocchio_model.nq);
         std::vector<T> pin_v(pinocchio_model.nv);
         std::vector<T> pin_a(pinocchio_model.nv);
+        std::vector<T> aba_a(articulus_model.nv());
         std::vector<articulus::SpatialForce<T>> external_forces(articulus_model.num_bodies());
         std::vector<pinocchio::Force> pin_external(
             static_cast<std::size_t>(pinocchio_model.njoints), pinocchio::Force::Zero());
@@ -420,6 +538,15 @@ namespace
                 expect_near(
                     tau[coordinate], pin_tau[coordinate], 5e-9, "Go2 RNEA differs from Pinocchio");
             }
+            const Eigen::VectorXd pin_aba_a = pinocchio::aba(pinocchio_model, pinocchio_data,
+                Eigen::Map<const Eigen::VectorXd>(pin_q.data(), pin_q.size()),
+                Eigen::Map<const Eigen::VectorXd>(pin_v.data(), pin_v.size()), pin_tau);
+            articulus::aba(
+                articulus_model, workspace, q.data(), v.data(), tau.data(), aba_a.data());
+            for (int coordinate = 0; coordinate < articulus_model.nv(); ++coordinate) {
+                expect_near(aba_a[coordinate], pin_aba_a[coordinate], 5e-8,
+                    "Go2 ABA differs from Pinocchio");
+            }
 
             articulus::rnea(articulus_model, workspace, q.data(), v.data(), a.data(),
                 external_forces.data(), external_tau.data());
@@ -430,6 +557,16 @@ namespace
             for (int coordinate = 0; coordinate < articulus_model.nv(); ++coordinate) {
                 expect_near(external_tau[coordinate], pin_external_tau_vector[coordinate], 5e-9,
                     "Go2 external-force RNEA differs from Pinocchio");
+            }
+            const Eigen::VectorXd pin_external_a = pinocchio::aba(pinocchio_model, pinocchio_data,
+                Eigen::Map<const Eigen::VectorXd>(pin_q.data(), pin_q.size()),
+                Eigen::Map<const Eigen::VectorXd>(pin_v.data(), pin_v.size()),
+                pin_external_tau_vector, pin_external);
+            articulus::aba(articulus_model, workspace, q.data(), v.data(), external_tau.data(),
+                external_forces.data(), aba_a.data());
+            for (int coordinate = 0; coordinate < articulus_model.nv(); ++coordinate) {
+                expect_near(aba_a[coordinate], pin_external_a[coordinate], 5e-8,
+                    "Go2 external-force ABA differs from Pinocchio");
             }
         }
     }

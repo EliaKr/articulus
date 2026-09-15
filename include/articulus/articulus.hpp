@@ -1,7 +1,9 @@
 #pragma once
 
+#include <articulus/algorithm/aba.hpp>
 #include <articulus/algorithm/fk.hpp>
 #include <articulus/algorithm/jacobian.hpp>
+#include <articulus/algorithm/kinematics.hpp>
 #include <articulus/algorithm/rnea.hpp>
 #include <articulus/algorithm/workspace.hpp>
 #include <articulus/batch/batch.hpp>
@@ -18,6 +20,7 @@
 #include <articulus/model/model.hpp>
 #include <articulus/spatial/force.hpp>
 #include <articulus/spatial/inertia.hpp>
+#include <articulus/spatial/matrix6.hpp>
 #include <articulus/spatial/motion.hpp>
 #include <articulus/spatial/reference.hpp>
 #include <articulus/spatial/transform.hpp>

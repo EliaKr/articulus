@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace articulus::cuda
@@ -42,6 +43,23 @@ namespace articulus::cuda
     void frame_jacobian(const DeviceModel<T>&, Batch<T>&, int, ReferenceFrame, cudaStream_t);
 
     template <class T> void rnea(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
+    template <class T> void forward_velocities(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
+    template <class T> void update_frame_velocities(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
+    template <class T>
+    void forward_frame_velocities(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
+    template <class T> void forward_accelerations(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
+    template <class T>
+    void update_frame_accelerations(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
+    template <class T>
+    void forward_frame_accelerations(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
+    template <class T> void aba(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
     namespace detail
     {
@@ -101,7 +119,7 @@ namespace articulus::cuda
     {
     public:
         explicit DeviceModel(const Model<T>& model) :
-            njoints_(model.num_bodies()), nframes_(model.num_frames())
+            njoints_(model.num_bodies()), nframes_(model.num_frames()), host_frames_(model.frames())
         {
             const ModelView<T> host = model.view();
             d_parent_ = detail::allocate<std::int32_t>(njoints_);
@@ -154,10 +172,12 @@ namespace articulus::cuda
         }
 
         ModelView<T> view() const { return view_; }
+        const std::vector<FrameModelView<T>>& host_frames() const { return host_frames_; }
 
     private:
         int njoints_ { };
         int nframes_ { };
+        std::vector<FrameModelView<T>> host_frames_;
         std::int32_t* d_parent_ { };
         JointModelView<T>* d_joint_models_ { };
         SpatialTransform<T>* d_Xtree_ { };
@@ -179,6 +199,7 @@ namespace articulus::cuda
         Batch(const DeviceModel<T>& model, int batch_size, LaunchConfig launch_config = { }) :
             model_(model.view()),
             batch_size_(batch_size),
+            frame_descriptors_(model.host_frames()),
             launch_config_(detail::validate_launch_config(launch_config)),
             q_(detail::allocate<T>(static_cast<std::size_t>(model_.nq) * batch_size_)),
             v_device_(detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_)),
@@ -194,7 +215,21 @@ namespace articulus::cuda
                 static_cast<std::size_t>(model_.njoints) * batch_size_)),
             f_(detail::allocate<SpatialForce<T>>(
                 static_cast<std::size_t>(model_.njoints) * batch_size_)),
-            pose_(detail::allocate<SE3<T>>(static_cast<std::size_t>(model_.njoints) * batch_size_))
+            pose_(detail::allocate<SE3<T>>(static_cast<std::size_t>(model_.njoints) * batch_size_)),
+            frame_v_(detail::allocate<SpatialMotion<T>>(
+                static_cast<std::size_t>(model_.nframes) * batch_size_)),
+            frame_a_(detail::allocate<SpatialMotion<T>>(
+                static_cast<std::size_t>(model_.nframes) * batch_size_)),
+            articulated_inertia_(detail::allocate<SpatialMatrix6<T>>(
+                static_cast<std::size_t>(model_.njoints) * batch_size_)),
+            articulated_U_(detail::allocate<SpatialForce<T>>(
+                static_cast<std::size_t>(model_.njoints) * 6 * batch_size_)),
+            articulated_bias_(detail::allocate<SpatialForce<T>>(
+                static_cast<std::size_t>(model_.njoints) * batch_size_)),
+            articulated_D_inverse_(
+                detail::allocate<T>(static_cast<std::size_t>(model_.njoints) * 36 * batch_size_)),
+            articulated_u_(
+                detail::allocate<T>(static_cast<std::size_t>(model_.njoints) * 6 * batch_size_))
         { }
 
         Batch(const Batch&) = delete;
@@ -212,6 +247,13 @@ namespace articulus::cuda
             cudaFree(c_);
             cudaFree(f_);
             cudaFree(pose_);
+            cudaFree(frame_v_);
+            cudaFree(frame_a_);
+            cudaFree(articulated_inertia_);
+            cudaFree(articulated_U_);
+            cudaFree(articulated_bias_);
+            cudaFree(articulated_D_inverse_);
+            cudaFree(articulated_u_);
             cudaFree(external_forces_);
             cudaFree(frame_pose_);
             cudaFree(body_jacobian_);
@@ -228,12 +270,18 @@ namespace articulus::cuda
             automatic_update_frames_threads_ = 0;
             automatic_jacobian_threads_ = 0;
             automatic_rnea_threads_ = 0;
+            automatic_forward_velocities_threads_ = 0;
+            automatic_update_frame_velocities_threads_ = 0;
+            automatic_forward_accelerations_threads_ = 0;
+            automatic_update_frame_accelerations_threads_ = 0;
+            automatic_aba_threads_ = 0;
         }
 
         BatchWorkspaceView<T> workspace_view()
         {
             return { batch_size_, model_.njoints, model_.nframes, Xup_, v_, a_, c_, f_, pose_,
-                frame_pose_, body_jacobian_ };
+                frame_pose_, body_jacobian_, frame_v_, frame_a_, articulated_inertia_,
+                articulated_U_, articulated_bias_, articulated_D_inverse_, articulated_u_ };
         }
         T* q_device() { return q_; }
         T* v_device() { return v_device_; }
@@ -330,14 +378,73 @@ namespace articulus::cuda
                 "cudaMemcpy D2H");
         }
 
+        void upload_tau(const articulus::BatchState<T>& state)
+        {
+            if (state.batch_size != batch_size_) {
+                throw std::invalid_argument("CUDA batch size does not match BatchState");
+            }
+            if (state.nv != model_.nv) {
+                throw std::invalid_argument("CUDA torque dimensions do not match DeviceModel");
+            }
+            detail::copy_to_device(tau_, state.tau.data(), state.tau.size());
+        }
+
+        void download_accelerations(articulus::BatchState<T>& state) const
+        {
+            if (state.batch_size != batch_size_) {
+                throw std::invalid_argument("CUDA batch size does not match BatchState");
+            }
+            if (state.nv != model_.nv) {
+                throw std::invalid_argument(
+                    "CUDA acceleration dimensions do not match DeviceModel");
+            }
+            detail::check(cudaMemcpy(state.a.data(), a_device_, state.a.size() * sizeof(T),
+                              cudaMemcpyDeviceToHost),
+                "cudaMemcpy accelerations D2H");
+        }
+
+        // Host output is body-major: values[body * batch_size + environment].
+        // Workspace motion is local by default. World converts the axes while
+        // retaining the body's origin, matching the CPU ReferenceFrame API.
+        void download_body_velocities(std::vector<SpatialMotion<T>>& output,
+            ReferenceFrame reference = ReferenceFrame::Local) const
+        {
+            download_body_motions(v_, output, reference, "body velocities");
+        }
+
+        void download_body_accelerations(std::vector<SpatialMotion<T>>& output,
+            ReferenceFrame reference = ReferenceFrame::Local) const
+        {
+            download_body_motions(a_, output, reference, "body accelerations");
+        }
+
+        // Host output is frame-major: values[frame * batch_size + environment].
+        void download_frame_velocities(std::vector<SpatialMotion<T>>& output,
+            ReferenceFrame reference = ReferenceFrame::Local) const
+        {
+            download_frame_motions(frame_v_, output, reference, "frame velocities");
+        }
+
+        void download_frame_accelerations(std::vector<SpatialMotion<T>>& output,
+            ReferenceFrame reference = ReferenceFrame::Local) const
+        {
+            download_frame_motions(frame_a_, output, reference, "frame accelerations");
+        }
+
     private:
         ModelView<T> model_ { };
         int batch_size_ { };
+        std::vector<FrameModelView<T>> frame_descriptors_;
         LaunchConfig launch_config_ { };
         int automatic_forward_kinematics_threads_ { };
         int automatic_update_frames_threads_ { };
         int automatic_jacobian_threads_ { };
         int automatic_rnea_threads_ { };
+        int automatic_forward_velocities_threads_ { };
+        int automatic_update_frame_velocities_threads_ { };
+        int automatic_forward_accelerations_threads_ { };
+        int automatic_update_frame_accelerations_threads_ { };
+        int automatic_aba_threads_ { };
         T* q_ { };
         T* v_device_ { };
         T* a_device_ { };
@@ -348,6 +455,13 @@ namespace articulus::cuda
         SpatialMotion<T>* c_ { };
         SpatialForce<T>* f_ { };
         SE3<T>* pose_ { };
+        SpatialMotion<T>* frame_v_ { };
+        SpatialMotion<T>* frame_a_ { };
+        SpatialMatrix6<T>* articulated_inertia_ { };
+        SpatialForce<T>* articulated_U_ { };
+        SpatialForce<T>* articulated_bias_ { };
+        T* articulated_D_inverse_ { };
+        T* articulated_u_ { };
         SpatialForce<T>* external_forces_ { };
         bool has_external_forces_ { false };
         SE3<T>* frame_pose_ { };
@@ -387,6 +501,77 @@ namespace articulus::cuda
             }
         }
 
+        void download_body_motions(const SpatialMotion<T>* source,
+            std::vector<SpatialMotion<T>>& output, ReferenceFrame reference,
+            const char* label) const
+        {
+            const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
+            if (output.size() != count) {
+                throw std::invalid_argument(std::string(label) + " output has an incorrect size");
+            }
+            if (count == 0) {
+                return;
+            }
+            if (source == nullptr) {
+                throw std::logic_error(std::string("No batched ") + label + " have been computed");
+            }
+            std::vector<SpatialMotion<T>> local(count);
+            detail::check(cudaMemcpy(local.data(), source, count * sizeof(SpatialMotion<T>),
+                              cudaMemcpyDeviceToHost),
+                "cudaMemcpy body motion D2H");
+            if (reference == ReferenceFrame::Local) {
+                output = std::move(local);
+                return;
+            }
+            std::vector<SE3<T>> poses(count);
+            detail::check(
+                cudaMemcpy(poses.data(), pose_, count * sizeof(SE3<T>), cudaMemcpyDeviceToHost),
+                "cudaMemcpy body poses D2H");
+            for (std::size_t index = 0; index < count; ++index) {
+                output[index] = { poses[index].rotation.act(local[index].angular),
+                    poses[index].rotation.act(local[index].linear) };
+            }
+        }
+
+        void download_frame_motions(const SpatialMotion<T>* source,
+            std::vector<SpatialMotion<T>>& output, ReferenceFrame reference,
+            const char* label) const
+        {
+            const std::size_t count = static_cast<std::size_t>(model_.nframes) * batch_size_;
+            if (output.size() != count) {
+                throw std::invalid_argument(std::string(label) + " output has an incorrect size");
+            }
+            if (count == 0) {
+                return;
+            }
+            if (source == nullptr) {
+                throw std::logic_error(std::string("No batched ") + label + " have been computed");
+            }
+            std::vector<SpatialMotion<T>> local(count);
+            detail::check(cudaMemcpy(local.data(), source, count * sizeof(SpatialMotion<T>),
+                              cudaMemcpyDeviceToHost),
+                "cudaMemcpy frame motion D2H");
+            if (reference == ReferenceFrame::Local) {
+                output = std::move(local);
+                return;
+            }
+            const std::size_t body_count = static_cast<std::size_t>(model_.njoints) * batch_size_;
+            std::vector<SE3<T>> body_poses(body_count);
+            detail::check(cudaMemcpy(body_poses.data(), pose_, body_count * sizeof(SE3<T>),
+                              cudaMemcpyDeviceToHost),
+                "cudaMemcpy body poses D2H");
+            for (std::size_t index = 0; index < count; ++index) {
+                const int frame = static_cast<int>(index / static_cast<std::size_t>(batch_size_));
+                const int env = static_cast<int>(index % static_cast<std::size_t>(batch_size_));
+                const int parent = frame_descriptors_[frame].parent_body;
+                const SE3<T> frame_pose
+                    = body_poses[static_cast<std::size_t>(parent) * batch_size_ + env]
+                    * frame_descriptors_[frame].Xframe.to_pose();
+                output[index] = { frame_pose.rotation.act(local[index].angular),
+                    frame_pose.rotation.act(local[index].linear) };
+            }
+        }
+
         template <class U>
         friend void forward_kinematics(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
@@ -400,6 +585,19 @@ namespace articulus::cuda
         friend void frame_jacobian(
             const DeviceModel<U>&, Batch<U>&, int, ReferenceFrame, cudaStream_t);
         template <class U> friend void rnea(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U>
+        friend void forward_velocities(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U>
+        friend void update_frame_velocities(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U>
+        friend void forward_frame_velocities(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U>
+        friend void forward_accelerations(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U>
+        friend void update_frame_accelerations(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U>
+        friend void forward_frame_accelerations(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U> friend void aba(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
     };
 
     extern template class DeviceModel<float>;

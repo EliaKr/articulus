@@ -1,0 +1,246 @@
+#pragma once
+
+#include <articulus/algorithm/fk.hpp>
+#include <articulus/spatial/reference.hpp>
+
+namespace articulus
+{
+    namespace detail
+    {
+
+        template <class T>
+        SpatialMotion<T> express_motion(
+            const SpatialMotion<T>& motion, const SO3<T>& local_to_world, ReferenceFrame reference)
+        {
+            return reference == ReferenceFrame::World
+                ? SpatialMotion<T> { local_to_world.act(motion.angular),
+                      local_to_world.act(motion.linear) }
+                : motion;
+        }
+
+        template <class T>
+        void compute_velocities(const ModelView<T>& model, Workspace<T>& workspace, const T* v)
+        {
+            for (int i = 0; i < model.njoints; ++i) {
+                const SpatialMotion<T> vj = model.v_index[i] >= 0
+                    ? model.joint_models[i].motion(v + model.v_index[i])
+                    : SpatialMotion<T> { };
+                const int parent = model.parent[i];
+                const SpatialMotion<T> parent_v
+                    = parent >= 0 ? workspace.v[parent] : SpatialMotion<T> { };
+                workspace.v[i] = workspace.Xup[i].apply_motion(parent_v) + vj;
+                workspace.c[i] = cross_motion(workspace.v[i], vj);
+            }
+        }
+
+        template <class T>
+        void compute_accelerations(const ModelView<T>& model, Workspace<T>& workspace, const T* a,
+            const SpatialMotion<T>& root_acceleration = SpatialMotion<T> { })
+        {
+            for (int i = 0; i < model.njoints; ++i) {
+                const SpatialMotion<T> a_motion = model.v_index[i] >= 0
+                    ? model.joint_models[i].motion(a + model.v_index[i])
+                    : SpatialMotion<T> { };
+                const int parent = model.parent[i];
+                const SpatialMotion<T> parent_a
+                    = parent >= 0 ? workspace.a[parent] : root_acceleration;
+                workspace.a[i]
+                    = workspace.Xup[i].apply_motion(parent_a) + a_motion + workspace.c[i];
+            }
+        }
+
+        template <class T>
+        SO3<T> frame_rotation_in_world(
+            const ModelView<T>& model, const Workspace<T>& workspace, int frame)
+        {
+            const FrameModelView<T>& descriptor = model.frames[frame];
+            return workspace.pose[descriptor.parent_body].rotation
+                * descriptor.Xframe.to_pose().rotation;
+        }
+
+        template <class T>
+        void compute_frame_velocities(const ModelView<T>& model, Workspace<T>& workspace)
+        {
+            for (int i = 0; i < model.nframes; ++i) {
+                const FrameModelView<T>& frame = model.frames[i];
+                workspace.frame_v[i] = frame.Xframe.apply_motion(workspace.v[frame.parent_body]);
+            }
+        }
+
+        template <class T>
+        void compute_frame_accelerations(const ModelView<T>& model, Workspace<T>& workspace)
+        {
+            for (int i = 0; i < model.nframes; ++i) {
+                const FrameModelView<T>& frame = model.frames[i];
+                workspace.frame_a[i] = frame.Xframe.apply_motion(workspace.a[frame.parent_body]);
+            }
+        }
+
+        template <class T>
+        void copy_body_velocities(const ModelView<T>& model, const Workspace<T>& workspace,
+            SpatialMotion<T>* output, ReferenceFrame reference)
+        {
+            if (output == nullptr) {
+                return;
+            }
+            for (int i = 0; i < model.njoints; ++i) {
+                output[i] = express_motion(workspace.v[i], workspace.pose[i].rotation, reference);
+            }
+        }
+
+        template <class T>
+        void copy_frame_velocities(const ModelView<T>& model, const Workspace<T>& workspace,
+            SpatialMotion<T>* output, ReferenceFrame reference)
+        {
+            if (output == nullptr) {
+                return;
+            }
+            for (int i = 0; i < model.nframes; ++i) {
+                output[i] = express_motion(
+                    workspace.frame_v[i], frame_rotation_in_world(model, workspace, i), reference);
+            }
+        }
+
+        template <class T>
+        void copy_body_accelerations(const ModelView<T>& model, const Workspace<T>& workspace,
+            SpatialMotion<T>* output, ReferenceFrame reference)
+        {
+            if (output == nullptr) {
+                return;
+            }
+            for (int i = 0; i < model.njoints; ++i) {
+                output[i] = express_motion(workspace.a[i], workspace.pose[i].rotation, reference);
+            }
+        }
+
+        template <class T>
+        void copy_frame_accelerations(const ModelView<T>& model, const Workspace<T>& workspace,
+            SpatialMotion<T>* output, ReferenceFrame reference)
+        {
+            if (output == nullptr) {
+                return;
+            }
+            for (int i = 0; i < model.nframes; ++i) {
+                output[i] = express_motion(
+                    workspace.frame_a[i], frame_rotation_in_world(model, workspace, i), reference);
+            }
+        }
+
+    } // namespace detail
+
+    // Compute all body spatial velocities.  q determines the body transforms
+    // and v uses the model's global nv layout.  Workspace values remain
+    // body-local; a World output only changes the coordinate axes and keeps
+    // the linear component at the corresponding body origin.
+    template <class T>
+    void forward_velocities(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+        const T* v, SpatialMotion<T>* output = nullptr,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        detail::compute_kinematics(model, q, workspace);
+        detail::compute_velocities(model, workspace, v);
+        detail::copy_body_velocities(model, workspace, output, reference);
+    }
+
+    template <class T>
+    void forward_velocities(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        forward_velocities(model.view(), workspace, q, v, output, reference);
+    }
+
+    // Update frame velocities after body velocities and body poses have been
+    // computed.  The cached frame values are local to each frame.
+    template <class T>
+    void update_frame_velocities(const ModelView<T>& model, Workspace<T>& workspace,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        detail::compute_frame_velocities(model, workspace);
+        detail::copy_frame_velocities(model, workspace, output, reference);
+    }
+
+    template <class T>
+    void update_frame_velocities(const Model<T>& model, Workspace<T>& workspace,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        update_frame_velocities(model.view(), workspace, output, reference);
+    }
+
+    template <class T>
+    void forward_frame_velocities(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+        const T* v, SpatialMotion<T>* body_output = nullptr,
+        SpatialMotion<T>* frame_output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        forward_velocities(model, workspace, q, v, body_output, reference);
+        update_frame_velocities(model, workspace, frame_output, reference);
+    }
+
+    template <class T>
+    void forward_frame_velocities(const Model<T>& model, Workspace<T>& workspace, const T* q,
+        const T* v, SpatialMotion<T>* body_output = nullptr,
+        SpatialMotion<T>* frame_output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        forward_frame_velocities(
+            model.view(), workspace, q, v, body_output, frame_output, reference);
+    }
+
+    // Compute all body spatial accelerations for the prescribed generalized
+    // acceleration a.  This is kinematics, so the fixed root has zero
+    // acceleration.  RNEA and ABA use their own gravity-offset root
+    // acceleration internally for dynamics.
+    template <class T>
+    void forward_accelerations(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+        const T* v, const T* a, SpatialMotion<T>* output = nullptr,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        detail::compute_kinematics(model, q, workspace);
+        detail::compute_velocities(model, workspace, v);
+        detail::compute_accelerations(model, workspace, a);
+        detail::copy_body_accelerations(model, workspace, output, reference);
+    }
+
+    template <class T>
+    void forward_accelerations(const Model<T>& model, Workspace<T>& workspace, const T* q,
+        const T* v, const T* a, SpatialMotion<T>* output = nullptr,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        forward_accelerations(model.view(), workspace, q, v, a, output, reference);
+    }
+
+    // Update frame accelerations after body accelerations have been computed.
+    // The fixed frame transform includes the acceleration shift from the body
+    // origin to the frame origin.
+    template <class T>
+    void update_frame_accelerations(const ModelView<T>& model, Workspace<T>& workspace,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        detail::compute_frame_accelerations(model, workspace);
+        detail::copy_frame_accelerations(model, workspace, output, reference);
+    }
+
+    template <class T>
+    void update_frame_accelerations(const Model<T>& model, Workspace<T>& workspace,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        update_frame_accelerations(model.view(), workspace, output, reference);
+    }
+
+    template <class T>
+    void forward_frame_accelerations(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+        const T* v, const T* a, SpatialMotion<T>* body_output = nullptr,
+        SpatialMotion<T>* frame_output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        forward_accelerations(model, workspace, q, v, a, body_output, reference);
+        update_frame_accelerations(model, workspace, frame_output, reference);
+    }
+
+    template <class T>
+    void forward_frame_accelerations(const Model<T>& model, Workspace<T>& workspace, const T* q,
+        const T* v, const T* a, SpatialMotion<T>* body_output = nullptr,
+        SpatialMotion<T>* frame_output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        forward_frame_accelerations(
+            model.view(), workspace, q, v, a, body_output, frame_output, reference);
+    }
+
+} // namespace articulus

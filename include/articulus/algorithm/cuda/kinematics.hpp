@@ -1,0 +1,68 @@
+#pragma once
+
+#include <articulus/batch/cuda/batch.hpp>
+
+namespace articulus::cuda
+{
+
+    template <class T> inline void forward_velocities(const DeviceModel<T>& model, Batch<T>& batch)
+    {
+        forward_velocities(model, batch, nullptr);
+    }
+
+    template <class T>
+    inline void update_frame_velocities(const DeviceModel<T>& model, Batch<T>& batch)
+    {
+        update_frame_velocities(model, batch, nullptr);
+    }
+
+    template <class T>
+    inline void forward_frame_velocities(const DeviceModel<T>& model, Batch<T>& batch)
+    {
+        forward_frame_velocities(model, batch, nullptr);
+    }
+
+    template <class T>
+    inline void forward_accelerations(const DeviceModel<T>& model, Batch<T>& batch)
+    {
+        forward_accelerations(model, batch, nullptr);
+    }
+
+    template <class T>
+    inline void update_frame_accelerations(const DeviceModel<T>& model, Batch<T>& batch)
+    {
+        update_frame_accelerations(model, batch, nullptr);
+    }
+
+    template <class T>
+    inline void forward_frame_accelerations(const DeviceModel<T>& model, Batch<T>& batch)
+    {
+        forward_frame_accelerations(model, batch, nullptr);
+    }
+
+    extern template void forward_velocities<float>(
+        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    extern template void forward_velocities<double>(
+        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    extern template void update_frame_velocities<float>(
+        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    extern template void update_frame_velocities<double>(
+        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    extern template void forward_frame_velocities<float>(
+        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    extern template void forward_frame_velocities<double>(
+        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    extern template void forward_accelerations<float>(
+        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    extern template void forward_accelerations<double>(
+        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    extern template void update_frame_accelerations<float>(
+        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    extern template void update_frame_accelerations<double>(
+        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    extern template void forward_frame_accelerations<float>(
+        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    extern template void forward_frame_accelerations<double>(
+        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+
+} // namespace articulus::cuda

@@ -1,6 +1,8 @@
 #include <articulus/cuda.hpp>
 
+#include <articulus/algorithm/aba.hpp>
 #include <articulus/algorithm/jacobian.hpp>
+#include <articulus/algorithm/kinematics.hpp>
 #include <articulus/algorithm/rnea.hpp>
 
 #include <cuda_runtime_api.h>
@@ -216,6 +218,46 @@ int main()
         std::vector<articulus::SE3<float>> device_frame_poses(batch_size);
         device_batch.download_frame_poses(device_frame_poses);
 
+        articulus::cuda::forward_frame_velocities(device_model, device_batch);
+        const cudaError_t velocity_sync_status = cudaDeviceSynchronize();
+        if (velocity_sync_status != cudaSuccess) {
+            throw std::runtime_error(cudaGetErrorString(velocity_sync_status));
+        }
+        std::vector<articulus::SpatialMotion<float>> device_body_velocities(
+            static_cast<std::size_t>(model.num_bodies()) * batch_size);
+        std::vector<articulus::SpatialMotion<float>> device_world_body_velocities(
+            static_cast<std::size_t>(model.num_bodies()) * batch_size);
+        std::vector<articulus::SpatialMotion<float>> device_frame_velocities(
+            static_cast<std::size_t>(model.num_frames()) * batch_size);
+        std::vector<articulus::SpatialMotion<float>> device_world_frame_velocities(
+            static_cast<std::size_t>(model.num_frames()) * batch_size);
+        device_batch.download_body_velocities(device_body_velocities);
+        device_batch.download_body_velocities(
+            device_world_body_velocities, articulus::ReferenceFrame::World);
+        device_batch.download_frame_velocities(device_frame_velocities);
+        device_batch.download_frame_velocities(
+            device_world_frame_velocities, articulus::ReferenceFrame::World);
+
+        articulus::cuda::forward_frame_accelerations(device_model, device_batch);
+        const cudaError_t acceleration_sync_status = cudaDeviceSynchronize();
+        if (acceleration_sync_status != cudaSuccess) {
+            throw std::runtime_error(cudaGetErrorString(acceleration_sync_status));
+        }
+        std::vector<articulus::SpatialMotion<float>> device_body_accelerations(
+            static_cast<std::size_t>(model.num_bodies()) * batch_size);
+        std::vector<articulus::SpatialMotion<float>> device_world_body_accelerations(
+            static_cast<std::size_t>(model.num_bodies()) * batch_size);
+        std::vector<articulus::SpatialMotion<float>> device_frame_accelerations(
+            static_cast<std::size_t>(model.num_frames()) * batch_size);
+        std::vector<articulus::SpatialMotion<float>> device_world_frame_accelerations(
+            static_cast<std::size_t>(model.num_frames()) * batch_size);
+        device_batch.download_body_accelerations(device_body_accelerations);
+        device_batch.download_body_accelerations(
+            device_world_body_accelerations, articulus::ReferenceFrame::World);
+        device_batch.download_frame_accelerations(device_frame_accelerations);
+        device_batch.download_frame_accelerations(
+            device_world_frame_accelerations, articulus::ReferenceFrame::World);
+
         articulus::cuda::frame_jacobian(device_model, device_batch, tool);
         const cudaError_t frame_jacobian_sync_status = cudaDeviceSynchronize();
         if (frame_jacobian_sync_status != cudaSuccess) {
@@ -257,6 +299,7 @@ int main()
         }
 
         articulus::Workspace<float> host_workspace(model);
+        const std::vector<float> input_accelerations = host_state.a;
         for (int env = 0; env < batch_size; ++env) {
             float q[11] { };
             float v[9] { };
@@ -266,7 +309,8 @@ int main()
             }
             for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
                 v[coordinate] = host_state.v_at(coordinate)[env];
-                a[coordinate] = host_state.a_at(coordinate)[env];
+                a[coordinate]
+                    = input_accelerations[static_cast<std::size_t>(coordinate) * batch_size + env];
             }
             float expected[9] { };
             articulus::SpatialForce<float> external_force_at_body[3] { };
@@ -274,7 +318,66 @@ int main()
                 external_force_at_body[body]
                     = external_forces[static_cast<std::size_t>(body) * batch_size + env];
             }
+            std::vector<articulus::SpatialMotion<float>> expected_body_velocities(
+                model.num_bodies());
+            std::vector<articulus::SpatialMotion<float>> expected_world_body_velocities(
+                model.num_bodies());
+            std::vector<articulus::SpatialMotion<float>> expected_frame_velocities(
+                model.num_frames());
+            std::vector<articulus::SpatialMotion<float>> expected_world_frame_velocities(
+                model.num_frames());
+            std::vector<articulus::SpatialMotion<float>> expected_body_accelerations(
+                model.num_bodies());
+            std::vector<articulus::SpatialMotion<float>> expected_world_body_accelerations(
+                model.num_bodies());
+            std::vector<articulus::SpatialMotion<float>> expected_frame_accelerations(
+                model.num_frames());
+            std::vector<articulus::SpatialMotion<float>> expected_world_frame_accelerations(
+                model.num_frames());
+            articulus::forward_frame_velocities(model, host_workspace, q, v,
+                expected_body_velocities.data(), expected_frame_velocities.data());
+            articulus::forward_frame_velocities(model, host_workspace, q, v,
+                expected_world_body_velocities.data(), expected_world_frame_velocities.data(),
+                articulus::ReferenceFrame::World);
+            articulus::forward_frame_accelerations(model, host_workspace, q, v, a,
+                expected_body_accelerations.data(), expected_frame_accelerations.data());
+            articulus::forward_frame_accelerations(model, host_workspace, q, v, a,
+                expected_world_body_accelerations.data(), expected_world_frame_accelerations.data(),
+                articulus::ReferenceFrame::World);
             articulus::rnea(model, host_workspace, q, v, a, external_force_at_body, expected);
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                const std::size_t body_index = static_cast<std::size_t>(body) * batch_size + env;
+                expect_near(device_body_velocities[body_index].angular.x,
+                    expected_body_velocities[body].angular.x, 4e-3F,
+                    "CUDA body angular velocity differs from CPU");
+                expect_near(device_body_velocities[body_index].linear.y,
+                    expected_body_velocities[body].linear.y, 4e-3F,
+                    "CUDA body linear velocity differs from CPU");
+                expect_near(device_world_body_velocities[body_index].angular.z,
+                    expected_world_body_velocities[body].angular.z, 4e-3F,
+                    "CUDA world body velocity differs from CPU");
+                expect_near(device_body_accelerations[body_index].linear.x,
+                    expected_body_accelerations[body].linear.x, 4e-3F,
+                    "CUDA body linear acceleration differs from CPU");
+                expect_near(device_world_body_accelerations[body_index].angular.y,
+                    expected_world_body_accelerations[body].angular.y, 4e-3F,
+                    "CUDA world body acceleration differs from CPU");
+            }
+            for (int frame = 0; frame < model.num_frames(); ++frame) {
+                const std::size_t frame_index = static_cast<std::size_t>(frame) * batch_size + env;
+                expect_near(device_frame_velocities[frame_index].linear.x,
+                    expected_frame_velocities[frame].linear.x, 4e-3F,
+                    "CUDA frame linear velocity differs from CPU");
+                expect_near(device_world_frame_velocities[frame_index].angular.z,
+                    expected_world_frame_velocities[frame].angular.z, 4e-3F,
+                    "CUDA world frame velocity differs from CPU");
+                expect_near(device_frame_accelerations[frame_index].angular.x,
+                    expected_frame_accelerations[frame].angular.x, 4e-3F,
+                    "CUDA frame angular acceleration differs from CPU");
+                expect_near(device_world_frame_accelerations[frame_index].linear.y,
+                    expected_world_frame_accelerations[frame].linear.y, 4e-3F,
+                    "CUDA world frame acceleration differs from CPU");
+            }
             for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
                 expect_near(host_state.tau_at(coordinate)[env], expected[coordinate], 3e-3F,
                     "CUDA RNEA differs from CPU");
@@ -333,6 +436,37 @@ int main()
                     expect_near(actual, expected_body_jacobian[6 * column + row], 3e-4F,
                         "CUDA body Jacobian differs from CPU");
                 }
+            }
+        }
+
+        device_batch.upload_tau(host_state);
+        articulus::cuda::aba(device_model, device_batch);
+        const cudaError_t aba_sync_status = cudaDeviceSynchronize();
+        if (aba_sync_status != cudaSuccess) {
+            throw std::runtime_error(cudaGetErrorString(aba_sync_status));
+        }
+        device_batch.download_accelerations(host_state);
+        for (int env = 0; env < batch_size; ++env) {
+            float q[11] { };
+            float v[9] { };
+            float tau[9] { };
+            for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
+                q[coordinate] = host_state.q_at(coordinate)[env];
+            }
+            for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
+                v[coordinate] = host_state.v_at(coordinate)[env];
+                tau[coordinate] = host_state.tau_at(coordinate)[env];
+            }
+            articulus::SpatialForce<float> external_force_at_body[3] { };
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                external_force_at_body[body]
+                    = external_forces[static_cast<std::size_t>(body) * batch_size + env];
+            }
+            float expected_a[9] { };
+            articulus::aba(model, host_workspace, q, v, tau, external_force_at_body, expected_a);
+            for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
+                expect_near(host_state.a_at(coordinate)[env], expected_a[coordinate], 4e-3F,
+                    "CUDA ABA differs from CPU");
             }
         }
     } catch (const std::exception& error) {

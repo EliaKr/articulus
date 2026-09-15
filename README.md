@@ -16,7 +16,10 @@ The current implementation supports:
 - `Vec2`, `Vec3`, `Mat3`, quaternion, `SO(2)`, `SO(3)`, `SE(2)`, and `SE(3)` operations;
 - spatial motion, force, transform, and inertia types;
 - one reusable `Workspace` for single-robot algorithm scratch memory;
-- single-robot CPU forward kinematics and RNEA;
+- single-robot CPU forward kinematics, body/frame velocities and accelerations,
+  RNEA, and ABA;
+- batched CUDA forward kinematics, body/frame velocities and accelerations,
+  Jacobians, RNEA, and ABA;
 - an optional TinyXML2-based URDF loader;
 - optional Pinocchio comparison tests using either a pre-built or fetched
   Pinocchio reference build.

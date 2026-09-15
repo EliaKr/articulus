@@ -158,8 +158,10 @@ if(ARTICULUS_BUILD_CUDA)
     find_package(CUDAToolkit REQUIRED)
     add_library(articulus_cuda STATIC
         src/cuda/batch.cu
+        src/cuda/aba.cu
         src/cuda/fk.cu
         src/cuda/jacobian.cu
+        src/cuda/kinematics.cu
         src/cuda/rnea.cu
     )
     add_library(articulus::cuda ALIAS articulus_cuda)

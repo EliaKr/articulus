@@ -192,8 +192,9 @@ length `nq()`, while `velocity_limits()` and `effort_limits()` have length
 configuration and `max()` for velocity/effort. `Workspace<T>` owns reusable
 scratch and results for one model:
 `Xup`, spatial velocities, accelerations, bias motions, forces, body poses,
-frame poses, and propagated body Jacobian columns. Construct it once and reuse
-it across configurations and time steps.
+frame poses, frame-local velocities/accelerations, propagated body Jacobian
+columns, and articulated-body scratch. Construct it once and reuse it across
+configurations and time steps.
 
 The CPU algorithms are:
 
@@ -202,6 +203,17 @@ The CPU algorithms are:
   from the body poses already in the workspace.
 * `forward_frame_kinematics(model, workspace, q, body_output, frame_output)`
   computes body poses and then frame poses.
+* `forward_velocities(model, workspace, q, v, body_output, reference)` computes
+  all body spatial velocities. `update_frame_velocities` propagates them to
+  registered frames after body velocities are available, and
+  `forward_frame_velocities` performs both passes.
+* `forward_accelerations(model, workspace, q, v, a, body_output, reference)`
+  computes all body spatial accelerations. `update_frame_accelerations` and
+  `forward_frame_accelerations` provide the corresponding frame-only and
+  combined passes. Body and frame values cached in the workspace are local;
+  `ReferenceFrame::World` output rotates the components to world axes while
+  retaining the target body's or frame's origin. The kinematics acceleration
+  pass uses a zero fixed-root acceleration.
 * `body_jacobian` and `frame_jacobian` propagate geometric Jacobian columns.
   They accept `ReferenceFrame::Local` or `ReferenceFrame::World`. `World`
   changes the coordinate axes to world axes while keeping the linear velocity
@@ -212,6 +224,11 @@ The CPU algorithms are:
   one `SpatialForce<T>` per body, including the root. Each force is expressed
   in its body frame and is treated as an applied external wrench; pass `nullptr`
   to select the no-external-force case.
+* `aba(model, workspace, q, v, tau, a)` computes generalized accelerations
+  with the articulated-body algorithm. Its optional external-force overload
+  uses the same body-local wrench convention as RNEA. ABA uses a dense small
+  joint-space solve, supporting every currently built-in joint with up to six
+  velocity coordinates; singular joint-space inertia is reported as an error.
 
 The algorithms assume a valid model and correctly sized input/output storage.
 They overwrite the relevant workspace fields each call. Empty models are valid;
@@ -232,9 +249,10 @@ tau[coordinate * batch_size + environment]
 
 The CUDA `DeviceModel` contains device copies of the model arrays. CUDA `Batch`
 owns device state and scratch memory, and exposes batched FK, frame propagation,
-Jacobians, and RNEA. Frame poses are frame-major with environment-fastest
-storage. Batched Jacobian output is column-major with rows and environments
-inside each column:
+body/frame velocities and accelerations, Jacobians, RNEA, and ABA. Body motion
+storage is body-major and frame motion storage is frame-major, both with
+environment-fastest storage. Batched Jacobian output is column-major with rows
+and environments inside each column:
 
 ```text
 output[(6 * column + row) * batch_size + environment]
@@ -244,6 +262,12 @@ CUDA RNEA consumes optional external forces uploaded through
 `Batch::upload_external_forces()`. The input is body-major with
 environment-fastest storage: `forces[body * batch_size + environment]`.
 `Batch::clear_external_forces()` restores the no-external-force behavior.
+`Batch::upload_tau()` supplies generalized forces to ABA, and
+`Batch::download_accelerations()` retrieves its generalized acceleration output
+from the state `a` buffer. `download_*_velocities()` and
+`download_*_accelerations()` accept `ReferenceFrame::Local` or
+`ReferenceFrame::World`; world conversion uses the computed body/frame poses
+while retaining each target origin.
 
 The `Batch` constructor accepts an optional `cuda::LaunchConfig`. Its default
 uses 128 threads per block, while `cuda::LaunchConfig::automatic_config()`
@@ -293,8 +317,8 @@ to preserve one model body per URDF link.
 
 ## Current deliberate limits
 
-The initial core does not yet provide CRBA, ABA, constraint/contact dynamics,
-limit enforcement, mimic joints, user-defined joint types, or a static/AOT model
+The initial core does not yet provide CRBA, constraint/contact dynamics, limit
+enforcement, mimic joints, user-defined joint types, or a static/AOT model
 specialization. The CPU `BatchWorkspace` is a storage/view foundation; the
 production batched algorithm path is currently the CUDA backend. These are
 extension points rather than hidden behavior and should be covered by separate
