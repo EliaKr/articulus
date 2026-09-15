@@ -66,6 +66,48 @@ target_include_directories(articulus INTERFACE
     $<INSTALL_INTERFACE:include>
 )
 
+# Keep the header-only target public interface visible to the build graph.
+# Compiler-generated dependency files still provide the precise dependencies
+# for included headers; this file set additionally covers headers that are not
+# included by every translation unit and newly added headers.
+file(GLOB_RECURSE _articulus_public_headers CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/articulus/*.hpp")
+target_sources(articulus INTERFACE
+    FILE_SET articulus_public_headers
+    TYPE HEADERS
+    BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    FILES ${_articulus_public_headers}
+)
+
+# Interface/header-only targets do not create object rules of their own, and
+# some generators do not turn an INTERFACE HEADERS file set into prerequisites
+# of every consuming object. Attach the public headers explicitly to each
+# Articulus-owned translation unit so any library-header edit rebuilds it.
+function(articulus_track_public_headers target)
+    if(NOT TARGET "${target}")
+        return()
+    endif()
+
+    get_target_property(_articulus_sources "${target}" SOURCES)
+    if(NOT _articulus_sources OR _articulus_sources MATCHES "-NOTFOUND$")
+        return()
+    endif()
+
+    foreach(_articulus_source IN LISTS _articulus_sources)
+        if(_articulus_source MATCHES "\\$<")
+            continue()
+        endif()
+        if(NOT IS_ABSOLUTE "${_articulus_source}")
+            get_filename_component(_articulus_source "${_articulus_source}" ABSOLUTE
+                BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+        endif()
+        if(EXISTS "${_articulus_source}")
+            set_property(SOURCE "${_articulus_source}" APPEND PROPERTY OBJECT_DEPENDS
+                "${_articulus_public_headers}")
+        endif()
+    endforeach()
+endfunction()
+
 if(ARTICULUS_BUILD_URDF OR ARTICULUS_BUILD_PINOCCHIO_TESTS)
     if(ARTICULUS_TINYXML2_TARGET)
         set(_articulus_urdf_sources src/urdf.cpp)
@@ -92,6 +134,7 @@ if(ARTICULUS_BUILD_URDF OR ARTICULUS_BUILD_PINOCCHIO_TESTS)
 
         add_library(articulus_urdf STATIC ${_articulus_urdf_sources})
         add_library(articulus::urdf ALIAS articulus_urdf)
+        articulus_track_public_headers(articulus_urdf)
         target_compile_features(articulus_urdf PUBLIC cxx_std_17)
         target_link_libraries(articulus_urdf PUBLIC articulus)
         if(_articulus_tinyxml2_embedded)
@@ -115,6 +158,7 @@ if(ARTICULUS_BUILD_CUDA)
     find_package(CUDAToolkit REQUIRED)
     add_library(articulus_cuda STATIC src/cuda/batch.cu)
     add_library(articulus::cuda ALIAS articulus_cuda)
+    articulus_track_public_headers(articulus_cuda)
     target_compile_features(articulus_cuda PUBLIC cxx_std_17)
     set_target_properties(articulus_cuda PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
     target_compile_options(articulus_cuda PUBLIC
@@ -124,6 +168,7 @@ endif()
 
 if(ARTICULUS_BUILD_BENCHMARKS)
     add_executable(articulus_rnea_benchmark benchmarks/rnea_benchmark.cpp)
+    articulus_track_public_headers(articulus_rnea_benchmark)
     target_link_libraries(articulus_rnea_benchmark PRIVATE articulus)
 endif()
 
@@ -131,15 +176,18 @@ if(ARTICULUS_BUILD_TESTS)
     enable_testing()
 
     add_executable(articulus_core_tests tests/core_tests.cpp)
+    articulus_track_public_headers(articulus_core_tests)
     target_link_libraries(articulus_core_tests PRIVATE articulus)
     add_test(NAME articulus_core_tests COMMAND articulus_core_tests)
 
     add_executable(articulus_core_property_tests tests/core_property_tests.cpp)
+    articulus_track_public_headers(articulus_core_property_tests)
     target_link_libraries(articulus_core_property_tests PRIVATE articulus)
     add_test(NAME articulus_core_property_tests COMMAND articulus_core_property_tests)
 
     if(TARGET articulus_cuda)
         add_executable(articulus_cuda_tests tests/cuda_tests.cu)
+        articulus_track_public_headers(articulus_cuda_tests)
         target_link_libraries(articulus_cuda_tests PRIVATE articulus::cuda)
         set_target_properties(articulus_cuda_tests PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
         add_test(NAME articulus_cuda_tests COMMAND articulus_cuda_tests)
@@ -148,12 +196,14 @@ if(ARTICULUS_BUILD_TESTS)
 
     if(TARGET articulus_urdf)
         add_executable(articulus_urdf_tests tests/urdf_tests.cpp)
+        articulus_track_public_headers(articulus_urdf_tests)
         target_link_libraries(articulus_urdf_tests PRIVATE articulus::urdf)
         add_test(NAME articulus_urdf_tests COMMAND articulus_urdf_tests)
 
         if(ARTICULUS_BUILD_PINOCCHIO_TESTS)
             if(ARTICULUS_PINOCCHIO_TARGET)
                 add_executable(articulus_pinocchio_tests tests/pinocchio_tests.cpp)
+                articulus_track_public_headers(articulus_pinocchio_tests)
                 target_link_libraries(articulus_pinocchio_tests PRIVATE
                     articulus::urdf ${ARTICULUS_PINOCCHIO_TARGET}
                 )
