@@ -90,10 +90,17 @@ namespace articulus::cuda
 
     template <class T> void rnea(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
-        const int blocks = detail::blocks_for(batch.batch_size());
-        rnea_kernel<<<blocks, detail::threads_per_block, 0, stream>>>(model.view(),
-            batch.workspace_view(), batch.q_device(), batch.v_device(), batch.a_device(),
-            batch.external_forces_device(), batch.tau_device());
+        int block_size = batch.launch_config().threads_per_block;
+        if (block_size == LaunchConfig::automatic) {
+            if (batch.automatic_rnea_threads_ == 0) {
+                batch.automatic_rnea_threads_ = detail::automatic_threads_per_block(rnea_kernel<T>);
+            }
+            block_size = batch.automatic_rnea_threads_;
+        }
+        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
+        rnea_kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
+            batch.q_device(), batch.v_device(), batch.a_device(), batch.external_forces_device(),
+            batch.tau_device());
         detail::check(cudaGetLastError(), "rnea kernel launch");
     }
 

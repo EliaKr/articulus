@@ -245,6 +245,13 @@ CUDA RNEA consumes optional external forces uploaded through
 environment-fastest storage: `forces[body * batch_size + environment]`.
 `Batch::clear_external_forces()` restores the no-external-force behavior.
 
+The `Batch` constructor accepts an optional `cuda::LaunchConfig`. Its default
+uses 128 threads per block, while `cuda::LaunchConfig::automatic_config()`
+selects a block size with CUDA's occupancy calculator for each kernel family.
+Automatic selections are cached by the batch; `Batch::set_launch_config()` can
+change between automatic and explicit runtime configurations. Explicit block
+sizes are checked against the active device limit.
+
 The device model also replicates the coordinate-expanded limit arrays and a
 CUDA-safe `JointInfoView<T>` for every body. `JointInfoView<T>` contains the
 numeric limits, damping, and friction metadata; host-only joint names remain in

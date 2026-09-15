@@ -13,6 +13,18 @@
 namespace articulus::cuda
 {
 
+    struct LaunchConfig
+    {
+        // A value of zero requests CUDA occupancy-based selection.
+        static constexpr int automatic = 0;
+
+        // The default preserves the conservative launch configuration used by
+        // the initial CUDA backend.
+        int threads_per_block { 128 };
+
+        static constexpr LaunchConfig automatic_config() { return { automatic }; }
+    };
+
     template <class T> class DeviceModel;
     template <class T> class Batch;
 
@@ -59,6 +71,28 @@ namespace articulus::cuda
             }
             check(cudaMemcpy(destination, source, count * sizeof(T), cudaMemcpyHostToDevice),
                 "cudaMemcpy H2D");
+        }
+
+        inline LaunchConfig validate_launch_config(LaunchConfig config)
+        {
+            if (config.threads_per_block == LaunchConfig::automatic) {
+                return config;
+            }
+            if (config.threads_per_block < 1) {
+                throw std::invalid_argument(
+                    "CUDA threads_per_block must be positive or LaunchConfig::automatic");
+            }
+
+            int device = 0;
+            check(cudaGetDevice(&device), "cudaGetDevice");
+            int max_threads_per_block = 0;
+            check(cudaDeviceGetAttribute(
+                      &max_threads_per_block, cudaDevAttrMaxThreadsPerBlock, device),
+                "cudaDeviceGetAttribute max threads per block");
+            if (config.threads_per_block > max_threads_per_block) {
+                throw std::invalid_argument("CUDA threads_per_block exceeds the device limit");
+            }
+            return config;
         }
 
     } // namespace detail
@@ -142,9 +176,10 @@ namespace articulus::cuda
     template <class T> class Batch
     {
     public:
-        Batch(const DeviceModel<T>& model, int batch_size) :
+        Batch(const DeviceModel<T>& model, int batch_size, LaunchConfig launch_config = { }) :
             model_(model.view()),
             batch_size_(batch_size),
+            launch_config_(detail::validate_launch_config(launch_config)),
             q_(detail::allocate<T>(static_cast<std::size_t>(model_.nq) * batch_size_)),
             v_device_(detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_)),
             a_device_(detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_)),
@@ -184,6 +219,17 @@ namespace articulus::cuda
         }
 
         int batch_size() const { return batch_size_; }
+        const LaunchConfig& launch_config() const { return launch_config_; }
+
+        void set_launch_config(LaunchConfig launch_config)
+        {
+            launch_config_ = detail::validate_launch_config(launch_config);
+            automatic_forward_kinematics_threads_ = 0;
+            automatic_update_frames_threads_ = 0;
+            automatic_jacobian_threads_ = 0;
+            automatic_rnea_threads_ = 0;
+        }
+
         BatchWorkspaceView<T> workspace_view()
         {
             return { batch_size_, model_.njoints, model_.nframes, Xup_, v_, a_, c_, f_, pose_,
@@ -287,6 +333,11 @@ namespace articulus::cuda
     private:
         ModelView<T> model_ { };
         int batch_size_ { };
+        LaunchConfig launch_config_ { };
+        int automatic_forward_kinematics_threads_ { };
+        int automatic_update_frames_threads_ { };
+        int automatic_jacobian_threads_ { };
+        int automatic_rnea_threads_ { };
         T* q_ { };
         T* v_device_ { };
         T* a_device_ { };

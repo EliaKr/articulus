@@ -90,8 +90,16 @@ namespace articulus::cuda
         }
         batch.ensure_jacobian_storage();
         forward_kinematics(model, batch, stream);
-        const int blocks = detail::blocks_for(batch.batch_size());
-        jacobian_kernel<<<blocks, detail::threads_per_block, 0, stream>>>(
+        int block_size = batch.launch_config().threads_per_block;
+        if (block_size == LaunchConfig::automatic) {
+            if (batch.automatic_jacobian_threads_ == 0) {
+                batch.automatic_jacobian_threads_
+                    = detail::automatic_threads_per_block(jacobian_kernel<T>);
+            }
+            block_size = batch.automatic_jacobian_threads_;
+        }
+        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
+        jacobian_kernel<<<blocks, block_size, 0, stream>>>(
             model.view(), batch.workspace_view(), body, -1, reference, batch.jacobian_device());
         detail::check(cudaGetLastError(), "body_jacobian kernel launch");
     }
@@ -105,8 +113,16 @@ namespace articulus::cuda
         }
         batch.ensure_jacobian_storage();
         forward_kinematics(model, batch, stream);
-        const int blocks = detail::blocks_for(batch.batch_size());
-        jacobian_kernel<<<blocks, detail::threads_per_block, 0, stream>>>(
+        int block_size = batch.launch_config().threads_per_block;
+        if (block_size == LaunchConfig::automatic) {
+            if (batch.automatic_jacobian_threads_ == 0) {
+                batch.automatic_jacobian_threads_
+                    = detail::automatic_threads_per_block(jacobian_kernel<T>);
+            }
+            block_size = batch.automatic_jacobian_threads_;
+        }
+        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
+        jacobian_kernel<<<blocks, block_size, 0, stream>>>(
             model.view(), batch.workspace_view(), -1, frame, reference, batch.jacobian_device());
         detail::check(cudaGetLastError(), "frame_jacobian kernel launch");
     }

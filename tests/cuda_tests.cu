@@ -196,7 +196,8 @@ int main()
         }
 
         articulus::cuda::DeviceModel<float> device_model(model);
-        articulus::cuda::Batch<float> device_batch(device_model, batch_size);
+        articulus::cuda::Batch<float> device_batch(
+            device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
         device_batch.upload_state(host_state);
         device_batch.upload_external_forces(external_forces);
         articulus::cuda::rnea(device_model, device_batch);
@@ -205,6 +206,7 @@ int main()
             throw std::runtime_error(cudaGetErrorString(sync_status));
         }
         device_batch.download_tau(host_state);
+        const std::vector<float> automatic_tau = host_state.tau;
 
         articulus::cuda::forward_frame_kinematics(device_model, device_batch);
         const cudaError_t fk_sync_status = cudaDeviceSynchronize();
@@ -241,6 +243,18 @@ int main()
         std::vector<float> device_body_jacobian(
             static_cast<std::size_t>(6) * model.nv() * batch_size);
         device_batch.download_jacobian(device_body_jacobian);
+
+        device_batch.set_launch_config({ 64 });
+        articulus::cuda::rnea(device_model, device_batch);
+        const cudaError_t explicit_sync_status = cudaDeviceSynchronize();
+        if (explicit_sync_status != cudaSuccess) {
+            throw std::runtime_error(cudaGetErrorString(explicit_sync_status));
+        }
+        device_batch.download_tau(host_state);
+        for (std::size_t index = 0; index < host_state.tau.size(); ++index) {
+            expect_near(host_state.tau[index], automatic_tau[index], 3e-4F,
+                "CUDA launch configurations produce different RNEA results");
+        }
 
         articulus::Workspace<float> host_workspace(model);
         for (int env = 0; env < batch_size; ++env) {

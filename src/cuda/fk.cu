@@ -59,8 +59,16 @@ namespace articulus::cuda
     template <class T>
     void forward_kinematics(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
-        const int blocks = detail::blocks_for(batch.batch_size());
-        forward_kinematics_kernel<<<blocks, detail::threads_per_block, 0, stream>>>(
+        int block_size = batch.launch_config().threads_per_block;
+        if (block_size == LaunchConfig::automatic) {
+            if (batch.automatic_forward_kinematics_threads_ == 0) {
+                batch.automatic_forward_kinematics_threads_
+                    = detail::automatic_threads_per_block(forward_kinematics_kernel<T>);
+            }
+            block_size = batch.automatic_forward_kinematics_threads_;
+        }
+        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
+        forward_kinematics_kernel<<<blocks, block_size, 0, stream>>>(
             model.view(), batch.workspace_view(), batch.q_device());
         detail::check(cudaGetLastError(), "forward_kinematics kernel launch");
     }
@@ -69,8 +77,16 @@ namespace articulus::cuda
     void update_frames(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
         batch.ensure_frame_pose_storage();
-        const int blocks = detail::blocks_for(batch.batch_size());
-        update_frames_kernel<<<blocks, detail::threads_per_block, 0, stream>>>(
+        int block_size = batch.launch_config().threads_per_block;
+        if (block_size == LaunchConfig::automatic) {
+            if (batch.automatic_update_frames_threads_ == 0) {
+                batch.automatic_update_frames_threads_
+                    = detail::automatic_threads_per_block(update_frames_kernel<T>);
+            }
+            block_size = batch.automatic_update_frames_threads_;
+        }
+        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
+        update_frames_kernel<<<blocks, block_size, 0, stream>>>(
             model.view(), batch.workspace_view());
         detail::check(cudaGetLastError(), "update_frames kernel launch");
     }
