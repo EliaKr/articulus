@@ -27,7 +27,7 @@ namespace articulus
     };
 
     // RevoluteJoint uses an unwrapped scalar angle. HingeJoint below is an
-    // alias; joint limits are not part of the model yet.
+    // alias. Optional limits are stored as model metadata, not enforced here.
     template <class T> struct RevoluteJoint
     {
         Vec3<T> axis { T(1), T(0), T(0) };
@@ -376,22 +376,32 @@ namespace articulus
     {
         // Configuration layout: (translation_x, translation_y, angle).
         // Tangent layout: (angular_z, linear_x, linear_y).
+        Mat3<T> basis = Mat3<T>::identity();
+
+        ARTICULUS_HD SE2Joint() = default;
+        ARTICULUS_HD explicit SE2Joint(const Vec3<T>& normal) : basis(make_basis(normal)) { }
+
         ARTICULUS_HD int nq() const { return 3; }
         ARTICULUS_HD int nv() const { return 3; }
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
-            return { SO3<T>(Mat3<T>::rotation_z(q[2])), { q[0], q[1], T(0) } };
+            const Mat3<T> canonical_rotation = Mat3<T>::rotation_z(q[2]);
+            return { SO3<T>(basis * canonical_rotation * basis.transpose()),
+                basis * Vec3<T> { q[0], q[1], T(0) } };
         }
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
-            return { { T(0), T(0), v[0] }, { v[1], v[2], T(0) } };
+            return { basis * Vec3<T> { T(0), T(0), v[0] }, basis * Vec3<T> { v[1], v[2], T(0) } };
         }
         ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
         {
-            return column == 0 ? SpatialMotion<T> { { T(0), T(0), T(1) }, Vec3<T> { } }
-                : column == 1  ? SpatialMotion<T> { Vec3<T> { }, { T(1), T(0), T(0) } }
-                : column == 2  ? SpatialMotion<T> { Vec3<T> { }, { T(0), T(1), T(0) } }
-                               : SpatialMotion<T> { };
+            return column == 0
+                ? SpatialMotion<T> { basis * Vec3<T> { T(0), T(0), T(1) }, Vec3<T> { } }
+                : column == 1
+                ? SpatialMotion<T> { Vec3<T> { }, basis * Vec3<T> { T(1), T(0), T(0) } }
+                : column == 2
+                ? SpatialMotion<T> { Vec3<T> { }, basis * Vec3<T> { T(0), T(1), T(0) } }
+                : SpatialMotion<T> { };
         }
         ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
         {
@@ -418,7 +428,27 @@ namespace articulus
             q[2] = T(0);
         }
 
-        template <class U> SE2Joint<U> cast() const { return { }; }
+        template <class U> SE2Joint<U> cast() const
+        {
+            SE2Joint<U> result;
+            result.basis = { static_cast<U>(basis.v[0]), static_cast<U>(basis.v[1]),
+                static_cast<U>(basis.v[2]), static_cast<U>(basis.v[3]), static_cast<U>(basis.v[4]),
+                static_cast<U>(basis.v[5]), static_cast<U>(basis.v[6]), static_cast<U>(basis.v[7]),
+                static_cast<U>(basis.v[8]) };
+            return result;
+        }
+
+    private:
+        ARTICULUS_HD static Mat3<T> make_basis(const Vec3<T>& normal)
+        {
+            const Vec3<T> z
+                = normal.squared_norm() > T(0) ? normal.normalized() : Vec3<T> { T(0), T(0), T(1) };
+            const Vec3<T> reference = z.z < T(0.9) && z.z > T(-0.9) ? Vec3<T> { T(0), T(0), T(1) }
+                                                                    : Vec3<T> { T(0), T(1), T(0) };
+            const Vec3<T> x = reference.cross(z).normalized();
+            const Vec3<T> y = z.cross(x);
+            return { x.x, y.x, z.x, x.y, y.y, z.y, x.z, y.z, z.z };
+        }
     };
 
     template <class T> using PlanarJoint = SE2Joint<T>;
@@ -680,6 +710,10 @@ namespace articulus
         static JointModel so2() { return JointModel { SO2Joint<T> { } }; }
         static JointModel so3() { return JointModel { SO3Joint<T> { } }; }
         static JointModel se2() { return JointModel { SE2Joint<T> { } }; }
+        static JointModel se2(const Vec3<T>& normal)
+        {
+            return JointModel { SE2Joint<T> { normal } };
+        }
         static JointModel se3() { return JointModel { SE3Joint<T> { } }; }
 
         JointModelView<T> view() const { return { model }; }

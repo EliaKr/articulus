@@ -174,7 +174,10 @@ model, workspace, inputs, outputs
 
 `Model<T>` owns topology and immutable-per-run data: parent indices, joint
 views, fixed joint placements, inertias, coordinate offsets, frame descriptors,
-and gravity. `Workspace<T>` owns reusable scratch and results for one model:
+joint metadata, and gravity. `Model::joint_info()` is body-aligned; it stores
+the source joint name, optional position/velocity/effort limits, and optional
+damping/friction values. These values are informational and are not applied by
+the kinematics or dynamics algorithms. `Workspace<T>` owns reusable scratch and results for one model:
 `Xup`, spatial velocities, accelerations, bias motions, forces, body poses,
 frame poses, and propagated body Jacobian columns. Construct it once and reuse
 it across configurations and time steps.
@@ -226,23 +229,28 @@ configured joint representation, `SE(3)` with seven configuration scalars.
 
 ## URDF boundary
 
-The private parser currently supports fixed, revolute, continuous, prismatic,
-spherical, and floating URDF joints. URDF `continuous` is intentionally mapped
-to the ordinary revolute model at present, because the parser does not yet
-expose joint-limit or representation policy metadata. URDF origins use the
-standard `Rz(rpy.z) * Ry(rpy.y) * Rx(rpy.x)` composition. Link inertias are
-stored as mass, center of mass, and rotational inertia about the COM expressed
-in the link frame.
+The private parser supports fixed, revolute, continuous, prismatic, planar,
+spherical, and floating URDF joints. `continuous` maps to
+`ContinuousRotationJoint`, while `revolute` maps to the unwrapped
+`RevoluteJoint`. Planar joints map to `SE2Joint` and use the URDF axis as the
+plane normal. Spherical is retained as a supported extension and maps to
+`SO3Joint`. URDF origins use the standard
+`Rz(rpy.z) * Ry(rpy.y) * Rx(rpy.x)` composition. Link inertias are stored as
+mass, center of mass, and rotational inertia about the COM expressed in the
+link frame.
 
 The parser validates XML structure, link names, root topology, joint references,
-supported joint types, and non-zero axes for scalar-axis joints. URDF parsing is
+supported joint types, finite numeric attributes, inertial structure, joint
+limits, dynamics values, duplicate parent/joint relationships, and non-zero axes
+for scalar-axis and planar joints. Mimic joints are rejected explicitly because
+the current model has no dependency-coordinate representation. URDF parsing is
 not part of the dependency-free core and can be disabled with
 `ARTICULUS_BUILD_URDF=OFF`.
 
 ## Current deliberate limits
 
 The initial core does not yet provide CRBA, ABA, constraint/contact dynamics,
-joint limits, mimic joints, user-defined joint types, or a static/AOT model
+limit enforcement, mimic joints, user-defined joint types, or a static/AOT model
 specialization. The CPU `BatchWorkspace` is a storage/view foundation; the
 production batched algorithm path is currently the CUDA backend. These are
 extension points rather than hidden behavior and should be covered by separate

@@ -14,6 +14,40 @@
 namespace articulus
 {
 
+    template <class T> struct JointLimits
+    {
+        bool has_position_limits { false };
+        T position_lower { };
+        T position_upper { };
+        bool has_velocity_limit { false };
+        T velocity { };
+        bool has_effort_limit { false };
+        T effort { };
+
+        template <class U> JointLimits<U> cast() const
+        {
+            return { has_position_limits, static_cast<U>(position_lower),
+                static_cast<U>(position_upper), has_velocity_limit, static_cast<U>(velocity),
+                has_effort_limit, static_cast<U>(effort) };
+        }
+    };
+
+    template <class T> struct JointInfo
+    {
+        std::string name;
+        JointLimits<T> limits;
+        bool has_damping { false };
+        T damping { };
+        bool has_friction { false };
+        T friction { };
+
+        template <class U> JointInfo<U> cast() const
+        {
+            return { name, limits.template cast<U>(), has_damping, static_cast<U>(damping),
+                has_friction, static_cast<U>(friction) };
+        }
+    };
+
     template <class T> struct ModelView
     {
         int njoints { };
@@ -42,38 +76,43 @@ namespace articulus
                 throw std::logic_error("Articulus models may only have one root");
             }
             return add_body_internal(std::move(name), -1, JointModel<T>::fixed().view(),
-                SpatialTransform<T>::identity(), root_inertia);
+                SpatialTransform<T>::identity(), root_inertia, JointInfo<T> { });
         }
 
         int add_body(std::string name, int parent, const JointModel<T>& joint,
             const SE3<T>& child_to_parent_at_zero,
-            const SpatialInertia<T>& inertia = SpatialInertia<T> { })
+            const SpatialInertia<T>& inertia = SpatialInertia<T> { },
+            JointInfo<T> joint_info = JointInfo<T> { })
         {
             if (parent < 0 || parent >= num_bodies()) {
                 throw std::out_of_range("Articulus joint parent is not a valid body");
             }
             return add_body_internal(std::move(name), parent, joint.view(),
-                SpatialTransform<T>::from_pose(child_to_parent_at_zero), inertia);
+                SpatialTransform<T>::from_pose(child_to_parent_at_zero), inertia,
+                std::move(joint_info));
         }
 
         int add_body(std::string name, int parent, const JointModelView<T>& joint,
             const SE3<T>& child_to_parent_at_zero,
-            const SpatialInertia<T>& inertia = SpatialInertia<T> { })
+            const SpatialInertia<T>& inertia = SpatialInertia<T> { },
+            JointInfo<T> joint_info = JointInfo<T> { })
         {
             if (parent < 0 || parent >= num_bodies()) {
                 throw std::out_of_range("Articulus joint parent is not a valid body");
             }
             return add_body_internal(std::move(name), parent, joint,
-                SpatialTransform<T>::from_pose(child_to_parent_at_zero), inertia);
+                SpatialTransform<T>::from_pose(child_to_parent_at_zero), inertia,
+                std::move(joint_info));
         }
 
         template <class Joint>
         int add_body(std::string name, int parent, const Joint& joint,
             const SE3<T>& child_to_parent_at_zero,
-            const SpatialInertia<T>& inertia = SpatialInertia<T> { })
+            const SpatialInertia<T>& inertia = SpatialInertia<T> { },
+            JointInfo<T> joint_info = JointInfo<T> { })
         {
-            return add_body(
-                std::move(name), parent, JointModel<T> { joint }, child_to_parent_at_zero, inertia);
+            return add_body(std::move(name), parent, JointModel<T> { joint },
+                child_to_parent_at_zero, inertia, std::move(joint_info));
         }
 
         void set_gravity(const Vec3<T>& gravity) { gravity_ = gravity; }
@@ -120,6 +159,14 @@ namespace articulus
 
         const std::vector<std::int32_t>& parent() const { return parent_; }
         const std::vector<JointModelView<T>>& joint_models() const { return joint_models_; }
+        const std::vector<JointInfo<T>>& joint_info() const { return joint_info_; }
+        const JointInfo<T>& joint_info(int body) const
+        {
+            if (body < 0 || body >= num_bodies()) {
+                throw std::out_of_range("Articulus joint body index is not valid");
+            }
+            return joint_info_[body];
+        }
         const std::vector<SpatialTransform<T>>& Xtree() const { return Xtree_; }
         const std::vector<SpatialInertia<T>>& inertia() const { return inertia_; }
         const std::vector<std::int32_t>& q_index() const { return q_index_; }
@@ -170,8 +217,8 @@ namespace articulus
                 if (i == 0) {
                     result.add_root(names_[i], I);
                 } else {
-                    result.add_body(
-                        names_[i], parent_[i], joint_models_[i].template cast<U>(), x.to_pose(), I);
+                    result.add_body(names_[i], parent_[i], joint_models_[i].template cast<U>(),
+                        x.to_pose(), I, joint_info_[i].template cast<U>());
                 }
             }
             for (int i = 0; i < num_frames(); ++i) {
@@ -205,7 +252,8 @@ namespace articulus
         }
 
         int add_body_internal(std::string name, int parent, const JointModelView<T>& joint,
-            const SpatialTransform<T>& xtree, const SpatialInertia<T>& inertia)
+            const SpatialTransform<T>& xtree, const SpatialInertia<T>& inertia,
+            JointInfo<T> joint_info)
         {
             if (name_to_index_.find(name) != name_to_index_.end()
                 || frame_name_to_index_.find(name) != frame_name_to_index_.end()) {
@@ -216,6 +264,7 @@ namespace articulus
             const int nv = joint.nv();
             parent_.push_back(parent);
             joint_models_.push_back(joint);
+            joint_info_.push_back(std::move(joint_info));
             Xtree_.push_back(xtree);
             inertia_.push_back(inertia);
             q_index_.push_back(nq == 0 ? -1 : nq_);
@@ -229,6 +278,7 @@ namespace articulus
 
         std::vector<std::int32_t> parent_;
         std::vector<JointModelView<T>> joint_models_;
+        std::vector<JointInfo<T>> joint_info_;
         std::vector<SpatialTransform<T>> Xtree_;
         std::vector<SpatialInertia<T>> inertia_;
         std::vector<std::int32_t> q_index_;

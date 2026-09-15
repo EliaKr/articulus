@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
+#include <variant>
 
 namespace
 {
@@ -76,6 +77,45 @@ namespace
 </robot>
 )xml";
 
+    const char* metadata_robot_xml = R"xml(
+<robot name="articulus_metadata_test">
+  <link name="base"/>
+  <link name="revolute_link"/>
+  <link name="continuous_link"/>
+  <link name="prismatic_link"/>
+  <link name="planar_link"/>
+  <link name="floating_link"/>
+  <joint name="shoulder" type="revolute">
+    <parent link="base"/>
+    <child link="revolute_link"/>
+    <axis xyz="0 1 0"/>
+    <limit lower="-1.2" upper="1.3" effort="7.5" velocity="2.2"/>
+    <dynamics damping="0.15" friction="0.03"/>
+  </joint>
+  <joint name="wheel" type="continuous">
+    <parent link="revolute_link"/>
+    <child link="continuous_link"/>
+    <axis xyz="0 0 1"/>
+    <limit effort="8.0" velocity="4.0"/>
+  </joint>
+  <joint name="slider" type="prismatic">
+    <parent link="continuous_link"/>
+    <child link="prismatic_link"/>
+    <axis xyz="1 0 0"/>
+    <limit lower="0.1" upper="0.9" effort="12.0" velocity="1.5"/>
+  </joint>
+  <joint name="platform" type="planar">
+    <parent link="prismatic_link"/>
+    <child link="planar_link"/>
+    <axis xyz="0 1 0"/>
+  </joint>
+  <joint name="floating" type="floating">
+    <parent link="planar_link"/>
+    <child link="floating_link"/>
+  </joint>
+</robot>
+)xml";
+
     void test_invalid_urdf_inputs()
     {
         expect_parse_failure([] { articulus::urdf::parse("<robot><link name=\"base\"></robot>"); },
@@ -109,11 +149,53 @@ namespace
             "unknown joint link must fail");
         expect_parse_failure(
             [] {
-                articulus::urdf::parse("<robot><link name=\"base\"/><link name=\"tip\"/>"
-                                       "<joint name=\"j\" type=\"planar\"><parent link=\"base\"/>"
-                                       "<child link=\"tip\"/></joint></robot>");
+                articulus::urdf::parse(
+                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
+                    "<joint name=\"j\" type=\"unsupported\"><parent link=\"base\"/>"
+                    "<child link=\"tip\"/></joint></robot>");
             },
             "unsupported joint type must fail");
+        expect_parse_failure(
+            [] {
+                articulus::urdf::parse(
+                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
+                    "<joint name=\"j\" type=\"revolute\"><parent link=\"base\"/>"
+                    "<child link=\"tip\"/><limit lower=\"1\" upper=\"0\"/></joint></robot>");
+            },
+            "inverted joint limits must fail");
+        expect_parse_failure(
+            [] {
+                articulus::urdf::parse(
+                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
+                    "<joint name=\"j\" type=\"revolute\"><parent link=\"base\"/>"
+                    "<child link=\"tip\"/><limit lower=\"0\" upper=\"1\" velocity=\"bad\"/>"
+                    "</joint></robot>");
+            },
+            "malformed joint limits must fail");
+        expect_parse_failure(
+            [] {
+                articulus::urdf::parse(
+                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
+                    "<joint name=\"j\" type=\"continuous\"><parent link=\"base\"/>"
+                    "<child link=\"tip\"/><limit lower=\"0\" upper=\"1\"/></joint></robot>");
+            },
+            "continuous position limits must fail");
+        expect_parse_failure(
+            [] {
+                articulus::urdf::parse(
+                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
+                    "<joint name=\"j\" type=\"revolute\"><parent link=\"base\"/>"
+                    "<child link=\"tip\"/><mimic joint=\"other\"/></joint></robot>");
+            },
+            "mimic joints must fail explicitly");
+        expect_parse_failure(
+            [] {
+                articulus::urdf::parse(
+                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
+                    "<joint name=\"j\" type=\"revolute\"><parent link=\"base\"/>"
+                    "<child link=\"tip\"/><origin xyz=\"0 1 2 extra\"/></joint></robot>");
+            },
+            "vector attributes with extra values must fail");
         expect_parse_failure(
             [] { articulus::urdf::parse("<robot><link name=\"a\"/><link name=\"b\"/></robot>"); },
             "multiple roots must fail");
@@ -184,6 +266,67 @@ int main()
         expect_near(floating_pose[1].translation.x, 0.5, 1e-12, "URDF floating FK x");
         expect_near(floating_pose[1].translation.y, -0.3, 1e-12, "URDF floating FK y");
         expect_near(floating_pose[1].translation.z, 0.9, 1e-12, "URDF floating FK z");
+
+        const auto metadata_model = articulus::urdf::parse(metadata_robot_xml);
+        expect(metadata_model.nq() == 13 && metadata_model.nv() == 12,
+            "URDF metadata model dimensions");
+        const int revolute = metadata_model.body_index("revolute_link");
+        const int continuous = metadata_model.body_index("continuous_link");
+        const int prismatic = metadata_model.body_index("prismatic_link");
+        const int planar = metadata_model.body_index("planar_link");
+        const int floating = metadata_model.body_index("floating_link");
+
+        expect(std::holds_alternative<articulus::RevoluteJoint<double>>(
+                   metadata_model.joint_models()[revolute].model),
+            "URDF revolute joint family");
+        expect(std::holds_alternative<articulus::ContinuousRotationJoint<double>>(
+                   metadata_model.joint_models()[continuous].model),
+            "URDF continuous joint family");
+        expect(std::holds_alternative<articulus::PrismaticJoint<double>>(
+                   metadata_model.joint_models()[prismatic].model),
+            "URDF prismatic joint family");
+        expect(std::holds_alternative<articulus::SE2Joint<double>>(
+                   metadata_model.joint_models()[planar].model),
+            "URDF planar joint family");
+        expect(std::holds_alternative<articulus::SE3Joint<double>>(
+                   metadata_model.joint_models()[floating].model),
+            "URDF floating joint family");
+
+        const auto& shoulder = metadata_model.joint_info()[revolute];
+        expect(shoulder.name == "shoulder", "URDF joint name metadata");
+        expect(shoulder.limits.has_position_limits && shoulder.limits.has_velocity_limit
+                && shoulder.limits.has_effort_limit,
+            "URDF revolute limit presence");
+        expect_near(shoulder.limits.position_lower, -1.2, 1e-12, "URDF lower limit");
+        expect_near(shoulder.limits.position_upper, 1.3, 1e-12, "URDF upper limit");
+        expect_near(shoulder.limits.velocity, 2.2, 1e-12, "URDF velocity limit");
+        expect_near(shoulder.limits.effort, 7.5, 1e-12, "URDF effort limit");
+        expect(shoulder.has_damping && shoulder.has_friction, "URDF dynamics presence");
+        expect_near(shoulder.damping, 0.15, 1e-12, "URDF damping");
+        expect_near(shoulder.friction, 0.03, 1e-12, "URDF friction");
+
+        const auto& wheel = metadata_model.joint_info()[continuous];
+        expect(wheel.name == "wheel" && !wheel.limits.has_position_limits
+                && wheel.limits.has_velocity_limit && wheel.limits.has_effort_limit,
+            "URDF continuous limits");
+        expect_near(wheel.limits.velocity, 4.0, 1e-12, "URDF continuous velocity limit");
+        expect_near(wheel.limits.effort, 8.0, 1e-12, "URDF continuous effort limit");
+
+        const auto& slider = metadata_model.joint_info()[prismatic];
+        expect(slider.limits.has_position_limits, "URDF prismatic position limits");
+        expect_near(slider.limits.position_lower, 0.1, 1e-12, "URDF prismatic lower limit");
+        expect_near(slider.limits.position_upper, 0.9, 1e-12, "URDF prismatic upper limit");
+
+        const double planar_velocity[] = { 1.0, 2.0, 3.0 };
+        const auto planar_motion = metadata_model.joint_models()[planar].motion(planar_velocity);
+        expect_near(planar_motion.angular.x, 0.0, 1e-12, "URDF planar angular x");
+        expect_near(planar_motion.angular.y, 1.0, 1e-12, "URDF planar angular axis");
+        expect_near(planar_motion.angular.z, 0.0, 1e-12, "URDF planar angular z");
+
+        const auto cast_metadata_model = metadata_model.cast<float>();
+        expect(cast_metadata_model.joint_info()[revolute].name == "shoulder"
+                && cast_metadata_model.joint_info()[revolute].limits.has_position_limits,
+            "URDF metadata cast");
 
         test_invalid_urdf_inputs();
     } catch (const std::exception& error) {
