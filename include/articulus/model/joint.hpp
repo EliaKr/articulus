@@ -1,215 +1,148 @@
 #pragma once
 
 #include <articulus/manifold/quaternion.hpp>
+#include <articulus/manifold/se2.hpp>
+#include <articulus/manifold/se3.hpp>
+#include <articulus/math/mat3.hpp>
 #include <articulus/spatial/motion.hpp>
 
-#include <cstdint>
+#include <utility>
+#include <variant>
 
 namespace articulus
 {
 
-    enum class JointType : std::uint8_t
+    template <class T> struct FixedJoint
     {
-        Fixed = 0,
-        Revolute = 1,
-        Prismatic = 2,
-        Spherical = 3,
-        Free = 4,
+        ARTICULUS_HD int nq() const { return 0; }
+        ARTICULUS_HD int nv() const { return 0; }
+        ARTICULUS_HD SE3<T> pose(const T*) const { return SE3<T>::identity(); }
+        ARTICULUS_HD SpatialMotion<T> motion(const T*) const { return { }; }
+        ARTICULUS_HD SpatialMotion<T> motion_subspace(int) const { return { }; }
+        ARTICULUS_HD void integrate(const T*, const T*, T, T*) const { }
+        ARTICULUS_HD void difference(const T*, const T*, T*) const { }
+        ARTICULUS_HD void neutral_configuration(T*) const { }
+
+        template <class U> FixedJoint<U> cast() const { return { }; }
     };
 
-    // A lightweight, trivially-copyable description of a joint's configuration
-    // and tangent spaces.  Keeping the dispatch here makes CPU and CUDA
-    // algorithms use precisely the same manifold convention without virtual
-    // calls or allocations.
-    template <class T> struct JointModelView
+    // RevoluteJoint uses an unwrapped scalar angle, so it represents a
+    // continuous one-dimensional rotation. HingeJoint below is an alias.
+    template <class T> struct RevoluteJoint
     {
-        JointType type { JointType::Fixed };
-        Vec3<T> axis { };
+        Vec3<T> axis { T(1), T(0), T(0) };
 
-        ARTICULUS_HD int nq() const
-        {
-            switch (type) {
-            case JointType::Spherical:
-                return 4;
-            case JointType::Free:
-                return 7;
-            case JointType::Fixed:
-                return 0;
-            default:
-                return 1;
-            }
-        }
+        ARTICULUS_HD RevoluteJoint() = default;
+        ARTICULUS_HD explicit RevoluteJoint(const Vec3<T>& axis_) : axis(axis_.normalized()) { }
 
-        ARTICULUS_HD int nv() const
-        {
-            switch (type) {
-            case JointType::Spherical:
-                return 3;
-            case JointType::Free:
-                return 6;
-            case JointType::Fixed:
-                return 0;
-            default:
-                return 1;
-            }
-        }
-
+        ARTICULUS_HD int nq() const { return 1; }
+        ARTICULUS_HD int nv() const { return 1; }
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
-            switch (type) {
-            case JointType::Revolute:
-                return { SO3<T>::exp(axis * q[0]), Vec3<T> { } };
-            case JointType::Prismatic:
-                return { SO3<T>::identity(), axis * q[0] };
-            case JointType::Spherical:
-                return { SO3<T>(Quaternion<T> { q[0], q[1], q[2], q[3] }), Vec3<T> { } };
-            case JointType::Free:
-                return { SO3<T>(Quaternion<T> { q[3], q[4], q[5], q[6] }), { q[0], q[1], q[2] } };
-            case JointType::Fixed:
-            default:
-                return SE3<T>::identity();
-            }
+            return { SO3<T>::exp(axis * q[0]), Vec3<T> { } };
         }
-
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
-            switch (type) {
-            case JointType::Revolute:
-                return { axis * v[0], Vec3<T> { } };
-            case JointType::Prismatic:
-                return { Vec3<T> { }, axis * v[0] };
-            case JointType::Spherical:
-                return { { v[0], v[1], v[2] }, Vec3<T> { } };
-            case JointType::Free:
-                return { { v[0], v[1], v[2] }, { v[3], v[4], v[5] } };
-            case JointType::Fixed:
-            default:
-                return { };
-            }
+            return { axis * v[0], Vec3<T> { } };
         }
-
         ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
         {
-            switch (type) {
-            case JointType::Revolute:
-                return column == 0 ? SpatialMotion<T> { axis, Vec3<T> { } } : SpatialMotion<T> { };
-            case JointType::Prismatic:
-                return column == 0 ? SpatialMotion<T> { Vec3<T> { }, axis } : SpatialMotion<T> { };
-            case JointType::Spherical:
-                return column >= 0 && column < 3
-                    ? SpatialMotion<T> { unit_vector(column), Vec3<T> { } }
-                    : SpatialMotion<T> { };
-            case JointType::Free:
-                return column >= 0 && column < 6
-                    ? (column < 3 ? SpatialMotion<T> { unit_vector(column), Vec3<T> { } }
-                                  : SpatialMotion<T> { Vec3<T> { }, unit_vector(column - 3) })
-                    : SpatialMotion<T> { };
-            case JointType::Fixed:
-            default:
-                return { };
-            }
+            return column == 0 ? SpatialMotion<T> { axis, Vec3<T> { } } : SpatialMotion<T> { };
         }
-
-        // Write the local joint Jacobian as a 6 x nv column-major matrix.  Its
-        // columns are the same motion subspaces used by motion().
-        ARTICULUS_HD void jacobian(T* output) const
-        {
-            for (int column = 0; column < nv(); ++column) {
-                const SpatialMotion<T> value = motion_subspace(column);
-                output[6 * column + 0] = value.angular.x;
-                output[6 * column + 1] = value.angular.y;
-                output[6 * column + 2] = value.angular.z;
-                output[6 * column + 3] = value.linear.x;
-                output[6 * column + 4] = value.linear.y;
-                output[6 * column + 5] = value.linear.z;
-            }
-        }
-
-        // Integrate a tangent-space velocity using the right-trivialized joint
-        // convention used by motion(). For scalar joints this is ordinary
-        // addition.
         ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
         {
-            switch (type) {
-            case JointType::Revolute:
-            case JointType::Prismatic:
-                q_next[0] = q[0] + v[0] * dt;
-                return;
-            case JointType::Spherical: {
-                const Quaternion<T> current = Quaternion<T> { q[0], q[1], q[2], q[3] }.normalized();
-                const Quaternion<T> next
-                    = current * Quaternion<T>::exp(Vec3<T> { v[0], v[1], v[2] } * dt);
-                q_next[0] = next.w;
-                q_next[1] = next.x;
-                q_next[2] = next.y;
-                q_next[3] = next.z;
-                return;
-            }
-            case JointType::Free: {
-                const SE3<T> current = pose(q);
-                const SE3<T> increment = SE3<T>::exp(
-                    { { v[0] * dt, v[1] * dt, v[2] * dt }, { v[3] * dt, v[4] * dt, v[5] * dt } });
-                const SE3<T> next = current * increment;
-                const Quaternion<T> rotation = Quaternion<T>::from_matrix(next.rotation.matrix());
-                q_next[0] = next.translation.x;
-                q_next[1] = next.translation.y;
-                q_next[2] = next.translation.z;
-                q_next[3] = rotation.w;
-                q_next[4] = rotation.x;
-                q_next[5] = rotation.y;
-                q_next[6] = rotation.z;
-                return;
-            }
-            case JointType::Fixed:
-            default:
-                return;
-            }
+            q_next[0] = q[0] + v[0] * dt;
         }
-
         ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
         {
-            switch (type) {
-            case JointType::Revolute:
-            case JointType::Prismatic:
-                tangent[0] = q_to[0] - q_from[0];
-                return;
-            case JointType::Spherical: {
-                const Quaternion<T> from_rotation { q_from[0], q_from[1], q_from[2], q_from[3] };
-                const Quaternion<T> to_rotation { q_to[0], q_to[1], q_to[2], q_to[3] };
-                const Vec3<T> value = (from_rotation.conjugate() * to_rotation).log();
-                tangent[0] = value.x;
-                tangent[1] = value.y;
-                tangent[2] = value.z;
-                return;
-            }
-            case JointType::Free: {
-                const SE3<T> delta = pose(q_from).inverse() * pose(q_to);
-                const Twist6<T> value = delta.log();
-                tangent[0] = value.angular.x;
-                tangent[1] = value.angular.y;
-                tangent[2] = value.angular.z;
-                tangent[3] = value.linear.x;
-                tangent[4] = value.linear.y;
-                tangent[5] = value.linear.z;
-                return;
-            }
-            case JointType::Fixed:
-            default:
-                return;
-            }
+            tangent[0] = q_to[0] - q_from[0];
         }
+        ARTICULUS_HD void neutral_configuration(T* q) const { q[0] = T(0); }
 
+        template <class U> RevoluteJoint<U> cast() const
+        {
+            return RevoluteJoint<U> { Vec3<U> {
+                static_cast<U>(axis.x), static_cast<U>(axis.y), static_cast<U>(axis.z) } };
+        }
+    };
+
+    template <class T> using HingeJoint = RevoluteJoint<T>;
+    template <class T> using ContinuousRotationJoint = RevoluteJoint<T>;
+
+    template <class T> struct PrismaticJoint
+    {
+        Vec3<T> axis { T(1), T(0), T(0) };
+
+        ARTICULUS_HD PrismaticJoint() = default;
+        ARTICULUS_HD explicit PrismaticJoint(const Vec3<T>& axis_) : axis(axis_.normalized()) { }
+
+        ARTICULUS_HD int nq() const { return 1; }
+        ARTICULUS_HD int nv() const { return 1; }
+        ARTICULUS_HD SE3<T> pose(const T* q) const { return { SO3<T>::identity(), axis * q[0] }; }
+        ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
+        {
+            return { Vec3<T> { }, axis * v[0] };
+        }
+        ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
+        {
+            return column == 0 ? SpatialMotion<T> { Vec3<T> { }, axis } : SpatialMotion<T> { };
+        }
+        ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
+        {
+            q_next[0] = q[0] + v[0] * dt;
+        }
+        ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
+        {
+            tangent[0] = q_to[0] - q_from[0];
+        }
+        ARTICULUS_HD void neutral_configuration(T* q) const { q[0] = T(0); }
+
+        template <class U> PrismaticJoint<U> cast() const
+        {
+            return PrismaticJoint<U> { Vec3<U> {
+                static_cast<U>(axis.x), static_cast<U>(axis.y), static_cast<U>(axis.z) } };
+        }
+    };
+
+    template <class T> using TranslationalJoint = PrismaticJoint<T>;
+
+    template <class T> struct Translation3Joint
+    {
+        ARTICULUS_HD int nq() const { return 3; }
+        ARTICULUS_HD int nv() const { return 3; }
+        ARTICULUS_HD SE3<T> pose(const T* q) const
+        {
+            return { SO3<T>::identity(), { q[0], q[1], q[2] } };
+        }
+        ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
+        {
+            return { Vec3<T> { }, { v[0], v[1], v[2] } };
+        }
+        ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
+        {
+            return column >= 0 && column < 3 ? SpatialMotion<T> { Vec3<T> { }, unit_vector(column) }
+                                             : SpatialMotion<T> { };
+        }
+        ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
+        {
+            q_next[0] = q[0] + v[0] * dt;
+            q_next[1] = q[1] + v[1] * dt;
+            q_next[2] = q[2] + v[2] * dt;
+        }
+        ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
+        {
+            tangent[0] = q_to[0] - q_from[0];
+            tangent[1] = q_to[1] - q_from[1];
+            tangent[2] = q_to[2] - q_from[2];
+        }
         ARTICULUS_HD void neutral_configuration(T* q) const
         {
-            for (int i = 0; i < nq(); ++i) {
-                q[i] = T(0);
-            }
-            if (type == JointType::Spherical) {
-                q[0] = T(1);
-            } else if (type == JointType::Free) {
-                q[3] = T(1);
-            }
+            q[0] = T(0);
+            q[1] = T(0);
+            q[2] = T(0);
         }
+
+        template <class U> Translation3Joint<U> cast() const { return { }; }
 
     private:
         ARTICULUS_HD static Vec3<T> unit_vector(int index)
@@ -220,39 +153,509 @@ namespace articulus
         }
     };
 
-    template <class T> struct JointModel
-    {
-        JointType type { JointType::Fixed };
-        Vec3<T> axis { };
+    template <class T> using R3Joint = Translation3Joint<T>;
 
-        ARTICULUS_HD constexpr JointModel() = default;
-        ARTICULUS_HD constexpr JointModel(JointType type_, const Vec3<T>& axis_) :
-            type(type_), axis(axis_)
+    template <class T> struct ScrewJoint
+    {
+        Vec3<T> axis { T(1), T(0), T(0) };
+        T pitch { };
+
+        ARTICULUS_HD ScrewJoint() = default;
+        ARTICULUS_HD ScrewJoint(const Vec3<T>& axis_, T pitch_) :
+            axis(axis_.normalized()), pitch(pitch_)
         { }
 
-        ARTICULUS_HD static constexpr JointModel fixed()
+        ARTICULUS_HD int nq() const { return 1; }
+        ARTICULUS_HD int nv() const { return 1; }
+        ARTICULUS_HD SE3<T> pose(const T* q) const
         {
-            return { JointType::Fixed, Vec3<T> { } };
+            return { SO3<T>::exp(axis * q[0]), axis * (pitch * q[0]) };
         }
-
-        ARTICULUS_HD static constexpr JointModel revolute(const Vec3<T>& axis)
+        ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
-            return { JointType::Revolute, axis };
+            return { axis * v[0], axis * (pitch * v[0]) };
         }
-
-        ARTICULUS_HD static constexpr JointModel prismatic(const Vec3<T>& axis)
+        ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
         {
-            return { JointType::Prismatic, axis };
+            return column == 0 ? SpatialMotion<T> { axis, axis * pitch } : SpatialMotion<T> { };
         }
-
-        ARTICULUS_HD static constexpr JointModel spherical()
+        ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
         {
-            return { JointType::Spherical, Vec3<T> { } };
+            q_next[0] = q[0] + v[0] * dt;
         }
+        ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
+        {
+            tangent[0] = q_to[0] - q_from[0];
+        }
+        ARTICULUS_HD void neutral_configuration(T* q) const { q[0] = T(0); }
 
-        ARTICULUS_HD static constexpr JointModel free() { return { JointType::Free, Vec3<T> { } }; }
-
-        ARTICULUS_HD JointModelView<T> view() const { return { type, axis }; }
+        template <class U> ScrewJoint<U> cast() const
+        {
+            return ScrewJoint<U> { Vec3<U> { static_cast<U>(axis.x), static_cast<U>(axis.y),
+                                       static_cast<U>(axis.z) },
+                static_cast<U>(pitch) };
+        }
     };
+
+    template <class T> struct CylindricalJoint
+    {
+        Vec3<T> axis { T(1), T(0), T(0) };
+
+        ARTICULUS_HD CylindricalJoint() = default;
+        ARTICULUS_HD explicit CylindricalJoint(const Vec3<T>& axis_) : axis(axis_.normalized()) { }
+
+        // Configuration and tangent layout: (rotation, translation).
+        ARTICULUS_HD int nq() const { return 2; }
+        ARTICULUS_HD int nv() const { return 2; }
+        ARTICULUS_HD SE3<T> pose(const T* q) const
+        {
+            return { SO3<T>::exp(axis * q[0]), axis * q[1] };
+        }
+        ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
+        {
+            return { axis * v[0], axis * v[1] };
+        }
+        ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
+        {
+            return column == 0 ? SpatialMotion<T> { axis, Vec3<T> { } }
+                : column == 1  ? SpatialMotion<T> { Vec3<T> { }, axis }
+                               : SpatialMotion<T> { };
+        }
+        ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
+        {
+            q_next[0] = q[0] + v[0] * dt;
+            q_next[1] = q[1] + v[1] * dt;
+        }
+        ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
+        {
+            tangent[0] = q_to[0] - q_from[0];
+            tangent[1] = q_to[1] - q_from[1];
+        }
+        ARTICULUS_HD void neutral_configuration(T* q) const
+        {
+            q[0] = T(0);
+            q[1] = T(0);
+        }
+
+        template <class U> CylindricalJoint<U> cast() const
+        {
+            return CylindricalJoint<U> { Vec3<U> {
+                static_cast<U>(axis.x), static_cast<U>(axis.y), static_cast<U>(axis.z) } };
+        }
+    };
+
+    template <class T> struct SO2Joint
+    {
+        ARTICULUS_HD int nq() const { return 1; }
+        ARTICULUS_HD int nv() const { return 1; }
+        ARTICULUS_HD SE3<T> pose(const T* q) const
+        {
+            return { SO3<T>(Mat3<T>::rotation_z(q[0])), Vec3<T> { } };
+        }
+        ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
+        {
+            return { Vec3<T> { T(0), T(0), v[0] }, Vec3<T> { } };
+        }
+        ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
+        {
+            return column == 0 ? SpatialMotion<T> { Vec3<T> { T(0), T(0), T(1) }, Vec3<T> { } }
+                               : SpatialMotion<T> { };
+        }
+        ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
+        {
+            q_next[0] = q[0] + v[0] * dt;
+        }
+        ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
+        {
+            tangent[0] = (SO2<T>(q_from[0]).inverse() * SO2<T>(q_to[0])).log();
+        }
+        ARTICULUS_HD void neutral_configuration(T* q) const { q[0] = T(0); }
+
+        template <class U> SO2Joint<U> cast() const { return { }; }
+    };
+
+    template <class T> struct SO3Joint
+    {
+        ARTICULUS_HD int nq() const { return 4; }
+        ARTICULUS_HD int nv() const { return 3; }
+        ARTICULUS_HD SE3<T> pose(const T* q) const
+        {
+            return { SO3<T>(Quaternion<T> { q[0], q[1], q[2], q[3] }), Vec3<T> { } };
+        }
+        ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
+        {
+            return { { v[0], v[1], v[2] }, Vec3<T> { } };
+        }
+        ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
+        {
+            return column >= 0 && column < 3 ? SpatialMotion<T> { unit_vector(column), Vec3<T> { } }
+                                             : SpatialMotion<T> { };
+        }
+        ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
+        {
+            const Quaternion<T> current = Quaternion<T> { q[0], q[1], q[2], q[3] }.normalized();
+            const Quaternion<T> next
+                = current * Quaternion<T>::exp(Vec3<T> { v[0], v[1], v[2] } * dt);
+            q_next[0] = next.w;
+            q_next[1] = next.x;
+            q_next[2] = next.y;
+            q_next[3] = next.z;
+        }
+        ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
+        {
+            const Quaternion<T> from_rotation { q_from[0], q_from[1], q_from[2], q_from[3] };
+            const Quaternion<T> to_rotation { q_to[0], q_to[1], q_to[2], q_to[3] };
+            const Vec3<T> value = (from_rotation.conjugate() * to_rotation).log();
+            tangent[0] = value.x;
+            tangent[1] = value.y;
+            tangent[2] = value.z;
+        }
+        ARTICULUS_HD void neutral_configuration(T* q) const
+        {
+            q[0] = T(1);
+            q[1] = T(0);
+            q[2] = T(0);
+            q[3] = T(0);
+        }
+
+        template <class U> SO3Joint<U> cast() const { return { }; }
+
+    private:
+        ARTICULUS_HD static Vec3<T> unit_vector(int index)
+        {
+            return index == 0 ? Vec3<T> { T(1), T(0), T(0) }
+                : index == 1  ? Vec3<T> { T(0), T(1), T(0) }
+                              : Vec3<T> { T(0), T(0), T(1) };
+        }
+    };
+
+    template <class T> using SphericalJoint = SO3Joint<T>;
+
+    template <class T> struct SE2Joint
+    {
+        // Configuration layout: (translation_x, translation_y, angle).
+        // Tangent layout: (angular_z, linear_x, linear_y).
+        ARTICULUS_HD int nq() const { return 3; }
+        ARTICULUS_HD int nv() const { return 3; }
+        ARTICULUS_HD SE3<T> pose(const T* q) const
+        {
+            return { SO3<T>(Mat3<T>::rotation_z(q[2])), { q[0], q[1], T(0) } };
+        }
+        ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
+        {
+            return { { T(0), T(0), v[0] }, { v[1], v[2], T(0) } };
+        }
+        ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
+        {
+            return column == 0 ? SpatialMotion<T> { { T(0), T(0), T(1) }, Vec3<T> { } }
+                : column == 1  ? SpatialMotion<T> { Vec3<T> { }, { T(1), T(0), T(0) } }
+                : column == 2  ? SpatialMotion<T> { Vec3<T> { }, { T(0), T(1), T(0) } }
+                               : SpatialMotion<T> { };
+        }
+        ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
+        {
+            const SE2<T> current { SO2<T>(q[2]), { q[0], q[1] } };
+            const Twist3<T> increment { v[0] * dt, { v[1] * dt, v[2] * dt } };
+            const SE2<T> next = current * SE2<T>::exp(increment);
+            q_next[0] = next.translation.x;
+            q_next[1] = next.translation.y;
+            q_next[2] = next.rotation.log();
+        }
+        ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
+        {
+            const SE2<T> from { SO2<T>(q_from[2]), { q_from[0], q_from[1] } };
+            const SE2<T> to { SO2<T>(q_to[2]), { q_to[0], q_to[1] } };
+            const Twist3<T> value = (from.inverse() * to).log();
+            tangent[0] = value.angular;
+            tangent[1] = value.linear.x;
+            tangent[2] = value.linear.y;
+        }
+        ARTICULUS_HD void neutral_configuration(T* q) const
+        {
+            q[0] = T(0);
+            q[1] = T(0);
+            q[2] = T(0);
+        }
+
+        template <class U> SE2Joint<U> cast() const { return { }; }
+    };
+
+    template <class T> using PlanarJoint = SE2Joint<T>;
+
+    template <class T> struct SE3Joint
+    {
+        // Configuration layout: (translation[3], quaternion(w, x, y, z)).
+        // Tangent layout: (angular[3], linear[3]).
+        ARTICULUS_HD int nq() const { return 7; }
+        ARTICULUS_HD int nv() const { return 6; }
+        ARTICULUS_HD SE3<T> pose(const T* q) const
+        {
+            return { SO3<T>(Quaternion<T> { q[3], q[4], q[5], q[6] }), { q[0], q[1], q[2] } };
+        }
+        ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
+        {
+            return { { v[0], v[1], v[2] }, { v[3], v[4], v[5] } };
+        }
+        ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
+        {
+            return column >= 0 && column < 6
+                ? (column < 3 ? SpatialMotion<T> { unit_vector(column), Vec3<T> { } }
+                              : SpatialMotion<T> { Vec3<T> { }, unit_vector(column - 3) })
+                : SpatialMotion<T> { };
+        }
+        ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
+        {
+            const SE3<T> next = pose(q)
+                * SE3<T>::exp(
+                    { { v[0] * dt, v[1] * dt, v[2] * dt }, { v[3] * dt, v[4] * dt, v[5] * dt } });
+            const Quaternion<T> rotation = next.rotation.quaternion();
+            q_next[0] = next.translation.x;
+            q_next[1] = next.translation.y;
+            q_next[2] = next.translation.z;
+            q_next[3] = rotation.w;
+            q_next[4] = rotation.x;
+            q_next[5] = rotation.y;
+            q_next[6] = rotation.z;
+        }
+        ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
+        {
+            const Twist6<T> value = (pose(q_from).inverse() * pose(q_to)).log();
+            tangent[0] = value.angular.x;
+            tangent[1] = value.angular.y;
+            tangent[2] = value.angular.z;
+            tangent[3] = value.linear.x;
+            tangent[4] = value.linear.y;
+            tangent[5] = value.linear.z;
+        }
+        ARTICULUS_HD void neutral_configuration(T* q) const
+        {
+            q[0] = T(0);
+            q[1] = T(0);
+            q[2] = T(0);
+            q[3] = T(1);
+            q[4] = T(0);
+            q[5] = T(0);
+            q[6] = T(0);
+        }
+
+        template <class U> SE3Joint<U> cast() const { return { }; }
+
+    private:
+        ARTICULUS_HD static Vec3<T> unit_vector(int index)
+        {
+            return index == 0 ? Vec3<T> { T(1), T(0), T(0) }
+                : index == 1  ? Vec3<T> { T(0), T(1), T(0) }
+                : index == 2  ? Vec3<T> { T(0), T(0), T(1) }
+                              : Vec3<T> { };
+        }
+    };
+
+    template <class T> using FreeJoint = SE3Joint<T>;
+
+    template <class T>
+    using JointVariant
+        = std::variant<FixedJoint<T>, RevoluteJoint<T>, PrismaticJoint<T>, Translation3Joint<T>,
+            ScrewJoint<T>, CylindricalJoint<T>, SO2Joint<T>, SO3Joint<T>, SE2Joint<T>, SE3Joint<T>>;
+
+    namespace detail
+    {
+
+        template <class T> struct JointNqVisitor
+        {
+            template <class Joint> ARTICULUS_HD int operator()(const Joint& joint) const
+            {
+                return joint.nq();
+            }
+        };
+
+        template <class T> struct JointNvVisitor
+        {
+            template <class Joint> ARTICULUS_HD int operator()(const Joint& joint) const
+            {
+                return joint.nv();
+            }
+        };
+
+        template <class T> struct JointPoseVisitor
+        {
+            const T* q;
+
+            template <class Joint> ARTICULUS_HD SE3<T> operator()(const Joint& joint) const
+            {
+                return joint.pose(q);
+            }
+        };
+
+        template <class T> struct JointMotionVisitor
+        {
+            const T* v;
+
+            template <class Joint>
+            ARTICULUS_HD SpatialMotion<T> operator()(const Joint& joint) const
+            {
+                return joint.motion(v);
+            }
+        };
+
+        template <class T> struct JointSubspaceVisitor
+        {
+            int column;
+
+            template <class Joint>
+            ARTICULUS_HD SpatialMotion<T> operator()(const Joint& joint) const
+            {
+                return joint.motion_subspace(column);
+            }
+        };
+
+        template <class T> struct JointIntegrateVisitor
+        {
+            const T* q;
+            const T* v;
+            T dt;
+            T* q_next;
+
+            template <class Joint> ARTICULUS_HD void operator()(const Joint& joint) const
+            {
+                joint.integrate(q, v, dt, q_next);
+            }
+        };
+
+        template <class T> struct JointDifferenceVisitor
+        {
+            const T* q_from;
+            const T* q_to;
+            T* tangent;
+
+            template <class Joint> ARTICULUS_HD void operator()(const Joint& joint) const
+            {
+                joint.difference(q_from, q_to, tangent);
+            }
+        };
+
+        template <class T> struct JointNeutralVisitor
+        {
+            T* q;
+
+            template <class Joint> ARTICULUS_HD void operator()(const Joint& joint) const
+            {
+                joint.neutral_configuration(q);
+            }
+        };
+
+        template <class T> struct JointJacobianVisitor
+        {
+            T* output;
+
+            template <class Joint> ARTICULUS_HD void operator()(const Joint& joint) const
+            {
+                for (int column = 0; column < joint.nv(); ++column) {
+                    const SpatialMotion<T> value = joint.motion_subspace(column);
+                    output[6 * column + 0] = value.angular.x;
+                    output[6 * column + 1] = value.angular.y;
+                    output[6 * column + 2] = value.angular.z;
+                    output[6 * column + 3] = value.linear.x;
+                    output[6 * column + 4] = value.linear.y;
+                    output[6 * column + 5] = value.linear.z;
+                }
+            }
+        };
+
+    } // namespace detail
+
+    template <class T> struct JointModelView
+    {
+        using variant_type = JointVariant<T>;
+
+        variant_type model { FixedJoint<T> { } };
+
+        ARTICULUS_HD int nq() const { return std::visit(detail::JointNqVisitor<T> { }, model); }
+        ARTICULUS_HD int nv() const { return std::visit(detail::JointNvVisitor<T> { }, model); }
+        ARTICULUS_HD SE3<T> pose(const T* q) const
+        {
+            return std::visit(detail::JointPoseVisitor<T> { q }, model);
+        }
+        ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
+        {
+            return std::visit(detail::JointMotionVisitor<T> { v }, model);
+        }
+        ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
+        {
+            return std::visit(detail::JointSubspaceVisitor<T> { column }, model);
+        }
+        ARTICULUS_HD void jacobian(T* output) const
+        {
+            std::visit(detail::JointJacobianVisitor<T> { output }, model);
+        }
+        ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
+        {
+            std::visit(detail::JointIntegrateVisitor<T> { q, v, dt, q_next }, model);
+        }
+        ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
+        {
+            std::visit(detail::JointDifferenceVisitor<T> { q_from, q_to, tangent }, model);
+        }
+        ARTICULUS_HD void neutral_configuration(T* q) const
+        {
+            std::visit(detail::JointNeutralVisitor<T> { q }, model);
+        }
+
+        template <class U> JointModelView<U> cast() const;
+    };
+
+    template <class T> struct JointModel
+    {
+        using variant_type = JointVariant<T>;
+
+        variant_type model { FixedJoint<T> { } };
+
+        JointModel() = default;
+        explicit JointModel(variant_type model_) : model(std::move(model_)) { }
+
+        template <class Joint> explicit JointModel(Joint joint) : model(std::move(joint)) { }
+
+        static JointModel fixed() { return JointModel { FixedJoint<T> { } }; }
+        static JointModel revolute(const Vec3<T>& axis)
+        {
+            return JointModel { RevoluteJoint<T> { axis } };
+        }
+        static JointModel prismatic(const Vec3<T>& axis)
+        {
+            return JointModel { PrismaticJoint<T> { axis } };
+        }
+        static JointModel screw(const Vec3<T>& axis, T pitch)
+        {
+            return JointModel { ScrewJoint<T> { axis, pitch } };
+        }
+        static JointModel translation3() { return JointModel { Translation3Joint<T> { } }; }
+        static JointModel cylindrical(const Vec3<T>& axis)
+        {
+            return JointModel { CylindricalJoint<T> { axis } };
+        }
+        static JointModel so2() { return JointModel { SO2Joint<T> { } }; }
+        static JointModel so3() { return JointModel { SO3Joint<T> { } }; }
+        static JointModel se2() { return JointModel { SE2Joint<T> { } }; }
+        static JointModel se3() { return JointModel { SE3Joint<T> { } }; }
+
+        JointModelView<T> view() const { return { model }; }
+    };
+
+    namespace detail
+    {
+
+        template <class U> struct JointCastVisitor
+        {
+            template <class Joint> JointModel<U> operator()(const Joint& joint) const
+            {
+                return JointModel<U> { joint.template cast<U>() };
+            }
+        };
+
+    } // namespace detail
+
+    template <class T> template <class U> JointModelView<U> JointModelView<T>::cast() const
+    {
+        return std::visit(detail::JointCastVisitor<U> { }, model).view();
+    }
 
 } // namespace articulus

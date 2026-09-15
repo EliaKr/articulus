@@ -5,11 +5,14 @@ intended for low-latency CPU execution and batched CPU/CUDA execution.
 
 The current implementation supports:
 
-- fixed, revolute, prismatic, spherical `SO(3)`, and free `SE(3)` runtime joints;
-- `JointModel`/`JointModelView` dispatch with variable configuration and tangent dimensions;
+- fixed, continuous revolute/hinge, prismatic, 3D translation, screw,
+  cylindrical, `SO(2)`, `SO(3)`, `SE(2)`, and `SE(3)` joints;
+- a statically defined `JointModel`/`JointModelView` collection with variable
+  configuration and tangent dimensions, implemented without a public joint-type
+  enum or joint-type switch;
 - arbitrary fixed frames attached to bodies, with CPU/CUDA frame pose propagation;
 - body, frame, and joint-local geometric Jacobians;
-- `Vec3`, `Mat3`, quaternion, `SO3`, and `SE3` operations;
+- `Vec2`, `Vec3`, `Mat3`, quaternion, `SO(2)`, `SO(3)`, `SE(2)`, and `SE(3)` operations;
 - spatial motion, force, transform, and inertia types;
 - one reusable `Workspace` for single-robot algorithm scratch memory;
 - single-robot CPU forward kinematics and RNEA;
@@ -164,11 +167,16 @@ The runtime model stores one body/joint record per link, with body zero as the
 fixed root. Parent indices precede child indices. Joint axes are normalized and
 expressed in the joint/child frame at zero configuration.
 
-Joint configuration storage uses one scalar for revolute/prismatic joints, a
-unit quaternion in `(w, x, y, z)` order for spherical joints, and
-`(translation[3], quaternion[4])` for free joints. Free-joint tangent vectors
-use `(angular[3], linear[3])`, matching Articulus' `SpatialMotion` order.
-Pinocchio comparisons remap these coordinates to its conventions.
+Joint configuration storage uses one scalar for continuous revolute, prismatic,
+and screw joints; `(translation[3])` for 3D translation; `(rotation,
+translation)` for cylindrical joints; one scalar for `SO(2)`;
+`(translation[2], angle)` for `SE(2)`; a unit quaternion in `(w, x, y, z)`
+order for `SO(3)`; and
+`(translation[3], quaternion[4])` for `SE(3)`. Tangent storage uses the
+matching scalar, linear, or angular-plus-linear layouts; in particular,
+`SE(2)` uses `(angular_z, linear_x, linear_y)`, while `SO(3)` and `SE(3)` use
+`(angular[3])` and `(angular[3], linear[3])`. Pinocchio comparisons remap these
+coordinates to its conventions.
 
 `SO3` uses `Mat3` for spatial transforms because transforms are applied to
 vectors frequently and the fixed-size matrix is straightforward for SIMD and
@@ -180,8 +188,8 @@ configuration or tangent dimensions. `Model::add_frame` takes a `frame -> body`
 pose. `forward_kinematics` computes bodies only, `update_frames` updates frame
 poses from already-computed body poses, and `forward_frame_kinematics` computes
 both. Jacobians use the `[angular; linear]` ordering and are
-returned as 6 x nv column-major matrices. CPU Jacobians use a separate
-`Workspace`, which also owns the Jacobian propagation scratch memory; CUDA
+returned as 6 x nv column-major matrices. CPU Jacobians use `Workspace`, which
+also owns the Jacobian propagation scratch memory; CUDA
 batch Jacobian storage is allocated only when a batched Jacobian is requested.
 
 Single-robot algorithm calls consistently place arguments in the order

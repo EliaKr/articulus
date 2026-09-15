@@ -69,9 +69,8 @@ namespace
         model.add_root();
         const auto inertia = articulus::SpatialInertia<T>::from_com(
             2.0, { 1.0, 0.0, 0.0 }, articulus::Mat3<T>::identity());
-        model.add_body("link", 0, articulus::JointType::Revolute,
-            articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.3, 0.0, 0.0 } },
-            { 0.0, 1.0, 0.0 }, inertia);
+        model.add_body("link", 0, articulus::JointModel<T>::revolute({ 0.0, 1.0, 0.0 }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.3, 0.0, 0.0 } }, inertia);
         articulus::Workspace<T> workspace(model);
 
         const T q[] = { 0.0 };
@@ -86,19 +85,87 @@ namespace
         expect_near(tau[0], -19.62, 1e-10, "one-link gravity torque");
     }
 
+    void test_static_joint_collection()
+    {
+        using T = double;
+
+        const auto fixed = articulus::JointModel<T>::fixed().view();
+        expect(fixed.nq() == 0 && fixed.nv() == 0, "fixed-joint dimensions");
+        expect_near(fixed.pose(nullptr).translation.norm(), 0.0, 1e-12, "fixed-joint pose");
+
+        const articulus::Vec3<T> axis { 0.0, 2.0, 0.0 };
+        const articulus::HingeJoint<T> hinge { axis };
+        const auto hinge_view = articulus::JointModel<T> { hinge }.view();
+        expect_near(
+            hinge_view.motion_subspace(0).angular.y, 1.0, 1e-12, "hinge axis normalization");
+        const T hinge_q[] = { 0.4 };
+        expect_near(hinge_view.pose(hinge_q).rotation.log().y, 0.4, 1e-12, "hinge pose");
+
+        const auto prismatic = articulus::JointModel<T>::prismatic(axis).view();
+        const T prismatic_q[] = { 0.25 };
+        expect_near(prismatic.pose(prismatic_q).translation.y, 0.25, 1e-12, "prismatic pose");
+        expect_near(
+            prismatic.motion_subspace(0).linear.y, 1.0, 1e-12, "prismatic axis normalization");
+
+        const auto translation3 = articulus::JointModel<T>::translation3().view();
+        const T translation3_q[] = { 0.1, -0.2, 0.3 };
+        expect(translation3.nq() == 3 && translation3.nv() == 3, "3D translation dimensions");
+        expect_near(
+            translation3.pose(translation3_q).translation.z, 0.3, 1e-12, "3D translation pose");
+        expect_near(
+            translation3.motion_subspace(2).linear.z, 1.0, 1e-12, "3D translation motion subspace");
+
+        const auto screw = articulus::JointModel<T>::screw({ 0.0, 0.0, 1.0 }, 0.5).view();
+        const T screw_q[] = { 0.8 };
+        expect_near(screw.pose(screw_q).rotation.log().z, 0.8, 1e-12, "screw rotation");
+        expect_near(screw.pose(screw_q).translation.z, 0.4, 1e-12, "screw translation");
+        expect_near(screw.motion_subspace(0).linear.z, 0.5, 1e-12, "screw motion subspace");
+
+        const auto cylindrical = articulus::JointModel<T>::cylindrical({ 0.0, 0.0, 1.0 }).view();
+        const T cylindrical_q[] = { 0.4, 0.6 };
+        expect(cylindrical.nq() == 2 && cylindrical.nv() == 2, "cylindrical dimensions");
+        expect_near(
+            cylindrical.pose(cylindrical_q).translation.z, 0.6, 1e-12, "cylindrical translation");
+        expect_near(
+            cylindrical.pose(cylindrical_q).rotation.log().z, 0.4, 1e-12, "cylindrical rotation");
+
+        const auto so2 = articulus::JointModel<T>::so2().view();
+        const T so2_q[] = { 0.7 };
+        expect(so2.nq() == 1 && so2.nv() == 1, "SO(2) dimensions");
+        expect_near(so2.pose(so2_q).rotation.log().z, 0.7, 1e-12, "SO(2) pose");
+
+        const auto se2 = articulus::JointModel<T>::se2().view();
+        const T se2_q[] = { 0.2, -0.3, 0.4 };
+        const T se2_v[] = { -0.1, 0.5, 0.2 };
+        T se2_next[3] { };
+        T se2_difference[3] { };
+        se2.integrate(se2_q, se2_v, 0.01, se2_next);
+        se2.difference(se2_q, se2_next, se2_difference);
+        expect(se2.nq() == 3 && se2.nv() == 3, "SE(2) dimensions");
+        for (int i = 0; i < 3; ++i) {
+            expect_near(se2_difference[i], 0.01 * se2_v[i], 1e-12, "SE(2) integrate/difference");
+        }
+
+        const auto so3 = articulus::JointModel<T>::so3().view();
+        const auto se3 = articulus::JointModel<T>::se3().view();
+        expect(so3.nq() == 4 && so3.nv() == 3, "SO(3) dimensions");
+        expect(se3.nq() == 7 && se3.nv() == 6, "SE(3) dimensions");
+    }
+
     void test_float_and_batch_types()
     {
         articulus::Model<double> double_model;
         double_model.add_root();
-        double_model.add_body("link", 0, articulus::JointType::Revolute,
-            articulus::SE3<double>::identity(), { 0.0, 0.0, 1.0 });
+        double_model.add_body("link", 0, articulus::JointModel<double>::revolute({ 0.0, 0.0, 1.0 }),
+            articulus::SE3<double>::identity());
         const articulus::Model<float> model = double_model.cast<float>();
         model.view();
 
         articulus::Model<float> direct_model;
         direct_model.add_root();
-        direct_model.add_body("link", 0, articulus::JointType::Revolute,
-            articulus::SE3<float>::identity(), { 0.0F, 0.0F, 1.0F });
+        direct_model.add_body("link", 0,
+            articulus::JointModel<float>::revolute({ 0.0F, 0.0F, 1.0F }),
+            articulus::SE3<float>::identity());
         articulus::BatchState<float> state(direct_model, 4);
         state.q_at(0)[2] = 0.25F;
         articulus::Workspace<float> workspace(direct_model);
@@ -113,8 +180,8 @@ namespace
     void test_joint_models_and_variable_dimensions()
     {
         using T = double;
-        const auto spherical = articulus::JointModel<T>::spherical().view();
-        const auto free_joint = articulus::JointModel<T>::free().view();
+        const auto spherical = articulus::JointModel<T>::so3().view();
+        const auto free_joint = articulus::JointModel<T>::se3().view();
         expect(spherical.nq() == 4 && spherical.nv() == 3, "spherical dimensions");
         expect(free_joint.nq() == 7 && free_joint.nv() == 6, "free-joint dimensions");
 
@@ -159,9 +226,8 @@ namespace
 
         articulus::Model<T> model;
         model.add_root();
-        model.add_body(
-            "ball", 0, articulus::JointModel<T>::spherical(), articulus::SE3<T>::identity());
-        model.add_body("floating", 1, articulus::JointModel<T>::free(),
+        model.add_body("ball", 0, articulus::JointModel<T>::so3(), articulus::SE3<T>::identity());
+        model.add_body("floating", 1, articulus::JointModel<T>::se3(),
             articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.3, 0.0, 0.0 } });
         expect(model.nq() == 11 && model.nv() == 9, "model variable dimensions");
         expect(model.q_index()[1] == 0 && model.v_index()[1] == 0, "spherical offsets");
@@ -261,6 +327,7 @@ int main()
     try {
         test_spatial_math();
         test_one_link_rnea();
+        test_static_joint_collection();
         test_float_and_batch_types();
         test_joint_models_and_variable_dimensions();
         test_frames_and_jacobians();

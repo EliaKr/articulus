@@ -91,8 +91,9 @@ int main()
         const auto floating_model = articulus::urdf::parse(floating_robot_xml);
         expect(
             floating_model.nq() == 7 && floating_model.nv() == 6, "URDF floating joint dimensions");
-        expect(floating_model.joint_models()[1].type == articulus::JointType::Free,
-            "URDF floating joint type");
+        expect(floating_model.joint_models()[1].nq() == 7
+                && floating_model.joint_models()[1].nv() == 6,
+            "URDF floating joint dimensions");
         const auto rotation = articulus::Quaternion<double>::exp({ 0.1, -0.2, 0.3 });
         const double floating_q[]
             = { 0.4, -0.5, 0.6, rotation.w, rotation.x, rotation.y, rotation.z };

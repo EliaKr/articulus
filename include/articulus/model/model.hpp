@@ -45,14 +45,6 @@ namespace articulus
                 SpatialTransform<T>::identity(), root_inertia);
         }
 
-        int add_body(std::string name, int parent, JointType type,
-            const SE3<T>& child_to_parent_at_zero, const Vec3<T>& axis,
-            const SpatialInertia<T>& inertia = SpatialInertia<T> { })
-        {
-            return add_body(std::move(name), parent, JointModel<T>(type, axis),
-                child_to_parent_at_zero, inertia);
-        }
-
         int add_body(std::string name, int parent, const JointModel<T>& joint,
             const SE3<T>& child_to_parent_at_zero,
             const SpatialInertia<T>& inertia = SpatialInertia<T> { })
@@ -60,23 +52,28 @@ namespace articulus
             if (parent < 0 || parent >= num_bodies()) {
                 throw std::out_of_range("Articulus joint parent is not a valid body");
             }
-            JointModelView<T> descriptor = joint.view();
-            if (descriptor.type == JointType::Fixed && descriptor.axis.squared_norm() != T(0)) {
-                throw std::invalid_argument("Fixed joints cannot have a joint axis");
-            }
-            if ((descriptor.type == JointType::Revolute || descriptor.type == JointType::Prismatic)
-                && descriptor.axis.squared_norm() == T(0)) {
-                throw std::invalid_argument("Scalar joints require a non-zero joint axis");
-            }
-            if ((descriptor.type == JointType::Spherical || descriptor.type == JointType::Free)
-                && descriptor.axis.squared_norm() != T(0)) {
-                throw std::invalid_argument("Manifold joints cannot have a scalar joint axis");
-            }
-            if (descriptor.type == JointType::Revolute || descriptor.type == JointType::Prismatic) {
-                descriptor.axis = descriptor.axis.normalized();
-            }
-            return add_body_internal(std::move(name), parent, descriptor,
+            return add_body_internal(std::move(name), parent, joint.view(),
                 SpatialTransform<T>::from_pose(child_to_parent_at_zero), inertia);
+        }
+
+        int add_body(std::string name, int parent, const JointModelView<T>& joint,
+            const SE3<T>& child_to_parent_at_zero,
+            const SpatialInertia<T>& inertia = SpatialInertia<T> { })
+        {
+            if (parent < 0 || parent >= num_bodies()) {
+                throw std::out_of_range("Articulus joint parent is not a valid body");
+            }
+            return add_body_internal(std::move(name), parent, joint,
+                SpatialTransform<T>::from_pose(child_to_parent_at_zero), inertia);
+        }
+
+        template <class Joint>
+        int add_body(std::string name, int parent, const Joint& joint,
+            const SE3<T>& child_to_parent_at_zero,
+            const SpatialInertia<T>& inertia = SpatialInertia<T> { })
+        {
+            return add_body(
+                std::move(name), parent, JointModel<T> { joint }, child_to_parent_at_zero, inertia);
         }
 
         void set_gravity(const Vec3<T>& gravity) { gravity_ = gravity; }
@@ -173,10 +170,8 @@ namespace articulus
                 if (i == 0) {
                     result.add_root(names_[i], I);
                 } else {
-                    result.add_body(names_[i], parent_[i],
-                        JointModel<U>(static_cast<JointType>(joint_models_[i].type),
-                            cast_vec<U>(joint_models_[i].axis)),
-                        x.to_pose(), I);
+                    result.add_body(
+                        names_[i], parent_[i], joint_models_[i].template cast<U>(), x.to_pose(), I);
                 }
             }
             for (int i = 0; i < num_frames(); ++i) {

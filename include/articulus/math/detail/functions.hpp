@@ -27,6 +27,12 @@ namespace articulus::math::detail
         return acos(value);
     }
 
+    template <class T> ARTICULUS_HD ARTICULUS_FORCEINLINE T adl_atan2(T y, T x)
+    {
+        using std::atan2;
+        return atan2(y, x);
+    }
+
     template <class T> ARTICULUS_HD ARTICULUS_FORCEINLINE T adl_sqrt(T value)
     {
         using std::sqrt;
@@ -51,6 +57,11 @@ namespace articulus::math
     template <class T> ARTICULUS_HD ARTICULUS_FORCEINLINE T acos(T value)
     {
         return detail::adl_acos(value);
+    }
+
+    template <class T> ARTICULUS_HD ARTICULUS_FORCEINLINE T atan2(T y, T x)
+    {
+        return detail::adl_atan2(y, x);
     }
 
     template <class T> ARTICULUS_HD ARTICULUS_FORCEINLINE T sqrt(T value)

@@ -40,9 +40,9 @@ int main()
         const auto free_inertia
             = articulus::SpatialInertia<float>::from_com(1.5F, { -0.2F, 0.15F, 0.25F },
                 articulus::Mat3<float>(0.4F, 0.0F, 0.0F, 0.0F, 0.5F, 0.0F, 0.0F, 0.0F, 0.6F));
-        model.add_body("ball", 0, articulus::JointModel<float>::spherical(),
+        model.add_body("ball", 0, articulus::JointModel<float>::so3(),
             articulus::SE3<float>::identity(), ball_inertia);
-        model.add_body("free", 1, articulus::JointModel<float>::free(),
+        model.add_body("free", 1, articulus::JointModel<float>::se3(),
             articulus::SE3<float> { articulus::SO3<float>::identity(), { 0.3F, -0.1F, 0.2F } },
             free_inertia);
         const int tool = model.add_frame("tool", 2,

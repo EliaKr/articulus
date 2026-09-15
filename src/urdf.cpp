@@ -100,22 +100,22 @@ namespace articulus::urdf
             Vec3<double> axis { 1.0, 0.0, 0.0 };
         };
 
-        JointType joint_type(const JointRecord& joint)
+        JointModel<double> joint_model(const JointRecord& joint)
         {
             if (joint.type == "fixed") {
-                return JointType::Fixed;
+                return JointModel<double>::fixed();
             }
             if (joint.type == "revolute" || joint.type == "continuous") {
-                return JointType::Revolute;
+                return JointModel<double>::revolute(joint.axis);
             }
             if (joint.type == "prismatic") {
-                return JointType::Prismatic;
+                return JointModel<double>::prismatic(joint.axis);
             }
             if (joint.type == "spherical") {
-                return JointType::Spherical;
+                return JointModel<double>::so3();
             }
             if (joint.type == "floating") {
-                return JointType::Free;
+                return JointModel<double>::se3();
             }
             throw std::runtime_error("Unsupported URDF joint type: " + joint.type);
         }
@@ -218,9 +218,8 @@ namespace articulus::urdf
                     continue;
                 }
                 const JointRecord& joint = joints[i];
-                const int index
-                    = result.add_body(joint.child, body_index.at(joint.parent), joint_type(joint),
-                        joint.origin, joint.axis, links[link_index.at(joint.child)].inertia);
+                const int index = result.add_body(joint.child, body_index.at(joint.parent),
+                    joint_model(joint), joint.origin, links[link_index.at(joint.child)].inertia);
                 body_index.emplace(joint.child, index);
                 added[i] = true;
                 ++added_count;

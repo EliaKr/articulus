@@ -117,6 +117,8 @@ if(ARTICULUS_BUILD_CUDA)
     add_library(articulus::cuda ALIAS articulus_cuda)
     target_compile_features(articulus_cuda PUBLIC cxx_std_17)
     set_target_properties(articulus_cuda PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+    target_compile_options(articulus_cuda PUBLIC
+        $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
     target_link_libraries(articulus_cuda PUBLIC articulus CUDA::cudart)
 endif()
 

@@ -14,8 +14,8 @@ int main()
                                                      : articulus::Vec3<T> { 0.0, 1.0, 0.0 };
         const auto inertia = articulus::SpatialInertia<T>::from_com(
             1.0, { 0.15, 0.0, 0.0 }, articulus::Mat3<T>::identity() * 0.01);
-        model.add_body("link" + std::to_string(i), i, articulus::JointType::Revolute,
-            articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.3, 0.0, 0.0 } }, axis, inertia);
+        model.add_body("link" + std::to_string(i), i, articulus::JointModel<T>::revolute(axis),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.3, 0.0, 0.0 } }, inertia);
     }
 
     articulus::Workspace<T> workspace(model);

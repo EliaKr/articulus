@@ -67,9 +67,9 @@ namespace
             * articulus::Mat3<T>::rotation_z(0.2).transpose();
         const auto free_inertia
             = articulus::SpatialInertia<T>::from_com(1.5, { -0.2, 0.15, 0.25 }, free_inertia_com);
-        articulus_model.add_body("ball", 0, articulus::JointModel<T>::spherical(),
+        articulus_model.add_body("ball", 0, articulus::JointModel<T>::so3(),
             articulus::SE3<T>::identity(), ball_inertia);
-        articulus_model.add_body("free", 1, articulus::JointModel<T>::free(),
+        articulus_model.add_body("free", 1, articulus::JointModel<T>::se3(),
             articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.4, -0.1, 0.2 } }, free_inertia);
 
         const articulus::Quaternion<T> ball_rotation
