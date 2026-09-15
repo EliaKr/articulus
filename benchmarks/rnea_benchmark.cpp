@@ -20,20 +20,20 @@ int main()
 
     articulus::SingleWorkspace<T> workspace(model);
     T q[7] = { 0.1, -0.2, 0.3, -0.4, 0.5, -0.6, 0.7 };
-    T qd[7] = { 0.2, 0.1, -0.3, 0.4, -0.1, 0.2, -0.2 };
-    T qdd[7] = { -0.2, 0.3, 0.1, -0.4, 0.2, 0.1, 0.3 };
+    T v[7] = { 0.2, 0.1, -0.3, 0.4, -0.1, 0.2, -0.2 };
+    T a[7] = { -0.2, 0.3, 0.1, -0.4, 0.2, 0.1, 0.3 };
     T tau[7] { };
 
     constexpr int warmup = 1000;
     constexpr int iterations = 100000;
     for (int i = 0; i < warmup; ++i) {
-        articulus::rnea(model, q, qd, qdd, tau, workspace);
+        articulus::rnea(model, q, v, a, tau, workspace);
     }
 
     const auto start = std::chrono::steady_clock::now();
     double checksum = 0.0;
     for (int i = 0; i < iterations; ++i) {
-        articulus::rnea(model, q, qd, qdd, tau, workspace);
+        articulus::rnea(model, q, v, a, tau, workspace);
         checksum += tau[0];
     }
     const auto elapsed

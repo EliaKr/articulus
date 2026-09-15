@@ -98,8 +98,8 @@ namespace articulus::cuda
             model_(model.view()),
             batch_size_(batch_size),
             q_(detail::allocate<T>(static_cast<std::size_t>(model_.nq) * batch_size_)),
-            qd_(detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_)),
-            qdd_(detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_)),
+            v_device_(detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_)),
+            a_device_(detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_)),
             tau_(detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_)),
             Xup_(detail::allocate<SpatialTransform<T>>(
                 static_cast<std::size_t>(model_.njoints) * batch_size_)),
@@ -120,8 +120,8 @@ namespace articulus::cuda
         ~Batch()
         {
             cudaFree(q_);
-            cudaFree(qd_);
-            cudaFree(qdd_);
+            cudaFree(v_device_);
+            cudaFree(a_device_);
             cudaFree(tau_);
             cudaFree(Xup_);
             cudaFree(v_);
@@ -137,8 +137,8 @@ namespace articulus::cuda
             return { batch_size_, model_.njoints, Xup_, v_, a_, c_, f_, pose_ };
         }
         T* q_device() { return q_; }
-        T* qd_device() { return qd_; }
-        T* qdd_device() { return qdd_; }
+        T* v_device() { return v_device_; }
+        T* a_device() { return a_device_; }
         T* tau_device() { return tau_; }
 
         void upload_state(const articulus::BatchState<T>& state)
@@ -150,8 +150,8 @@ namespace articulus::cuda
                 throw std::invalid_argument("CUDA batch state dimensions do not match DeviceModel");
             }
             detail::copy_to_device(q_, state.q.data(), state.q.size());
-            detail::copy_to_device(qd_, state.qd.data(), state.qd.size());
-            detail::copy_to_device(qdd_, state.qdd.data(), state.qdd.size());
+            detail::copy_to_device(v_device_, state.v.data(), state.v.size());
+            detail::copy_to_device(a_device_, state.a.data(), state.a.size());
         }
 
         void download_tau(articulus::BatchState<T>& state) const
@@ -168,8 +168,8 @@ namespace articulus::cuda
         ModelView<T> model_ { };
         int batch_size_ { };
         T* q_ { };
-        T* qd_ { };
-        T* qdd_ { };
+        T* v_device_ { };
+        T* a_device_ { };
         T* tau_ { };
         SpatialTransform<T>* Xup_ { };
         SpatialMotion<T>* v_ { };

@@ -89,11 +89,11 @@ namespace
             free_rotation.y,
             free_rotation.z,
         };
-        const T qd[] = { 0.3, -0.2, 0.1, 0.4, -0.1, 0.2, 0.15, 0.25, -0.35 };
-        const T qdd[] = { -0.2, 0.1, 0.25, -0.3, 0.2, -0.15, 0.1, -0.25, 0.2 };
+        const T v[] = { 0.3, -0.2, 0.1, 0.4, -0.1, 0.2, 0.15, 0.25, -0.35 };
+        const T a[] = { -0.2, 0.1, 0.25, -0.3, 0.2, -0.15, 0.1, -0.25, 0.2 };
         T articulus_tau[9] { };
         articulus::SingleWorkspace<T> workspace(articulus_model);
-        articulus::rnea(articulus_model, q, qd, qdd, articulus_tau, workspace);
+        articulus::rnea(articulus_model, q, v, a, articulus_tau, workspace);
 
         pinocchio::Model pinocchio_model;
         const pinocchio::JointIndex pin_ball = pinocchio_model.addJoint(
@@ -115,12 +115,11 @@ namespace
         Eigen::VectorXd pin_q(11);
         pin_q << ball_rotation.x, ball_rotation.y, ball_rotation.z, ball_rotation.w, 0.6, -0.3, 0.8,
             free_rotation.x, free_rotation.y, free_rotation.z, free_rotation.w;
-        Eigen::VectorXd pin_qd(9);
-        pin_qd << qd[0], qd[1], qd[2], qd[6], qd[7], qd[8], qd[3], qd[4], qd[5];
-        Eigen::VectorXd pin_qdd(9);
-        pin_qdd << qdd[0], qdd[1], qdd[2], qdd[6], qdd[7], qdd[8], qdd[3], qdd[4], qdd[5];
-        const Eigen::VectorXd pin_tau
-            = pinocchio::rnea(pinocchio_model, data, pin_q, pin_qd, pin_qdd);
+        Eigen::VectorXd pin_v(9);
+        pin_v << v[0], v[1], v[2], v[6], v[7], v[8], v[3], v[4], v[5];
+        Eigen::VectorXd pin_a(9);
+        pin_a << a[0], a[1], a[2], a[6], a[7], a[8], a[3], a[4], a[5];
+        const Eigen::VectorXd pin_tau = pinocchio::rnea(pinocchio_model, data, pin_q, pin_v, pin_a);
 
         for (int i = 0; i < 3; ++i) {
             expect_near(
@@ -161,22 +160,21 @@ int main()
         const auto articulus_model = articulus::urdf::parse(robot_xml);
         articulus::SingleWorkspace<double> workspace(articulus_model);
         const double q[] = { 0.3, -0.4 };
-        const double qd[] = { 0.7, -0.2 };
-        const double qdd[] = { -0.1, 0.5 };
+        const double v[] = { 0.7, -0.2 };
+        const double a[] = { -0.1, 0.5 };
         double articulus_tau[] = { 0.0, 0.0 };
-        articulus::rnea(articulus_model, q, qd, qdd, articulus_tau, workspace);
+        articulus::rnea(articulus_model, q, v, a, articulus_tau, workspace);
 
         pinocchio::Model pinocchio_model;
         pinocchio::urdf::buildModelFromXML(robot_xml, pinocchio_model);
         pinocchio::Data data(pinocchio_model);
         Eigen::VectorXd pin_q(2);
-        Eigen::VectorXd pin_qd(2);
-        Eigen::VectorXd pin_qdd(2);
+        Eigen::VectorXd pin_v(2);
+        Eigen::VectorXd pin_a(2);
         pin_q << q[0], q[1];
-        pin_qd << qd[0], qd[1];
-        pin_qdd << qdd[0], qdd[1];
-        const Eigen::VectorXd pin_tau
-            = pinocchio::rnea(pinocchio_model, data, pin_q, pin_qd, pin_qdd);
+        pin_v << v[0], v[1];
+        pin_a << a[0], a[1];
+        const Eigen::VectorXd pin_tau = pinocchio::rnea(pinocchio_model, data, pin_q, pin_v, pin_a);
 
         for (int i = 0; i < 2; ++i) {
             expect_near(articulus_tau[i], pin_tau[i], 1e-9, "RNEA differs from Pinocchio");

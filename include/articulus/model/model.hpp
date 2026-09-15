@@ -115,12 +115,12 @@ namespace articulus
             };
         }
 
-        void neutral_configuration(T* configuration) const
+        void neutral_configuration(T* q) const
         {
             for (int i = 0; i < num_bodies(); ++i) {
                 const int qi = q_index_[i];
                 if (qi >= 0) {
-                    joint_models_[i].neutral_configuration(configuration + qi);
+                    joint_models_[i].neutral_configuration(q + qi);
                 }
             }
         }

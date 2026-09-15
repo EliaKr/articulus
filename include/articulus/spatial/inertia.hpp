@@ -19,25 +19,23 @@ namespace articulus
             return { mass_, center_, inertia_com_ };
         }
 
-        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> mul(
-            const SpatialMotion<T>& acceleration) const
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> mul(const SpatialMotion<T>& a) const
         {
             const Mat3<T> C = Mat3<T>::skew(center);
             const Mat3<T> inertia_origin = inertia_com - (C * C) * mass;
             return {
-                inertia_origin * acceleration.angular + (center.cross(acceleration.linear) * mass),
-                (acceleration.linear - center.cross(acceleration.angular)) * mass,
+                inertia_origin * a.angular + (center.cross(a.linear) * mass),
+                (a.linear - center.cross(a.angular)) * mass,
             };
         }
 
-        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> momentum(
-            const SpatialMotion<T>& velocity) const
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> momentum(const SpatialMotion<T>& v) const
         {
             const Mat3<T> C = Mat3<T>::skew(center);
             const Mat3<T> inertia_origin = inertia_com - (C * C) * mass;
             return {
-                inertia_origin * velocity.angular + (center.cross(velocity.linear) * mass),
-                (velocity.linear - center.cross(velocity.angular)) * mass,
+                inertia_origin * v.angular + (center.cross(v.linear) * mass),
+                (v.linear - center.cross(v.angular)) * mass,
             };
         }
     };

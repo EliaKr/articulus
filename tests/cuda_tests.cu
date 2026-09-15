@@ -64,9 +64,9 @@ int main()
             host_state.q_at(9)[env] = free_rotation.y;
             host_state.q_at(10)[env] = free_rotation.z;
             for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
-                host_state.qd_at(coordinate)[env]
+                host_state.v_at(coordinate)[env]
                     = 0.01F * (static_cast<float>(coordinate) - 3.0F) + 0.001F * scale;
-                host_state.qdd_at(coordinate)[env]
+                host_state.a_at(coordinate)[env]
                     = -0.015F * (static_cast<float>(coordinate) - 4.0F) + 0.0005F * scale;
             }
         }
@@ -84,17 +84,17 @@ int main()
         articulus::SingleWorkspace<float> host_workspace(model);
         for (int env = 0; env < batch_size; ++env) {
             float q[11] { };
-            float qd[9] { };
-            float qdd[9] { };
+            float v[9] { };
+            float a[9] { };
             for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
                 q[coordinate] = host_state.q_at(coordinate)[env];
             }
             for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
-                qd[coordinate] = host_state.qd_at(coordinate)[env];
-                qdd[coordinate] = host_state.qdd_at(coordinate)[env];
+                v[coordinate] = host_state.v_at(coordinate)[env];
+                a[coordinate] = host_state.a_at(coordinate)[env];
             }
             float expected[9] { };
-            articulus::rnea(model, q, qd, qdd, expected, host_workspace);
+            articulus::rnea(model, q, v, a, expected, host_workspace);
             for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
                 expect_near(host_state.tau_at(coordinate)[env], expected[coordinate], 3e-3F,
                     "CUDA RNEA differs from CPU");

@@ -75,10 +75,10 @@ namespace
         articulus::SingleWorkspace<T> workspace(model);
 
         const T q[] = { 0.0 };
-        const T qd[] = { 0.0 };
-        const T qdd[] = { 0.0 };
+        const T v[] = { 0.0 };
+        const T a[] = { 0.0 };
         T tau[] = { 0.0 };
-        articulus::rnea(model, q, qd, qdd, tau, workspace);
+        articulus::rnea(model, q, v, a, tau, workspace);
 
         // The joint origin and COM together place the COM one metre along +X,
         // so gravity produces a +Y torque and the required actuator torque is
@@ -103,10 +103,10 @@ namespace
         state.q_at(0)[2] = 0.25F;
         articulus::SingleWorkspace<float> workspace(direct_model);
         const float q[] = { 0.25F };
-        const float qd[] = { 0.0F };
-        const float qdd[] = { 0.0F };
+        const float v[] = { 0.0F };
+        const float a[] = { 0.0F };
         float tau[] = { 0.0F };
-        articulus::rnea(model, q, qd, qdd, tau, workspace);
+        articulus::rnea(model, q, v, a, tau, workspace);
         expect(std::isfinite(tau[0]), "float RNEA");
     }
 
@@ -125,13 +125,13 @@ namespace
         expect_near(
             (spherical_pose.rotation.log() - rotation_vector).norm(), 0.0, 1e-10, "spherical pose");
 
-        const T spherical_velocity[] = { 0.4, -0.2, 0.1 };
+        const T spherical_v[] = { 0.4, -0.2, 0.1 };
         T spherical_next[4] { };
-        spherical.integrate(spherical_q, spherical_velocity, 0.01, spherical_next);
+        spherical.integrate(spherical_q, spherical_v, 0.01, spherical_next);
         T spherical_difference[3] { };
         spherical.difference(spherical_q, spherical_next, spherical_difference);
         for (int i = 0; i < 3; ++i) {
-            expect_near(spherical_difference[i], 0.01 * spherical_velocity[i], 1e-10,
+            expect_near(spherical_difference[i], 0.01 * spherical_v[i], 1e-10,
                 "spherical integrate/difference");
         }
 
@@ -147,14 +147,14 @@ namespace
             free_quaternion.y,
             free_quaternion.z,
         };
-        const T free_velocity[] = { 0.2, -0.3, 0.1, 0.4, 0.1, -0.2 };
+        const T free_v[] = { 0.2, -0.3, 0.1, 0.4, 0.1, -0.2 };
         T free_next[7] { };
-        free_joint.integrate(free_q, free_velocity, 0.02, free_next);
+        free_joint.integrate(free_q, free_v, 0.02, free_next);
         T free_difference[6] { };
         free_joint.difference(free_q, free_next, free_difference);
         for (int i = 0; i < 6; ++i) {
-            expect_near(free_difference[i], 0.02 * free_velocity[i], 1e-10,
-                "free-joint integrate/difference");
+            expect_near(
+                free_difference[i], 0.02 * free_v[i], 1e-10, "free-joint integrate/difference");
         }
 
         articulus::Model<T> model;
@@ -180,11 +180,11 @@ namespace
         for (int i = 0; i < 4; ++i) {
             q[7 + i] = spherical_q[i];
         }
-        const T qd[9] = { 0.1, -0.2, 0.3, 0.2, -0.1, 0.4, -0.3, 0.2, 0.1 };
-        const T qdd[9] = { -0.2, 0.1, 0.3, 0.1, 0.2, -0.2, 0.3, -0.1, 0.2 };
+        const T v[9] = { 0.1, -0.2, 0.3, 0.2, -0.1, 0.4, -0.3, 0.2, 0.1 };
+        const T a[9] = { -0.2, 0.1, 0.3, 0.1, 0.2, -0.2, 0.3, -0.1, 0.2 };
         T tau[9] { };
         articulus::SingleWorkspace<T> workspace(model);
-        articulus::rnea(model, q, qd, qdd, tau, workspace);
+        articulus::rnea(model, q, v, a, tau, workspace);
         for (T value : tau) {
             expect(std::isfinite(value), "variable-dimension RNEA");
         }

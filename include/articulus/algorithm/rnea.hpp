@@ -6,30 +6,29 @@ namespace articulus
 {
 
     template <class T>
-    void rnea(const ModelView<T>& model, const T* q, const T* qd, const T* qdd, T* tau,
+    void rnea(const ModelView<T>& model, const T* q, const T* v, const T* a, T* tau,
         SingleWorkspace<T>& workspace)
     {
         detail::compute_kinematics(model, q, workspace);
 
         for (int i = 0; i < model.njoints; ++i) {
             const SpatialMotion<T> vj = model.v_index[i] >= 0
-                ? model.joint_models[i].motion(qd + model.v_index[i])
+                ? model.joint_models[i].motion(v + model.v_index[i])
                 : SpatialMotion<T> { };
-            const SpatialMotion<T> qdd_motion = model.v_index[i] >= 0
-                ? model.joint_models[i].motion(qdd + model.v_index[i])
+            const SpatialMotion<T> a_motion = model.v_index[i] >= 0
+                ? model.joint_models[i].motion(a + model.v_index[i])
                 : SpatialMotion<T> { };
 
             const int parent = model.parent[i];
-            const SpatialMotion<T> parent_velocity
+            const SpatialMotion<T> parent_v
                 = parent >= 0 ? workspace.v[parent] : SpatialMotion<T> { };
-            const SpatialMotion<T> parent_acceleration = parent >= 0
+            const SpatialMotion<T> parent_a = parent >= 0
                 ? workspace.a[parent]
                 : SpatialMotion<T> { Vec3<T> { }, -model.gravity };
 
-            workspace.v[i] = workspace.Xup[i].apply_motion(parent_velocity) + vj;
+            workspace.v[i] = workspace.Xup[i].apply_motion(parent_v) + vj;
             workspace.c[i] = cross_motion(workspace.v[i], vj);
-            workspace.a[i]
-                = workspace.Xup[i].apply_motion(parent_acceleration) + qdd_motion + workspace.c[i];
+            workspace.a[i] = workspace.Xup[i].apply_motion(parent_a) + a_motion + workspace.c[i];
 
             const SpatialForce<T> momentum = model.inertia[i].momentum(workspace.v[i]);
             workspace.f[i]
@@ -53,10 +52,10 @@ namespace articulus
     }
 
     template <class T>
-    void rnea(const Model<T>& model, const T* q, const T* qd, const T* qdd, T* tau,
+    void rnea(const Model<T>& model, const T* q, const T* v, const T* a, T* tau,
         SingleWorkspace<T>& workspace)
     {
-        rnea(model.view(), q, qd, qdd, tau, workspace);
+        rnea(model.view(), q, v, a, tau, workspace);
     }
 
 } // namespace articulus

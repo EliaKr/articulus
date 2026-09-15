@@ -16,15 +16,14 @@ namespace articulus::cuda
             }
             for (int i = 0; i < model.njoints; ++i) {
                 const int qi = model.q_index[i];
-                T configuration[7] { };
+                T joint_q[7] { };
                 if (qi >= 0) {
                     for (int coordinate = 0; coordinate < model.joint_models[i].nq();
                         ++coordinate) {
-                        configuration[coordinate]
-                            = q[(qi + coordinate) * workspace.batch_size + env];
+                        joint_q[coordinate] = q[(qi + coordinate) * workspace.batch_size + env];
                     }
                 }
-                const SE3<T> motion = model.joint_models[i].pose(configuration);
+                const SE3<T> motion = model.joint_models[i].pose(joint_q);
                 const SE3<T> local = model.Xtree[i].to_pose() * motion;
                 const std::size_t index = static_cast<std::size_t>(i) * workspace.batch_size + env;
                 workspace.Xup[index] = SpatialTransform<T>::from_pose(local);
@@ -38,7 +37,7 @@ namespace articulus::cuda
 
         template <class T>
         __global__ void rnea_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q,
-            const T* qd, const T* qdd, T* tau)
+            const T* v, const T* a, T* tau)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -48,15 +47,14 @@ namespace articulus::cuda
             for (int i = 0; i < model.njoints; ++i) {
                 const std::size_t index = static_cast<std::size_t>(i) * workspace.batch_size + env;
                 const int qi = model.q_index[i];
-                T configuration[7] { };
+                T joint_q[7] { };
                 if (qi >= 0) {
                     for (int coordinate = 0; coordinate < model.joint_models[i].nq();
                         ++coordinate) {
-                        configuration[coordinate]
-                            = q[(qi + coordinate) * workspace.batch_size + env];
+                        joint_q[coordinate] = q[(qi + coordinate) * workspace.batch_size + env];
                     }
                 }
-                const SE3<T> motion = model.joint_models[i].pose(configuration);
+                const SE3<T> motion = model.joint_models[i].pose(joint_q);
                 const SE3<T> local = model.Xtree[i].to_pose() * motion;
                 workspace.Xup[index] = SpatialTransform<T>::from_pose(local);
                 const int parent = model.parent[i];
@@ -66,29 +64,28 @@ namespace articulus::cuda
                     : local;
 
                 const int vi = model.v_index[i];
-                T velocity[6] { };
-                T acceleration[6] { };
+                T joint_v[6] { };
+                T joint_a[6] { };
                 if (vi >= 0) {
                     for (int coordinate = 0; coordinate < model.joint_models[i].nv();
                         ++coordinate) {
-                        velocity[coordinate] = qd[(vi + coordinate) * workspace.batch_size + env];
-                        acceleration[coordinate]
-                            = qdd[(vi + coordinate) * workspace.batch_size + env];
+                        joint_v[coordinate] = v[(vi + coordinate) * workspace.batch_size + env];
+                        joint_a[coordinate] = a[(vi + coordinate) * workspace.batch_size + env];
                     }
                 }
-                const SpatialMotion<T> vj = model.joint_models[i].motion(velocity);
-                const SpatialMotion<T> qdd_motion = model.joint_models[i].motion(acceleration);
-                const SpatialMotion<T> parent_velocity = parent >= 0
+                const SpatialMotion<T> vj = model.joint_models[i].motion(joint_v);
+                const SpatialMotion<T> a_motion = model.joint_models[i].motion(joint_a);
+                const SpatialMotion<T> parent_v = parent >= 0
                     ? workspace.v[static_cast<std::size_t>(parent) * workspace.batch_size + env]
                     : SpatialMotion<T> { };
-                const SpatialMotion<T> parent_acceleration = parent >= 0
+                const SpatialMotion<T> parent_a = parent >= 0
                     ? workspace.a[static_cast<std::size_t>(parent) * workspace.batch_size + env]
                     : SpatialMotion<T> { Vec3<T> { }, -model.gravity };
 
-                workspace.v[index] = workspace.Xup[index].apply_motion(parent_velocity) + vj;
+                workspace.v[index] = workspace.Xup[index].apply_motion(parent_v) + vj;
                 workspace.c[index] = cross_motion(workspace.v[index], vj);
-                workspace.a[index] = workspace.Xup[index].apply_motion(parent_acceleration)
-                    + qdd_motion + workspace.c[index];
+                workspace.a[index]
+                    = workspace.Xup[index].apply_motion(parent_a) + a_motion + workspace.c[index];
                 const SpatialForce<T> momentum = model.inertia[i].momentum(workspace.v[index]);
                 workspace.f[index] = model.inertia[i].mul(workspace.a[index])
                     + cross_force(workspace.v[index], momentum);
@@ -130,7 +127,7 @@ namespace articulus::cuda
         const int threads = 128;
         const int blocks = (batch.batch_size() + threads - 1) / threads;
         rnea_kernel<<<blocks, threads, 0, stream>>>(model.view(), batch.workspace_view(),
-            batch.q_device(), batch.qd_device(), batch.qdd_device(), batch.tau_device());
+            batch.q_device(), batch.v_device(), batch.a_device(), batch.tau_device());
         detail::check(cudaGetLastError(), "rnea kernel launch");
     }
 

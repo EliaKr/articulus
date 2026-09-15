@@ -16,8 +16,8 @@ namespace articulus
         int nq { };
         int nv { };
         std::vector<T> q;
-        std::vector<T> qd;
-        std::vector<T> qdd;
+        std::vector<T> v;
+        std::vector<T> a;
         std::vector<T> tau;
 
         BatchState(const Model<T>& model, int batch_size_) :
@@ -25,8 +25,8 @@ namespace articulus
             nq(model.nq()),
             nv(model.nv()),
             q(static_cast<std::size_t>(nq) * batch_size),
-            qd(static_cast<std::size_t>(nv) * batch_size),
-            qdd(static_cast<std::size_t>(nv) * batch_size),
+            v(static_cast<std::size_t>(nv) * batch_size),
+            a(static_cast<std::size_t>(nv) * batch_size),
             tau(static_cast<std::size_t>(nv) * batch_size)
         {
             std::vector<T> neutral(static_cast<std::size_t>(nq));
@@ -39,8 +39,8 @@ namespace articulus
         }
 
         T* q_at(int dof) { return q.data() + static_cast<std::size_t>(dof) * batch_size; }
-        T* qd_at(int dof) { return qd.data() + static_cast<std::size_t>(dof) * batch_size; }
-        T* qdd_at(int dof) { return qdd.data() + static_cast<std::size_t>(dof) * batch_size; }
+        T* v_at(int dof) { return v.data() + static_cast<std::size_t>(dof) * batch_size; }
+        T* a_at(int dof) { return a.data() + static_cast<std::size_t>(dof) * batch_size; }
         T* tau_at(int dof) { return tau.data() + static_cast<std::size_t>(dof) * batch_size; }
     };
 
