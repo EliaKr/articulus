@@ -177,7 +177,12 @@ views, fixed joint placements, inertias, coordinate offsets, frame descriptors,
 joint metadata, and gravity. `Model::joint_info()` is body-aligned; it stores
 the source joint name, optional position/velocity/effort limits, and optional
 damping/friction values. These values are informational and are not applied by
-the kinematics or dynamics algorithms. `Workspace<T>` owns reusable scratch and results for one model:
+the kinematics or dynamics algorithms. The model also expands these into
+continuous coordinate arrays: `lower_q_limits()` and `upper_q_limits()` have
+length `nq()`, while `velocity_limits()` and `effort_limits()` have length
+`nv()`. Missing scalar limits are represented by `-max()`/`max()` for
+configuration and `max()` for velocity/effort. `Workspace<T>` owns reusable
+scratch and results for one model:
 `Xup`, spatial velocities, accelerations, bias motions, forces, body poses,
 frame poses, and propagated body Jacobian columns. Construct it once and reuse
 it across configurations and time steps.

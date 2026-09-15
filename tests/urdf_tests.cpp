@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <variant>
 #include <vector>
@@ -353,6 +354,24 @@ int main()
         expect(slider.limits.has_position_limits, "URDF prismatic position limits");
         expect_near(slider.limits.position_lower, 0.1, 1e-12, "URDF prismatic lower limit");
         expect_near(slider.limits.position_upper, 0.9, 1e-12, "URDF prismatic upper limit");
+
+        const double unbounded = std::numeric_limits<double>::max();
+        expect(metadata_model.lower_q_limits().size() == 13
+                && metadata_model.upper_q_limits().size() == 13
+                && metadata_model.velocity_limits().size() == 12
+                && metadata_model.effort_limits().size() == 12,
+            "URDF expanded limit dimensions");
+        expect_near(metadata_model.lower_q_limits()[0], -1.2, 1e-12, "URDF expanded lower q limit");
+        expect_near(metadata_model.upper_q_limits()[0], 1.3, 1e-12, "URDF expanded upper q limit");
+        expect(metadata_model.lower_q_limits()[1] == -unbounded
+                && metadata_model.upper_q_limits()[1] == unbounded,
+            "URDF continuous q limits");
+        expect_near(
+            metadata_model.velocity_limits()[0], 2.2, 1e-12, "URDF expanded velocity limit");
+        expect_near(metadata_model.effort_limits()[0], 7.5, 1e-12, "URDF expanded effort limit");
+        expect(metadata_model.velocity_limits()[3] == unbounded
+                && metadata_model.effort_limits()[3] == unbounded,
+            "URDF multidof limits");
 
         const double planar_velocity[] = { 1.0, 2.0, 3.0 };
         const auto planar_motion = metadata_model.joint_models()[planar].motion(planar_velocity);

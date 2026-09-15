@@ -5,6 +5,7 @@
 #include <articulus/spatial/inertia.hpp>
 
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -171,6 +172,10 @@ namespace articulus
         const std::vector<SpatialInertia<T>>& inertia() const { return inertia_; }
         const std::vector<std::int32_t>& q_index() const { return q_index_; }
         const std::vector<std::int32_t>& v_index() const { return v_index_; }
+        const std::vector<T>& lower_q_limits() const { return lower_q_limits_; }
+        const std::vector<T>& upper_q_limits() const { return upper_q_limits_; }
+        const std::vector<T>& velocity_limits() const { return velocity_limits_; }
+        const std::vector<T>& effort_limits() const { return effort_limits_; }
         const std::vector<FrameModelView<T>>& frames() const { return frames_; }
         const Vec3<T>& gravity() const { return gravity_; }
 
@@ -262,6 +267,7 @@ namespace articulus
             const int index = num_bodies();
             const int nq = joint.nq();
             const int nv = joint.nv();
+            const JointLimits<T> limits = joint_info.limits;
             parent_.push_back(parent);
             joint_models_.push_back(joint);
             joint_info_.push_back(std::move(joint_info));
@@ -269,6 +275,27 @@ namespace articulus
             inertia_.push_back(inertia);
             q_index_.push_back(nq == 0 ? -1 : nq_);
             v_index_.push_back(nv == 0 ? -1 : nv_);
+            const T unbounded = std::numeric_limits<T>::max();
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                lower_q_limits_.push_back(-unbounded);
+                upper_q_limits_.push_back(unbounded);
+            }
+            for (int coordinate = 0; coordinate < nv; ++coordinate) {
+                velocity_limits_.push_back(unbounded);
+                effort_limits_.push_back(unbounded);
+            }
+            if (nq == 1 && limits.has_position_limits) {
+                lower_q_limits_.back() = limits.position_lower;
+                upper_q_limits_.back() = limits.position_upper;
+            }
+            if (nv == 1) {
+                if (limits.has_velocity_limit) {
+                    velocity_limits_.back() = limits.velocity;
+                }
+                if (limits.has_effort_limit) {
+                    effort_limits_.back() = limits.effort;
+                }
+            }
             names_.push_back(std::move(name));
             name_to_index_[names_.back()] = index;
             nq_ += nq;
@@ -283,6 +310,10 @@ namespace articulus
         std::vector<SpatialInertia<T>> inertia_;
         std::vector<std::int32_t> q_index_;
         std::vector<std::int32_t> v_index_;
+        std::vector<T> lower_q_limits_;
+        std::vector<T> upper_q_limits_;
+        std::vector<T> velocity_limits_;
+        std::vector<T> effort_limits_;
         std::vector<FrameModelView<T>> frames_;
         std::vector<std::string> names_;
         std::unordered_map<std::string, int> name_to_index_;
