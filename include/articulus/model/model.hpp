@@ -33,6 +33,15 @@ namespace articulus
         }
     };
 
+    template <class T> struct JointInfoView
+    {
+        JointLimits<T> limits;
+        bool has_damping { false };
+        T damping { };
+        bool has_friction { false };
+        T friction { };
+    };
+
     template <class T> struct JointInfo
     {
         std::string name;
@@ -47,6 +56,14 @@ namespace articulus
             return { name, limits.template cast<U>(), has_damping, static_cast<U>(damping),
                 has_friction, static_cast<U>(friction) };
         }
+
+        // Device code does not need the host-only joint name. Keep the
+        // numerical metadata in a trivially copyable view that can be
+        // replicated alongside the model topology.
+        JointInfoView<T> view() const
+        {
+            return { limits, has_damping, damping, has_friction, friction };
+        }
     };
 
     template <class T> struct ModelView
@@ -60,6 +77,11 @@ namespace articulus
         const SpatialInertia<T>* inertia { };
         const std::int32_t* q_index { };
         const std::int32_t* v_index { };
+        const JointInfoView<T>* joint_info { };
+        const T* lower_q_limits { };
+        const T* upper_q_limits { };
+        const T* velocity_limits { };
+        const T* effort_limits { };
         int nframes { };
         const FrameModelView<T>* frames { };
         Vec3<T> gravity { T(0), T(0), T(-9.81) };
@@ -191,6 +213,11 @@ namespace articulus
                 inertia_.data(),
                 q_index_.data(),
                 v_index_.data(),
+                joint_info_views_.data(),
+                lower_q_limits_.data(),
+                upper_q_limits_.data(),
+                velocity_limits_.data(),
+                effort_limits_.data(),
                 num_frames(),
                 frames_.data(),
                 gravity_,
@@ -271,6 +298,7 @@ namespace articulus
             parent_.push_back(parent);
             joint_models_.push_back(joint);
             joint_info_.push_back(std::move(joint_info));
+            joint_info_views_.push_back(joint_info_[index].view());
             Xtree_.push_back(xtree);
             inertia_.push_back(inertia);
             q_index_.push_back(nq == 0 ? -1 : nq_);
@@ -306,6 +334,7 @@ namespace articulus
         std::vector<std::int32_t> parent_;
         std::vector<JointModelView<T>> joint_models_;
         std::vector<JointInfo<T>> joint_info_;
+        std::vector<JointInfoView<T>> joint_info_views_;
         std::vector<SpatialTransform<T>> Xtree_;
         std::vector<SpatialInertia<T>> inertia_;
         std::vector<std::int32_t> q_index_;

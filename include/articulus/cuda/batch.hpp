@@ -59,6 +59,11 @@ namespace articulus::cuda
             d_inertia_ = detail::allocate<SpatialInertia<T>>(njoints_);
             d_q_index_ = detail::allocate<std::int32_t>(njoints_);
             d_v_index_ = detail::allocate<std::int32_t>(njoints_);
+            d_joint_info_ = detail::allocate<JointInfoView<T>>(njoints_);
+            d_lower_q_limits_ = detail::allocate<T>(host.nq);
+            d_upper_q_limits_ = detail::allocate<T>(host.nq);
+            d_velocity_limits_ = detail::allocate<T>(host.nv);
+            d_effort_limits_ = detail::allocate<T>(host.nv);
             d_frames_ = detail::allocate<FrameModelView<T>>(nframes_);
             detail::copy_to_device(d_parent_, host.parent, njoints_);
             detail::copy_to_device(d_joint_models_, host.joint_models, njoints_);
@@ -66,9 +71,16 @@ namespace articulus::cuda
             detail::copy_to_device(d_inertia_, host.inertia, njoints_);
             detail::copy_to_device(d_q_index_, host.q_index, njoints_);
             detail::copy_to_device(d_v_index_, host.v_index, njoints_);
+            detail::copy_to_device(d_joint_info_, host.joint_info, njoints_);
+            detail::copy_to_device(d_lower_q_limits_, host.lower_q_limits, host.nq);
+            detail::copy_to_device(d_upper_q_limits_, host.upper_q_limits, host.nq);
+            detail::copy_to_device(d_velocity_limits_, host.velocity_limits, host.nv);
+            detail::copy_to_device(d_effort_limits_, host.effort_limits, host.nv);
             detail::copy_to_device(d_frames_, host.frames, nframes_);
             view_ = { host.njoints, host.nq, host.nv, d_parent_, d_joint_models_, d_Xtree_,
-                d_inertia_, d_q_index_, d_v_index_, host.nframes, d_frames_, host.gravity };
+                d_inertia_, d_q_index_, d_v_index_, d_joint_info_, d_lower_q_limits_,
+                d_upper_q_limits_, d_velocity_limits_, d_effort_limits_, host.nframes, d_frames_,
+                host.gravity };
         }
 
         DeviceModel(const DeviceModel&) = delete;
@@ -82,6 +94,11 @@ namespace articulus::cuda
             cudaFree(d_inertia_);
             cudaFree(d_q_index_);
             cudaFree(d_v_index_);
+            cudaFree(d_joint_info_);
+            cudaFree(d_lower_q_limits_);
+            cudaFree(d_upper_q_limits_);
+            cudaFree(d_velocity_limits_);
+            cudaFree(d_effort_limits_);
             cudaFree(d_frames_);
         }
 
@@ -96,6 +113,11 @@ namespace articulus::cuda
         SpatialInertia<T>* d_inertia_ { };
         std::int32_t* d_q_index_ { };
         std::int32_t* d_v_index_ { };
+        JointInfoView<T>* d_joint_info_ { };
+        T* d_lower_q_limits_ { };
+        T* d_upper_q_limits_ { };
+        T* d_velocity_limits_ { };
+        T* d_effort_limits_ { };
         FrameModelView<T>* d_frames_ { };
         ModelView<T> view_ { };
     };

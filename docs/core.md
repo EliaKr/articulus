@@ -236,6 +236,11 @@ inside each column:
 output[(6 * column + row) * batch_size + environment]
 ```
 
+The device model also replicates the coordinate-expanded limit arrays and a
+CUDA-safe `JointInfoView<T>` for every body. `JointInfoView<T>` contains the
+numeric limits, damping, and friction metadata; host-only joint names remain in
+`JointInfo<T>` and are intentionally not copied to device memory.
+
 Frame-pose and Jacobian storage is allocated lazily because not every batched
 operation needs it. The current CUDA joint pose staging supports the largest
 configured joint representation, `SE(3)` with seven configuration scalars.
