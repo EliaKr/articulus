@@ -1,5 +1,7 @@
+#include "go2_fixture.hpp"
 #include <articulus/articulus.hpp>
 
+#include <pinocchio/algorithm/frames.hpp>
 #include <pinocchio/algorithm/jacobian.hpp>
 #include <pinocchio/algorithm/kinematics.hpp>
 #include <pinocchio/algorithm/rnea.hpp>
@@ -10,8 +12,10 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <fstream>
 #include <iostream>
 #include <random>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -93,6 +97,17 @@ namespace
             }
             expect_near(actual.translation[row], expected.translation()[row], tolerance, message);
         }
+    }
+
+    std::string read_file(const std::string& path)
+    {
+        std::ifstream stream(path);
+        if (!stream) {
+            throw std::runtime_error("Could not open Go2 test fixture");
+        }
+        std::ostringstream contents;
+        contents << stream.rdbuf();
+        return contents.str();
     }
 
     void test_random_scalar_chain_against_pinocchio()
@@ -269,6 +284,152 @@ namespace
                     expect_near(world_jacobian[6 * column + 5], pin_world(2, column), 3e-10,
                         "world linear-z Jacobian differs from Pinocchio");
                 }
+            }
+        }
+    }
+
+    void test_go2_against_pinocchio()
+    {
+        using T = double;
+        const std::string xml = read_file(articulus_test::go2_urdf_path());
+
+        articulus::urdf::UrdfOptions options;
+        options.merge_fixed_joints = false;
+        options.add_visual_frames = false;
+        options.add_collision_frames = false;
+        articulus::Model<T> articulus_model
+            = articulus::urdf::load_file(articulus_test::go2_urdf_path(), options);
+
+        pinocchio::Model pinocchio_model;
+        pinocchio::urdf::buildModelFromXML(xml, pinocchio_model);
+        articulus_model.set_gravity({ 0.0, 0.0, -9.81 });
+        pinocchio_model.gravity = Eigen::Vector3d(0.0, 0.0, -9.81);
+
+        expect(articulus_model.num_bodies() == 29, "Go2 Articulus body count");
+        expect(articulus_model.nq() == 12 && articulus_model.nv() == 12
+                && articulus_model.nq() == pinocchio_model.nq
+                && articulus_model.nv() == pinocchio_model.nv,
+            "Go2 model dimensions differ from Pinocchio");
+
+        pinocchio::Data pinocchio_data(pinocchio_model);
+        articulus::Workspace<T> workspace(articulus_model);
+        std::vector<articulus::SE3<T>> poses(articulus_model.num_bodies());
+        std::vector<T> q(articulus_model.nq());
+        std::vector<T> v(articulus_model.nv());
+        std::vector<T> a(articulus_model.nv());
+        std::vector<T> tau(articulus_model.nv());
+        std::vector<T> pin_q(pinocchio_model.nq);
+        std::vector<T> pin_v(pinocchio_model.nv);
+        std::vector<T> pin_a(pinocchio_model.nv);
+        std::vector<articulus::SpatialForce<T>> external_forces(articulus_model.num_bodies());
+        std::vector<pinocchio::Force> pin_external(
+            static_cast<std::size_t>(pinocchio_model.njoints), pinocchio::Force::Zero());
+        std::vector<T> external_tau(articulus_model.nv());
+
+        const std::array<T, 12> nominal_q
+            = { 0.1, -0.4, -1.2, -0.15, -0.5, -1.3, 0.2, -0.35, -1.1, -0.25, -0.45, -1.0 };
+        std::mt19937_64 generator(0x6b2f4c19ULL);
+        std::uniform_real_distribution<T> velocity_distribution(-3.0, 3.0);
+        std::uniform_real_distribution<T> acceleration_distribution(-4.0, 4.0);
+
+        for (int iteration = 0; iteration < 48; ++iteration) {
+            std::array<T, 12> q_values { };
+            for (std::size_t i = 0; i < q_values.size(); ++i) {
+                if (iteration == 0) {
+                    q_values[i] = 0.0;
+                } else if (iteration == 1) {
+                    q_values[i] = nominal_q[i];
+                } else if (iteration == 2 || iteration == 3) {
+                    const int body
+                        = articulus_model.body_index(articulus_test::go2_actuated_links[i]);
+                    const T limit = iteration == 2
+                        ? articulus_model.lower_q_limits()[articulus_model.q_index()[body]]
+                        : articulus_model.upper_q_limits()[articulus_model.q_index()[body]];
+                    q_values[i] = limit + (iteration == 2 ? 1e-6 : -1e-6);
+                } else {
+                    const int body
+                        = articulus_model.body_index(articulus_test::go2_actuated_links[i]);
+                    const int qi = articulus_model.q_index()[body];
+                    std::uniform_real_distribution<T> q_distribution(
+                        articulus_model.lower_q_limits()[qi] + 1e-6,
+                        articulus_model.upper_q_limits()[qi] - 1e-6);
+                    q_values[i] = q_distribution(generator);
+                }
+            }
+
+            std::fill(q.begin(), q.end(), T { });
+            std::fill(v.begin(), v.end(), T { });
+            std::fill(a.begin(), a.end(), T { });
+            std::fill(pin_q.begin(), pin_q.end(), T { });
+            std::fill(pin_v.begin(), pin_v.end(), T { });
+            std::fill(pin_a.begin(), pin_a.end(), T { });
+            std::fill(
+                external_forces.begin(), external_forces.end(), articulus::SpatialForce<T> { });
+            std::fill(pin_external.begin(), pin_external.end(), pinocchio::Force::Zero());
+
+            for (std::size_t i = 0; i < articulus_test::go2_actuated_links.size(); ++i) {
+                const int body = articulus_model.body_index(articulus_test::go2_actuated_links[i]);
+                const pinocchio::JointIndex pin_joint = pinocchio_model.getJointId(
+                    std::string(articulus_test::go2_actuated_links[i]) + "_joint");
+                const T q_value = q_values[i];
+                const T v_value = iteration == 0 ? 0.0 : velocity_distribution(generator);
+                const T a_value = iteration == 0 ? 0.0 : acceleration_distribution(generator);
+                q[articulus_model.q_index()[body]] = q_value;
+                v[articulus_model.v_index()[body]] = v_value;
+                a[articulus_model.v_index()[body]] = a_value;
+                pin_q[pinocchio_model.idx_qs[pin_joint]] = q_value;
+                pin_v[pinocchio_model.idx_vs[pin_joint]] = v_value;
+                pin_a[pinocchio_model.idx_vs[pin_joint]] = a_value;
+            }
+
+            for (std::size_t i = 0; i < articulus_test::go2_actuated_links.size(); ++i) {
+                const char* link = articulus_test::go2_actuated_links[i];
+                const int body = articulus_model.body_index(link);
+                const pinocchio::JointIndex pin_joint
+                    = pinocchio_model.getJointId(std::string(link) + "_joint");
+                const articulus::SpatialForce<T> force {
+                    { 0.002 * static_cast<T>(i) * (iteration + 1), -0.01 * q_values[i % 12],
+                        0.015 * v[i % v.size()] },
+                    { -0.02 * a[i % 12], 0.01 * static_cast<T>(iteration),
+                        0.005 * static_cast<T>(i) },
+                };
+                external_forces[body] = force;
+                pin_external[pin_joint]
+                    = pinocchio::Force(to_eigen(force.force), to_eigen(force.torque));
+            }
+
+            articulus::forward_kinematics(articulus_model, workspace, q.data(), poses.data());
+            pinocchio::forwardKinematics(pinocchio_model, pinocchio_data,
+                Eigen::Map<const Eigen::VectorXd>(pin_q.data(), pin_q.size()));
+            pinocchio::framesForwardKinematics(pinocchio_model, pinocchio_data,
+                Eigen::Map<const Eigen::VectorXd>(pin_q.data(), pin_q.size()));
+            for (const char* link : articulus_test::go2_links) {
+                const int body = articulus_model.body_index(link);
+                const pinocchio::FrameIndex pin_frame
+                    = pinocchio_model.getFrameId(link, pinocchio::BODY);
+                expect_pose_near(poses[body], pinocchio_data.oMf[pin_frame], 5e-11,
+                    "Go2 FK differs from Pinocchio");
+            }
+
+            articulus::rnea(articulus_model, workspace, q.data(), v.data(), a.data(), tau.data());
+            const Eigen::VectorXd pin_tau = pinocchio::rnea(pinocchio_model, pinocchio_data,
+                Eigen::Map<const Eigen::VectorXd>(pin_q.data(), pin_q.size()),
+                Eigen::Map<const Eigen::VectorXd>(pin_v.data(), pin_v.size()),
+                Eigen::Map<const Eigen::VectorXd>(pin_a.data(), pin_a.size()));
+            for (int coordinate = 0; coordinate < articulus_model.nv(); ++coordinate) {
+                expect_near(
+                    tau[coordinate], pin_tau[coordinate], 5e-9, "Go2 RNEA differs from Pinocchio");
+            }
+
+            articulus::rnea(articulus_model, workspace, q.data(), v.data(), a.data(),
+                external_forces.data(), external_tau.data());
+            const Eigen::VectorXd pin_external_tau_vector = pinocchio::rnea(pinocchio_model,
+                pinocchio_data, Eigen::Map<const Eigen::VectorXd>(pin_q.data(), pin_q.size()),
+                Eigen::Map<const Eigen::VectorXd>(pin_v.data(), pin_v.size()),
+                Eigen::Map<const Eigen::VectorXd>(pin_a.data(), pin_a.size()), pin_external);
+            for (int coordinate = 0; coordinate < articulus_model.nv(); ++coordinate) {
+                expect_near(external_tau[coordinate], pin_external_tau_vector[coordinate], 5e-9,
+                    "Go2 external-force RNEA differs from Pinocchio");
             }
         }
     }
@@ -458,6 +619,7 @@ int main()
             expect_near(articulus_external_tau[i], pin_external_tau[i], 1e-9,
                 "RNEA external forces differ from Pinocchio");
         }
+        test_go2_against_pinocchio();
         test_se3_log_against_pinocchio();
         test_manifold_joints_against_pinocchio();
         test_random_scalar_chain_against_pinocchio();

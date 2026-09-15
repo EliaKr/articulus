@@ -197,6 +197,8 @@ if(ARTICULUS_BUILD_TESTS)
     if(TARGET articulus_urdf)
         add_executable(articulus_urdf_tests tests/urdf_tests.cpp)
         articulus_track_public_headers(articulus_urdf_tests)
+        target_compile_definitions(articulus_urdf_tests PRIVATE
+            ARTICULUS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
         target_link_libraries(articulus_urdf_tests PRIVATE articulus::urdf)
         add_test(NAME articulus_urdf_tests COMMAND articulus_urdf_tests)
 
@@ -204,6 +206,8 @@ if(ARTICULUS_BUILD_TESTS)
             if(ARTICULUS_PINOCCHIO_TARGET)
                 add_executable(articulus_pinocchio_tests tests/pinocchio_tests.cpp)
                 articulus_track_public_headers(articulus_pinocchio_tests)
+                target_compile_definitions(articulus_pinocchio_tests PRIVATE
+                    ARTICULUS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
                 target_link_libraries(articulus_pinocchio_tests PRIVATE
                     articulus::urdf ${ARTICULUS_PINOCCHIO_TARGET}
                 )
