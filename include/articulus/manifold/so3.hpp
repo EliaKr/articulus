@@ -1,8 +1,7 @@
 #pragma once
 
 #include <articulus/manifold/quaternion.hpp>
-
-#include <cmath>
+#include <articulus/math/detail/functions.hpp>
 
 namespace articulus
 {
@@ -30,11 +29,9 @@ namespace articulus
                 a = T(1) - theta2 / T(6);
                 b = T(0.5) - theta2 / T(24);
             } else {
-                using std::cos;
-                using std::sin;
-                const T theta = sqrt_value(theta2);
-                a = sin(theta) / theta;
-                b = (T(1) - cos(theta)) / theta2;
+                const T theta = math::sqrt(theta2);
+                a = math::sin(theta) / theta;
+                b = (T(1) - math::cos(theta)) / theta2;
             }
 
             Mat3<T> result = Mat3<T>::identity();
@@ -64,10 +61,8 @@ namespace articulus
 
         ARTICULUS_HD Vec3<T> log() const
         {
-            using std::acos;
-            using std::sin;
             const T cosine = clamp_value((rotation.trace() - T(1)) / T(2), T(-1), T(1));
-            const T theta = acos(cosine);
+            const T theta = math::acos(cosine);
             const Vec3<T> antisymmetric {
                 rotation(2, 1) - rotation(1, 2),
                 rotation(0, 2) - rotation(2, 0),
@@ -86,22 +81,22 @@ namespace articulus
                 const T zz = max_value(T(0), (rotation(2, 2) + T(1)) / T(2));
                 Vec3<T> axis;
                 if (xx >= yy && xx >= zz) {
-                    axis.x = sqrt_value(xx);
+                    axis.x = math::sqrt(xx);
                     axis.y = (rotation(0, 1) + rotation(1, 0)) / (T(4) * axis.x);
                     axis.z = (rotation(0, 2) + rotation(2, 0)) / (T(4) * axis.x);
                 } else if (yy >= zz) {
-                    axis.y = sqrt_value(yy);
+                    axis.y = math::sqrt(yy);
                     axis.x = (rotation(0, 1) + rotation(1, 0)) / (T(4) * axis.y);
                     axis.z = (rotation(1, 2) + rotation(2, 1)) / (T(4) * axis.y);
                 } else {
-                    axis.z = sqrt_value(zz);
+                    axis.z = math::sqrt(zz);
                     axis.x = (rotation(0, 2) + rotation(2, 0)) / (T(4) * axis.z);
                     axis.y = (rotation(1, 2) + rotation(2, 1)) / (T(4) * axis.z);
                 }
                 return axis.normalized() * theta;
             }
 
-            return antisymmetric * (theta / (T(2) * sin(theta)));
+            return antisymmetric * (theta / (T(2) * math::sin(theta)));
         }
 
         ARTICULUS_HD static Mat3<T> left_jacobian(const Vec3<T>& tangent)
@@ -115,11 +110,9 @@ namespace articulus
                 b = T(0.5) - theta2 / T(24);
                 c = T(1) / T(6) - theta2 / T(120);
             } else {
-                using std::cos;
-                using std::sin;
-                const T theta = sqrt_value(theta2);
-                b = (T(1) - cos(theta)) / theta2;
-                c = (theta - sin(theta)) / (theta2 * theta);
+                const T theta = math::sqrt(theta2);
+                b = (T(1) - math::cos(theta)) / theta2;
+                c = (theta - math::sin(theta)) / (theta2 * theta);
             }
             Mat3<T> result = Mat3<T>::identity();
             result += K * b;
@@ -141,10 +134,8 @@ namespace articulus
             if (theta2 < T(1e-12)) {
                 a = T(1) / T(12) + theta2 / T(720);
             } else {
-                using std::cos;
-                using std::sin;
-                const T theta = sqrt_value(theta2);
-                a = T(1) / theta2 - (T(1) + cos(theta)) / (T(2) * theta * sin(theta));
+                const T theta = math::sqrt(theta2);
+                a = T(1) / theta2 - (T(1) + math::cos(theta)) / (T(2) * theta * math::sin(theta));
             }
             Mat3<T> result = Mat3<T>::identity();
             result -= K * T(0.5);
@@ -158,12 +149,6 @@ namespace articulus
         }
 
     private:
-        ARTICULUS_HD static T sqrt_value(T value)
-        {
-            using std::sqrt;
-            return sqrt(value);
-        }
-
         ARTICULUS_HD static T clamp_value(T value, T low, T high)
         {
             return value < low ? low : (value > high ? high : value);

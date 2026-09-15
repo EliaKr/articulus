@@ -1,8 +1,7 @@
 #pragma once
 
+#include <articulus/math/detail/functions.hpp>
 #include <articulus/math/mat3.hpp>
-
-#include <cmath>
 
 namespace articulus
 {
@@ -29,37 +28,38 @@ namespace articulus
                 return Quaternion(T(1), tangent.x * T(0.5), tangent.y * T(0.5), tangent.z * T(0.5))
                     .normalized();
             }
-            using std::cos;
-            using std::sin;
-            const T scale = sin(half_angle) / (T(2) * half_angle);
-            return { cos(half_angle), tangent.x * scale, tangent.y * scale, tangent.z * scale };
+            const T scale = math::sin(half_angle) / (T(2) * half_angle);
+            return { math::cos(half_angle), tangent.x * scale, tangent.y * scale,
+                tangent.z * scale };
         }
 
         ARTICULUS_HD static Quaternion from_matrix(const Mat3<T>& matrix)
         {
-            using std::sqrt;
             const T trace = matrix.trace();
             Quaternion result;
             if (trace > T(0)) {
-                const T scale = sqrt(trace + T(1)) * T(2);
+                const T scale = math::sqrt(trace + T(1)) * T(2);
                 result.w = scale * T(0.25);
                 result.x = (matrix(2, 1) - matrix(1, 2)) / scale;
                 result.y = (matrix(0, 2) - matrix(2, 0)) / scale;
                 result.z = (matrix(1, 0) - matrix(0, 1)) / scale;
             } else if (matrix(0, 0) > matrix(1, 1) && matrix(0, 0) > matrix(2, 2)) {
-                const T scale = sqrt(T(1) + matrix(0, 0) - matrix(1, 1) - matrix(2, 2)) * T(2);
+                const T scale
+                    = math::sqrt(T(1) + matrix(0, 0) - matrix(1, 1) - matrix(2, 2)) * T(2);
                 result.w = (matrix(2, 1) - matrix(1, 2)) / scale;
                 result.x = scale * T(0.25);
                 result.y = (matrix(0, 1) + matrix(1, 0)) / scale;
                 result.z = (matrix(0, 2) + matrix(2, 0)) / scale;
             } else if (matrix(1, 1) > matrix(2, 2)) {
-                const T scale = sqrt(T(1) + matrix(1, 1) - matrix(0, 0) - matrix(2, 2)) * T(2);
+                const T scale
+                    = math::sqrt(T(1) + matrix(1, 1) - matrix(0, 0) - matrix(2, 2)) * T(2);
                 result.w = (matrix(0, 2) - matrix(2, 0)) / scale;
                 result.x = (matrix(0, 1) + matrix(1, 0)) / scale;
                 result.y = scale * T(0.25);
                 result.z = (matrix(1, 2) + matrix(2, 1)) / scale;
             } else {
-                const T scale = sqrt(T(1) + matrix(2, 2) - matrix(0, 0) - matrix(1, 1)) * T(2);
+                const T scale
+                    = math::sqrt(T(1) + matrix(2, 2) - matrix(0, 0) - matrix(1, 1)) * T(2);
                 result.w = (matrix(1, 0) - matrix(0, 1)) / scale;
                 result.x = (matrix(0, 2) + matrix(2, 0)) / scale;
                 result.y = (matrix(1, 2) + matrix(2, 1)) / scale;
@@ -75,8 +75,7 @@ namespace articulus
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE Quaternion normalized() const
         {
-            using std::sqrt;
-            const T length = sqrt(squared_norm());
+            const T length = math::sqrt(squared_norm());
             return length > T(0) ? Quaternion(w / length, x / length, y / length, z / length)
                                  : identity();
         }
@@ -92,13 +91,12 @@ namespace articulus
             if (value.w < T(0)) {
                 value = { -value.w, -value.x, -value.y, -value.z };
             }
-            using std::acos;
             const T vector_norm
-                = sqrt_value(value.x * value.x + value.y * value.y + value.z * value.z);
+                = math::sqrt(value.x * value.x + value.y * value.y + value.z * value.z);
             if (vector_norm < T(1e-7)) {
                 return { T(2) * value.x, T(2) * value.y, T(2) * value.z };
             }
-            const T angle = T(2) * acos(clamp_value(value.w, T(-1), T(1)));
+            const T angle = T(2) * math::acos(clamp_value(value.w, T(-1), T(1)));
             const T scale = angle / vector_norm;
             return { value.x * scale, value.y * scale, value.z * scale };
         }
@@ -139,12 +137,6 @@ namespace articulus
         }
 
     private:
-        ARTICULUS_HD static T sqrt_value(T value)
-        {
-            using std::sqrt;
-            return sqrt(value);
-        }
-
         ARTICULUS_HD static T clamp_value(T value, T low, T high)
         {
             return value < low ? low : (value > high ? high : value);

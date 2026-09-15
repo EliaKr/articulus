@@ -1,9 +1,8 @@
 #pragma once
 
 #include <articulus/config.hpp>
+#include <articulus/math/detail/functions.hpp>
 #include <articulus/math/vec3.hpp>
-
-#include <cmath>
 
 namespace articulus
 {
@@ -32,28 +31,22 @@ namespace articulus
 
         ARTICULUS_HD static Mat3 rotation_x(T angle)
         {
-            using std::cos;
-            using std::sin;
-            const T c = cos(angle);
-            const T s = sin(angle);
+            const T c = math::cos(angle);
+            const T s = math::sin(angle);
             return { T(1), T(0), T(0), T(0), c, -s, T(0), s, c };
         }
 
         ARTICULUS_HD static Mat3 rotation_y(T angle)
         {
-            using std::cos;
-            using std::sin;
-            const T c = cos(angle);
-            const T s = sin(angle);
+            const T c = math::cos(angle);
+            const T s = math::sin(angle);
             return { c, T(0), s, T(0), T(1), T(0), -s, T(0), c };
         }
 
         ARTICULUS_HD static Mat3 rotation_z(T angle)
         {
-            using std::cos;
-            using std::sin;
-            const T c = cos(angle);
-            const T s = sin(angle);
+            const T c = math::cos(angle);
+            const T s = math::sin(angle);
             return { c, -s, T(0), s, c, T(0), T(0), T(0), T(1) };
         }
 
@@ -62,10 +55,8 @@ namespace articulus
             axis = axis.normalized();
             const Mat3 K = skew(axis);
             const Mat3 K2 = K * K;
-            using std::cos;
-            using std::sin;
-            const T c = cos(angle);
-            const T s = sin(angle);
+            const T c = math::cos(angle);
+            const T s = math::sin(angle);
             Mat3 result = identity();
             result += K * s;
             result += K2 * (T(1) - c);

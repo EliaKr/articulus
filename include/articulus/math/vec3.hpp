@@ -1,8 +1,8 @@
 #pragma once
 
 #include <articulus/config.hpp>
+#include <articulus/math/detail/functions.hpp>
 
-#include <cmath>
 #include <cstddef>
 
 namespace articulus
@@ -58,11 +58,7 @@ namespace articulus
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE T squared_norm() const { return x * x + y * y + z * z; }
 
-        ARTICULUS_HD ARTICULUS_FORCEINLINE T norm() const
-        {
-            using std::sqrt;
-            return sqrt(squared_norm());
-        }
+        ARTICULUS_HD ARTICULUS_FORCEINLINE T norm() const { return math::sqrt(squared_norm()); }
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE Vec3 normalized() const
         {

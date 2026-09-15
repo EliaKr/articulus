@@ -1,0 +1,61 @@
+#pragma once
+
+#include <articulus/config.hpp>
+
+#include <cmath>
+
+namespace articulus::math::detail
+{
+
+    // Keep the standard overloads visible while leaving unqualified lookup
+    // open to argument-dependent lookup for future SIMD scalar types.
+    template <class T> ARTICULUS_HD ARTICULUS_FORCEINLINE T adl_sin(T value)
+    {
+        using std::sin;
+        return sin(value);
+    }
+
+    template <class T> ARTICULUS_HD ARTICULUS_FORCEINLINE T adl_cos(T value)
+    {
+        using std::cos;
+        return cos(value);
+    }
+
+    template <class T> ARTICULUS_HD ARTICULUS_FORCEINLINE T adl_acos(T value)
+    {
+        using std::acos;
+        return acos(value);
+    }
+
+    template <class T> ARTICULUS_HD ARTICULUS_FORCEINLINE T adl_sqrt(T value)
+    {
+        using std::sqrt;
+        return sqrt(value);
+    }
+
+} // namespace articulus::math::detail
+
+namespace articulus::math
+{
+
+    template <class T> ARTICULUS_HD ARTICULUS_FORCEINLINE T sin(T value)
+    {
+        return detail::adl_sin(value);
+    }
+
+    template <class T> ARTICULUS_HD ARTICULUS_FORCEINLINE T cos(T value)
+    {
+        return detail::adl_cos(value);
+    }
+
+    template <class T> ARTICULUS_HD ARTICULUS_FORCEINLINE T acos(T value)
+    {
+        return detail::adl_acos(value);
+    }
+
+    template <class T> ARTICULUS_HD ARTICULUS_FORCEINLINE T sqrt(T value)
+    {
+        return detail::adl_sqrt(value);
+    }
+
+} // namespace articulus::math
