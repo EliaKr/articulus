@@ -24,7 +24,7 @@ namespace articulus
         ARTICULUS_HD static Quaternion exp(const Vec3<T>& tangent)
         {
             const T half_angle = tangent.norm() * T(0.5);
-            if (half_angle < T(1e-7)) {
+            if (half_angle * half_angle < math::constants<T>::small_angle_squared) {
                 return Quaternion(T(1), tangent.x * T(0.5), tangent.y * T(0.5), tangent.z * T(0.5))
                     .normalized();
             }
@@ -94,7 +94,7 @@ namespace articulus
 
             const T vector_squared = value.x * value.x + value.y * value.y + value.z * value.z;
             const T vector_norm = math::sqrt(vector_squared);
-            if (vector_squared < T(1e-12)) {
+            if (vector_squared < math::constants<T>::small_angle_squared) {
                 // 2 * asin(s) / s = 2 * (1 + s^2/6 + 3s^4/40 + ...),
                 // where s is the norm of the vector part.
                 const T vector_squared_squared = vector_squared * vector_squared;

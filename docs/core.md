@@ -47,6 +47,14 @@ computations.
 The math wrappers in `articulus::math` provide host/device-compatible elementary
 functions. Core algorithms do not allocate memory during an operation.
 
+`articulus::math::constants<T>` is the shared numerical policy for a scalar
+type. It provides the correctly rounded `pi`, the machine `epsilon`,
+`sqrt_epsilon`, the `small_angle_squared` and `near_pi_squared` manifold
+thresholds, and a `finite_difference_step`. These values are derived from `T`,
+so float code does not inherit double-sized thresholds while double code keeps
+its available precision. Algorithms and tests use these constants instead of
+defining their own copies.
+
 ## Frames and transforms
 
 An `SE3` value is a pose that maps a point from a child frame into its parent

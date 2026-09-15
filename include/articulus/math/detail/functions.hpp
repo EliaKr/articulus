@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/config.hpp>
+#include <articulus/math/constants.hpp>
 
 #include <cmath>
 

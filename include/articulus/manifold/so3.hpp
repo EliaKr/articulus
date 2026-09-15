@@ -25,7 +25,7 @@ namespace articulus
 
             T a;
             T b;
-            if (theta2 < T(1e-4)) {
+            if (theta2 < math::constants<T>::small_angle_squared) {
                 a = T(1) - theta2 / T(6);
                 b = T(0.5) - theta2 / T(24);
             } else {
@@ -73,7 +73,7 @@ namespace articulus
             const T raw_cosine = (rotation.trace() - T(1)) * T(0.5);
             const T cosine = raw_cosine < T(-1) ? T(-1) : (raw_cosine > T(1) ? T(1) : raw_cosine);
 
-            if (cosine > T(0) && antisymmetric_squared < T(1e-12)) {
+            if (cosine > T(0) && antisymmetric_squared < math::constants<T>::small_angle_squared) {
                 // theta / sin(theta) expressed in sin(theta), through fourth
                 // order. This avoids cancellation in the identity limit.
                 const T squared_squared = antisymmetric_squared * antisymmetric_squared;
@@ -83,7 +83,7 @@ namespace articulus
             }
 
             const T theta = math::atan2(sine, cosine);
-            if (cosine < T(0) && antisymmetric_squared < T(1e-6)) {
+            if (cosine < T(0) && antisymmetric_squared < math::constants<T>::near_pi_squared) {
                 // The antisymmetric part vanishes at pi. Recover the axis from
                 // the largest diagonal component and the symmetric terms.
                 const T one_minus_cosine = T(1) - cosine;
@@ -135,7 +135,7 @@ namespace articulus
             const Mat3<T> K2 = K * K;
             T b;
             T c;
-            if (theta2 < T(1e-4)) {
+            if (theta2 < math::constants<T>::small_angle_squared) {
                 b = T(0.5) - theta2 / T(24);
                 c = T(1) / T(6) - theta2 / T(120);
             } else {
@@ -160,7 +160,7 @@ namespace articulus
             const Mat3<T> K = Mat3<T>::skew(tangent);
             const Mat3<T> K2 = K * K;
             T a;
-            if (theta2 < T(1e-4)) {
+            if (theta2 < math::constants<T>::small_angle_squared) {
                 a = T(1) / T(12) + theta2 / T(720);
             } else {
                 const T theta = math::sqrt(theta2);

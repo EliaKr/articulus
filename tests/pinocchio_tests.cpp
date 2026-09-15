@@ -19,8 +19,6 @@
 namespace
 {
 
-    constexpr double pi = 3.141592653589793238462643383279502884;
-
     const char* robot_xml = R"xml(
 <robot name="articulus_pinocchio_test">
   <link name="base"/>
@@ -201,7 +199,10 @@ namespace
                 if (iteration == 0) {
                     q[i] = 0.0;
                 } else if (iteration == 1 && revolute[i]) {
-                    q[i] = i % 2 == 0 ? 3.141592653589793 - 1e-8 : -3.141592653589793 + 1e-8;
+                    q[i] = i % 2 == 0 ? articulus::math::constants<double>::pi
+                            - articulus::math::constants<double>::finite_difference_step
+                                      : -articulus::math::constants<double>::pi
+                            + articulus::math::constants<double>::finite_difference_step;
                 } else {
                     q[i] = state_distribution(generator);
                 }
@@ -377,7 +378,8 @@ namespace
             articulus::Vec3<T> { -4.0, 1.0, 2.0 }.normalized(),
             articulus::Vec3<T> { 0.2, -0.9, 0.4 }.normalized(),
         };
-        const std::array<T, 6> angles { 0.0, 1e-7, 1e-4, 0.8, -2.4, pi - 1e-2 };
+        const std::array<T, 6> angles { 0.0, 1e-7, 1e-4, 0.8, -2.4,
+            articulus::math::constants<T>::pi - 1e-2 };
 
         for (std::size_t i = 0; i < axes.size(); ++i) {
             for (const T angle : angles) {

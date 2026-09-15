@@ -31,7 +31,7 @@ namespace articulus
             const T theta2 = theta * theta;
             T a;
             T b;
-            if (theta2 < T(1e-12)) {
+            if (theta2 < math::constants<T>::small_angle_squared) {
                 a = T(1) - theta2 / T(6);
                 b = theta / T(2) - theta * theta2 / T(24);
             } else {
@@ -49,7 +49,7 @@ namespace articulus
             const T theta2 = theta * theta;
             T a;
             T b;
-            if (theta2 < T(1e-12)) {
+            if (theta2 < math::constants<T>::small_angle_squared) {
                 a = T(1) - theta2 / T(6);
                 b = theta / T(2) - theta * theta2 / T(24);
             } else {

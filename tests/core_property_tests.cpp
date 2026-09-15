@@ -15,8 +15,6 @@
 namespace
 {
 
-    constexpr double pi = 3.141592653589793238462643383279502884;
-
     void expect(bool condition, const char* message)
     {
         if (!condition) {
@@ -139,11 +137,14 @@ namespace
             articulus::Vec3<double> value;
             do {
                 value = vector(-1.0, 1.0);
-            } while (value.squared_norm() < 1e-8);
+            } while (
+                value.squared_norm() < articulus::math::constants<double>::small_angle_squared);
             return value.normalized();
         }
 
-        articulus::SO3<double> rotation(double maximum_angle = pi - 1e-7)
+        articulus::SO3<double> rotation(
+            double maximum_angle = articulus::math::constants<double>::pi
+                - articulus::math::constants<double>::finite_difference_step)
         {
             return articulus::SO3<double>::exp(axis() * uniform(-maximum_angle, maximum_angle));
         }
@@ -229,6 +230,7 @@ namespace
     void test_so2_so3_and_quaternion_edges()
     {
         using T = double;
+        const T pi = articulus::math::constants<T>::pi;
         const std::array<T, 9> angles { 0.0, 1e-12, -1e-12, 1e-7, -1e-7, pi - 1e-10, -pi + 1e-10,
             pi, -pi };
         for (const T angle : angles) {
@@ -315,6 +317,7 @@ namespace
     void test_se2_and_se3_manifolds()
     {
         using T = double;
+        const T pi = articulus::math::constants<T>::pi;
         const std::array<T, 7> angles { 0.0, 1e-12, -1e-12, 1e-7, -1e-7, pi - 1e-8, -pi };
         for (const T angle : angles) {
             const articulus::Twist3<T> tangent { angle, { 0.4, -0.8 } };
@@ -396,7 +399,7 @@ namespace
     void test_se3_float_log_edges()
     {
         using T = float;
-        const T float_pi = static_cast<T>(pi);
+        const T float_pi = articulus::math::constants<T>::pi;
         const articulus::Vec3<T> axis = articulus::Vec3<T> { 1.0F, -2.0F, 3.0F }.normalized();
         const std::array<T, 5> angles { 0.0F, 1e-7F, 1e-5F, 1e-3F, float_pi - 1e-5F };
 
@@ -465,6 +468,7 @@ namespace
     void test_joint_manifold_properties()
     {
         using T = double;
+        const T pi = articulus::math::constants<T>::pi;
         Random random(0x8a5317c4ULL);
 
         for (int iteration = 0; iteration < 256; ++iteration) {
@@ -715,7 +719,7 @@ namespace
         articulus::frame_jacobian(chain, workspace, q.data(), target_frame,
             world_frame_jacobian.data(), articulus::ReferenceFrame::World);
 
-        const T epsilon = 1e-7;
+        const T epsilon = articulus::math::constants<T>::finite_difference_step;
         for (int coordinate = 0; coordinate < chain.nq(); ++coordinate) {
             std::vector<T> q_plus = q;
             q_plus[coordinate] += epsilon;
@@ -796,7 +800,7 @@ namespace
         std::fill(v.begin(), v.end(), 0.0);
         std::fill(a.begin(), a.end(), 0.0);
         articulus::rnea(chain, workspace, q.data(), v.data(), a.data(), tau.data());
-        const T energy_epsilon = 1e-6;
+        const T energy_epsilon = articulus::math::constants<T>::finite_difference_step;
         for (int coordinate = 0; coordinate < chain.nq(); ++coordinate) {
             std::vector<T> q_plus = q;
             std::vector<T> q_minus = q;

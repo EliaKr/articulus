@@ -22,6 +22,20 @@ namespace
         }
     }
 
+    void test_math_constants()
+    {
+        using namespace articulus::math;
+        expect_near(constants<double>::pi, std::acos(-1.0), 0.0, "double pi constant");
+        expect_near(
+            constants<float>::pi, static_cast<float>(std::acos(-1.0F)), 0.0F, "float pi constant");
+        expect(constants<float>::epsilon > constants<double>::epsilon,
+            "type-dependent machine epsilon");
+        expect(constants<float>::finite_difference_step > constants<double>::finite_difference_step,
+            "type-dependent finite-difference step");
+        expect(constants<float>::small_angle_squared > constants<double>::small_angle_squared,
+            "type-dependent small-angle threshold");
+    }
+
     void test_spatial_math()
     {
         using T = double;
@@ -110,8 +124,8 @@ namespace
         continuous.integrate(continuous_q, continuous_v, 1.0, continuous_next);
         continuous.difference(continuous_q, continuous_next, continuous_difference);
         expect(continuous.nq() == 1 && continuous.nv() == 1, "continuous-joint dimensions");
-        expect(continuous_next[0] >= -3.14159265358979323846
-                && continuous_next[0] <= 3.14159265358979323846,
+        expect(continuous_next[0] >= -articulus::math::constants<T>::pi
+                && continuous_next[0] <= articulus::math::constants<T>::pi,
             "continuous-joint principal angle");
         expect_near(continuous_difference[0], 0.4, 1e-12, "continuous-joint wrapped difference");
 
@@ -339,6 +353,7 @@ namespace
 int main()
 {
     try {
+        test_math_constants();
         test_spatial_math();
         test_one_link_rnea();
         test_static_joint_collection();

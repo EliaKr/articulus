@@ -44,7 +44,7 @@ namespace articulus
             T beta;
             // This cutoff also keeps float arithmetic away from the
             // cancellation in 1-cos(theta) and in the beta difference.
-            if (theta2 < T(1e-4)) {
+            if (theta2 < math::constants<T>::small_angle_squared) {
                 const T theta4 = theta2 * theta2;
                 alpha = T(1) - theta2 / T(12) - theta4 / T(720);
                 beta = T(1) / T(12) + theta2 / T(720);

@@ -11,6 +11,7 @@
 #include <articulus/manifold/se3.hpp>
 #include <articulus/manifold/so2.hpp>
 #include <articulus/manifold/so3.hpp>
+#include <articulus/math/constants.hpp>
 #include <articulus/math/vec2.hpp>
 #include <articulus/model/frame.hpp>
 #include <articulus/model/joint.hpp>
