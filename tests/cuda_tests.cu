@@ -1,4 +1,4 @@
-#include <articulus/cuda/batch.hpp>
+#include <articulus/cuda.hpp>
 
 #include <articulus/algorithm/jacobian.hpp>
 #include <articulus/algorithm/rnea.hpp>

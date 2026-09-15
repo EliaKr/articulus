@@ -55,7 +55,9 @@ if (($# > 0)); then
     done
 else
     while IFS= read -r -d '' file; do
-        files+=("${repo_root}/${file}")
+        if [[ -f "${repo_root}/${file}" ]]; then
+            files+=("${repo_root}/${file}")
+        fi
     done < <(
         git -C "${repo_root}" ls-files --cached --others --exclude-standard -z -- \
             "${source_extensions[@]}"

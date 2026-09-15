@@ -1,6 +1,5 @@
 #pragma once
 
-#include <articulus/algorithm/jacobian.hpp>
 #include <articulus/batch/batch.hpp>
 #include <articulus/spatial/reference.hpp>
 
@@ -13,6 +12,24 @@
 
 namespace articulus::cuda
 {
+
+    template <class T> class DeviceModel;
+    template <class T> class Batch;
+
+    template <class T> void forward_kinematics(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
+    template <class T> void update_frames(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
+    template <class T>
+    void forward_frame_kinematics(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
+    template <class T>
+    void body_jacobian(const DeviceModel<T>&, Batch<T>&, int, ReferenceFrame, cudaStream_t);
+
+    template <class T>
+    void frame_jacobian(const DeviceModel<T>&, Batch<T>&, int, ReferenceFrame, cudaStream_t);
+
+    template <class T> void rnea(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
     namespace detail
     {
@@ -334,53 +351,9 @@ namespace articulus::cuda
         template <class U> friend void rnea(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
     };
 
-    template <class T>
-    void forward_kinematics(
-        const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream = nullptr);
-
-    template <class T>
-    void update_frames(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream = nullptr);
-
-    template <class T>
-    void forward_frame_kinematics(
-        const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream = nullptr);
-
-    template <class T>
-    void body_jacobian(const DeviceModel<T>& model, Batch<T>& batch, int body,
-        ReferenceFrame reference = ReferenceFrame::Local, cudaStream_t stream = nullptr);
-
-    template <class T>
-    void frame_jacobian(const DeviceModel<T>& model, Batch<T>& batch, int frame,
-        ReferenceFrame reference = ReferenceFrame::Local, cudaStream_t stream = nullptr);
-
-    template <class T>
-    void rnea(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream = nullptr);
-
     extern template class DeviceModel<float>;
     extern template class DeviceModel<double>;
     extern template class Batch<float>;
     extern template class Batch<double>;
-    extern template void forward_kinematics<float>(
-        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
-    extern template void forward_kinematics<double>(
-        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
-    extern template void update_frames<float>(
-        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
-    extern template void update_frames<double>(
-        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
-    extern template void forward_frame_kinematics<float>(
-        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
-    extern template void forward_frame_kinematics<double>(
-        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
-    extern template void body_jacobian<float>(
-        const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame, cudaStream_t);
-    extern template void body_jacobian<double>(
-        const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame, cudaStream_t);
-    extern template void frame_jacobian<float>(
-        const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame, cudaStream_t);
-    extern template void frame_jacobian<double>(
-        const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame, cudaStream_t);
-    extern template void rnea<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
-    extern template void rnea<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
 
 } // namespace articulus::cuda

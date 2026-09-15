@@ -156,7 +156,12 @@ endif()
 if(ARTICULUS_BUILD_CUDA)
     enable_language(CUDA)
     find_package(CUDAToolkit REQUIRED)
-    add_library(articulus_cuda STATIC src/cuda/batch.cu)
+    add_library(articulus_cuda STATIC
+        src/cuda/batch.cu
+        src/cuda/fk.cu
+        src/cuda/jacobian.cu
+        src/cuda/rnea.cu
+    )
     add_library(articulus::cuda ALIAS articulus_cuda)
     articulus_track_public_headers(articulus_cuda)
     target_compile_features(articulus_cuda PUBLIC cxx_std_17)
