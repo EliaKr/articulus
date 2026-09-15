@@ -5,6 +5,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <variant>
+#include <vector>
 
 namespace
 {
@@ -112,6 +113,42 @@ namespace
   <joint name="floating" type="floating">
     <parent link="planar_link"/>
     <child link="floating_link"/>
+  </joint>
+</robot>
+)xml";
+
+    const char* fixed_component_robot_xml = R"xml(
+<robot name="articulus_fixed_component_test">
+  <link name="base">
+    <inertial>
+      <mass value="1"/>
+      <inertia ixx="1" ixy="0" ixz="0" iyy="1" iyz="0" izz="1"/>
+    </inertial>
+  </link>
+  <link name="fixed_link">
+    <inertial>
+      <mass value="2"/>
+      <inertia ixx="1" ixy="0" ixz="0" iyy="1" iyz="0" izz="1"/>
+    </inertial>
+    <visual name="mesh">
+      <origin xyz="0 0 1" rpy="0 0 0"/>
+      <geometry><box size="1 1 1"/></geometry>
+    </visual>
+    <collision>
+      <geometry><box size="1 1 1"/></geometry>
+    </collision>
+  </link>
+  <link name="tip"/>
+  <joint name="fixed_mount" type="fixed">
+    <parent link="base"/>
+    <child link="fixed_link"/>
+    <origin xyz="1 0 0" rpy="0 0 0"/>
+  </joint>
+  <joint name="hinge" type="revolute">
+    <parent link="fixed_link"/>
+    <child link="tip"/>
+    <origin xyz="0 2 0" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
   </joint>
 </robot>
 )xml";
@@ -327,6 +364,50 @@ int main()
         expect(cast_metadata_model.joint_info()[revolute].name == "shoulder"
                 && cast_metadata_model.joint_info()[revolute].limits.has_position_limits,
             "URDF metadata cast");
+
+        const auto merged_model = articulus::urdf::parse(fixed_component_robot_xml);
+        expect(merged_model.num_bodies() == 2 && merged_model.nq() == 1 && merged_model.nv() == 1,
+            "URDF fixed-joint merge dimensions");
+        expect(merged_model.body_index("tip") == 1, "URDF merged tip body index");
+        expect(merged_model.frame_index("fixed_link") >= 0, "URDF merged link frame");
+        expect(merged_model.frame_index("fixed_link::visual::mesh") >= 0, "URDF visual frame");
+        expect(merged_model.frame_index("fixed_link::collision[0]") >= 0, "URDF collision frame");
+        expect_near(merged_model.inertia()[0].mass, 3.0, 1e-12, "URDF merged mass");
+        expect_near(
+            merged_model.inertia()[0].center.x, 2.0 / 3.0, 1e-12, "URDF merged center of mass");
+        expect_near(
+            merged_model.inertia()[0].inertia_com(1, 1), 8.0 / 3.0, 1e-12, "URDF merged inertia");
+
+        articulus::Workspace<double> merged_workspace(merged_model);
+        const double merged_q[] = { 0.0 };
+        std::vector<articulus::SE3<double>> merged_body_poses(merged_model.num_bodies());
+        std::vector<articulus::SE3<double>> merged_frame_poses(merged_model.num_frames());
+        articulus::forward_frame_kinematics(merged_model, merged_workspace, merged_q,
+            merged_body_poses.data(), merged_frame_poses.data());
+        expect_near(merged_body_poses[1].translation.x, 1.0, 1e-12, "URDF merged body x");
+        expect_near(merged_body_poses[1].translation.y, 2.0, 1e-12, "URDF merged body y");
+        expect_near(merged_frame_poses[merged_model.frame_index("fixed_link")].translation.x, 1.0,
+            1e-12, "URDF merged link frame x");
+        expect_near(
+            merged_frame_poses[merged_model.frame_index("fixed_link::visual::mesh")].translation.z,
+            1.0, 1e-12, "URDF visual frame z");
+
+        articulus::urdf::UrdfOptions unmerged_options;
+        unmerged_options.merge_fixed_joints = false;
+        unmerged_options.add_visual_frames = false;
+        unmerged_options.add_collision_frames = false;
+        const auto unmerged_model
+            = articulus::urdf::parse(fixed_component_robot_xml, unmerged_options);
+        expect(unmerged_model.num_bodies() == 3, "URDF fixed-joint opt-out");
+        expect(unmerged_model.body_index("fixed_link") == 1, "URDF unmerged link body");
+        expect(unmerged_model.num_frames() == 0, "URDF geometry frame opt-out");
+
+        articulus::urdf::UrdfOptions inertial_frame_options;
+        inertial_frame_options.add_inertial_frames = true;
+        const auto inertial_frame_model
+            = articulus::urdf::parse(fixed_component_robot_xml, inertial_frame_options);
+        expect(inertial_frame_model.frame_index("base::inertial[0]") >= 0,
+            "URDF inertial frame option");
 
         test_invalid_urdf_inputs();
     } catch (const std::exception& error) {

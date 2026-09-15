@@ -8,9 +8,22 @@
 namespace articulus::urdf
 {
 
+    struct UrdfOptions
+    {
+        // Fixed-connected link components are collapsed by default. Every
+        // removed link remains available as a frame in the resulting model.
+        bool merge_fixed_joints { true };
+
+        // Geometry origins are coordinate frames even though geometry payloads
+        // are intentionally outside the current model API.
+        bool add_visual_frames { true };
+        bool add_collision_frames { true };
+        bool add_inertial_frames { false };
+    };
+
     // URDF loading is intentionally kept outside the dependency-free core. The
     // implementation is linked only when the optional TinyXML2 target is built.
-    Model<double> parse(std::string_view xml);
-    Model<double> load_file(const std::string& path);
+    Model<double> parse(std::string_view xml, const UrdfOptions& options = { });
+    Model<double> load_file(const std::string& path, const UrdfOptions& options = { });
 
 } // namespace articulus::urdf

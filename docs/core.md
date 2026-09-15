@@ -247,6 +247,16 @@ the current model has no dependency-coordinate representation. URDF parsing is
 not part of the dependency-free core and can be disabled with
 `ARTICULUS_BUILD_URDF=OFF`.
 
+`UrdfOptions::merge_fixed_joints` defaults to `true`. Each connected component
+of fixed joints is represented by one body, with all component inertias shifted
+and rotated into the retained anchor-link frame. Removed link names are added
+as frames, so their poses and Jacobians remain available. The retained anchor
+body itself is already the corresponding link frame. Visual and collision
+origins are added as frames by default using names such as
+`link::visual::mesh` and `link::collision[0]`; inertial origins can be enabled
+with `UrdfOptions::add_inertial_frames`. Set `merge_fixed_joints` to `false`
+to preserve one model body per URDF link.
+
 ## Current deliberate limits
 
 The initial core does not yet provide CRBA, ABA, constraint/contact dynamics,

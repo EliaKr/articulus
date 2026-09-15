@@ -168,9 +168,11 @@ parent-frame motion coordinates to child-frame motion coordinates. Its
 rotation maps parent vectors to child vectors, and its translation is the
 child origin expressed in the parent frame.
 
-The runtime model stores one body/joint record per link, with body zero as the
-fixed root. Parent indices precede child indices. Joint axes are normalized and
-expressed in the joint/child frame at zero configuration.
+The runtime model stores one body/joint record per dynamic link component, with
+body zero as the fixed root. Parent indices precede child indices. Joint axes
+are normalized and expressed in the joint/child frame at zero configuration.
+The URDF loader can collapse fixed-joint components; removed links remain
+available as model frames.
 
 Joint configuration storage uses one unwrapped scalar for revolute/hinge joints,
 one principal-angle scalar for continuous rotation and `SO(2)`, one scalar for

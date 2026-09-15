@@ -4,9 +4,11 @@
 
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace articulus::urdf
 {
@@ -106,11 +108,90 @@ namespace articulus::urdf
                 mass, inertial_origin.translation, inertia_link);
         }
 
+        struct LinkFrameRecord
+        {
+            std::string name;
+            SE3<double> frame_to_link;
+        };
+
         struct LinkRecord
         {
             std::string name;
             SpatialInertia<double> inertia;
+            std::vector<LinkFrameRecord> frames;
         };
+
+        void append_link_frames(std::vector<LinkFrameRecord>& frames, const XMLElement* link,
+            const char* element_name, const char* frame_kind, bool enabled)
+        {
+            if (!enabled) {
+                return;
+            }
+            const char* link_name = link->Attribute("name");
+            int ordinal = 0;
+            for (const XMLElement* element = link->FirstChildElement(element_name);
+                element != nullptr;
+                element = element->NextSiblingElement(element_name), ++ordinal) {
+                std::string frame_name = std::string(link_name) + "::" + frame_kind;
+                const char* name = element->Attribute("name");
+                if (name != nullptr && *name != '\0') {
+                    frame_name += "::";
+                    frame_name += name;
+                } else {
+                    frame_name += "[" + std::to_string(ordinal) + "]";
+                }
+                frames.push_back(
+                    { std::move(frame_name), origin_pose(element->FirstChildElement("origin")) });
+            }
+        }
+
+        void append_link_frames(
+            LinkRecord& record, const XMLElement* link, const UrdfOptions& options)
+        {
+            append_link_frames(record.frames, link, "visual", "visual", options.add_visual_frames);
+            append_link_frames(
+                record.frames, link, "collision", "collision", options.add_collision_frames);
+            append_link_frames(
+                record.frames, link, "inertial", "inertial", options.add_inertial_frames);
+        }
+
+        SpatialInertia<double> transform_inertia(
+            const SpatialInertia<double>& inertia, const SE3<double>& object_to_reference)
+        {
+            const Mat3<double> rotation = object_to_reference.rotation.matrix();
+            return SpatialInertia<double>::from_com(inertia.mass,
+                object_to_reference.act(inertia.center),
+                rotation * inertia.inertia_com * rotation.transpose());
+        }
+
+        SpatialInertia<double> combine_inertia(
+            const SpatialInertia<double>& first, const SpatialInertia<double>& second)
+        {
+            const double mass = first.mass + second.mass;
+            const Vec3<double> center = mass > 0.0
+                ? (first.center * first.mass + second.center * second.mass) / mass
+                : Vec3<double> { };
+
+            const Mat3<double> first_shift = Mat3<double>::skew(first.center - center);
+            const Mat3<double> second_shift = Mat3<double>::skew(second.center - center);
+            const Mat3<double> inertia = first.inertia_com - first_shift * first_shift * first.mass
+                + second.inertia_com - second_shift * second_shift * second.mass;
+            return SpatialInertia<double>::from_com(mass, center, inertia);
+        }
+
+        std::string unique_frame_name(
+            const std::string& requested, std::unordered_set<std::string>& used_names)
+        {
+            if (used_names.emplace(requested).second) {
+                return requested;
+            }
+            for (int suffix = 1;; ++suffix) {
+                const std::string candidate = requested + "#" + std::to_string(suffix);
+                if (used_names.emplace(candidate).second) {
+                    return candidate;
+                }
+            }
+        }
 
         bool scalar_joint_type(const std::string& type)
         {
@@ -224,7 +305,7 @@ namespace articulus::urdf
 
     } // namespace
 
-    Model<double> parse(std::string_view xml)
+    Model<double> parse(std::string_view xml, const UrdfOptions& options)
     {
         tinyxml2::XMLDocument document;
         const auto status = document.Parse(xml.data(), xml.size());
@@ -249,7 +330,9 @@ namespace articulus::urdf
             if (!link_index.emplace(name, static_cast<int>(links.size())).second) {
                 throw std::runtime_error(std::string("Duplicate URDF link: ") + name);
             }
-            links.push_back({ name, link_inertia(link) });
+            LinkRecord record { name, link_inertia(link), { } };
+            append_link_frames(record, link, options);
+            links.push_back(std::move(record));
         }
         if (links.empty()) {
             throw std::runtime_error("URDF contains no links");
@@ -329,40 +412,136 @@ namespace articulus::urdf
             throw std::runtime_error("URDF contains no root link");
         }
 
-        Model<double> result;
-        result.add_root(links[root].name, links[root].inertia);
-        std::unordered_map<std::string, int> body_index;
-        body_index.emplace(links[root].name, 0);
+        std::vector<std::vector<int>> child_joints(links.size());
+        for (int i = 0; i < static_cast<int>(joints.size()); ++i) {
+            child_joints[link_index.at(joints[i].parent)].push_back(i);
+        }
 
-        std::vector<bool> added(joints.size(), false);
-        std::size_t added_count = 0;
-        while (added_count < joints.size()) {
+        struct Component
+        {
+            int anchor_link { -1 };
+            SpatialInertia<double> inertia;
+        };
+
+        std::vector<Component> components;
+        std::vector<int> component_of(links.size(), -1);
+        std::vector<SE3<double>> link_to_component(links.size(), SE3<double>::identity());
+        std::function<void(int, int, const SE3<double>&)> collect_component;
+        collect_component = [&](int link, int component, const SE3<double>& link_pose) {
+            if (component_of[link] >= 0) {
+                throw std::runtime_error("URDF joint graph is disconnected or cyclic");
+            }
+            component_of[link] = component;
+            link_to_component[link] = link_pose;
+            components[component].inertia = combine_inertia(
+                components[component].inertia, transform_inertia(links[link].inertia, link_pose));
+
+            for (const int joint_index : child_joints[link]) {
+                const JointRecord& joint = joints[joint_index];
+                if (options.merge_fixed_joints && joint.type == "fixed") {
+                    const int child = link_index.at(joint.child);
+                    collect_component(child, component, link_pose * joint.origin);
+                }
+            }
+        };
+
+        components.push_back({ root, { } });
+        collect_component(root, 0, SE3<double>::identity());
+        for (int link = 0; link < static_cast<int>(links.size()); ++link) {
+            if (component_of[link] < 0) {
+                const int component = static_cast<int>(components.size());
+                components.push_back({ link, { } });
+                collect_component(link, component, SE3<double>::identity());
+            }
+        }
+
+        std::vector<int> incoming_joint(components.size(), -1);
+        for (int i = 0; i < static_cast<int>(joints.size()); ++i) {
+            const int parent_link = link_index.at(joints[i].parent);
+            const int child_link = link_index.at(joints[i].child);
+            const int parent_component = component_of[parent_link];
+            const int child_component = component_of[child_link];
+            if (parent_component == child_component) {
+                continue;
+            }
+            if (incoming_joint[child_component] >= 0) {
+                throw std::runtime_error("URDF component graph has multiple parent joints");
+            }
+            incoming_joint[child_component] = i;
+        }
+
+        Model<double> result;
+        std::vector<int> component_body(components.size(), -1);
+        const int root_body
+            = result.add_root(links[root].name, components[component_of[root]].inertia);
+        component_body[component_of[root]] = root_body;
+
+        std::unordered_set<std::string> used_frame_names;
+        for (const LinkRecord& link : links) {
+            used_frame_names.emplace(link.name);
+        }
+
+        std::size_t added_components = 1;
+        while (added_components < components.size()) {
             bool progress = false;
-            for (std::size_t i = 0; i < joints.size(); ++i) {
-                if (added[i] || body_index.find(joints[i].parent) == body_index.end()) {
+            for (int component = 0; component < static_cast<int>(components.size()); ++component) {
+                if (component_body[component] >= 0 || incoming_joint[component] < 0) {
                     continue;
                 }
-                const JointRecord& joint = joints[i];
-                const int index
-                    = result.add_body(joint.child, body_index.at(joint.parent), joint_model(joint),
-                        joint.origin, links[link_index.at(joint.child)].inertia, joint.info);
-                body_index.emplace(joint.child, index);
-                added[i] = true;
-                ++added_count;
+                const JointRecord& joint = joints[incoming_joint[component]];
+                const int parent_link = link_index.at(joint.parent);
+                const int parent_component = component_of[parent_link];
+                if (component_body[parent_component] < 0) {
+                    continue;
+                }
+
+                const SE3<double> child_to_parent = link_to_component[parent_link] * joint.origin;
+                const int body = result.add_body(links[components[component].anchor_link].name,
+                    component_body[parent_component], joint_model(joint), child_to_parent,
+                    components[component].inertia, joint.info);
+                component_body[component] = body;
+                ++added_components;
                 progress = true;
+
+                for (int link = 0; link < static_cast<int>(links.size()); ++link) {
+                    if (component_of[link] != component) {
+                        continue;
+                    }
+                    if (link != components[component].anchor_link) {
+                        result.add_frame(links[link].name, body, link_to_component[link]);
+                    }
+                    for (const LinkFrameRecord& frame : links[link].frames) {
+                        const SE3<double> frame_to_body
+                            = link_to_component[link] * frame.frame_to_link;
+                        result.add_frame(
+                            unique_frame_name(frame.name, used_frame_names), body, frame_to_body);
+                    }
+                }
             }
             if (!progress) {
                 throw std::runtime_error("URDF joint graph is disconnected or cyclic");
             }
         }
 
-        if (body_index.size() != links.size()) {
-            throw std::runtime_error("URDF contains a link not connected to the root");
+        // The root component is added before the loop above, so it needs the
+        // same attached-frame treatment as every other component.
+        for (int link = 0; link < static_cast<int>(links.size()); ++link) {
+            if (component_of[link] != component_of[root]) {
+                continue;
+            }
+            if (link != root) {
+                result.add_frame(links[link].name, root_body, link_to_component[link]);
+            }
+            for (const LinkFrameRecord& frame : links[link].frames) {
+                const SE3<double> frame_to_body = link_to_component[link] * frame.frame_to_link;
+                result.add_frame(
+                    unique_frame_name(frame.name, used_frame_names), root_body, frame_to_body);
+            }
         }
         return result;
     }
 
-    Model<double> load_file(const std::string& path)
+    Model<double> load_file(const std::string& path, const UrdfOptions& options)
     {
         std::ifstream stream(path);
         if (!stream) {
@@ -370,7 +549,7 @@ namespace articulus::urdf
         }
         std::ostringstream contents;
         contents << stream.rdbuf();
-        return parse(contents.str());
+        return parse(contents.str(), options);
     }
 
 } // namespace articulus::urdf
