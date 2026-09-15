@@ -1,0 +1,271 @@
+# Articulus core implementation
+
+This document describes the implementation and contracts that currently make up
+the dependency-free core. It is deliberately more precise than the README: the
+layouts and frame directions below are part of the API and should be treated as
+stable until a deliberate versioned change is made.
+
+## Design boundary
+
+The `articulus` target is an interface/header-only target. It contains the
+fixed-size math, Lie-group, spatial, model, workspace, and CPU algorithm code.
+It does not include Eigen, TinyXML2, Pinocchio, Boost, or any other third-party
+header or library.
+
+The optional `articulus_urdf` target contains the URDF implementation. TinyXML2
+is used only in `src/urdf.cpp`; when its source tree is available, TinyXML2 is
+compiled into the static parser archive. Pinocchio is used only by the optional
+comparison tests. The dependency-cache CMake project builds those private test
+and parser dependencies as static local artifacts.
+
+## Scalar and fixed-size math
+
+All public numerical types are templates over a scalar `T`. The core currently
+uses small value types so the same algorithms can be compiled for `float`,
+`double`, and device code:
+
+| Type | Representation |
+| --- | --- |
+| `Vec2<T>` | `x, y` |
+| `Vec3<T>` | `x, y, z` |
+| `Mat3<T>` | nine row-major scalar values |
+| `Quaternion<T>` | `(w, x, y, z)`, scalar first |
+| `SO2<T>` | an angle scalar |
+| `SO3<T>` | a `Mat3<T>` rotation matrix |
+| `SE2<T>` | `SO2<T> rotation`, then `Vec2<T> translation` |
+| `SE3<T>` | `SO3<T> rotation`, then `Vec3<T> translation` |
+
+`Mat3` is the right storage for the hot-path rotation representation: applying
+a rotation to a vector is nine multiplies/adds and has no quaternion normalization
+or quaternion-product overhead. Quaternions are used for `SO(3)` and `SE(3)` joint
+configuration storage because four scalars avoid the redundancy of nine matrix
+entries. Conversion at the boundary normalizes the quaternion and produces a
+matrix for repeated spatial operations. This separates compact configuration
+storage from the representation that is efficient for repeated vector/action
+computations.
+
+The math wrappers in `articulus::math` provide host/device-compatible elementary
+functions. Core algorithms do not allocate memory during an operation.
+
+## Frames and transforms
+
+An `SE3` value is a pose that maps a point from a child frame into its parent
+frame:
+
+```text
+p_parent = R_parent_child * p_child + t_parent_child
+```
+
+The same convention is used for body poses in `Workspace::pose` and registered
+frame poses in `Workspace::frame_pose`. Body zero is the fixed root.
+
+`SpatialTransform<T>` is the Featherstone-style motion transform associated with
+that pose. For a child-to-parent pose `(R, t)`, it stores:
+
+```text
+E = R^T
+r = t
+```
+
+`apply_motion` maps a spatial motion represented in parent coordinates into the
+child coordinates:
+
+```text
+w_child = E * w_parent
+v_child = E * (v_parent - r x w_parent)
+```
+
+`apply_force_to_parent` performs the dual child-force to parent-force mapping.
+This is why a separate spatial transform type is useful even though `SE3` is
+the user-facing pose type: dynamics propagation needs the motion and force
+actions, not only point-pose composition.
+
+`FrameModelView` stores a fixed frame attached to a body. Its `Xframe` maps
+spatial quantities from body coordinates into frame coordinates, and its
+associated pose is the frame-to-body transform. Adding frames does not add
+configuration or tangent coordinates.
+
+Spatial vectors use angular-first ordering everywhere:
+
+```text
+SpatialMotion = [angular; linear]
+SpatialForce  = [torque; force]
+Twist6        = [angular; linear]
+```
+
+This is also the row ordering of Articulus Jacobians. A Jacobian is `6 x nv`,
+column-major, with rows `0..2` angular and rows `3..5` linear.
+
+## Manifolds and trivialization
+
+The group operations use ordinary left-to-right composition. Manifold
+differences are relative motions from `q_from` to `q_to`:
+
+```text
+delta = q_from^-1 * q_to
+```
+
+and the logarithm of `delta` is returned in the tangent layout of that manifold.
+
+Joint integration uses a right increment for group-valued joints:
+
+```text
+q_next = q * exp(v * dt)
+```
+
+The tangent is expressed in the joint’s current/body coordinates. `SE(2)` and
+`SE(3)` use their corresponding group exponential and logarithm, including the
+translational Jacobian coupling. Scalar translational joints are additive.
+
+`SO(2)` logarithms and the `ContinuousRotationJoint` scalar configuration are
+principal angles in `[-pi, pi]`. A continuous joint can therefore be integrated
+through any number of turns without an unbounded stored configuration; crossing
+the branch cut changes the stored representative, while `difference` returns
+the shortest principal relative angle. `RevoluteJoint` remains an unwrapped
+scalar joint for applications that need an accumulated angle.
+
+`SO(3)` joint configurations are unit quaternions in `(w, x, y, z)` order. The
+input quaternion is normalized when consumed by a pose or integration operation.
+The quaternion sign ambiguity is handled by the logarithm choosing the
+non-negative scalar representative, so `q` and `-q` denote the same rotation.
+`SO3::log` recovers through the quaternion representation to retain precision
+for rotations just below pi.
+
+## Joint collection and layouts
+
+`JointModel<T>` owns one member of a closed static `std::variant` collection.
+`JointModelView<T>` is the lightweight non-owning view stored by `Model` and
+copied to device memory by the CUDA backend. Dispatch is done through visitors;
+there is no public joint-type enum and no run-time type switch in the core.
+
+The currently supported concrete families are:
+
+| Joint | `q` layout | `v`/`a` layout | `(nq, nv)` |
+| --- | --- | --- | --- |
+| fixed | none | none | `(0, 0)` |
+| revolute / hinge | scalar, unwrapped | scalar | `(1, 1)` |
+| continuous rotation | principal scalar angle | scalar angular rate | `(1, 1)` |
+| prismatic / translational | scalar | scalar linear rate | `(1, 1)` |
+| 3D translation / R3 | `translation[3]` | `linear[3]` | `(3, 3)` |
+| screw | scalar | scalar | `(1, 1)` |
+| cylindrical | `(rotation, translation)` | `(angular, linear)` | `(2, 2)` |
+| SO(2) | principal scalar angle | scalar angular rate | `(1, 1)` |
+| SO(3) / spherical | quaternion `[w,x,y,z]` | `angular[3]` | `(4, 3)` |
+| SE(2) / planar | `(translation_x, translation_y, angle)` | `(angular_z, linear_x, linear_y)` | `(3, 3)` |
+| SE(3) / free | `(translation[3], quaternion[4])` | `(angular[3], linear[3])` | `(7, 6)` |
+
+`Model` concatenates joint coordinates in body insertion order. Parent indices
+must precede child indices. `q_index()[body]` and `v_index()[body]` identify the
+start of the body’s local configuration and tangent ranges; fixed joints have
+index `-1`. A model’s `nq()` and `nv()` are the sums of the selected joints’
+dimensions. `a` uses exactly the same layout as `v`.
+
+## Model, workspace, and algorithms
+
+The intended single-robot API order is:
+
+```text
+model, workspace, inputs, outputs
+```
+
+`Model<T>` owns topology and immutable-per-run data: parent indices, joint
+views, fixed joint placements, inertias, coordinate offsets, frame descriptors,
+and gravity. `Workspace<T>` owns reusable scratch and results for one model:
+`Xup`, spatial velocities, accelerations, bias motions, forces, body poses,
+frame poses, and propagated body Jacobian columns. Construct it once and reuse
+it across configurations and time steps.
+
+The CPU algorithms are:
+
+* `forward_kinematics(model, workspace, q, output)` computes body poses only.
+* `update_frames(model, workspace, output)` computes only registered frame poses
+  from the body poses already in the workspace.
+* `forward_frame_kinematics(model, workspace, q, body_output, frame_output)`
+  computes body poses and then frame poses.
+* `body_jacobian` and `frame_jacobian` propagate geometric Jacobian columns.
+  They accept `ReferenceFrame::Local` or `ReferenceFrame::World`. `World`
+  changes the coordinate axes to world axes while keeping the linear velocity
+  at the target body/frame origin.
+* `rnea(model, workspace, q, v, a, tau)` performs recursive Newton-Euler inverse
+  dynamics. It computes joint torques in concatenated `v`/`a` order.
+
+The algorithms assume a valid model and correctly sized input/output storage.
+They overwrite the relevant workspace fields each call. Empty models are valid;
+callers may pass null state/output pointers when the corresponding dimension or
+output count is zero.
+
+## Batched execution
+
+`BatchState<T>` stores state degree-of-freedom-major with a batch-fastest inner
+dimension:
+
+```text
+q[coordinate * batch_size + environment]
+v[coordinate * batch_size + environment]
+a[coordinate * batch_size + environment]
+tau[coordinate * batch_size + environment]
+```
+
+The CUDA `DeviceModel` contains device copies of the model arrays. CUDA `Batch`
+owns device state and scratch memory, and exposes batched FK, frame propagation,
+Jacobians, and RNEA. Frame poses are frame-major with environment-fastest
+storage. Batched Jacobian output is column-major with rows and environments
+inside each column:
+
+```text
+output[(6 * column + row) * batch_size + environment]
+```
+
+Frame-pose and Jacobian storage is allocated lazily because not every batched
+operation needs it. The current CUDA joint pose staging supports the largest
+configured joint representation, `SE(3)` with seven configuration scalars.
+
+## URDF boundary
+
+The private parser currently supports fixed, revolute, continuous, prismatic,
+spherical, and floating URDF joints. URDF `continuous` is intentionally mapped
+to the ordinary revolute model at present, because the parser does not yet
+expose joint-limit or representation policy metadata. URDF origins use the
+standard `Rz(rpy.z) * Ry(rpy.y) * Rx(rpy.x)` composition. Link inertias are
+stored as mass, center of mass, and rotational inertia about the COM expressed
+in the link frame.
+
+The parser validates XML structure, link names, root topology, joint references,
+supported joint types, and non-zero axes for scalar-axis joints. URDF parsing is
+not part of the dependency-free core and can be disabled with
+`ARTICULUS_BUILD_URDF=OFF`.
+
+## Current deliberate limits
+
+The initial core does not yet provide CRBA, ABA, constraint/contact dynamics,
+joint limits, mimic joints, user-defined joint types, or a static/AOT model
+specialization. The CPU `BatchWorkspace` is a storage/view foundation; the
+production batched algorithm path is currently the CUDA backend. These are
+extension points rather than hidden behavior and should be covered by separate
+API designs when implemented.
+
+## Verification strategy
+
+The tests are split so core correctness never depends on an external reference:
+
+* `articulus_core_tests` provides direct smoke and API coverage.
+* `articulus_core_property_tests` uses deterministic random states, group
+  round-trips, finite-difference Jacobians, spatial duality, gravity gradients,
+  mass-matrix identities, invalid model operations, and edge dimensions.
+* `articulus_urdf_tests` covers valid models plus malformed XML and invalid graph
+  and attribute cases.
+* `articulus_pinocchio_tests` is optional and compares valid URDF models,
+  manifold joints, randomized scalar chains, FK, RNEA, and local/world Jacobians
+  against a private static reference build.
+
+Run the dependency-free checks with:
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DARTICULUS_BUILD_URDF=OFF
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+Add the optional parser/reference checks by enabling the corresponding CMake
+options and pointing them at the private dependency prefix described in the
+README.

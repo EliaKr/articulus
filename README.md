@@ -24,6 +24,10 @@ The current implementation supports:
 The core target is header-only and has no runtime dependency on TinyXML2,
 Eigen, Pinocchio, or any other third-party library.
 
+The detailed implementation contracts, including frame directions, storage
+layouts, manifold conventions, workspace ownership, and current limits, are in
+[docs/core.md](docs/core.md).
+
 The optional `articulus_urdf` target is a static parser library. When the
 TinyXML2 source tree is available, its objects are compiled into that archive
 so TinyXML2 is not exposed as a link dependency. When only a pre-built
@@ -98,7 +102,7 @@ cmake -S . -B build-prebuilt-pinocchio \
   -DARTICULUS_DEPENDENCY_MODE=PREBUILT \
   -DARTICULUS_BUILD_PINOCCHIO_TESTS=ON \
   -DARTICULUS_PREBUILT_PREFIX=$PWD/build-dependencies/prefix \
-  -DARTICULUS_TINYXML2_SOURCE_DIR=$PWD/build-dependencies/external/tinyxml2/src/tinyxml2 \
+  -DARTICULUS_TINYXML2_SOURCE_DIR=$PWD/build-dependencies/external/tinyxml2/src/articulus_dep_tinyxml2 \
   -DARTICULUS_TINYXML2_DIR=$PWD/build-dependencies/prefix/lib/cmake/tinyxml2 \
   -DARTICULUS_PINOCCHIO_DIR=$PWD/build-dependencies/prefix/lib/pinocchio/cmake
 cmake --build build-prebuilt-pinocchio
@@ -119,7 +123,7 @@ point CMake at their private package prefix or package directories:
 cmake -S . -B build-prebuilt \
   -DARTICULUS_DEPENDENCY_MODE=PREBUILT \
   -DARTICULUS_PREBUILT_PREFIX=$PWD/build-dependencies/prefix \
-  -DARTICULUS_TINYXML2_SOURCE_DIR=$PWD/build-dependencies/external/tinyxml2/src/tinyxml2 \
+  -DARTICULUS_TINYXML2_SOURCE_DIR=$PWD/build-dependencies/external/tinyxml2/src/articulus_dep_tinyxml2 \
   -DARTICULUS_TINYXML2_DIR=$PWD/build-dependencies/prefix/lib/cmake/tinyxml2 \
   -DARTICULUS_PINOCCHIO_DIR=$PWD/build-dependencies/prefix/lib/pinocchio/cmake
 ```
@@ -127,7 +131,7 @@ cmake -S . -B build-prebuilt \
 For a fully self-contained static `articulus_urdf` archive in a pre-built
 workflow, also provide the private TinyXML2 source checkout with
 `ARTICULUS_TINYXML2_SOURCE_DIR` (the dependency-cache project keeps it at
-`build-dependencies/external/tinyxml2/src/tinyxml2`). Otherwise the archive
+`build-dependencies/external/tinyxml2/src/articulus_dep_tinyxml2`). Otherwise the archive
 still uses the static TinyXML2 package privately, but a final static
 application link must include that archive as well.
 

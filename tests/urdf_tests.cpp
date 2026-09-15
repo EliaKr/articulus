@@ -22,6 +22,17 @@ namespace
         }
     }
 
+    template <class Function> void expect_parse_failure(Function&& function, const char* message)
+    {
+        bool failed = false;
+        try {
+            function();
+        } catch (const std::exception&) {
+            failed = true;
+        }
+        expect(failed, message);
+    }
+
     const char* robot_xml = R"xml(
 <robot name="articulus_test">
   <link name="base"/>
@@ -65,6 +76,75 @@ namespace
 </robot>
 )xml";
 
+    void test_invalid_urdf_inputs()
+    {
+        expect_parse_failure([] { articulus::urdf::parse("<robot><link name=\"base\"></robot>"); },
+            "malformed XML must fail");
+        expect_parse_failure(
+            [] { articulus::urdf::parse("<not_robot/>"); }, "missing robot must fail");
+        expect_parse_failure([] { articulus::urdf::parse("<robot name=\"empty\"/>"); },
+            "robot without links must fail");
+        expect_parse_failure(
+            [] { articulus::urdf::parse("<robot><link/></robot>"); }, "unnamed link must fail");
+        expect_parse_failure(
+            [] {
+                articulus::urdf::parse("<robot><link name=\"base\"/><link name=\"base\"/></robot>");
+            },
+            "duplicate links must fail");
+        expect_parse_failure(
+            [] {
+                articulus::urdf::parse(
+                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
+                    "<joint name=\"j\" type=\"revolute\"><parent link=\"base\"/>"
+                    "<child link=\"tip\"/><axis xyz=\"0 0 0\"/></joint></robot>");
+            },
+            "zero joint axis must fail");
+        expect_parse_failure(
+            [] {
+                articulus::urdf::parse(
+                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
+                    "<joint name=\"j\" type=\"revolute\"><parent link=\"missing\"/>"
+                    "<child link=\"tip\"/></joint></robot>");
+            },
+            "unknown joint link must fail");
+        expect_parse_failure(
+            [] {
+                articulus::urdf::parse("<robot><link name=\"base\"/><link name=\"tip\"/>"
+                                       "<joint name=\"j\" type=\"planar\"><parent link=\"base\"/>"
+                                       "<child link=\"tip\"/></joint></robot>");
+            },
+            "unsupported joint type must fail");
+        expect_parse_failure(
+            [] { articulus::urdf::parse("<robot><link name=\"a\"/><link name=\"b\"/></robot>"); },
+            "multiple roots must fail");
+        expect_parse_failure(
+            [] {
+                articulus::urdf::parse("<robot><link name=\"a\"/><link name=\"b\"/>"
+                                       "<joint name=\"ab\" type=\"fixed\"><parent link=\"a\"/>"
+                                       "<child link=\"b\"/></joint>"
+                                       "<joint name=\"ba\" type=\"fixed\"><parent link=\"b\"/>"
+                                       "<child link=\"a\"/></joint></robot>");
+            },
+            "cyclic graph must fail");
+        expect_parse_failure(
+            [] {
+                articulus::urdf::parse("<robot><link name=\"base\"/><link name=\"tip\">"
+                                       "<inertial><mass value=\"1\"/></inertial></link></robot>");
+            },
+            "inertial tensor without required structure must fail");
+        expect_parse_failure(
+            [] {
+                articulus::urdf::parse(
+                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
+                    "<joint name=\"j\" type=\"fixed\"><parent link=\"base\"/>"
+                    "<child link=\"tip\"/><origin xyz=\"0 1\"/></joint></robot>");
+            },
+            "malformed vector attribute must fail");
+        expect_parse_failure(
+            [] { articulus::urdf::load_file("/articulus/path/that/does/not/exist.urdf"); },
+            "missing URDF file must fail");
+    }
+
 } // namespace
 
 int main()
@@ -104,6 +184,8 @@ int main()
         expect_near(floating_pose[1].translation.x, 0.5, 1e-12, "URDF floating FK x");
         expect_near(floating_pose[1].translation.y, -0.3, 1e-12, "URDF floating FK y");
         expect_near(floating_pose[1].translation.z, 0.9, 1e-12, "URDF floating FK z");
+
+        test_invalid_urdf_inputs();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return EXIT_FAILURE;

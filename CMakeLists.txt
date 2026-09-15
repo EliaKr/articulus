@@ -134,6 +134,10 @@ if(ARTICULUS_BUILD_TESTS)
     target_link_libraries(articulus_core_tests PRIVATE articulus)
     add_test(NAME articulus_core_tests COMMAND articulus_core_tests)
 
+    add_executable(articulus_core_property_tests tests/core_property_tests.cpp)
+    target_link_libraries(articulus_core_property_tests PRIVATE articulus)
+    add_test(NAME articulus_core_property_tests COMMAND articulus_core_property_tests)
+
     if(TARGET articulus_cuda)
         add_executable(articulus_cuda_tests tests/cuda_tests.cu)
         target_link_libraries(articulus_cuda_tests PRIVATE articulus::cuda)

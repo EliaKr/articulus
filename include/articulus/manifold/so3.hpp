@@ -61,42 +61,10 @@ namespace articulus
 
         ARTICULUS_HD Vec3<T> log() const
         {
-            const T cosine = clamp_value((rotation.trace() - T(1)) / T(2), T(-1), T(1));
-            const T theta = math::acos(cosine);
-            const Vec3<T> antisymmetric {
-                rotation(2, 1) - rotation(1, 2),
-                rotation(0, 2) - rotation(2, 0),
-                rotation(1, 0) - rotation(0, 1),
-            };
-
-            if (theta < T(1e-7)) {
-                return antisymmetric * T(0.5);
-            }
-
-            if (T(3.14159265358979323846) - theta < T(1e-5)) {
-                // The antisymmetric part becomes poorly conditioned at pi.
-                // Select the largest diagonal entry to recover a stable axis.
-                const T xx = max_value(T(0), (rotation(0, 0) + T(1)) / T(2));
-                const T yy = max_value(T(0), (rotation(1, 1) + T(1)) / T(2));
-                const T zz = max_value(T(0), (rotation(2, 2) + T(1)) / T(2));
-                Vec3<T> axis;
-                if (xx >= yy && xx >= zz) {
-                    axis.x = math::sqrt(xx);
-                    axis.y = (rotation(0, 1) + rotation(1, 0)) / (T(4) * axis.x);
-                    axis.z = (rotation(0, 2) + rotation(2, 0)) / (T(4) * axis.x);
-                } else if (yy >= zz) {
-                    axis.y = math::sqrt(yy);
-                    axis.x = (rotation(0, 1) + rotation(1, 0)) / (T(4) * axis.y);
-                    axis.z = (rotation(1, 2) + rotation(2, 1)) / (T(4) * axis.y);
-                } else {
-                    axis.z = math::sqrt(zz);
-                    axis.x = (rotation(0, 2) + rotation(2, 0)) / (T(4) * axis.z);
-                    axis.y = (rotation(1, 2) + rotation(2, 1)) / (T(4) * axis.z);
-                }
-                return axis.normalized() * theta;
-            }
-
-            return antisymmetric * (theta / (T(2) * math::sin(theta)));
+            // Recover the logarithm through a unit quaternion.  In particular,
+            // this retains the small scalar component of rotations just below
+            // pi, which a trace/acos implementation can round away.
+            return Quaternion<T>::from_matrix(rotation).log();
         }
 
         ARTICULUS_HD static Mat3<T> left_jacobian(const Vec3<T>& tangent)
@@ -147,14 +115,6 @@ namespace articulus
         {
             return left_jacobian_inverse(-tangent);
         }
-
-    private:
-        ARTICULUS_HD static T clamp_value(T value, T low, T high)
-        {
-            return value < low ? low : (value > high ? high : value);
-        }
-
-        ARTICULUS_HD static T max_value(T lhs, T rhs) { return lhs > rhs ? lhs : rhs; }
     };
 
 } // namespace articulus
