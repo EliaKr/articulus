@@ -110,6 +110,21 @@ namespace articulus
             }
         }
 
+        // Write the local joint Jacobian as a 6 x nv column-major matrix.  Its
+        // columns are the same motion subspaces used by motion().
+        ARTICULUS_HD void jacobian(T* output) const
+        {
+            for (int column = 0; column < nv(); ++column) {
+                const SpatialMotion<T> value = motion_subspace(column);
+                output[6 * column + 0] = value.angular.x;
+                output[6 * column + 1] = value.angular.y;
+                output[6 * column + 2] = value.angular.z;
+                output[6 * column + 3] = value.linear.x;
+                output[6 * column + 4] = value.linear.y;
+                output[6 * column + 5] = value.linear.z;
+            }
+        }
+
         // Integrate a tangent-space velocity using the right-trivialized joint
         // convention used by motion(). For scalar joints this is ordinary
         // addition.

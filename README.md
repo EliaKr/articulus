@@ -7,6 +7,8 @@ The current implementation supports:
 
 - fixed, revolute, prismatic, spherical `SO(3)`, and free `SE(3)` runtime joints;
 - `JointModel`/`JointModelView` dispatch with variable configuration and tangent dimensions;
+- arbitrary fixed frames attached to bodies, with CPU/CUDA frame pose propagation;
+- body, frame, and joint-local geometric Jacobians;
 - `Vec3`, `Mat3`, quaternion, `SO3`, and `SE3` operations;
 - spatial motion, force, transform, and inertia types;
 - explicit single-robot workspaces;
@@ -172,3 +174,12 @@ Pinocchio comparisons remap these coordinates to its conventions.
 vectors frequently and the fixed-size matrix is straightforward for SIMD and
 CUDA. Joint configurations use quaternions to avoid storing redundant nine-
 scalar rotation matrices; both representations expose the same manifold API.
+
+Frames are separate from bodies and joints. Adding a frame does not change the
+configuration or tangent dimensions. `Model::add_frame` takes a `frame -> body`
+pose. `forward_kinematics` computes bodies only, `update_frames` updates frame
+poses from already-computed body poses, and `forward_frame_kinematics` computes
+both. Jacobians use the `[angular; linear]` ordering and are
+returned as 6 x nv column-major matrices. CPU Jacobians use a separate
+`JacobianWorkspace`; CUDA batch Jacobian storage is allocated only when a
+batched Jacobian is requested.

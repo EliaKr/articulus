@@ -36,6 +36,96 @@ namespace articulus::cuda
         }
 
         template <class T>
+        __global__ void update_frames_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            for (int i = 0; i < model.nframes; ++i) {
+                const FrameModelView<T>& frame = model.frames[i];
+                const std::size_t frame_index
+                    = static_cast<std::size_t>(i) * workspace.batch_size + env;
+                const std::size_t body_index
+                    = static_cast<std::size_t>(frame.parent_body) * workspace.batch_size + env;
+                workspace.frame_pose[frame_index]
+                    = workspace.pose[body_index] * frame.Xframe.to_pose();
+            }
+        }
+
+        template <class T>
+        __global__ void jacobian_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
+            int target_body, int target_frame, ReferenceFrame reference, T* output)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            for (int i = 0; i < model.njoints; ++i) {
+                const int parent = model.parent[i];
+                for (int column = 0; column < model.nv; ++column) {
+                    const std::size_t index
+                        = (static_cast<std::size_t>(i) * model.nv + column) * workspace.batch_size
+                        + env;
+                    SpatialMotion<T> value { };
+                    if (parent >= 0) {
+                        const std::size_t parent_index
+                            = (static_cast<std::size_t>(parent) * model.nv + column)
+                                * workspace.batch_size
+                            + env;
+                        value = workspace
+                                    .Xup[static_cast<std::size_t>(i) * workspace.batch_size + env]
+                                    .apply_motion(workspace.body_jacobian[parent_index]);
+                    }
+                    workspace.body_jacobian[index] = value;
+                }
+
+                const int vi = model.v_index[i];
+                if (vi >= 0) {
+                    for (int column = 0; column < model.joint_models[i].nv(); ++column) {
+                        const std::size_t index
+                            = (static_cast<std::size_t>(i) * model.nv + vi + column)
+                                * workspace.batch_size
+                            + env;
+                        workspace.body_jacobian[index]
+                            += model.joint_models[i].motion_subspace(column);
+                    }
+                }
+            }
+
+            const bool write_frame = target_frame >= 0;
+            const int body = write_frame ? model.frames[target_frame].parent_body : target_body;
+            for (int column = 0; column < model.nv; ++column) {
+                const std::size_t index
+                    = (static_cast<std::size_t>(body) * model.nv + column) * workspace.batch_size
+                    + env;
+                const SpatialMotion<T> local_value = write_frame
+                    ? model.frames[target_frame].Xframe.apply_motion(workspace.body_jacobian[index])
+                    : workspace.body_jacobian[index];
+                SpatialMotion<T> value = local_value;
+                if (reference == ReferenceFrame::World) {
+                    const SE3<T> target_pose = write_frame
+                        ? workspace
+                                .pose[static_cast<std::size_t>(body) * workspace.batch_size + env]
+                            * model.frames[target_frame].Xframe.to_pose()
+                        : workspace
+                              .pose[static_cast<std::size_t>(body) * workspace.batch_size + env];
+                    value = { target_pose.rotation.act(local_value.angular),
+                        target_pose.rotation.act(local_value.linear) };
+                }
+                const std::size_t output_index
+                    = (static_cast<std::size_t>(6) * column) * workspace.batch_size + env;
+                output[output_index + 0 * workspace.batch_size] = value.angular.x;
+                output[output_index + 1 * workspace.batch_size] = value.angular.y;
+                output[output_index + 2 * workspace.batch_size] = value.angular.z;
+                output[output_index + 3 * workspace.batch_size] = value.linear.x;
+                output[output_index + 4 * workspace.batch_size] = value.linear.y;
+                output[output_index + 5 * workspace.batch_size] = value.linear.z;
+            }
+        }
+
+        template <class T>
         __global__ void rnea_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q,
             const T* v, const T* a, T* tau)
         {
@@ -122,6 +212,55 @@ namespace articulus::cuda
         detail::check(cudaGetLastError(), "forward_kinematics kernel launch");
     }
 
+    template <class T>
+    void update_frames(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch)
+    {
+        batch.ensure_frame_pose_storage();
+        const int threads = 128;
+        const int blocks = (batch.batch_size() + threads - 1) / threads;
+        update_frames_kernel<<<blocks, threads, 0, stream>>>(model.view(), batch.workspace_view());
+        detail::check(cudaGetLastError(), "update_frames kernel launch");
+    }
+
+    template <class T>
+    void forward_frame_kinematics(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch)
+    {
+        forward_kinematics(stream, model, batch);
+        update_frames(stream, model, batch);
+    }
+
+    template <class T>
+    void body_jacobian(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch, int body,
+        ReferenceFrame reference)
+    {
+        if (body < 0 || body >= model.view().njoints) {
+            throw std::out_of_range("Articulus body Jacobian index is out of range");
+        }
+        batch.ensure_jacobian_storage();
+        forward_kinematics(stream, model, batch);
+        const int threads = 128;
+        const int blocks = (batch.batch_size() + threads - 1) / threads;
+        jacobian_kernel<<<blocks, threads, 0, stream>>>(
+            model.view(), batch.workspace_view(), body, -1, reference, batch.jacobian_device());
+        detail::check(cudaGetLastError(), "body_jacobian kernel launch");
+    }
+
+    template <class T>
+    void frame_jacobian(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch,
+        int frame, ReferenceFrame reference)
+    {
+        if (frame < 0 || frame >= model.view().nframes) {
+            throw std::out_of_range("Articulus frame Jacobian index is out of range");
+        }
+        batch.ensure_jacobian_storage();
+        forward_kinematics(stream, model, batch);
+        const int threads = 128;
+        const int blocks = (batch.batch_size() + threads - 1) / threads;
+        jacobian_kernel<<<blocks, threads, 0, stream>>>(
+            model.view(), batch.workspace_view(), -1, frame, reference, batch.jacobian_device());
+        detail::check(cudaGetLastError(), "frame_jacobian kernel launch");
+    }
+
     template <class T> void rnea(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch)
     {
         const int threads = 128;
@@ -138,6 +277,20 @@ namespace articulus::cuda
     template void forward_kinematics<float>(cudaStream_t, const DeviceModel<float>&, Batch<float>&);
     template void forward_kinematics<double>(
         cudaStream_t, const DeviceModel<double>&, Batch<double>&);
+    template void update_frames<float>(cudaStream_t, const DeviceModel<float>&, Batch<float>&);
+    template void update_frames<double>(cudaStream_t, const DeviceModel<double>&, Batch<double>&);
+    template void forward_frame_kinematics<float>(
+        cudaStream_t, const DeviceModel<float>&, Batch<float>&);
+    template void forward_frame_kinematics<double>(
+        cudaStream_t, const DeviceModel<double>&, Batch<double>&);
+    template void body_jacobian<float>(
+        cudaStream_t, const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame);
+    template void body_jacobian<double>(
+        cudaStream_t, const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame);
+    template void frame_jacobian<float>(
+        cudaStream_t, const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame);
+    template void frame_jacobian<double>(
+        cudaStream_t, const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame);
     template void rnea<float>(cudaStream_t, const DeviceModel<float>&, Batch<float>&);
     template void rnea<double>(cudaStream_t, const DeviceModel<double>&, Batch<double>&);
 

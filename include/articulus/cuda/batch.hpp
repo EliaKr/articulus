@@ -1,12 +1,15 @@
 #pragma once
 
+#include <articulus/algorithm/jacobian.hpp>
 #include <articulus/batch/batch.hpp>
+#include <articulus/spatial/reference.hpp>
 
 #include <cuda_runtime_api.h>
 
 #include <cstddef>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace articulus::cuda
 {
@@ -46,7 +49,8 @@ namespace articulus::cuda
     template <class T> class DeviceModel
     {
     public:
-        explicit DeviceModel(const Model<T>& model) : njoints_(model.num_bodies())
+        explicit DeviceModel(const Model<T>& model) :
+            njoints_(model.num_bodies()), nframes_(model.num_frames())
         {
             const ModelView<T> host = model.view();
             d_parent_ = detail::allocate<std::int32_t>(njoints_);
@@ -55,14 +59,16 @@ namespace articulus::cuda
             d_inertia_ = detail::allocate<SpatialInertia<T>>(njoints_);
             d_q_index_ = detail::allocate<std::int32_t>(njoints_);
             d_v_index_ = detail::allocate<std::int32_t>(njoints_);
+            d_frames_ = detail::allocate<FrameModelView<T>>(nframes_);
             detail::copy_to_device(d_parent_, host.parent, njoints_);
             detail::copy_to_device(d_joint_models_, host.joint_models, njoints_);
             detail::copy_to_device(d_Xtree_, host.Xtree, njoints_);
             detail::copy_to_device(d_inertia_, host.inertia, njoints_);
             detail::copy_to_device(d_q_index_, host.q_index, njoints_);
             detail::copy_to_device(d_v_index_, host.v_index, njoints_);
+            detail::copy_to_device(d_frames_, host.frames, nframes_);
             view_ = { host.njoints, host.nq, host.nv, d_parent_, d_joint_models_, d_Xtree_,
-                d_inertia_, d_q_index_, d_v_index_, host.gravity };
+                d_inertia_, d_q_index_, d_v_index_, host.nframes, d_frames_, host.gravity };
         }
 
         DeviceModel(const DeviceModel&) = delete;
@@ -76,18 +82,21 @@ namespace articulus::cuda
             cudaFree(d_inertia_);
             cudaFree(d_q_index_);
             cudaFree(d_v_index_);
+            cudaFree(d_frames_);
         }
 
         ModelView<T> view() const { return view_; }
 
     private:
         int njoints_ { };
+        int nframes_ { };
         std::int32_t* d_parent_ { };
         JointModelView<T>* d_joint_models_ { };
         SpatialTransform<T>* d_Xtree_ { };
         SpatialInertia<T>* d_inertia_ { };
         std::int32_t* d_q_index_ { };
         std::int32_t* d_v_index_ { };
+        FrameModelView<T>* d_frames_ { };
         ModelView<T> view_ { };
     };
 
@@ -129,17 +138,71 @@ namespace articulus::cuda
             cudaFree(c_);
             cudaFree(f_);
             cudaFree(pose_);
+            cudaFree(frame_pose_);
+            cudaFree(body_jacobian_);
+            cudaFree(jacobian_);
         }
 
         int batch_size() const { return batch_size_; }
         BatchWorkspaceView<T> workspace_view()
         {
-            return { batch_size_, model_.njoints, Xup_, v_, a_, c_, f_, pose_ };
+            return { batch_size_, model_.njoints, model_.nframes, Xup_, v_, a_, c_, f_, pose_,
+                frame_pose_, body_jacobian_ };
         }
         T* q_device() { return q_; }
         T* v_device() { return v_device_; }
         T* a_device() { return a_device_; }
         T* tau_device() { return tau_; }
+        SE3<T>* frame_pose_device()
+        {
+            ensure_frame_pose_storage();
+            return frame_pose_;
+        }
+
+        T* jacobian_device()
+        {
+            ensure_jacobian_storage();
+            return jacobian_;
+        }
+
+        int num_frames() const { return model_.nframes; }
+
+        // Host output is frame-major: poses[frame * batch_size + environment].
+        void download_frame_poses(std::vector<SE3<T>>& poses) const
+        {
+            const std::size_t count = static_cast<std::size_t>(model_.nframes) * batch_size_;
+            if (poses.size() != count) {
+                throw std::invalid_argument("Frame pose output has an incorrect size");
+            }
+            if (count == 0) {
+                return;
+            }
+            if (frame_pose_ == nullptr) {
+                throw std::logic_error("No batched frame poses have been computed");
+            }
+            detail::check(cudaMemcpy(poses.data(), frame_pose_, count * sizeof(SE3<T>),
+                              cudaMemcpyDeviceToHost),
+                "cudaMemcpy frame poses D2H");
+        }
+
+        // Host output is column-major with a batch-fastest dimension:
+        // output[(6 * column + row) * batch_size + environment].
+        void download_jacobian(std::vector<T>& output) const
+        {
+            const std::size_t count = static_cast<std::size_t>(6) * model_.nv * batch_size_;
+            if (output.size() != count) {
+                throw std::invalid_argument("Jacobian output has an incorrect size");
+            }
+            if (count == 0) {
+                return;
+            }
+            if (jacobian_ == nullptr) {
+                throw std::logic_error("No batched Jacobian has been computed");
+            }
+            detail::check(
+                cudaMemcpy(output.data(), jacobian_, count * sizeof(T), cudaMemcpyDeviceToHost),
+                "cudaMemcpy Jacobian D2H");
+        }
 
         void upload_state(const articulus::BatchState<T>& state)
         {
@@ -177,14 +240,62 @@ namespace articulus::cuda
         SpatialMotion<T>* c_ { };
         SpatialForce<T>* f_ { };
         SE3<T>* pose_ { };
+        SE3<T>* frame_pose_ { };
+        SpatialMotion<T>* body_jacobian_ { };
+        T* jacobian_ { };
+
+        void ensure_frame_pose_storage()
+        {
+            if (frame_pose_ == nullptr) {
+                frame_pose_ = detail::allocate<SE3<T>>(
+                    static_cast<std::size_t>(model_.nframes) * batch_size_);
+            }
+        }
+
+        void ensure_jacobian_storage()
+        {
+            if (body_jacobian_ == nullptr) {
+                body_jacobian_ = detail::allocate<SpatialMotion<T>>(
+                    static_cast<std::size_t>(model_.njoints) * model_.nv * batch_size_);
+            }
+            if (jacobian_ == nullptr) {
+                jacobian_
+                    = detail::allocate<T>(static_cast<std::size_t>(6) * model_.nv * batch_size_);
+            }
+        }
 
         template <class U>
         friend void forward_kinematics(cudaStream_t, const DeviceModel<U>&, Batch<U>&);
+        template <class U>
+        friend void update_frames(cudaStream_t, const DeviceModel<U>&, Batch<U>&);
+        template <class U>
+        friend void forward_frame_kinematics(cudaStream_t, const DeviceModel<U>&, Batch<U>&);
+        template <class U>
+        friend void body_jacobian(
+            cudaStream_t, const DeviceModel<U>&, Batch<U>&, int, ReferenceFrame);
+        template <class U>
+        friend void frame_jacobian(
+            cudaStream_t, const DeviceModel<U>&, Batch<U>&, int, ReferenceFrame);
         template <class U> friend void rnea(cudaStream_t, const DeviceModel<U>&, Batch<U>&);
     };
 
     template <class T>
     void forward_kinematics(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch);
+
+    template <class T>
+    void update_frames(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch);
+
+    template <class T>
+    void forward_frame_kinematics(
+        cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch);
+
+    template <class T>
+    void body_jacobian(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch, int body,
+        ReferenceFrame reference = ReferenceFrame::Local);
+
+    template <class T>
+    void frame_jacobian(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch,
+        int frame, ReferenceFrame reference = ReferenceFrame::Local);
 
     template <class T> void rnea(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch);
 
@@ -196,6 +307,22 @@ namespace articulus::cuda
         cudaStream_t, const DeviceModel<float>&, Batch<float>&);
     extern template void forward_kinematics<double>(
         cudaStream_t, const DeviceModel<double>&, Batch<double>&);
+    extern template void update_frames<float>(
+        cudaStream_t, const DeviceModel<float>&, Batch<float>&);
+    extern template void update_frames<double>(
+        cudaStream_t, const DeviceModel<double>&, Batch<double>&);
+    extern template void forward_frame_kinematics<float>(
+        cudaStream_t, const DeviceModel<float>&, Batch<float>&);
+    extern template void forward_frame_kinematics<double>(
+        cudaStream_t, const DeviceModel<double>&, Batch<double>&);
+    extern template void body_jacobian<float>(
+        cudaStream_t, const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame);
+    extern template void body_jacobian<double>(
+        cudaStream_t, const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame);
+    extern template void frame_jacobian<float>(
+        cudaStream_t, const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame);
+    extern template void frame_jacobian<double>(
+        cudaStream_t, const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame);
     extern template void rnea<float>(cudaStream_t, const DeviceModel<float>&, Batch<float>&);
     extern template void rnea<double>(cudaStream_t, const DeviceModel<double>&, Batch<double>&);
 

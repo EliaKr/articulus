@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/model/frame.hpp>
 #include <articulus/model/joint.hpp>
 #include <articulus/spatial/inertia.hpp>
 
@@ -24,6 +25,8 @@ namespace articulus
         const SpatialInertia<T>* inertia { };
         const std::int32_t* q_index { };
         const std::int32_t* v_index { };
+        int nframes { };
+        const FrameModelView<T>* frames { };
         Vec3<T> gravity { T(0), T(0), T(-9.81) };
     };
 
@@ -79,6 +82,7 @@ namespace articulus
         void set_gravity(const Vec3<T>& gravity) { gravity_ = gravity; }
 
         int num_bodies() const { return static_cast<int>(parent_.size()); }
+        int num_frames() const { return static_cast<int>(frames_.size()); }
         int nq() const { return nq_; }
         int nv() const { return nv_; }
 
@@ -91,12 +95,39 @@ namespace articulus
             return it->second;
         }
 
+        int add_frame(
+            std::string name, int parent_body, const SE3<T>& frame_to_body = SE3<T>::identity())
+        {
+            if (parent_body < 0 || parent_body >= num_bodies()) {
+                throw std::out_of_range("Articulus frame parent is not a valid body");
+            }
+            if (name_to_index_.find(name) != name_to_index_.end()
+                || frame_name_to_index_.find(name) != frame_name_to_index_.end()) {
+                throw std::invalid_argument("Duplicate Articulus frame: " + name);
+            }
+            const int index = num_frames();
+            frames_.push_back({ parent_body, SpatialTransform<T>::from_pose(frame_to_body) });
+            frame_names_.push_back(std::move(name));
+            frame_name_to_index_[frame_names_.back()] = index;
+            return index;
+        }
+
+        int frame_index(const std::string& name) const
+        {
+            const auto it = frame_name_to_index_.find(name);
+            if (it == frame_name_to_index_.end()) {
+                throw std::out_of_range("Unknown Articulus frame: " + name);
+            }
+            return it->second;
+        }
+
         const std::vector<std::int32_t>& parent() const { return parent_; }
         const std::vector<JointModelView<T>>& joint_models() const { return joint_models_; }
         const std::vector<SpatialTransform<T>>& Xtree() const { return Xtree_; }
         const std::vector<SpatialInertia<T>>& inertia() const { return inertia_; }
         const std::vector<std::int32_t>& q_index() const { return q_index_; }
         const std::vector<std::int32_t>& v_index() const { return v_index_; }
+        const std::vector<FrameModelView<T>>& frames() const { return frames_; }
         const Vec3<T>& gravity() const { return gravity_; }
 
         ModelView<T> view() const
@@ -111,6 +142,8 @@ namespace articulus
                 inertia_.data(),
                 q_index_.data(),
                 v_index_.data(),
+                num_frames(),
+                frames_.data(),
                 gravity_,
             };
         }
@@ -146,6 +179,12 @@ namespace articulus
                         x.to_pose(), I);
                 }
             }
+            for (int i = 0; i < num_frames(); ++i) {
+                const FrameModelView<T>& frame = frames_[i];
+                const SpatialTransform<U> xframe
+                    = { cast_mat<U>(frame.Xframe.E), cast_vec<U>(frame.Xframe.r) };
+                result.add_frame(frame_names_[i], frame.parent_body, xframe.to_pose());
+            }
             return result;
         }
 
@@ -173,7 +212,8 @@ namespace articulus
         int add_body_internal(std::string name, int parent, const JointModelView<T>& joint,
             const SpatialTransform<T>& xtree, const SpatialInertia<T>& inertia)
         {
-            if (name_to_index_.find(name) != name_to_index_.end()) {
+            if (name_to_index_.find(name) != name_to_index_.end()
+                || frame_name_to_index_.find(name) != frame_name_to_index_.end()) {
                 throw std::invalid_argument("Duplicate Articulus body: " + name);
             }
             const int index = num_bodies();
@@ -198,8 +238,11 @@ namespace articulus
         std::vector<SpatialInertia<T>> inertia_;
         std::vector<std::int32_t> q_index_;
         std::vector<std::int32_t> v_index_;
+        std::vector<FrameModelView<T>> frames_;
         std::vector<std::string> names_;
         std::unordered_map<std::string, int> name_to_index_;
+        std::vector<std::string> frame_names_;
+        std::unordered_map<std::string, int> frame_name_to_index_;
         Vec3<T> gravity_ { T(0), T(0), T(-9.81) };
         int nq_ { };
         int nv_ { };
