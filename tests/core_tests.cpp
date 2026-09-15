@@ -101,6 +101,20 @@ namespace
         const T hinge_q[] = { 0.4 };
         expect_near(hinge_view.pose(hinge_q).rotation.log().y, 0.4, 1e-12, "hinge pose");
 
+        const auto continuous
+            = articulus::JointModel<T>::continuous_rotation({ 0.0, 1.0, 0.0 }).view();
+        const T continuous_q[] = { 3.0 };
+        const T continuous_v[] = { 0.4 };
+        T continuous_next[1] { };
+        T continuous_difference[1] { };
+        continuous.integrate(continuous_q, continuous_v, 1.0, continuous_next);
+        continuous.difference(continuous_q, continuous_next, continuous_difference);
+        expect(continuous.nq() == 1 && continuous.nv() == 1, "continuous-joint dimensions");
+        expect(continuous_next[0] >= -3.14159265358979323846
+                && continuous_next[0] <= 3.14159265358979323846,
+            "continuous-joint principal angle");
+        expect_near(continuous_difference[0], 0.4, 1e-12, "continuous-joint wrapped difference");
+
         const auto prismatic = articulus::JointModel<T>::prismatic(axis).view();
         const T prismatic_q[] = { 0.25 };
         expect_near(prismatic.pose(prismatic_q).translation.y, 0.25, 1e-12, "prismatic pose");

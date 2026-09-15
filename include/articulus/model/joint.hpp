@@ -26,8 +26,8 @@ namespace articulus
         template <class U> FixedJoint<U> cast() const { return { }; }
     };
 
-    // RevoluteJoint uses an unwrapped scalar angle, so it represents a
-    // continuous one-dimensional rotation. HingeJoint below is an alias.
+    // RevoluteJoint uses an unwrapped scalar angle. HingeJoint below is an
+    // alias; joint limits are not part of the model yet.
     template <class T> struct RevoluteJoint
     {
         Vec3<T> axis { T(1), T(0), T(0) };
@@ -66,8 +66,49 @@ namespace articulus
         }
     };
 
+    template <class T> struct ContinuousRotationJoint
+    {
+        Vec3<T> axis { T(1), T(0), T(0) };
+
+        ARTICULUS_HD ContinuousRotationJoint() = default;
+        ARTICULUS_HD explicit ContinuousRotationJoint(const Vec3<T>& axis_) :
+            axis(axis_.normalized())
+        { }
+
+        // The scalar configuration is a principal SO(2) angle. Integration
+        // and difference wrap it through the SO(2) group operation.
+        ARTICULUS_HD int nq() const { return 1; }
+        ARTICULUS_HD int nv() const { return 1; }
+        ARTICULUS_HD SE3<T> pose(const T* q) const
+        {
+            return { SO3<T>::exp(axis * q[0]), Vec3<T> { } };
+        }
+        ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
+        {
+            return { axis * v[0], Vec3<T> { } };
+        }
+        ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
+        {
+            return column == 0 ? SpatialMotion<T> { axis, Vec3<T> { } } : SpatialMotion<T> { };
+        }
+        ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
+        {
+            q_next[0] = SO2<T>(q[0] + v[0] * dt).log();
+        }
+        ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
+        {
+            tangent[0] = (SO2<T>(q_from[0]).inverse() * SO2<T>(q_to[0])).log();
+        }
+        ARTICULUS_HD void neutral_configuration(T* q) const { q[0] = T(0); }
+
+        template <class U> ContinuousRotationJoint<U> cast() const
+        {
+            return ContinuousRotationJoint<U> { Vec3<U> {
+                static_cast<U>(axis.x), static_cast<U>(axis.y), static_cast<U>(axis.z) } };
+        }
+    };
+
     template <class T> using HingeJoint = RevoluteJoint<T>;
-    template <class T> using ContinuousRotationJoint = RevoluteJoint<T>;
 
     template <class T> struct PrismaticJoint
     {
@@ -263,7 +304,7 @@ namespace articulus
         }
         ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
         {
-            q_next[0] = q[0] + v[0] * dt;
+            q_next[0] = SO2<T>(q[0] + v[0] * dt).log();
         }
         ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
         {
@@ -453,9 +494,9 @@ namespace articulus
     template <class T> using FreeJoint = SE3Joint<T>;
 
     template <class T>
-    using JointVariant
-        = std::variant<FixedJoint<T>, RevoluteJoint<T>, PrismaticJoint<T>, Translation3Joint<T>,
-            ScrewJoint<T>, CylindricalJoint<T>, SO2Joint<T>, SO3Joint<T>, SE2Joint<T>, SE3Joint<T>>;
+    using JointVariant = std::variant<FixedJoint<T>, RevoluteJoint<T>, ContinuousRotationJoint<T>,
+        PrismaticJoint<T>, Translation3Joint<T>, ScrewJoint<T>, CylindricalJoint<T>, SO2Joint<T>,
+        SO3Joint<T>, SE2Joint<T>, SE3Joint<T>>;
 
     namespace detail
     {
@@ -618,6 +659,10 @@ namespace articulus
         static JointModel revolute(const Vec3<T>& axis)
         {
             return JointModel { RevoluteJoint<T> { axis } };
+        }
+        static JointModel continuous_rotation(const Vec3<T>& axis)
+        {
+            return JointModel { ContinuousRotationJoint<T> { axis } };
         }
         static JointModel prismatic(const Vec3<T>& axis)
         {

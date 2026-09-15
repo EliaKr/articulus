@@ -5,8 +5,9 @@ intended for low-latency CPU execution and batched CPU/CUDA execution.
 
 The current implementation supports:
 
-- fixed, continuous revolute/hinge, prismatic, 3D translation, screw,
-  cylindrical, `SO(2)`, `SO(3)`, `SE(2)`, and `SE(3)` joints;
+- fixed, unwrapped revolute/hinge, principal-angle continuous rotation,
+  prismatic, 3D translation, screw, cylindrical, `SO(2)`, `SO(3)`, `SE(2)`,
+  and `SE(3)` joints;
 - a statically defined `JointModel`/`JointModelView` collection with variable
   configuration and tangent dimensions, implemented without a public joint-type
   enum or joint-type switch;
@@ -167,9 +168,10 @@ The runtime model stores one body/joint record per link, with body zero as the
 fixed root. Parent indices precede child indices. Joint axes are normalized and
 expressed in the joint/child frame at zero configuration.
 
-Joint configuration storage uses one scalar for continuous revolute, prismatic,
-and screw joints; `(translation[3])` for 3D translation; `(rotation,
-translation)` for cylindrical joints; one scalar for `SO(2)`;
+Joint configuration storage uses one unwrapped scalar for revolute/hinge joints,
+one principal-angle scalar for continuous rotation and `SO(2)`, one scalar for
+prismatic and screw joints; `(translation[3])` for 3D translation; `(rotation,
+translation)` for cylindrical joints;
 `(translation[2], angle)` for `SE(2)`; a unit quaternion in `(w, x, y, z)`
 order for `SO(3)`; and
 `(translation[3], quaternion[4])` for `SE(3)`. Tangent storage uses the
