@@ -128,8 +128,10 @@ scalar joint for applications that need an accumulated angle.
 input quaternion is normalized when consumed by a pose or integration operation.
 The quaternion sign ambiguity is handled by the logarithm choosing the
 non-negative scalar representative, so `q` and `-q` denote the same rotation.
-`SO3::log` recovers through the quaternion representation to retain precision
-for rotations just below pi.
+`Quaternion::log` uses `atan2` and a small-angle Taylor expansion. `SO3::log`
+operates directly on the matrix: it uses the antisymmetric part and `atan2` in
+the regular case, a Taylor expansion near identity, and diagonal-based axis
+recovery near pi.
 
 ## Joint collection and layouts
 

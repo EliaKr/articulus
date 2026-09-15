@@ -245,6 +245,7 @@ namespace
         for (const auto& tangent : edge_vectors) {
             const articulus::Quaternion<T> quaternion = articulus::Quaternion<T>::exp(tangent);
             expect_near(quaternion.squared_norm(), 1.0, 1e-13, "quaternion exp normalization");
+            expect_vec_near(quaternion.log(), tangent, 3e-10, "quaternion logarithm edge");
             const articulus::Mat3<T> matrix = quaternion.matrix();
             expect_identity(matrix.transpose() * matrix, 1e-12);
             expect_near(matrix.determinant(), 1.0, 1e-12, "quaternion rotation determinant");
@@ -269,6 +270,22 @@ namespace
             expect_matrix_near(negated.matrix(), matrix, 1e-12, "quaternion sign equivalence");
             expect_matrix_near(articulus::Quaternion<T>::exp(negated.log()).matrix(), matrix, 2e-10,
                 "negative quaternion logarithm");
+        }
+
+        const std::array<articulus::Vec3<T>, 3> near_pi_axes = {
+            articulus::Vec3<T> { 1.0, 2.0, -3.0 }.normalized(),
+            articulus::Vec3<T> { -4.0, 1.0, 2.0 }.normalized(),
+            articulus::Vec3<T> { 0.2, -0.9, 0.4 }.normalized(),
+        };
+        for (const auto& axis : near_pi_axes) {
+            for (const T distance : { 1e-4, 1e-6, 1e-8, 1e-10 }) {
+                const articulus::Vec3<T> tangent = axis * (pi - distance);
+                const articulus::SO3<T> rotation = articulus::SO3<T>::exp(tangent);
+                const articulus::Vec3<T> recovered = rotation.log();
+                expect_vec_near(recovered, tangent, 3e-8, "SO(3) arbitrary near-pi logarithm");
+                expect_matrix_near(articulus::SO3<T>::exp(recovered).matrix(), rotation.matrix(),
+                    3e-10, "SO(3) arbitrary near-pi reconstruction");
+            }
         }
 
         Random random(0x9c2d1371ULL);

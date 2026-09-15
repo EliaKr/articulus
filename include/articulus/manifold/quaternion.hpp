@@ -91,13 +91,22 @@ namespace articulus
             if (value.w < T(0)) {
                 value = { -value.w, -value.x, -value.y, -value.z };
             }
-            const T vector_norm
-                = math::sqrt(value.x * value.x + value.y * value.y + value.z * value.z);
-            if (vector_norm < T(1e-7)) {
-                return { T(2) * value.x, T(2) * value.y, T(2) * value.z };
+
+            const T vector_squared = value.x * value.x + value.y * value.y + value.z * value.z;
+            const T vector_norm = math::sqrt(vector_squared);
+            if (vector_squared < T(1e-12)) {
+                // 2 * asin(s) / s = 2 * (1 + s^2/6 + 3s^4/40 + ...),
+                // where s is the norm of the vector part.
+                const T vector_squared_squared = vector_squared * vector_squared;
+                const T scale
+                    = T(2) * (T(1) + vector_squared / T(6) + T(3) * vector_squared_squared / T(40));
+                return { value.x * scale, value.y * scale, value.z * scale };
             }
-            const T angle = T(2) * math::acos(clamp(value.w, T(-1), T(1)));
-            const T scale = angle / vector_norm;
+
+            // atan2 remains well-conditioned both when the rotation is close
+            // to identity and when it is close to pi.
+            const T half_angle = math::atan2(vector_norm, value.w);
+            const T scale = T(2) * half_angle / vector_norm;
             return { value.x * scale, value.y * scale, value.z * scale };
         }
 
@@ -134,12 +143,6 @@ namespace articulus
                 w * other.y - x * other.z + y * other.w + z * other.x,
                 w * other.z + x * other.y - y * other.x + z * other.w,
             };
-        }
-
-    private:
-        ARTICULUS_HD static T clamp(T value, T low, T high)
-        {
-            return value < low ? low : (value > high ? high : value);
         }
     };
 

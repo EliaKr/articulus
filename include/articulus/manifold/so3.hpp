@@ -61,10 +61,71 @@ namespace articulus
 
         ARTICULUS_HD Vec3<T> log() const
         {
-            // Recover the logarithm through a unit quaternion.  In particular,
-            // this retains the small scalar component of rotations just below
-            // pi, which a trace/acos implementation can round away.
-            return Quaternion<T>::from_matrix(rotation).log();
+            // A = sin(theta) * axis.  Using atan2(||A||, cos(theta)) retains
+            // the small distance from pi even when cos(theta) rounds to -1.
+            const Vec3<T> antisymmetric {
+                (rotation(2, 1) - rotation(1, 2)) * T(0.5),
+                (rotation(0, 2) - rotation(2, 0)) * T(0.5),
+                (rotation(1, 0) - rotation(0, 1)) * T(0.5),
+            };
+            const T antisymmetric_squared = antisymmetric.squared_norm();
+            const T sine = math::sqrt(antisymmetric_squared);
+            const T raw_cosine = (rotation.trace() - T(1)) * T(0.5);
+            const T cosine = raw_cosine < T(-1) ? T(-1) : (raw_cosine > T(1) ? T(1) : raw_cosine);
+
+            if (cosine > T(0) && antisymmetric_squared < T(1e-12)) {
+                // theta / sin(theta) expressed in sin(theta), through fourth
+                // order. This avoids cancellation in the identity limit.
+                const T squared_squared = antisymmetric_squared * antisymmetric_squared;
+                const T scale
+                    = T(1) + antisymmetric_squared / T(6) + T(3) * squared_squared / T(40);
+                return antisymmetric * scale;
+            }
+
+            const T theta = math::atan2(sine, cosine);
+            if (cosine < T(0) && antisymmetric_squared < T(1e-12)) {
+                // The antisymmetric part vanishes at pi. Recover the axis from
+                // the largest diagonal component and the symmetric terms.
+                const T one_minus_cosine = T(1) - cosine;
+                const T diagonal_x = rotation(0, 0) - cosine;
+                const T diagonal_y = rotation(1, 1) - cosine;
+                const T diagonal_z = rotation(2, 2) - cosine;
+                Vec3<T> axis;
+                int largest = 0;
+                if (diagonal_y > diagonal_x && diagonal_y >= diagonal_z) {
+                    largest = 1;
+                } else if (diagonal_z > diagonal_x && diagonal_z > diagonal_y) {
+                    largest = 2;
+                }
+
+                if (largest == 0) {
+                    axis.x = math::sqrt(diagonal_x < T(0) ? T(0) : diagonal_x / one_minus_cosine);
+                    const T denominator = T(2) * one_minus_cosine * axis.x;
+                    axis.y = (rotation(0, 1) + rotation(1, 0)) / denominator;
+                    axis.z = (rotation(0, 2) + rotation(2, 0)) / denominator;
+                } else if (largest == 1) {
+                    axis.y = math::sqrt(diagonal_y < T(0) ? T(0) : diagonal_y / one_minus_cosine);
+                    const T denominator = T(2) * one_minus_cosine * axis.y;
+                    axis.x = (rotation(0, 1) + rotation(1, 0)) / denominator;
+                    axis.z = (rotation(1, 2) + rotation(2, 1)) / denominator;
+                } else {
+                    axis.z = math::sqrt(diagonal_z < T(0) ? T(0) : diagonal_z / one_minus_cosine);
+                    const T denominator = T(2) * one_minus_cosine * axis.z;
+                    axis.x = (rotation(0, 2) + rotation(2, 0)) / denominator;
+                    axis.y = (rotation(1, 2) + rotation(2, 1)) / denominator;
+                }
+
+                // Below pi, the antisymmetric part selects the sign. At exact
+                // pi it is zero and the positive representative is sufficient.
+                if ((largest == 0 ? antisymmetric.x
+                                  : (largest == 1 ? antisymmetric.y : antisymmetric.z))
+                    < T(0)) {
+                    axis = -axis;
+                }
+                return axis.normalized() * theta;
+            }
+
+            return sine > T(0) ? antisymmetric * (theta / sine) : Vec3<T> { };
         }
 
         ARTICULUS_HD static Mat3<T> left_jacobian(const Vec3<T>& tangent)
