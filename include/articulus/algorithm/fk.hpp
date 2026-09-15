@@ -8,8 +8,7 @@ namespace articulus
     {
 
         template <class T>
-        void compute_kinematics(
-            const ModelView<T>& model, const T* q, SingleWorkspace<T>& workspace)
+        void compute_kinematics(const ModelView<T>& model, const T* q, Workspace<T>& workspace)
         {
             for (int i = 0; i < model.njoints; ++i) {
                 const int qi = model.q_index[i];
@@ -23,7 +22,7 @@ namespace articulus
         }
 
         template <class T>
-        void compute_frame_kinematics(const ModelView<T>& model, SingleWorkspace<T>& workspace)
+        void compute_frame_kinematics(const ModelView<T>& model, Workspace<T>& workspace)
         {
             for (int i = 0; i < model.nframes; ++i) {
                 const FrameModelView<T>& frame = model.frames[i];
@@ -35,8 +34,8 @@ namespace articulus
     } // namespace detail
 
     template <class T>
-    void forward_kinematics(const ModelView<T>& model, const T* q, SingleWorkspace<T>& workspace,
-        SE3<T>* output = nullptr)
+    void forward_kinematics(
+        const ModelView<T>& model, Workspace<T>& workspace, const T* q, SE3<T>* output = nullptr)
     {
         detail::compute_kinematics(model, q, workspace);
         if (output != nullptr) {
@@ -48,17 +47,16 @@ namespace articulus
 
     template <class T>
     void forward_kinematics(
-        const Model<T>& model, const T* q, SingleWorkspace<T>& workspace, SE3<T>* output = nullptr)
+        const Model<T>& model, Workspace<T>& workspace, const T* q, SE3<T>* output = nullptr)
     {
-        forward_kinematics(model.view(), q, workspace, output);
+        forward_kinematics(model.view(), workspace, q, output);
     }
 
     // Update only the poses of registered frames from the body poses already
     // present in workspace.  Call forward_kinematics first when the body poses
     // correspond to a new configuration.
     template <class T>
-    void update_frames(
-        const ModelView<T>& model, SingleWorkspace<T>& workspace, SE3<T>* output = nullptr)
+    void update_frames(const ModelView<T>& model, Workspace<T>& workspace, SE3<T>* output = nullptr)
     {
         detail::compute_frame_kinematics(model, workspace);
         if (output != nullptr) {
@@ -69,27 +67,25 @@ namespace articulus
     }
 
     template <class T>
-    void update_frames(
-        const Model<T>& model, SingleWorkspace<T>& workspace, SE3<T>* output = nullptr)
+    void update_frames(const Model<T>& model, Workspace<T>& workspace, SE3<T>* output = nullptr)
     {
         update_frames(model.view(), workspace, output);
     }
 
     // Compute body poses and then update all registered frame poses.
     template <class T>
-    void forward_frame_kinematics(const ModelView<T>& model, const T* q,
-        SingleWorkspace<T>& workspace, SE3<T>* body_output = nullptr,
-        SE3<T>* frame_output = nullptr)
+    void forward_frame_kinematics(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+        SE3<T>* body_output = nullptr, SE3<T>* frame_output = nullptr)
     {
-        forward_kinematics(model, q, workspace, body_output);
+        forward_kinematics(model, workspace, q, body_output);
         update_frames(model, workspace, frame_output);
     }
 
     template <class T>
-    void forward_frame_kinematics(const Model<T>& model, const T* q, SingleWorkspace<T>& workspace,
+    void forward_frame_kinematics(const Model<T>& model, Workspace<T>& workspace, const T* q,
         SE3<T>* body_output = nullptr, SE3<T>* frame_output = nullptr)
     {
-        forward_frame_kinematics(model.view(), q, workspace, body_output, frame_output);
+        forward_frame_kinematics(model.view(), workspace, q, body_output, frame_output);
     }
 
 } // namespace articulus

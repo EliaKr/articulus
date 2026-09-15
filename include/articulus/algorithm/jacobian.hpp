@@ -34,14 +34,13 @@ namespace articulus
         }
 
         template <class T>
-        void compute_body_jacobians(const ModelView<T>& model, const SingleWorkspace<T>& workspace,
-            JacobianWorkspace<T>& jacobians)
+        void compute_body_jacobians(const ModelView<T>& model, Workspace<T>& workspace)
         {
             for (int i = 0; i < model.njoints; ++i) {
-                SpatialMotion<T>* columns = jacobians.body_columns(i);
+                SpatialMotion<T>* columns = workspace.body_columns(i);
                 const int parent = model.parent[i];
                 const SpatialMotion<T>* parent_columns
-                    = parent >= 0 ? jacobians.body_columns(parent) : nullptr;
+                    = parent >= 0 ? workspace.body_columns(parent) : nullptr;
                 for (int column = 0; column < model.nv; ++column) {
                     columns[column] = parent >= 0
                         ? workspace.Xup[i].apply_motion(parent_columns[column])
@@ -65,16 +64,15 @@ namespace articulus
     // while keeping the linear component at the body origin.  This overload
     // reuses body poses and transforms already computed in workspace.
     template <class T>
-    void body_jacobian(const ModelView<T>& model, int body, const SingleWorkspace<T>& workspace,
-        JacobianWorkspace<T>& jacobians, T* output,
+    void body_jacobian(const ModelView<T>& model, Workspace<T>& workspace, int body, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
         if (body < 0 || body >= model.njoints) {
             throw std::out_of_range("Articulus body Jacobian index is out of range");
         }
-        detail::compute_body_jacobians(model, workspace, jacobians);
+        detail::compute_body_jacobians(model, workspace);
         for (int column = 0; column < model.nv; ++column) {
-            SpatialMotion<T> value = jacobians.body_columns(body)[column];
+            SpatialMotion<T> value = workspace.body_columns(body)[column];
             if (reference == ReferenceFrame::World) {
                 value = detail::express_in_world(value, workspace.pose[body].rotation);
             }
@@ -83,28 +81,25 @@ namespace articulus
     }
 
     template <class T>
-    void body_jacobian(const ModelView<T>& model, const T* q, int body,
-        SingleWorkspace<T>& workspace, JacobianWorkspace<T>& jacobians, T* output,
-        ReferenceFrame reference = ReferenceFrame::Local)
+    void body_jacobian(const ModelView<T>& model, Workspace<T>& workspace, const T* q, int body,
+        T* output, ReferenceFrame reference = ReferenceFrame::Local)
     {
         detail::compute_kinematics(model, q, workspace);
-        body_jacobian(model, body, workspace, jacobians, output, reference);
+        body_jacobian(model, workspace, body, output, reference);
     }
 
     template <class T>
-    void body_jacobian(const Model<T>& model, int body, const SingleWorkspace<T>& workspace,
-        JacobianWorkspace<T>& jacobians, T* output,
+    void body_jacobian(const Model<T>& model, Workspace<T>& workspace, int body, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
-        body_jacobian(model.view(), body, workspace, jacobians, output, reference);
+        body_jacobian(model.view(), workspace, body, output, reference);
     }
 
     template <class T>
-    void body_jacobian(const Model<T>& model, const T* q, int body, SingleWorkspace<T>& workspace,
-        JacobianWorkspace<T>& jacobians, T* output,
-        ReferenceFrame reference = ReferenceFrame::Local)
+    void body_jacobian(const Model<T>& model, Workspace<T>& workspace, const T* q, int body,
+        T* output, ReferenceFrame reference = ReferenceFrame::Local)
     {
-        body_jacobian(model.view(), q, body, workspace, jacobians, output, reference);
+        body_jacobian(model.view(), workspace, q, body, output, reference);
     }
 
     // Compute the geometric Jacobian of one frame.  The frame is fixed to a
@@ -113,16 +108,15 @@ namespace articulus
     // linear component at the frame origin.  This overload reuses body poses
     // and transforms already computed in workspace.
     template <class T>
-    void frame_jacobian(const ModelView<T>& model, int frame, const SingleWorkspace<T>& workspace,
-        JacobianWorkspace<T>& jacobians, T* output,
+    void frame_jacobian(const ModelView<T>& model, Workspace<T>& workspace, int frame, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
         if (frame < 0 || frame >= model.nframes) {
             throw std::out_of_range("Articulus frame Jacobian index is out of range");
         }
-        detail::compute_body_jacobians(model, workspace, jacobians);
+        detail::compute_body_jacobians(model, workspace);
         const FrameModelView<T>& descriptor = model.frames[frame];
-        const SpatialMotion<T>* body_columns = jacobians.body_columns(descriptor.parent_body);
+        const SpatialMotion<T>* body_columns = workspace.body_columns(descriptor.parent_body);
         for (int column = 0; column < model.nv; ++column) {
             SpatialMotion<T> frame_column = descriptor.Xframe.apply_motion(body_columns[column]);
             if (reference == ReferenceFrame::World) {
@@ -135,28 +129,25 @@ namespace articulus
     }
 
     template <class T>
-    void frame_jacobian(const ModelView<T>& model, const T* q, int frame,
-        SingleWorkspace<T>& workspace, JacobianWorkspace<T>& jacobians, T* output,
-        ReferenceFrame reference = ReferenceFrame::Local)
+    void frame_jacobian(const ModelView<T>& model, Workspace<T>& workspace, const T* q, int frame,
+        T* output, ReferenceFrame reference = ReferenceFrame::Local)
     {
         detail::compute_kinematics(model, q, workspace);
-        frame_jacobian(model, frame, workspace, jacobians, output, reference);
+        frame_jacobian(model, workspace, frame, output, reference);
     }
 
     template <class T>
-    void frame_jacobian(const Model<T>& model, int frame, const SingleWorkspace<T>& workspace,
-        JacobianWorkspace<T>& jacobians, T* output,
+    void frame_jacobian(const Model<T>& model, Workspace<T>& workspace, int frame, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
-        frame_jacobian(model.view(), frame, workspace, jacobians, output, reference);
+        frame_jacobian(model.view(), workspace, frame, output, reference);
     }
 
     template <class T>
-    void frame_jacobian(const Model<T>& model, const T* q, int frame, SingleWorkspace<T>& workspace,
-        JacobianWorkspace<T>& jacobians, T* output,
-        ReferenceFrame reference = ReferenceFrame::Local)
+    void frame_jacobian(const Model<T>& model, Workspace<T>& workspace, const T* q, int frame,
+        T* output, ReferenceFrame reference = ReferenceFrame::Local)
     {
-        frame_jacobian(model.view(), q, frame, workspace, jacobians, output, reference);
+        frame_jacobian(model.view(), workspace, q, frame, output, reference);
     }
 
 } // namespace articulus

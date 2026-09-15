@@ -6,8 +6,8 @@ namespace articulus
 {
 
     template <class T>
-    void rnea(const ModelView<T>& model, const T* q, const T* v, const T* a, T* tau,
-        SingleWorkspace<T>& workspace)
+    void rnea(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,
+        const T* a, T* tau)
     {
         detail::compute_kinematics(model, q, workspace);
 
@@ -52,10 +52,10 @@ namespace articulus
     }
 
     template <class T>
-    void rnea(const Model<T>& model, const T* q, const T* v, const T* a, T* tau,
-        SingleWorkspace<T>& workspace)
+    void rnea(
+        const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* a, T* tau)
     {
-        rnea(model.view(), q, v, a, tau, workspace);
+        rnea(model.view(), workspace, q, v, a, tau);
     }
 
 } // namespace articulus

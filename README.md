@@ -11,7 +11,7 @@ The current implementation supports:
 - body, frame, and joint-local geometric Jacobians;
 - `Vec3`, `Mat3`, quaternion, `SO3`, and `SE3` operations;
 - spatial motion, force, transform, and inertia types;
-- explicit single-robot workspaces;
+- one reusable `Workspace` for single-robot algorithm scratch memory;
 - single-robot CPU forward kinematics and RNEA;
 - an optional TinyXML2-based URDF loader;
 - optional Pinocchio comparison tests using either a pre-built or fetched
@@ -181,5 +181,9 @@ pose. `forward_kinematics` computes bodies only, `update_frames` updates frame
 poses from already-computed body poses, and `forward_frame_kinematics` computes
 both. Jacobians use the `[angular; linear]` ordering and are
 returned as 6 x nv column-major matrices. CPU Jacobians use a separate
-`JacobianWorkspace`; CUDA batch Jacobian storage is allocated only when a
-batched Jacobian is requested.
+`Workspace`, which also owns the Jacobian propagation scratch memory; CUDA
+batch Jacobian storage is allocated only when a batched Jacobian is requested.
+
+Single-robot algorithm calls consistently place arguments in the order
+`model, workspace, inputs, outputs`. CUDA calls use the analogous
+`model, batch, inputs, outputs` order, with the optional stream last.

@@ -76,10 +76,10 @@ int main()
         expect(model.body_index("link1") == 1, "URDF link1 index");
         expect(model.body_index("link2") == 2, "URDF link2 index");
 
-        articulus::SingleWorkspace<double> workspace(model);
+        articulus::Workspace<double> workspace(model);
         const double q[] = { 1.5707963267948966, 0.25 };
         articulus::SE3<double> poses[3];
-        articulus::forward_kinematics(model, q, workspace, poses);
+        articulus::forward_kinematics(model, workspace, q, poses);
 
         expect_near(poses[1].translation.x, 0.0, 1e-12, "URDF FK link1 x");
         expect_near(poses[1].translation.y, 0.0, 1e-12, "URDF FK link1 y");
@@ -96,10 +96,10 @@ int main()
         const auto rotation = articulus::Quaternion<double>::exp({ 0.1, -0.2, 0.3 });
         const double floating_q[]
             = { 0.4, -0.5, 0.6, rotation.w, rotation.x, rotation.y, rotation.z };
-        articulus::SingleWorkspace<double> floating_workspace(floating_model);
+        articulus::Workspace<double> floating_workspace(floating_model);
         articulus::SE3<double> floating_pose[2];
         articulus::forward_kinematics(
-            floating_model, floating_q, floating_workspace, floating_pose);
+            floating_model, floating_workspace, floating_q, floating_pose);
         expect_near(floating_pose[1].translation.x, 0.5, 1e-12, "URDF floating FK x");
         expect_near(floating_pose[1].translation.y, -0.3, 1e-12, "URDF floating FK y");
         expect_near(floating_pose[1].translation.z, 0.9, 1e-12, "URDF floating FK z");

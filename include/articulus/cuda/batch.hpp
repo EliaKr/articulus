@@ -265,65 +265,67 @@ namespace articulus::cuda
         }
 
         template <class U>
-        friend void forward_kinematics(cudaStream_t, const DeviceModel<U>&, Batch<U>&);
+        friend void forward_kinematics(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
-        friend void update_frames(cudaStream_t, const DeviceModel<U>&, Batch<U>&);
+        friend void update_frames(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
-        friend void forward_frame_kinematics(cudaStream_t, const DeviceModel<U>&, Batch<U>&);
+        friend void forward_frame_kinematics(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void body_jacobian(
-            cudaStream_t, const DeviceModel<U>&, Batch<U>&, int, ReferenceFrame);
+            const DeviceModel<U>&, Batch<U>&, int, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void frame_jacobian(
-            cudaStream_t, const DeviceModel<U>&, Batch<U>&, int, ReferenceFrame);
-        template <class U> friend void rnea(cudaStream_t, const DeviceModel<U>&, Batch<U>&);
+            const DeviceModel<U>&, Batch<U>&, int, ReferenceFrame, cudaStream_t);
+        template <class U> friend void rnea(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
     };
 
     template <class T>
-    void forward_kinematics(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch);
+    void forward_kinematics(
+        const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream = nullptr);
 
     template <class T>
-    void update_frames(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch);
+    void update_frames(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream = nullptr);
 
     template <class T>
     void forward_frame_kinematics(
-        cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch);
+        const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream = nullptr);
 
     template <class T>
-    void body_jacobian(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch, int body,
-        ReferenceFrame reference = ReferenceFrame::Local);
+    void body_jacobian(const DeviceModel<T>& model, Batch<T>& batch, int body,
+        ReferenceFrame reference = ReferenceFrame::Local, cudaStream_t stream = nullptr);
 
     template <class T>
-    void frame_jacobian(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch,
-        int frame, ReferenceFrame reference = ReferenceFrame::Local);
+    void frame_jacobian(const DeviceModel<T>& model, Batch<T>& batch, int frame,
+        ReferenceFrame reference = ReferenceFrame::Local, cudaStream_t stream = nullptr);
 
-    template <class T> void rnea(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch);
+    template <class T>
+    void rnea(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream = nullptr);
 
     extern template class DeviceModel<float>;
     extern template class DeviceModel<double>;
     extern template class Batch<float>;
     extern template class Batch<double>;
     extern template void forward_kinematics<float>(
-        cudaStream_t, const DeviceModel<float>&, Batch<float>&);
+        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     extern template void forward_kinematics<double>(
-        cudaStream_t, const DeviceModel<double>&, Batch<double>&);
+        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
     extern template void update_frames<float>(
-        cudaStream_t, const DeviceModel<float>&, Batch<float>&);
+        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     extern template void update_frames<double>(
-        cudaStream_t, const DeviceModel<double>&, Batch<double>&);
+        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
     extern template void forward_frame_kinematics<float>(
-        cudaStream_t, const DeviceModel<float>&, Batch<float>&);
+        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     extern template void forward_frame_kinematics<double>(
-        cudaStream_t, const DeviceModel<double>&, Batch<double>&);
+        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
     extern template void body_jacobian<float>(
-        cudaStream_t, const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame);
+        const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame, cudaStream_t);
     extern template void body_jacobian<double>(
-        cudaStream_t, const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame);
+        const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame, cudaStream_t);
     extern template void frame_jacobian<float>(
-        cudaStream_t, const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame);
+        const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame, cudaStream_t);
     extern template void frame_jacobian<double>(
-        cudaStream_t, const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame);
-    extern template void rnea<float>(cudaStream_t, const DeviceModel<float>&, Batch<float>&);
-    extern template void rnea<double>(cudaStream_t, const DeviceModel<double>&, Batch<double>&);
+        const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame, cudaStream_t);
+    extern template void rnea<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    extern template void rnea<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
 
 } // namespace articulus::cuda

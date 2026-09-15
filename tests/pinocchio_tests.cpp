@@ -92,8 +92,8 @@ namespace
         const T v[] = { 0.3, -0.2, 0.1, 0.4, -0.1, 0.2, 0.15, 0.25, -0.35 };
         const T a[] = { -0.2, 0.1, 0.25, -0.3, 0.2, -0.15, 0.1, -0.25, 0.2 };
         T articulus_tau[9] { };
-        articulus::SingleWorkspace<T> workspace(articulus_model);
-        articulus::rnea(articulus_model, q, v, a, articulus_tau, workspace);
+        articulus::Workspace<T> workspace(articulus_model);
+        articulus::rnea(articulus_model, workspace, q, v, a, articulus_tau);
 
         pinocchio::Model pinocchio_model;
         const pinocchio::JointIndex pin_ball = pinocchio_model.addJoint(
@@ -158,12 +158,12 @@ int main()
 {
     try {
         const auto articulus_model = articulus::urdf::parse(robot_xml);
-        articulus::SingleWorkspace<double> workspace(articulus_model);
+        articulus::Workspace<double> workspace(articulus_model);
         const double q[] = { 0.3, -0.4 };
         const double v[] = { 0.7, -0.2 };
         const double a[] = { -0.1, 0.5 };
         double articulus_tau[] = { 0.0, 0.0 };
-        articulus::rnea(articulus_model, q, v, a, articulus_tau, workspace);
+        articulus::rnea(articulus_model, workspace, q, v, a, articulus_tau);
 
         pinocchio::Model pinocchio_model;
         pinocchio::urdf::buildModelFromXML(robot_xml, pinocchio_model);

@@ -203,7 +203,7 @@ namespace articulus::cuda
     } // namespace
 
     template <class T>
-    void forward_kinematics(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch)
+    void forward_kinematics(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
         const int threads = 128;
         const int blocks = (batch.batch_size() + threads - 1) / threads;
@@ -213,7 +213,7 @@ namespace articulus::cuda
     }
 
     template <class T>
-    void update_frames(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch)
+    void update_frames(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
         batch.ensure_frame_pose_storage();
         const int threads = 128;
@@ -223,21 +223,21 @@ namespace articulus::cuda
     }
 
     template <class T>
-    void forward_frame_kinematics(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch)
+    void forward_frame_kinematics(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
-        forward_kinematics(stream, model, batch);
-        update_frames(stream, model, batch);
+        forward_kinematics(model, batch, stream);
+        update_frames(model, batch, stream);
     }
 
     template <class T>
-    void body_jacobian(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch, int body,
-        ReferenceFrame reference)
+    void body_jacobian(const DeviceModel<T>& model, Batch<T>& batch, int body,
+        ReferenceFrame reference, cudaStream_t stream)
     {
         if (body < 0 || body >= model.view().njoints) {
             throw std::out_of_range("Articulus body Jacobian index is out of range");
         }
         batch.ensure_jacobian_storage();
-        forward_kinematics(stream, model, batch);
+        forward_kinematics(model, batch, stream);
         const int threads = 128;
         const int blocks = (batch.batch_size() + threads - 1) / threads;
         jacobian_kernel<<<blocks, threads, 0, stream>>>(
@@ -246,14 +246,14 @@ namespace articulus::cuda
     }
 
     template <class T>
-    void frame_jacobian(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch,
-        int frame, ReferenceFrame reference)
+    void frame_jacobian(const DeviceModel<T>& model, Batch<T>& batch, int frame,
+        ReferenceFrame reference, cudaStream_t stream)
     {
         if (frame < 0 || frame >= model.view().nframes) {
             throw std::out_of_range("Articulus frame Jacobian index is out of range");
         }
         batch.ensure_jacobian_storage();
-        forward_kinematics(stream, model, batch);
+        forward_kinematics(model, batch, stream);
         const int threads = 128;
         const int blocks = (batch.batch_size() + threads - 1) / threads;
         jacobian_kernel<<<blocks, threads, 0, stream>>>(
@@ -261,7 +261,7 @@ namespace articulus::cuda
         detail::check(cudaGetLastError(), "frame_jacobian kernel launch");
     }
 
-    template <class T> void rnea(cudaStream_t stream, const DeviceModel<T>& model, Batch<T>& batch)
+    template <class T> void rnea(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
         const int threads = 128;
         const int blocks = (batch.batch_size() + threads - 1) / threads;
@@ -274,24 +274,24 @@ namespace articulus::cuda
     template class DeviceModel<double>;
     template class Batch<float>;
     template class Batch<double>;
-    template void forward_kinematics<float>(cudaStream_t, const DeviceModel<float>&, Batch<float>&);
+    template void forward_kinematics<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void forward_kinematics<double>(
-        cudaStream_t, const DeviceModel<double>&, Batch<double>&);
-    template void update_frames<float>(cudaStream_t, const DeviceModel<float>&, Batch<float>&);
-    template void update_frames<double>(cudaStream_t, const DeviceModel<double>&, Batch<double>&);
+        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    template void update_frames<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    template void update_frames<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
     template void forward_frame_kinematics<float>(
-        cudaStream_t, const DeviceModel<float>&, Batch<float>&);
+        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void forward_frame_kinematics<double>(
-        cudaStream_t, const DeviceModel<double>&, Batch<double>&);
+        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
     template void body_jacobian<float>(
-        cudaStream_t, const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame);
+        const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame, cudaStream_t);
     template void body_jacobian<double>(
-        cudaStream_t, const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame);
+        const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame, cudaStream_t);
     template void frame_jacobian<float>(
-        cudaStream_t, const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame);
+        const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame, cudaStream_t);
     template void frame_jacobian<double>(
-        cudaStream_t, const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame);
-    template void rnea<float>(cudaStream_t, const DeviceModel<float>&, Batch<float>&);
-    template void rnea<double>(cudaStream_t, const DeviceModel<double>&, Batch<double>&);
+        const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame, cudaStream_t);
+    template void rnea<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    template void rnea<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
 
 } // namespace articulus::cuda

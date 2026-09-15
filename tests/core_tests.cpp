@@ -72,13 +72,13 @@ namespace
         model.add_body("link", 0, articulus::JointType::Revolute,
             articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.3, 0.0, 0.0 } },
             { 0.0, 1.0, 0.0 }, inertia);
-        articulus::SingleWorkspace<T> workspace(model);
+        articulus::Workspace<T> workspace(model);
 
         const T q[] = { 0.0 };
         const T v[] = { 0.0 };
         const T a[] = { 0.0 };
         T tau[] = { 0.0 };
-        articulus::rnea(model, q, v, a, tau, workspace);
+        articulus::rnea(model, workspace, q, v, a, tau);
 
         // The joint origin and COM together place the COM one metre along +X,
         // so gravity produces a +Y torque and the required actuator torque is
@@ -101,12 +101,12 @@ namespace
             articulus::SE3<float>::identity(), { 0.0F, 0.0F, 1.0F });
         articulus::BatchState<float> state(direct_model, 4);
         state.q_at(0)[2] = 0.25F;
-        articulus::SingleWorkspace<float> workspace(direct_model);
+        articulus::Workspace<float> workspace(direct_model);
         const float q[] = { 0.25F };
         const float v[] = { 0.0F };
         const float a[] = { 0.0F };
         float tau[] = { 0.0F };
-        articulus::rnea(model, q, v, a, tau, workspace);
+        articulus::rnea(model, workspace, q, v, a, tau);
         expect(std::isfinite(tau[0]), "float RNEA");
     }
 
@@ -183,8 +183,8 @@ namespace
         const T v[9] = { 0.1, -0.2, 0.3, 0.2, -0.1, 0.4, -0.3, 0.2, 0.1 };
         const T a[9] = { -0.2, 0.1, 0.3, 0.1, 0.2, -0.2, 0.3, -0.1, 0.2 };
         T tau[9] { };
-        articulus::SingleWorkspace<T> workspace(model);
-        articulus::rnea(model, q, v, a, tau, workspace);
+        articulus::Workspace<T> workspace(model);
+        articulus::rnea(model, workspace, q, v, a, tau);
         for (T value : tau) {
             expect(std::isfinite(value), "variable-dimension RNEA");
         }
@@ -207,8 +207,8 @@ namespace
         expect(model.nq() == 1 && model.nv() == 1, "frames do not change state dimensions");
 
         const T q[] = { 1.5707963267948966 };
-        articulus::SingleWorkspace<T> workspace(model);
-        articulus::forward_kinematics(model, q, workspace);
+        articulus::Workspace<T> workspace(model);
+        articulus::forward_kinematics(model, workspace, q);
         articulus::update_frames(model, workspace);
         expect_near(workspace.frame_pose[tool].translation.x, 0.0, 1e-12, "tool pose x");
         expect_near(workspace.frame_pose[tool].translation.y, 1.0, 1e-12, "tool pose y");
@@ -216,16 +216,15 @@ namespace
 
         articulus::SE3<T> body_poses[2] { };
         articulus::SE3<T> frame_poses[2] { };
-        articulus::forward_frame_kinematics(model, q, workspace, body_poses, frame_poses);
+        articulus::forward_frame_kinematics(model, workspace, q, body_poses, frame_poses);
         expect_near(frame_poses[tool].translation.y, 1.0, 1e-12, "combined tool pose y");
 
         const articulus::Model<float> float_model = model.cast<float>();
         expect(float_model.num_frames() == 2 && float_model.frame_index("tool") == tool,
             "cast preserves frames");
 
-        articulus::JacobianWorkspace<T> jacobians(model);
         T body_jacobian[6] { };
-        articulus::body_jacobian(model, q, link, workspace, jacobians, body_jacobian);
+        articulus::body_jacobian(model, workspace, q, link, body_jacobian);
         expect_near(body_jacobian[0], 0.0, 1e-12, "body Jacobian angular x");
         expect_near(body_jacobian[1], 0.0, 1e-12, "body Jacobian angular y");
         expect_near(body_jacobian[2], 1.0, 1e-12, "body Jacobian angular z");
@@ -234,7 +233,7 @@ namespace
         expect_near(body_jacobian[5], 0.0, 1e-12, "body Jacobian linear z");
 
         T frame_jacobian[6] { };
-        articulus::frame_jacobian(model, q, tool, workspace, jacobians, frame_jacobian);
+        articulus::frame_jacobian(model, workspace, q, tool, frame_jacobian);
         expect_near(frame_jacobian[0], 0.0, 1e-12, "frame Jacobian angular x");
         expect_near(frame_jacobian[1], 0.0, 1e-12, "frame Jacobian angular y");
         expect_near(frame_jacobian[2], 1.0, 1e-12, "frame Jacobian angular z");
@@ -243,8 +242,8 @@ namespace
         expect_near(frame_jacobian[5], 0.0, 1e-12, "frame Jacobian linear z");
 
         T world_frame_jacobian[6] { };
-        articulus::frame_jacobian(model, q, tool, workspace, jacobians, world_frame_jacobian,
-            articulus::ReferenceFrame::World);
+        articulus::frame_jacobian(
+            model, workspace, q, tool, world_frame_jacobian, articulus::ReferenceFrame::World);
         expect_near(world_frame_jacobian[2], 1.0, 1e-12, "world frame Jacobian angular z");
         expect_near(world_frame_jacobian[3], -1.0, 1e-12, "world frame Jacobian linear x");
         expect_near(world_frame_jacobian[4], 0.0, 1e-12, "world frame Jacobian linear y");
