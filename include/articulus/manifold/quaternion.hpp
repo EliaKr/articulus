@@ -96,7 +96,7 @@ namespace articulus
             if (vector_norm < T(1e-7)) {
                 return { T(2) * value.x, T(2) * value.y, T(2) * value.z };
             }
-            const T angle = T(2) * math::acos(clamp_value(value.w, T(-1), T(1)));
+            const T angle = T(2) * math::acos(clamp(value.w, T(-1), T(1)));
             const T scale = angle / vector_norm;
             return { value.x * scale, value.y * scale, value.z * scale };
         }
@@ -137,7 +137,7 @@ namespace articulus
         }
 
     private:
-        ARTICULUS_HD static T clamp_value(T value, T low, T high)
+        ARTICULUS_HD static T clamp(T value, T low, T high)
         {
             return value < low ? low : (value > high ? high : value);
         }
