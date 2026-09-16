@@ -243,11 +243,32 @@ cmake -S . -B build-bench \
   -DARTICULUS_BUILD_BENCHMARKS=ON \
   -DARTICULUS_BUILD_URDF=OFF
 cmake --build build-bench
-./build-bench/articulus_rnea_benchmark --robots 32 --warmup 100 --iterations 2000
+./build-bench/articulus_rnea_benchmark --model chain --robots 32 \
+  --warmup 100 --iterations 2000
 ```
 
-The host benchmark reports one scalar CPU robot and a SIMD batch. It reports
-both RNEA and ABA in two modes:
+The benchmark accepts `--model chain|go2|all`. The chain is a small synthetic
+7-DoF model. The Go2 case loads `tests/data/go2.urdf` through the optional
+private URDF parser and is available when `ARTICULUS_BUILD_URDF=ON` (the
+default). `all` runs every available case.
+
+For a build including the Go2 case and the optional single-robot Pinocchio
+reference rows:
+
+```sh
+cmake -S . -B build-bench-go2 \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DARTICULUS_BUILD_BENCHMARKS=ON \
+  -DARTICULUS_BUILD_URDF=ON \
+  -DARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON \
+  -DARTICULUS_DEPENDENCY_MODE=PREBUILT \
+  -DARTICULUS_PREBUILT_PREFIX="$PWD/build-dependencies/prefix"
+cmake --build build-bench-go2
+./build-bench-go2/articulus_rnea_benchmark --model all
+```
+
+The host benchmark reports one scalar CPU robot and a SIMD batch for each
+selected model. It reports both RNEA and ABA in two modes:
 
 * `compute`: resident workspace and state, measuring algorithm execution;
 * `end-to-end`: state copies, algorithm execution, and output copies.
@@ -261,8 +282,15 @@ cmake -S . -B build-bench-cuda \
   -DARTICULUS_BUILD_BENCHMARKS=ON \
   -DARTICULUS_BUILD_URDF=OFF
 cmake --build build-bench-cuda
-./build-bench-cuda/articulus_cuda_benchmark --robots 4096 --warmup 100 --iterations 1000
+./build-bench-cuda/articulus_cuda_benchmark --model chain --robots 4096 \
+  --warmup 100 --iterations 1000
 ```
+
+When the CUDA benchmark is configured with `ARTICULUS_BUILD_URDF=ON`, it
+accepts the same `--model chain|go2|all` selector and runs the Go2 case with the
+same batch size. Pinocchio is intentionally used only by the host benchmark
+for one scalar robot; it is a reference implementation, not a SIMD or CUDA
+batch backend.
 
 CUDA `compute` timings use CUDA events around already-resident kernels. CUDA
 `end-to-end` timings use a host wall clock around host-to-device state upload,

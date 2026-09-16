@@ -2,6 +2,10 @@
 
 #include <articulus/cuda.hpp>
 
+#if defined(ARTICULUS_BENCHMARK_HAS_URDF)
+#include <articulus/io/urdf.hpp>
+#endif
+
 #include <cuda_runtime_api.h>
 
 #include <chrono>
@@ -20,6 +24,7 @@ namespace
         int robots { 4096 };
         int warmup { 100 };
         int iterations { 1000 };
+        std::string model { "all" };
     };
 
     int parse_positive(const char* value, const char* name)
@@ -42,8 +47,14 @@ namespace
                 options.warmup = parse_positive(argv[++index], "--warmup");
             } else if (argument == "--iterations" && index + 1 < argc) {
                 options.iterations = parse_positive(argv[++index], "--iterations");
+            } else if (argument == "--model" && index + 1 < argc) {
+                options.model = argv[++index];
+                if (options.model != "chain" && options.model != "go2" && options.model != "all") {
+                    throw std::invalid_argument("--model must be chain, go2, or all");
+                }
             } else if (argument == "--help") {
-                std::cout << "Options: --robots N --warmup N --iterations N\n";
+                std::cout << "Options: --model chain|go2|all --robots N --warmup N "
+                             "--iterations N\n";
                 std::exit(EXIT_SUCCESS);
             } else {
                 throw std::invalid_argument("unknown or incomplete benchmark option");
@@ -100,25 +111,21 @@ namespace
                   << " ns/robot  checksum=" << checksum << '\n';
     }
 
-} // namespace
-
-int main(int argc, char** argv)
-{
-    try {
-        const Options options = parse_options(argc, argv);
-        using T = double;
-        const auto host_model = articulus::benchmarks::make_chain_model<T>();
-        articulus::cuda::DeviceModel<T> device_model(host_model);
-        articulus::cuda::Batch<T> batch(
+    void benchmark_cuda_model(
+        const Options& options, const char* label, const articulus::Model<double>& host_model)
+    {
+        articulus::cuda::DeviceModel<double> device_model(host_model);
+        articulus::cuda::Batch<double> batch(
             device_model, options.robots, articulus::cuda::LaunchConfig::automatic_config());
-        articulus::BatchState<T> source(host_model, options.robots);
-        articulus::BatchState<T> destination(host_model, options.robots);
+        articulus::BatchState<double> source(host_model, options.robots);
+        articulus::BatchState<double> destination(host_model, options.robots);
         articulus::benchmarks::fill_state(host_model, source);
         batch.upload_state(source);
         batch.upload_tau(source);
         articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA benchmark state upload");
 
-        std::cout << "Articulus CUDA RNEA/ABA benchmark (" << host_model.nv() << " DoF chain)\n"
+        std::cout << "\n"
+                  << label << " (" << host_model.nv() << " DoF)\n"
                   << "backend   robots    algorithm           mode       time\n";
 
         double checksum = 0.0;
@@ -154,6 +161,33 @@ int main(int argc, char** argv)
             options.warmup, options.iterations);
         checksum = destination.a.empty() ? 0.0 : destination.a[0];
         print_result(options.robots, "end-to-end", "ABA", aba_end_to_end, checksum);
+    }
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    try {
+        const Options options = parse_options(argc, argv);
+        using T = double;
+        if (options.model == "chain" || options.model == "all") {
+            const auto host_model = articulus::benchmarks::make_chain_model<T>();
+            benchmark_cuda_model(options, "Articulus chain", host_model);
+        }
+
+        if (options.model == "go2" || options.model == "all") {
+#if defined(ARTICULUS_BENCHMARK_HAS_URDF)
+            const auto host_model
+                = articulus::urdf::load_file(std::string(ARTICULUS_BENCHMARK_GO2_URDF_PATH));
+            benchmark_cuda_model(options, "Articulus Go2", host_model);
+#else
+            if (options.model == "go2") {
+                throw std::runtime_error(
+                    "Go2 benchmark is unavailable; configure with ARTICULUS_BUILD_URDF=ON");
+            }
+            std::cout << "\nGo2 benchmark unavailable (ARTICULUS_BUILD_URDF=OFF)\n";
+#endif
+        }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return EXIT_FAILURE;

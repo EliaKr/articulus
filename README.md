@@ -83,6 +83,11 @@ Enable `-DARTICULUS_BUILD_CUDA=ON` to build and run the CUDA example as well.
 See [docs/usage.md](docs/usage.md) for the CUDA build, batch layouts, and
 benchmark commands.
 
+The optional benchmarks support a synthetic chain and the Go2 URDF through
+`--model chain|go2|all`. Pinocchio, when enabled with
+`-DARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON`, contributes only single-robot
+scalar CPU reference rows; it is not linked into the CUDA benchmark.
+
 Release builds use `-O3` (or `/O2` with MSVC) and, by default, host-native
 CPU instructions (`-march=native` with GCC/Clang-family compilers). This is
 enabled for Articulus and for the private dependency-cache builds, including

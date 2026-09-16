@@ -2,6 +2,18 @@
 
 #include <articulus/simd.hpp>
 
+#if defined(ARTICULUS_BENCHMARK_HAS_URDF)
+#include <articulus/io/urdf.hpp>
+#endif
+
+#if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
+#include <Eigen/Core>
+#include <pinocchio/algorithm/aba.hpp>
+#include <pinocchio/algorithm/rnea.hpp>
+#include <pinocchio/multibody.hpp>
+#include <pinocchio/parsers/urdf.hpp>
+#endif
+
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -19,6 +31,7 @@ namespace
         int robots { 32 };
         int warmup { 100 };
         int iterations { 2000 };
+        std::string model { "all" };
     };
 
     int parse_positive(const char* value, const char* name)
@@ -41,8 +54,14 @@ namespace
                 options.warmup = parse_positive(argv[++index], "--warmup");
             } else if (argument == "--iterations" && index + 1 < argc) {
                 options.iterations = parse_positive(argv[++index], "--iterations");
+            } else if (argument == "--model" && index + 1 < argc) {
+                options.model = argv[++index];
+                if (options.model != "chain" && options.model != "go2" && options.model != "all") {
+                    throw std::invalid_argument("--model must be chain, go2, or all");
+                }
             } else if (argument == "--help") {
-                std::cout << "Options: --robots N --warmup N --iterations N\n";
+                std::cout << "Options: --model chain|go2|all --robots N --warmup N "
+                             "--iterations N\n";
                 std::exit(EXIT_SUCCESS);
             } else {
                 throw std::invalid_argument("unknown or incomplete benchmark option");
@@ -181,17 +200,83 @@ namespace
         print_result("SIMD", options.robots, "end-to-end", "ABA", aba_end_to_end, checksum);
     }
 
+#if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
+    void benchmark_pinocchio(
+        const Options& options, const articulus::Model<double>& articulus_model)
+    {
+        pinocchio::Model pinocchio_model;
+        pinocchio::urdf::buildModel(
+            std::string(ARTICULUS_BENCHMARK_GO2_URDF_PATH), pinocchio_model);
+        pinocchio_model.gravity = Eigen::Vector3d(0.0, 0.0, -9.81);
+        if (pinocchio_model.nq != articulus_model.nq()
+            || pinocchio_model.nv != articulus_model.nv()) {
+            throw std::runtime_error("Go2 Pinocchio and Articulus dimensions differ");
+        }
+
+        pinocchio::Data data(pinocchio_model);
+        articulus::BatchState<double> source(articulus_model, 1);
+        articulus::benchmarks::fill_state(articulus_model, source);
+        Eigen::VectorXd q(pinocchio_model.nq);
+        Eigen::VectorXd v(pinocchio_model.nv);
+        Eigen::VectorXd a(pinocchio_model.nv);
+        Eigen::VectorXd tau(pinocchio_model.nv);
+        for (int coordinate = 0; coordinate < pinocchio_model.nq; ++coordinate) {
+            q[coordinate] = source.q[coordinate];
+        }
+        for (int coordinate = 0; coordinate < pinocchio_model.nv; ++coordinate) {
+            v[coordinate] = source.v[coordinate];
+            a[coordinate] = source.a[coordinate];
+            tau[coordinate] = source.tau[coordinate];
+        }
+
+        double checksum = 0.0;
+        const double rnea_compute
+            = time_host([&] { return pinocchio::rnea(pinocchio_model, data, q, v, a)[0]; },
+                options.warmup, options.iterations, checksum);
+        print_result("Pinocchio", 1, "compute", "RNEA", rnea_compute, checksum);
+
+        const double aba_compute
+            = time_host([&] { return pinocchio::aba(pinocchio_model, data, q, v, tau)[0]; },
+                options.warmup, options.iterations, checksum);
+        print_result("Pinocchio", 1, "compute", "ABA", aba_compute, checksum);
+    }
+#endif
+
 } // namespace
 
 int main(int argc, char** argv)
 {
     try {
         const Options options = parse_options(argc, argv);
-        const auto model = articulus::benchmarks::make_chain_model<double>();
-        std::cout << "Articulus RNEA/ABA benchmark (" << model.nv() << " DoF chain)\n"
-                  << "backend   robots    algorithm           mode       time\n";
-        benchmark_cpu(options, model);
-        benchmark_simd<double, articulus::simd::native_width_v<double>>(options, model);
+        const auto run_case = [&](const char* label, const articulus::Model<double>& model) {
+            std::cout << "\n"
+                      << label << " (" << model.nv() << " DoF)\n"
+                      << "backend   robots    algorithm           mode       time\n";
+            benchmark_cpu(options, model);
+            benchmark_simd<double, articulus::simd::native_width_v<double>>(options, model);
+        };
+
+        if (options.model == "chain" || options.model == "all") {
+            const auto model = articulus::benchmarks::make_chain_model<double>();
+            run_case("Articulus chain", model);
+        }
+
+        if (options.model == "go2" || options.model == "all") {
+#if defined(ARTICULUS_BENCHMARK_HAS_URDF)
+            const auto model
+                = articulus::urdf::load_file(std::string(ARTICULUS_BENCHMARK_GO2_URDF_PATH));
+            run_case("Articulus Go2", model);
+#if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
+            benchmark_pinocchio(options, model);
+#endif
+#else
+            if (options.model == "go2") {
+                throw std::runtime_error(
+                    "Go2 benchmark is unavailable; configure with ARTICULUS_BUILD_URDF=ON");
+            }
+            std::cout << "\nGo2 benchmark unavailable (ARTICULUS_BUILD_URDF=OFF)\n";
+#endif
+        }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return EXIT_FAILURE;
