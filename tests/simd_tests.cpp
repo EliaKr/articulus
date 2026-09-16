@@ -1,3 +1,4 @@
+#include <articulus/algorithm/fk.hpp>
 #include <articulus/simd.hpp>
 
 #include <cmath>
@@ -16,6 +17,19 @@ namespace
         if (std::abs(actual - expected) > tolerance) {
             throw std::runtime_error(message);
         }
+    }
+
+    template <class T>
+    void expect_pose_near(const articulus::SE3<T>& actual, const articulus::SE3<T>& expected,
+        T tolerance, const char* message)
+    {
+        for (int entry = 0; entry < 9; ++entry) {
+            expect_near(actual.rotation.matrix().v[entry], expected.rotation.matrix().v[entry],
+                tolerance, message);
+        }
+        expect_near(actual.translation.x, expected.translation.x, tolerance, message);
+        expect_near(actual.translation.y, expected.translation.y, tolerance, message);
+        expect_near(actual.translation.z, expected.translation.z, tolerance, message);
     }
 
     template <class T, int Width> void test_pack_arithmetic()
@@ -113,9 +127,112 @@ namespace
             "so3", parent, articulus::JointModel<T>::so3(), articulus::SE3<T>::identity());
         parent = model.add_body(
             "se2", parent, articulus::JointModel<T>::se2(), articulus::SE3<T>::identity());
-        model.add_body(
+        const int se3 = model.add_body(
             "se3", parent, articulus::JointModel<T>::se3(), articulus::SE3<T>::identity());
+        model.add_frame("root_marker", 0,
+            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.2))),
+                { T(0.2), T(-0.1), T(0.3) } });
+        model.add_frame("tool", se3,
+            { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(T(-0.35))),
+                { T(-0.15), T(0.25), T(0.1) } });
         return model;
+    }
+
+    template <class T, int Width> void test_fk_batch(const articulus::Model<T>& model)
+    {
+        constexpr int batch_size = 2 * Width + 1;
+        const int nq = model.nq();
+        const int so3 = model.q_index()[5];
+        const int se2 = model.q_index()[6];
+        const int se3 = model.q_index()[7];
+        const T pi = articulus::math::constants<T>::pi;
+        const T edge_delta = T(4) * articulus::math::constants<T>::sqrt_epsilon;
+        const auto rotation_axis = articulus::Vec3<T> { T(1), T(2), T(3) }.normalized();
+
+        std::vector<T> q(static_cast<std::size_t>(nq) * batch_size);
+        articulus::Workspace<T> reference_workspace(model);
+        std::vector<articulus::SE3<T>> expected_bodies(
+            static_cast<std::size_t>(model.num_bodies()) * batch_size);
+        std::vector<articulus::SE3<T>> expected_frames(
+            static_cast<std::size_t>(model.num_frames()) * batch_size);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            std::vector<T> q_lane(static_cast<std::size_t>(nq));
+            articulus::zero(model, q_lane.data());
+            const T scale = T(environment + 1);
+            q_lane[model.q_index()[1]] = T(0.1) * scale;
+            q_lane[model.q_index()[2]] = T(-0.05) * scale;
+            const T group_angle = environment == 0
+                ? pi - edge_delta
+                : (environment == 1 ? edge_delta : T(0.2) * scale);
+            q_lane[model.q_index()[3]] = environment == 0 ? -group_angle : group_angle;
+            q_lane[model.q_index()[4]] = environment == 0 ? group_angle : -group_angle;
+            const auto so3_rotation = articulus::Quaternion<T>::exp(rotation_axis * group_angle);
+            q_lane[so3] = so3_rotation.w;
+            q_lane[so3 + 1] = so3_rotation.x;
+            q_lane[so3 + 2] = so3_rotation.y;
+            q_lane[so3 + 3] = so3_rotation.z;
+            q_lane[se2] = T(0.03) * scale;
+            q_lane[se2 + 1] = T(-0.02) * scale;
+            q_lane[se2 + 2] = group_angle;
+            q_lane[se3] = T(0.05) * scale;
+            q_lane[se3 + 1] = T(-0.03) * scale;
+            q_lane[se3 + 2] = T(0.02) * scale;
+            const auto se3_rotation = articulus::Quaternion<T>::exp(
+                rotation_axis * (environment == 0 ? -group_angle : group_angle));
+            q_lane[se3 + 3] = se3_rotation.w;
+            q_lane[se3 + 4] = se3_rotation.x;
+            q_lane[se3 + 5] = se3_rotation.y;
+            q_lane[se3 + 6] = se3_rotation.z;
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                q[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                    = q_lane[coordinate];
+            }
+
+            std::vector<articulus::SE3<T>> body_poses(static_cast<std::size_t>(model.num_bodies()));
+            std::vector<articulus::SE3<T>> frame_poses(
+                static_cast<std::size_t>(model.num_frames()));
+            articulus::forward_frame_kinematics(
+                model, reference_workspace, q_lane.data(), body_poses.data(), frame_poses.data());
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                expected_bodies[static_cast<std::size_t>(body) * batch_size + environment]
+                    = body_poses[body];
+            }
+            for (int frame = 0; frame < model.num_frames(); ++frame) {
+                expected_frames[static_cast<std::size_t>(frame) * batch_size + environment]
+                    = frame_poses[frame];
+            }
+        }
+
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size);
+        std::vector<articulus::SE3<T>> actual_bodies(
+            static_cast<std::size_t>(model.num_bodies()) * batch_size);
+        std::vector<articulus::SE3<T>> actual_frames(
+            static_cast<std::size_t>(model.num_frames()) * batch_size);
+        articulus::simd::forward_kinematics(model, workspace, q.data(), actual_bodies.data());
+        articulus::simd::update_frames(model, workspace, actual_frames.data());
+
+        const T tolerance = std::is_same_v<T, float> ? T(5e-5) : T(2e-12);
+        for (std::size_t index = 0; index < actual_bodies.size(); ++index) {
+            expect_pose_near(actual_bodies[index], expected_bodies[index], tolerance,
+                "SIMD FK body pose mismatch");
+        }
+        for (std::size_t index = 0; index < actual_frames.size(); ++index) {
+            expect_pose_near(actual_frames[index], expected_frames[index], tolerance,
+                "SIMD FK frame pose mismatch");
+        }
+
+        std::vector<articulus::SE3<T>> combined_bodies(actual_bodies.size());
+        std::vector<articulus::SE3<T>> combined_frames(actual_frames.size());
+        articulus::simd::forward_frame_kinematics(
+            model, workspace, q.data(), combined_bodies.data(), combined_frames.data());
+        for (std::size_t index = 0; index < combined_bodies.size(); ++index) {
+            expect_pose_near(combined_bodies[index], expected_bodies[index], tolerance,
+                "SIMD combined FK body pose mismatch");
+        }
+        for (std::size_t index = 0; index < combined_frames.size(); ++index) {
+            expect_pose_near(combined_frames[index], expected_frames[index], tolerance,
+                "SIMD combined FK frame pose mismatch");
+        }
     }
 
     template <class T, int Width> void test_configuration_batch(const articulus::Model<T>& model)
@@ -330,8 +447,11 @@ int main()
         const articulus::Model<float> float_model = make_test_model<float>();
         test_configuration_batch<float, articulus::simd::native_width_v<float>>(float_model);
         test_configuration_batch<float, 1>(float_model);
+        test_fk_batch<float, articulus::simd::native_width_v<float>>(float_model);
+        test_fk_batch<float, 1>(float_model);
         const articulus::Model<double> double_model = make_test_model<double>();
         test_configuration_batch<double, articulus::simd::native_width_v<double>>(double_model);
+        test_fk_batch<double, articulus::simd::native_width_v<double>>(double_model);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

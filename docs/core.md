@@ -323,6 +323,22 @@ device generator, honors scalar position limits, and produces valid
 principal-angle and quaternion representations without adding a cuRAND
 dependency.
 
+The CPU SIMD API uses `articulus::simd::Workspace<T, Width>` as one reusable
+scratch object for the batch. Each SIMD lane is an independent robot; the
+workspace owns packed body transforms, body poses, frame transforms, and frame
+poses. `simd::forward_kinematics`, `simd::update_frames`, and
+`simd::forward_frame_kinematics` write optional scalar pose outputs using
+body/frame-major, robot-fastest storage:
+
+```text
+body_output[body * batch_size + robot]
+frame_output[frame * batch_size + robot]
+```
+
+The CPU SIMD FK path handles full SIMD groups and a scalar-valid tail through
+the same packed workspace; invalid tail lanes are zero-filled on input loads
+and are never written to outputs.
+
 ## URDF boundary
 
 The private parser supports fixed, revolute, continuous, prismatic, planar,
