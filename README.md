@@ -86,7 +86,9 @@ benchmark commands.
 The optional benchmarks support a synthetic chain and the Go2 URDF through
 `--model chain|go2|all`. Pinocchio, when enabled with
 `-DARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON`, contributes only single-robot
-scalar CPU reference rows; it is not linked into the CUDA benchmark.
+scalar CPU reference rows; it is not linked into the CUDA benchmark. Use
+`--merge-fixed off` for a direct comparison against Pinocchio's unmerged URDF
+topology.
 
 Release builds use `-O3` (or `/O2` with MSVC) and, by default, host-native
 CPU instructions (`-march=native` with GCC/Clang-family compilers). This is

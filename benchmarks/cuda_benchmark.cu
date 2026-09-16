@@ -25,6 +25,7 @@ namespace
         int warmup { 100 };
         int iterations { 1000 };
         std::string model { "all" };
+        bool merge_fixed_joints { true };
     };
 
     int parse_positive(const char* value, const char* name)
@@ -34,6 +35,18 @@ namespace
             throw std::invalid_argument(std::string(name) + " must be positive");
         }
         return result;
+    }
+
+    bool parse_bool(const char* value, const char* name)
+    {
+        const std::string result(value);
+        if (result == "on" || result == "true" || result == "1") {
+            return true;
+        }
+        if (result == "off" || result == "false" || result == "0") {
+            return false;
+        }
+        throw std::invalid_argument(std::string(name) + " must be on or off");
     }
 
     Options parse_options(int argc, char** argv)
@@ -52,9 +65,11 @@ namespace
                 if (options.model != "chain" && options.model != "go2" && options.model != "all") {
                     throw std::invalid_argument("--model must be chain, go2, or all");
                 }
+            } else if (argument == "--merge-fixed" && index + 1 < argc) {
+                options.merge_fixed_joints = parse_bool(argv[++index], "--merge-fixed");
             } else if (argument == "--help") {
                 std::cout << "Options: --model chain|go2|all --robots N --warmup N "
-                             "--iterations N\n";
+                             "--iterations N --merge-fixed on|off\n";
                 std::exit(EXIT_SUCCESS);
             } else {
                 throw std::invalid_argument("unknown or incomplete benchmark option");
@@ -125,7 +140,8 @@ namespace
         articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA benchmark state upload");
 
         std::cout << "\n"
-                  << label << " (" << host_model.nv() << " DoF)\n"
+                  << label << " (" << host_model.nv() << " DoF, " << host_model.num_bodies()
+                  << " bodies)\n"
                   << "backend   robots    algorithm           mode       time\n";
 
         double checksum = 0.0;
@@ -177,8 +193,10 @@ int main(int argc, char** argv)
 
         if (options.model == "go2" || options.model == "all") {
 #if defined(ARTICULUS_BENCHMARK_HAS_URDF)
-            const auto host_model
-                = articulus::urdf::load_file(std::string(ARTICULUS_BENCHMARK_GO2_URDF_PATH));
+            articulus::urdf::UrdfOptions urdf_options;
+            urdf_options.merge_fixed_joints = options.merge_fixed_joints;
+            const auto host_model = articulus::urdf::load_file(
+                std::string(ARTICULUS_BENCHMARK_GO2_URDF_PATH), urdf_options);
             benchmark_cuda_model(options, "Articulus Go2", host_model);
 #else
             if (options.model == "go2") {

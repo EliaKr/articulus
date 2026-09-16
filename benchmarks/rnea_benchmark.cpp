@@ -32,6 +32,7 @@ namespace
         int warmup { 100 };
         int iterations { 2000 };
         std::string model { "all" };
+        bool merge_fixed_joints { true };
     };
 
     int parse_positive(const char* value, const char* name)
@@ -41,6 +42,18 @@ namespace
             throw std::invalid_argument(std::string(name) + " must be positive");
         }
         return result;
+    }
+
+    bool parse_bool(const char* value, const char* name)
+    {
+        const std::string result(value);
+        if (result == "on" || result == "true" || result == "1") {
+            return true;
+        }
+        if (result == "off" || result == "false" || result == "0") {
+            return false;
+        }
+        throw std::invalid_argument(std::string(name) + " must be on or off");
     }
 
     Options parse_options(int argc, char** argv)
@@ -59,9 +72,11 @@ namespace
                 if (options.model != "chain" && options.model != "go2" && options.model != "all") {
                     throw std::invalid_argument("--model must be chain, go2, or all");
                 }
+            } else if (argument == "--merge-fixed" && index + 1 < argc) {
+                options.merge_fixed_joints = parse_bool(argv[++index], "--merge-fixed");
             } else if (argument == "--help") {
                 std::cout << "Options: --model chain|go2|all --robots N --warmup N "
-                             "--iterations N\n";
+                             "--iterations N --merge-fixed on|off\n";
                 std::exit(EXIT_SUCCESS);
             } else {
                 throw std::invalid_argument("unknown or incomplete benchmark option");
@@ -104,10 +119,11 @@ namespace
         std::vector<T> tau(static_cast<std::size_t>(model.nv()));
         articulus::BatchState<T> state(model, 1);
         articulus::benchmarks::fill_state(model, state);
+        const std::vector<T> input_tau = state.tau;
         std::copy(state.q.begin(), state.q.end(), q.begin());
         std::copy(state.v.begin(), state.v.end(), v.begin());
         std::copy(state.a.begin(), state.a.end(), a.begin());
-        std::copy(state.tau.begin(), state.tau.end(), tau.begin());
+        std::copy(input_tau.begin(), input_tau.end(), tau.begin());
 
         double checksum = 0.0;
         const double rnea_compute = time_host(
@@ -130,6 +146,7 @@ namespace
             options.warmup, options.iterations, checksum);
         print_result("CPU", 1, "end-to-end", "RNEA", rnea_end_to_end, checksum);
 
+        std::copy(input_tau.begin(), input_tau.end(), tau.begin());
         const double aba_compute = time_host(
             [&] {
                 articulus::aba(model, workspace, q.data(), v.data(), tau.data(), a.data());
@@ -142,7 +159,7 @@ namespace
             [&] {
                 std::copy(state.q.begin(), state.q.end(), q.begin());
                 std::copy(state.v.begin(), state.v.end(), v.begin());
-                std::copy(state.tau.begin(), state.tau.end(), tau.begin());
+                std::copy(input_tau.begin(), input_tau.end(), tau.begin());
                 articulus::aba(model, workspace, q.data(), v.data(), tau.data(), a.data());
                 std::copy(a.begin(), a.end(), state.a.begin());
                 return static_cast<double>(state.a.empty() ? T(0) : state.a[0]);
@@ -213,6 +230,10 @@ namespace
             throw std::runtime_error("Go2 Pinocchio and Articulus dimensions differ");
         }
 
+        std::cout << "\nPinocchio Go2 (" << pinocchio_model.nv << " DoF, "
+                  << pinocchio_model.njoints << " joints including universe)\n"
+                  << "backend   robots    algorithm           mode       time\n";
+
         pinocchio::Data data(pinocchio_model);
         articulus::BatchState<double> source(articulus_model, 1);
         articulus::benchmarks::fill_state(articulus_model, source);
@@ -250,7 +271,8 @@ int main(int argc, char** argv)
         const Options options = parse_options(argc, argv);
         const auto run_case = [&](const char* label, const articulus::Model<double>& model) {
             std::cout << "\n"
-                      << label << " (" << model.nv() << " DoF)\n"
+                      << label << " (" << model.nv() << " DoF, " << model.num_bodies()
+                      << " bodies)\n"
                       << "backend   robots    algorithm           mode       time\n";
             benchmark_cpu(options, model);
             benchmark_simd<double, articulus::simd::native_width_v<double>>(options, model);
@@ -263,8 +285,10 @@ int main(int argc, char** argv)
 
         if (options.model == "go2" || options.model == "all") {
 #if defined(ARTICULUS_BENCHMARK_HAS_URDF)
-            const auto model
-                = articulus::urdf::load_file(std::string(ARTICULUS_BENCHMARK_GO2_URDF_PATH));
+            articulus::urdf::UrdfOptions urdf_options;
+            urdf_options.merge_fixed_joints = options.merge_fixed_joints;
+            const auto model = articulus::urdf::load_file(
+                std::string(ARTICULUS_BENCHMARK_GO2_URDF_PATH), urdf_options);
             run_case("Articulus Go2", model);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
             benchmark_pinocchio(options, model);

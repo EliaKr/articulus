@@ -250,7 +250,9 @@ cmake --build build-bench
 The benchmark accepts `--model chain|go2|all`. The chain is a small synthetic
 7-DoF model. The Go2 case loads `tests/data/go2.urdf` through the optional
 private URDF parser and is available when `ARTICULUS_BUILD_URDF=ON` (the
-default). `all` runs every available case.
+default). `all` runs every available case. Go2 fixed-joint components are
+merged by default; use `--merge-fixed off` to benchmark the original URDF
+topology and compare directly with Pinocchio's unmerged URDF model.
 
 For a build including the Go2 case and the optional single-robot Pinocchio
 reference rows:
@@ -288,9 +290,9 @@ cmake --build build-bench-cuda
 
 When the CUDA benchmark is configured with `ARTICULUS_BUILD_URDF=ON`, it
 accepts the same `--model chain|go2|all` selector and runs the Go2 case with the
-same batch size. Pinocchio is intentionally used only by the host benchmark
-for one scalar robot; it is a reference implementation, not a SIMD or CUDA
-batch backend.
+same batch size. It also accepts `--merge-fixed on|off`. Pinocchio is
+intentionally used only by the host benchmark for one scalar robot; it is a
+reference implementation, not a SIMD or CUDA batch backend.
 
 CUDA `compute` timings use CUDA events around already-resident kernels. CUDA
 `end-to-end` timings use a host wall clock around host-to-device state upload,
