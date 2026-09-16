@@ -235,6 +235,31 @@ They overwrite the relevant workspace fields each call. Empty models are valid;
 callers may pass null state/output pointers when the corresponding dimension or
 output count is zero.
 
+Configuration-space algorithms operate on the model's concatenated `q` and `v`
+arrays without a workspace:
+
+* `integrate(model, q, v, dt, q_next)` applies each joint's manifold-aware
+  right increment.
+* `difference(model, q_from, q_to, v)` returns the shortest/local tangent from
+  `q_from` to `q_to` in concatenated `v` order.
+* `interpolate(model, q_from, q_to, alpha, q_interpolated)` follows that
+  manifold path; values of `alpha` outside `[0, 1]` extrapolate.
+* `distance(model, q_from, q_to)` is the Euclidean norm of the concatenated
+  manifold difference.
+* `zero(model, q)` writes the zero state in each joint representation. Scalar
+  coordinates are zero and group coordinates use their valid identity
+  representation; position limits are intentionally ignored.
+* `neutral(model, q)` writes an admissible neutral configuration: two-sided
+  finite scalar position limits use their midpoint, while one-sided limits use
+  zero when it is admissible and otherwise the finite endpoint. Joints without
+  position limits use their identity/zero element.
+* `random_configuration(model, generator, q, unbounded_range)` samples finite
+  scalar limits, principal angular coordinates, and normalized orientations.
+  Unbounded Euclidean coordinates use a configurable fallback interval around
+  zero (default `[-1, 1]`), since no uniform distribution exists on an
+  unbounded space. `is_configuration_valid` checks limits and manifold
+  representation validity.
+
 ## Batched execution
 
 `BatchState<T>` stores state degree-of-freedom-major with a batch-fastest inner

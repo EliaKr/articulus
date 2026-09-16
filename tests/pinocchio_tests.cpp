@@ -4,6 +4,7 @@
 #include <pinocchio/algorithm/aba.hpp>
 #include <pinocchio/algorithm/frames.hpp>
 #include <pinocchio/algorithm/jacobian.hpp>
+#include <pinocchio/algorithm/joint-configuration.hpp>
 #include <pinocchio/algorithm/kinematics.hpp>
 #include <pinocchio/algorithm/rnea.hpp>
 #include <pinocchio/multibody.hpp>
@@ -279,6 +280,38 @@ namespace
                 pin_v[i] = v[i];
                 pin_a[i] = a[i];
             }
+
+            const T dt = 0.01;
+            std::vector<T> next_configuration(articulus_model.nq());
+            std::vector<T> configuration_difference(articulus_model.nv());
+            std::vector<T> midpoint_configuration(articulus_model.nq());
+            articulus::integrate(
+                articulus_model, q.data(), v.data(), dt, next_configuration.data());
+            const Eigen::VectorXd pin_next
+                = pinocchio::integrate(pinocchio_model, pin_q, pin_v * dt);
+            for (int coordinate = 0; coordinate < articulus_model.nq(); ++coordinate) {
+                expect_near(next_configuration[coordinate], pin_next[coordinate], 3e-12,
+                    "configuration integration differs from Pinocchio");
+            }
+            articulus::difference(articulus_model, q.data(), next_configuration.data(),
+                configuration_difference.data());
+            const Eigen::VectorXd pin_difference
+                = pinocchio::difference(pinocchio_model, pin_q, pin_next);
+            for (int coordinate = 0; coordinate < articulus_model.nv(); ++coordinate) {
+                expect_near(configuration_difference[coordinate], pin_difference[coordinate], 3e-12,
+                    "configuration difference differs from Pinocchio");
+            }
+            articulus::interpolate(articulus_model, q.data(), next_configuration.data(), T(0.5),
+                midpoint_configuration.data());
+            const Eigen::VectorXd pin_midpoint
+                = pinocchio::interpolate(pinocchio_model, pin_q, pin_next, 0.5);
+            for (int coordinate = 0; coordinate < articulus_model.nq(); ++coordinate) {
+                expect_near(midpoint_configuration[coordinate], pin_midpoint[coordinate], 3e-12,
+                    "configuration interpolation differs from Pinocchio");
+            }
+            expect_near(articulus::distance(articulus_model, q.data(), next_configuration.data()),
+                pinocchio::distance(pinocchio_model, pin_q, pin_next), 3e-12,
+                "configuration distance differs from Pinocchio");
             pinocchio::forwardKinematics(pinocchio_model, data, pin_q, pin_v, pin_a);
             pinocchio::updateFramePlacements(pinocchio_model, data);
             const Eigen::VectorXd pin_tau
@@ -439,6 +472,10 @@ namespace
         std::vector<T> pin_v(pinocchio_model.nv);
         std::vector<T> pin_a(pinocchio_model.nv);
         std::vector<T> aba_a(articulus_model.nv());
+        std::vector<T> integrated_q(articulus_model.nq());
+        std::vector<T> configuration_difference(articulus_model.nv());
+        std::vector<T> midpoint_q(articulus_model.nq());
+        std::vector<T> random_q(articulus_model.nq());
         std::vector<articulus::SpatialForce<T>> external_forces(articulus_model.num_bodies());
         std::vector<pinocchio::Force> pin_external(
             static_cast<std::size_t>(pinocchio_model.njoints), pinocchio::Force::Zero());
@@ -449,6 +486,25 @@ namespace
         std::mt19937_64 generator(0x6b2f4c19ULL);
         std::uniform_real_distribution<T> velocity_distribution(-3.0, 3.0);
         std::uniform_real_distribution<T> acceleration_distribution(-4.0, 4.0);
+
+        articulus::neutral(articulus_model, random_q.data());
+        expect(articulus::is_configuration_valid(articulus_model, random_q.data()),
+            "Go2 neutral configuration is invalid");
+        for (int coordinate = 0; coordinate < articulus_model.nq(); ++coordinate) {
+            const T lower = articulus_model.lower_q_limits()[coordinate];
+            const T upper = articulus_model.upper_q_limits()[coordinate];
+            expect_near(random_q[coordinate], lower * T(0.5) + upper * T(0.5), 1e-12,
+                "Go2 neutral configuration is not at the limit midpoint");
+        }
+        articulus::zero(articulus_model, random_q.data());
+        for (const T value : random_q) {
+            expect_near(value, 0.0, 0.0, "Go2 zero configuration is not zero");
+        }
+        for (int iteration = 0; iteration < 128; ++iteration) {
+            articulus::random_configuration(articulus_model, generator, random_q.data());
+            expect(articulus::is_configuration_valid(articulus_model, random_q.data()),
+                "Go2 random configuration is invalid");
+        }
 
         for (int iteration = 0; iteration < 48; ++iteration) {
             std::array<T, 12> q_values { };
@@ -499,6 +555,40 @@ namespace
                 pin_v[pinocchio_model.idx_vs[pin_joint]] = v_value;
                 pin_a[pinocchio_model.idx_vs[pin_joint]] = a_value;
             }
+
+            const T dt = 1e-3;
+            articulus::integrate(articulus_model, q.data(), v.data(), dt, integrated_q.data());
+            const Eigen::VectorXd pin_integrated_q = pinocchio::integrate(pinocchio_model,
+                Eigen::Map<const Eigen::VectorXd>(pin_q.data(), pin_q.size()),
+                Eigen::Map<const Eigen::VectorXd>(pin_v.data(), pin_v.size()) * dt);
+            for (int coordinate = 0; coordinate < articulus_model.nq(); ++coordinate) {
+                expect_near(integrated_q[coordinate], pin_integrated_q[coordinate], 3e-12,
+                    "Go2 configuration integration differs from Pinocchio");
+            }
+            articulus::difference(
+                articulus_model, q.data(), integrated_q.data(), configuration_difference.data());
+            const Eigen::VectorXd pin_configuration_difference = pinocchio::difference(
+                pinocchio_model, Eigen::Map<const Eigen::VectorXd>(pin_q.data(), pin_q.size()),
+                pin_integrated_q);
+            for (int coordinate = 0; coordinate < articulus_model.nv(); ++coordinate) {
+                expect_near(configuration_difference[coordinate],
+                    pin_configuration_difference[coordinate], 3e-12,
+                    "Go2 configuration difference differs from Pinocchio");
+            }
+            articulus::interpolate(
+                articulus_model, q.data(), integrated_q.data(), T(0.25), midpoint_q.data());
+            const Eigen::VectorXd pin_midpoint = pinocchio::interpolate(pinocchio_model,
+                Eigen::Map<const Eigen::VectorXd>(pin_q.data(), pin_q.size()), pin_integrated_q,
+                0.25);
+            for (int coordinate = 0; coordinate < articulus_model.nq(); ++coordinate) {
+                expect_near(midpoint_q[coordinate], pin_midpoint[coordinate], 3e-12,
+                    "Go2 configuration interpolation differs from Pinocchio");
+            }
+            expect_near(articulus::distance(articulus_model, q.data(), integrated_q.data()),
+                pinocchio::distance(pinocchio_model,
+                    Eigen::Map<const Eigen::VectorXd>(pin_q.data(), pin_q.size()),
+                    pin_integrated_q),
+                3e-12, "Go2 configuration distance differs from Pinocchio");
 
             for (std::size_t i = 0; i < articulus_test::go2_actuated_links.size(); ++i) {
                 const char* link = articulus_test::go2_actuated_links[i];

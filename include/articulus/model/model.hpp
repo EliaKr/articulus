@@ -224,12 +224,39 @@ namespace articulus
             };
         }
 
+        // Write the zero state in each joint's configuration representation.
+        // Group-valued joints use their valid identity representation, such
+        // as the unit quaternion for SO(3), rather than an all-zero buffer.
+        void zero_configuration(T* q) const
+        {
+            for (int i = 0; i < num_bodies(); ++i) {
+                const int qi = q_index_[i];
+                if (qi >= 0) {
+                    joint_models_[i].neutral_configuration(q + qi);
+                }
+            }
+        }
+
         void neutral_configuration(T* q) const
         {
             for (int i = 0; i < num_bodies(); ++i) {
                 const int qi = q_index_[i];
                 if (qi >= 0) {
                     joint_models_[i].neutral_configuration(q + qi);
+                    if (joint_models_[i].nq() == 1) {
+                        const T unbounded = std::numeric_limits<T>::max();
+                        const T lower = lower_q_limits_[qi];
+                        const T upper = upper_q_limits_[qi];
+                        const bool has_lower = lower != -unbounded;
+                        const bool has_upper = upper != unbounded;
+                        if (has_lower && has_upper) {
+                            q[qi] = lower * T(0.5) + upper * T(0.5);
+                        } else if ((!has_lower || lower <= T(0)) && (!has_upper || T(0) <= upper)) {
+                            q[qi] = T(0);
+                        } else {
+                            q[qi] = has_lower ? lower : upper;
+                        }
+                    }
                 }
             }
         }
