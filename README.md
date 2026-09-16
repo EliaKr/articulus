@@ -21,7 +21,7 @@ The current implementation supports:
 - whole-robot manifold configuration algorithms for integration, interpolation,
   differences, distances, zero/neutral states, bounded random states, and validity checks;
 - batched CUDA forward kinematics, body/frame velocities and accelerations,
-  Jacobians, RNEA, and ABA;
+  Jacobians, RNEA, ABA, and manifold configuration algorithms;
 - an optional TinyXML2-based URDF loader;
 - optional Pinocchio comparison tests using either a pre-built or fetched
   Pinocchio reference build.

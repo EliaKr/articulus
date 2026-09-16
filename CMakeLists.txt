@@ -168,6 +168,7 @@ if(ARTICULUS_BUILD_CUDA)
     add_library(articulus_cuda STATIC
         src/cuda/batch.cu
         src/cuda/aba.cu
+        src/cuda/configuration.cu
         src/cuda/fk.cu
         src/cuda/jacobian.cu
         src/cuda/kinematics.cu

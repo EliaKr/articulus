@@ -310,6 +310,16 @@ Frame-pose and Jacobian storage is allocated lazily because not every batched
 operation needs it. The current CUDA joint pose staging supports the largest
 configured joint representation, `SE(3)` with seven configuration scalars.
 
+CUDA configuration algorithms use the same `q`/`v` batch layout but accept
+caller-owned device buffers for inputs and outputs. `cuda::integrate` supports
+an in-place `Batch` overload; `cuda::interpolate`, `cuda::difference`, and
+`cuda::distance` write to separate device outputs. `cuda::zero` and
+`cuda::neutral` initialize device configurations in place or into a supplied
+buffer. `cuda::random_configuration` takes an explicit seed, uses a private
+device generator, honors scalar position limits, and produces valid
+principal-angle and quaternion representations without adding a cuRAND
+dependency.
+
 ## URDF boundary
 
 The private parser supports fixed, revolute, continuous, prismatic, planar,

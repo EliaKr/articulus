@@ -6,6 +6,7 @@
 #include <cuda_runtime_api.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -60,6 +61,29 @@ namespace articulus::cuda
     void forward_frame_accelerations(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
     template <class T> void aba(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
+    template <class T>
+    void integrate(const DeviceModel<T>&, Batch<T>&, const T*, const T*, T, T*, cudaStream_t);
+
+    template <class T>
+    void interpolate(const DeviceModel<T>&, Batch<T>&, const T*, const T*, T, T*, cudaStream_t);
+
+    template <class T>
+    void difference(const DeviceModel<T>&, Batch<T>&, const T*, const T*, T*, cudaStream_t);
+
+    template <class T>
+    void distance(const DeviceModel<T>&, Batch<T>&, const T*, const T*, T*, cudaStream_t);
+
+    template <class T> void zero(const DeviceModel<T>&, Batch<T>&, T*, cudaStream_t);
+
+    template <class T> void neutral(const DeviceModel<T>&, Batch<T>&, T*, cudaStream_t);
+
+    template <class T>
+    void random_configuration(const DeviceModel<T>&, Batch<T>&, std::uint64_t, T*, T, cudaStream_t);
+
+    template <class T>
+    void is_configuration_valid(
+        const DeviceModel<T>&, Batch<T>&, const T*, T, std::uint8_t*, cudaStream_t);
 
     namespace detail
     {
@@ -275,6 +299,14 @@ namespace articulus::cuda
             automatic_forward_accelerations_threads_ = 0;
             automatic_update_frame_accelerations_threads_ = 0;
             automatic_aba_threads_ = 0;
+            automatic_configuration_integrate_threads_ = 0;
+            automatic_configuration_interpolate_threads_ = 0;
+            automatic_configuration_difference_threads_ = 0;
+            automatic_configuration_distance_threads_ = 0;
+            automatic_configuration_zero_threads_ = 0;
+            automatic_configuration_neutral_threads_ = 0;
+            automatic_configuration_random_threads_ = 0;
+            automatic_configuration_valid_threads_ = 0;
         }
 
         BatchWorkspaceView<T> workspace_view()
@@ -445,6 +477,14 @@ namespace articulus::cuda
         int automatic_forward_accelerations_threads_ { };
         int automatic_update_frame_accelerations_threads_ { };
         int automatic_aba_threads_ { };
+        int automatic_configuration_integrate_threads_ { };
+        int automatic_configuration_interpolate_threads_ { };
+        int automatic_configuration_difference_threads_ { };
+        int automatic_configuration_distance_threads_ { };
+        int automatic_configuration_zero_threads_ { };
+        int automatic_configuration_neutral_threads_ { };
+        int automatic_configuration_random_threads_ { };
+        int automatic_configuration_valid_threads_ { };
         T* q_ { };
         T* v_device_ { };
         T* a_device_ { };
@@ -598,6 +638,26 @@ namespace articulus::cuda
         template <class U>
         friend void forward_frame_accelerations(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U> friend void aba(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U>
+        friend void integrate(
+            const DeviceModel<U>&, Batch<U>&, const U*, const U*, U, U*, cudaStream_t);
+        template <class U>
+        friend void interpolate(
+            const DeviceModel<U>&, Batch<U>&, const U*, const U*, U, U*, cudaStream_t);
+        template <class U>
+        friend void difference(
+            const DeviceModel<U>&, Batch<U>&, const U*, const U*, U*, cudaStream_t);
+        template <class U>
+        friend void distance(
+            const DeviceModel<U>&, Batch<U>&, const U*, const U*, U*, cudaStream_t);
+        template <class U> friend void zero(const DeviceModel<U>&, Batch<U>&, U*, cudaStream_t);
+        template <class U> friend void neutral(const DeviceModel<U>&, Batch<U>&, U*, cudaStream_t);
+        template <class U>
+        friend void random_configuration(
+            const DeviceModel<U>&, Batch<U>&, std::uint64_t, U*, U, cudaStream_t);
+        template <class U>
+        friend void is_configuration_valid(
+            const DeviceModel<U>&, Batch<U>&, const U*, U, std::uint8_t*, cudaStream_t);
     };
 
     extern template class DeviceModel<float>;
