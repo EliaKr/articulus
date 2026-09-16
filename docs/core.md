@@ -1,7 +1,7 @@
 # Articulus core implementation
 
 This document describes the implementation and contracts that currently make up
-the dependency-free core. It is deliberately more precise than the README: the
+the public core. It is deliberately more precise than the README: the
 layouts and frame directions below are part of the API and should be treated as
 stable until a deliberate versioned change is made.
 
@@ -9,8 +9,11 @@ stable until a deliberate versioned change is made.
 
 The `articulus` target is an interface/header-only target. It contains the
 fixed-size math, Lie-group, spatial, model, workspace, and CPU algorithm code.
-It does not include Eigen, TinyXML2, Pinocchio, Boost, or any other third-party
-header or library.
+The default scalar path does not include Eigen, TinyXML2, Pinocchio, Boost, or
+any other third-party header or library. When enabled, CPU SIMD builds add a
+private static SLEEF wrapper and link SLEEF through the build graph. SLEEF
+headers and types are not exposed by the Articulus API; disable this optional
+backend with `ARTICULUS_ENABLE_SLEEF=OFF` for a completely header-only target.
 
 The optional `articulus_urdf` target contains the URDF implementation. TinyXML2
 is used only in `src/urdf.cpp`; when its source tree is available, TinyXML2 is

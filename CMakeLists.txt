@@ -7,6 +7,8 @@ option(ARTICULUS_BUILD_URDF "Build the optional TinyXML2 URDF loader" ON)
 option(ARTICULUS_BUILD_PINOCCHIO_TESTS "Build optional Pinocchio comparison tests" OFF)
 option(ARTICULUS_BUILD_CUDA "Build the native CUDA backend" OFF)
 option(ARTICULUS_BUILD_SIMD_TESTS "Build CPU SIMD batch tests" ON)
+option(ARTICULUS_ENABLE_SLEEF
+    "Use the privately linked SLEEF backend for CPU SIMD transcendental math" ON)
 set(ARTICULUS_CUDA_ARCHITECTURES "native" CACHE STRING
     "CUDA architectures to compile for (native, all, all-major, or a semicolon-separated list)")
 option(ARTICULUS_BUILD_BENCHMARKS "Build dependency-free microbenchmarks" OFF)
@@ -52,6 +54,14 @@ set(ARTICULUS_URDFDOM_GIT_TAG "5.1.2" CACHE STRING "urdfdom git tag")
 set(ARTICULUS_PINOCCHIO_GIT_REPOSITORY
     "https://github.com/stack-of-tasks/pinocchio.git" CACHE STRING "Pinocchio repository")
 set(ARTICULUS_PINOCCHIO_GIT_TAG "v4.1.0" CACHE STRING "Pinocchio git tag")
+set(ARTICULUS_SLEEF_DIR "" CACHE PATH "SLEEF package directory")
+set(ARTICULUS_SLEEF_INCLUDE_DIR "" CACHE PATH
+    "Raw pre-built SLEEF include directory")
+set(ARTICULUS_SLEEF_LIBRARY "" CACHE FILEPATH
+    "Raw pre-built SLEEF static library")
+set(ARTICULUS_SLEEF_GIT_REPOSITORY
+    "https://github.com/shibatch/sleef.git" CACHE STRING "SLEEF repository")
+set(ARTICULUS_SLEEF_GIT_TAG "3.7" CACHE STRING "SLEEF git tag")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ArticulusOptimization.cmake")
 articulus_configure_release_optimization_flags()
@@ -110,6 +120,39 @@ function(articulus_track_public_headers target)
         endif()
     endforeach()
 endfunction()
+
+if(ARTICULUS_SLEEF_TARGET)
+    add_library(articulus_private_simd_math STATIC src/simd/math.cpp)
+    articulus_track_public_headers(articulus_private_simd_math)
+    target_compile_features(articulus_private_simd_math PRIVATE cxx_std_17)
+    target_include_directories(articulus_private_simd_math PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    if(ARTICULUS_SLEEF_INCLUDE_DIR)
+        target_include_directories(articulus_private_simd_math PRIVATE
+            "${ARTICULUS_SLEEF_INCLUDE_DIR}")
+    endif()
+    target_compile_definitions(articulus_private_simd_math PRIVATE ARTICULUS_USE_SLEEF=1)
+    articulus_apply_release_optimization_flags(articulus_private_simd_math PRIVATE)
+
+    # The current Pack implementation uses AVX2 as its native x86 storage
+    # type. Compile the wrapper with AVX2 explicitly so it also works in a
+    # Debug build where Articulus' Release-only -march setting is absent.
+    if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+        target_compile_options(articulus_private_simd_math PRIVATE /arch:AVX2)
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang|IntelLLVM|Intel|NVHPC"
+        AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64|i.86)$")
+        target_compile_options(articulus_private_simd_math PRIVATE -mavx2)
+    endif()
+
+    # SLEEF remains an implementation dependency: no SLEEF headers or types
+    # are present in Articulus' public API. It is linked as a static target so
+    # consumers never need to discover or link a shared SLEEF library.
+    target_link_libraries(articulus_private_simd_math PRIVATE ${ARTICULUS_SLEEF_TARGET})
+    target_link_libraries(articulus INTERFACE articulus_private_simd_math)
+    target_link_libraries(articulus INTERFACE
+        "$<LINK_ONLY:${ARTICULUS_SLEEF_TARGET}>")
+    target_compile_definitions(articulus INTERFACE ARTICULUS_USE_SLEEF=1)
+endif()
 
 if(ARTICULUS_BUILD_URDF OR ARTICULUS_BUILD_PINOCCHIO_TESTS)
     if(ARTICULUS_TINYXML2_TARGET)

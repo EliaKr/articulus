@@ -43,6 +43,35 @@ namespace articulus::simd
         bool operator[](int lane) const { return lanes[static_cast<std::size_t>(lane)]; }
     };
 
+    template <class T, int Width> Mask<T, Width> operator!(const Mask<T, Width>& mask)
+    {
+        Mask<T, Width> result;
+        for (int lane = 0; lane < Width; ++lane) {
+            result.lanes[static_cast<std::size_t>(lane)] = !mask[lane];
+        }
+        return result;
+    }
+
+    template <class T, int Width>
+    Mask<T, Width> operator&&(const Mask<T, Width>& lhs, const Mask<T, Width>& rhs)
+    {
+        Mask<T, Width> result;
+        for (int lane = 0; lane < Width; ++lane) {
+            result.lanes[static_cast<std::size_t>(lane)] = lhs[lane] && rhs[lane];
+        }
+        return result;
+    }
+
+    template <class T, int Width>
+    Mask<T, Width> operator||(const Mask<T, Width>& lhs, const Mask<T, Width>& rhs)
+    {
+        Mask<T, Width> result;
+        for (int lane = 0; lane < Width; ++lane) {
+            result.lanes[static_cast<std::size_t>(lane)] = lhs[lane] || rhs[lane];
+        }
+        return result;
+    }
+
     template <class T, int Width> struct Pack
     {
         static_assert(Width > 0, "SIMD pack width must be positive");
@@ -255,45 +284,109 @@ namespace articulus::simd
         return Pack<T, Width>(lhs) - rhs;
     }
 
-    template <class T, int Width> Mask<T, Width> operator<(const Pack<T, Width>& lhs, T rhs)
+    template <class T, int Width>
+    Mask<T, Width> operator<(const Pack<T, Width>& lhs, const Pack<T, Width>& rhs)
     {
         Mask<T, Width> result;
+#if defined(__AVX2__)
+        if constexpr (Pack<T, Width>::avx_float) {
+            const __m256 comparison = _mm256_cmp_ps(lhs.value, rhs.value, _CMP_LT_OQ);
+            std::array<float, Width> values { };
+            _mm256_storeu_ps(values.data(), comparison);
+            for (int lane = 0; lane < Width; ++lane) {
+                result.lanes[static_cast<std::size_t>(lane)]
+                    = values[static_cast<std::size_t>(lane)] != 0.0F;
+            }
+            return result;
+        } else if constexpr (Pack<T, Width>::avx_double) {
+            const __m256d comparison = _mm256_cmp_pd(lhs.value, rhs.value, _CMP_LT_OQ);
+            std::array<double, Width> values { };
+            _mm256_storeu_pd(values.data(), comparison);
+            for (int lane = 0; lane < Width; ++lane) {
+                result.lanes[static_cast<std::size_t>(lane)]
+                    = values[static_cast<std::size_t>(lane)] != 0.0;
+            }
+            return result;
+        }
+#endif
         for (int lane = 0; lane < Width; ++lane) {
-            result.lanes[static_cast<std::size_t>(lane)] = lhs.lane(lane) < rhs;
+            result.lanes[static_cast<std::size_t>(lane)] = lhs.lane(lane) < rhs.lane(lane);
         }
         return result;
     }
 
-    template <class T, int Width> Mask<T, Width> operator>(const Pack<T, Width>& lhs, T rhs)
+    template <class T, int Width>
+    Mask<T, Width> operator>(const Pack<T, Width>& lhs, const Pack<T, Width>& rhs)
     {
         Mask<T, Width> result;
+#if defined(__AVX2__)
+        if constexpr (Pack<T, Width>::avx_float) {
+            const __m256 comparison = _mm256_cmp_ps(lhs.value, rhs.value, _CMP_GT_OQ);
+            std::array<float, Width> values { };
+            _mm256_storeu_ps(values.data(), comparison);
+            for (int lane = 0; lane < Width; ++lane) {
+                result.lanes[static_cast<std::size_t>(lane)]
+                    = values[static_cast<std::size_t>(lane)] != 0.0F;
+            }
+            return result;
+        } else if constexpr (Pack<T, Width>::avx_double) {
+            const __m256d comparison = _mm256_cmp_pd(lhs.value, rhs.value, _CMP_GT_OQ);
+            std::array<double, Width> values { };
+            _mm256_storeu_pd(values.data(), comparison);
+            for (int lane = 0; lane < Width; ++lane) {
+                result.lanes[static_cast<std::size_t>(lane)]
+                    = values[static_cast<std::size_t>(lane)] != 0.0;
+            }
+            return result;
+        }
+#endif
         for (int lane = 0; lane < Width; ++lane) {
-            result.lanes[static_cast<std::size_t>(lane)] = lhs.lane(lane) > rhs;
+            result.lanes[static_cast<std::size_t>(lane)] = lhs.lane(lane) > rhs.lane(lane);
         }
         return result;
+    }
+
+    template <class T, int Width> Mask<T, Width> operator<(const Pack<T, Width>& lhs, T rhs)
+    {
+        return lhs < Pack<T, Width>(rhs);
+    }
+
+    template <class T, int Width> Mask<T, Width> operator>(const Pack<T, Width>& lhs, T rhs)
+    {
+        return lhs > Pack<T, Width>(rhs);
     }
 
     template <class T, int Width>
     Pack<T, Width> select(const Mask<T, Width>& mask, const Pack<T, Width>& when_true,
         const Pack<T, Width>& when_false)
     {
+#if defined(__AVX2__)
+        if constexpr (Pack<T, Width>::avx_float) {
+            std::array<float, Width> mask_values { };
+            for (int lane = 0; lane < Width; ++lane) {
+                mask_values[static_cast<std::size_t>(lane)] = mask[lane] ? -1.0F : 0.0F;
+            }
+            const __m256 mask_register = _mm256_loadu_ps(mask_values.data());
+            Pack<T, Width> result;
+            result.value = _mm256_blendv_ps(when_false.value, when_true.value, mask_register);
+            return result;
+        } else if constexpr (Pack<T, Width>::avx_double) {
+            std::array<double, Width> mask_values { };
+            for (int lane = 0; lane < Width; ++lane) {
+                mask_values[static_cast<std::size_t>(lane)] = mask[lane] ? -1.0 : 0.0;
+            }
+            const __m256d mask_register = _mm256_loadu_pd(mask_values.data());
+            Pack<T, Width> result;
+            result.value = _mm256_blendv_pd(when_false.value, when_true.value, mask_register);
+            return result;
+        }
+#endif
         std::array<T, Width> values { };
         for (int lane = 0; lane < Width; ++lane) {
             values[static_cast<std::size_t>(lane)]
                 = mask[lane] ? when_true.lane(lane) : when_false.lane(lane);
         }
-        Pack<T, Width> result;
-#if defined(__AVX2__)
-        if constexpr (Pack<T, Width>::avx_float) {
-            result.value = _mm256_loadu_ps(values.data());
-        } else if constexpr (Pack<T, Width>::avx_double) {
-            result.value = _mm256_loadu_pd(values.data());
-        } else
-#endif
-        {
-            result = Pack<T, Width>::load(values.data());
-        }
-        return result;
+        return Pack<T, Width>::load(values.data());
     }
 
     template <class T, int Width> T reduce_sum(const Pack<T, Width>& value)
@@ -348,6 +441,28 @@ namespace articulus::simd
 
 } // namespace articulus::simd
 
+#if defined(ARTICULUS_USE_SLEEF) && defined(__AVX2__)
+
+namespace articulus::simd::detail
+{
+
+    // These declarations deliberately use Articulus' Pack type rather than
+    // exposing SLEEF's vector ABI in a public header. The definitions live in
+    // the private static SIMD math target.
+    Pack<float, 8> sleef_sin(Pack<float, 8> value) noexcept;
+    Pack<float, 8> sleef_cos(Pack<float, 8> value) noexcept;
+    void sleef_sincos(Pack<float, 8> value, Pack<float, 8>& sine, Pack<float, 8>& cosine) noexcept;
+    Pack<float, 8> sleef_atan2(Pack<float, 8> y, Pack<float, 8> x) noexcept;
+    Pack<double, 4> sleef_sin(Pack<double, 4> value) noexcept;
+    Pack<double, 4> sleef_cos(Pack<double, 4> value) noexcept;
+    void sleef_sincos(
+        Pack<double, 4> value, Pack<double, 4>& sine, Pack<double, 4>& cosine) noexcept;
+    Pack<double, 4> sleef_atan2(Pack<double, 4> y, Pack<double, 4> x) noexcept;
+
+} // namespace articulus::simd::detail
+
+#endif
+
 namespace articulus::math
 {
 
@@ -361,27 +476,71 @@ namespace articulus::math
 
     template <class T, int Width> simd::Pack<T, Width> sin(const simd::Pack<T, Width>& value)
     {
-        return simd::unary_math(value, [](T lane) {
-            using std::sin;
-            return sin(lane);
-        });
+#if defined(ARTICULUS_USE_SLEEF) && defined(__AVX2__)
+        if constexpr (std::is_same_v<T, float> && Width == 8) {
+            return simd::detail::sleef_sin(value);
+        } else if constexpr (std::is_same_v<T, double> && Width == 4) {
+            return simd::detail::sleef_sin(value);
+        } else
+#endif
+        {
+            return simd::unary_math(value, [](T lane) {
+                using std::sin;
+                return sin(lane);
+            });
+        }
     }
 
     template <class T, int Width> simd::Pack<T, Width> cos(const simd::Pack<T, Width>& value)
     {
-        return simd::unary_math(value, [](T lane) {
-            using std::cos;
-            return cos(lane);
-        });
+#if defined(ARTICULUS_USE_SLEEF) && defined(__AVX2__)
+        if constexpr (std::is_same_v<T, float> && Width == 8) {
+            return simd::detail::sleef_cos(value);
+        } else if constexpr (std::is_same_v<T, double> && Width == 4) {
+            return simd::detail::sleef_cos(value);
+        } else
+#endif
+        {
+            return simd::unary_math(value, [](T lane) {
+                using std::cos;
+                return cos(lane);
+            });
+        }
+    }
+
+    template <class T, int Width>
+    void sincos(
+        const simd::Pack<T, Width>& value, simd::Pack<T, Width>& sine, simd::Pack<T, Width>& cosine)
+    {
+#if defined(ARTICULUS_USE_SLEEF) && defined(__AVX2__)
+        if constexpr (std::is_same_v<T, float> && Width == 8) {
+            simd::detail::sleef_sincos(value, sine, cosine);
+        } else if constexpr (std::is_same_v<T, double> && Width == 4) {
+            simd::detail::sleef_sincos(value, sine, cosine);
+        } else
+#endif
+        {
+            sine = sin(value);
+            cosine = cos(value);
+        }
     }
 
     template <class T, int Width>
     simd::Pack<T, Width> atan2(const simd::Pack<T, Width>& y, const simd::Pack<T, Width>& x)
     {
-        return simd::binary_math(y, x, [](T lhs, T rhs) {
-            using std::atan2;
-            return atan2(lhs, rhs);
-        });
+#if defined(ARTICULUS_USE_SLEEF) && defined(__AVX2__)
+        if constexpr (std::is_same_v<T, float> && Width == 8) {
+            return simd::detail::sleef_atan2(y, x);
+        } else if constexpr (std::is_same_v<T, double> && Width == 4) {
+            return simd::detail::sleef_atan2(y, x);
+        } else
+#endif
+        {
+            return simd::binary_math(y, x, [](T lhs, T rhs) {
+                using std::atan2;
+                return atan2(lhs, rhs);
+            });
+        }
     }
 
 } // namespace articulus::math

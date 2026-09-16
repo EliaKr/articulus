@@ -26,8 +26,11 @@ The current implementation supports:
 - optional Pinocchio comparison tests using either a pre-built or fetched
   Pinocchio reference build.
 
-The core target is header-only and has no runtime dependency on TinyXML2,
-Eigen, Pinocchio, or any other third-party library.
+The public core API is header-only. When enabled, the CPU SIMD transcendental
+backend adds a private static implementation target and statically links SLEEF
+through the build graph; SLEEF headers and types are not part of the Articulus
+API and no shared SLEEF runtime library is required. Disable it with
+`-DARTICULUS_ENABLE_SLEEF=OFF` for a fully header-only core build.
 
 The detailed implementation contracts, including frame directions, storage
 layouts, manifold conventions, workspace ownership, and current limits, are in
@@ -66,9 +69,27 @@ as `x86-64-v3`. The native setting is intentionally not applied to Debug
 builds.
 
 The dependency resolver defaults to `AUTO`. It searches for installed CMake
-packages and accepts only static TinyXML2, Boost, and Pinocchio targets by
-default. Missing optional dependencies are skipped without downloading
+packages and accepts only static TinyXML2, Boost, Pinocchio, and SLEEF targets
+by default. Missing optional dependencies are skipped without downloading
 anything. Use `-DARTICULUS_BUILD_URDF=OFF` to disable the URDF loader.
+
+The CPU SIMD math backend uses SLEEF for native `Pack<float, 8>` and
+`Pack<double, 4>` transcendental operations when a static SLEEF build is
+available. SLEEF can be fetched and built privately alongside Articulus:
+
+```sh
+cmake -S . -B build-sleef \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DARTICULUS_DEPENDENCY_MODE=FETCH \
+  -DARTICULUS_BUILD_URDF=OFF
+cmake --build build-sleef
+ctest --test-dir build-sleef --output-on-failure
+```
+
+For a pre-built SLEEF archive, provide its package directory through
+`ARTICULUS_SLEEF_DIR` or its include directory and static archive through
+`ARTICULUS_SLEEF_INCLUDE_DIR` and `ARTICULUS_SLEEF_LIBRARY`. If SLEEF is not
+available, the scalar `std` math fallback remains active.
 
 For a reproducible local reference build, use CMake `FetchContent`:
 
@@ -88,9 +109,10 @@ it fetches and builds only those Boost components statically. Eigen is
 header-only, so it is fetched as headers rather than compiled as a library.
 
 Pinocchio and its dependency graph are only needed by the optional comparison
-tests. They can be built once into a private local artifact cache with the
-separate dependency-cache project. The default prefix is inside the build
-tree; it is not `/usr`, `/usr/local`, or the Articulus install prefix:
+tests. SLEEF, used by the CPU SIMD backend, can be cached in the same way. They
+can be built once into a private local artifact cache with the separate
+dependency-cache project. The default prefix is inside the build tree; it is
+not `/usr`, `/usr/local`, or the Articulus install prefix:
 
 ```sh
 cmake -S cmake/dependencies -B build-dependencies \
@@ -98,6 +120,11 @@ cmake -S cmake/dependencies -B build-dependencies \
   -DARTICULUS_DEPENDENCY_CACHE_PREFIX=$PWD/build-dependencies/prefix
 cmake --build build-dependencies
 ```
+
+This builds static dependency artifacts under
+`build-dependencies/prefix`, including SLEEF when
+`ARTICULUS_CACHE_BUILD_SLEEF=ON` (the default). Use a different private
+directory by changing `ARTICULUS_DEPENDENCY_CACHE_PREFIX`.
 
 Then reuse those private artifacts and run the Pinocchio comparison tests:
 
@@ -115,7 +142,9 @@ ctest --test-dir build-prebuilt-pinocchio --output-on-failure
 ```
 
 The cache project has no public package-install step. Its prefix is simply a
-private directory containing static CMake package artifacts. To build the
+private directory containing static CMake package artifacts, including
+`include/sleef.h`, `lib/libsleef.a`, and the SLEEF package files when SLEEF is
+enabled. To build the
 Pinocchio comparison tests against it, configure the main project with
 `ARTICULUS_BUILD_PINOCCHIO_TESTS=ON` and the same
 `ARTICULUS_PREBUILT_PREFIX`. If no static system Boost is available, the cache

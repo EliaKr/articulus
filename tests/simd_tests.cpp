@@ -35,6 +35,60 @@ namespace
         }
     }
 
+    template <class T, int Width> void test_pack_transcendental_math()
+    {
+        const T pi = articulus::math::constants<T>::pi;
+        const T angles[8] = { T(0), T(0.125), T(-0.75), pi / T(2), -pi / T(2), pi - T(1e-4),
+            -pi + T(1e-4), T(1000.25) };
+        const T y_values[8] = { T(0), T(1), T(-1), T(1), T(-1), T(0.25), T(-0.25), T(3) };
+        const T x_values[8] = { T(1), T(1), T(1), T(-1), T(-1), T(-0.5), T(-0.5), T(-7) };
+        std::vector<T> input(static_cast<std::size_t>(Width));
+        std::vector<T> y_input(static_cast<std::size_t>(Width));
+        std::vector<T> x_input(static_cast<std::size_t>(Width));
+        std::vector<T> sine(static_cast<std::size_t>(Width));
+        std::vector<T> cosine(static_cast<std::size_t>(Width));
+        std::vector<T> sincos_sine(static_cast<std::size_t>(Width));
+        std::vector<T> sincos_cosine(static_cast<std::size_t>(Width));
+        std::vector<T> tangent(static_cast<std::size_t>(Width));
+        for (int lane = 0; lane < Width; ++lane) {
+            input[static_cast<std::size_t>(lane)] = angles[lane % 8];
+            y_input[static_cast<std::size_t>(lane)] = y_values[lane % 8];
+            x_input[static_cast<std::size_t>(lane)] = x_values[lane % 8];
+        }
+
+        const auto packed_input = articulus::simd::Pack<T, Width>::load(input.data());
+        articulus::math::sin(packed_input).store(sine.data());
+        articulus::math::cos(packed_input).store(cosine.data());
+        articulus::simd::Pack<T, Width> packed_sine;
+        articulus::simd::Pack<T, Width> packed_cosine;
+        articulus::math::sincos(packed_input, packed_sine, packed_cosine);
+        packed_sine.store(sincos_sine.data());
+        packed_cosine.store(sincos_cosine.data());
+        articulus::math::atan2(articulus::simd::Pack<T, Width>::load(y_input.data()),
+            articulus::simd::Pack<T, Width>::load(x_input.data()))
+            .store(tangent.data());
+
+        const T tolerance = std::is_same_v<T, float> ? T(3e-6) : T(3e-13);
+        for (int lane = 0; lane < Width; ++lane) {
+            using std::atan2;
+            using std::cos;
+            using std::sin;
+            expect_near(sine[static_cast<std::size_t>(lane)],
+                sin(input[static_cast<std::size_t>(lane)]), tolerance, "SIMD sine mismatch");
+            expect_near(cosine[static_cast<std::size_t>(lane)],
+                cos(input[static_cast<std::size_t>(lane)]), tolerance, "SIMD cosine mismatch");
+            expect_near(sincos_sine[static_cast<std::size_t>(lane)],
+                sin(input[static_cast<std::size_t>(lane)]), tolerance, "SIMD sincos sine mismatch");
+            expect_near(sincos_cosine[static_cast<std::size_t>(lane)],
+                cos(input[static_cast<std::size_t>(lane)]), tolerance,
+                "SIMD sincos cosine mismatch");
+            expect_near(tangent[static_cast<std::size_t>(lane)],
+                atan2(y_input[static_cast<std::size_t>(lane)],
+                    x_input[static_cast<std::size_t>(lane)]),
+                tolerance, "SIMD atan2 mismatch");
+        }
+    }
+
     template <class T> articulus::Model<T> make_test_model()
     {
         articulus::Model<T> model;
@@ -84,6 +138,9 @@ namespace
         const int so3 = model.q_index()[5];
         const int se2 = model.q_index()[6];
         const int se3 = model.q_index()[7];
+        const T pi = articulus::math::constants<T>::pi;
+        const T edge_delta = T(4) * articulus::math::constants<T>::sqrt_epsilon;
+        const auto rotation_axis = articulus::Vec3<T> { T(1), T(2), T(3) }.normalized();
 
         for (int environment = 0; environment < batch_size; ++environment) {
             std::vector<T> q_lane(static_cast<std::size_t>(nq));
@@ -92,22 +149,24 @@ namespace
             const T scale = T(environment + 1);
             q_lane[revolute] = T(0.1) * scale;
             q_lane[prismatic] = T(-0.05) * scale;
-            q_lane[continuous] = T(0.2) * scale;
-            q_lane[so2] = T(-0.15) * scale;
-            const auto so3_rotation = articulus::Quaternion<T>::exp(
-                { T(0.01) * scale, T(-0.02) * scale, T(0.015) * scale });
+            const T group_angle = environment == 0
+                ? pi - edge_delta
+                : (environment == 1 ? edge_delta : T(0.2) * scale);
+            q_lane[continuous] = environment == 0 ? -group_angle : group_angle;
+            q_lane[so2] = environment == 0 ? group_angle : -group_angle;
+            const auto so3_rotation = articulus::Quaternion<T>::exp(rotation_axis * group_angle);
             q_lane[so3] = so3_rotation.w;
             q_lane[so3 + 1] = so3_rotation.x;
             q_lane[so3 + 2] = so3_rotation.y;
             q_lane[so3 + 3] = so3_rotation.z;
             q_lane[se2] = T(0.03) * scale;
             q_lane[se2 + 1] = T(-0.02) * scale;
-            q_lane[se2 + 2] = T(0.04) * scale;
+            q_lane[se2 + 2] = group_angle;
             q_lane[se3] = T(0.05) * scale;
             q_lane[se3 + 1] = T(-0.03) * scale;
             q_lane[se3 + 2] = T(0.02) * scale;
             const auto se3_rotation = articulus::Quaternion<T>::exp(
-                { T(-0.015) * scale, T(0.01) * scale, T(0.02) * scale });
+                rotation_axis * (environment == 0 ? -group_angle : group_angle));
             q_lane[se3 + 3] = se3_rotation.w;
             q_lane[se3 + 4] = se3_rotation.x;
             q_lane[se3 + 5] = se3_rotation.y;
@@ -148,16 +207,61 @@ namespace
         articulus::simd::Workspace<T, Width> workspace(model, batch_size);
         std::vector<T> actual(q_count);
         articulus::simd::integrate(model, workspace, q.data(), v.data(), T(0.025), actual.data());
-        for (std::size_t index = 0; index < q_count; ++index) {
-            expect_near(actual[index], expected_next[index], T(3e-5),
-                "SIMD configuration integrate mismatch");
+        for (int environment = 0; environment < batch_size; ++environment) {
+            T so3_dot { };
+            T se3_dot { };
+            for (int coordinate = 0; coordinate < 4; ++coordinate) {
+                so3_dot
+                    += actual[static_cast<std::size_t>(so3 + coordinate) * batch_size + environment]
+                    * expected_next[static_cast<std::size_t>(so3 + coordinate) * batch_size
+                        + environment];
+                se3_dot += actual[static_cast<std::size_t>(se3 + 3 + coordinate) * batch_size
+                               + environment]
+                    * expected_next[static_cast<std::size_t>(se3 + 3 + coordinate) * batch_size
+                        + environment];
+            }
+            const T so3_sign = so3_dot < T(0) ? T(-1) : T(1);
+            const T se3_sign = se3_dot < T(0) ? T(-1) : T(1);
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                const T sign = coordinate >= so3 && coordinate < so3 + 4
+                    ? so3_sign
+                    : (coordinate >= se3 + 3 && coordinate < se3 + 7 ? se3_sign : T(1));
+                expect_near(actual[static_cast<std::size_t>(coordinate) * batch_size + environment],
+                    sign
+                        * expected_next[static_cast<std::size_t>(coordinate) * batch_size
+                            + environment],
+                    T(3e-5), "SIMD configuration integrate mismatch");
+            }
         }
 
         articulus::simd::interpolate(
             model, workspace, q.data(), expected_next.data(), T(0.5), actual.data());
-        for (std::size_t index = 0; index < q_count; ++index) {
-            expect_near(actual[index], expected_interpolation[index], T(3e-5),
-                "SIMD configuration interpolate mismatch");
+        for (int environment = 0; environment < batch_size; ++environment) {
+            T so3_dot { };
+            T se3_dot { };
+            for (int coordinate = 0; coordinate < 4; ++coordinate) {
+                so3_dot
+                    += actual[static_cast<std::size_t>(so3 + coordinate) * batch_size + environment]
+                    * expected_interpolation[static_cast<std::size_t>(so3 + coordinate) * batch_size
+                        + environment];
+                se3_dot += actual[static_cast<std::size_t>(se3 + 3 + coordinate) * batch_size
+                               + environment]
+                    * expected_interpolation[static_cast<std::size_t>(se3 + 3 + coordinate)
+                            * batch_size
+                        + environment];
+            }
+            const T so3_sign = so3_dot < T(0) ? T(-1) : T(1);
+            const T se3_sign = se3_dot < T(0) ? T(-1) : T(1);
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                const T sign = coordinate >= so3 && coordinate < so3 + 4
+                    ? so3_sign
+                    : (coordinate >= se3 + 3 && coordinate < se3 + 7 ? se3_sign : T(1));
+                expect_near(actual[static_cast<std::size_t>(coordinate) * batch_size + environment],
+                    sign
+                        * expected_interpolation[static_cast<std::size_t>(coordinate) * batch_size
+                            + environment],
+                    T(3e-5), "SIMD configuration interpolate mismatch");
+            }
         }
 
         std::vector<T> actual_difference(v_count);
@@ -219,6 +323,10 @@ int main()
     try {
         test_pack_arithmetic<float, articulus::simd::native_width_v<float>>();
         test_pack_arithmetic<double, articulus::simd::native_width_v<double>>();
+        test_pack_transcendental_math<float, articulus::simd::native_width_v<float>>();
+        test_pack_transcendental_math<double, articulus::simd::native_width_v<double>>();
+        test_pack_transcendental_math<float, 1>();
+        test_pack_transcendental_math<double, 1>();
         const articulus::Model<float> float_model = make_test_model<float>();
         test_configuration_batch<float, articulus::simd::native_width_v<float>>(float_model);
         test_configuration_batch<float, 1>(float_model);

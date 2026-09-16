@@ -38,6 +38,7 @@ option(ARTICULUS_CACHE_BUILD_TINYXML2 "Build TinyXML2 into the private cache" ON
 option(ARTICULUS_CACHE_BUILD_EIGEN "Build/install Eigen into the private cache" ON)
 option(ARTICULUS_CACHE_BUILD_URDF "Build urdfdom dependencies into the private cache" ON)
 option(ARTICULUS_CACHE_BUILD_PINOCCHIO "Build Pinocchio into the private cache" ON)
+option(ARTICULUS_CACHE_BUILD_SLEEF "Build SLEEF into the private cache" ON)
 option(ARTICULUS_CACHE_USE_SYSTEM_BOOST
     "Reuse static system Boost when available" ON)
 option(ARTICULUS_CACHE_BUILD_BOOST
@@ -63,6 +64,8 @@ set(ARTICULUS_CACHE_URDFDOM_SOURCE_DIR "" CACHE PATH
     "Use an existing urdfdom source tree instead of cloning it")
 set(ARTICULUS_CACHE_PINOCCHIO_SOURCE_DIR "" CACHE PATH
     "Use an existing Pinocchio source tree instead of cloning it")
+set(ARTICULUS_CACHE_SLEEF_SOURCE_DIR "" CACHE PATH
+    "Use an existing SLEEF source tree instead of cloning it")
 
 set(ARTICULUS_CACHE_TINYXML2_GIT_REPOSITORY
     "https://github.com/leethomason/tinyxml2.git" CACHE STRING "TinyXML2 repository")
@@ -85,6 +88,9 @@ set(ARTICULUS_CACHE_URDFDOM_GIT_TAG "5.1.2" CACHE STRING "urdfdom git tag")
 set(ARTICULUS_CACHE_PINOCCHIO_GIT_REPOSITORY
     "https://github.com/stack-of-tasks/pinocchio.git" CACHE STRING "Pinocchio repository")
 set(ARTICULUS_CACHE_PINOCCHIO_GIT_TAG "v4.1.0" CACHE STRING "Pinocchio git tag")
+set(ARTICULUS_CACHE_SLEEF_GIT_REPOSITORY
+    "https://github.com/shibatch/sleef.git" CACHE STRING "SLEEF repository")
+set(ARTICULUS_CACHE_SLEEF_GIT_TAG "3.7" CACHE STRING "SLEEF git tag")
 
 set(_articulus_cache_common_cmake_args
     -DCMAKE_INSTALL_PREFIX:PATH=${ARTICULUS_DEPENDENCY_CACHE_PREFIX}
@@ -204,6 +210,30 @@ function(_articulus_cache_add_project name)
 endfunction()
 
 set(_articulus_cache_targets)
+
+if(ARTICULUS_CACHE_BUILD_SLEEF)
+    _articulus_cache_add_project(sleef
+        SOURCE_DIR "${ARTICULUS_CACHE_SLEEF_SOURCE_DIR}"
+        GIT_REPOSITORY "${ARTICULUS_CACHE_SLEEF_GIT_REPOSITORY}"
+        GIT_TAG "${ARTICULUS_CACHE_SLEEF_GIT_TAG}"
+        CMAKE_ARGS
+            -DSLEEF_BUILD_LIBM:BOOL=ON
+            -DSLEEF_BUILD_DFT:BOOL=OFF
+            -DSLEEF_BUILD_QUAD:BOOL=OFF
+            -DSLEEF_BUILD_TESTS:BOOL=OFF
+            -DSLEEF_ENABLE_TESTER:BOOL=OFF
+            -DSLEEF_ENABLE_TESTER4:BOOL=OFF
+            -DSLEEF_ENABLE_MPFR:BOOL=OFF
+            -DSLEEF_ENABLE_TLFLOAT:BOOL=OFF
+            -DSLEEF_ENABLE_OPENMP:BOOL=OFF
+            -DSLEEF_ENABLE_SSL:BOOL=OFF
+            -DSLEEF_ENABLE_FFTW:BOOL=OFF
+            -DSLEEF_ENABLE_AVX2:BOOL=ON
+            -DSLEEF_ENABLE_AVX512F:BOOL=OFF
+            -DSLEEF_ENABLE_SSE2:BOOL=OFF
+            -DSLEEF_SHOW_CONFIG:BOOL=OFF)
+    list(APPEND _articulus_cache_targets articulus_dep_sleef)
+endif()
 
 if(ARTICULUS_CACHE_BUILD_TINYXML2)
     _articulus_cache_add_project(tinyxml2

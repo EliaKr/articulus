@@ -1,0 +1,70 @@
+#include <articulus/simd/pack.hpp>
+
+#if defined(__AVX2__)
+
+#include <immintrin.h>
+#include <sleef.h>
+
+namespace articulus::simd::detail
+{
+
+    Pack<float, 8> sleef_sin(Pack<float, 8> value) noexcept
+    {
+        Pack<float, 8> result;
+        result.value = Sleef_sinf8_u10(value.value);
+        return result;
+    }
+
+    Pack<float, 8> sleef_cos(Pack<float, 8> value) noexcept
+    {
+        Pack<float, 8> result;
+        result.value = Sleef_cosf8_u10(value.value);
+        return result;
+    }
+
+    void sleef_sincos(Pack<float, 8> value, Pack<float, 8>& sine, Pack<float, 8>& cosine) noexcept
+    {
+        const Sleef___m256_2 result = Sleef_sincosf8_u10(value.value);
+        sine.value = result.x;
+        cosine.value = result.y;
+    }
+
+    Pack<float, 8> sleef_atan2(Pack<float, 8> y, Pack<float, 8> x) noexcept
+    {
+        Pack<float, 8> result;
+        result.value = Sleef_atan2f8_u10(y.value, x.value);
+        return result;
+    }
+
+    Pack<double, 4> sleef_sin(Pack<double, 4> value) noexcept
+    {
+        Pack<double, 4> result;
+        result.value = Sleef_sind4_u10(value.value);
+        return result;
+    }
+
+    Pack<double, 4> sleef_cos(Pack<double, 4> value) noexcept
+    {
+        Pack<double, 4> result;
+        result.value = Sleef_cosd4_u10(value.value);
+        return result;
+    }
+
+    void sleef_sincos(
+        Pack<double, 4> value, Pack<double, 4>& sine, Pack<double, 4>& cosine) noexcept
+    {
+        const Sleef___m256d_2 result = Sleef_sincosd4_u10(value.value);
+        sine.value = result.x;
+        cosine.value = result.y;
+    }
+
+    Pack<double, 4> sleef_atan2(Pack<double, 4> y, Pack<double, 4> x) noexcept
+    {
+        Pack<double, 4> result;
+        result.value = Sleef_atan2d4_u10(y.value, x.value);
+        return result;
+    }
+
+} // namespace articulus::simd::detail
+
+#endif

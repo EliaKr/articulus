@@ -2,6 +2,7 @@
 
 #include <articulus/algorithm/configuration.hpp>
 #include <articulus/batch/simd/workspace.hpp>
+#include <articulus/simd/manifold.hpp>
 
 #include <array>
 #include <cstddef>
@@ -90,31 +91,59 @@ namespace articulus::simd
         void integrate_joint(const Joint& joint, const Pack<T, Width>* q, const Pack<T, Width>* v,
             T dt, Pack<T, Width>* q_next)
         {
+            using P = Pack<T, Width>;
             if constexpr (is_euclidean_joint_v<T, Joint>) {
                 for (int coordinate = 0; coordinate < joint.nq(); ++coordinate) {
                     q_next[coordinate] = q[coordinate] + v[coordinate] * dt;
                 }
+            } else if constexpr (std::is_same_v<Joint, ContinuousRotationJoint<T>>
+                || std::is_same_v<Joint, SO2Joint<T>>) {
+                q_next[0] = packed_so2_log(q[0] + v[0] * dt);
+            } else if constexpr (std::is_same_v<Joint, SO3Joint<T>>) {
+                const PackedQuaternion<T, Width> current = packed_quaternion_normalized(
+                    PackedQuaternion<T, Width> { q[0], q[1], q[2], q[3] });
+                const PackedQuaternion<T, Width> increment = packed_quaternion_exp(
+                    PackedVec3<T, Width> { v[0] * dt, v[1] * dt, v[2] * dt });
+                const PackedQuaternion<T, Width> next = current * increment;
+                q_next[0] = next.w;
+                q_next[1] = next.x;
+                q_next[2] = next.y;
+                q_next[3] = next.z;
+            } else if constexpr (std::is_same_v<Joint, SE2Joint<T>>) {
+                const P angle_increment = v[0] * dt;
+                const PackedVec2<T, Width> local_translation = packed_se2_exp_translation(
+                    angle_increment, PackedVec2<T, Width> { v[1] * dt, v[2] * dt });
+                P sine;
+                P cosine;
+                math::sincos(q[2], sine, cosine);
+                q_next[0] = q[0] + cosine * local_translation.x - sine * local_translation.y;
+                q_next[1] = q[1] + sine * local_translation.x + cosine * local_translation.y;
+                q_next[2] = packed_so2_log(q[2] + angle_increment);
+            } else if constexpr (std::is_same_v<Joint, SE3Joint<T>>) {
+                const PackedQuaternion<T, Width> current = packed_quaternion_normalized(
+                    PackedQuaternion<T, Width> { q[3], q[4], q[5], q[6] });
+                const PackedVec3<T, Width> angular { v[0] * dt, v[1] * dt, v[2] * dt };
+                const PackedVec3<T, Width> local_translation { v[3] * dt, v[4] * dt, v[5] * dt };
+                const PackedVec3<T, Width> translated
+                    = packed_so3_left_jacobian_apply(angular, local_translation);
+                const Mat3<P> rotation = packed_quaternion_matrix(current);
+                const PackedVec3<T, Width> world_translation = rotation * translated;
+                const PackedQuaternion<T, Width> next = current * packed_quaternion_exp(angular);
+                q_next[0] = q[0] + world_translation.x;
+                q_next[1] = q[1] + world_translation.y;
+                q_next[2] = q[2] + world_translation.z;
+                q_next[3] = next.w;
+                q_next[4] = next.x;
+                q_next[5] = next.y;
+                q_next[6] = next.z;
             } else {
-                std::array<std::array<T, Width>, 7> output { };
-                for (int lane = 0; lane < Width; ++lane) {
-                    T q_lane[7] { };
-                    T v_lane[6] { };
-                    T next_lane[7] { };
-                    for (int coordinate = 0; coordinate < joint.nq(); ++coordinate) {
-                        q_lane[coordinate] = q[coordinate].lane(lane);
-                    }
-                    for (int coordinate = 0; coordinate < joint.nv(); ++coordinate) {
-                        v_lane[coordinate] = v[coordinate].lane(lane);
-                    }
-                    joint.integrate(q_lane, v_lane, dt, next_lane);
-                    for (int coordinate = 0; coordinate < joint.nq(); ++coordinate) {
-                        output[static_cast<std::size_t>(coordinate)][static_cast<std::size_t>(lane)]
-                            = next_lane[coordinate];
-                    }
-                }
-                for (int coordinate = 0; coordinate < joint.nq(); ++coordinate) {
-                    q_next[coordinate] = Pack<T, Width>::load(output[coordinate].data());
-                }
+                static_assert(
+                    std::is_same_v<Joint, FixedJoint<T>>, "Unhandled SIMD joint configuration");
+                (void)joint;
+                (void)q;
+                (void)v;
+                (void)dt;
+                (void)q_next;
             }
         }
 
@@ -122,29 +151,63 @@ namespace articulus::simd
         void difference_joint(const Joint& joint, const Pack<T, Width>* q_from,
             const Pack<T, Width>* q_to, Pack<T, Width>* tangent)
         {
+            using P = Pack<T, Width>;
             if constexpr (is_euclidean_joint_v<T, Joint>) {
                 for (int coordinate = 0; coordinate < joint.nv(); ++coordinate) {
                     tangent[coordinate] = q_to[coordinate] - q_from[coordinate];
                 }
+            } else if constexpr (std::is_same_v<Joint, ContinuousRotationJoint<T>>
+                || std::is_same_v<Joint, SO2Joint<T>>) {
+                tangent[0] = packed_so2_log(q_to[0] - q_from[0]);
+            } else if constexpr (std::is_same_v<Joint, SO3Joint<T>>) {
+                const PackedQuaternion<T, Width> from { q_from[0], q_from[1], q_from[2],
+                    q_from[3] };
+                const PackedQuaternion<T, Width> to { q_to[0], q_to[1], q_to[2], q_to[3] };
+                const PackedVec3<T, Width> value
+                    = packed_quaternion_log_vector(from.conjugate() * to);
+                tangent[0] = value.x;
+                tangent[1] = value.y;
+                tangent[2] = value.z;
+            } else if constexpr (std::is_same_v<Joint, SE2Joint<T>>) {
+                const P angle = packed_so2_log(q_to[2] - q_from[2]);
+                P sine;
+                P cosine;
+                math::sincos(q_from[2], sine, cosine);
+                const P delta_x = q_to[0] - q_from[0];
+                const P delta_y = q_to[1] - q_from[1];
+                const PackedVec2<T, Width> relative_translation { cosine * delta_x + sine * delta_y,
+                    -sine * delta_x + cosine * delta_y };
+                const Twist3<P> value = packed_se2_log(angle, relative_translation);
+                tangent[0] = value.angular;
+                tangent[1] = value.linear.x;
+                tangent[2] = value.linear.y;
+            } else if constexpr (std::is_same_v<Joint, SE3Joint<T>>) {
+                const PackedQuaternion<T, Width> from { q_from[3], q_from[4], q_from[5],
+                    q_from[6] };
+                const PackedQuaternion<T, Width> to { q_to[3], q_to[4], q_to[5], q_to[6] };
+                const PackedQuaternion<T, Width> from_normalized
+                    = packed_quaternion_normalized(from);
+                const Mat3<P> from_rotation = packed_quaternion_matrix(from_normalized);
+                const PackedVec3<T, Width> delta_translation { q_to[0] - q_from[0],
+                    q_to[1] - q_from[1], q_to[2] - q_from[2] };
+                const PackedVec3<T, Width> relative_translation
+                    = from_rotation.transpose() * delta_translation;
+                const Twist6<P> value
+                    = packed_se3_log(packed_quaternion_matrix(from_normalized.conjugate() * to),
+                        relative_translation);
+                tangent[0] = value.angular.x;
+                tangent[1] = value.angular.y;
+                tangent[2] = value.angular.z;
+                tangent[3] = value.linear.x;
+                tangent[4] = value.linear.y;
+                tangent[5] = value.linear.z;
             } else {
-                std::array<std::array<T, Width>, 6> output { };
-                for (int lane = 0; lane < Width; ++lane) {
-                    T from_lane[7] { };
-                    T to_lane[7] { };
-                    T tangent_lane[6] { };
-                    for (int coordinate = 0; coordinate < joint.nq(); ++coordinate) {
-                        from_lane[coordinate] = q_from[coordinate].lane(lane);
-                        to_lane[coordinate] = q_to[coordinate].lane(lane);
-                    }
-                    joint.difference(from_lane, to_lane, tangent_lane);
-                    for (int coordinate = 0; coordinate < joint.nv(); ++coordinate) {
-                        output[static_cast<std::size_t>(coordinate)][static_cast<std::size_t>(lane)]
-                            = tangent_lane[coordinate];
-                    }
-                }
-                for (int coordinate = 0; coordinate < joint.nv(); ++coordinate) {
-                    tangent[coordinate] = Pack<T, Width>::load(output[coordinate].data());
-                }
+                static_assert(
+                    std::is_same_v<Joint, FixedJoint<T>>, "Unhandled SIMD joint difference");
+                (void)joint;
+                (void)q_from;
+                (void)q_to;
+                (void)tangent;
             }
         }
 
@@ -338,36 +401,8 @@ namespace articulus::simd
                 detail::load_joint(q_to, qi, batch_size, base, to, joint.nq());
                 std::visit(
                     [&](const auto& value) {
-                        if constexpr (detail::is_euclidean_joint_v<T,
-                                          std::decay_t<decltype(value)>>) {
-                            for (int coordinate = 0; coordinate < value.nq(); ++coordinate) {
-                                interpolated[coordinate] = from[coordinate]
-                                    + (to[coordinate] - from[coordinate]) * alpha;
-                            }
-                        } else {
-                            std::array<std::array<T, Width>, 7> output { };
-                            for (int lane = 0; lane < Width; ++lane) {
-                                T from_lane[7] { };
-                                T to_lane[7] { };
-                                T output_lane[7] { };
-                                T tangent_lane[6] { };
-                                for (int coordinate = 0; coordinate < value.nq(); ++coordinate) {
-                                    from_lane[coordinate] = from[coordinate].lane(lane);
-                                    to_lane[coordinate] = to[coordinate].lane(lane);
-                                }
-                                value.difference(from_lane, to_lane, tangent_lane);
-                                value.integrate(from_lane, tangent_lane, alpha, output_lane);
-                                for (int coordinate = 0; coordinate < value.nq(); ++coordinate) {
-                                    output[static_cast<std::size_t>(coordinate)]
-                                          [static_cast<std::size_t>(lane)]
-                                        = output_lane[coordinate];
-                                }
-                            }
-                            for (int coordinate = 0; coordinate < value.nq(); ++coordinate) {
-                                interpolated[coordinate]
-                                    = Pack<T, Width>::load(output[coordinate].data());
-                            }
-                        }
+                        detail::difference_joint(value, from, to, tangent);
+                        detail::integrate_joint(value, from, tangent, alpha, interpolated);
                     },
                     joint.model);
                 detail::store_joint(q_interpolated, qi, batch_size, base, interpolated, joint.nq());

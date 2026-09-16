@@ -225,6 +225,175 @@ function(_articulus_find_tinyxml2)
     endif()
 endfunction()
 
+function(_articulus_find_sleef)
+    if(ARTICULUS_PREBUILT_PREFIX)
+        foreach(_articulus_package_dir
+                "${ARTICULUS_PREBUILT_PREFIX}/lib/cmake/sleef"
+                "${ARTICULUS_PREBUILT_PREFIX}/lib64/cmake/sleef"
+                "${ARTICULUS_PREBUILT_PREFIX}/lib/sleef/cmake")
+            if(IS_DIRECTORY "${_articulus_package_dir}")
+                list(PREPEND CMAKE_PREFIX_PATH "${_articulus_package_dir}")
+            endif()
+        endforeach()
+    endif()
+    if(ARTICULUS_SLEEF_DIR)
+        set(sleef_DIR "${ARTICULUS_SLEEF_DIR}")
+        list(PREPEND CMAKE_PREFIX_PATH "${ARTICULUS_SLEEF_DIR}")
+    endif()
+    if(ARTICULUS_PREBUILT_PREFIX)
+        list(PREPEND CMAKE_PREFIX_PATH "${ARTICULUS_PREBUILT_PREFIX}")
+    endif()
+
+    find_package(sleef CONFIG QUIET)
+    set(_sleef_target "")
+    foreach(_candidate sleef::sleef SLEEF::sleef SLEEF::SLEEF)
+        if(TARGET "${_candidate}")
+            set(_sleef_target "${_candidate}")
+            break()
+        endif()
+    endforeach()
+    set(_sleef_include_dir "${ARTICULUS_SLEEF_INCLUDE_DIR}")
+    if(NOT _sleef_include_dir AND ARTICULUS_PREBUILT_PREFIX)
+        find_path(_sleef_include_dir
+            NAMES sleef.h
+            PATHS "${ARTICULUS_PREBUILT_PREFIX}/include"
+            NO_DEFAULT_PATH NO_CACHE)
+    endif()
+    if(NOT _sleef_include_dir AND ARTICULUS_SLEEF_DIR)
+        get_filename_component(_sleef_config_parent
+            "${ARTICULUS_SLEEF_DIR}" DIRECTORY)
+        get_filename_component(_sleef_config_prefix
+            "${_sleef_config_parent}/../.." ABSOLUTE)
+        find_path(_sleef_include_dir
+            NAMES sleef.h
+            PATHS "${_sleef_config_prefix}/include"
+            NO_DEFAULT_PATH NO_CACHE)
+    endif()
+    set(_sleef_search_paths)
+    if(_sleef_target)
+        _articulus_target_is_static("${_sleef_target}" _sleef_static)
+        if(_sleef_static OR NOT ARTICULUS_REQUIRE_STATIC_DEPENDENCIES)
+            set(ARTICULUS_SLEEF_TARGET "${_sleef_target}" PARENT_SCOPE)
+            if(_sleef_include_dir)
+                set(ARTICULUS_SLEEF_INCLUDE_DIR
+                    "${_sleef_include_dir}" PARENT_SCOPE)
+            endif()
+            if(NOT _sleef_static)
+                message(WARNING "Using a non-static SLEEF target")
+            endif()
+            return()
+        endif()
+        message(STATUS "Ignoring non-static SLEEF target")
+
+        # Some package configurations export the shared archive as the
+        # default target even when a static archive is installed alongside it.
+        # Keep its location as a hint for the archive-only search below.
+        foreach(_location_property
+                IMPORTED_LOCATION_RELEASE
+                IMPORTED_LOCATION_RELWITHDEBINFO
+                IMPORTED_LOCATION_MINSIZEREL
+                IMPORTED_LOCATION_DEBUG
+                IMPORTED_LOCATION_NOCONFIG
+                IMPORTED_LOCATION)
+            get_target_property(_location "${_sleef_target}" "${_location_property}")
+            if(_location AND NOT _location MATCHES "NOTFOUND")
+                get_filename_component(_sleef_target_library_dir
+                    "${_location}" DIRECTORY)
+                list(APPEND _sleef_search_paths "${_sleef_target_library_dir}")
+                break()
+            endif()
+        endforeach()
+    endif()
+
+    # Support a pre-built archive without requiring a SLEEF package config.
+    # Restrict the search suffixes so a shared system library can never be
+    # selected when static dependencies are required.
+    if(ARTICULUS_SLEEF_LIBRARY)
+        get_filename_component(_sleef_library_dir
+            "${ARTICULUS_SLEEF_LIBRARY}" DIRECTORY)
+        list(APPEND _sleef_search_paths "${_sleef_library_dir}")
+    endif()
+    if(ARTICULUS_PREBUILT_PREFIX)
+        list(APPEND _sleef_search_paths
+            "${ARTICULUS_PREBUILT_PREFIX}/lib"
+            "${ARTICULUS_PREBUILT_PREFIX}/lib64")
+    endif()
+    set(_sleef_saved_suffixes "${CMAKE_FIND_LIBRARY_SUFFIXES}")
+    set(CMAKE_FIND_LIBRARY_SUFFIXES .a .lib)
+    if(ARTICULUS_SLEEF_LIBRARY)
+        set(_sleef_static_library "${ARTICULUS_SLEEF_LIBRARY}")
+    else()
+        find_library(_sleef_static_library
+            NAMES sleef libsleef
+            PATHS ${_sleef_search_paths}
+            NO_DEFAULT_PATH NO_CACHE)
+    endif()
+    set(CMAKE_FIND_LIBRARY_SUFFIXES "${_sleef_saved_suffixes}")
+
+    if(_sleef_static_library AND _sleef_include_dir)
+        if(NOT TARGET articulus_prebuilt_sleef)
+            add_library(articulus_prebuilt_sleef STATIC IMPORTED GLOBAL)
+            add_library(articulus::prebuilt_sleef ALIAS articulus_prebuilt_sleef)
+            set_target_properties(articulus_prebuilt_sleef PROPERTIES
+                IMPORTED_LOCATION "${_sleef_static_library}"
+                INTERFACE_INCLUDE_DIRECTORIES "${_sleef_include_dir}")
+            if(UNIX AND NOT APPLE)
+                set_property(TARGET articulus_prebuilt_sleef APPEND PROPERTY
+                    INTERFACE_LINK_LIBRARIES m)
+            endif()
+        endif()
+        set(ARTICULUS_SLEEF_TARGET articulus::prebuilt_sleef PARENT_SCOPE)
+        set(ARTICULUS_SLEEF_INCLUDE_DIR "${_sleef_include_dir}" PARENT_SCOPE)
+        message(STATUS "Using static SLEEF archive: ${_sleef_static_library}")
+    endif()
+endfunction()
+
+function(_articulus_fetch_sleef)
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+    set(SLEEF_BUILD_LIBM ON CACHE BOOL "" FORCE)
+    set(SLEEF_BUILD_DFT OFF CACHE BOOL "" FORCE)
+    set(SLEEF_BUILD_QUAD OFF CACHE BOOL "" FORCE)
+    set(SLEEF_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(SLEEF_ENABLE_TESTER OFF CACHE BOOL "" FORCE)
+    set(SLEEF_ENABLE_TESTER4 OFF CACHE BOOL "" FORCE)
+    set(SLEEF_ENABLE_MPFR OFF CACHE BOOL "" FORCE)
+    set(SLEEF_ENABLE_TLFLOAT OFF CACHE BOOL "" FORCE)
+    set(SLEEF_ENABLE_OPENMP OFF CACHE BOOL "" FORCE)
+    set(SLEEF_ENABLE_SSL OFF CACHE BOOL "" FORCE)
+    set(SLEEF_ENABLE_FFTW OFF CACHE BOOL "" FORCE)
+    set(SLEEF_ENABLE_AVX2 ON CACHE BOOL "" FORCE)
+    set(SLEEF_ENABLE_AVX512F OFF CACHE BOOL "" FORCE)
+    set(SLEEF_ENABLE_SSE2 OFF CACHE BOOL "" FORCE)
+    set(SLEEF_SHOW_CONFIG OFF CACHE BOOL "" FORCE)
+
+    FetchContent_Declare(
+        sleef
+        GIT_REPOSITORY "${ARTICULUS_SLEEF_GIT_REPOSITORY}"
+        GIT_TAG "${ARTICULUS_SLEEF_GIT_TAG}"
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_GetProperties(sleef)
+    if(NOT sleef_POPULATED)
+        FetchContent_Populate(sleef)
+    endif()
+    if(NOT TARGET sleef)
+        add_subdirectory(
+            "${sleef_SOURCE_DIR}" "${sleef_BINARY_DIR}" EXCLUDE_FROM_ALL)
+    endif()
+    if(NOT TARGET sleef)
+        message(FATAL_ERROR "Fetched SLEEF did not define the expected sleef target")
+    endif()
+    _articulus_target_is_static(sleef _sleef_static)
+    if(ARTICULUS_REQUIRE_STATIC_DEPENDENCIES AND NOT _sleef_static)
+        message(FATAL_ERROR "Fetched SLEEF did not produce a static target")
+    endif()
+    set(ARTICULUS_SLEEF_TARGET sleef PARENT_SCOPE)
+    set(ARTICULUS_SLEEF_INCLUDE_DIR
+        "${sleef_BINARY_DIR}/include" PARENT_SCOPE)
+    set(ARTICULUS_SLEEF_FETCHED TRUE PARENT_SCOPE)
+    message(STATUS "Using fetched static SLEEF ${ARTICULUS_SLEEF_GIT_TAG}")
+endfunction()
+
 function(_articulus_fetch_tinyxml2)
     set(tinyxml2_BUILD_TESTING OFF CACHE BOOL "" FORCE)
     set(tinyxml2_SHARED_LIBS OFF CACHE BOOL "" FORCE)
@@ -663,6 +832,23 @@ function(_articulus_find_pinocchio)
 endfunction()
 
 function(articulus_setup_dependencies)
+    if(ARTICULUS_ENABLE_SLEEF)
+        if(ARTICULUS_DEPENDENCY_MODE STREQUAL "FETCH")
+            _articulus_fetch_sleef()
+        else()
+            _articulus_find_sleef()
+            if(NOT ARTICULUS_SLEEF_TARGET
+                AND ARTICULUS_DEPENDENCY_MODE STREQUAL "AUTO"
+                AND ARTICULUS_FETCH_MISSING_DEPENDENCIES)
+                _articulus_fetch_sleef()
+            endif()
+        endif()
+        if(NOT ARTICULUS_SLEEF_TARGET)
+            message(STATUS
+                "SLEEF was not found; CPU SIMD transcendental math will use scalar fallback")
+        endif()
+    endif()
+
     if(ARTICULUS_BUILD_URDF OR ARTICULUS_BUILD_PINOCCHIO_TESTS)
         if(ARTICULUS_DEPENDENCY_MODE STREQUAL "FETCH")
             _articulus_fetch_tinyxml2()
@@ -711,4 +897,7 @@ function(articulus_setup_dependencies)
     set(ARTICULUS_TINYXML2_SOURCE_DIR
         "${ARTICULUS_TINYXML2_SOURCE_DIR}" PARENT_SCOPE)
     set(ARTICULUS_PINOCCHIO_TARGET "${ARTICULUS_PINOCCHIO_TARGET}" PARENT_SCOPE)
+    set(ARTICULUS_SLEEF_TARGET "${ARTICULUS_SLEEF_TARGET}" PARENT_SCOPE)
+    set(ARTICULUS_SLEEF_INCLUDE_DIR
+        "${ARTICULUS_SLEEF_INCLUDE_DIR}" PARENT_SCOPE)
 endfunction()
