@@ -151,6 +151,10 @@ cmake --build build-cuda
 ctest --test-dir build-cuda --output-on-failure
 ```
 
+CUDA code targets the detected local GPU by default. Override this when
+cross-compiling or distributing binaries, for example with
+`-DCMAKE_CUDA_ARCHITECTURES=86`.
+
 Pinocchio tests are optional. In `AUTO` mode they are built when a compatible
 static `pinocchio` CMake package is found:
 

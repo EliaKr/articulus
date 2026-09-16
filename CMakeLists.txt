@@ -6,6 +6,8 @@ option(ARTICULUS_BUILD_TESTS "Build Articulus tests" ON)
 option(ARTICULUS_BUILD_URDF "Build the optional TinyXML2 URDF loader" ON)
 option(ARTICULUS_BUILD_PINOCCHIO_TESTS "Build optional Pinocchio comparison tests" OFF)
 option(ARTICULUS_BUILD_CUDA "Build the native CUDA backend" OFF)
+set(ARTICULUS_CUDA_ARCHITECTURES "native" CACHE STRING
+    "CUDA architectures to compile for (native, all, all-major, or a semicolon-separated list)")
 option(ARTICULUS_BUILD_BENCHMARKS "Build dependency-free microbenchmarks" OFF)
 option(ARTICULUS_HIDE_URDF_DEPENDENCIES
     "Embed TinyXML2 in the static Articulus URDF archive when its sources are available" ON)
@@ -154,6 +156,13 @@ if(ARTICULUS_BUILD_URDF OR ARTICULUS_BUILD_PINOCCHIO_TESTS)
 endif()
 
 if(ARTICULUS_BUILD_CUDA)
+    # Let CMake detect the local GPU by default. An explicit
+    # CMAKE_CUDA_ARCHITECTURES value still takes precedence, which is useful
+    # for cross-compilation, CI, and builds targeting multiple GPU families.
+    if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES OR CMAKE_CUDA_ARCHITECTURES STREQUAL "")
+        set(CMAKE_CUDA_ARCHITECTURES "${ARTICULUS_CUDA_ARCHITECTURES}")
+    endif()
+    message(STATUS "Articulus CUDA architectures: ${CMAKE_CUDA_ARCHITECTURES}")
     enable_language(CUDA)
     find_package(CUDAToolkit REQUIRED)
     add_library(articulus_cuda STATIC
