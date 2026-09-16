@@ -1,6 +1,6 @@
 #pragma once
 
-#include <articulus/batch/simd/workspace.hpp>
+#include <articulus/batch/simd/batch.hpp>
 #include <articulus/simd/manifold.hpp>
 
 #include <array>
@@ -237,6 +237,26 @@ namespace articulus::simd
     {
         forward_kinematics(model, workspace, q, body_output);
         update_frames(model, workspace, frame_output);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void forward_kinematics(const Model<T>& model, Batch<T, Width>& batch, SE3<T>* output = nullptr)
+    {
+        forward_kinematics(model, batch.workspace(), batch.q_data(), output);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void update_frames(const Model<T>& model, Batch<T, Width>& batch, SE3<T>* output = nullptr)
+    {
+        update_frames(model, batch.workspace(), output);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void forward_frame_kinematics(const Model<T>& model, Batch<T, Width>& batch,
+        SE3<T>* body_output = nullptr, SE3<T>* frame_output = nullptr)
+    {
+        forward_frame_kinematics(
+            model, batch.workspace(), batch.q_data(), body_output, frame_output);
     }
 
 } // namespace articulus::simd

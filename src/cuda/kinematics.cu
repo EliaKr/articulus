@@ -155,7 +155,7 @@ namespace articulus::cuda
         }
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
         forward_velocities_kernel<<<blocks, block_size, 0, stream>>>(
-            model.view(), batch.workspace_view(), batch.q_device(), batch.v_device());
+            model.view(), batch.workspace_view(), batch.q_data(), batch.v_data());
         detail::check(cudaGetLastError(), "forward_velocities kernel launch");
     }
 
@@ -201,8 +201,8 @@ namespace articulus::cuda
             block_size = batch.automatic_forward_accelerations_threads_;
         }
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        forward_accelerations_kernel<<<blocks, block_size, 0, stream>>>(model.view(),
-            batch.workspace_view(), batch.q_device(), batch.v_device(), batch.a_device());
+        forward_accelerations_kernel<<<blocks, block_size, 0, stream>>>(
+            model.view(), batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data());
         detail::check(cudaGetLastError(), "forward_accelerations kernel launch");
     }
 

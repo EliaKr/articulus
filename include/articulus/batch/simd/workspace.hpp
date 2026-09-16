@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace articulus::simd
@@ -66,6 +67,17 @@ namespace articulus::simd
         const packed_pose_type* Xtree_data() const { return Xtree_.data(); }
         const packed_pose_type* frame_transform_data() const { return frame_transform_.data(); }
         const SpatialMatrix6<pack_type>* inertia_data() const { return inertia_.data(); }
+
+        SE3<T> body_pose(int body, int robot) const
+        {
+            return scalar_pose(pose_, model_->num_bodies(), body, robot, "body");
+        }
+
+        SE3<T> frame_pose(int frame, int robot) const
+        {
+            return scalar_pose(frame_pose_, model_->num_frames(), frame, robot, "frame");
+        }
+
         SpatialMotion<pack_type>* v_data() { return v_.data(); }
         const SpatialMotion<pack_type>* v_data() const { return v_.data(); }
         SpatialMotion<pack_type>* a_data() { return a_.data(); }
@@ -119,6 +131,29 @@ namespace articulus::simd
             return { SO3<pack_type>(rotation),
                 { pack_type(pose.translation.x), pack_type(pose.translation.y),
                     pack_type(pose.translation.z) } };
+        }
+
+        SE3<T> scalar_pose(const std::vector<packed_pose_type>& poses, int count, int index,
+            int robot, const char* label) const
+        {
+            if (index < 0 || index >= count || robot < 0) {
+                throw std::out_of_range(std::string("Invalid SIMD ") + label + " pose index");
+            }
+            const int packed_robot = robot / Width;
+            const int lane = robot % Width;
+            if (robot >= batch_size_ || packed_robot >= packed_batch_size_) {
+                throw std::out_of_range(std::string("Invalid SIMD ") + label + " pose index");
+            }
+            const auto& packed
+                = poses[static_cast<std::size_t>(index) * packed_batch_size_ + packed_robot];
+            Mat3<T> rotation;
+            const Mat3<pack_type>& packed_rotation = packed.rotation.matrix();
+            for (int entry = 0; entry < 9; ++entry) {
+                rotation.v[entry] = packed_rotation.v[entry].lane(lane);
+            }
+            return { SO3<T>(rotation),
+                { packed.translation.x.lane(lane), packed.translation.y.lane(lane),
+                    packed.translation.z.lane(lane) } };
         }
 
         static SpatialMatrix6<pack_type> pack_inertia(const SpatialInertia<T>& inertia)

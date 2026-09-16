@@ -50,6 +50,30 @@ namespace
             "type-dependent small-angle threshold");
     }
 
+    void test_batch_state_layout()
+    {
+        using T = double;
+        articulus::Model<T> model;
+        model.add_root();
+        const int hinge = model.add_body("hinge", 0,
+            articulus::JointModel<T>::revolute({ 0.0, 0.0, 1.0 }), articulus::SE3<T>::identity());
+        model.add_body("translation", hinge, articulus::JointModel<T>::translation3(),
+            articulus::SE3<T>::identity());
+
+        articulus::BatchState<T> state(model, 3);
+        expect(state.nq == model.nq() && state.nv == model.nv(), "BatchState model dimensions");
+        state.q_at(0)[2] = 1.25;
+        state.v_at(1)[1] = -0.5;
+        state.a_at(2)[0] = 0.75;
+        state.tau_at(3)[2] = -1.0;
+        expect_near(state.q[2], 1.25, 0.0, "BatchState q layout");
+        expect_near(state.v[1 * state.batch_size + 1], -0.5, 0.0, "BatchState v layout");
+        expect_near(state.a[2 * state.batch_size], 0.75, 0.0, "BatchState a layout");
+        expect_near(state.tau[3 * state.batch_size + 2], -1.0, 0.0, "BatchState tau layout");
+        expect_throws([&] { articulus::BatchState<T> invalid(model, -1); },
+            "negative BatchState size accepted");
+    }
+
     void test_spatial_math()
     {
         using T = double;
@@ -668,6 +692,7 @@ int main()
 {
     try {
         test_math_constants();
+        test_batch_state_layout();
         test_spatial_math();
         test_one_link_rnea();
         test_static_joint_collection();

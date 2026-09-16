@@ -12,6 +12,7 @@ option(ARTICULUS_ENABLE_SLEEF
 set(ARTICULUS_CUDA_ARCHITECTURES "native" CACHE STRING
     "CUDA architectures to compile for (native, all, all-major, or a semicolon-separated list)")
 option(ARTICULUS_BUILD_BENCHMARKS "Build dependency-free microbenchmarks" OFF)
+option(ARTICULUS_BUILD_EXAMPLES "Build Articulus usage examples" OFF)
 option(ARTICULUS_HIDE_URDF_DEPENDENCIES
     "Embed TinyXML2 in the static Articulus URDF archive when its sources are available" ON)
 set(ARTICULUS_DEPENDENCY_MODE "AUTO" CACHE STRING
@@ -230,7 +231,43 @@ endif()
 if(ARTICULUS_BUILD_BENCHMARKS)
     add_executable(articulus_rnea_benchmark benchmarks/rnea_benchmark.cpp)
     articulus_track_public_headers(articulus_rnea_benchmark)
+    target_include_directories(articulus_rnea_benchmark PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks")
     target_link_libraries(articulus_rnea_benchmark PRIVATE articulus)
+
+    if(TARGET articulus_cuda)
+        add_executable(articulus_cuda_benchmark benchmarks/cuda_benchmark.cu)
+        articulus_track_public_headers(articulus_cuda_benchmark)
+        target_include_directories(articulus_cuda_benchmark PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks")
+        target_link_libraries(articulus_cuda_benchmark PRIVATE articulus::cuda)
+        set_target_properties(articulus_cuda_benchmark PROPERTIES
+            CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+    endif()
+endif()
+
+if(ARTICULUS_BUILD_EXAMPLES)
+    add_executable(articulus_cpu_example examples/cpu_single_robot.cpp)
+    articulus_track_public_headers(articulus_cpu_example)
+    target_include_directories(articulus_cpu_example PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples")
+    target_link_libraries(articulus_cpu_example PRIVATE articulus)
+
+    add_executable(articulus_simd_example examples/simd_batch.cpp)
+    articulus_track_public_headers(articulus_simd_example)
+    target_include_directories(articulus_simd_example PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples")
+    target_link_libraries(articulus_simd_example PRIVATE articulus)
+
+    if(TARGET articulus_cuda)
+        add_executable(articulus_cuda_example examples/cuda_batch.cu)
+        articulus_track_public_headers(articulus_cuda_example)
+        target_include_directories(articulus_cuda_example PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/examples")
+        target_link_libraries(articulus_cuda_example PRIVATE articulus::cuda)
+        set_target_properties(articulus_cuda_example PROPERTIES
+            CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+    endif()
 endif()
 
 if(ARTICULUS_BUILD_TESTS)

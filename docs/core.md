@@ -323,10 +323,12 @@ device generator, honors scalar position limits, and produces valid
 principal-angle and quaternion representations without adding a cuRAND
 dependency.
 
-The CPU SIMD API uses `articulus::simd::Workspace<T, Width>` as one reusable
-scratch object for the batch. Each SIMD lane is an independent robot; the
-workspace owns packed body transforms, body poses, frame transforms, and frame
-poses. `simd::forward_kinematics`, `simd::update_frames`, and
+The CPU SIMD API uses `articulus::simd::Batch<T, Width>` as the convenient
+state-owning façade around one reusable `articulus::simd::Workspace<T, Width>`.
+Each SIMD lane is an independent robot; the workspace owns packed body
+transforms, body poses, frame transforms, and frame poses. The lower-level
+workspace API remains available when the caller owns the flat input/output
+arrays. `simd::forward_kinematics`, `simd::update_frames`, and
 `simd::forward_frame_kinematics` write optional scalar pose outputs using
 body/frame-major, robot-fastest storage:
 
@@ -379,10 +381,10 @@ to preserve one model body per URDF link.
 
 The initial core does not yet provide CRBA, constraint/contact dynamics, limit
 enforcement, mimic joints, user-defined joint types, or a static/AOT model
-specialization. The CPU `BatchWorkspace` is a storage/view foundation; the
-production batched algorithm path is currently the CUDA backend. These are
-extension points rather than hidden behavior and should be covered by separate
-API designs when implemented.
+specialization. The CPU `simd::Batch`/`simd::Workspace` and CUDA `Batch` APIs
+are the current production batched paths. They intentionally share
+`BatchState` layouts and state-transfer names while keeping their execution
+storage private to each backend.
 
 ## Verification strategy
 

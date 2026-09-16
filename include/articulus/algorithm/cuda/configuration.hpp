@@ -21,7 +21,7 @@ namespace articulus::cuda
 
     template <class T> inline void integrate(const DeviceModel<T>& model, Batch<T>& batch, T dt)
     {
-        integrate(model, batch, batch.q_device(), batch.v_device(), dt, batch.q_device(), nullptr);
+        integrate(model, batch, batch.q_data(), batch.v_data(), dt, batch.q_data(), nullptr);
     }
 
     template <class T>
@@ -52,7 +52,7 @@ namespace articulus::cuda
 
     template <class T> inline void zero(const DeviceModel<T>& model, Batch<T>& batch)
     {
-        zero(model, batch, batch.q_device(), nullptr);
+        zero(model, batch, batch.q_data(), nullptr);
     }
 
     template <class T> inline void neutral(const DeviceModel<T>& model, Batch<T>& batch, T* q)
@@ -62,7 +62,7 @@ namespace articulus::cuda
 
     template <class T> inline void neutral(const DeviceModel<T>& model, Batch<T>& batch)
     {
-        neutral(model, batch, batch.q_device(), nullptr);
+        neutral(model, batch, batch.q_data(), nullptr);
     }
 
     template <class T>
@@ -83,7 +83,7 @@ namespace articulus::cuda
     inline void random_configuration(
         const DeviceModel<T>& model, Batch<T>& batch, std::uint64_t seed, T unbounded_range = T(1))
     {
-        random_configuration(model, batch, seed, batch.q_device(), unbounded_range, nullptr);
+        random_configuration(model, batch, seed, batch.q_data(), unbounded_range, nullptr);
     }
 
     template <class T>

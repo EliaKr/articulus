@@ -1,0 +1,290 @@
+# Using Articulus
+
+This guide covers the current execution paths:
+
+* one robot on the scalar CPU API;
+* a small batch of robots on CPU SIMD;
+* a large batch of robots on CUDA.
+
+The same model and numerical conventions are used by all three paths. The
+backend changes how independent robots are scheduled and where the workspace
+resides.
+
+## Build the examples
+
+The examples are optional and do not install any dependency:
+
+```sh
+cmake -S . -B build-examples \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DARTICULUS_BUILD_EXAMPLES=ON \
+  -DARTICULUS_BUILD_URDF=OFF
+cmake --build build-examples
+```
+
+Run the scalar and SIMD examples with:
+
+```sh
+./build-examples/articulus_cpu_example
+./build-examples/articulus_simd_example
+```
+
+To build the CUDA example, enable CUDA during configuration. CMake uses the
+local GPU architecture automatically unless `CMAKE_CUDA_ARCHITECTURES` is set:
+
+```sh
+cmake -S . -B build-examples-cuda \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DARTICULUS_BUILD_EXAMPLES=ON \
+  -DARTICULUS_BUILD_CUDA=ON \
+  -DARTICULUS_BUILD_URDF=OFF
+cmake --build build-examples-cuda
+./build-examples-cuda/articulus_cuda_example
+```
+
+The example robot is deliberately small and self-contained. A real robot is
+normally created by the URDF target:
+
+```cpp
+const articulus::Model<double> model = articulus::urdf::load_file("robot.urdf");
+```
+
+URDF loading is optional and is not part of the dependency-free core.
+
+## Shared state layout
+
+`BatchState<T>` is the host-side state container shared by the SIMD and CUDA
+batch APIs. It stores one contiguous array for each state quantity:
+
+```text
+q[coordinate * batch_size + robot]
+v[coordinate * batch_size + robot]
+a[coordinate * batch_size + robot]
+tau[coordinate * batch_size + robot]
+```
+
+The `coordinate` index is a global model index, not a body index. `q` has
+length `model.nq()` per robot; `v`, `a`, and `tau` have length `model.nv()` per
+robot. Configuration, tangent, velocity, acceleration, and force layouts are
+defined by the joint type in [core.md](core.md).
+
+For external wrenches, use body-major storage:
+
+```text
+external_forces[body * batch_size + robot]
+```
+
+Each wrench is expressed in the corresponding body frame, including body zero
+when a root wrench is needed.
+
+## One robot on the CPU
+
+The scalar API uses one model and one reusable `Workspace<T>`:
+
+```cpp
+#include <articulus/articulus.hpp>
+
+articulus::Model<double> model;
+model.add_root();
+const int link = model.add_body("link", 0,
+    articulus::JointModel<double>::revolute({0.0, 0.0, 1.0}),
+    articulus::SE3<double>::identity());
+
+articulus::Workspace<double> workspace(model);
+double q[] = {0.2};
+double v[] = {0.0};
+double a[] = {1.0};
+double tau[] = {0.0};
+
+articulus::forward_kinematics(model, workspace, q);
+articulus::rnea(model, workspace, q, v, a, tau);
+```
+
+`forward_kinematics` updates body poses in the workspace. Use
+`forward_frame_kinematics` when registered frame poses are needed as well.
+`rnea` computes the generalized force required to produce `q`, `v`, and `a`.
+`aba` performs the inverse operation:
+
+```cpp
+double acceleration[] = {0.0};
+articulus::aba(model, workspace, q, v, tau, acceleration);
+```
+
+For simulation with an applied wrench, provide one body-aligned external force
+array to both algorithms:
+
+```cpp
+articulus::SpatialForce<double> external[2] = {};
+articulus::rnea(model, workspace, q, v, a, external, tau);
+articulus::aba(model, workspace, q, v, tau, external, acceleration);
+```
+
+The workspace is intended to be constructed once and reused in the control or
+simulation loop. The scalar algorithms do not allocate during normal calls.
+
+## A few robots on CPU SIMD
+
+`simd::Batch<T, Width>` combines the host state and one packed workspace. Each
+SIMD lane is one independent robot; bodies and joints are still traversed in
+the model's topological order. The default `Width` is the native width for the
+scalar type, but it can be specified explicitly for testing or tuning.
+
+```cpp
+#include <articulus/simd.hpp>
+
+constexpr int robots = 8;
+const auto model = make_model<float>();
+articulus::BatchState<float> input(model, robots);
+
+// Fill input.q, input.v, and input.a in coordinate-major layout.
+for (int robot = 0; robot < robots; ++robot) {
+    input.q_at(0)[robot] = 0.1F * robot;
+    input.v_at(0)[robot] = 0.0F;
+    input.a_at(0)[robot] = 1.0F;
+}
+
+articulus::simd::Batch<float> batch(model, robots);
+batch.upload_state(input);                 // host-to-host copy
+articulus::simd::rnea(model, batch);       // writes batch.tau_data()
+
+articulus::BatchState<float> output(model, robots);
+batch.download_tau(output);                // host-to-host copy
+```
+
+The low-level form is useful when application state already lives in flat
+arrays and copies should be avoided:
+
+```cpp
+articulus::simd::Workspace<float> workspace(model, robots);
+articulus::simd::rnea(model, workspace,
+    input.q.data(), input.v.data(), input.a.data(), input.tau.data());
+```
+
+The façade and low-level forms use the same workspace and algorithms. The
+façade's `upload_state` and `download_*` names deliberately match CUDA so an
+application can select a backend without changing its state-management code.
+On SIMD they are ordinary host copies; for maximum throughput, update the
+batch's resident state through `q_data()`, `v_data()`, `a_data()`, and
+`tau_data()` directly.
+
+External forces use the same layout on SIMD and CUDA:
+
+```cpp
+std::vector<articulus::SpatialForce<float>> external(
+    static_cast<std::size_t>(model.num_bodies()) * robots);
+batch.upload_external_forces(external);
+articulus::simd::rnea(model, batch);
+batch.clear_external_forces();
+```
+
+The SIMD workspace pads the final group with zero-filled lanes. Those tail
+lanes are never written to scalar outputs, so arbitrary batch sizes are valid.
+
+## Many robots on CUDA
+
+CUDA separates the host model from its device copy. Construct the
+`DeviceModel` once, then construct a `cuda::Batch` for the desired number of
+robots:
+
+```cpp
+#include <articulus/cuda.hpp>
+
+using T = float;
+const auto model = make_model<T>();
+articulus::cuda::DeviceModel<T> device_model(model);
+articulus::cuda::Batch<T> batch(
+    device_model, 4096, articulus::cuda::LaunchConfig::automatic_config());
+
+articulus::BatchState<T> input(model, batch.batch_size());
+// Fill input using the shared BatchState layout.
+batch.upload_state(input);                 // host-to-device copies
+articulus::cuda::rnea(device_model, batch);
+cudaDeviceSynchronize();
+
+articulus::BatchState<T> output(model, batch.batch_size());
+batch.download_tau(output);                // device-to-host copy
+```
+
+CUDA ABA uses the state `tau` buffer as its input and writes the state `a`
+buffer:
+
+```cpp
+batch.upload_tau(input);
+articulus::cuda::aba(device_model, batch);
+cudaDeviceSynchronize();
+batch.download_accelerations(output);
+```
+
+The CUDA API also supports caller-owned device buffers for configuration
+algorithms. For example, `cuda::integrate` accepts device pointers for `q`,
+`v`, and `q_next`; the convenience overload `cuda::integrate(model, batch,
+dt)` operates on the batch's resident buffers.
+
+Kernel launches are asynchronous with respect to the host. Synchronize before
+reading results or measuring an end-to-end operation. A batch may use a fixed
+block size or automatic occupancy-based selection:
+
+```cpp
+batch.set_launch_config({256});
+batch.set_launch_config(articulus::cuda::LaunchConfig::automatic_config());
+```
+
+The automatic choice is cached per kernel family. Model and batch allocations
+should happen outside the real-time loop; the runtime loop should generally
+only upload changed state, launch algorithms, and download required outputs.
+
+## Benchmarking
+
+Build the host benchmarks with:
+
+```sh
+cmake -S . -B build-bench \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DARTICULUS_BUILD_BENCHMARKS=ON \
+  -DARTICULUS_BUILD_URDF=OFF
+cmake --build build-bench
+./build-bench/articulus_rnea_benchmark --robots 32 --warmup 100 --iterations 2000
+```
+
+The host benchmark reports one scalar CPU robot and a SIMD batch. It reports
+both RNEA and ABA in two modes:
+
+* `compute`: resident workspace and state, measuring algorithm execution;
+* `end-to-end`: state copies, algorithm execution, and output copies.
+
+CUDA adds the GPU counterpart:
+
+```sh
+cmake -S . -B build-bench-cuda \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DARTICULUS_BUILD_CUDA=ON \
+  -DARTICULUS_BUILD_BENCHMARKS=ON \
+  -DARTICULUS_BUILD_URDF=OFF
+cmake --build build-bench-cuda
+./build-bench-cuda/articulus_cuda_benchmark --robots 4096 --warmup 100 --iterations 1000
+```
+
+CUDA `compute` timings use CUDA events around already-resident kernels. CUDA
+`end-to-end` timings use a host wall clock around host-to-device state upload,
+the kernel, and device-to-host output download. The printed values include
+nanoseconds per batch and nanoseconds per robot. They are intended for relative
+backend comparisons on the same machine; repeat with several batch sizes and
+report the GPU model, compiler, architecture, and build flags with any result.
+
+## Testing the backends
+
+The dependency-free tests cover scalar CPU and CPU SIMD:
+
+```sh
+ctest --test-dir build-bench --output-on-failure
+```
+
+With CUDA enabled, the same command adds `articulus_cuda_tests`. The CUDA test
+is marked skippable when no usable device is available. The backend tests
+compare batched results against scalar CPU results, including RNEA and ABA,
+external forces, body/frame propagation, Jacobians, manifold configuration
+operations, and non-multiple-of-width SIMD tails.
+
+Optional URDF and Pinocchio comparison tests remain separate from the public
+library and can be enabled with the private dependency prefix described in the
+main README.

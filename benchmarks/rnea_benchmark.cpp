@@ -1,43 +1,199 @@
-#include <articulus/articulus.hpp>
+#include "benchmark_model.hpp"
 
+#include <articulus/simd.hpp>
+
+#include <algorithm>
 #include <chrono>
-#include <cmath>
+#include <cstdlib>
+#include <iomanip>
 #include <iostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
 
-int main()
+namespace
 {
-    using T = double;
-    articulus::Model<T> model;
-    model.add_root();
-    for (int i = 0; i < 7; ++i) {
-        const articulus::Vec3<T> axis = (i % 2 == 0) ? articulus::Vec3<T> { 0.0, 0.0, 1.0 }
-                                                     : articulus::Vec3<T> { 0.0, 1.0, 0.0 };
-        const auto inertia = articulus::SpatialInertia<T>::from_com(
-            1.0, { 0.15, 0.0, 0.0 }, articulus::Mat3<T>::identity() * 0.01);
-        model.add_body("link" + std::to_string(i), i, articulus::JointModel<T>::revolute(axis),
-            articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.3, 0.0, 0.0 } }, inertia);
+
+    struct Options
+    {
+        int robots { 32 };
+        int warmup { 100 };
+        int iterations { 2000 };
+    };
+
+    int parse_positive(const char* value, const char* name)
+    {
+        const int result = std::atoi(value);
+        if (result <= 0) {
+            throw std::invalid_argument(std::string(name) + " must be positive");
+        }
+        return result;
     }
 
-    articulus::Workspace<T> workspace(model);
-    T q[7] = { 0.1, -0.2, 0.3, -0.4, 0.5, -0.6, 0.7 };
-    T v[7] = { 0.2, 0.1, -0.3, 0.4, -0.1, 0.2, -0.2 };
-    T a[7] = { -0.2, 0.3, 0.1, -0.4, 0.2, 0.1, 0.3 };
-    T tau[7] { };
-
-    constexpr int warmup = 1000;
-    constexpr int iterations = 100000;
-    for (int i = 0; i < warmup; ++i) {
-        articulus::rnea(model, workspace, q, v, a, tau);
+    Options parse_options(int argc, char** argv)
+    {
+        Options options;
+        for (int index = 1; index < argc; ++index) {
+            const std::string_view argument(argv[index]);
+            if (argument == "--robots" && index + 1 < argc) {
+                options.robots = parse_positive(argv[++index], "--robots");
+            } else if (argument == "--warmup" && index + 1 < argc) {
+                options.warmup = parse_positive(argv[++index], "--warmup");
+            } else if (argument == "--iterations" && index + 1 < argc) {
+                options.iterations = parse_positive(argv[++index], "--iterations");
+            } else if (argument == "--help") {
+                std::cout << "Options: --robots N --warmup N --iterations N\n";
+                std::exit(EXIT_SUCCESS);
+            } else {
+                throw std::invalid_argument("unknown or incomplete benchmark option");
+            }
+        }
+        return options;
     }
 
-    const auto start = std::chrono::steady_clock::now();
-    double checksum = 0.0;
-    for (int i = 0; i < iterations; ++i) {
-        articulus::rnea(model, workspace, q, v, a, tau);
-        checksum += tau[0];
+    template <class Function>
+    double time_host(Function&& function, int warmup, int iterations, double& checksum)
+    {
+        for (int iteration = 0; iteration < warmup; ++iteration) {
+            checksum += function();
+        }
+        checksum = 0.0;
+        const auto start = std::chrono::steady_clock::now();
+        for (int iteration = 0; iteration < iterations; ++iteration) {
+            checksum += function();
+        }
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() * 1e9
+            / iterations;
     }
-    const auto elapsed
-        = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    std::cout << "7-DOF scalar RNEA: " << (elapsed * 1e9 / iterations)
-              << " ns/call, checksum=" << checksum << '\n';
+
+    void print_result(const char* backend, int robots, const char* mode, const char* algorithm,
+        double ns_per_batch, double checksum)
+    {
+        std::cout << std::left << std::setw(8) << backend << std::right << std::setw(8) << robots
+                  << "  " << std::setw(10) << algorithm << "  " << std::setw(13) << mode << "  "
+                  << std::fixed << std::setprecision(2) << std::setw(14) << ns_per_batch
+                  << " ns/batch  " << std::setw(14) << ns_per_batch / robots
+                  << " ns/robot  checksum=" << checksum << '\n';
+    }
+
+    template <class T> void benchmark_cpu(const Options& options, const articulus::Model<T>& model)
+    {
+        articulus::Workspace<T> workspace(model);
+        std::vector<T> q(static_cast<std::size_t>(model.nq()));
+        std::vector<T> v(static_cast<std::size_t>(model.nv()));
+        std::vector<T> a(static_cast<std::size_t>(model.nv()));
+        std::vector<T> tau(static_cast<std::size_t>(model.nv()));
+        articulus::BatchState<T> state(model, 1);
+        articulus::benchmarks::fill_state(model, state);
+        std::copy(state.q.begin(), state.q.end(), q.begin());
+        std::copy(state.v.begin(), state.v.end(), v.begin());
+        std::copy(state.a.begin(), state.a.end(), a.begin());
+        std::copy(state.tau.begin(), state.tau.end(), tau.begin());
+
+        double checksum = 0.0;
+        const double rnea_compute = time_host(
+            [&] {
+                articulus::rnea(model, workspace, q.data(), v.data(), a.data(), tau.data());
+                return static_cast<double>(tau.empty() ? T(0) : tau[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        print_result("CPU", 1, "compute", "RNEA", rnea_compute, checksum);
+
+        const double rnea_end_to_end = time_host(
+            [&] {
+                std::copy(state.q.begin(), state.q.end(), q.begin());
+                std::copy(state.v.begin(), state.v.end(), v.begin());
+                std::copy(state.a.begin(), state.a.end(), a.begin());
+                articulus::rnea(model, workspace, q.data(), v.data(), a.data(), tau.data());
+                std::copy(tau.begin(), tau.end(), state.tau.begin());
+                return static_cast<double>(state.tau.empty() ? T(0) : state.tau[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        print_result("CPU", 1, "end-to-end", "RNEA", rnea_end_to_end, checksum);
+
+        const double aba_compute = time_host(
+            [&] {
+                articulus::aba(model, workspace, q.data(), v.data(), tau.data(), a.data());
+                return static_cast<double>(a.empty() ? T(0) : a[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        print_result("CPU", 1, "compute", "ABA", aba_compute, checksum);
+
+        const double aba_end_to_end = time_host(
+            [&] {
+                std::copy(state.q.begin(), state.q.end(), q.begin());
+                std::copy(state.v.begin(), state.v.end(), v.begin());
+                std::copy(state.tau.begin(), state.tau.end(), tau.begin());
+                articulus::aba(model, workspace, q.data(), v.data(), tau.data(), a.data());
+                std::copy(a.begin(), a.end(), state.a.begin());
+                return static_cast<double>(state.a.empty() ? T(0) : state.a[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        print_result("CPU", 1, "end-to-end", "ABA", aba_end_to_end, checksum);
+    }
+
+    template <class T, int Width>
+    void benchmark_simd(const Options& options, const articulus::Model<T>& model)
+    {
+        articulus::BatchState<T> source(model, options.robots);
+        articulus::BatchState<T> destination(model, options.robots);
+        articulus::benchmarks::fill_state(model, source);
+        articulus::simd::Batch<T, Width> batch(model, options.robots);
+        batch.upload_state(source);
+
+        double checksum = 0.0;
+        const double rnea_compute = time_host(
+            [&] {
+                articulus::simd::rnea(model, batch);
+                return static_cast<double>(batch.tau_data()[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        print_result("SIMD", options.robots, "compute", "RNEA", rnea_compute, checksum);
+
+        const double rnea_end_to_end = time_host(
+            [&] {
+                batch.upload_state(source);
+                articulus::simd::rnea(model, batch);
+                batch.download_tau(destination);
+                return static_cast<double>(destination.tau[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        print_result("SIMD", options.robots, "end-to-end", "RNEA", rnea_end_to_end, checksum);
+
+        batch.upload_tau(source);
+        const double aba_compute = time_host(
+            [&] {
+                articulus::simd::aba(model, batch);
+                return static_cast<double>(batch.a_data()[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        print_result("SIMD", options.robots, "compute", "ABA", aba_compute, checksum);
+
+        const double aba_end_to_end = time_host(
+            [&] {
+                batch.upload_state(source);
+                batch.upload_tau(source);
+                articulus::simd::aba(model, batch);
+                batch.download_accelerations(destination);
+                return static_cast<double>(destination.a[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        print_result("SIMD", options.robots, "end-to-end", "ABA", aba_end_to_end, checksum);
+    }
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    try {
+        const Options options = parse_options(argc, argv);
+        const auto model = articulus::benchmarks::make_chain_model<double>();
+        std::cout << "Articulus RNEA/ABA benchmark (" << model.nv() << " DoF chain)\n"
+                  << "backend   robots    algorithm           mode       time\n";
+        benchmark_cpu(options, model);
+        benchmark_simd<double, articulus::simd::native_width_v<double>>(options, model);
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return EXIT_FAILURE;
+    }
 }

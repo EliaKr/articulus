@@ -204,4 +204,11 @@ namespace articulus::simd
         aba(model, workspace, q, v, tau, static_cast<const SpatialForce<T>*>(nullptr), a);
     }
 
+    template <class T, int Width = native_width_v<T>>
+    void aba(const Model<T>& model, Batch<T, Width>& batch)
+    {
+        aba(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.tau_data(),
+            batch.external_forces_data(), batch.a_data());
+    }
+
 } // namespace articulus::simd

@@ -435,6 +435,20 @@ int main()
         articulus::cuda::Batch<float> device_batch(
             device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
         device_batch.upload_state(host_state);
+        articulus::BatchState<float> roundtrip_state(model, batch_size);
+        device_batch.download_state(roundtrip_state);
+        for (std::size_t index = 0; index < host_state.q.size(); ++index) {
+            expect_near(
+                roundtrip_state.q[index], host_state.q[index], 0.0F, "CUDA state q roundtrip");
+        }
+        for (std::size_t index = 0; index < host_state.v.size(); ++index) {
+            expect_near(
+                roundtrip_state.v[index], host_state.v[index], 0.0F, "CUDA state v roundtrip");
+        }
+        for (std::size_t index = 0; index < host_state.a.size(); ++index) {
+            expect_near(
+                roundtrip_state.a[index], host_state.a[index], 0.0F, "CUDA state a roundtrip");
+        }
         device_batch.upload_external_forces(external_forces);
         articulus::cuda::rnea(device_model, device_batch);
         const cudaError_t sync_status = cudaDeviceSynchronize();
@@ -451,6 +465,9 @@ int main()
         }
         std::vector<articulus::SE3<float>> device_frame_poses(batch_size);
         device_batch.download_frame_poses(device_frame_poses);
+        std::vector<articulus::SE3<float>> device_body_poses(
+            static_cast<std::size_t>(model.num_bodies()) * batch_size);
+        device_batch.download_body_poses(device_body_poses);
 
         articulus::cuda::forward_frame_velocities(device_model, device_batch);
         const cudaError_t velocity_sync_status = cudaDeviceSynchronize();
@@ -631,6 +648,16 @@ int main()
                     expected_frame_pose.translation[row], 2e-5F,
                     "CUDA frame translation differs from CPU");
             }
+            const articulus::SE3<float>& expected_body_pose = host_workspace.pose[2];
+            const articulus::SE3<float>& actual_body_pose
+                = device_body_poses[static_cast<std::size_t>(2) * batch_size + env];
+            for (int entry = 0; entry < 9; ++entry) {
+                expect_near(actual_body_pose.rotation.matrix().v[entry],
+                    expected_body_pose.rotation.matrix().v[entry], 2e-5F,
+                    "CUDA body rotation differs from CPU");
+            }
+            expect_near(actual_body_pose.translation.x, expected_body_pose.translation.x, 2e-5F,
+                "CUDA body translation x differs from CPU");
 
             float expected_frame_jacobian[54] { };
             articulus::frame_jacobian(model, host_workspace, q, tool, expected_frame_jacobian);

@@ -222,7 +222,7 @@ namespace articulus::cuda
     public:
         Batch(const DeviceModel<T>& model, int batch_size, LaunchConfig launch_config = { }) :
             model_(model.view()),
-            batch_size_(batch_size),
+            batch_size_(checked_batch_size(batch_size)),
             frame_descriptors_(model.host_frames()),
             launch_config_(detail::validate_launch_config(launch_config)),
             q_(detail::allocate<T>(static_cast<std::size_t>(model_.nq) * batch_size_)),
@@ -285,6 +285,10 @@ namespace articulus::cuda
         }
 
         int batch_size() const { return batch_size_; }
+        int num_bodies() const { return model_.njoints; }
+        int num_frames() const { return model_.nframes; }
+        int nq() const { return model_.nq; }
+        int nv() const { return model_.nv; }
         const LaunchConfig& launch_config() const { return launch_config_; }
 
         void set_launch_config(LaunchConfig launch_config)
@@ -315,10 +319,14 @@ namespace articulus::cuda
                 frame_pose_, body_jacobian_, frame_v_, frame_a_, articulated_inertia_,
                 articulated_U_, articulated_bias_, articulated_D_inverse_, articulated_u_ };
         }
-        T* q_device() { return q_; }
-        T* v_device() { return v_device_; }
-        T* a_device() { return a_device_; }
-        T* tau_device() { return tau_; }
+        T* q_data() { return q_; }
+        const T* q_data() const { return q_; }
+        T* v_data() { return v_device_; }
+        const T* v_data() const { return v_device_; }
+        T* a_data() { return a_device_; }
+        const T* a_data() const { return a_device_; }
+        T* tau_data() { return tau_; }
+        const T* tau_data() const { return tau_; }
 
         // Forces are body-major with environment-fastest storage:
         // forces[body * batch_size + environment]. They are expressed in the
@@ -348,7 +356,22 @@ namespace articulus::cuda
             return jacobian_;
         }
 
-        int num_frames() const { return model_.nframes; }
+        ModelView<T> model_view() const { return model_; }
+
+        // Host output is body-major: poses[body * batch_size + environment].
+        void download_body_poses(std::vector<SE3<T>>& poses) const
+        {
+            const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
+            if (poses.size() != count) {
+                throw std::invalid_argument("Body pose output has an incorrect size");
+            }
+            if (count == 0) {
+                return;
+            }
+            detail::check(
+                cudaMemcpy(poses.data(), pose_, count * sizeof(SE3<T>), cudaMemcpyDeviceToHost),
+                "cudaMemcpy body poses D2H");
+        }
 
         // Host output is frame-major: poses[frame * batch_size + environment].
         void download_frame_poses(std::vector<SE3<T>>& poses) const
@@ -398,6 +421,28 @@ namespace articulus::cuda
             detail::copy_to_device(q_, state.q.data(), state.q.size());
             detail::copy_to_device(v_device_, state.v.data(), state.v.size());
             detail::copy_to_device(a_device_, state.a.data(), state.a.size());
+        }
+
+        void download_state(articulus::BatchState<T>& state) const
+        {
+            if (state.batch_size != batch_size_) {
+                throw std::invalid_argument("CUDA batch size does not match BatchState");
+            }
+            if (state.nq != model_.nq || state.nv != model_.nv) {
+                throw std::invalid_argument("CUDA batch state dimensions do not match DeviceModel");
+            }
+            detail::check(
+                cudaMemcpy(state.q.data(), q_, state.q.size() * sizeof(T), cudaMemcpyDeviceToHost),
+                "cudaMemcpy q D2H");
+            detail::check(cudaMemcpy(state.v.data(), v_device_, state.v.size() * sizeof(T),
+                              cudaMemcpyDeviceToHost),
+                "cudaMemcpy v D2H");
+            detail::check(cudaMemcpy(state.a.data(), a_device_, state.a.size() * sizeof(T),
+                              cudaMemcpyDeviceToHost),
+                "cudaMemcpy a D2H");
+            detail::check(cudaMemcpy(state.tau.data(), tau_, state.tau.size() * sizeof(T),
+                              cudaMemcpyDeviceToHost),
+                "cudaMemcpy tau D2H");
         }
 
         void download_tau(articulus::BatchState<T>& state) const
@@ -507,6 +552,14 @@ namespace articulus::cuda
         SE3<T>* frame_pose_ { };
         SpatialMotion<T>* body_jacobian_ { };
         T* jacobian_ { };
+
+        static int checked_batch_size(int value)
+        {
+            if (value < 0) {
+                throw std::invalid_argument("CUDA batch size cannot be negative");
+            }
+            return value;
+        }
 
         void ensure_frame_pose_storage()
         {

@@ -69,7 +69,7 @@ namespace articulus::cuda
         }
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
         forward_kinematics_kernel<<<blocks, block_size, 0, stream>>>(
-            model.view(), batch.workspace_view(), batch.q_device());
+            model.view(), batch.workspace_view(), batch.q_data());
         detail::check(cudaGetLastError(), "forward_kinematics kernel launch");
     }
 

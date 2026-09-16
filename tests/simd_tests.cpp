@@ -287,6 +287,117 @@ namespace
         }
     }
 
+    template <class T, int Width> void test_batch_facade(const articulus::Model<T>& model)
+    {
+        const int batch_size = Width + 1;
+        const int nq = model.nq();
+        const int nv = model.nv();
+        articulus::BatchState<T> input(model, batch_size);
+        std::vector<articulus::SpatialForce<T>> external(
+            static_cast<std::size_t>(model.num_bodies()) * batch_size);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            const T scale = T(environment + 1);
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                input.q_at(coordinate)[environment] = T(0.01) * scale * T(coordinate + 1);
+            }
+            for (int coordinate = 0; coordinate < nv; ++coordinate) {
+                input.v_at(coordinate)[environment] = T(0.02) * scale * T(coordinate - 2);
+                input.a_at(coordinate)[environment] = T(-0.01) * scale * T(coordinate + 1);
+                input.tau_at(coordinate)[environment] = T(0.03) * scale * T(coordinate - 1);
+            }
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                external[static_cast<std::size_t>(body) * batch_size + environment]
+                    = { { T(0.01) * scale, T(-0.02) * T(body + 1), T(0.03) },
+                          { T(-0.015) * scale, T(0.01), T(0.02) * T(body + 1) } };
+            }
+        }
+
+        articulus::simd::Batch<T, Width> batch(model, batch_size);
+        batch.upload_state(input);
+        batch.upload_external_forces(external);
+        articulus::simd::rnea(model, batch);
+
+        articulus::BatchState<T> rnea_output(model, batch_size);
+        batch.download_tau(rnea_output);
+        articulus::Workspace<T> reference_workspace(model);
+        const T tolerance = std::is_same_v<T, float> ? T(7e-4) : T(7e-11);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            std::vector<T> q_lane(static_cast<std::size_t>(nq));
+            std::vector<T> v_lane(static_cast<std::size_t>(nv));
+            std::vector<T> a_lane(static_cast<std::size_t>(nv));
+            std::vector<T> expected_tau(static_cast<std::size_t>(nv));
+            std::vector<articulus::SpatialForce<T>> external_lane(
+                static_cast<std::size_t>(model.num_bodies()));
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                q_lane[coordinate] = input.q_at(coordinate)[environment];
+            }
+            for (int coordinate = 0; coordinate < nv; ++coordinate) {
+                v_lane[coordinate] = input.v_at(coordinate)[environment];
+                a_lane[coordinate] = input.a_at(coordinate)[environment];
+            }
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                external_lane[body]
+                    = external[static_cast<std::size_t>(body) * batch_size + environment];
+            }
+            articulus::rnea(model, reference_workspace, q_lane.data(), v_lane.data(), a_lane.data(),
+                external_lane.data(), expected_tau.data());
+            for (int coordinate = 0; coordinate < nv; ++coordinate) {
+                expect_near(rnea_output.tau_at(coordinate)[environment], expected_tau[coordinate],
+                    tolerance, "SIMD Batch RNEA mismatch");
+            }
+        }
+
+        batch.upload_tau(input);
+        articulus::simd::aba(model, batch);
+        articulus::BatchState<T> aba_output(model, batch_size);
+        batch.download_accelerations(aba_output);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            std::vector<T> q_lane(static_cast<std::size_t>(nq));
+            std::vector<T> v_lane(static_cast<std::size_t>(nv));
+            std::vector<T> tau_lane(static_cast<std::size_t>(nv));
+            std::vector<T> expected_a(static_cast<std::size_t>(nv));
+            std::vector<articulus::SpatialForce<T>> external_lane(
+                static_cast<std::size_t>(model.num_bodies()));
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                q_lane[coordinate] = input.q_at(coordinate)[environment];
+            }
+            for (int coordinate = 0; coordinate < nv; ++coordinate) {
+                v_lane[coordinate] = input.v_at(coordinate)[environment];
+                tau_lane[coordinate] = input.tau_at(coordinate)[environment];
+            }
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                external_lane[body]
+                    = external[static_cast<std::size_t>(body) * batch_size + environment];
+            }
+            articulus::aba(model, reference_workspace, q_lane.data(), v_lane.data(),
+                tau_lane.data(), external_lane.data(), expected_a.data());
+            for (int coordinate = 0; coordinate < nv; ++coordinate) {
+                expect_near(aba_output.a_at(coordinate)[environment], expected_a[coordinate],
+                    tolerance, "SIMD Batch ABA mismatch");
+            }
+        }
+
+        articulus::simd::forward_kinematics(model, batch);
+        std::vector<articulus::SE3<T>> actual_poses(
+            static_cast<std::size_t>(model.num_bodies()) * batch_size);
+        batch.download_body_poses(actual_poses);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            std::vector<T> q_lane(static_cast<std::size_t>(nq));
+            std::vector<articulus::SE3<T>> expected_poses(
+                static_cast<std::size_t>(model.num_bodies()));
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                q_lane[coordinate] = input.q_at(coordinate)[environment];
+            }
+            articulus::forward_kinematics(
+                model, reference_workspace, q_lane.data(), expected_poses.data());
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                expect_pose_near(
+                    actual_poses[static_cast<std::size_t>(body) * batch_size + environment],
+                    expected_poses[body], tolerance, "SIMD Batch FK mismatch");
+            }
+        }
+    }
+
     template <class T, int Width> void test_fk_batch(const articulus::Model<T>& model)
     {
         constexpr int batch_size = 2 * Width + 1;
@@ -601,11 +712,13 @@ int main()
         const articulus::Model<float> float_dynamics_model = make_dynamics_model<float>();
         test_dynamics_batch<float, articulus::simd::native_width_v<float>>(float_dynamics_model);
         test_dynamics_batch<float, 1>(float_dynamics_model);
+        test_batch_facade<float, articulus::simd::native_width_v<float>>(float_dynamics_model);
         const articulus::Model<double> double_model = make_test_model<double>();
         test_configuration_batch<double, articulus::simd::native_width_v<double>>(double_model);
         test_fk_batch<double, articulus::simd::native_width_v<double>>(double_model);
         const articulus::Model<double> double_dynamics_model = make_dynamics_model<double>();
         test_dynamics_batch<double, articulus::simd::native_width_v<double>>(double_dynamics_model);
+        test_batch_facade<double, articulus::simd::native_width_v<double>>(double_dynamics_model);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

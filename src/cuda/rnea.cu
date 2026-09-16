@@ -99,8 +99,8 @@ namespace articulus::cuda
         }
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
         rnea_kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
-            batch.q_device(), batch.v_device(), batch.a_device(), batch.external_forces_device(),
-            batch.tau_device());
+            batch.q_data(), batch.v_data(), batch.a_data(), batch.external_forces_device(),
+            batch.tau_data());
         detail::check(cudaGetLastError(), "rnea kernel launch");
     }
 

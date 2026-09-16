@@ -4,6 +4,7 @@
 #include <articulus/spatial/matrix6.hpp>
 
 #include <cstddef>
+#include <stdexcept>
 #include <vector>
 
 namespace articulus
@@ -22,7 +23,7 @@ namespace articulus
         std::vector<T> tau;
 
         BatchState(const Model<T>& model, int batch_size_) :
-            batch_size(batch_size_),
+            batch_size(checked_batch_size(batch_size_)),
             nq(model.nq()),
             nv(model.nv()),
             q(static_cast<std::size_t>(nq) * batch_size),
@@ -43,6 +44,32 @@ namespace articulus
         T* v_at(int dof) { return v.data() + static_cast<std::size_t>(dof) * batch_size; }
         T* a_at(int dof) { return a.data() + static_cast<std::size_t>(dof) * batch_size; }
         T* tau_at(int dof) { return tau.data() + static_cast<std::size_t>(dof) * batch_size; }
+
+        const T* q_at(int dof) const
+        {
+            return q.data() + static_cast<std::size_t>(dof) * batch_size;
+        }
+        const T* v_at(int dof) const
+        {
+            return v.data() + static_cast<std::size_t>(dof) * batch_size;
+        }
+        const T* a_at(int dof) const
+        {
+            return a.data() + static_cast<std::size_t>(dof) * batch_size;
+        }
+        const T* tau_at(int dof) const
+        {
+            return tau.data() + static_cast<std::size_t>(dof) * batch_size;
+        }
+
+    private:
+        static int checked_batch_size(int value)
+        {
+            if (value < 0) {
+                throw std::invalid_argument("Batch size cannot be negative");
+            }
+            return value;
+        }
     };
 
     template <class T> struct BatchWorkspaceView

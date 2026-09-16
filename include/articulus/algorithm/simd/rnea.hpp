@@ -102,4 +102,11 @@ namespace articulus::simd
         rnea(model, workspace, q, v, a, static_cast<const SpatialForce<T>*>(nullptr), tau);
     }
 
+    template <class T, int Width = native_width_v<T>>
+    void rnea(const Model<T>& model, Batch<T, Width>& batch)
+    {
+        rnea(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.a_data(),
+            batch.external_forces_data(), batch.tau_data());
+    }
+
 } // namespace articulus::simd

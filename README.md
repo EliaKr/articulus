@@ -16,6 +16,8 @@ The current implementation supports:
 - `Vec2`, `Vec3`, `Mat3`, quaternion, `SO(2)`, `SO(3)`, `SE(2)`, and `SE(3)` operations;
 - spatial motion, force, transform, and inertia types;
 - one reusable `Workspace` for single-robot algorithm scratch memory;
+- state-owning `simd::Batch` and CUDA `Batch` APIs with a shared `BatchState`
+  layout for batched execution;
 - single-robot CPU forward kinematics, body/frame velocities and accelerations,
   RNEA, and ABA;
 - CPU SIMD-batched configuration algorithms, forward kinematics, RNEA, and ABA
@@ -37,6 +39,9 @@ API and no shared SLEEF runtime library is required. Disable it with
 The detailed implementation contracts, including frame directions, storage
 layouts, manifold conventions, workspace ownership, and current limits, are in
 [docs/core.md](docs/core.md).
+
+The step-by-step API guide with runnable CPU, SIMD, and CUDA examples is in
+[docs/usage.md](docs/usage.md).
 
 The optional `articulus_urdf` target is a static parser library. When the
 TinyXML2 source tree is available, its objects are compiled into that archive
@@ -61,6 +66,22 @@ scripts/format.sh --check
 
 The formatter does not modify Markdown, CMake files, dependency caches, or
 build artifacts.
+
+Build the optional examples with:
+
+```sh
+cmake -S . -B build-examples \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DARTICULUS_BUILD_EXAMPLES=ON \
+  -DARTICULUS_BUILD_URDF=OFF
+cmake --build build-examples
+./build-examples/articulus_cpu_example
+./build-examples/articulus_simd_example
+```
+
+Enable `-DARTICULUS_BUILD_CUDA=ON` to build and run the CUDA example as well.
+See [docs/usage.md](docs/usage.md) for the CUDA build, batch layouts, and
+benchmark commands.
 
 Release builds use `-O3` (or `/O2` with MSVC) and, by default, host-native
 CPU instructions (`-march=native` with GCC/Clang-family compilers). This is
