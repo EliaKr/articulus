@@ -18,6 +18,8 @@ The current implementation supports:
 - one reusable `Workspace` for single-robot algorithm scratch memory;
 - single-robot CPU forward kinematics, body/frame velocities and accelerations,
   RNEA, and ABA;
+- CPU SIMD-batched configuration algorithms, forward kinematics, RNEA, and ABA
+  using one reusable packed workspace;
 - whole-robot manifold configuration algorithms for integration, interpolation,
   differences, distances, zero/neutral states, bounded random states, and validity checks;
 - batched CUDA forward kinematics, body/frame velocities and accelerations,

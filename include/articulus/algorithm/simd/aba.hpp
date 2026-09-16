@@ -1,0 +1,207 @@
+#pragma once
+
+#include <articulus/algorithm/simd/rnea.hpp>
+
+namespace articulus::simd
+{
+
+    // Compute forward dynamics for every robot in the batch. Generalized
+    // vectors use coordinate-major, robot-fastest storage. External forces
+    // use body-major, robot-fastest storage and are expressed in body frames.
+    template <class T, int Width = native_width_v<T>>
+    void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* tau, const SpatialForce<T>* external_forces, T* a)
+    {
+        detail::validate_aba_buffers(model, workspace, q, v, tau, a);
+        forward_kinematics(model, workspace, q);
+
+        using P = Pack<T, Width>;
+        const int batch_size = workspace.batch_size();
+        const int packed_batch_size = workspace.packed_batch_size();
+        const P gravity_x(model.gravity().x);
+        const P gravity_y(model.gravity().y);
+        const P gravity_z(model.gravity().z);
+        for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
+            const int base = packed_robot * Width;
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                const std::size_t index
+                    = static_cast<std::size_t>(body) * packed_batch_size + packed_robot;
+                P joint_v[6] { };
+                const int vi = model.v_index()[body];
+                if (vi >= 0) {
+                    for (int coordinate = 0; coordinate < model.joint_models()[body].nv();
+                        ++coordinate) {
+                        joint_v[coordinate] = detail::load_coordinate<T, Width>(
+                            v, vi + coordinate, batch_size, base);
+                    }
+                }
+                const SpatialMotion<P> joint_velocity
+                    = detail::packed_joint_motion<T, Width>(model.joint_models()[body], joint_v);
+                const int parent = model.parent()[body];
+                const SpatialMotion<P> parent_velocity = parent >= 0
+                    ? workspace.v_data()[static_cast<std::size_t>(parent) * packed_batch_size
+                          + packed_robot]
+                    : SpatialMotion<P> { };
+                workspace.v_data()[index]
+                    = workspace.Xup_data()[index].apply_motion(parent_velocity) + joint_velocity;
+                workspace.c_data()[index] = cross_motion(workspace.v_data()[index], joint_velocity);
+                workspace.articulated_inertia_data()[index] = workspace.inertia_data()[body];
+                workspace.articulated_bias_data()[index] = cross_force(workspace.v_data()[index],
+                    workspace.inertia_data()[body].mul(workspace.v_data()[index]));
+                if (external_forces != nullptr) {
+                    const SpatialForce<P> external = detail::load_external_force<T, Width>(
+                        external_forces, body, batch_size, base);
+                    workspace.articulated_bias_data()[index].torque -= external.torque;
+                    workspace.articulated_bias_data()[index].force -= external.force;
+                }
+                for (int entry = 0; entry < 36; ++entry) {
+                    workspace.articulated_D_inverse_data()[index * 36 + entry] = P(T(0));
+                }
+                for (int entry = 0; entry < 6; ++entry) {
+                    workspace.articulated_u_data()[index * 6 + entry] = P(T(0));
+                    workspace.articulated_U_data()[index * 6 + entry] = SpatialForce<P> { };
+                }
+            }
+
+            // Backward pass: eliminate each joint's acceleration and fold its
+            // articulated body into the parent.
+            for (int body = model.num_bodies() - 1; body >= 0; --body) {
+                const std::size_t index
+                    = static_cast<std::size_t>(body) * packed_batch_size + packed_robot;
+                const int vi = model.v_index()[body];
+                const int dimension = model.joint_models()[body].nv();
+                SpatialMatrix6<P> reduced_inertia = workspace.articulated_inertia_data()[index];
+                P joint_inertia[36] { };
+                P joint_bias[6] { };
+                if (dimension > 0) {
+                    for (int column = 0; column < dimension; ++column) {
+                        const SpatialMotion<P> subspace = detail::packed_joint_subspace<T, Width>(
+                            model.joint_models()[body], column);
+                        workspace.articulated_U_data()[index * 6 + column]
+                            = workspace.articulated_inertia_data()[index].mul(subspace);
+                        for (int row = 0; row < dimension; ++row) {
+                            const SpatialMotion<P> row_subspace
+                                = detail::packed_joint_subspace<T, Width>(
+                                    model.joint_models()[body], row);
+                            joint_inertia[row * 6 + column] = detail::motion_force_dot<T, Width>(
+                                row_subspace, workspace.articulated_U_data()[index * 6 + column]);
+                        }
+                    }
+                    detail::invert_joint_matrix<T, Width>(joint_inertia, dimension,
+                        workspace.articulated_D_inverse_data() + index * 36);
+
+                    for (int column = 0; column < dimension; ++column) {
+                        const SpatialMotion<P> subspace = detail::packed_joint_subspace<T, Width>(
+                            model.joint_models()[body], column);
+                        joint_bias[column] = vi >= 0
+                            ? detail::load_coordinate<T, Width>(tau, vi + column, batch_size, base)
+                                - detail::motion_force_dot<T, Width>(
+                                    subspace, workspace.articulated_bias_data()[index])
+                            : -detail::motion_force_dot<T, Width>(
+                                  subspace, workspace.articulated_bias_data()[index]);
+                        workspace.articulated_u_data()[index * 6 + column] = joint_bias[column];
+                    }
+
+                    for (int row = 0; row < 6; ++row) {
+                        for (int column = 0; column < 6; ++column) {
+                            P correction(T(0));
+                            for (int alpha = 0; alpha < dimension; ++alpha) {
+                                for (int beta = 0; beta < dimension; ++beta) {
+                                    correction
+                                        += detail::force_component<T, Width>(
+                                               workspace.articulated_U_data()[index * 6 + alpha],
+                                               row)
+                                        * workspace.articulated_D_inverse_data()[index * 36
+                                            + alpha * 6 + beta]
+                                        * detail::force_component<T, Width>(
+                                            workspace.articulated_U_data()[index * 6 + beta],
+                                            column);
+                                }
+                            }
+                            reduced_inertia(row, column) -= correction;
+                        }
+                    }
+                }
+
+                SpatialForce<P> reduced_bias = workspace.articulated_bias_data()[index]
+                    + reduced_inertia.mul(workspace.c_data()[index]);
+                for (int alpha = 0; alpha < dimension; ++alpha) {
+                    P coefficient(T(0));
+                    for (int beta = 0; beta < dimension; ++beta) {
+                        coefficient
+                            += workspace.articulated_D_inverse_data()[index * 36 + alpha * 6 + beta]
+                            * joint_bias[beta];
+                    }
+                    detail::add_scaled_force<T, Width>(reduced_bias,
+                        workspace.articulated_U_data()[index * 6 + alpha], coefficient);
+                }
+                workspace.articulated_inertia_data()[index] = reduced_inertia;
+                workspace.articulated_bias_data()[index] = reduced_bias;
+
+                const int parent = model.parent()[body];
+                if (parent >= 0) {
+                    const std::size_t parent_index
+                        = static_cast<std::size_t>(parent) * packed_batch_size + packed_robot;
+                    workspace.articulated_inertia_data()[parent_index]
+                        += reduced_inertia.transform_to_parent(workspace.Xup_data()[index]);
+                    workspace.articulated_bias_data()[parent_index]
+                        += workspace.Xup_data()[index].apply_force_to_parent(reduced_bias);
+                }
+            }
+
+            // Forward pass: solve each joint acceleration after its parent
+            // acceleration is known.
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                const std::size_t index
+                    = static_cast<std::size_t>(body) * packed_batch_size + packed_robot;
+                const int parent = model.parent()[body];
+                const SpatialMotion<P> parent_acceleration = parent >= 0
+                    ? workspace.a_data()[static_cast<std::size_t>(parent) * packed_batch_size
+                          + packed_robot]
+                    : SpatialMotion<P> { { }, { -gravity_x, -gravity_y, -gravity_z } };
+                workspace.a_data()[index]
+                    = workspace.Xup_data()[index].apply_motion(parent_acceleration)
+                    + workspace.c_data()[index];
+
+                const int vi = model.v_index()[body];
+                const int dimension = model.joint_models()[body].nv();
+                if (dimension == 0) {
+                    continue;
+                }
+                P rhs[6] { };
+                P solved[6] { };
+                for (int column = 0; column < dimension; ++column) {
+                    rhs[column] = workspace.articulated_u_data()[index * 6 + column]
+                        - detail::motion_force_dot<T, Width>(workspace.a_data()[index],
+                            workspace.articulated_U_data()[index * 6 + column]);
+                }
+                for (int row = 0; row < dimension; ++row) {
+                    for (int column = 0; column < dimension; ++column) {
+                        solved[row]
+                            += workspace.articulated_D_inverse_data()[index * 36 + row * 6 + column]
+                            * rhs[column];
+                    }
+                }
+                if (vi >= 0) {
+                    for (int column = 0; column < dimension; ++column) {
+                        detail::store_coordinate<T, Width>(
+                            solved[column], a, vi + column, batch_size, base);
+                    }
+                }
+                for (int column = 0; column < dimension; ++column) {
+                    workspace.a_data()[index] += detail::packed_joint_subspace<T, Width>(
+                                                     model.joint_models()[body], column)
+                        * solved[column];
+                }
+            }
+        }
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* tau, T* a)
+    {
+        aba(model, workspace, q, v, tau, static_cast<const SpatialForce<T>*>(nullptr), a);
+    }
+
+} // namespace articulus::simd

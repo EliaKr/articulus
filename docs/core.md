@@ -339,6 +339,12 @@ The CPU SIMD FK path handles full SIMD groups and a scalar-valid tail through
 the same packed workspace; invalid tail lanes are zero-filled on input loads
 and are never written to outputs.
 
+CPU SIMD RNEA and ABA reuse that same workspace. Generalized `q`, `v`, `a`,
+and `tau` arrays use the degree-of-freedom-major layout above, while external
+forces use `external[body * batch_size + robot]`. RNEA writes batched `tau`,
+and ABA writes batched `a`; both algorithms express external forces in their
+corresponding body frames.
+
 ## URDF boundary
 
 The private parser supports fixed, revolute, continuous, prismatic, planar,

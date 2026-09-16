@@ -30,10 +30,22 @@ namespace articulus::simd
             pose_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             frame_pose_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
             Xtree_(static_cast<std::size_t>(model.num_bodies())),
-            frame_transform_(static_cast<std::size_t>(model.num_frames()))
+            frame_transform_(static_cast<std::size_t>(model.num_frames())),
+            inertia_(static_cast<std::size_t>(model.num_bodies())),
+            v_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            a_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            c_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            f_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            articulated_inertia_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            articulated_U_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_ * 6),
+            articulated_bias_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            articulated_D_inverse_(
+                static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_ * 36),
+            articulated_u_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_ * 6)
         {
             for (int body = 0; body < model.num_bodies(); ++body) {
                 Xtree_[static_cast<std::size_t>(body)] = pack_pose(model.Xtree()[body].to_pose());
+                inertia_[static_cast<std::size_t>(body)] = pack_inertia(model.inertia()[body]);
             }
             for (int frame = 0; frame < model.num_frames(); ++frame) {
                 frame_transform_[static_cast<std::size_t>(frame)]
@@ -53,6 +65,37 @@ namespace articulus::simd
         const packed_pose_type* frame_pose_data() const { return frame_pose_.data(); }
         const packed_pose_type* Xtree_data() const { return Xtree_.data(); }
         const packed_pose_type* frame_transform_data() const { return frame_transform_.data(); }
+        const SpatialMatrix6<pack_type>* inertia_data() const { return inertia_.data(); }
+        SpatialMotion<pack_type>* v_data() { return v_.data(); }
+        const SpatialMotion<pack_type>* v_data() const { return v_.data(); }
+        SpatialMotion<pack_type>* a_data() { return a_.data(); }
+        const SpatialMotion<pack_type>* a_data() const { return a_.data(); }
+        SpatialMotion<pack_type>* c_data() { return c_.data(); }
+        const SpatialMotion<pack_type>* c_data() const { return c_.data(); }
+        SpatialForce<pack_type>* f_data() { return f_.data(); }
+        const SpatialForce<pack_type>* f_data() const { return f_.data(); }
+        SpatialMatrix6<pack_type>* articulated_inertia_data()
+        {
+            return articulated_inertia_.data();
+        }
+        const SpatialMatrix6<pack_type>* articulated_inertia_data() const
+        {
+            return articulated_inertia_.data();
+        }
+        SpatialForce<pack_type>* articulated_U_data() { return articulated_U_.data(); }
+        const SpatialForce<pack_type>* articulated_U_data() const { return articulated_U_.data(); }
+        SpatialForce<pack_type>* articulated_bias_data() { return articulated_bias_.data(); }
+        const SpatialForce<pack_type>* articulated_bias_data() const
+        {
+            return articulated_bias_.data();
+        }
+        pack_type* articulated_D_inverse_data() { return articulated_D_inverse_.data(); }
+        const pack_type* articulated_D_inverse_data() const
+        {
+            return articulated_D_inverse_.data();
+        }
+        pack_type* articulated_u_data() { return articulated_u_.data(); }
+        const pack_type* articulated_u_data() const { return articulated_u_.data(); }
 
         Workspace(const Workspace&) = delete;
         Workspace& operator=(const Workspace&) = delete;
@@ -78,6 +121,16 @@ namespace articulus::simd
                     pack_type(pose.translation.z) } };
         }
 
+        static SpatialMatrix6<pack_type> pack_inertia(const SpatialInertia<T>& inertia)
+        {
+            const SpatialMatrix6<T> scalar_matrix = SpatialMatrix6<T>::from_inertia(inertia);
+            SpatialMatrix6<pack_type> result;
+            for (int entry = 0; entry < 36; ++entry) {
+                result.v[entry] = pack_type(scalar_matrix.v[entry]);
+            }
+            return result;
+        }
+
         const Model<T>* model_ { };
         int batch_size_ { };
         int packed_batch_size_ { };
@@ -86,6 +139,16 @@ namespace articulus::simd
         std::vector<packed_pose_type> frame_pose_;
         std::vector<packed_pose_type> Xtree_;
         std::vector<packed_pose_type> frame_transform_;
+        std::vector<SpatialMatrix6<pack_type>> inertia_;
+        std::vector<SpatialMotion<pack_type>> v_;
+        std::vector<SpatialMotion<pack_type>> a_;
+        std::vector<SpatialMotion<pack_type>> c_;
+        std::vector<SpatialForce<pack_type>> f_;
+        std::vector<SpatialMatrix6<pack_type>> articulated_inertia_;
+        std::vector<SpatialForce<pack_type>> articulated_U_;
+        std::vector<SpatialForce<pack_type>> articulated_bias_;
+        std::vector<pack_type> articulated_D_inverse_;
+        std::vector<pack_type> articulated_u_;
     };
 
 } // namespace articulus::simd
