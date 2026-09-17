@@ -21,7 +21,7 @@ namespace articulus::simd
         const P gravity_x(model.gravity().x);
         const P gravity_y(model.gravity().y);
         const P gravity_z(model.gravity().z);
-        for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
+        workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
             const int base = packed_robot * Width;
             for (int body = 0; body < model.num_bodies(); ++body) {
                 const std::size_t index = workspace.body_index(body, packed_robot);
@@ -87,7 +87,7 @@ namespace articulus::simd
                             workspace.f_data()[index]);
                 }
             }
-        }
+        });
     }
 
     template <class T, int Width = native_width_v<T>>

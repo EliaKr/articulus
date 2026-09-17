@@ -302,7 +302,8 @@ namespace articulus::simd
         detail::validate_buffers(workspace, q, v, q_next, true);
         const int batch_size = workspace.batch_size();
         const int first_tail = batch_size - batch_size % Width;
-        for (int base = 0; base < first_tail; base += Width) {
+        workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
+            const int base = packed_robot * Width;
             for (int i = 0; i < model.num_bodies(); ++i) {
                 const int qi = model.q_index()[i];
                 if (qi < 0) {
@@ -322,7 +323,7 @@ namespace articulus::simd
                     joint.model);
                 detail::store_joint(q_next, qi, batch_size, base, joint_q_next, joint.nq());
             }
-        }
+        });
         for (int environment = first_tail; environment < batch_size; ++environment) {
             std::vector<T> q_lane(static_cast<std::size_t>(model.nq()));
             std::vector<T> v_lane(static_cast<std::size_t>(model.nv()));
@@ -345,7 +346,8 @@ namespace articulus::simd
         detail::validate_input_buffers(workspace, q_from, q_to, v);
         const int batch_size = workspace.batch_size();
         const int first_tail = batch_size - batch_size % Width;
-        for (int base = 0; base < first_tail; base += Width) {
+        workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
+            const int base = packed_robot * Width;
             for (int i = 0; i < model.num_bodies(); ++i) {
                 const int qi = model.q_index()[i];
                 if (qi < 0) {
@@ -363,7 +365,7 @@ namespace articulus::simd
                     joint.model);
                 detail::store_joint(v, model.v_index()[i], batch_size, base, tangent, joint.nv());
             }
-        }
+        });
         for (int environment = first_tail; environment < batch_size; ++environment) {
             std::vector<T> from(static_cast<std::size_t>(model.nq()));
             std::vector<T> to(static_cast<std::size_t>(model.nq()));
@@ -385,7 +387,8 @@ namespace articulus::simd
         detail::validate_input_buffers(workspace, q_from, q_to, q_interpolated);
         const int batch_size = workspace.batch_size();
         const int first_tail = batch_size - batch_size % Width;
-        for (int base = 0; base < first_tail; base += Width) {
+        workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
+            const int base = packed_robot * Width;
             for (int i = 0; i < model.num_bodies(); ++i) {
                 const int qi = model.q_index()[i];
                 if (qi < 0) {
@@ -407,7 +410,7 @@ namespace articulus::simd
                     joint.model);
                 detail::store_joint(q_interpolated, qi, batch_size, base, interpolated, joint.nq());
             }
-        }
+        });
         for (int environment = first_tail; environment < batch_size; ++environment) {
             std::vector<T> from(static_cast<std::size_t>(model.nq()));
             std::vector<T> to(static_cast<std::size_t>(model.nq()));
@@ -429,7 +432,8 @@ namespace articulus::simd
         detail::validate_input_buffers(workspace, q_from, q_to, output);
         const int batch_size = workspace.batch_size();
         const int first_tail = batch_size - batch_size % Width;
-        for (int base = 0; base < first_tail; base += Width) {
+        workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
+            const int base = packed_robot * Width;
             using P = Pack<T, Width>;
             P squared_distance(T(0));
             for (int i = 0; i < model.num_bodies(); ++i) {
@@ -453,7 +457,7 @@ namespace articulus::simd
                     joint.model);
             }
             math::sqrt(squared_distance).store(output + base);
-        }
+        });
         for (int environment = first_tail; environment < batch_size; ++environment) {
             std::vector<T> from(static_cast<std::size_t>(model.nq()));
             std::vector<T> to(static_cast<std::size_t>(model.nq()));
@@ -471,7 +475,8 @@ namespace articulus::simd
         detail::validate_buffers(workspace, q, static_cast<const T*>(nullptr), q, false);
         const int batch_size = workspace.batch_size();
         const int first_tail = batch_size - batch_size % Width;
-        for (int base = 0; base < first_tail; base += Width) {
+        workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
+            const int base = packed_robot * Width;
             for (int i = 0; i < model.num_bodies(); ++i) {
                 const int qi = model.q_index()[i];
                 if (qi < 0) {
@@ -488,7 +493,7 @@ namespace articulus::simd
                     joint.model);
                 detail::store_joint(q, qi, batch_size, base, output, joint.nq());
             }
-        }
+        });
         for (int environment = first_tail; environment < batch_size; ++environment) {
             std::vector<T> output(static_cast<std::size_t>(model.nq()));
             articulus::zero(model, output.data());
@@ -504,7 +509,8 @@ namespace articulus::simd
         detail::validate_buffers(workspace, q, static_cast<const T*>(nullptr), q, false);
         const int batch_size = workspace.batch_size();
         const int first_tail = batch_size - batch_size % Width;
-        for (int base = 0; base < first_tail; base += Width) {
+        workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
+            const int base = packed_robot * Width;
             for (int i = 0; i < model.num_bodies(); ++i) {
                 const int qi = model.q_index()[i];
                 if (qi < 0) {
@@ -521,7 +527,7 @@ namespace articulus::simd
                     joint.model);
                 detail::store_joint(q, qi, batch_size, base, output, joint.nq());
             }
-        }
+        });
         for (int environment = first_tail; environment < batch_size; ++environment) {
             std::vector<T> output(static_cast<std::size_t>(model.nq()));
             articulus::neutral(model, output.data());
@@ -555,7 +561,19 @@ namespace articulus::simd
         if (workspace.batch_size() > 0 && output == nullptr) {
             throw std::invalid_argument("SIMD validity output buffer is null");
         }
-        for (int environment = 0; environment < workspace.batch_size(); ++environment) {
+        const int first_tail = workspace.batch_size() - workspace.batch_size() % Width;
+        workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
+            const int base = packed_robot * Width;
+            for (int lane = 0; lane < Width; ++lane) {
+                const int environment = base + lane;
+                std::vector<T> q_lane(static_cast<std::size_t>(model.nq()));
+                detail::copy_scalar_configuration(
+                    q, workspace.batch_size(), environment, model.nq(), q_lane.data());
+                output[environment]
+                    = articulus::is_configuration_valid(model, q_lane.data(), tolerance) ? 1 : 0;
+            }
+        });
+        for (int environment = first_tail; environment < workspace.batch_size(); ++environment) {
             std::vector<T> q_lane(static_cast<std::size_t>(model.nq()));
             detail::copy_scalar_configuration(
                 q, workspace.batch_size(), environment, model.nq(), q_lane.data());

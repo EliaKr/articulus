@@ -263,7 +263,7 @@ namespace
             }
         }
 
-        articulus::simd::Workspace<T, Width> workspace(model, batch_size);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
         std::vector<articulus::SE3<T>> actual_body_poses(expected_poses.size());
         articulus::simd::forward_kinematics(
             model, workspace, state.q.data(), actual_body_poses.data());
@@ -417,7 +417,7 @@ namespace
             }
         }
 
-        articulus::simd::Workspace<T, Width> workspace(model, batch_size);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
         std::vector<T> actual_tau(tau.size());
         articulus::simd::rnea(model, workspace, q.data(), v.data(), accelerations.data(),
             external.data(), actual_tau.data());
@@ -452,7 +452,7 @@ namespace
             const T small_mass = articulus::math::constants<T>::epsilon * T(1024);
             const auto model = make_model(small_mass);
             articulus::BatchState<T> state(model, batch_size);
-            articulus::simd::Workspace<T, Width> workspace(model, batch_size);
+            articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
             articulus::simd::aba(
                 model, workspace, state.q.data(), state.v.data(), state.tau.data(), state.a.data());
             for (const T value : state.a) {
@@ -464,7 +464,7 @@ namespace
         {
             const auto model = make_model(T(-1));
             articulus::BatchState<T> state(model, batch_size);
-            articulus::simd::Workspace<T, Width> workspace(model, batch_size);
+            articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
             expect_throws(
                 [&] {
                     articulus::simd::aba(model, workspace, state.q.data(), state.v.data(),
@@ -499,7 +499,7 @@ namespace
             }
         }
 
-        articulus::simd::Batch<T, Width> batch(model, batch_size);
+        articulus::simd::Batch<T, Width> batch(model, batch_size, 0);
         batch.upload_state(input);
         batch.upload_external_forces(external);
         articulus::simd::rnea(model, batch);
@@ -635,14 +635,14 @@ namespace
             }
         }
 
-        articulus::simd::BatchView<T, Width> owning_batch(model, state);
+        articulus::simd::BatchView<T, Width> owning_batch(model, state, 2);
         if (owning_batch.q_data() != state.q.data() || owning_batch.v_data() != state.v.data()
             || owning_batch.a_data() != state.a.data()
             || owning_batch.tau_data() != state.tau.data()) {
             throw std::runtime_error("SIMD owning BatchView copied state storage");
         }
 
-        articulus::simd::Workspace<T, Width> workspace(model, batch_size);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
         articulus::simd::BatchView<T, Width> batch(model, workspace, state);
         articulus::simd::BatchView<T, Width> raw_batch(model, workspace, batch_size, state.q.data(),
             state.v.data(), state.a.data(), state.tau.data());
@@ -747,7 +747,7 @@ namespace
             }
         }
 
-        articulus::simd::Workspace<T, Width> workspace(model, batch_size);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
         std::vector<articulus::SE3<T>> actual_bodies(
             static_cast<std::size_t>(model.num_bodies()) * batch_size);
         std::vector<articulus::SE3<T>> actual_frames(
@@ -902,7 +902,7 @@ namespace
             }
         }
 
-        articulus::simd::Workspace<T, Width> workspace(model, batch_size);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
         std::vector<articulus::SpatialMotion<T>> actual_bodies(body_count);
         std::vector<articulus::SpatialMotion<T>> actual_frames(frame_count);
         articulus::simd::forward_frame_velocities(model, workspace, q.data(), v.data(),
@@ -943,7 +943,7 @@ namespace
         input.q = q;
         input.v = v;
         input.a = a;
-        articulus::simd::Batch<T, Width> batch(model, batch_size);
+        articulus::simd::Batch<T, Width> batch(model, batch_size, 2);
         batch.upload_state(input);
         articulus::simd::forward_frame_velocities(model, batch);
         std::vector<articulus::SpatialMotion<T>> downloaded_bodies(body_count);
@@ -1058,7 +1058,7 @@ namespace
                 = articulus::distance(model, q_lane.data(), next_lane.data());
         }
 
-        articulus::simd::Workspace<T, Width> workspace(model, batch_size);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
         std::vector<T> actual(q_count);
         articulus::simd::integrate(model, workspace, q.data(), v.data(), T(0.025), actual.data());
         for (int environment = 0; environment < batch_size; ++environment) {

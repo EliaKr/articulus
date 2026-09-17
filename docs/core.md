@@ -371,6 +371,15 @@ The view has the same algorithm overloads as `simd::Batch`, including
 configuration, kinematics, RNEA, and ABA. The caller must keep the referenced
 arrays and workspace alive for the view's lifetime.
 
+The SIMD workspace also owns a persistent CPU executor. Its optional `threads`
+constructor argument uses `1` for serial execution, a positive value for an
+explicit number of participating threads, and `0` for automatic
+hardware-concurrency selection capped by the number of packed robot groups.
+Threading partitions independent
+robots; it does not change the SIMD lane layout or the serial topological order
+of the body recursion. A workspace must not be used by overlapping algorithm
+calls.
+
 CPU SIMD RNEA and ABA reuse that same workspace. Generalized `q`, `v`, `a`,
 and `tau` arrays use the degree-of-freedom-major layout above, while external
 forces use `external[body * batch_size + robot]`. RNEA writes batched `tau`,

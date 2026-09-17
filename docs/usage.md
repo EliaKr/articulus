@@ -198,7 +198,7 @@ for (int robot = 0; robot < robots; ++robot) {
     input.a_at(0)[robot] = 1.0F;
 }
 
-articulus::simd::Batch<float> batch(model, robots);
+articulus::simd::Batch<float> batch(model, robots, 1);
 batch.upload_state(input);                 // host-to-host copy
 articulus::simd::rnea(model, batch);       // writes batch.tau_data()
 
@@ -210,7 +210,7 @@ The low-level form is useful when application state already lives in flat
 arrays and copies should be avoided:
 
 ```cpp
-articulus::simd::Workspace<float> workspace(model, robots);
+articulus::simd::Workspace<float> workspace(model, robots, 1);
 articulus::simd::rnea(model, workspace,
     input.q.data(), input.v.data(), input.a.data(), input.tau.data());
 ```
@@ -226,7 +226,7 @@ When the application already owns the state arrays, use the non-owning
 `BatchView` to avoid the `Batch` state copy entirely:
 
 ```cpp
-articulus::simd::Workspace<float> workspace(model, robots);
+articulus::simd::Workspace<float> workspace(model, robots, 1);
 articulus::simd::BatchView<float> batch(model, workspace, input);
 articulus::simd::rnea(model, batch);        // reads input, writes input.tau
 articulus::simd::aba(model, batch);         // reads input.tau, writes input.a
@@ -236,6 +236,21 @@ articulus::simd::aba(model, batch);         // reads input.tau, writes input.a
 coordinate-major arrays) and does not copy them. Its workspace can either be
 owned by the view or supplied by the caller, as above. The referenced state and
 workspace must outlive the view.
+
+The optional workspace thread count controls parallel execution across packed
+robot groups. `1` is serial, a positive value selects that many participating
+threads, and `0` chooses hardware concurrency capped by the number of packed
+groups:
+
+```cpp
+articulus::simd::Batch<float> batch(model, robots, 0); // automatic threading
+// or: articulus::simd::Workspace<float> workspace(model, robots, 4);
+```
+
+Each worker owns no additional robot state and processes complete SIMD groups;
+the joint/body recursion inside a group remains in model order. A workspace is
+intended for one algorithm call at a time and should be reused by the calling
+thread across the simulation or control loop.
 
 External forces use the same layout on SIMD and CUDA:
 
@@ -382,6 +397,15 @@ alias). RNEA and ABA are separate executables:
 ```sh
 ./build-bench/articulus_rnea_benchmark --model arm --robots 32
 ./build-bench/articulus_aba_benchmark --model arm --robots 32
+```
+
+Host SIMD execution is serial by default for reproducible baseline timings.
+Use `--threads N` to enable threaded SIMD groups; `--threads 0` selects
+hardware concurrency automatically:
+
+```sh
+./build-bench/articulus_rnea_benchmark --model go2 --robots 256 --threads 0
+./build-bench/articulus_aba_benchmark --model go2 --robots 256 --threads 4
 ```
 
 The arm is a small synthetic 7-DoF model. The Go2 case loads the canonical

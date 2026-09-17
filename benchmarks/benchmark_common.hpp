@@ -25,6 +25,7 @@ namespace articulus::benchmarks
         std::string pose { "standing" };
         bool merge_fixed_joints { true };
         bool free_floating_base { false };
+        int threads { 1 };
     };
 
     inline int parse_positive(const char* value, const char* name)
@@ -32,6 +33,15 @@ namespace articulus::benchmarks
         const int result = std::atoi(value);
         if (result <= 0) {
             throw std::invalid_argument(std::string(name) + " must be positive");
+        }
+        return result;
+    }
+
+    inline int parse_thread_count(const char* value)
+    {
+        const int result = std::atoi(value);
+        if (result < 0) {
+            throw std::invalid_argument("--threads must be non-negative");
         }
         return result;
     }
@@ -78,11 +88,13 @@ namespace articulus::benchmarks
                 options.merge_fixed_joints = parse_bool(argv[++index], "--merge-fixed");
             } else if (argument == "--free-floating-base" && index + 1 < argc) {
                 options.free_floating_base = parse_bool(argv[++index], "--free-floating-base");
+            } else if (argument == "--threads" && index + 1 < argc) {
+                options.threads = parse_thread_count(argv[++index]);
             } else if (argument == "--help") {
                 std::cout << "Options: --model arm|a1|g1|go2|panda|talos|all "
                              "--pose neutral|standing|crouched|all --robots N --warmup N "
                              "--iterations N --merge-fixed on|off "
-                             "--free-floating-base on|off\n";
+                             "--free-floating-base on|off --threads N (0=automatic)\n";
                 std::exit(EXIT_SUCCESS);
             } else {
                 throw std::invalid_argument("unknown or incomplete benchmark option");

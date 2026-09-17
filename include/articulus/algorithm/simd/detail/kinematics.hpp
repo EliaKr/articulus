@@ -171,7 +171,7 @@ namespace articulus::simd::detail
     {
         const int batch_size = workspace.batch_size();
         const int packed_batch_size = workspace.packed_batch_size();
-        for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
+        workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
             const int base = packed_robot * Width;
             for (int body = 0; body < model.num_bodies(); ++body) {
                 const int qi = model.q_index()[body];
@@ -190,7 +190,7 @@ namespace articulus::simd::detail
                 workspace.Xup_data()[index] = SpatialTransform<Pack<T, Width>>::compose(
                     workspace.Xtree_transform_data()[body], joint_pose);
             }
-        }
+        });
     }
 
 } // namespace articulus::simd::detail

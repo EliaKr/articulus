@@ -75,11 +75,13 @@ articulus_configure_release_optimization_flags()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ArticulusDependencies.cmake")
 articulus_setup_dependencies()
+find_package(Threads REQUIRED)
 
 add_library(articulus INTERFACE)
 add_library(articulus::articulus ALIAS articulus)
 
 target_compile_features(articulus INTERFACE cxx_std_17)
+target_link_libraries(articulus INTERFACE Threads::Threads)
 articulus_apply_release_optimization_flags(articulus INTERFACE)
 target_include_directories(articulus INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

@@ -4,10 +4,167 @@
 #include <articulus/simd/pack.hpp>
 #include <articulus/spatial/reference.hpp>
 
+#include <atomic>
+#include <condition_variable>
 #include <cstddef>
+#include <cstdint>
+#include <exception>
+#include <functional>
+#include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
+
+namespace articulus::simd::detail
+{
+
+    // A workspace owns one executor because all SIMD algorithms already share
+    // the same batch-shaped scratch storage. Jobs are independent packed robot
+    // groups; the body recursion remains inside one job.
+    class ThreadPool
+    {
+    public:
+        explicit ThreadPool(int thread_count) : thread_count_(thread_count)
+        {
+            try {
+                workers_.reserve(static_cast<std::size_t>(thread_count_ - 1));
+                for (int worker = 1; worker < thread_count_; ++worker) {
+                    workers_.emplace_back([this] { worker_loop(); });
+                }
+            } catch (...) {
+                shutdown();
+                throw;
+            }
+        }
+
+        ~ThreadPool() { shutdown(); }
+
+        ThreadPool(const ThreadPool&) = delete;
+        ThreadPool& operator=(const ThreadPool&) = delete;
+
+        int thread_count() const { return thread_count_; }
+
+        template <class Function> void parallel_for(int count, Function&& function)
+        {
+            if (count <= 1 || thread_count_ <= 1) {
+                for (int job = 0; job < count; ++job) {
+                    function(job);
+                }
+                return;
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                if (running_) {
+                    throw std::logic_error("SIMD workspace execution is already in progress");
+                }
+                task_ = std::forward<Function>(function);
+                job_count_ = count;
+                next_job_.store(0, std::memory_order_relaxed);
+                cancelled_.store(false, std::memory_order_relaxed);
+                failure_ = nullptr;
+                remaining_workers_ = thread_count_;
+                running_ = true;
+                ++generation_;
+            }
+            start_condition_.notify_all();
+
+            run_jobs();
+
+            std::exception_ptr failure;
+            {
+                std::unique_lock<std::mutex> lock(mutex_);
+                done_condition_.wait(lock, [this] { return remaining_workers_ == 0; });
+                failure = failure_;
+                task_ = { };
+                running_ = false;
+            }
+            if (failure) {
+                std::rethrow_exception(failure);
+            }
+        }
+
+    private:
+        void worker_loop()
+        {
+            std::uint64_t observed_generation = 0;
+            for (;;) {
+                {
+                    std::unique_lock<std::mutex> lock(mutex_);
+                    start_condition_.wait(lock, [this, observed_generation] {
+                        return stopping_ || generation_ != observed_generation;
+                    });
+                    if (stopping_) {
+                        return;
+                    }
+                    observed_generation = generation_;
+                }
+
+                run_jobs();
+            }
+        }
+
+        void run_jobs()
+        {
+            for (;;) {
+                if (cancelled_.load(std::memory_order_relaxed)) {
+                    break;
+                }
+                const int job = next_job_.fetch_add(1, std::memory_order_relaxed);
+                if (job >= job_count_) {
+                    break;
+                }
+                try {
+                    task_(job);
+                } catch (...) {
+                    std::lock_guard<std::mutex> lock(mutex_);
+                    if (!failure_) {
+                        failure_ = std::current_exception();
+                    }
+                    cancelled_.store(true, std::memory_order_relaxed);
+                }
+            }
+
+            std::lock_guard<std::mutex> lock(mutex_);
+            --remaining_workers_;
+            if (remaining_workers_ == 0) {
+                done_condition_.notify_one();
+            }
+        }
+
+        void shutdown()
+        {
+            {
+                std::lock_guard<std::mutex> lock(mutex_);
+                stopping_ = true;
+            }
+            start_condition_.notify_all();
+            for (std::thread& worker : workers_) {
+                if (worker.joinable()) {
+                    worker.join();
+                }
+            }
+        }
+
+        int thread_count_ { 1 };
+        std::vector<std::thread> workers_;
+        std::mutex mutex_;
+        std::condition_variable start_condition_;
+        std::condition_variable done_condition_;
+        std::function<void(int)> task_;
+        std::atomic<int> next_job_ { 0 };
+        std::atomic<bool> cancelled_ { false };
+        int job_count_ { };
+        int remaining_workers_ { };
+        std::uint64_t generation_ { };
+        bool running_ { false };
+        bool stopping_ { false };
+        std::exception_ptr failure_;
+    };
+
+} // namespace articulus::simd::detail
 
 namespace articulus::simd
 {
@@ -24,7 +181,10 @@ namespace articulus::simd
         using packed_pose_type = SE3<pack_type>;
         using packed_transform_type = SpatialTransform<pack_type>;
 
-        Workspace(const Model<T>& model, int batch_size) :
+        // `threads == 1` keeps execution serial. `threads == 0` selects the
+        // available hardware concurrency, capped by the number of packed
+        // robot groups in this workspace.
+        Workspace(const Model<T>& model, int batch_size, int threads = 1) :
             model_(&model),
             batch_size_(batch_size),
             packed_batch_size_(checked_packed_batch_size(batch_size)),
@@ -51,7 +211,8 @@ namespace articulus::simd
                 static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_ * 36),
             articulated_D_inverse_scalar_(
                 static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-            articulated_u_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_ * 6)
+            articulated_u_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_ * 6),
+            thread_pool_(checked_thread_count(threads, packed_batch_size_))
         {
             const ModelView<T> model_view = model.view();
             for (int body = 0; body < model.num_bodies(); ++body) {
@@ -77,6 +238,12 @@ namespace articulus::simd
         const Model<T>& model() const { return *model_; }
         int batch_size() const { return batch_size_; }
         int packed_batch_size() const { return packed_batch_size_; }
+        int thread_count() const { return thread_pool_.thread_count(); }
+
+        template <class Function> void parallel_for(int count, Function&& function) const
+        {
+            thread_pool_.parallel_for(count, std::forward<Function>(function));
+        }
 
         // Packed scratch is traversed pack-major: one SIMD pack walks the
         // complete kinematic tree before the next pack is started.
@@ -206,6 +373,18 @@ namespace articulus::simd
                 throw std::invalid_argument("SIMD batch size cannot be negative");
             }
             return (batch_size + Width - 1) / Width;
+        }
+
+        static int checked_thread_count(int requested, int packed_batch_size)
+        {
+            if (requested < 0) {
+                throw std::invalid_argument("SIMD thread count cannot be negative");
+            }
+            const int hardware_threads = static_cast<int>(std::thread::hardware_concurrency());
+            const int automatic_threads = hardware_threads > 0 ? hardware_threads : 1;
+            const int selected = requested == 0 ? automatic_threads : requested;
+            const int useful_threads = packed_batch_size > 0 ? packed_batch_size : 1;
+            return selected < useful_threads ? selected : useful_threads;
         }
 
         static packed_pose_type pack_pose(const SE3<T>& pose)
@@ -351,6 +530,7 @@ namespace articulus::simd
         std::vector<pack_type> articulated_D_factor_;
         std::vector<pack_type> articulated_D_inverse_scalar_;
         std::vector<pack_type> articulated_u_;
+        mutable detail::ThreadPool thread_pool_;
     };
 
 } // namespace articulus::simd

@@ -20,7 +20,7 @@ namespace articulus::simd
     {
     public:
         BatchView(const Model<T>& model, int batch_size, T* q, T* v, T* a, T* tau,
-            const SpatialForce<T>* external_forces = nullptr) :
+            const SpatialForce<T>* external_forces = nullptr, int threads = 1) :
             model_(&model),
             batch_size_(checked_batch_size(batch_size)),
             q_(q),
@@ -28,7 +28,7 @@ namespace articulus::simd
             a_(a),
             tau_(tau),
             external_forces_(external_forces),
-            owned_workspace_(std::make_unique<Workspace<T, Width>>(model, batch_size_)),
+            owned_workspace_(std::make_unique<Workspace<T, Width>>(model, batch_size_, threads)),
             workspace_(owned_workspace_.get())
         { }
 
@@ -46,9 +46,9 @@ namespace articulus::simd
             validate_workspace();
         }
 
-        explicit BatchView(const Model<T>& model, BatchState<T>& state) :
+        explicit BatchView(const Model<T>& model, BatchState<T>& state, int threads = 1) :
             BatchView(model, state.batch_size, state.q.data(), state.v.data(), state.a.data(),
-                state.tau.data())
+                state.tau.data(), nullptr, threads)
         {
             validate_state(state);
         }
@@ -132,8 +132,8 @@ namespace articulus::simd
     template <class T, int Width = native_width_v<T>> class Batch
     {
     public:
-        Batch(const Model<T>& model, int batch_size) :
-            model_(&model), state_(model, batch_size), workspace_(model, batch_size)
+        Batch(const Model<T>& model, int batch_size, int threads = 1) :
+            model_(&model), state_(model, batch_size), workspace_(model, batch_size, threads)
         { }
 
         Batch(const Batch&) = delete;
@@ -223,12 +223,12 @@ namespace articulus::simd
             if (output.size() != expected) {
                 throw std::invalid_argument("SIMD body-pose output has an incorrect size");
             }
-            for (int body = 0; body < model_->num_bodies(); ++body) {
+            workspace_.parallel_for(model_->num_bodies(), [&](int body) {
                 for (int robot = 0; robot < batch_size(); ++robot) {
                     output[static_cast<std::size_t>(body) * batch_size() + robot]
                         = workspace_.body_pose(body, robot);
                 }
-            }
+            });
         }
 
         void download_frame_poses(std::vector<SE3<T>>& output) const
@@ -238,12 +238,12 @@ namespace articulus::simd
             if (output.size() != expected) {
                 throw std::invalid_argument("SIMD frame-pose output has an incorrect size");
             }
-            for (int frame = 0; frame < model_->num_frames(); ++frame) {
+            workspace_.parallel_for(model_->num_frames(), [&](int frame) {
                 for (int robot = 0; robot < batch_size(); ++robot) {
                     output[static_cast<std::size_t>(frame) * batch_size() + robot]
                         = workspace_.frame_pose(frame, robot);
                 }
-            }
+            });
         }
 
         // Host output is body-major: values[body * batch_size + environment].
@@ -295,13 +295,13 @@ namespace articulus::simd
             if (output.size() != expected) {
                 throw std::invalid_argument("SIMD body-motion output has an incorrect size");
             }
-            for (int body = 0; body < model_->num_bodies(); ++body) {
+            workspace_.parallel_for(model_->num_bodies(), [&](int body) {
                 for (int robot = 0; robot < batch_size(); ++robot) {
                     output[static_cast<std::size_t>(body) * batch_size() + robot] = acceleration
                         ? workspace_.body_acceleration(body, robot, reference)
                         : workspace_.body_velocity(body, robot, reference);
                 }
-            }
+            });
         }
 
         void download_frame_motions(std::vector<SpatialMotion<T>>& output, ReferenceFrame reference,
@@ -312,13 +312,13 @@ namespace articulus::simd
             if (output.size() != expected) {
                 throw std::invalid_argument("SIMD frame-motion output has an incorrect size");
             }
-            for (int frame = 0; frame < model_->num_frames(); ++frame) {
+            workspace_.parallel_for(model_->num_frames(), [&](int frame) {
                 for (int robot = 0; robot < batch_size(); ++robot) {
                     output[static_cast<std::size_t>(frame) * batch_size() + robot] = acceleration
                         ? workspace_.frame_acceleration(frame, robot, reference)
                         : workspace_.frame_velocity(frame, robot, reference);
                 }
-            }
+            });
         }
     };
 

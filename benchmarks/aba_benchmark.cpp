@@ -113,7 +113,7 @@ namespace
     {
         articulus::BatchState<T> source(model, options.robots);
         articulus::benchmarks::fill_state(model, source, pose);
-        articulus::simd::Workspace<T, Width> workspace(model, options.robots);
+        articulus::simd::Workspace<T, Width> workspace(model, options.robots, options.threads);
         articulus::simd::BatchView<T, Width> view(model, workspace, source);
 
         double checksum = 0.0;
@@ -128,7 +128,7 @@ namespace
 
         {
             articulus::BatchState<T> destination(model, options.robots);
-            articulus::simd::Batch<T, Width> batch(model, options.robots);
+            articulus::simd::Batch<T, Width> batch(model, options.robots, options.threads);
             batch.upload_state(source);
             batch.upload_tau(source);
             const double end_to_end = articulus::benchmarks::time_host(

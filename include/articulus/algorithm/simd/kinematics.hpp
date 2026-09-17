@@ -34,7 +34,7 @@ namespace articulus::simd
             using P = Pack<T, Width>;
             const int batch_size = workspace.batch_size();
             const int packed_batch_size = workspace.packed_batch_size();
-            for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
+            workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
                 const int base = packed_robot * Width;
                 for (int body = 0; body < model.num_bodies(); ++body) {
                     const std::size_t index = workspace.body_index(body, packed_robot);
@@ -60,7 +60,7 @@ namespace articulus::simd
                     workspace.c_data()[index]
                         = cross_motion(workspace.v_data()[index], joint_velocity);
                 }
-            }
+            });
         }
 
         template <class T, int Width>
@@ -70,7 +70,7 @@ namespace articulus::simd
             using P = Pack<T, Width>;
             const int batch_size = workspace.batch_size();
             const int packed_batch_size = workspace.packed_batch_size();
-            for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
+            workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
                 const int base = packed_robot * Width;
                 for (int body = 0; body < model.num_bodies(); ++body) {
                     const std::size_t index = workspace.body_index(body, packed_robot);
@@ -94,14 +94,14 @@ namespace articulus::simd
                         = workspace.Xup_data()[index].apply_motion(parent_acceleration)
                         + joint_acceleration + workspace.c_data()[index];
                 }
-            }
+            });
         }
 
         template <class T, int Width>
         void compute_frame_velocities(const Model<T>& model, Workspace<T, Width>& workspace)
         {
             const int packed_batch_size = workspace.packed_batch_size();
-            for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
+            workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
                 for (int frame = 0; frame < model.num_frames(); ++frame) {
                     const FrameModelView<T>& descriptor = model.frames()[frame];
                     const std::size_t frame_index = workspace.frame_index(frame, packed_robot);
@@ -113,14 +113,14 @@ namespace articulus::simd
                     workspace.frame_v_data()[frame_index]
                         = frame_transform.apply_motion(workspace.v_data()[body_index]);
                 }
-            }
+            });
         }
 
         template <class T, int Width>
         void compute_frame_accelerations(const Model<T>& model, Workspace<T, Width>& workspace)
         {
             const int packed_batch_size = workspace.packed_batch_size();
-            for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
+            workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
                 for (int frame = 0; frame < model.num_frames(); ++frame) {
                     const FrameModelView<T>& descriptor = model.frames()[frame];
                     const std::size_t frame_index = workspace.frame_index(frame, packed_robot);
@@ -132,7 +132,7 @@ namespace articulus::simd
                     workspace.frame_a_data()[frame_index]
                         = frame_transform.apply_motion(workspace.a_data()[body_index]);
                 }
-            }
+            });
         }
 
         template <class T, int Width>
@@ -150,7 +150,7 @@ namespace articulus::simd
             if (output == nullptr) {
                 return;
             }
-            for (int body = 0; body < model.num_bodies(); ++body) {
+            workspace.parallel_for(model.num_bodies(), [&](int body) {
                 for (int robot = 0; robot < workspace.batch_size(); ++robot) {
                     SpatialMotion<Pack<T, Width>> value
                         = motions[workspace.body_index(body, robot / Width)];
@@ -162,7 +162,7 @@ namespace articulus::simd
                     output[static_cast<std::size_t>(body) * workspace.batch_size() + robot]
                         = Workspace<T, Width>::unpack_motion(value, robot % Width);
                 }
-            }
+            });
         }
 
         template <class T, int Width>
@@ -173,7 +173,7 @@ namespace articulus::simd
             if (output == nullptr) {
                 return;
             }
-            for (int frame = 0; frame < model.num_frames(); ++frame) {
+            workspace.parallel_for(model.num_frames(), [&](int frame) {
                 for (int robot = 0; robot < workspace.batch_size(); ++robot) {
                     SpatialMotion<Pack<T, Width>> value
                         = motions[workspace.frame_index(frame, robot / Width)];
@@ -188,7 +188,7 @@ namespace articulus::simd
                     output[static_cast<std::size_t>(frame) * workspace.batch_size() + robot]
                         = Workspace<T, Width>::unpack_motion(value, robot % Width);
                 }
-            }
+            });
         }
 
     } // namespace detail
@@ -202,7 +202,7 @@ namespace articulus::simd
         detail::validate_fk_buffers(model, workspace, q);
         const int batch_size = workspace.batch_size();
         const int packed_batch_size = workspace.packed_batch_size();
-        for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
+        workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
             const int base = packed_robot * Width;
             for (int body = 0; body < model.num_bodies(); ++body) {
                 const int qi = model.q_index()[body];
@@ -235,7 +235,7 @@ namespace articulus::simd
                     }
                 }
             }
-        }
+        });
     }
 
     // Update only registered frame poses from body poses already computed in
@@ -248,7 +248,7 @@ namespace articulus::simd
         detail::validate_workspace(model, workspace);
         const int batch_size = workspace.batch_size();
         const int packed_batch_size = workspace.packed_batch_size();
-        for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
+        workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
             const int base = packed_robot * Width;
             for (int frame = 0; frame < model.num_frames(); ++frame) {
                 const FrameModelView<T>& descriptor = model.frames()[frame];
@@ -264,7 +264,7 @@ namespace articulus::simd
                     }
                 }
             }
-        }
+        });
     }
 
     // Compute body and frame poses using the same SIMD workspace.
