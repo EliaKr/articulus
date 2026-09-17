@@ -1,4 +1,4 @@
-#include <articulus/algorithm/cuda/fk.hpp>
+#include <articulus/algorithm/cuda/kinematics.hpp>
 
 #include "detail/launch.hpp"
 

@@ -341,6 +341,22 @@ The CPU SIMD FK path handles full SIMD groups and a scalar-valid tail through
 the same packed workspace; invalid tail lanes are zero-filled on input loads
 and are never written to outputs.
 
+SIMD exposes the same high-level kinematics operation families as the scalar
+path, with coordinate-major input arrays and body/frame-major output arrays:
+
+* `simd::forward_velocities(model, workspace, q, v, body_output, reference)`
+  computes body velocities and `simd::update_frame_velocities` updates frame
+  velocities from the cached body results.
+* `simd::forward_frame_velocities` combines both passes.
+* `simd::forward_accelerations(model, workspace, q, v, a, body_output,
+  reference)` and `simd::update_frame_accelerations` provide the matching
+  acceleration passes; `simd::forward_frame_accelerations` combines them.
+
+The `simd::Batch` overloads take `model, batch` and use the batch's resident
+`q`, `v`, and `a` state. Optional scalar outputs have the same storage layout,
+and `simd::Batch::download_body_*`/`download_frame_*` provide the same output
+and `ReferenceFrame` vocabulary as the CUDA batch.
+
 CPU SIMD RNEA and ABA reuse that same workspace. Generalized `q`, `v`, `a`,
 and `tau` arrays use the degree-of-freedom-major layout above, while external
 forces use `external[body * batch_size + robot]`. RNEA writes batched `tau`,

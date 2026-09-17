@@ -34,6 +34,18 @@ namespace
         expect_near(actual.translation.z, expected.translation.z, tolerance, message);
     }
 
+    template <class T>
+    void expect_motion_near(const articulus::SpatialMotion<T>& actual,
+        const articulus::SpatialMotion<T>& expected, T tolerance, const char* message)
+    {
+        expect_near(actual.angular.x, expected.angular.x, tolerance, message);
+        expect_near(actual.angular.y, expected.angular.y, tolerance, message);
+        expect_near(actual.angular.z, expected.angular.z, tolerance, message);
+        expect_near(actual.linear.x, expected.linear.x, tolerance, message);
+        expect_near(actual.linear.y, expected.linear.y, tolerance, message);
+        expect_near(actual.linear.z, expected.linear.z, tolerance, message);
+    }
+
     template <class T, int Width> void test_pack_arithmetic()
     {
         std::vector<T> input(static_cast<std::size_t>(Width));
@@ -495,6 +507,199 @@ namespace
         }
     }
 
+    template <class T, int Width> void test_kinematics_batch(const articulus::Model<T>& model)
+    {
+        constexpr int batch_size = Width + 1;
+        const int nq = model.nq();
+        const int nv = model.nv();
+        const int so3 = model.q_index()[5];
+        const int se2 = model.q_index()[6];
+        const int se3 = model.q_index()[7];
+        const auto rotation_axis = articulus::Vec3<T> { T(1), T(2), T(3) }.normalized();
+        const std::size_t body_count = static_cast<std::size_t>(model.num_bodies()) * batch_size;
+        const std::size_t frame_count = static_cast<std::size_t>(model.num_frames()) * batch_size;
+
+        std::vector<T> q(static_cast<std::size_t>(nq) * batch_size);
+        std::vector<T> v(static_cast<std::size_t>(nv) * batch_size);
+        std::vector<T> a(static_cast<std::size_t>(nv) * batch_size);
+        std::vector<articulus::SpatialMotion<T>> expected_body_velocities_local(body_count);
+        std::vector<articulus::SpatialMotion<T>> expected_body_velocities_world(body_count);
+        std::vector<articulus::SpatialMotion<T>> expected_frame_velocities_local(frame_count);
+        std::vector<articulus::SpatialMotion<T>> expected_frame_velocities_world(frame_count);
+        std::vector<articulus::SpatialMotion<T>> expected_body_accelerations_local(body_count);
+        std::vector<articulus::SpatialMotion<T>> expected_body_accelerations_world(body_count);
+        std::vector<articulus::SpatialMotion<T>> expected_frame_accelerations_local(frame_count);
+        std::vector<articulus::SpatialMotion<T>> expected_frame_accelerations_world(frame_count);
+        articulus::Workspace<T> reference_workspace(model);
+
+        for (int environment = 0; environment < batch_size; ++environment) {
+            std::vector<T> q_lane(static_cast<std::size_t>(nq));
+            std::vector<T> v_lane(static_cast<std::size_t>(nv));
+            std::vector<T> a_lane(static_cast<std::size_t>(nv));
+            articulus::zero(model, q_lane.data());
+            const T scale = T(environment + 1);
+            q_lane[model.q_index()[1]] = T(0.04) * scale;
+            q_lane[model.q_index()[2]] = T(-0.03) * scale;
+            q_lane[model.q_index()[3]] = T(0.05) * scale;
+            q_lane[model.q_index()[4]] = T(-0.06) * scale;
+            const auto so3_rotation
+                = articulus::Quaternion<T>::exp(rotation_axis * T(0.08) * scale);
+            q_lane[so3] = so3_rotation.w;
+            q_lane[so3 + 1] = so3_rotation.x;
+            q_lane[so3 + 2] = so3_rotation.y;
+            q_lane[so3 + 3] = so3_rotation.z;
+            q_lane[se2] = T(0.02) * scale;
+            q_lane[se2 + 1] = T(-0.01) * scale;
+            q_lane[se2 + 2] = T(0.07) * scale;
+            q_lane[se3] = T(0.03) * scale;
+            q_lane[se3 + 1] = T(-0.02) * scale;
+            q_lane[se3 + 2] = T(0.01) * scale;
+            const auto se3_rotation
+                = articulus::Quaternion<T>::exp(rotation_axis * T(-0.05) * scale);
+            q_lane[se3 + 3] = se3_rotation.w;
+            q_lane[se3 + 4] = se3_rotation.x;
+            q_lane[se3 + 5] = se3_rotation.y;
+            q_lane[se3 + 6] = se3_rotation.z;
+            for (int coordinate = 0; coordinate < nv; ++coordinate) {
+                v_lane[coordinate] = T(0.015) * (T(coordinate) - T(3)) + T(0.002) * scale;
+                a_lane[coordinate] = T(-0.011) * (T(coordinate) - T(2)) + T(0.001) * scale;
+            }
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                q[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                    = q_lane[coordinate];
+            }
+            for (int coordinate = 0; coordinate < nv; ++coordinate) {
+                v[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                    = v_lane[coordinate];
+                a[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                    = a_lane[coordinate];
+            }
+
+            std::vector<articulus::SpatialMotion<T>> body_velocities(
+                static_cast<std::size_t>(model.num_bodies()));
+            std::vector<articulus::SpatialMotion<T>> frame_velocities(
+                static_cast<std::size_t>(model.num_frames()));
+            std::vector<articulus::SpatialMotion<T>> body_accelerations(
+                static_cast<std::size_t>(model.num_bodies()));
+            std::vector<articulus::SpatialMotion<T>> frame_accelerations(
+                static_cast<std::size_t>(model.num_frames()));
+            articulus::forward_frame_velocities(model, reference_workspace, q_lane.data(),
+                v_lane.data(), body_velocities.data(), frame_velocities.data(),
+                articulus::ReferenceFrame::Local);
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                expected_body_velocities_local[static_cast<std::size_t>(body) * batch_size
+                    + environment] = body_velocities[body];
+            }
+            for (int frame = 0; frame < model.num_frames(); ++frame) {
+                expected_frame_velocities_local[static_cast<std::size_t>(frame) * batch_size
+                    + environment] = frame_velocities[frame];
+            }
+            articulus::update_frame_velocities(model, reference_workspace, frame_velocities.data(),
+                articulus::ReferenceFrame::World);
+            articulus::forward_velocities(model, reference_workspace, q_lane.data(), v_lane.data(),
+                body_velocities.data(), articulus::ReferenceFrame::World);
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                expected_body_velocities_world[static_cast<std::size_t>(body) * batch_size
+                    + environment] = body_velocities[body];
+            }
+            for (int frame = 0; frame < model.num_frames(); ++frame) {
+                expected_frame_velocities_world[static_cast<std::size_t>(frame) * batch_size
+                    + environment] = frame_velocities[frame];
+            }
+            articulus::forward_frame_accelerations(model, reference_workspace, q_lane.data(),
+                v_lane.data(), a_lane.data(), body_accelerations.data(), frame_accelerations.data(),
+                articulus::ReferenceFrame::Local);
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                expected_body_accelerations_local[static_cast<std::size_t>(body) * batch_size
+                    + environment] = body_accelerations[body];
+            }
+            for (int frame = 0; frame < model.num_frames(); ++frame) {
+                expected_frame_accelerations_local[static_cast<std::size_t>(frame) * batch_size
+                    + environment] = frame_accelerations[frame];
+            }
+            articulus::forward_frame_accelerations(model, reference_workspace, q_lane.data(),
+                v_lane.data(), a_lane.data(), body_accelerations.data(), frame_accelerations.data(),
+                articulus::ReferenceFrame::World);
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                expected_body_accelerations_world[static_cast<std::size_t>(body) * batch_size
+                    + environment] = body_accelerations[body];
+            }
+            for (int frame = 0; frame < model.num_frames(); ++frame) {
+                expected_frame_accelerations_world[static_cast<std::size_t>(frame) * batch_size
+                    + environment] = frame_accelerations[frame];
+            }
+        }
+
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size);
+        std::vector<articulus::SpatialMotion<T>> actual_bodies(body_count);
+        std::vector<articulus::SpatialMotion<T>> actual_frames(frame_count);
+        articulus::simd::forward_frame_velocities(model, workspace, q.data(), v.data(),
+            actual_bodies.data(), actual_frames.data(), articulus::ReferenceFrame::Local);
+        const T tolerance = std::is_same_v<T, float> ? T(8e-5) : T(3e-12);
+        for (std::size_t index = 0; index < body_count; ++index) {
+            expect_motion_near(actual_bodies[index], expected_body_velocities_local[index],
+                tolerance, "SIMD body velocity mismatch");
+        }
+        for (std::size_t index = 0; index < frame_count; ++index) {
+            expect_motion_near(actual_frames[index], expected_frame_velocities_local[index],
+                tolerance, "SIMD frame velocity mismatch");
+        }
+
+        articulus::simd::forward_frame_velocities(model, workspace, q.data(), v.data(),
+            actual_bodies.data(), actual_frames.data(), articulus::ReferenceFrame::World);
+        for (std::size_t index = 0; index < body_count; ++index) {
+            expect_motion_near(actual_bodies[index], expected_body_velocities_world[index],
+                tolerance, "SIMD world body velocity mismatch");
+        }
+        for (std::size_t index = 0; index < frame_count; ++index) {
+            expect_motion_near(actual_frames[index], expected_frame_velocities_world[index],
+                tolerance, "SIMD world frame velocity mismatch");
+        }
+
+        articulus::simd::forward_frame_accelerations(model, workspace, q.data(), v.data(), a.data(),
+            actual_bodies.data(), actual_frames.data(), articulus::ReferenceFrame::Local);
+        for (std::size_t index = 0; index < body_count; ++index) {
+            expect_motion_near(actual_bodies[index], expected_body_accelerations_local[index],
+                tolerance, "SIMD body acceleration mismatch");
+        }
+        for (std::size_t index = 0; index < frame_count; ++index) {
+            expect_motion_near(actual_frames[index], expected_frame_accelerations_local[index],
+                tolerance, "SIMD frame acceleration mismatch");
+        }
+
+        articulus::BatchState<T> input(model, batch_size);
+        input.q = q;
+        input.v = v;
+        input.a = a;
+        articulus::simd::Batch<T, Width> batch(model, batch_size);
+        batch.upload_state(input);
+        articulus::simd::forward_frame_velocities(model, batch);
+        std::vector<articulus::SpatialMotion<T>> downloaded_bodies(body_count);
+        std::vector<articulus::SpatialMotion<T>> downloaded_frames(frame_count);
+        batch.download_body_velocities(downloaded_bodies);
+        batch.download_frame_velocities(downloaded_frames);
+        for (std::size_t index = 0; index < body_count; ++index) {
+            expect_motion_near(downloaded_bodies[index], expected_body_velocities_local[index],
+                tolerance, "SIMD Batch body velocity mismatch");
+        }
+        for (std::size_t index = 0; index < frame_count; ++index) {
+            expect_motion_near(downloaded_frames[index], expected_frame_velocities_local[index],
+                tolerance, "SIMD Batch frame velocity mismatch");
+        }
+
+        articulus::simd::forward_frame_accelerations(model, batch);
+        batch.download_body_accelerations(downloaded_bodies, articulus::ReferenceFrame::World);
+        batch.download_frame_accelerations(downloaded_frames, articulus::ReferenceFrame::World);
+        for (std::size_t index = 0; index < body_count; ++index) {
+            expect_motion_near(downloaded_bodies[index], expected_body_accelerations_world[index],
+                tolerance, "SIMD Batch world body acceleration mismatch");
+        }
+        for (std::size_t index = 0; index < frame_count; ++index) {
+            expect_motion_near(downloaded_frames[index], expected_frame_accelerations_world[index],
+                tolerance, "SIMD Batch world frame acceleration mismatch");
+        }
+    }
+
     template <class T, int Width> void test_configuration_batch(const articulus::Model<T>& model)
     {
         constexpr int batch_size = 2 * Width + 1;
@@ -709,6 +914,8 @@ int main()
         test_configuration_batch<float, 1>(float_model);
         test_fk_batch<float, articulus::simd::native_width_v<float>>(float_model);
         test_fk_batch<float, 1>(float_model);
+        test_kinematics_batch<float, articulus::simd::native_width_v<float>>(float_model);
+        test_kinematics_batch<float, 1>(float_model);
         const articulus::Model<float> float_dynamics_model = make_dynamics_model<float>();
         test_dynamics_batch<float, articulus::simd::native_width_v<float>>(float_dynamics_model);
         test_dynamics_batch<float, 1>(float_dynamics_model);
@@ -716,6 +923,7 @@ int main()
         const articulus::Model<double> double_model = make_test_model<double>();
         test_configuration_batch<double, articulus::simd::native_width_v<double>>(double_model);
         test_fk_batch<double, articulus::simd::native_width_v<double>>(double_model);
+        test_kinematics_batch<double, articulus::simd::native_width_v<double>>(double_model);
         const articulus::Model<double> double_dynamics_model = make_dynamics_model<double>();
         test_dynamics_batch<double, articulus::simd::native_width_v<double>>(double_dynamics_model);
         test_batch_facade<double, articulus::simd::native_width_v<double>>(double_dynamics_model);

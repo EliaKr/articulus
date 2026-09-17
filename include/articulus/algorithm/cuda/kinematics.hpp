@@ -5,6 +5,22 @@
 namespace articulus::cuda
 {
 
+    template <class T> inline void forward_kinematics(const DeviceModel<T>& model, Batch<T>& batch)
+    {
+        forward_kinematics(model, batch, nullptr);
+    }
+
+    template <class T> inline void update_frames(const DeviceModel<T>& model, Batch<T>& batch)
+    {
+        update_frames(model, batch, nullptr);
+    }
+
+    template <class T>
+    inline void forward_frame_kinematics(const DeviceModel<T>& model, Batch<T>& batch)
+    {
+        forward_frame_kinematics(model, batch, nullptr);
+    }
+
     template <class T> inline void forward_velocities(const DeviceModel<T>& model, Batch<T>& batch)
     {
         forward_velocities(model, batch, nullptr);

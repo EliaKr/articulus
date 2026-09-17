@@ -1,0 +1,316 @@
+#pragma once
+
+#include <articulus/algorithm/simd/detail/dynamics.hpp>
+#include <articulus/algorithm/simd/fk.hpp>
+#include <articulus/spatial/reference.hpp>
+
+namespace articulus::simd
+{
+    namespace detail
+    {
+
+        template <class T, int Width>
+        void validate_velocity_buffers(
+            const Model<T>& model, const Workspace<T, Width>& workspace, const T* q, const T* v)
+        {
+            validate_fk_buffers(model, workspace, q);
+            if (workspace.batch_size() > 0 && model.nv() > 0 && v == nullptr) {
+                throw std::invalid_argument("SIMD velocity buffer is null");
+            }
+        }
+
+        template <class T, int Width>
+        void validate_acceleration_buffers(const Model<T>& model,
+            const Workspace<T, Width>& workspace, const T* q, const T* v, const T* a)
+        {
+            validate_velocity_buffers(model, workspace, q, v);
+            if (workspace.batch_size() > 0 && model.nv() > 0 && a == nullptr) {
+                throw std::invalid_argument("SIMD acceleration buffer is null");
+            }
+        }
+
+        template <class T, int Width>
+        void compute_velocities(const Model<T>& model, Workspace<T, Width>& workspace, const T* v)
+        {
+            using P = Pack<T, Width>;
+            const int batch_size = workspace.batch_size();
+            const int packed_batch_size = workspace.packed_batch_size();
+            for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
+                const int base = packed_robot * Width;
+                for (int body = 0; body < model.num_bodies(); ++body) {
+                    const std::size_t index
+                        = static_cast<std::size_t>(body) * packed_batch_size + packed_robot;
+                    P joint_v[6] { };
+                    const int vi = model.v_index()[body];
+                    if (vi >= 0) {
+                        for (int coordinate = 0; coordinate < workspace.joint_nv_data()[body];
+                            ++coordinate) {
+                            joint_v[coordinate]
+                                = load_coordinate<T, Width>(v, vi + coordinate, batch_size, base);
+                        }
+                    }
+                    const SpatialMotion<P> joint_velocity
+                        = packed_joint_motion<T, Width>(workspace.joint_subspace_data(body),
+                            joint_v, workspace.joint_nv_data()[body]);
+                    const int parent = model.parent()[body];
+                    const SpatialMotion<P> parent_velocity = parent >= 0
+                        ? workspace.v_data()[static_cast<std::size_t>(parent) * packed_batch_size
+                              + packed_robot]
+                        : SpatialMotion<P> { };
+                    workspace.v_data()[index]
+                        = workspace.Xup_data()[index].apply_motion(parent_velocity)
+                        + joint_velocity;
+                    workspace.c_data()[index]
+                        = cross_motion(workspace.v_data()[index], joint_velocity);
+                }
+            }
+        }
+
+        template <class T, int Width>
+        void compute_accelerations(
+            const Model<T>& model, Workspace<T, Width>& workspace, const T* a)
+        {
+            using P = Pack<T, Width>;
+            const int batch_size = workspace.batch_size();
+            const int packed_batch_size = workspace.packed_batch_size();
+            for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
+                const int base = packed_robot * Width;
+                for (int body = 0; body < model.num_bodies(); ++body) {
+                    const std::size_t index
+                        = static_cast<std::size_t>(body) * packed_batch_size + packed_robot;
+                    P joint_a[6] { };
+                    const int vi = model.v_index()[body];
+                    if (vi >= 0) {
+                        for (int coordinate = 0; coordinate < workspace.joint_nv_data()[body];
+                            ++coordinate) {
+                            joint_a[coordinate]
+                                = load_coordinate<T, Width>(a, vi + coordinate, batch_size, base);
+                        }
+                    }
+                    const SpatialMotion<P> joint_acceleration
+                        = packed_joint_motion<T, Width>(workspace.joint_subspace_data(body),
+                            joint_a, workspace.joint_nv_data()[body]);
+                    const int parent = model.parent()[body];
+                    const SpatialMotion<P> parent_acceleration = parent >= 0
+                        ? workspace.a_data()[static_cast<std::size_t>(parent) * packed_batch_size
+                              + packed_robot]
+                        : SpatialMotion<P> { };
+                    workspace.a_data()[index]
+                        = workspace.Xup_data()[index].apply_motion(parent_acceleration)
+                        + joint_acceleration + workspace.c_data()[index];
+                }
+            }
+        }
+
+        template <class T, int Width>
+        void compute_frame_velocities(const Model<T>& model, Workspace<T, Width>& workspace)
+        {
+            const int packed_batch_size = workspace.packed_batch_size();
+            for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
+                for (int frame = 0; frame < model.num_frames(); ++frame) {
+                    const FrameModelView<T>& descriptor = model.frames()[frame];
+                    const std::size_t frame_index
+                        = static_cast<std::size_t>(frame) * packed_batch_size + packed_robot;
+                    const std::size_t body_index
+                        = static_cast<std::size_t>(descriptor.parent_body) * packed_batch_size
+                        + packed_robot;
+                    const SpatialTransform<Pack<T, Width>> frame_transform
+                        = SpatialTransform<Pack<T, Width>>::from_pose(
+                            workspace.frame_transform_data()[frame]);
+                    workspace.frame_v_data()[frame_index]
+                        = frame_transform.apply_motion(workspace.v_data()[body_index]);
+                }
+            }
+        }
+
+        template <class T, int Width>
+        void compute_frame_accelerations(const Model<T>& model, Workspace<T, Width>& workspace)
+        {
+            const int packed_batch_size = workspace.packed_batch_size();
+            for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
+                for (int frame = 0; frame < model.num_frames(); ++frame) {
+                    const FrameModelView<T>& descriptor = model.frames()[frame];
+                    const std::size_t frame_index
+                        = static_cast<std::size_t>(frame) * packed_batch_size + packed_robot;
+                    const std::size_t body_index
+                        = static_cast<std::size_t>(descriptor.parent_body) * packed_batch_size
+                        + packed_robot;
+                    const SpatialTransform<Pack<T, Width>> frame_transform
+                        = SpatialTransform<Pack<T, Width>>::from_pose(
+                            workspace.frame_transform_data()[frame]);
+                    workspace.frame_a_data()[frame_index]
+                        = frame_transform.apply_motion(workspace.a_data()[body_index]);
+                }
+            }
+        }
+
+        template <class T, int Width>
+        SpatialMotion<Pack<T, Width>> express_world_motion(
+            const SpatialMotion<Pack<T, Width>>& motion, const SO3<Pack<T, Width>>& rotation)
+        {
+            return { rotation.act(motion.angular), rotation.act(motion.linear) };
+        }
+
+        template <class T, int Width>
+        void copy_body_motions(const Model<T>& model, const Workspace<T, Width>& workspace,
+            const SpatialMotion<Pack<T, Width>>* motions, SpatialMotion<T>* output,
+            ReferenceFrame reference)
+        {
+            if (output == nullptr) {
+                return;
+            }
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                for (int robot = 0; robot < workspace.batch_size(); ++robot) {
+                    SpatialMotion<Pack<T, Width>> value
+                        = motions[static_cast<std::size_t>(body) * workspace.packed_batch_size()
+                            + robot / Width];
+                    if (reference == ReferenceFrame::World) {
+                        const auto& pose = workspace.pose_data()[static_cast<std::size_t>(body)
+                                * workspace.packed_batch_size()
+                            + robot / Width];
+                        value = express_world_motion<T, Width>(value, pose.rotation);
+                    }
+                    output[static_cast<std::size_t>(body) * workspace.batch_size() + robot]
+                        = Workspace<T, Width>::unpack_motion(value, robot % Width);
+                }
+            }
+        }
+
+        template <class T, int Width>
+        void copy_frame_motions(const Model<T>& model, const Workspace<T, Width>& workspace,
+            const SpatialMotion<Pack<T, Width>>* motions, SpatialMotion<T>* output,
+            ReferenceFrame reference)
+        {
+            if (output == nullptr) {
+                return;
+            }
+            for (int frame = 0; frame < model.num_frames(); ++frame) {
+                for (int robot = 0; robot < workspace.batch_size(); ++robot) {
+                    SpatialMotion<Pack<T, Width>> value
+                        = motions[static_cast<std::size_t>(frame) * workspace.packed_batch_size()
+                            + robot / Width];
+                    if (reference == ReferenceFrame::World) {
+                        const int body = model.frames()[frame].parent_body;
+                        const auto& body_pose = workspace.pose_data()[static_cast<std::size_t>(body)
+                                * workspace.packed_batch_size()
+                            + robot / Width];
+                        const SO3<Pack<T, Width>> rotation
+                            = body_pose.rotation * workspace.frame_transform_data()[frame].rotation;
+                        value = express_world_motion<T, Width>(value, rotation);
+                    }
+                    output[static_cast<std::size_t>(frame) * workspace.batch_size() + robot]
+                        = Workspace<T, Width>::unpack_motion(value, robot % Width);
+                }
+            }
+        }
+
+    } // namespace detail
+
+    template <class T, int Width = native_width_v<T>>
+    void forward_velocities(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* v, SpatialMotion<T>* output = nullptr,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        detail::validate_velocity_buffers(model, workspace, q, v);
+        forward_kinematics(model, workspace, q);
+        detail::compute_velocities(model, workspace, v);
+        detail::copy_body_motions(model, workspace, workspace.v_data(), output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void update_frame_velocities(const Model<T>& model, Workspace<T, Width>& workspace,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        detail::validate_workspace(model, workspace);
+        detail::compute_frame_velocities(model, workspace);
+        detail::copy_frame_motions(model, workspace, workspace.frame_v_data(), output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void forward_frame_velocities(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* v, SpatialMotion<T>* body_output = nullptr,
+        SpatialMotion<T>* frame_output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        forward_velocities(model, workspace, q, v, body_output, reference);
+        update_frame_velocities(model, workspace, frame_output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void forward_accelerations(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* v, const T* a, SpatialMotion<T>* output = nullptr,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        detail::validate_acceleration_buffers(model, workspace, q, v, a);
+        forward_kinematics(model, workspace, q);
+        detail::compute_velocities(model, workspace, v);
+        detail::compute_accelerations(model, workspace, a);
+        detail::copy_body_motions(model, workspace, workspace.a_data(), output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void update_frame_accelerations(const Model<T>& model, Workspace<T, Width>& workspace,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        detail::validate_workspace(model, workspace);
+        detail::compute_frame_accelerations(model, workspace);
+        detail::copy_frame_motions(model, workspace, workspace.frame_a_data(), output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void forward_frame_accelerations(const Model<T>& model, Workspace<T, Width>& workspace,
+        const T* q, const T* v, const T* a, SpatialMotion<T>* body_output = nullptr,
+        SpatialMotion<T>* frame_output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        forward_accelerations(model, workspace, q, v, a, body_output, reference);
+        update_frame_accelerations(model, workspace, frame_output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void forward_velocities(const Model<T>& model, Batch<T, Width>& batch,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        forward_velocities(
+            model, batch.workspace(), batch.q_data(), batch.v_data(), output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void update_frame_velocities(const Model<T>& model, Batch<T, Width>& batch,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        update_frame_velocities(model, batch.workspace(), output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void forward_frame_velocities(const Model<T>& model, Batch<T, Width>& batch,
+        SpatialMotion<T>* body_output = nullptr, SpatialMotion<T>* frame_output = nullptr,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        forward_frame_velocities(model, batch.workspace(), batch.q_data(), batch.v_data(),
+            body_output, frame_output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void forward_accelerations(const Model<T>& model, Batch<T, Width>& batch,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        forward_accelerations(model, batch.workspace(), batch.q_data(), batch.v_data(),
+            batch.a_data(), output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void update_frame_accelerations(const Model<T>& model, Batch<T, Width>& batch,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        update_frame_accelerations(model, batch.workspace(), output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void forward_frame_accelerations(const Model<T>& model, Batch<T, Width>& batch,
+        SpatialMotion<T>* body_output = nullptr, SpatialMotion<T>* frame_output = nullptr,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        forward_frame_accelerations(model, batch.workspace(), batch.q_data(), batch.v_data(),
+            batch.a_data(), body_output, frame_output, reference);
+    }
+
+} // namespace articulus::simd

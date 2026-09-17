@@ -133,6 +133,32 @@ namespace articulus::simd
             }
         }
 
+        // Host output is body-major: values[body * batch_size + environment].
+        void download_body_velocities(std::vector<SpatialMotion<T>>& output,
+            ReferenceFrame reference = ReferenceFrame::Local) const
+        {
+            download_body_motions(output, reference, false);
+        }
+
+        void download_body_accelerations(std::vector<SpatialMotion<T>>& output,
+            ReferenceFrame reference = ReferenceFrame::Local) const
+        {
+            download_body_motions(output, reference, true);
+        }
+
+        // Host output is frame-major: values[frame * batch_size + environment].
+        void download_frame_velocities(std::vector<SpatialMotion<T>>& output,
+            ReferenceFrame reference = ReferenceFrame::Local) const
+        {
+            download_frame_motions(output, reference, false);
+        }
+
+        void download_frame_accelerations(std::vector<SpatialMotion<T>>& output,
+            ReferenceFrame reference = ReferenceFrame::Local) const
+        {
+            download_frame_motions(output, reference, true);
+        }
+
     private:
         const Model<T>* model_ { };
         BatchState<T> state_;
@@ -145,6 +171,40 @@ namespace articulus::simd
             if (state.batch_size != batch_size() || state.nq != model_->nq()
                 || state.nv != model_->nv()) {
                 throw std::invalid_argument("SIMD batch state dimensions do not match model");
+            }
+        }
+
+        void download_body_motions(std::vector<SpatialMotion<T>>& output, ReferenceFrame reference,
+            bool acceleration) const
+        {
+            const std::size_t expected
+                = static_cast<std::size_t>(model_->num_bodies()) * batch_size();
+            if (output.size() != expected) {
+                throw std::invalid_argument("SIMD body-motion output has an incorrect size");
+            }
+            for (int body = 0; body < model_->num_bodies(); ++body) {
+                for (int robot = 0; robot < batch_size(); ++robot) {
+                    output[static_cast<std::size_t>(body) * batch_size() + robot] = acceleration
+                        ? workspace_.body_acceleration(body, robot, reference)
+                        : workspace_.body_velocity(body, robot, reference);
+                }
+            }
+        }
+
+        void download_frame_motions(std::vector<SpatialMotion<T>>& output, ReferenceFrame reference,
+            bool acceleration) const
+        {
+            const std::size_t expected
+                = static_cast<std::size_t>(model_->num_frames()) * batch_size();
+            if (output.size() != expected) {
+                throw std::invalid_argument("SIMD frame-motion output has an incorrect size");
+            }
+            for (int frame = 0; frame < model_->num_frames(); ++frame) {
+                for (int robot = 0; robot < batch_size(); ++robot) {
+                    output[static_cast<std::size_t>(frame) * batch_size() + robot] = acceleration
+                        ? workspace_.frame_acceleration(frame, robot, reference)
+                        : workspace_.frame_velocity(frame, robot, reference);
+                }
             }
         }
     };

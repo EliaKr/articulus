@@ -11,7 +11,7 @@ The current implementation supports:
 - a statically defined `JointModel`/`JointModelView` collection with variable
   configuration and tangent dimensions, implemented without a public joint-type
   enum or joint-type switch;
-- arbitrary fixed frames attached to bodies, with CPU/CUDA frame pose propagation;
+- arbitrary fixed frames attached to bodies, with CPU/SIMD/CUDA frame propagation;
 - body, frame, and joint-local geometric Jacobians;
 - `Vec2`, `Vec3`, `Mat3`, quaternion, `SO(2)`, `SO(3)`, `SE(2)`, and `SE(3)` operations;
 - spatial motion, force, transform, and inertia types;
@@ -20,8 +20,8 @@ The current implementation supports:
   layout for batched execution;
 - single-robot CPU forward kinematics, body/frame velocities and accelerations,
   RNEA, and ABA;
-- CPU SIMD-batched configuration algorithms, forward kinematics, RNEA, and ABA
-  using one reusable packed workspace;
+- CPU SIMD-batched configuration algorithms, forward kinematics, body/frame
+  velocities and accelerations, RNEA, and ABA using one reusable packed workspace;
 - whole-robot manifold configuration algorithms for integration, interpolation,
   differences, distances, zero/neutral states, bounded random states, and validity checks;
 - batched CUDA forward kinematics, body/frame velocities and accelerations,

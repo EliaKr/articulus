@@ -180,6 +180,34 @@ batch.clear_external_forces();
 The SIMD workspace pads the final group with zero-filled lanes. Those tail
 lanes are never written to scalar outputs, so arbitrary batch sizes are valid.
 
+SIMD kinematics follows the scalar three-function pattern, operating on every
+robot in the batch:
+
+```cpp
+std::vector<articulus::SpatialMotion<float>> body_velocities(
+    static_cast<std::size_t>(model.num_bodies()) * robots);
+std::vector<articulus::SpatialMotion<float>> frame_velocities(
+    static_cast<std::size_t>(model.num_frames()) * robots);
+
+articulus::simd::forward_frame_velocities(model, batch,
+    body_velocities.data(), frame_velocities.data(),
+    articulus::ReferenceFrame::World);
+
+std::vector<articulus::SpatialMotion<float>> body_accelerations(
+    static_cast<std::size_t>(model.num_bodies()) * robots);
+std::vector<articulus::SpatialMotion<float>> frame_accelerations(
+    static_cast<std::size_t>(model.num_frames()) * robots);
+articulus::simd::forward_frame_accelerations(model, batch,
+    body_accelerations.data(), frame_accelerations.data());
+```
+
+Use `forward_velocities` or `forward_accelerations` when only body results are
+needed. Use `update_frames`, `update_frame_velocities`, or
+`update_frame_accelerations` when the corresponding body pass has already been
+run in the same workspace. The `Batch` overloads read resident state and the
+low-level `Workspace` overloads accept explicit coordinate-major `q`, `v`, and
+`a` arrays.
+
 ## Many robots on CUDA
 
 CUDA separates the host model from its device copy. Construct the
@@ -214,6 +242,37 @@ articulus::cuda::aba(device_model, batch);
 cudaDeviceSynchronize();
 batch.download_accelerations(output);
 ```
+
+CUDA uses the same high-level operation names as the scalar and SIMD paths;
+the batch owns device-resident inputs and scratch, and results are downloaded
+explicitly:
+
+```cpp
+articulus::cuda::forward_frame_kinematics(device_model, batch);
+cudaDeviceSynchronize();
+std::vector<articulus::SE3<T>> body_poses(
+    static_cast<std::size_t>(model.num_bodies()) * robots);
+std::vector<articulus::SE3<T>> frame_poses(
+    static_cast<std::size_t>(model.num_frames()) * robots);
+batch.download_body_poses(body_poses);
+batch.download_frame_poses(frame_poses);
+
+articulus::cuda::forward_frame_accelerations(device_model, batch);
+cudaDeviceSynchronize();
+std::vector<articulus::SpatialMotion<T>> body_accelerations(
+    static_cast<std::size_t>(model.num_bodies()) * robots);
+std::vector<articulus::SpatialMotion<T>> frame_accelerations(
+    static_cast<std::size_t>(model.num_frames()) * robots);
+batch.download_body_accelerations(body_accelerations,
+    articulus::ReferenceFrame::World);
+batch.download_frame_accelerations(frame_accelerations,
+    articulus::ReferenceFrame::World);
+```
+
+Use `forward_kinematics`, `update_frames`, `forward_velocities`, or
+`update_frame_velocities` when only the corresponding results are needed. The
+CUDA `Batch` overloads have the same split/combined lifecycle as the scalar and
+SIMD workspaces; only the storage and synchronization boundary differs.
 
 The CUDA API also supports caller-owned device buffers for configuration
 algorithms. For example, `cuda::integrate` accepts device pointers for `q`,

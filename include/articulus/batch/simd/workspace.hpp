@@ -2,6 +2,7 @@
 
 #include <articulus/model/model.hpp>
 #include <articulus/simd/pack.hpp>
+#include <articulus/spatial/reference.hpp>
 
 #include <cstddef>
 #include <stdexcept>
@@ -38,6 +39,8 @@ namespace articulus::simd
             joint_subspace_(static_cast<std::size_t>(model.num_bodies()) * 6),
             v_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             a_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            frame_v_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
+            frame_a_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
             c_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             f_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             articulated_inertia_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
@@ -101,10 +104,38 @@ namespace articulus::simd
             return scalar_pose(frame_pose_, model_->num_frames(), frame, robot, "frame");
         }
 
+        SpatialMotion<T> body_velocity(
+            int body, int robot, ReferenceFrame reference = ReferenceFrame::Local) const
+        {
+            return express_body_motion(v_, body, robot, reference, "velocity");
+        }
+
+        SpatialMotion<T> body_acceleration(
+            int body, int robot, ReferenceFrame reference = ReferenceFrame::Local) const
+        {
+            return express_body_motion(a_, body, robot, reference, "acceleration");
+        }
+
+        SpatialMotion<T> frame_velocity(
+            int frame, int robot, ReferenceFrame reference = ReferenceFrame::Local) const
+        {
+            return express_frame_motion(frame_v_, frame, robot, reference, "velocity");
+        }
+
+        SpatialMotion<T> frame_acceleration(
+            int frame, int robot, ReferenceFrame reference = ReferenceFrame::Local) const
+        {
+            return express_frame_motion(frame_a_, frame, robot, reference, "acceleration");
+        }
+
         SpatialMotion<pack_type>* v_data() { return v_.data(); }
         const SpatialMotion<pack_type>* v_data() const { return v_.data(); }
         SpatialMotion<pack_type>* a_data() { return a_.data(); }
         const SpatialMotion<pack_type>* a_data() const { return a_.data(); }
+        SpatialMotion<pack_type>* frame_v_data() { return frame_v_.data(); }
+        const SpatialMotion<pack_type>* frame_v_data() const { return frame_v_.data(); }
+        SpatialMotion<pack_type>* frame_a_data() { return frame_a_.data(); }
+        const SpatialMotion<pack_type>* frame_a_data() const { return frame_a_.data(); }
         SpatialMotion<pack_type>* c_data() { return c_.data(); }
         const SpatialMotion<pack_type>* c_data() const { return c_.data(); }
         SpatialForce<pack_type>* f_data() { return f_.data(); }
@@ -131,6 +162,11 @@ namespace articulus::simd
         }
         pack_type* articulated_u_data() { return articulated_u_.data(); }
         const pack_type* articulated_u_data() const { return articulated_u_.data(); }
+
+        static SpatialMotion<T> unpack_motion(const SpatialMotion<pack_type>& packed, int lane)
+        {
+            return unpack_motion_impl(packed, lane);
+        }
 
         Workspace(const Workspace&) = delete;
         Workspace& operator=(const Workspace&) = delete;
@@ -172,6 +208,55 @@ namespace articulus::simd
             }
             return { rotation,
                 { pack_type(transform.r.x), pack_type(transform.r.y), pack_type(transform.r.z) } };
+        }
+
+        static SpatialMotion<T> unpack_motion_impl(const SpatialMotion<pack_type>& packed, int lane)
+        {
+            return { { packed.angular.x.lane(lane), packed.angular.y.lane(lane),
+                         packed.angular.z.lane(lane) },
+                { packed.linear.x.lane(lane), packed.linear.y.lane(lane),
+                    packed.linear.z.lane(lane) } };
+        }
+
+        SpatialMotion<T> express_body_motion(const std::vector<SpatialMotion<pack_type>>& motions,
+            int body, int robot, ReferenceFrame reference, const char* label) const
+        {
+            if (body < 0 || body >= model_->num_bodies() || robot < 0 || robot >= batch_size_) {
+                throw std::out_of_range(std::string("Invalid SIMD body ") + label + " index");
+            }
+            const int packed_robot = robot / Width;
+            const int lane = robot % Width;
+            const auto& packed
+                = motions[static_cast<std::size_t>(body) * packed_batch_size_ + packed_robot];
+            if (reference == ReferenceFrame::World) {
+                const auto& pose
+                    = pose_[static_cast<std::size_t>(body) * packed_batch_size_ + packed_robot];
+                return unpack_motion(
+                    { pose.rotation.act(packed.angular), pose.rotation.act(packed.linear) }, lane);
+            }
+            return unpack_motion(packed, lane);
+        }
+
+        SpatialMotion<T> express_frame_motion(const std::vector<SpatialMotion<pack_type>>& motions,
+            int frame, int robot, ReferenceFrame reference, const char* label) const
+        {
+            if (frame < 0 || frame >= model_->num_frames() || robot < 0 || robot >= batch_size_) {
+                throw std::out_of_range(std::string("Invalid SIMD frame ") + label + " index");
+            }
+            const int packed_robot = robot / Width;
+            const int lane = robot % Width;
+            const auto& packed
+                = motions[static_cast<std::size_t>(frame) * packed_batch_size_ + packed_robot];
+            if (reference == ReferenceFrame::World) {
+                const int body = model_->frames()[frame].parent_body;
+                const auto& body_pose
+                    = pose_[static_cast<std::size_t>(body) * packed_batch_size_ + packed_robot];
+                const auto& frame_pose = frame_transform_[static_cast<std::size_t>(frame)];
+                const SO3<pack_type> rotation = body_pose.rotation * frame_pose.rotation;
+                return unpack_motion(
+                    { rotation.act(packed.angular), rotation.act(packed.linear) }, lane);
+            }
+            return unpack_motion(packed, lane);
         }
 
         SE3<T> scalar_pose(const std::vector<packed_pose_type>& poses, int count, int index,
@@ -221,6 +306,8 @@ namespace articulus::simd
         std::vector<SpatialMotion<pack_type>> joint_subspace_;
         std::vector<SpatialMotion<pack_type>> v_;
         std::vector<SpatialMotion<pack_type>> a_;
+        std::vector<SpatialMotion<pack_type>> frame_v_;
+        std::vector<SpatialMotion<pack_type>> frame_a_;
         std::vector<SpatialMotion<pack_type>> c_;
         std::vector<SpatialForce<pack_type>> f_;
         std::vector<SpatialMatrix6<pack_type>> articulated_inertia_;
