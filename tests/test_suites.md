@@ -173,6 +173,15 @@ Source: [`simd/batch_tests.cpp`](simd/batch_tests.cpp)
 - `test_batch_view` verifies non-owning batch views, in-place operation, external
   storage, and consistency with the owning batch interface.
 
+### Batch-size boundaries
+
+Source: [`simd/batch_size_tests.cpp`](simd/batch_size_tests.cpp)
+
+- `test_batch_size_boundaries` checks zero, short, exact-width, and tail batch
+  sizes through the owning and non-owning SIMD batch interfaces, including
+  kinematics, dynamics, configuration algorithms, and scalar-reference
+  agreement.
+
 ## CUDA backend
 
 The CUDA algorithm and metadata cases below are instantiated for both
@@ -227,6 +236,14 @@ Source: [`cuda/aba_tests.cu`](cuda/aba_tests.cu)
   scalar ABA.
 - `test_cuda_aba_positive_definite_edge_cases` checks finite results for small
   valid inertias and detects invalid/indefinite inertias in both device paths.
+
+### Batch-size boundaries
+
+Source: [`cuda/batch_size_tests.cu`](cuda/batch_size_tests.cu)
+
+- `test_cuda_batch_size_boundaries` checks zero, short, launch-boundary, and
+  one-element-tail batches for kinematics, Jacobians, RNEA, ABA, and all CUDA
+  configuration entry points, with float/double scalar-reference comparisons.
 
 ## URDF parser and model integration
 

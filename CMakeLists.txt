@@ -353,7 +353,8 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/kinematics_tests.cpp
             tests/simd/rnea_tests.cpp
             tests/simd/aba_tests.cpp
-            tests/simd/batch_tests.cpp)
+            tests/simd/batch_tests.cpp
+            tests/simd/batch_size_tests.cpp)
         articulus_track_public_headers(articulus_simd_tests)
         target_link_libraries(articulus_simd_tests PRIVATE articulus)
         add_test(NAME articulus_simd_tests COMMAND articulus_simd_tests)
@@ -367,7 +368,8 @@ if(ARTICULUS_BUILD_TESTS)
             tests/cuda/aba_tests.cu
             tests/cuda/model_tests.cu
             tests/cuda/kinematics_tests.cu
-            tests/cuda/rnea_tests.cu)
+            tests/cuda/rnea_tests.cu
+            tests/cuda/batch_size_tests.cu)
         articulus_track_public_headers(articulus_cuda_tests)
         target_link_libraries(articulus_cuda_tests PRIVATE articulus::cuda)
         set_target_properties(articulus_cuda_tests PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)

@@ -9,6 +9,7 @@ void run_cuda_aba_tests();
 void run_cuda_model_tests();
 void run_cuda_kinematics_tests();
 void run_cuda_rnea_tests();
+void run_cuda_batch_size_tests();
 
 int main()
 {
@@ -26,5 +27,6 @@ int main()
             { "model metadata replication", &run_cuda_model_tests },
             { "kinematics", &run_cuda_kinematics_tests },
             { "RNEA", &run_cuda_rnea_tests },
+            { "batch-size boundaries", &run_cuda_batch_size_tests },
         });
 }

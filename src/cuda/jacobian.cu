@@ -87,6 +87,9 @@ namespace articulus::cuda
         if (body < 0 || body >= model.view().njoints) {
             throw std::out_of_range("Articulus body Jacobian index is out of range");
         }
+        if (batch.batch_size() == 0) {
+            return;
+        }
         batch.ensure_jacobian_storage();
         forward_kinematics(model, batch, stream);
         int block_size = batch.launch_config().threads_per_block;
@@ -109,6 +112,9 @@ namespace articulus::cuda
     {
         if (frame < 0 || frame >= model.view().nframes) {
             throw std::out_of_range("Articulus frame Jacobian index is out of range");
+        }
+        if (batch.batch_size() == 0) {
+            return;
         }
         batch.ensure_jacobian_storage();
         forward_kinematics(model, batch, stream);

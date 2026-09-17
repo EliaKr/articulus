@@ -24,6 +24,10 @@ namespace articulus_test::simd_batch
 {
     void run();
 }
+namespace articulus_test::simd_batch_sizes
+{
+    void run();
+}
 
 int main()
 {
@@ -35,5 +39,6 @@ int main()
             { "RNEA", &articulus_test::simd_rnea::run },
             { "ABA", &articulus_test::simd_aba::run },
             { "batch facade and views", &articulus_test::simd_batch::run },
+            { "batch-size boundaries", &articulus_test::simd_batch_sizes::run },
         });
 }

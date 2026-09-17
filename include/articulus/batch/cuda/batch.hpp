@@ -455,6 +455,9 @@ namespace articulus::cuda
             if (state.nq != model_.nq || state.nv != model_.nv) {
                 throw std::invalid_argument("CUDA batch state dimensions do not match DeviceModel");
             }
+            if (state.q.empty() && state.v.empty() && state.a.empty() && state.tau.empty()) {
+                return;
+            }
             detail::check(
                 cudaMemcpy(state.q.data(), q_, state.q.size() * sizeof(T), cudaMemcpyDeviceToHost),
                 "cudaMemcpy q D2H");
@@ -473,6 +476,9 @@ namespace articulus::cuda
         {
             if (state.batch_size != batch_size_) {
                 throw std::invalid_argument("CUDA batch size does not match BatchState");
+            }
+            if (state.tau.empty()) {
+                return;
             }
             detail::check(cudaMemcpy(state.tau.data(), tau_, state.tau.size() * sizeof(T),
                               cudaMemcpyDeviceToHost),
@@ -498,6 +504,9 @@ namespace articulus::cuda
             if (state.nv != model_.nv) {
                 throw std::invalid_argument(
                     "CUDA acceleration dimensions do not match DeviceModel");
+            }
+            if (state.a.empty()) {
+                return;
             }
             detail::check(cudaMemcpy(state.a.data(), a_device_, state.a.size() * sizeof(T),
                               cudaMemcpyDeviceToHost),

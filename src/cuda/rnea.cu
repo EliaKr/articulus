@@ -84,6 +84,9 @@ namespace articulus::cuda
 
     template <class T> void rnea(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+        if (batch.batch_size() == 0) {
+            return;
+        }
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_rnea_threads_ == 0) {

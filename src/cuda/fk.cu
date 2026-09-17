@@ -58,6 +58,9 @@ namespace articulus::cuda
     template <class T>
     void forward_kinematics(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+        if (batch.batch_size() == 0) {
+            return;
+        }
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_forward_kinematics_threads_ == 0) {
@@ -75,6 +78,9 @@ namespace articulus::cuda
     template <class T>
     void update_frames(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+        if (batch.batch_size() == 0) {
+            return;
+        }
         batch.ensure_frame_pose_storage();
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
