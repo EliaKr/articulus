@@ -165,6 +165,7 @@ namespace articulus
         template <class T>
         void validate_workspace(const ModelView<T>& model, const Workspace<T>& workspace)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             const bool dimensions_match = workspace.njoints == model.njoints
                 && workspace.nv == model.nv
                 && workspace.pose.size() == static_cast<std::size_t>(model.njoints)
@@ -189,39 +190,63 @@ namespace articulus
             if (!dimensions_match) {
                 throw std::invalid_argument("Workspace dimensions do not match the model");
             }
+#else
+            (void)model;
+            (void)workspace;
+#endif
         }
 
         template <class T>
         void validate_workspace(const Model<T>& model, const Workspace<T>& workspace)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (&model != &workspace.model()) {
                 throw std::invalid_argument("Workspace belongs to a different model");
             }
+#else
+            (void)model;
+            (void)workspace;
+#endif
             validate_workspace(model.view(), workspace);
         }
 
         template <class T> void require_body_poses(const Workspace<T>& workspace, int nframes)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (nframes > 0 && !workspace.has_body_poses()) {
                 throw std::logic_error("Body poses must be computed before updating frames");
             }
+#else
+            (void)workspace;
+            (void)nframes;
+#endif
         }
 
         template <class T> void require_body_velocities(const Workspace<T>& workspace, int nframes)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (nframes > 0 && !workspace.has_body_velocities()) {
                 throw std::logic_error(
                     "Body velocities must be computed before updating frame velocities");
             }
+#else
+            (void)workspace;
+            (void)nframes;
+#endif
         }
 
         template <class T>
         void require_body_accelerations(const Workspace<T>& workspace, int nframes)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (nframes > 0 && !workspace.has_body_accelerations()) {
                 throw std::logic_error(
                     "Body accelerations must be computed before updating frame accelerations");
             }
+#else
+            (void)workspace;
+            (void)nframes;
+#endif
         }
 
     } // namespace detail

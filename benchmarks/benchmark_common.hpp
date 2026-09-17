@@ -236,6 +236,8 @@ namespace articulus::benchmarks
         std::cout << "\n"
                   << label << " [pose=" << pose << "] (" << model.nv() << " DoF, "
                   << model.num_bodies() << " bodies)\n"
+                  << "runtime validation: " << (ARTICULUS_ENABLE_RUNTIME_VALIDATION ? "on" : "off")
+                  << '\n'
                   << "backend      robots    algorithm           mode       time\n";
     }
 

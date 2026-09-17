@@ -193,42 +193,4 @@ namespace articulus::simd::detail
         }
     }
 
-    template <class T, int Width>
-    void validate_dynamics_workspace(const Model<T>& model, const Workspace<T, Width>& workspace)
-    {
-        if (&model != &workspace.model()) {
-            throw std::invalid_argument("SIMD workspace belongs to a different model");
-        }
-    }
-
-    template <class T, int Width>
-    void validate_rnea_buffers(const Model<T>& model, const Workspace<T, Width>& workspace,
-        const T* q, const T* v, const T* a, T* tau)
-    {
-        validate_dynamics_workspace(model, workspace);
-        articulus::detail::require_buffer(
-            q, static_cast<std::size_t>(workspace.batch_size()) * model.nq(), "q input");
-        articulus::detail::require_buffer(
-            v, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "v input");
-        articulus::detail::require_buffer(
-            a, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "a input");
-        articulus::detail::require_buffer(
-            tau, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "tau output");
-    }
-
-    template <class T, int Width>
-    void validate_aba_buffers(const Model<T>& model, const Workspace<T, Width>& workspace,
-        const T* q, const T* v, const T* tau, T* a)
-    {
-        validate_dynamics_workspace(model, workspace);
-        articulus::detail::require_buffer(
-            q, static_cast<std::size_t>(workspace.batch_size()) * model.nq(), "q input");
-        articulus::detail::require_buffer(
-            v, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "v input");
-        articulus::detail::require_buffer(
-            tau, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "tau input");
-        articulus::detail::require_buffer(
-            a, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "a output");
-    }
-
 } // namespace articulus::simd::detail

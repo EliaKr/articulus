@@ -5,6 +5,13 @@ enqueueing CUDA work. The exception type identifies whether the problem is in
 the caller's data, the requested index, the operation order, the numerical
 problem, or the backend runtime.
 
+Runtime validation is enabled by default. The compile-time CMake option
+`ARTICULUS_ENABLE_RUNTIME_VALIDATION=OFF` removes public-input and workspace
+lifecycle validation branches for controlled performance experiments only; it
+makes the caller responsible for every documented precondition and invalid
+input can result in undefined behavior. The validity predicate
+`is_configuration_valid` still computes configuration validity when called.
+
 | Exception | Meaning | Typical examples |
 | --- | --- | --- |
 | `std::invalid_argument` | The supplied object, dimensions, buffer, or scalar parameter is not an acceptable input. | null non-empty buffer, mismatched `BatchState`, negative batch size, non-finite `dt`, invalid limits, workspace/model mismatch |

@@ -119,6 +119,7 @@ namespace articulus::cuda
 
         inline LaunchConfig validate_launch_config(LaunchConfig config)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (config.threads_per_block == LaunchConfig::automatic) {
                 return config;
             }
@@ -136,6 +137,9 @@ namespace articulus::cuda
             if (config.threads_per_block > max_threads_per_block) {
                 throw std::invalid_argument("CUDA threads_per_block exceeds the device limit");
             }
+#else
+            (void)config;
+#endif
             return config;
         }
 
@@ -317,9 +321,13 @@ namespace articulus::cuda
 
         void validate_model(const DeviceModel<T>& model) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (model_owner_ != &model) {
                 throw std::invalid_argument("CUDA batch belongs to a different device model");
             }
+#else
+            (void)model;
+#endif
         }
 
         void set_launch_config(LaunchConfig launch_config)
@@ -366,9 +374,11 @@ namespace articulus::cuda
         void upload_external_forces(const std::vector<SpatialForce<T>>& forces)
         {
             const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (forces.size() != count) {
                 throw std::invalid_argument("CUDA external-force input has an incorrect size");
             }
+#endif
             ensure_external_force_storage();
             detail::copy_to_device(external_forces_, forces.data(), count);
             has_external_forces_ = count != 0;
@@ -399,15 +409,19 @@ namespace articulus::cuda
         void download_body_poses(std::vector<SE3<T>>& poses) const
         {
             const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (poses.size() != count) {
                 throw std::invalid_argument("Body pose output has an incorrect size");
             }
+#endif
             if (count == 0) {
                 return;
             }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (!body_poses_valid_) {
                 throw std::logic_error("No batched body poses have been computed");
             }
+#endif
             detail::check(
                 cudaMemcpy(poses.data(), pose_, count * sizeof(SE3<T>), cudaMemcpyDeviceToHost),
                 "cudaMemcpy body poses D2H");
@@ -417,15 +431,19 @@ namespace articulus::cuda
         void download_frame_poses(std::vector<SE3<T>>& poses) const
         {
             const std::size_t count = static_cast<std::size_t>(model_.nframes) * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (poses.size() != count) {
                 throw std::invalid_argument("Frame pose output has an incorrect size");
             }
+#endif
             if (count == 0) {
                 return;
             }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (!frame_poses_valid_) {
                 throw std::logic_error("No batched frame poses have been computed");
             }
+#endif
             detail::check(cudaMemcpy(poses.data(), frame_pose_, count * sizeof(SE3<T>),
                               cudaMemcpyDeviceToHost),
                 "cudaMemcpy frame poses D2H");
@@ -436,15 +454,19 @@ namespace articulus::cuda
         void download_jacobian(std::vector<T>& output) const
         {
             const std::size_t count = static_cast<std::size_t>(6) * model_.nv * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (output.size() != count) {
                 throw std::invalid_argument("Jacobian output has an incorrect size");
             }
+#endif
             if (count == 0) {
                 return;
             }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (!jacobian_valid_) {
                 throw std::logic_error("No batched Jacobian has been computed");
             }
+#endif
             detail::check(
                 cudaMemcpy(output.data(), jacobian_, count * sizeof(T), cudaMemcpyDeviceToHost),
                 "cudaMemcpy Jacobian D2H");
@@ -452,13 +474,7 @@ namespace articulus::cuda
 
         void upload_state(const articulus::BatchState<T>& state)
         {
-            state.validate();
-            if (state.batch_size != batch_size_) {
-                throw std::invalid_argument("CUDA batch size does not match BatchState");
-            }
-            if (state.nq != model_.nq || state.nv != model_.nv) {
-                throw std::invalid_argument("CUDA batch state dimensions do not match DeviceModel");
-            }
+            validate_state(state);
             detail::copy_to_device(q_, state.q.data(), state.q.size());
             detail::copy_to_device(v_device_, state.v.data(), state.v.size());
             detail::copy_to_device(a_device_, state.a.data(), state.a.size());
@@ -467,13 +483,7 @@ namespace articulus::cuda
 
         void download_state(articulus::BatchState<T>& state) const
         {
-            state.validate();
-            if (state.batch_size != batch_size_) {
-                throw std::invalid_argument("CUDA batch size does not match BatchState");
-            }
-            if (state.nq != model_.nq || state.nv != model_.nv) {
-                throw std::invalid_argument("CUDA batch state dimensions do not match DeviceModel");
-            }
+            validate_state(state);
             if (state.q.empty() && state.v.empty() && state.a.empty() && state.tau.empty()) {
                 return;
             }
@@ -493,13 +503,7 @@ namespace articulus::cuda
 
         void download_tau(articulus::BatchState<T>& state) const
         {
-            state.validate();
-            if (state.batch_size != batch_size_) {
-                throw std::invalid_argument("CUDA batch size does not match BatchState");
-            }
-            if (state.nq != model_.nq || state.nv != model_.nv) {
-                throw std::invalid_argument("CUDA batch state dimensions do not match DeviceModel");
-            }
+            validate_state(state);
             if (state.tau.empty()) {
                 return;
             }
@@ -510,32 +514,22 @@ namespace articulus::cuda
 
         void upload_tau(const articulus::BatchState<T>& state)
         {
-            state.validate();
-            if (state.batch_size != batch_size_) {
-                throw std::invalid_argument("CUDA batch size does not match BatchState");
-            }
-            if (state.nq != model_.nq || state.nv != model_.nv) {
-                throw std::invalid_argument("CUDA batch state dimensions do not match DeviceModel");
-            }
+            validate_state(state);
             detail::copy_to_device(tau_, state.tau.data(), state.tau.size());
             generalized_accelerations_valid_ = false;
         }
 
         void download_accelerations(articulus::BatchState<T>& state) const
         {
-            state.validate();
-            if (state.batch_size != batch_size_) {
-                throw std::invalid_argument("CUDA batch size does not match BatchState");
-            }
-            if (state.nq != model_.nq || state.nv != model_.nv) {
-                throw std::invalid_argument("CUDA batch state dimensions do not match DeviceModel");
-            }
+            validate_state(state);
             if (state.a.empty()) {
                 return;
             }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (!generalized_accelerations_valid_) {
                 throw std::logic_error("No batched generalized accelerations have been computed");
             }
+#endif
             detail::check(cudaMemcpy(state.a.data(), a_device_, state.a.size() * sizeof(T),
                               cudaMemcpyDeviceToHost),
                 "cudaMemcpy accelerations D2H");
@@ -626,10 +620,27 @@ namespace articulus::cuda
 
         static int checked_batch_size(int value)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (value < 0) {
                 throw std::invalid_argument("CUDA batch size cannot be negative");
             }
+#endif
             return value;
+        }
+
+        void validate_state(const articulus::BatchState<T>& state) const
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            state.validate();
+            if (state.batch_size != batch_size_) {
+                throw std::invalid_argument("CUDA batch size does not match BatchState");
+            }
+            if (state.nq != model_.nq || state.nv != model_.nv) {
+                throw std::invalid_argument("CUDA batch state dimensions do not match DeviceModel");
+            }
+#else
+            (void)state;
+#endif
         }
 
         void ensure_frame_pose_storage()
@@ -667,25 +678,31 @@ namespace articulus::cuda
 
         void require_body_poses() const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (batch_size_ > 0 && model_.nframes > 0 && !body_poses_valid_) {
                 throw std::logic_error("Body poses must be computed before updating frames");
             }
+#endif
         }
 
         void require_body_velocities() const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (batch_size_ > 0 && model_.nframes > 0 && !body_velocities_valid_) {
                 throw std::logic_error(
                     "Body velocities must be computed before updating frame velocities");
             }
+#endif
         }
 
         void require_body_accelerations() const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (batch_size_ > 0 && model_.nframes > 0 && !body_accelerations_valid_) {
                 throw std::logic_error(
                     "Body accelerations must be computed before updating frame accelerations");
             }
+#endif
         }
 
         void mark_frame_poses() { frame_poses_valid_ = true; }
@@ -750,14 +767,19 @@ namespace articulus::cuda
             std::vector<SpatialMotion<T>>& output, ReferenceFrame reference,
             const char* label) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             articulus::detail::require_valid_reference_frame(reference);
+#endif
             const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (output.size() != count) {
                 throw std::invalid_argument(std::string(label) + " output has an incorrect size");
             }
+#endif
             if (count == 0) {
                 return;
             }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             const bool valid = std::string(label) == "body velocities" ? body_velocities_valid_
                                                                        : body_accelerations_valid_;
             if (!valid) {
@@ -766,6 +788,7 @@ namespace articulus::cuda
             if (reference == ReferenceFrame::World && !body_poses_valid_) {
                 throw std::logic_error("Body poses must be computed before world-frame output");
             }
+#endif
             std::vector<SpatialMotion<T>> local(count);
             detail::check(cudaMemcpy(local.data(), source, count * sizeof(SpatialMotion<T>),
                               cudaMemcpyDeviceToHost),
@@ -788,14 +811,19 @@ namespace articulus::cuda
             std::vector<SpatialMotion<T>>& output, ReferenceFrame reference,
             const char* label) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             articulus::detail::require_valid_reference_frame(reference);
+#endif
             const std::size_t count = static_cast<std::size_t>(model_.nframes) * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (output.size() != count) {
                 throw std::invalid_argument(std::string(label) + " output has an incorrect size");
             }
+#endif
             if (count == 0) {
                 return;
             }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             const bool valid = std::string(label) == "frame velocities"
                 ? frame_velocities_valid_
                 : frame_accelerations_valid_;
@@ -805,6 +833,7 @@ namespace articulus::cuda
             if (reference == ReferenceFrame::World && !body_poses_valid_) {
                 throw std::logic_error("Body poses must be computed before world-frame output");
             }
+#endif
             std::vector<SpatialMotion<T>> local(count);
             detail::check(cudaMemcpy(local.data(), source, count * sizeof(SpatialMotion<T>),
                               cudaMemcpyDeviceToHost),

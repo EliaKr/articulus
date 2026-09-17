@@ -241,11 +241,13 @@ namespace articulus
     void aba(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         const T* tau, const SpatialForce<T>* external_forces, T* a)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
         detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
         detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
         detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a output");
+#endif
         workspace.invalidate_body_state();
         detail::compute_aba(model, workspace, q, v, tau, external_forces, a);
     }
@@ -254,7 +256,9 @@ namespace articulus
     void aba(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* tau,
         const SpatialForce<T>* external_forces, T* a)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+#endif
         aba(model.view(), workspace, q, v, tau, external_forces, a);
     }
 
@@ -269,7 +273,9 @@ namespace articulus
     void aba(
         const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* tau, T* a)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+#endif
         aba(model.view(), workspace, q, v, tau, static_cast<const SpatialForce<T>*>(nullptr), a);
     }
 

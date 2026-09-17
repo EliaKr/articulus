@@ -84,11 +84,13 @@ namespace articulus::cuda
     void body_jacobian(const DeviceModel<T>& model, Batch<T>& batch, int body,
         ReferenceFrame reference, cudaStream_t stream)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         articulus::detail::require_valid_reference_frame(reference);
         batch.validate_model(model);
         if (body < 0 || body >= model.view().njoints) {
             throw std::out_of_range("Articulus body Jacobian index is out of range");
         }
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
@@ -113,11 +115,13 @@ namespace articulus::cuda
     void frame_jacobian(const DeviceModel<T>& model, Batch<T>& batch, int frame,
         ReferenceFrame reference, cudaStream_t stream)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         articulus::detail::require_valid_reference_frame(reference);
         batch.validate_model(model);
         if (frame < 0 || frame >= model.view().nframes) {
             throw std::out_of_range("Articulus frame Jacobian index is out of range");
         }
+#endif
         if (batch.batch_size() == 0) {
             return;
         }

@@ -57,9 +57,11 @@ namespace articulus::simd::detail
 
             {
                 std::lock_guard<std::mutex> lock(mutex_);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
                 if (running_) {
                     throw std::logic_error("SIMD workspace execution is already in progress");
                 }
+#endif
                 task_ = std::forward<Function>(function);
                 job_count_ = count;
                 next_job_.store(0, std::memory_order_relaxed);
@@ -295,9 +297,11 @@ namespace articulus::simd
 
         template <class Function> void parallel_for(int count, Function&& function) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (count < 0) {
                 throw std::invalid_argument("SIMD parallel-for count cannot be negative");
             }
+#endif
             thread_pool_.parallel_for(count, std::forward<Function>(function));
         }
 
@@ -425,17 +429,21 @@ namespace articulus::simd
     private:
         static int checked_packed_batch_size(int batch_size)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (batch_size < 0) {
                 throw std::invalid_argument("SIMD batch size cannot be negative");
             }
+#endif
             return (batch_size + Width - 1) / Width;
         }
 
         static int checked_thread_count(int requested, int packed_batch_size)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (requested < 0) {
                 throw std::invalid_argument("SIMD thread count cannot be negative");
             }
+#endif
             const int hardware_threads = static_cast<int>(std::thread::hardware_concurrency());
             const int automatic_threads = hardware_threads > 0 ? hardware_threads : 1;
             const int selected = requested == 0 ? automatic_threads : requested;
@@ -484,10 +492,12 @@ namespace articulus::simd
         SpatialMotion<T> express_body_motion(const std::vector<SpatialMotion<pack_type>>& motions,
             int body, int robot, ReferenceFrame reference, const char* label) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             articulus::detail::require_valid_reference_frame(reference);
             if (body < 0 || body >= model_->num_bodies() || robot < 0 || robot >= batch_size_) {
                 throw std::out_of_range(std::string("Invalid SIMD body ") + label + " index");
             }
+#endif
             const int packed_robot = robot / Width;
             const int lane = robot % Width;
             const auto& packed = motions[body_index(body, packed_robot)];
@@ -502,10 +512,12 @@ namespace articulus::simd
         SpatialMotion<T> express_frame_motion(const std::vector<SpatialMotion<pack_type>>& motions,
             int frame, int robot, ReferenceFrame reference, const char* label) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             articulus::detail::require_valid_reference_frame(reference);
             if (frame < 0 || frame >= model_->num_frames() || robot < 0 || robot >= batch_size_) {
                 throw std::out_of_range(std::string("Invalid SIMD frame ") + label + " index");
             }
+#endif
             const int packed_robot = robot / Width;
             const int lane = robot % Width;
             const auto& packed = motions[frame_index(frame, packed_robot)];
@@ -523,14 +535,16 @@ namespace articulus::simd
         SE3<T> scalar_pose(const std::vector<packed_pose_type>& poses, int count, int index,
             int robot, const char* label) const
         {
+            const int packed_robot = robot / Width;
+            const int lane = robot % Width;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (index < 0 || index >= count || robot < 0) {
                 throw std::out_of_range(std::string("Invalid SIMD ") + label + " pose index");
             }
-            const int packed_robot = robot / Width;
-            const int lane = robot % Width;
             if (robot >= batch_size_ || packed_robot >= packed_batch_size_) {
                 throw std::out_of_range(std::string("Invalid SIMD ") + label + " pose index");
             }
+#endif
             const auto& packed = poses[static_cast<std::size_t>(packed_robot) * count + index];
             Mat3<T> rotation;
             const Mat3<pack_type>& packed_rotation = packed.rotation.matrix();

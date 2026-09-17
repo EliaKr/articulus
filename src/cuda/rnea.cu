@@ -84,7 +84,9 @@ namespace articulus::cuda
 
     template <class T> void rnea(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#endif
         if (batch.batch_size() == 0) {
             return;
         }

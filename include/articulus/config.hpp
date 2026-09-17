@@ -1,5 +1,9 @@
 #pragma once
 
+#ifndef ARTICULUS_ENABLE_RUNTIME_VALIDATION
+#define ARTICULUS_ENABLE_RUNTIME_VALIDATION 1
+#endif
+
 #if defined(__CUDACC__)
 #define ARTICULUS_HD __host__ __device__
 #define ARTICULUS_FORCEINLINE __forceinline__

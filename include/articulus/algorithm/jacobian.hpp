@@ -67,6 +67,7 @@ namespace articulus
     void body_jacobian(const ModelView<T>& model, Workspace<T>& workspace, int body, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::require_valid_reference_frame(reference);
         detail::validate_workspace(model, workspace);
         if (body < 0 || body >= model.njoints) {
@@ -74,6 +75,7 @@ namespace articulus
         }
         detail::require_body_poses(workspace, 1);
         detail::require_buffer(output, static_cast<std::size_t>(6) * model.nv, "Jacobian output");
+#endif
         detail::compute_body_jacobians(model, workspace);
         for (int column = 0; column < model.nv; ++column) {
             SpatialMotion<T> value = workspace.body_columns(body)[column];
@@ -88,8 +90,10 @@ namespace articulus
     void body_jacobian(const ModelView<T>& model, Workspace<T>& workspace, const T* q, int body,
         T* output, ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+#endif
         detail::compute_kinematics(model, q, workspace);
         workspace.mark_body_poses();
         body_jacobian(model, workspace, body, output, reference);
@@ -99,7 +103,9 @@ namespace articulus
     void body_jacobian(const Model<T>& model, Workspace<T>& workspace, int body, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+#endif
         body_jacobian(model.view(), workspace, body, output, reference);
     }
 
@@ -107,7 +113,9 @@ namespace articulus
     void body_jacobian(const Model<T>& model, Workspace<T>& workspace, const T* q, int body,
         T* output, ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+#endif
         body_jacobian(model.view(), workspace, q, body, output, reference);
     }
 
@@ -120,6 +128,7 @@ namespace articulus
     void frame_jacobian(const ModelView<T>& model, Workspace<T>& workspace, int frame, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::require_valid_reference_frame(reference);
         detail::validate_workspace(model, workspace);
         if (frame < 0 || frame >= model.nframes) {
@@ -127,6 +136,7 @@ namespace articulus
         }
         detail::require_body_poses(workspace, 1);
         detail::require_buffer(output, static_cast<std::size_t>(6) * model.nv, "Jacobian output");
+#endif
         detail::compute_body_jacobians(model, workspace);
         const FrameModelView<T>& descriptor = model.frames[frame];
         const SpatialMotion<T>* body_columns = workspace.body_columns(descriptor.parent_body);
@@ -145,8 +155,10 @@ namespace articulus
     void frame_jacobian(const ModelView<T>& model, Workspace<T>& workspace, const T* q, int frame,
         T* output, ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+#endif
         detail::compute_kinematics(model, q, workspace);
         workspace.mark_body_poses();
         frame_jacobian(model, workspace, frame, output, reference);
@@ -156,7 +168,9 @@ namespace articulus
     void frame_jacobian(const Model<T>& model, Workspace<T>& workspace, int frame, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+#endif
         frame_jacobian(model.view(), workspace, frame, output, reference);
     }
 
@@ -164,7 +178,9 @@ namespace articulus
     void frame_jacobian(const Model<T>& model, Workspace<T>& workspace, const T* q, int frame,
         T* output, ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+#endif
         frame_jacobian(model.view(), workspace, q, frame, output, reference);
     }
 

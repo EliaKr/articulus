@@ -106,26 +106,34 @@ namespace articulus::simd
 
         static int checked_batch_size(int value)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (value < 0) {
                 throw std::invalid_argument("SIMD batch size cannot be negative");
             }
+#endif
             return value;
         }
 
         void validate_state(const BatchState<T>& state) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             state.validate();
             if (state.batch_size != batch_size_ || state.nq != model_->nq()
                 || state.nv != model_->nv()) {
                 throw std::invalid_argument("SIMD batch state dimensions do not match model");
             }
+#else
+            (void)state;
+#endif
         }
 
         void validate_workspace() const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (&workspace_->model() != model_ || workspace_->batch_size() != batch_size_) {
                 throw std::invalid_argument("SIMD batch workspace does not match model or size");
             }
+#endif
         }
 
         void validate_storage() const
@@ -215,9 +223,11 @@ namespace articulus::simd
         void download_accelerations(BatchState<T>& destination) const
         {
             validate_state(destination);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (!state_.a.empty() && !generalized_accelerations_valid_) {
                 throw std::logic_error("No batched generalized accelerations have been computed");
             }
+#endif
             destination.a = state_.a;
         }
 
@@ -225,9 +235,11 @@ namespace articulus::simd
         {
             const std::size_t expected
                 = static_cast<std::size_t>(model_->num_bodies()) * batch_size();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (forces.size() != expected) {
                 throw std::invalid_argument("SIMD external-force input has an incorrect size");
             }
+#endif
             external_forces_ = forces;
             has_external_forces_ = expected != 0;
             generalized_accelerations_valid_ = false;
@@ -248,12 +260,14 @@ namespace articulus::simd
         {
             const std::size_t expected
                 = static_cast<std::size_t>(model_->num_bodies()) * batch_size();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (output.size() != expected) {
                 throw std::invalid_argument("SIMD body-pose output has an incorrect size");
             }
             if (!workspace_.has_body_poses() && expected != 0) {
                 throw std::logic_error("No batched body poses have been computed");
             }
+#endif
             workspace_.parallel_for(model_->num_bodies(), [&](int body) {
                 for (int robot = 0; robot < batch_size(); ++robot) {
                     output[static_cast<std::size_t>(body) * batch_size() + robot]
@@ -266,12 +280,14 @@ namespace articulus::simd
         {
             const std::size_t expected
                 = static_cast<std::size_t>(model_->num_frames()) * batch_size();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (output.size() != expected) {
                 throw std::invalid_argument("SIMD frame-pose output has an incorrect size");
             }
             if (!workspace_.has_frame_poses() && expected != 0) {
                 throw std::logic_error("No batched frame poses have been computed");
             }
+#endif
             workspace_.parallel_for(model_->num_frames(), [&](int frame) {
                 for (int robot = 0; robot < batch_size(); ++robot) {
                     output[static_cast<std::size_t>(frame) * batch_size() + robot]
@@ -320,19 +336,26 @@ namespace articulus::simd
 
         void validate_state(const BatchState<T>& state) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             state.validate();
             if (state.batch_size != batch_size() || state.nq != model_->nq()
                 || state.nv != model_->nv()) {
                 throw std::invalid_argument("SIMD batch state dimensions do not match model");
             }
+#else
+            (void)state;
+#endif
         }
 
         void download_body_motions(std::vector<SpatialMotion<T>>& output, ReferenceFrame reference,
             bool acceleration) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             articulus::detail::require_valid_reference_frame(reference);
+#endif
             const std::size_t expected
                 = static_cast<std::size_t>(model_->num_bodies()) * batch_size();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (output.size() != expected) {
                 throw std::invalid_argument("SIMD body-motion output has an incorrect size");
             }
@@ -347,6 +370,7 @@ namespace articulus::simd
                 && !workspace_.has_body_poses()) {
                 throw std::logic_error("Body poses must be computed before world-frame output");
             }
+#endif
             workspace_.parallel_for(model_->num_bodies(), [&](int body) {
                 for (int robot = 0; robot < batch_size(); ++robot) {
                     output[static_cast<std::size_t>(body) * batch_size() + robot] = acceleration
@@ -359,9 +383,12 @@ namespace articulus::simd
         void download_frame_motions(std::vector<SpatialMotion<T>>& output, ReferenceFrame reference,
             bool acceleration) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             articulus::detail::require_valid_reference_frame(reference);
+#endif
             const std::size_t expected
                 = static_cast<std::size_t>(model_->num_frames()) * batch_size();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (output.size() != expected) {
                 throw std::invalid_argument("SIMD frame-motion output has an incorrect size");
             }
@@ -376,6 +403,7 @@ namespace articulus::simd
                 && !workspace_.has_body_poses()) {
                 throw std::logic_error("Body poses must be computed before world-frame output");
             }
+#endif
             workspace_.parallel_for(model_->num_frames(), [&](int frame) {
                 for (int robot = 0; robot < batch_size(); ++robot) {
                     output[static_cast<std::size_t>(frame) * batch_size() + robot] = acceleration

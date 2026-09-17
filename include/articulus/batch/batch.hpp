@@ -53,6 +53,7 @@ namespace articulus
 
         void validate() const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (batch_size < 0 || nq < 0 || nv < 0) {
                 throw std::invalid_argument("BatchState dimensions must not be negative");
             }
@@ -60,6 +61,7 @@ namespace articulus
             validate_vector(v, nv, "v");
             validate_vector(a, nv, "a");
             validate_vector(tau, nv, "tau");
+#endif
         }
 
     private:
@@ -79,6 +81,7 @@ namespace articulus
 
         template <class Vector> T* data_at(Vector& values, int dof, int dimension, const char* name)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (dof < 0 || dof >= dimension) {
                 throw std::out_of_range(
                     std::string("BatchState ") + name + " index is out of range");
@@ -87,12 +90,16 @@ namespace articulus
                 throw std::invalid_argument(
                     std::string("BatchState ") + name + " size does not match its dimensions");
             }
+#else
+            (void)name;
+#endif
             return values.data() + static_cast<std::size_t>(dof) * batch_size;
         }
 
         template <class Vector>
         const T* data_at(const Vector& values, int dof, int dimension, const char* name) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (dof < 0 || dof >= dimension) {
                 throw std::out_of_range(
                     std::string("BatchState ") + name + " index is out of range");
@@ -101,14 +108,19 @@ namespace articulus
                 throw std::invalid_argument(
                     std::string("BatchState ") + name + " size does not match its dimensions");
             }
+#else
+            (void)name;
+#endif
             return values.data() + static_cast<std::size_t>(dof) * batch_size;
         }
 
         static int checked_batch_size(int value)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (value < 0) {
                 throw std::invalid_argument("Batch size cannot be negative");
             }
+#endif
             return value;
         }
     };
@@ -172,9 +184,11 @@ namespace articulus
     private:
         static int checked_batch_size(int value)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (value < 0) {
                 throw std::invalid_argument("Batch workspace size cannot be negative");
             }
+#endif
             return value;
         }
     };

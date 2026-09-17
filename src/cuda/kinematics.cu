@@ -139,7 +139,9 @@ namespace articulus::cuda
     template <class T>
     void forward_velocities(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
@@ -161,11 +163,15 @@ namespace articulus::cuda
     template <class T>
     void update_frame_velocities(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.require_body_velocities();
+#endif
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_update_frame_velocities_threads_ == 0) {
@@ -192,7 +198,9 @@ namespace articulus::cuda
     template <class T>
     void forward_accelerations(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
@@ -216,11 +224,15 @@ namespace articulus::cuda
     void update_frame_accelerations(
         const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.require_body_accelerations();
+#endif
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_update_frame_accelerations_threads_ == 0) {

@@ -8,11 +8,25 @@ namespace articulus::simd
     // Compute inverse dynamics for every robot in the batch. Generalized
     // vectors use coordinate-major, robot-fastest storage. External forces
     // use body-major, robot-fastest storage and are expressed in body frames.
-    template <class T, int Width = native_width_v<T>>
-    void rnea(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+    template <bool Validate, class T, int Width>
+    void rnea_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, const SpatialForce<T>* external_forces, T* tau)
     {
-        detail::validate_rnea_buffers(model, workspace, q, v, a, tau);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if constexpr (Validate) {
+            detail::validate_workspace(model, workspace);
+            articulus::detail::require_buffer(
+                q, static_cast<std::size_t>(workspace.batch_size()) * model.nq(), "q input");
+            articulus::detail::require_buffer(
+                v, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "v input");
+            articulus::detail::require_buffer(
+                a, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "a input");
+            articulus::detail::require_buffer(
+                tau, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "tau output");
+        }
+#else
+        (void)Validate;
+#endif
         workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, workspace, q);
 
@@ -91,6 +105,16 @@ namespace articulus::simd
         });
     }
 
+    // The raw workspace entry point retains boundary validation. Batch and
+    // BatchView already validate their storage and ownership when constructed,
+    // so their hot path goes directly through the unchecked implementation.
+    template <class T, int Width = native_width_v<T>>
+    void rnea(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* a, const SpatialForce<T>* external_forces, T* tau)
+    {
+        rnea_impl<true>(model, workspace, q, v, a, external_forces, tau);
+    }
+
     template <class T, int Width = native_width_v<T>>
     void rnea(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, T* tau)
@@ -101,14 +125,14 @@ namespace articulus::simd
     template <class T, int Width = native_width_v<T>>
     void rnea(const Model<T>& model, Batch<T, Width>& batch)
     {
-        rnea(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.a_data(),
+        rnea_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.a_data(),
             batch.external_forces_data(), batch.tau_data());
     }
 
     template <class T, int Width = native_width_v<T>>
     void rnea(const Model<T>& model, BatchView<T, Width>& batch)
     {
-        rnea(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.a_data(),
+        rnea_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.a_data(),
             batch.external_forces_data(), batch.tau_data());
     }
 

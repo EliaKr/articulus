@@ -11,6 +11,9 @@ option(ARTICULUS_BUILD_CUDA "Build the native CUDA backend" OFF)
 option(ARTICULUS_BUILD_SIMD_TESTS "Build CPU SIMD batch tests" ON)
 option(ARTICULUS_ENABLE_SLEEF
     "Use the privately linked SLEEF backend for CPU SIMD transcendental math" ON)
+option(ARTICULUS_ENABLE_RUNTIME_VALIDATION
+    "Validate public API inputs and workspace state at runtime (disable only for controlled benchmarks)"
+    ON)
 set(ARTICULUS_CUDA_ARCHITECTURES "native" CACHE STRING
     "CUDA architectures to compile for (native, all, all-major, or a semicolon-separated list)")
 option(ARTICULUS_BUILD_BENCHMARKS "Build Articulus CPU/SIMD/CUDA benchmarks" OFF)
@@ -82,6 +85,11 @@ add_library(articulus::articulus ALIAS articulus)
 
 target_compile_features(articulus INTERFACE cxx_std_17)
 target_link_libraries(articulus INTERFACE Threads::Threads)
+if(ARTICULUS_ENABLE_RUNTIME_VALIDATION)
+    target_compile_definitions(articulus INTERFACE ARTICULUS_ENABLE_RUNTIME_VALIDATION=1)
+else()
+    target_compile_definitions(articulus INTERFACE ARTICULUS_ENABLE_RUNTIME_VALIDATION=0)
+endif()
 articulus_apply_release_optimization_flags(articulus INTERFACE)
 target_include_directories(articulus INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

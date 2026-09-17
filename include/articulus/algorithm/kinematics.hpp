@@ -184,8 +184,10 @@ namespace articulus
     void forward_kinematics(
         const ModelView<T>& model, Workspace<T>& workspace, const T* q, SE3<T>* output = nullptr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+#endif
         detail::compute_kinematics(model, q, workspace);
         workspace.mark_body_poses();
         if (output != nullptr) {
@@ -199,7 +201,9 @@ namespace articulus
     void forward_kinematics(
         const Model<T>& model, Workspace<T>& workspace, const T* q, SE3<T>* output = nullptr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+#endif
         forward_kinematics(model.view(), workspace, q, output);
     }
 
@@ -209,8 +213,10 @@ namespace articulus
     template <class T>
     void update_frames(const ModelView<T>& model, Workspace<T>& workspace, SE3<T>* output = nullptr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::require_body_poses(workspace, model.nframes);
+#endif
         detail::compute_frame_kinematics(model, workspace);
         if (output != nullptr) {
             for (int i = 0; i < model.nframes; ++i) {
@@ -222,7 +228,9 @@ namespace articulus
     template <class T>
     void update_frames(const Model<T>& model, Workspace<T>& workspace, SE3<T>* output = nullptr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+#endif
         update_frames(model.view(), workspace, output);
     }
 
@@ -239,7 +247,9 @@ namespace articulus
     void forward_frame_kinematics(const Model<T>& model, Workspace<T>& workspace, const T* q,
         SE3<T>* body_output = nullptr, SE3<T>* frame_output = nullptr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+#endif
         forward_frame_kinematics(model.view(), workspace, q, body_output, frame_output);
     }
 
@@ -252,10 +262,12 @@ namespace articulus
         const T* v, SpatialMotion<T>* output = nullptr,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::require_valid_reference_frame(reference);
         detail::validate_workspace(model, workspace);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
         detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+#endif
         detail::compute_kinematics(model, q, workspace);
         detail::compute_velocities(model, workspace, v);
         workspace.mark_body_velocities();
@@ -266,7 +278,9 @@ namespace articulus
     void forward_velocities(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+#endif
         forward_velocities(model.view(), workspace, q, v, output, reference);
     }
 
@@ -276,9 +290,11 @@ namespace articulus
     void update_frame_velocities(const ModelView<T>& model, Workspace<T>& workspace,
         SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::require_valid_reference_frame(reference);
         detail::validate_workspace(model, workspace);
         detail::require_body_velocities(workspace, model.nframes);
+#endif
         detail::compute_frame_velocities(model, workspace);
         detail::copy_frame_velocities(model, workspace, output, reference);
     }
@@ -287,7 +303,9 @@ namespace articulus
     void update_frame_velocities(const Model<T>& model, Workspace<T>& workspace,
         SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+#endif
         update_frame_velocities(model.view(), workspace, output, reference);
     }
 
@@ -305,7 +323,9 @@ namespace articulus
         const T* v, SpatialMotion<T>* body_output = nullptr,
         SpatialMotion<T>* frame_output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+#endif
         forward_frame_velocities(
             model.view(), workspace, q, v, body_output, frame_output, reference);
     }
@@ -319,11 +339,13 @@ namespace articulus
         const T* v, const T* a, SpatialMotion<T>* output = nullptr,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::require_valid_reference_frame(reference);
         detail::validate_workspace(model, workspace);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
         detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
         detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
+#endif
         detail::compute_kinematics(model, q, workspace);
         detail::compute_velocities(model, workspace, v);
         detail::compute_accelerations(model, workspace, a);
@@ -336,7 +358,9 @@ namespace articulus
         const T* v, const T* a, SpatialMotion<T>* output = nullptr,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+#endif
         forward_accelerations(model.view(), workspace, q, v, a, output, reference);
     }
 
@@ -347,9 +371,11 @@ namespace articulus
     void update_frame_accelerations(const ModelView<T>& model, Workspace<T>& workspace,
         SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::require_valid_reference_frame(reference);
         detail::validate_workspace(model, workspace);
         detail::require_body_accelerations(workspace, model.nframes);
+#endif
         detail::compute_frame_accelerations(model, workspace);
         detail::copy_frame_accelerations(model, workspace, output, reference);
     }
@@ -358,7 +384,9 @@ namespace articulus
     void update_frame_accelerations(const Model<T>& model, Workspace<T>& workspace,
         SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+#endif
         update_frame_accelerations(model.view(), workspace, output, reference);
     }
 
@@ -376,7 +404,9 @@ namespace articulus
         const T* v, const T* a, SpatialMotion<T>* body_output = nullptr,
         SpatialMotion<T>* frame_output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+#endif
         forward_frame_accelerations(
             model.view(), workspace, q, v, a, body_output, frame_output, reference);
     }

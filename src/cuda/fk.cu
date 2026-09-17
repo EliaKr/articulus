@@ -58,7 +58,9 @@ namespace articulus::cuda
     template <class T>
     void forward_kinematics(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
@@ -80,11 +82,15 @@ namespace articulus::cuda
     template <class T>
     void update_frames(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.require_body_poses();
+#endif
         batch.ensure_frame_pose_storage();
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
