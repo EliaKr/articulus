@@ -61,8 +61,8 @@ namespace articulus::cuda
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_forward_kinematics_threads_ == 0) {
-                batch.automatic_forward_kinematics_threads_
-                    = detail::automatic_threads_per_block(forward_kinematics_kernel<T>);
+                batch.automatic_forward_kinematics_threads_ = detail::automatic_threads_per_block(
+                    forward_kinematics_kernel<T>, batch.batch_size());
             }
             block_size = batch.automatic_forward_kinematics_threads_;
         }
@@ -79,8 +79,8 @@ namespace articulus::cuda
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_update_frames_threads_ == 0) {
-                batch.automatic_update_frames_threads_
-                    = detail::automatic_threads_per_block(update_frames_kernel<T>);
+                batch.automatic_update_frames_threads_ = detail::automatic_threads_per_block(
+                    update_frames_kernel<T>, batch.batch_size());
             }
             block_size = batch.automatic_update_frames_threads_;
         }

@@ -93,7 +93,7 @@ namespace articulus::cuda
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_jacobian_threads_ == 0) {
                 batch.automatic_jacobian_threads_
-                    = detail::automatic_threads_per_block(jacobian_kernel<T>);
+                    = detail::automatic_threads_per_block(jacobian_kernel<T>, batch.batch_size());
             }
             block_size = batch.automatic_jacobian_threads_;
         }
@@ -116,7 +116,7 @@ namespace articulus::cuda
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_jacobian_threads_ == 0) {
                 batch.automatic_jacobian_threads_
-                    = detail::automatic_threads_per_block(jacobian_kernel<T>);
+                    = detail::automatic_threads_per_block(jacobian_kernel<T>, batch.batch_size());
             }
             block_size = batch.automatic_jacobian_threads_;
         }

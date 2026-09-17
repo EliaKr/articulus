@@ -87,7 +87,8 @@ namespace articulus::cuda
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_rnea_threads_ == 0) {
-                batch.automatic_rnea_threads_ = detail::automatic_threads_per_block(rnea_kernel<T>);
+                batch.automatic_rnea_threads_
+                    = detail::automatic_threads_per_block(rnea_kernel<T>, batch.batch_size());
             }
             block_size = batch.automatic_rnea_threads_;
         }

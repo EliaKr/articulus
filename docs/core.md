@@ -306,7 +306,10 @@ while retaining each target origin.
 
 The `Batch` constructor accepts an optional `cuda::LaunchConfig`. Its default
 uses 64 threads per block, while `cuda::LaunchConfig::automatic_config()`
-selects a block size with CUDA's occupancy calculator for each kernel family.
+selects a block size with CUDA's occupancy calculator for each kernel family,
+then limits it using the current batch size and the returned minimum grid size.
+This prevents an occupancy candidate from producing too few blocks to use the
+available device or launching a large mostly-idle block for a small batch.
 Automatic selections are cached by the batch; `Batch::set_launch_config()` can
 change between automatic and explicit runtime configurations. Explicit block
 sizes are checked against the active device limit.

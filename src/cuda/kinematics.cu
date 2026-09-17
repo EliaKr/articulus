@@ -145,8 +145,8 @@ namespace articulus::cuda
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_forward_velocities_threads_ == 0) {
-                batch.automatic_forward_velocities_threads_
-                    = detail::automatic_threads_per_block(forward_velocities_kernel<T>);
+                batch.automatic_forward_velocities_threads_ = detail::automatic_threads_per_block(
+                    forward_velocities_kernel<T>, batch.batch_size());
             }
             block_size = batch.automatic_forward_velocities_threads_;
         }
@@ -166,7 +166,8 @@ namespace articulus::cuda
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_update_frame_velocities_threads_ == 0) {
                 batch.automatic_update_frame_velocities_threads_
-                    = detail::automatic_threads_per_block(update_frame_velocities_kernel<T>);
+                    = detail::automatic_threads_per_block(
+                        update_frame_velocities_kernel<T>, batch.batch_size());
             }
             block_size = batch.automatic_update_frame_velocities_threads_;
         }
@@ -193,7 +194,8 @@ namespace articulus::cuda
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_forward_accelerations_threads_ == 0) {
                 batch.automatic_forward_accelerations_threads_
-                    = detail::automatic_threads_per_block(forward_accelerations_kernel<T>);
+                    = detail::automatic_threads_per_block(
+                        forward_accelerations_kernel<T>, batch.batch_size());
             }
             block_size = batch.automatic_forward_accelerations_threads_;
         }
@@ -214,7 +216,8 @@ namespace articulus::cuda
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_update_frame_accelerations_threads_ == 0) {
                 batch.automatic_update_frame_accelerations_threads_
-                    = detail::automatic_threads_per_block(update_frame_accelerations_kernel<T>);
+                    = detail::automatic_threads_per_block(
+                        update_frame_accelerations_kernel<T>, batch.batch_size());
             }
             block_size = batch.automatic_update_frame_accelerations_threads_;
         }

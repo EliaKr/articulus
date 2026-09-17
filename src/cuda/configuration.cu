@@ -398,7 +398,7 @@ namespace articulus::cuda
             int block_size = batch.launch_config().threads_per_block;
             if (block_size == LaunchConfig::automatic) {
                 if (cached == 0) {
-                    cached = detail::automatic_threads_per_block(kernel);
+                    cached = detail::automatic_threads_per_block(kernel, batch.batch_size());
                 }
                 block_size = cached;
             }
