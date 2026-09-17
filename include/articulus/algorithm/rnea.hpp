@@ -1,6 +1,6 @@
 #pragma once
 
-#include <articulus/algorithm/fk.hpp>
+#include <articulus/algorithm/kinematics.hpp>
 
 namespace articulus
 {

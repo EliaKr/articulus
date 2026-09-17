@@ -2,7 +2,6 @@
 
 #include <articulus/algorithm/aba.hpp>
 #include <articulus/algorithm/configuration.hpp>
-#include <articulus/algorithm/fk.hpp>
 #include <articulus/algorithm/jacobian.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 #include <articulus/algorithm/rnea.hpp>

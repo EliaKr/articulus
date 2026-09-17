@@ -1,4 +1,4 @@
-#include "benchmark_model.hpp"
+#include "benchmark_common.hpp"
 
 #include <articulus/cuda.hpp>
 
@@ -25,6 +25,7 @@ namespace
         int warmup { 100 };
         int iterations { 1000 };
         std::string model { "all" };
+        std::string pose { "standing" };
         bool merge_fixed_joints { true };
     };
 
@@ -62,14 +63,22 @@ namespace
                 options.iterations = parse_positive(argv[++index], "--iterations");
             } else if (argument == "--model" && index + 1 < argc) {
                 options.model = argv[++index];
-                if (options.model != "chain" && options.model != "go2" && options.model != "all") {
-                    throw std::invalid_argument("--model must be chain, go2, or all");
+                if (options.model != "arm" && options.model != "chain" && options.model != "go2"
+                    && options.model != "all") {
+                    throw std::invalid_argument("--model must be arm, go2, or all");
+                }
+            } else if (argument == "--pose" && index + 1 < argc) {
+                options.pose = argv[++index];
+                if (options.pose != "neutral" && options.pose != "standing"
+                    && options.pose != "crouched" && options.pose != "all") {
+                    throw std::invalid_argument(
+                        "--pose must be neutral, standing, crouched, or all");
                 }
             } else if (argument == "--merge-fixed" && index + 1 < argc) {
                 options.merge_fixed_joints = parse_bool(argv[++index], "--merge-fixed");
             } else if (argument == "--help") {
-                std::cout << "Options: --model chain|go2|all --robots N --warmup N "
-                             "--iterations N --merge-fixed on|off\n";
+                std::cout << "Options: --model arm|go2|all --pose neutral|standing|crouched|all "
+                             "--robots N --warmup N --iterations N --merge-fixed on|off\n";
                 std::exit(EXIT_SUCCESS);
             } else {
                 throw std::invalid_argument("unknown or incomplete benchmark option");
@@ -126,22 +135,22 @@ namespace
                   << " ns/robot  checksum=" << checksum << '\n';
     }
 
-    void benchmark_cuda_model(
-        const Options& options, const char* label, const articulus::Model<double>& host_model)
+    void benchmark_cuda_model(const Options& options, const char* label,
+        const articulus::Model<double>& host_model, std::string_view pose)
     {
         articulus::cuda::DeviceModel<double> device_model(host_model);
         articulus::cuda::Batch<double> batch(
             device_model, options.robots, articulus::cuda::LaunchConfig::automatic_config());
         articulus::BatchState<double> source(host_model, options.robots);
         articulus::BatchState<double> destination(host_model, options.robots);
-        articulus::benchmarks::fill_state(host_model, source);
+        articulus::benchmarks::fill_state(host_model, source, pose);
         batch.upload_state(source);
         batch.upload_tau(source);
         articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA benchmark state upload");
 
         std::cout << "\n"
-                  << label << " (" << host_model.nv() << " DoF, " << host_model.num_bodies()
-                  << " bodies)\n"
+                  << label << " [pose=" << pose << "] (" << host_model.nv() << " DoF, "
+                  << host_model.num_bodies() << " bodies)\n"
                   << "backend   robots    algorithm           mode       time\n";
 
         double checksum = 0.0;
@@ -186,9 +195,12 @@ int main(int argc, char** argv)
     try {
         const Options options = parse_options(argc, argv);
         using T = double;
-        if (options.model == "chain" || options.model == "all") {
-            const auto host_model = articulus::benchmarks::make_chain_model<T>();
-            benchmark_cuda_model(options, "Articulus chain", host_model);
+        if (options.model == "arm" || options.model == "chain" || options.model == "all") {
+            const auto host_model = articulus::benchmarks::make_arm_model<T>();
+            for (const std::string_view pose :
+                articulus::benchmarks::selected_poses(options.pose, false)) {
+                benchmark_cuda_model(options, "Articulus 7-DoF arm", host_model, pose);
+            }
         }
 
         if (options.model == "go2" || options.model == "all") {
@@ -197,7 +209,10 @@ int main(int argc, char** argv)
             urdf_options.merge_fixed_joints = options.merge_fixed_joints;
             const auto host_model = articulus::urdf::load_file(
                 std::string(ARTICULUS_BENCHMARK_GO2_URDF_PATH), urdf_options);
-            benchmark_cuda_model(options, "Articulus Go2", host_model);
+            for (const std::string_view pose :
+                articulus::benchmarks::selected_poses(options.pose, true)) {
+                benchmark_cuda_model(options, "Articulus Go2", host_model, pose);
+            }
 #else
             if (options.model == "go2") {
                 throw std::runtime_error(

@@ -83,10 +83,13 @@ Enable `-DARTICULUS_BUILD_CUDA=ON` to build and run the CUDA example as well.
 See [docs/usage.md](docs/usage.md) for the CUDA build, batch layouts, and
 benchmark commands.
 
-The optional benchmarks support a synthetic chain and the Go2 URDF through
-`--model chain|go2|all`. Pinocchio, when enabled with
+The optional benchmarks support a synthetic 7-DoF arm and the Go2 URDF through
+`--model arm|go2|all` (`chain` remains accepted as an alias). RNEA and ABA are
+separate host executables. Pinocchio, when enabled with
 `-DARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON`, contributes only single-robot
-scalar CPU reference rows; it is not linked into the CUDA benchmark. Use
+scalar CPU reference rows for both models; it is not linked into the CUDA
+benchmark. Go2 benchmarks use valid `neutral`, `standing`, or `crouched`
+poses; select one with `--pose` or run all with `--pose all`. Use
 `--merge-fixed off` for a direct comparison against Pinocchio's unmerged URDF
 topology.
 

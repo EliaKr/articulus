@@ -6,7 +6,7 @@ option(ARTICULUS_BUILD_TESTS "Build Articulus tests" ON)
 option(ARTICULUS_BUILD_URDF "Build the optional TinyXML2 URDF loader" ON)
 option(ARTICULUS_BUILD_PINOCCHIO_TESTS "Build optional Pinocchio comparison tests" OFF)
 option(ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS
-    "Add optional Pinocchio rows to the benchmark executables" OFF)
+    "Add optional single-robot Pinocchio rows to the host benchmark executables" OFF)
 option(ARTICULUS_BUILD_CUDA "Build the native CUDA backend" OFF)
 option(ARTICULUS_BUILD_SIMD_TESTS "Build CPU SIMD batch tests" ON)
 option(ARTICULUS_ENABLE_SLEEF
@@ -234,29 +234,35 @@ if(ARTICULUS_BUILD_CUDA)
 endif()
 
 if(ARTICULUS_BUILD_BENCHMARKS)
-    add_executable(articulus_rnea_benchmark benchmarks/rnea_benchmark.cpp)
-    articulus_track_public_headers(articulus_rnea_benchmark)
-    target_include_directories(articulus_rnea_benchmark PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks")
-    target_link_libraries(articulus_rnea_benchmark PRIVATE articulus)
+    function(articulus_configure_host_benchmark target source)
+        add_executable(${target} ${source})
+        articulus_track_public_headers(${target})
+        target_include_directories(${target} PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks")
+        target_link_libraries(${target} PRIVATE articulus)
 
-    if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_BENCHMARK_GO2_URDF}")
-        target_compile_definitions(articulus_rnea_benchmark PRIVATE
-            ARTICULUS_BENCHMARK_HAS_URDF=1
-            ARTICULUS_BENCHMARK_GO2_URDF_PATH="${ARTICULUS_BENCHMARK_GO2_URDF}")
-        target_link_libraries(articulus_rnea_benchmark PRIVATE articulus::urdf)
-    endif()
+        if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_BENCHMARK_GO2_URDF}")
+            target_compile_definitions(${target} PRIVATE
+                ARTICULUS_BENCHMARK_HAS_URDF=1
+                ARTICULUS_BENCHMARK_GO2_URDF_PATH="${ARTICULUS_BENCHMARK_GO2_URDF}")
+            target_link_libraries(${target} PRIVATE articulus::urdf)
+        endif()
 
-    if(ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS AND TARGET articulus_urdf
-        AND EXISTS "${ARTICULUS_BENCHMARK_GO2_URDF}" AND ARTICULUS_PINOCCHIO_TARGET)
-        target_compile_definitions(articulus_rnea_benchmark PRIVATE
-            ARTICULUS_BENCHMARK_HAS_PINOCCHIO=1)
-        target_link_libraries(articulus_rnea_benchmark PRIVATE
-            ${ARTICULUS_PINOCCHIO_TARGET})
-    elseif(ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS)
-        message(STATUS
-            "Pinocchio benchmark rows require a static Pinocchio target and the Go2 URDF target")
-    endif()
+        if(ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS AND ARTICULUS_PINOCCHIO_TARGET)
+            target_compile_definitions(${target} PRIVATE
+                ARTICULUS_BENCHMARK_HAS_PINOCCHIO=1)
+            target_link_libraries(${target} PRIVATE
+                ${ARTICULUS_PINOCCHIO_TARGET})
+        elseif(ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS)
+            message(STATUS
+                "Pinocchio benchmark rows require a suitable static Pinocchio target")
+        endif()
+    endfunction()
+
+    articulus_configure_host_benchmark(
+        articulus_rnea_benchmark benchmarks/rnea_benchmark.cpp)
+    articulus_configure_host_benchmark(
+        articulus_aba_benchmark benchmarks/aba_benchmark.cpp)
 
     if(TARGET articulus_cuda)
         add_executable(articulus_cuda_benchmark benchmarks/cuda_benchmark.cu)

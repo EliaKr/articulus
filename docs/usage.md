@@ -243,15 +243,24 @@ cmake -S . -B build-bench \
   -DARTICULUS_BUILD_BENCHMARKS=ON \
   -DARTICULUS_BUILD_URDF=OFF
 cmake --build build-bench
-./build-bench/articulus_rnea_benchmark --model chain --robots 32 \
+./build-bench/articulus_rnea_benchmark --model arm --robots 32 \
   --warmup 100 --iterations 2000
 ```
 
-The benchmark accepts `--model chain|go2|all`. The chain is a small synthetic
-7-DoF model. The Go2 case loads `tests/data/go2.urdf` through the optional
-private URDF parser and is available when `ARTICULUS_BUILD_URDF=ON` (the
-default). `all` runs every available case. Go2 fixed-joint components are
-merged by default; use `--merge-fixed off` to benchmark the original URDF
+The benchmark accepts `--model arm|go2|all` (`chain` is also accepted as an
+alias). RNEA and ABA are separate executables:
+
+```sh
+./build-bench/articulus_rnea_benchmark --model arm --robots 32
+./build-bench/articulus_aba_benchmark --model arm --robots 32
+```
+
+The arm is a small synthetic 7-DoF model. The Go2 case loads
+`tests/data/go2.urdf` through the optional private URDF parser and is available
+when `ARTICULUS_BUILD_URDF=ON` (the default). Go2 uses valid configurations by
+default and accepts `--pose neutral|standing|crouched|all`; `standing` is the
+default. `all` runs every selected model and pose. Go2 fixed-joint components
+are merged by default; use `--merge-fixed off` to benchmark the original URDF
 topology and compare directly with Pinocchio's unmerged URDF model.
 
 For a build including the Go2 case and the optional single-robot Pinocchio
@@ -266,11 +275,14 @@ cmake -S . -B build-bench-go2 \
   -DARTICULUS_DEPENDENCY_MODE=PREBUILT \
   -DARTICULUS_PREBUILT_PREFIX="$PWD/build-dependencies/prefix"
 cmake --build build-bench-go2
-./build-bench-go2/articulus_rnea_benchmark --model all
+./build-bench-go2/articulus_rnea_benchmark --model all --pose all
+./build-bench-go2/articulus_aba_benchmark --model all --pose all
 ```
 
-The host benchmark reports one scalar CPU robot and a SIMD batch for each
-selected model. It reports both RNEA and ABA in two modes:
+The host benchmarks report one scalar CPU robot and a SIMD batch for each
+selected model and pose. When Pinocchio is enabled, they also report one
+single-robot Pinocchio row for the same arm or Go2 pose. Each algorithm is
+reported in two modes:
 
 * `compute`: resident workspace and state, measuring algorithm execution;
 * `end-to-end`: state copies, algorithm execution, and output copies.
@@ -284,13 +296,14 @@ cmake -S . -B build-bench-cuda \
   -DARTICULUS_BUILD_BENCHMARKS=ON \
   -DARTICULUS_BUILD_URDF=OFF
 cmake --build build-bench-cuda
-./build-bench-cuda/articulus_cuda_benchmark --model chain --robots 4096 \
+./build-bench-cuda/articulus_cuda_benchmark --model arm --robots 4096 \
   --warmup 100 --iterations 1000
 ```
 
 When the CUDA benchmark is configured with `ARTICULUS_BUILD_URDF=ON`, it
-accepts the same `--model chain|go2|all` selector and runs the Go2 case with the
-same batch size. It also accepts `--merge-fixed on|off`. Pinocchio is
+accepts the same `--model arm|go2|all` selector and runs the Go2 case with the
+same batch size. It also accepts `--pose neutral|standing|crouched|all` and
+`--merge-fixed on|off`. Pinocchio is
 intentionally used only by the host benchmark for one scalar robot; it is a
 reference implementation, not a SIMD or CUDA batch backend.
 
