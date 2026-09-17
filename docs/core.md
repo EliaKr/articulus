@@ -305,7 +305,7 @@ from the state `a` buffer. `download_*_velocities()` and
 while retaining each target origin.
 
 The `Batch` constructor accepts an optional `cuda::LaunchConfig`. Its default
-uses 128 threads per block, while `cuda::LaunchConfig::automatic_config()`
+uses 64 threads per block, while `cuda::LaunchConfig::automatic_config()`
 selects a block size with CUDA's occupancy calculator for each kernel family.
 Automatic selections are cached by the batch; `Batch::set_launch_config()` can
 change between automatic and explicit runtime configurations. Explicit block

@@ -20,9 +20,11 @@ namespace articulus::cuda
         // A value of zero requests CUDA occupancy-based selection.
         static constexpr int automatic = 0;
 
-        // The default preserves the conservative launch configuration used by
-        // the initial CUDA backend.
-        int threads_per_block { 128 };
+        // Two warps are a compact default for the register-heavy articulated
+        // kernels. Occupancy-based selection remains available explicitly via
+        // automatic_config(), and callers can still select another block size.
+        static constexpr int default_threads_per_block = 64;
+        int threads_per_block { default_threads_per_block };
 
         static constexpr LaunchConfig automatic_config() { return { automatic }; }
     };
