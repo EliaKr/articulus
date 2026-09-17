@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 #include "../support/assertions.hpp"
@@ -16,40 +17,39 @@ namespace
 
 } // namespace
 
-void test_cuda_rnea_external_forces()
+template <class T> void test_cuda_rnea_external_forces()
 {
-    articulus::Model<float> model;
+    articulus::Model<T> model;
     model.add_root();
-    const auto inertia = articulus::SpatialInertia<float>::from_com(
-        1.5F, { 0.1F, -0.05F, 0.2F }, articulus::Mat3<float>::identity());
-    const int hinge
-        = model.add_body("hinge", 0, articulus::JointModel<float>::revolute({ 0.0F, 0.0F, 1.0F }),
-            articulus::SE3<float>::identity(), inertia);
-    const int slider = model.add_body("slider", hinge,
-        articulus::JointModel<float>::prismatic({ 1.0F, 0.0F, 0.0F }),
-        articulus::SE3<float> { articulus::SO3<float>::identity(), { 0.3F, 0.0F, 0.1F } }, inertia);
-    model.set_gravity({ 0.3F, -0.4F, -9.7F });
+    const auto inertia = articulus::SpatialInertia<T>::from_com(
+        T(1.5), { T(0.1), -T(0.05), T(0.2) }, articulus::Mat3<T>::identity());
+    const int hinge = model.add_body("hinge", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+        articulus::SE3<T>::identity(), inertia);
+    const int slider
+        = model.add_body("slider", hinge, articulus::JointModel<T>::prismatic({ 1, 0, 0 }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.3), 0, T(0.1) } }, inertia);
+    model.set_gravity({ T(0.3), -T(0.4), -T(9.7) });
 
     constexpr int batch_size = 5;
-    articulus::BatchState<float> host_state(model, batch_size);
-    std::vector<articulus::SpatialForce<float>> external_forces(
+    articulus::BatchState<T> host_state(model, batch_size);
+    std::vector<articulus::SpatialForce<T>> external_forces(
         static_cast<std::size_t>(model.num_bodies()) * batch_size);
     for (int environment = 0; environment < batch_size; ++environment) {
-        const float scale = static_cast<float>(environment + 1);
-        host_state.q_at(0)[environment] = 0.1F * scale;
-        host_state.q_at(1)[environment] = -0.15F * scale;
-        host_state.v_at(0)[environment] = 0.2F * scale;
-        host_state.v_at(1)[environment] = -0.1F * scale;
-        host_state.a_at(0)[environment] = -0.3F * scale;
-        host_state.a_at(1)[environment] = 0.25F * scale;
+        const T scale = T(environment + 1);
+        host_state.q_at(0)[environment] = T(0.1) * scale;
+        host_state.q_at(1)[environment] = -T(0.15) * scale;
+        host_state.v_at(0)[environment] = T(0.2) * scale;
+        host_state.v_at(1)[environment] = -T(0.1) * scale;
+        host_state.a_at(0)[environment] = -T(0.3) * scale;
+        host_state.a_at(1)[environment] = T(0.25) * scale;
         external_forces[static_cast<std::size_t>(hinge) * batch_size + environment]
-            = { { 0.05F * scale, -0.02F, 0.03F }, { 0.2F, -0.1F * scale, 0.04F } };
+            = { { T(0.05) * scale, -T(0.02), T(0.03) }, { T(0.2), -T(0.1) * scale, T(0.04) } };
         external_forces[static_cast<std::size_t>(slider) * batch_size + environment]
-            = { { -0.03F, 0.04F * scale, 0.01F }, { -0.1F, 0.08F, 0.02F * scale } };
+            = { { -T(0.03), T(0.04) * scale, T(0.01) }, { -T(0.1), T(0.08), T(0.02) * scale } };
     }
 
-    articulus::cuda::DeviceModel<float> device_model(model);
-    articulus::cuda::Batch<float> device_batch(
+    articulus::cuda::DeviceModel<T> device_model(model);
+    articulus::cuda::Batch<T> device_batch(
         device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
     device_batch.upload_state(host_state);
     device_batch.upload_external_forces(external_forces);
@@ -57,23 +57,28 @@ void test_cuda_rnea_external_forces()
     articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA RNEA synchronization");
     device_batch.download_tau(host_state);
 
-    articulus::Workspace<float> workspace(model);
+    articulus::Workspace<T> workspace(model);
     for (int environment = 0; environment < batch_size; ++environment) {
-        float q[2] { host_state.q_at(0)[environment], host_state.q_at(1)[environment] };
-        float v[2] { host_state.v_at(0)[environment], host_state.v_at(1)[environment] };
-        float a[2] { host_state.a_at(0)[environment], host_state.a_at(1)[environment] };
-        articulus::SpatialForce<float> environment_forces[3] { };
+        T q[2] { host_state.q_at(0)[environment], host_state.q_at(1)[environment] };
+        T v[2] { host_state.v_at(0)[environment], host_state.v_at(1)[environment] };
+        T a[2] { host_state.a_at(0)[environment], host_state.a_at(1)[environment] };
+        articulus::SpatialForce<T> environment_forces[3] { };
         for (int body = 0; body < model.num_bodies(); ++body) {
             environment_forces[body]
                 = external_forces[static_cast<std::size_t>(body) * batch_size + environment];
         }
-        float expected_tau[2] { };
+        T expected_tau[2] { };
         articulus::rnea(model, workspace, q, v, a, environment_forces, expected_tau);
+        const T tolerance = std::is_same_v<T, float> ? T(3e-4) : T(3e-12);
         for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
-            expect_near(host_state.tau_at(coordinate)[environment], expected_tau[coordinate], 3e-4F,
-                "CUDA external-force RNEA differs from CPU");
+            expect_near(host_state.tau_at(coordinate)[environment], expected_tau[coordinate],
+                tolerance, "CUDA external-force RNEA differs from CPU");
         }
     }
 }
 
-void run_cuda_rnea_tests() { test_cuda_rnea_external_forces(); }
+void run_cuda_rnea_tests()
+{
+    test_cuda_rnea_external_forces<float>();
+    test_cuda_rnea_external_forces<double>();
+}

@@ -21,37 +21,38 @@ using articulus_test::expect_near;
 namespace
 {
 
-    struct MetadataSnapshot
+    template <class T> struct MetadataSnapshot
     {
         int has_position_limits { };
-        float position_lower { };
-        float position_upper { };
+        T position_lower { };
+        T position_upper { };
         int has_velocity_limit { };
-        float velocity { };
+        T velocity { };
         int has_effort_limit { };
-        float effort { };
+        T effort { };
         int has_damping { };
-        float damping { };
+        T damping { };
         int has_friction { };
-        float friction { };
-        float lower_q_first { };
-        float upper_q_first { };
-        float lower_q_second { };
-        float upper_q_second { };
-        float velocity_first { };
-        float effort_first { };
-        float velocity_second { };
-        float effort_second { };
+        T friction { };
+        T lower_q_first { };
+        T upper_q_first { };
+        T lower_q_second { };
+        T upper_q_second { };
+        T velocity_first { };
+        T effort_first { };
+        T velocity_second { };
+        T effort_second { };
     };
 
+    template <class T>
     __global__ void read_metadata_kernel(
-        articulus::ModelView<float> model, MetadataSnapshot* snapshot)
+        articulus::ModelView<T> model, MetadataSnapshot<T>* snapshot)
     {
         if (blockIdx.x != 0 || threadIdx.x != 0) {
             return;
         }
 
-        const articulus::JointInfoView<float>& info = model.joint_info[1];
+        const articulus::JointInfoView<T>& info = model.joint_info[1];
         snapshot->has_position_limits = info.limits.has_position_limits ? 1 : 0;
         snapshot->position_lower = info.limits.position_lower;
         snapshot->position_upper = info.limits.position_upper;
@@ -75,34 +76,34 @@ namespace
 
 } // namespace
 
-void test_cuda_model_metadata()
+template <class T> void test_cuda_model_metadata()
 {
-    articulus::Model<float> metadata_model;
+    articulus::Model<T> metadata_model;
     metadata_model.add_root();
-    articulus::JointInfo<float> hinge_info;
+    articulus::JointInfo<T> hinge_info;
     hinge_info.name = "hinge";
-    hinge_info.limits = { true, -1.25F, 1.5F, true, 2.5F, true, 8.0F };
+    hinge_info.limits = { true, T(-1.25), T(1.5), true, T(2.5), true, T(8.0) };
     hinge_info.has_damping = true;
-    hinge_info.damping = 0.15F;
+    hinge_info.damping = T(0.15);
     hinge_info.has_friction = true;
-    hinge_info.friction = 0.03F;
-    metadata_model.add_body("hinge", 0, articulus::JointModel<float>::revolute({ 0, 0, 1 }),
-        articulus::SE3<float>::identity(), articulus::SpatialInertia<float> { }, hinge_info);
+    hinge_info.friction = T(0.03);
+    metadata_model.add_body("hinge", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+        articulus::SE3<T>::identity(), articulus::SpatialInertia<T> { }, hinge_info);
     metadata_model.add_body(
-        "free", 1, articulus::JointModel<float>::se3(), articulus::SE3<float>::identity());
+        "free", 1, articulus::JointModel<T>::se3(), articulus::SE3<T>::identity());
 
-    articulus::cuda::DeviceModel<float> metadata_device_model(metadata_model);
+    articulus::cuda::DeviceModel<T> metadata_device_model(metadata_model);
 
-    MetadataSnapshot* device_snapshot = nullptr;
+    MetadataSnapshot<T>* device_snapshot = nullptr;
     articulus::cuda::detail::check(
-        cudaMalloc(reinterpret_cast<void**>(&device_snapshot), sizeof(MetadataSnapshot)),
+        cudaMalloc(reinterpret_cast<void**>(&device_snapshot), sizeof(MetadataSnapshot<T>)),
         "cudaMalloc metadata snapshot");
-    read_metadata_kernel<<<1, 1>>>(metadata_device_model.view(), device_snapshot);
+    read_metadata_kernel<T><<<1, 1>>>(metadata_device_model.view(), device_snapshot);
     articulus::cuda::detail::check(cudaGetLastError(), "metadata kernel launch");
     articulus::cuda::detail::check(cudaDeviceSynchronize(), "metadata kernel synchronization");
-    MetadataSnapshot host_snapshot;
+    MetadataSnapshot<T> host_snapshot;
     articulus::cuda::detail::check(cudaMemcpy(&host_snapshot, device_snapshot,
-                                       sizeof(MetadataSnapshot), cudaMemcpyDeviceToHost),
+                                       sizeof(MetadataSnapshot<T>), cudaMemcpyDeviceToHost),
         "cudaMemcpy metadata snapshot D2H");
     articulus::cuda::detail::check(cudaFree(device_snapshot), "cudaFree metadata snapshot");
 
@@ -111,31 +112,35 @@ void test_cuda_model_metadata()
         || host_snapshot.has_friction != 1) {
         throw std::runtime_error("CUDA joint metadata flags differ from CPU");
     }
-    expect_near(host_snapshot.position_lower, -1.25F, 0.0F,
+    expect_near(host_snapshot.position_lower, T(-1.25), T(0),
         "CUDA joint position lower limit differs from CPU");
-    expect_near(host_snapshot.position_upper, 1.5F, 0.0F,
+    expect_near(host_snapshot.position_upper, T(1.5), T(0),
         "CUDA joint position upper limit differs from CPU");
-    expect_near(host_snapshot.velocity, 2.5F, 0.0F, "CUDA joint velocity limit differs from CPU");
-    expect_near(host_snapshot.effort, 8.0F, 0.0F, "CUDA joint effort limit differs from CPU");
-    expect_near(host_snapshot.damping, 0.15F, 0.0F, "CUDA joint damping differs from CPU");
-    expect_near(host_snapshot.friction, 0.03F, 0.0F, "CUDA joint friction differs from CPU");
+    expect_near(host_snapshot.velocity, T(2.5), T(0), "CUDA joint velocity limit differs from CPU");
+    expect_near(host_snapshot.effort, T(8.0), T(0), "CUDA joint effort limit differs from CPU");
+    expect_near(host_snapshot.damping, T(0.15), T(0), "CUDA joint damping differs from CPU");
+    expect_near(host_snapshot.friction, T(0.03), T(0), "CUDA joint friction differs from CPU");
+    expect_near(host_snapshot.lower_q_first, T(-1.25), T(0),
+        "CUDA expanded lower q limit differs from CPU");
     expect_near(
-        host_snapshot.lower_q_first, -1.25F, 0.0F, "CUDA expanded lower q limit differs from CPU");
-    expect_near(
-        host_snapshot.upper_q_first, 1.5F, 0.0F, "CUDA expanded upper q limit differs from CPU");
-    const float unbounded = std::numeric_limits<float>::max();
-    expect_near(host_snapshot.lower_q_second, -unbounded, 0.0F,
+        host_snapshot.upper_q_first, T(1.5), T(0), "CUDA expanded upper q limit differs from CPU");
+    const T unbounded = std::numeric_limits<T>::max();
+    expect_near(host_snapshot.lower_q_second, -unbounded, T(0),
         "CUDA multidof lower q limit differs from CPU");
-    expect_near(host_snapshot.upper_q_second, unbounded, 0.0F,
+    expect_near(host_snapshot.upper_q_second, unbounded, T(0),
         "CUDA multidof upper q limit differs from CPU");
+    expect_near(host_snapshot.velocity_first, T(2.5), T(0),
+        "CUDA expanded velocity limit differs from CPU");
     expect_near(
-        host_snapshot.velocity_first, 2.5F, 0.0F, "CUDA expanded velocity limit differs from CPU");
-    expect_near(
-        host_snapshot.effort_first, 8.0F, 0.0F, "CUDA expanded effort limit differs from CPU");
-    expect_near(host_snapshot.velocity_second, unbounded, 0.0F,
+        host_snapshot.effort_first, T(8.0), T(0), "CUDA expanded effort limit differs from CPU");
+    expect_near(host_snapshot.velocity_second, unbounded, T(0),
         "CUDA multidof velocity limit differs from CPU");
-    expect_near(host_snapshot.effort_second, unbounded, 0.0F,
+    expect_near(host_snapshot.effort_second, unbounded, T(0),
         "CUDA multidof effort limit differs from CPU");
 }
 
-void run_cuda_model_tests() { test_cuda_model_metadata(); }
+void run_cuda_model_tests()
+{
+    test_cuda_model_metadata<float>();
+    test_cuda_model_metadata<double>();
+}

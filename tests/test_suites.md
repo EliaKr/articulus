@@ -175,6 +175,9 @@ Source: [`simd/batch_tests.cpp`](simd/batch_tests.cpp)
 
 ## CUDA backend
 
+The CUDA algorithm and metadata cases below are instantiated for both
+`float` and `double`; tolerances are adjusted by scalar type.
+
 ### Configuration algorithms
 
 Source: [`cuda/configuration_tests.cu`](cuda/configuration_tests.cu)
@@ -189,7 +192,7 @@ Source: [`cuda/model_tests.cu`](cuda/model_tests.cu)
 
 - `test_cuda_model_metadata` verifies that position/velocity/effort limits,
   damping/friction metadata, expanded coordinate limits, and unbounded values
-  are correctly replicated to device model views.
+  are correctly replicated to `float` and `double` device model views.
 
 ### Kinematics and derived quantities
 
@@ -207,20 +210,23 @@ Source: [`cuda/kinematics_tests.cu`](cuda/kinematics_tests.cu)
 Source: [`cuda/rnea_tests.cu`](cuda/rnea_tests.cu)
 
 - `test_cuda_rnea_external_forces` compares batched CUDA RNEA with scalar RNEA
-  for a multi-link model with body-aligned external forces and nontrivial gravity.
+  for `float` and `double` multi-link models with body-aligned external forces
+  and nontrivial gravity.
 
 ### ABA
 
 Source: [`cuda/aba_tests.cu`](cuda/aba_tests.cu)
 
 - `test_cuda_one_dof_aba` compares the CUDA one-DoF ABA path with scalar ABA
-  across multiple environments and external forces.
+  across multiple environments and external forces for both scalar types.
 - `test_cuda_free_floating_base` compares CUDA free-floating FK, RNEA, and ABA
-  with scalar references, including base layout and a revolute child.
+  with scalar references for `float` and `double`, including base layout and a
+  revolute child.
 - `test_cuda_two_dof_aba` exercises the CUDA multi-DoF factorization path with a
-  cylindrical joint and compares accelerations with scalar ABA.
+  cylindrical joint for both scalar types and compares accelerations with
+  scalar ABA.
 - `test_cuda_aba_positive_definite_edge_cases` checks finite results for small
-  valid inertias and detects invalid/indefinite inertias in the device path.
+  valid inertias and detects invalid/indefinite inertias in both device paths.
 
 ## URDF parser and model integration
 
