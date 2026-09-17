@@ -311,6 +311,110 @@ void test_cuda_configuration_algorithms()
     cudaFree(d_valid);
 }
 
+void test_cuda_one_dof_aba()
+{
+    articulus::Model<float> model;
+    model.add_root();
+    const auto inertia = articulus::SpatialInertia<float>::from_com(1.4F, { 0.1F, -0.02F, 0.03F },
+        articulus::Mat3<float>(0.2F, 0.0F, 0.0F, 0.0F, 0.25F, 0.0F, 0.0F, 0.0F, 0.3F));
+    model.add_body("hinge", 0, articulus::JointModel<float>::revolute({ 0.2F, 0.4F, 0.7F }),
+        articulus::SE3<float> { articulus::SO3<float>(articulus::Mat3<float>::rotation_y(0.2F)),
+            { 0.3F, -0.1F, 0.2F } },
+        inertia);
+    model.set_gravity({ 0.3F, -0.4F, -9.6F });
+
+    constexpr int batch_size = 5;
+    articulus::BatchState<float> host_state(model, batch_size);
+    std::vector<articulus::SpatialForce<float>> external_forces(
+        static_cast<std::size_t>(model.num_bodies()) * batch_size);
+    for (int env = 0; env < batch_size; ++env) {
+        const float scale = static_cast<float>(env + 1);
+        host_state.q_at(0)[env] = 0.15F * scale;
+        host_state.v_at(0)[env] = -0.08F + 0.01F * scale;
+        host_state.tau_at(0)[env] = 0.4F - 0.03F * scale;
+        external_forces[static_cast<std::size_t>(1) * batch_size + env]
+            = { { 0.02F * scale, -0.01F, 0.015F }, { 0.1F, -0.04F, 0.03F } };
+    }
+
+    articulus::cuda::DeviceModel<float> device_model(model);
+    articulus::cuda::Batch<float> device_batch(
+        device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
+    device_batch.upload_state(host_state);
+    device_batch.upload_tau(host_state);
+    device_batch.upload_external_forces(external_forces);
+    articulus::cuda::aba(device_model, device_batch);
+    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA one-DoF ABA synchronization");
+    device_batch.download_accelerations(host_state);
+
+    articulus::Workspace<float> workspace(model);
+    for (int env = 0; env < batch_size; ++env) {
+        const float q[] = { host_state.q_at(0)[env] };
+        const float v[] = { host_state.v_at(0)[env] };
+        const float tau[] = { host_state.tau_at(0)[env] };
+        const articulus::SpatialForce<float> external[] = { external_forces[env],
+            external_forces[static_cast<std::size_t>(1) * batch_size + env] };
+        float expected[1] { };
+        articulus::aba(model, workspace, q, v, tau, external, expected);
+        expect_near(
+            host_state.a_at(0)[env], expected[0], 4e-4F, "CUDA one-DoF ABA differs from CPU");
+    }
+}
+
+void test_cuda_two_dof_aba()
+{
+    articulus::Model<float> model;
+    model.add_root();
+    const auto inertia = articulus::SpatialInertia<float>::from_com(1.1F, { -0.04F, 0.08F, 0.02F },
+        articulus::Mat3<float>(0.18F, 0.0F, 0.0F, 0.0F, 0.22F, 0.0F, 0.0F, 0.0F, 0.27F));
+    model.add_body("cylindrical", 0,
+        articulus::JointModel<float>::cylindrical({ 0.3F, 0.5F, 0.8F }),
+        articulus::SE3<float> { articulus::SO3<float>(articulus::Mat3<float>::rotation_x(-0.15F)),
+            { -0.2F, 0.25F, 0.1F } },
+        inertia);
+    model.set_gravity({ -0.2F, 0.35F, -9.65F });
+
+    constexpr int batch_size = 5;
+    articulus::BatchState<float> host_state(model, batch_size);
+    std::vector<articulus::SpatialForce<float>> external_forces(
+        static_cast<std::size_t>(model.num_bodies()) * batch_size);
+    for (int env = 0; env < batch_size; ++env) {
+        const float scale = static_cast<float>(env + 1);
+        host_state.q_at(0)[env] = -0.12F * scale;
+        host_state.q_at(1)[env] = 0.04F * scale;
+        host_state.v_at(0)[env] = 0.06F - 0.01F * scale;
+        host_state.v_at(1)[env] = -0.03F + 0.015F * scale;
+        host_state.tau_at(0)[env] = 0.25F - 0.02F * scale;
+        host_state.tau_at(1)[env] = -0.15F + 0.03F * scale;
+        external_forces[static_cast<std::size_t>(1) * batch_size + env]
+            = { { -0.01F * scale, 0.02F, 0.03F }, { 0.04F, -0.05F, 0.02F } };
+    }
+
+    articulus::cuda::DeviceModel<float> device_model(model);
+    articulus::cuda::Batch<float> device_batch(
+        device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
+    device_batch.upload_state(host_state);
+    device_batch.upload_tau(host_state);
+    device_batch.upload_external_forces(external_forces);
+    articulus::cuda::aba(device_model, device_batch);
+    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA two-DoF ABA synchronization");
+    device_batch.download_accelerations(host_state);
+
+    articulus::Workspace<float> workspace(model);
+    for (int env = 0; env < batch_size; ++env) {
+        const float q[] = { host_state.q_at(0)[env], host_state.q_at(1)[env] };
+        const float v[] = { host_state.v_at(0)[env], host_state.v_at(1)[env] };
+        const float tau[] = { host_state.tau_at(0)[env], host_state.tau_at(1)[env] };
+        const articulus::SpatialForce<float> external[] = { external_forces[env],
+            external_forces[static_cast<std::size_t>(1) * batch_size + env] };
+        float expected[2] { };
+        articulus::aba(model, workspace, q, v, tau, external, expected);
+        for (int coordinate = 0; coordinate < 2; ++coordinate) {
+            expect_near(host_state.a_at(coordinate)[env], expected[coordinate], 5e-4F,
+                "CUDA two-DoF ABA differs from CPU");
+        }
+    }
+}
+
 int main()
 {
     int device_count = 0;
@@ -337,6 +441,8 @@ int main()
 
         articulus::cuda::DeviceModel<float> metadata_device_model(metadata_model);
         test_cuda_configuration_algorithms();
+        test_cuda_one_dof_aba();
+        test_cuda_two_dof_aba();
         MetadataSnapshot* device_snapshot = nullptr;
         articulus::cuda::detail::check(
             cudaMalloc(reinterpret_cast<void**>(&device_snapshot), sizeof(MetadataSnapshot)),

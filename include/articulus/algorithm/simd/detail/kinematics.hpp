@@ -102,8 +102,8 @@ namespace articulus::simd::detail
         } else if constexpr (std::is_same_v<Joint, SO2Joint<T>>) {
             return { pack_rotation_z<T, Width>(q[0]), PackedVec3 { } };
         } else if constexpr (std::is_same_v<Joint, SO3Joint<T>>) {
-            return { SO3<P>(packed_quaternion_matrix(packed_quaternion_normalized(
-                         PackedQuaternion<T, Width> { q[0], q[1], q[2], q[3] }))),
+            return { SO3<P>(packed_quaternion_matrix(
+                         PackedQuaternion<T, Width> { q[0], q[1], q[2], q[3] })),
                 PackedVec3 { } };
         } else if constexpr (std::is_same_v<Joint, SE2Joint<T>>) {
             const Mat3<P> basis = pack_matrix<T, Width>(joint.basis);
@@ -111,8 +111,8 @@ namespace articulus::simd::detail
             return { SO3<P>(basis * canonical_rotation * basis.transpose()),
                 basis * PackedVec3 { q[0], q[1], P(T(0)) } };
         } else if constexpr (std::is_same_v<Joint, SE3Joint<T>>) {
-            return { SO3<P>(packed_quaternion_matrix(packed_quaternion_normalized(
-                         PackedQuaternion<T, Width> { q[3], q[4], q[5], q[6] }))),
+            return { SO3<P>(packed_quaternion_matrix(
+                         PackedQuaternion<T, Width> { q[3], q[4], q[5], q[6] })),
                 PackedVec3 { q[0], q[1], q[2] } };
         } else {
             static_assert(std::is_same_v<Joint, FixedJoint<T>>, "Unhandled SIMD FK joint");

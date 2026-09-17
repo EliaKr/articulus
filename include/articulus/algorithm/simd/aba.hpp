@@ -96,7 +96,7 @@ namespace articulus::simd
                         : -detail::motion_force_dot<T, Width>(
                               subspace, workspace.articulated_bias_data()[index]);
                     workspace.articulated_u_data()[index * 6] = bias;
-                    detail::subtract_rank_one<T, Width>(reduced_inertia, U, inverse);
+                    reduced_inertia.subtract_rank_one(U, inverse);
                     reduced_bias = workspace.articulated_bias_data()[index]
                         + reduced_inertia.mul(workspace.c_data()[index]);
                     detail::add_scaled_force<T, Width>(reduced_bias, U, inverse * bias);

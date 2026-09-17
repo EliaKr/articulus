@@ -56,6 +56,22 @@ namespace articulus
             return *this;
         }
 
+        // Subtract scale * column * column^T.  ABA uses this rank-one update
+        // for every one-DoF joint after eliminating its scalar joint inertia.
+        // Keeping the update here makes scalar, SIMD, and CUDA use the same
+        // six-component ordering and arithmetic.
+        ARTICULUS_HD ARTICULUS_FORCEINLINE void subtract_rank_one(
+            const SpatialForce<T>& column, T scale)
+        {
+            const T values[6] = { column.torque.x, column.torque.y, column.torque.z, column.force.x,
+                column.force.y, column.force.z };
+            for (int row = 0; row < 6; ++row) {
+                for (int column_index = 0; column_index < 6; ++column_index) {
+                    v[row * 6 + column_index] -= values[row] * scale * values[column_index];
+                }
+            }
+        }
+
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> mul(const SpatialMotion<T>& motion) const
         {
             SpatialForce<T> result;

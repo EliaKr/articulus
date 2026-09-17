@@ -31,19 +31,6 @@ namespace articulus
             target.force += value.force * scale;
         }
 
-        template <class T>
-        ARTICULUS_FORCEINLINE void subtract_rank_one(
-            SpatialMatrix6<T>& matrix, const SpatialForce<T>& column, T scale)
-        {
-            const T values[6] = { column.torque.x, column.torque.y, column.torque.z, column.force.x,
-                column.force.y, column.force.z };
-            for (int row = 0; row < 6; ++row) {
-                for (int column_index = 0; column_index < 6; ++column_index) {
-                    matrix.v[row * 6 + column_index] -= values[row] * scale * values[column_index];
-                }
-            }
-        }
-
         // Invert the small joint-space inertia block with scaled partial
         // pivoting. Joint models currently have at most six velocity dofs.
         template <class T> void invert_joint_matrix(const T* matrix, int dimension, T* inverse)
@@ -52,7 +39,7 @@ namespace articulus
                 const T magnitude = aba_abs(matrix[0]);
                 const T tolerance
                     = math::constants<T>::epsilon * (magnitude > T(1) ? magnitude : T(1)) * T(128);
-                if (magnitude <= tolerance) {
+                if (!(magnitude > tolerance)) {
                     throw std::runtime_error("ABA joint-space inertia is singular");
                 }
                 inverse[0] = T(1) / matrix[0];
@@ -81,7 +68,7 @@ namespace articulus
                         pivot = row;
                     }
                 }
-                if (aba_abs(augmented[pivot][column]) <= tolerance) {
+                if (!(aba_abs(augmented[pivot][column]) > tolerance)) {
                     throw std::runtime_error("ABA joint-space inertia is singular");
                 }
                 if (pivot != column) {
@@ -160,7 +147,7 @@ namespace articulus
                     const T magnitude = aba_abs(joint_inertia_scalar);
                     const T tolerance = math::constants<T>::epsilon
                         * (magnitude > T(1) ? magnitude : T(1)) * T(128);
-                    if (magnitude <= tolerance) {
+                    if (!(magnitude > tolerance)) {
                         throw std::runtime_error("ABA joint-space inertia is singular");
                     }
                     const T inverse = T(1) / joint_inertia_scalar;
@@ -169,8 +156,8 @@ namespace articulus
                         ? tau[vi] - motion_force_dot(S, workspace.articulated_bias[i])
                         : -motion_force_dot(S, workspace.articulated_bias[i]);
                     workspace.articulated_u_block(i)[0] = bias;
-                    subtract_rank_one(
-                        reduced_inertia, workspace.articulated_U_columns(i)[0], inverse);
+                    reduced_inertia.subtract_rank_one(
+                        workspace.articulated_U_columns(i)[0], inverse);
                     reduced_bias
                         = workspace.articulated_bias[i] + reduced_inertia.mul(workspace.c[i]);
                     add_scaled_force(

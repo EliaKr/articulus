@@ -51,18 +51,19 @@ namespace articulus::simd
                 static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_ * 36),
             articulated_u_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_ * 6)
         {
+            const ModelView<T> model_view = model.view();
             for (int body = 0; body < model.num_bodies(); ++body) {
                 Xtree_[static_cast<std::size_t>(body)] = pack_pose(model.Xtree()[body].to_pose());
                 Xtree_transform_[static_cast<std::size_t>(body)]
                     = pack_transform(model.Xtree()[body]);
                 spatial_inertia_[static_cast<std::size_t>(body)]
                     = pack_spatial_inertia(model.inertia()[body]);
-                inertia_[static_cast<std::size_t>(body)] = SpatialMatrix6<pack_type>::from_inertia(
-                    spatial_inertia_[static_cast<std::size_t>(body)]);
-                joint_nv_[static_cast<std::size_t>(body)] = model.joint_models()[body].nv();
+                inertia_[static_cast<std::size_t>(body)]
+                    = pack_spatial_matrix(model_view.inertia_matrix[body]);
+                joint_nv_[static_cast<std::size_t>(body)] = model_view.joint_nv[body];
                 for (int column = 0; column < 6; ++column) {
                     joint_subspace_[static_cast<std::size_t>(body) * 6 + column]
-                        = pack_motion(model.joint_models()[body].motion_subspace(column));
+                        = pack_motion(model_view.joint_subspaces[body * 6 + column]);
                 }
             }
             for (int frame = 0; frame < model.num_frames(); ++frame) {
@@ -307,6 +308,15 @@ namespace articulus::simd
                 { pack_type(inertia.center.x), pack_type(inertia.center.y),
                     pack_type(inertia.center.z) },
                 inertia_com };
+        }
+
+        static SpatialMatrix6<pack_type> pack_spatial_matrix(const SpatialMatrix6<T>& matrix)
+        {
+            SpatialMatrix6<pack_type> result;
+            for (int entry = 0; entry < 36; ++entry) {
+                result.v[entry] = pack_type(matrix.v[entry]);
+            }
+            return result;
         }
 
         const Model<T>* model_ { };

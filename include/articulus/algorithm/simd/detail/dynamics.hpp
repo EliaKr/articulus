@@ -152,19 +152,6 @@ namespace articulus::simd::detail
         target.force += value.force * scale;
     }
 
-    template <class T, int Width>
-    void subtract_rank_one(SpatialMatrix6<Pack<T, Width>>& matrix,
-        const SpatialForce<Pack<T, Width>>& column, Pack<T, Width> scale)
-    {
-        const Pack<T, Width> values[6] = { column.torque.x, column.torque.y, column.torque.z,
-            column.force.x, column.force.y, column.force.z };
-        for (int row = 0; row < 6; ++row) {
-            for (int column_index = 0; column_index < 6; ++column_index) {
-                matrix.v[row * 6 + column_index] -= values[row] * scale * values[column_index];
-            }
-        }
-    }
-
     template <class T, int Width> Pack<T, Width> packed_abs(Pack<T, Width> value)
     {
         return select(value < Pack<T, Width>(T(0)), -value, value);
