@@ -737,6 +737,9 @@ namespace
                 "free-joint RNEA differs from Pinocchio");
         }
 
+        // Dynamics intentionally does not populate world poses. Request FK
+        // explicitly before inspecting the workspace pose cache.
+        articulus::forward_kinematics(articulus_model, workspace, q);
         pinocchio::forwardKinematics(pinocchio_model, data, pin_q);
         const auto& ball_pose = data.oMi[pin_ball];
         const auto& free_pose = data.oMi[pin_free];

@@ -17,7 +17,7 @@ namespace articulus
         ARTICULUS_HD static SpatialMatrix6 from_inertia(const SpatialInertia<T>& inertia)
         {
             const Mat3<T> C = Mat3<T>::skew(inertia.center);
-            const Mat3<T> inertia_origin = inertia.inertia_com - (C * C) * inertia.mass;
+            const Mat3<T> inertia_origin = inertia.inertia_origin();
             SpatialMatrix6 result;
             for (int row = 0; row < 3; ++row) {
                 for (int column = 0; column < 3; ++column) {
@@ -77,32 +77,49 @@ namespace articulus
         // articulated inertia is accumulated toward its parent.
         ARTICULUS_HD SpatialMatrix6 transform_to_parent(const SpatialTransform<T>& X) const
         {
+            const Mat3<T> Aaa = block(0, 0);
+            const Mat3<T> Aal = block(0, 3);
+            const Mat3<T> Ala = block(3, 0);
+            const Mat3<T> All = block(3, 3);
+            const Mat3<T> Et = X.E.transpose();
+
+            // First rotate each 3x3 block, then apply the origin shift. This
+            // is algebraically X^T A X, but avoids six full 6x6 multiplies.
+            const Mat3<T> Baa = (Et * Aaa) * X.E;
+            const Mat3<T> Bal = (Et * Aal) * X.E;
+            const Mat3<T> Bla = (Et * Ala) * X.E;
+            const Mat3<T> Bll = (Et * All) * X.E;
+            const Mat3<T> C = Mat3<T>::skew(X.r);
+            const Mat3<T> translated_aa = Baa - Bal * C + C * Bla - C * Bll * C;
+            const Mat3<T> translated_al = Bal + C * Bll;
+            const Mat3<T> translated_la = Bla - Bll * C;
+            const Mat3<T> translated_ll = Bll;
+
             SpatialMatrix6 result;
-            for (int column = 0; column < 6; ++column) {
-                const SpatialMotion<T> basis = basis_motion(column);
-                const SpatialForce<T> child_force = mul(X.apply_motion(basis));
-                const SpatialForce<T> parent_force = X.apply_force_to_parent(child_force);
-                result(0, column) = parent_force.torque.x;
-                result(1, column) = parent_force.torque.y;
-                result(2, column) = parent_force.torque.z;
-                result(3, column) = parent_force.force.x;
-                result(4, column) = parent_force.force.y;
-                result(5, column) = parent_force.force.z;
-            }
+            result.set_block(0, 0, translated_aa);
+            result.set_block(0, 3, translated_al);
+            result.set_block(3, 0, translated_la);
+            result.set_block(3, 3, translated_ll);
             return result;
         }
 
     private:
-        ARTICULUS_HD static SpatialMotion<T> basis_motion(int index)
+        ARTICULUS_HD Mat3<T> block(int row, int column) const
         {
-            return index < 3 ? SpatialMotion<T> { index == 0 ? Vec3<T> { T(1), T(0), T(0) }
-                    : index == 1                             ? Vec3<T> { T(0), T(1), T(0) }
-                                                             : Vec3<T> { T(0), T(0), T(1) },
-                Vec3<T> { } }
-                             : SpatialMotion<T> { Vec3<T> { },
-                                   index == 3       ? Vec3<T> { T(1), T(0), T(0) }
-                                       : index == 4 ? Vec3<T> { T(0), T(1), T(0) }
-                                                    : Vec3<T> { T(0), T(0), T(1) } };
+            return { (*this)(row, column), (*this)(row, column + 1), (*this)(row, column + 2),
+                (*this)(row + 1, column), (*this)(row + 1, column + 1),
+                (*this)(row + 1, column + 2), (*this)(row + 2, column),
+                (*this)(row + 2, column + 1), (*this)(row + 2, column + 2) };
+        }
+
+        ARTICULUS_HD void set_block(int row, int column, const Mat3<T>& value)
+        {
+            for (int block_row = 0; block_row < 3; ++block_row) {
+                for (int block_column = 0; block_column < 3; ++block_column) {
+                    (*this)(row + block_row, column + block_column)
+                        = value(block_row, block_column);
+                }
+            }
         }
     };
 

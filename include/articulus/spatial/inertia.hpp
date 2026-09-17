@@ -19,24 +19,29 @@ namespace articulus
             return { mass_, center_, inertia_com_ };
         }
 
+        ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3<T> inertia_origin() const
+        {
+            const T x = center.x;
+            const T y = center.y;
+            const T z = center.z;
+            const T m = mass;
+            return { inertia_com.v[0] + m * (y * y + z * z), inertia_com.v[1] - m * x * y,
+                inertia_com.v[2] - m * x * z, inertia_com.v[3] - m * x * y,
+                inertia_com.v[4] + m * (x * x + z * z), inertia_com.v[5] - m * y * z,
+                inertia_com.v[6] - m * x * z, inertia_com.v[7] - m * y * z,
+                inertia_com.v[8] + m * (x * x + y * y) };
+        }
+
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> mul(const SpatialMotion<T>& a) const
         {
-            const Mat3<T> C = Mat3<T>::skew(center);
-            const Mat3<T> inertia_origin = inertia_com - (C * C) * mass;
-            return {
-                inertia_origin * a.angular + (center.cross(a.linear) * mass),
-                (a.linear - center.cross(a.angular)) * mass,
-            };
+            const Vec3<T> force = (a.linear - center.cross(a.angular)) * mass;
+            return { inertia_com * a.angular + center.cross(force), force };
         }
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> momentum(const SpatialMotion<T>& v) const
         {
-            const Mat3<T> C = Mat3<T>::skew(center);
-            const Mat3<T> inertia_origin = inertia_com - (C * C) * mass;
-            return {
-                inertia_origin * v.angular + (center.cross(v.linear) * mass),
-                (v.linear - center.cross(v.angular)) * mass,
-            };
+            const Vec3<T> force = (v.linear - center.cross(v.angular)) * mass;
+            return { inertia_com * v.angular + center.cross(force), force };
         }
     };
 

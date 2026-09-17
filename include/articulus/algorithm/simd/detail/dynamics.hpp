@@ -79,6 +79,18 @@ namespace articulus::simd::detail
     }
 
     template <class T, int Width>
+    SpatialMotion<Pack<T, Width>> packed_joint_motion(
+        const SpatialMotion<Pack<T, Width>>* subspaces, const Pack<T, Width>* velocity,
+        int dimension)
+    {
+        SpatialMotion<Pack<T, Width>> result;
+        for (int column = 0; column < dimension; ++column) {
+            result += subspaces[column] * velocity[column];
+        }
+        return result;
+    }
+
+    template <class T, int Width>
     SpatialForce<Pack<T, Width>> load_external_force(
         const SpatialForce<T>* source, int body, int batch_size, int base)
     {
@@ -158,6 +170,16 @@ namespace articulus::simd::detail
     void invert_joint_matrix(const Pack<T, Width>* matrix, int dimension, Pack<T, Width>* inverse)
     {
         using P = Pack<T, Width>;
+        if (dimension == 1) {
+            const P magnitude = packed_abs(matrix[0]);
+            const P tolerance = P(math::constants<T>::epsilon * T(128))
+                * select(magnitude > P(T(1)), magnitude, P(T(1)));
+            if (any_mask(!(magnitude > tolerance))) {
+                throw std::runtime_error("SIMD ABA joint-space inertia is singular");
+            }
+            inverse[0] = P(T(1)) / matrix[0];
+            return;
+        }
         P augmented[6][12] { };
         P scale(T(0));
         for (int row = 0; row < dimension; ++row) {

@@ -12,14 +12,14 @@ namespace articulus
     void rnea(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         const T* a, const SpatialForce<T>* external_forces, T* tau)
     {
-        detail::compute_kinematics(model, q, workspace);
+        detail::compute_dynamics_kinematics(model, q, workspace);
 
         for (int i = 0; i < model.njoints; ++i) {
             const SpatialMotion<T> vj = model.v_index[i] >= 0
-                ? model.joint_models[i].motion(v + model.v_index[i])
+                ? detail::joint_motion_from_subspace(model, i, v + model.v_index[i])
                 : SpatialMotion<T> { };
             const SpatialMotion<T> a_motion = model.v_index[i] >= 0
-                ? model.joint_models[i].motion(a + model.v_index[i])
+                ? detail::joint_motion_from_subspace(model, i, a + model.v_index[i])
                 : SpatialMotion<T> { };
 
             const int parent = model.parent[i];
@@ -45,8 +45,8 @@ namespace articulus
         for (int i = model.njoints - 1; i >= 0; --i) {
             const int vi = model.v_index[i];
             if (vi >= 0) {
-                for (int column = 0; column < model.joint_models[i].nv(); ++column) {
-                    const SpatialMotion<T> S = model.joint_models[i].motion_subspace(column);
+                for (int column = 0; column < model.joint_nv[i]; ++column) {
+                    const SpatialMotion<T> S = model.joint_subspaces[i * 6 + column];
                     tau[vi + column]
                         = S.angular.dot(workspace.f[i].torque) + S.linear.dot(workspace.f[i].force);
                 }

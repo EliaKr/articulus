@@ -3,6 +3,7 @@
 #include <articulus/model/frame.hpp>
 #include <articulus/model/joint.hpp>
 #include <articulus/spatial/inertia.hpp>
+#include <articulus/spatial/matrix6.hpp>
 
 #include <cstdint>
 #include <limits>
@@ -85,6 +86,12 @@ namespace articulus
         int nframes { };
         const FrameModelView<T>* frames { };
         Vec3<T> gravity { T(0), T(0), T(-9.81) };
+        // Static joint data used by dynamics backends. These arrays are
+        // model metadata, not per-evaluation scratch.
+        const std::int32_t* joint_nq { };
+        const std::int32_t* joint_nv { };
+        const SpatialMotion<T>* joint_subspaces { };
+        const SpatialMatrix6<T>* inertia_matrix { };
     };
 
     template <class T> class Model
@@ -221,6 +228,10 @@ namespace articulus
                 num_frames(),
                 frames_.data(),
                 gravity_,
+                joint_nq_.data(),
+                joint_nv_.data(),
+                joint_subspaces_.data(),
+                inertia_matrix_.data(),
             };
         }
 
@@ -328,6 +339,12 @@ namespace articulus
             joint_info_views_.push_back(joint_info_[index].view());
             Xtree_.push_back(xtree);
             inertia_.push_back(inertia);
+            joint_nq_.push_back(nq);
+            joint_nv_.push_back(nv);
+            for (int column = 0; column < 6; ++column) {
+                joint_subspaces_.push_back(joint.motion_subspace(column));
+            }
+            inertia_matrix_.push_back(SpatialMatrix6<T>::from_inertia(inertia));
             q_index_.push_back(nq == 0 ? -1 : nq_);
             v_index_.push_back(nv == 0 ? -1 : nv_);
             const T unbounded = std::numeric_limits<T>::max();
@@ -364,6 +381,10 @@ namespace articulus
         std::vector<JointInfoView<T>> joint_info_views_;
         std::vector<SpatialTransform<T>> Xtree_;
         std::vector<SpatialInertia<T>> inertia_;
+        std::vector<std::int32_t> joint_nq_;
+        std::vector<std::int32_t> joint_nv_;
+        std::vector<SpatialMotion<T>> joint_subspaces_;
+        std::vector<SpatialMatrix6<T>> inertia_matrix_;
         std::vector<std::int32_t> q_index_;
         std::vector<std::int32_t> v_index_;
         std::vector<T> lower_q_limits_;

@@ -1,5 +1,6 @@
 #include <articulus/algorithm/cuda/kinematics.hpp>
 
+#include "detail/dynamics.hpp"
 #include "detail/launch.hpp"
 
 namespace articulus::cuda
@@ -20,8 +21,7 @@ namespace articulus::cuda
                 const int qi = model.q_index[i];
                 T joint_q[7] { };
                 if (qi >= 0) {
-                    for (int coordinate = 0; coordinate < model.joint_models[i].nq();
-                        ++coordinate) {
+                    for (int coordinate = 0; coordinate < model.joint_nq[i]; ++coordinate) {
                         joint_q[coordinate] = q[(qi + coordinate) * workspace.batch_size + env];
                     }
                 }
@@ -36,12 +36,11 @@ namespace articulus::cuda
                 T joint_v[6] { };
                 const int vi = model.v_index[i];
                 if (vi >= 0) {
-                    for (int coordinate = 0; coordinate < model.joint_models[i].nv();
-                        ++coordinate) {
+                    for (int coordinate = 0; coordinate < model.joint_nv[i]; ++coordinate) {
                         joint_v[coordinate] = v[(vi + coordinate) * workspace.batch_size + env];
                     }
                 }
-                const SpatialMotion<T> vj = model.joint_models[i].motion(joint_v);
+                const SpatialMotion<T> vj = detail::joint_motion(model, i, joint_v);
                 const SpatialMotion<T> parent_v = parent >= 0
                     ? workspace.v[static_cast<std::size_t>(parent) * workspace.batch_size + env]
                     : SpatialMotion<T> { };
@@ -63,8 +62,7 @@ namespace articulus::cuda
                 const int qi = model.q_index[i];
                 T joint_q[7] { };
                 if (qi >= 0) {
-                    for (int coordinate = 0; coordinate < model.joint_models[i].nq();
-                        ++coordinate) {
+                    for (int coordinate = 0; coordinate < model.joint_nq[i]; ++coordinate) {
                         joint_q[coordinate] = q[(qi + coordinate) * workspace.batch_size + env];
                     }
                 }
@@ -80,14 +78,13 @@ namespace articulus::cuda
                 T joint_a[6] { };
                 const int vi = model.v_index[i];
                 if (vi >= 0) {
-                    for (int coordinate = 0; coordinate < model.joint_models[i].nv();
-                        ++coordinate) {
+                    for (int coordinate = 0; coordinate < model.joint_nv[i]; ++coordinate) {
                         joint_v[coordinate] = v[(vi + coordinate) * workspace.batch_size + env];
                         joint_a[coordinate] = a[(vi + coordinate) * workspace.batch_size + env];
                     }
                 }
-                const SpatialMotion<T> vj = model.joint_models[i].motion(joint_v);
-                const SpatialMotion<T> a_motion = model.joint_models[i].motion(joint_a);
+                const SpatialMotion<T> vj = detail::joint_motion(model, i, joint_v);
+                const SpatialMotion<T> a_motion = detail::joint_motion(model, i, joint_a);
                 const SpatialMotion<T> parent_v = parent >= 0
                     ? workspace.v[static_cast<std::size_t>(parent) * workspace.batch_size + env]
                     : SpatialMotion<T> { };

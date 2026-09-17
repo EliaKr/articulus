@@ -21,6 +21,21 @@ namespace articulus
             }
         }
 
+        // Dynamics only needs the local Xup transforms.  In particular, the
+        // world poses are not consumed by RNEA or ABA, so do not populate that
+        // separate FK cache on their hot path.
+        template <class T>
+        void compute_dynamics_kinematics(
+            const ModelView<T>& model, const T* q, Workspace<T>& workspace)
+        {
+            for (int i = 0; i < model.njoints; ++i) {
+                const int qi = model.q_index[i];
+                const SE3<T> motion
+                    = qi >= 0 ? model.joint_models[i].pose(q + qi) : SE3<T>::identity();
+                workspace.Xup[i] = SpatialTransform<T>::compose(model.Xtree[i], motion);
+            }
+        }
+
         template <class T>
         void compute_frame_kinematics(const ModelView<T>& model, Workspace<T>& workspace)
         {

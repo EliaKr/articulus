@@ -185,13 +185,13 @@ namespace articulus::cuda
                 if (qi < 0) {
                     continue;
                 }
-                const int nq = model.joint_models[i].nq();
+                const int nq = model.joint_nq[i];
                 T joint_q[7] { };
                 T joint_v[6] { };
                 T joint_q_next[7] { };
                 load_configuration(q, qi, batch_size, environment, joint_q, nq);
-                load_configuration(v, model.v_index[i], batch_size, environment, joint_v,
-                    model.joint_models[i].nv());
+                load_configuration(
+                    v, model.v_index[i], batch_size, environment, joint_v, model.joint_nv[i]);
                 model.joint_models[i].integrate(joint_q, joint_v, dt, joint_q_next);
                 store_configuration(q_next, qi, batch_size, environment, joint_q_next, nq);
             }
@@ -210,7 +210,7 @@ namespace articulus::cuda
                 if (qi < 0) {
                     continue;
                 }
-                const int nq = model.joint_models[i].nq();
+                const int nq = model.joint_nq[i];
                 T from[7] { };
                 T to[7] { };
                 T tangent[6] { };
@@ -236,8 +236,8 @@ namespace articulus::cuda
                 if (qi < 0) {
                     continue;
                 }
-                const int nq = model.joint_models[i].nq();
-                const int nv = model.joint_models[i].nv();
+                const int nq = model.joint_nq[i];
+                const int nv = model.joint_nv[i];
                 T from[7] { };
                 T to[7] { };
                 T tangent[6] { };
@@ -262,8 +262,8 @@ namespace articulus::cuda
                 if (qi < 0) {
                     continue;
                 }
-                const int nq = model.joint_models[i].nq();
-                const int nv = model.joint_models[i].nv();
+                const int nq = model.joint_nq[i];
+                const int nv = model.joint_nv[i];
                 T from[7] { };
                 T to[7] { };
                 T tangent[6] { };
@@ -288,7 +288,7 @@ namespace articulus::cuda
                 if (qi < 0) {
                     continue;
                 }
-                const int nq = model.joint_models[i].nq();
+                const int nq = model.joint_nq[i];
                 T joint_q[7] { };
                 model.joint_models[i].neutral_configuration(joint_q);
                 store_configuration(q, qi, batch_size, environment, joint_q, nq);
@@ -306,7 +306,7 @@ namespace articulus::cuda
                 if (qi < 0) {
                     continue;
                 }
-                const int nq = model.joint_models[i].nq();
+                const int nq = model.joint_nq[i];
                 T joint_q[7] { };
                 model.joint_models[i].neutral_configuration(joint_q);
                 if (nq == 1) {
@@ -346,7 +346,7 @@ namespace articulus::cuda
                 if (qi < 0) {
                     continue;
                 }
-                const int nq = model.joint_models[i].nq();
+                const int nq = model.joint_nq[i];
                 T joint_q[7] { };
                 std::visit(
                     [&](const auto& joint) {
@@ -372,7 +372,7 @@ namespace articulus::cuda
                 if (qi < 0) {
                     continue;
                 }
-                const int nq = model.joint_models[i].nq();
+                const int nq = model.joint_nq[i];
                 T joint_q[7] { };
                 load_configuration(q, qi, batch_size, environment, joint_q, nq);
                 for (int coordinate = 0; coordinate < nq; ++coordinate) {

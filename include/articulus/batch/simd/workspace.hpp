@@ -31,8 +31,11 @@ namespace articulus::simd
             pose_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             frame_pose_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
             Xtree_(static_cast<std::size_t>(model.num_bodies())),
+            Xtree_transform_(static_cast<std::size_t>(model.num_bodies())),
             frame_transform_(static_cast<std::size_t>(model.num_frames())),
             inertia_(static_cast<std::size_t>(model.num_bodies())),
+            joint_nv_(static_cast<std::size_t>(model.num_bodies())),
+            joint_subspace_(static_cast<std::size_t>(model.num_bodies()) * 6),
             v_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             a_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             c_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
@@ -46,7 +49,14 @@ namespace articulus::simd
         {
             for (int body = 0; body < model.num_bodies(); ++body) {
                 Xtree_[static_cast<std::size_t>(body)] = pack_pose(model.Xtree()[body].to_pose());
+                Xtree_transform_[static_cast<std::size_t>(body)]
+                    = pack_transform(model.Xtree()[body]);
                 inertia_[static_cast<std::size_t>(body)] = pack_inertia(model.inertia()[body]);
+                joint_nv_[static_cast<std::size_t>(body)] = model.joint_models()[body].nv();
+                for (int column = 0; column < 6; ++column) {
+                    joint_subspace_[static_cast<std::size_t>(body) * 6 + column]
+                        = pack_motion(model.joint_models()[body].motion_subspace(column));
+                }
             }
             for (int frame = 0; frame < model.num_frames(); ++frame) {
                 frame_transform_[static_cast<std::size_t>(frame)]
@@ -65,8 +75,21 @@ namespace articulus::simd
         packed_pose_type* frame_pose_data() { return frame_pose_.data(); }
         const packed_pose_type* frame_pose_data() const { return frame_pose_.data(); }
         const packed_pose_type* Xtree_data() const { return Xtree_.data(); }
+        const packed_transform_type* Xtree_transform_data() const
+        {
+            return Xtree_transform_.data();
+        }
         const packed_pose_type* frame_transform_data() const { return frame_transform_.data(); }
         const SpatialMatrix6<pack_type>* inertia_data() const { return inertia_.data(); }
+        const int* joint_nv_data() const { return joint_nv_.data(); }
+        SpatialMotion<pack_type>* joint_subspace_data(int body)
+        {
+            return joint_subspace_.data() + static_cast<std::size_t>(body) * 6;
+        }
+        const SpatialMotion<pack_type>* joint_subspace_data(int body) const
+        {
+            return joint_subspace_.data() + static_cast<std::size_t>(body) * 6;
+        }
 
         SE3<T> body_pose(int body, int robot) const
         {
@@ -133,6 +156,24 @@ namespace articulus::simd
                     pack_type(pose.translation.z) } };
         }
 
+        static SpatialMotion<pack_type> pack_motion(const SpatialMotion<T>& motion)
+        {
+            return { { pack_type(motion.angular.x), pack_type(motion.angular.y),
+                         pack_type(motion.angular.z) },
+                { pack_type(motion.linear.x), pack_type(motion.linear.y),
+                    pack_type(motion.linear.z) } };
+        }
+
+        static packed_transform_type pack_transform(const SpatialTransform<T>& transform)
+        {
+            Mat3<pack_type> rotation;
+            for (int entry = 0; entry < 9; ++entry) {
+                rotation.v[entry] = pack_type(transform.E.v[entry]);
+            }
+            return { rotation,
+                { pack_type(transform.r.x), pack_type(transform.r.y), pack_type(transform.r.z) } };
+        }
+
         SE3<T> scalar_pose(const std::vector<packed_pose_type>& poses, int count, int index,
             int robot, const char* label) const
         {
@@ -173,8 +214,11 @@ namespace articulus::simd
         std::vector<packed_pose_type> pose_;
         std::vector<packed_pose_type> frame_pose_;
         std::vector<packed_pose_type> Xtree_;
+        std::vector<packed_transform_type> Xtree_transform_;
         std::vector<packed_pose_type> frame_transform_;
         std::vector<SpatialMatrix6<pack_type>> inertia_;
+        std::vector<int> joint_nv_;
+        std::vector<SpatialMotion<pack_type>> joint_subspace_;
         std::vector<SpatialMotion<pack_type>> v_;
         std::vector<SpatialMotion<pack_type>> a_;
         std::vector<SpatialMotion<pack_type>> c_;

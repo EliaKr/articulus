@@ -19,8 +19,7 @@ namespace articulus::cuda
                 const int qi = model.q_index[i];
                 T joint_q[7] { };
                 if (qi >= 0) {
-                    for (int coordinate = 0; coordinate < model.joint_models[i].nq();
-                        ++coordinate) {
+                    for (int coordinate = 0; coordinate < model.joint_nq[i]; ++coordinate) {
                         joint_q[coordinate] = q[(qi + coordinate) * workspace.batch_size + env];
                     }
                 }

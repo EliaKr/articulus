@@ -13,7 +13,7 @@ namespace articulus::simd
         const T* a, const SpatialForce<T>* external_forces, T* tau)
     {
         detail::validate_rnea_buffers(model, workspace, q, v, a, tau);
-        forward_kinematics(model, workspace, q);
+        detail::compute_dynamics_kinematics(model, workspace, q);
 
         using P = Pack<T, Width>;
         const int batch_size = workspace.batch_size();
@@ -30,7 +30,7 @@ namespace articulus::simd
                 P joint_a[6] { };
                 const int vi = model.v_index()[body];
                 if (vi >= 0) {
-                    for (int coordinate = 0; coordinate < model.joint_models()[body].nv();
+                    for (int coordinate = 0; coordinate < workspace.joint_nv_data()[body];
                         ++coordinate) {
                         joint_v[coordinate] = detail::load_coordinate<T, Width>(
                             v, vi + coordinate, batch_size, base);
@@ -38,10 +38,10 @@ namespace articulus::simd
                             a, vi + coordinate, batch_size, base);
                     }
                 }
-                const SpatialMotion<P> joint_velocity
-                    = detail::packed_joint_motion<T, Width>(model.joint_models()[body], joint_v);
-                const SpatialMotion<P> joint_acceleration
-                    = detail::packed_joint_motion<T, Width>(model.joint_models()[body], joint_a);
+                const SpatialMotion<P> joint_velocity = detail::packed_joint_motion<T, Width>(
+                    workspace.joint_subspace_data(body), joint_v, workspace.joint_nv_data()[body]);
+                const SpatialMotion<P> joint_acceleration = detail::packed_joint_motion<T, Width>(
+                    workspace.joint_subspace_data(body), joint_a, workspace.joint_nv_data()[body]);
                 const int parent = model.parent()[body];
                 const SpatialMotion<P> parent_velocity = parent >= 0
                     ? workspace.v_data()[static_cast<std::size_t>(parent) * packed_batch_size
@@ -75,9 +75,9 @@ namespace articulus::simd
                     = static_cast<std::size_t>(body) * packed_batch_size + packed_robot;
                 const int vi = model.v_index()[body];
                 if (vi >= 0) {
-                    for (int column = 0; column < model.joint_models()[body].nv(); ++column) {
-                        const SpatialMotion<P> subspace = detail::packed_joint_subspace<T, Width>(
-                            model.joint_models()[body], column);
+                    for (int column = 0; column < workspace.joint_nv_data()[body]; ++column) {
+                        const SpatialMotion<P> subspace
+                            = workspace.joint_subspace_data(body)[column];
                         const P value = detail::motion_force_dot<T, Width>(
                             subspace, workspace.f_data()[index]);
                         detail::store_coordinate<T, Width>(

@@ -149,6 +149,37 @@ namespace articulus::simd
             }
         }
 
+        template <class T, int Width>
+        void compute_dynamics_kinematics(
+            const Model<T>& model, Workspace<T, Width>& workspace, const T* q)
+        {
+            const int batch_size = workspace.batch_size();
+            const int packed_batch_size = workspace.packed_batch_size();
+            for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
+                const int base = packed_robot * Width;
+                for (int body = 0; body < model.num_bodies(); ++body) {
+                    const int qi = model.q_index()[body];
+                    Pack<T, Width> joint_q[7] { };
+                    if (qi >= 0) {
+                        for (int coordinate = 0; coordinate < model.joint_models()[body].nq();
+                            ++coordinate) {
+                            joint_q[coordinate]
+                                = load_coordinate<T, Width>(q, qi + coordinate, batch_size, base);
+                        }
+                    }
+                    const auto joint_pose = std::visit(
+                        [&](const auto& joint) {
+                            return packed_joint_pose<T, Width>(joint, joint_q);
+                        },
+                        model.joint_models()[body].model);
+                    const std::size_t index
+                        = static_cast<std::size_t>(body) * packed_batch_size + packed_robot;
+                    workspace.Xup_data()[index] = SpatialTransform<Pack<T, Width>>::compose(
+                        workspace.Xtree_transform_data()[body], joint_pose);
+                }
+            }
+        }
+
     } // namespace detail
 
     // Compute body poses for every robot in the batch. Scalar outputs use

@@ -37,13 +37,12 @@ namespace articulus::cuda
 
                 const int vi = model.v_index[i];
                 if (vi >= 0) {
-                    for (int column = 0; column < model.joint_models[i].nv(); ++column) {
+                    for (int column = 0; column < model.joint_nv[i]; ++column) {
                         const std::size_t index
                             = (static_cast<std::size_t>(i) * model.nv + vi + column)
                                 * workspace.batch_size
                             + env;
-                        workspace.body_jacobian[index]
-                            += model.joint_models[i].motion_subspace(column);
+                        workspace.body_jacobian[index] += model.joint_subspaces[i * 6 + column];
                     }
                 }
             }

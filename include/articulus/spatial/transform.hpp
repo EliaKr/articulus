@@ -20,6 +20,16 @@ namespace articulus
             return { child_to_parent.rotation.matrix().transpose(), child_to_parent.translation };
         }
 
+        // Compose a fixed parent-to-child transform with a joint motion pose.
+        // This is the Xup form of Xtree * motion and avoids constructing an
+        // intermediate SE3 only to transpose its rotation again.
+        ARTICULUS_HD ARTICULUS_FORCEINLINE static SpatialTransform compose(
+            const SpatialTransform& Xtree, const SE3<T>& motion)
+        {
+            return { motion.rotation.matrix().transpose() * Xtree.E,
+                Xtree.r + Xtree.E.transpose() * motion.translation };
+        }
+
         ARTICULUS_HD ARTICULUS_FORCEINLINE SE3<T> to_pose() const
         {
             return { SO3<T>(E.transpose()), r };

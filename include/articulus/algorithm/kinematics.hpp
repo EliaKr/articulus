@@ -19,11 +19,24 @@ namespace articulus
         }
 
         template <class T>
+        SpatialMotion<T> joint_motion_from_subspace(
+            const ModelView<T>& model, int joint, const T* coordinates)
+        {
+            SpatialMotion<T> result;
+            const int dimension = model.joint_nv[joint];
+            const SpatialMotion<T>* subspaces = model.joint_subspaces + joint * 6;
+            for (int column = 0; column < dimension; ++column) {
+                result += subspaces[column] * coordinates[column];
+            }
+            return result;
+        }
+
+        template <class T>
         void compute_velocities(const ModelView<T>& model, Workspace<T>& workspace, const T* v)
         {
             for (int i = 0; i < model.njoints; ++i) {
                 const SpatialMotion<T> vj = model.v_index[i] >= 0
-                    ? model.joint_models[i].motion(v + model.v_index[i])
+                    ? joint_motion_from_subspace(model, i, v + model.v_index[i])
                     : SpatialMotion<T> { };
                 const int parent = model.parent[i];
                 const SpatialMotion<T> parent_v
@@ -39,7 +52,7 @@ namespace articulus
         {
             for (int i = 0; i < model.njoints; ++i) {
                 const SpatialMotion<T> a_motion = model.v_index[i] >= 0
-                    ? model.joint_models[i].motion(a + model.v_index[i])
+                    ? joint_motion_from_subspace(model, i, a + model.v_index[i])
                     : SpatialMotion<T> { };
                 const int parent = model.parent[i];
                 const SpatialMotion<T> parent_a

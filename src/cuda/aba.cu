@@ -1,5 +1,6 @@
 #include <articulus/algorithm/cuda/aba.hpp>
 
+#include "detail/dynamics.hpp"
 #include "detail/launch.hpp"
 
 namespace articulus::cuda
@@ -33,6 +34,17 @@ namespace articulus::cuda
         template <class T>
         __device__ bool invert_joint_matrix(const T* matrix, int dimension, T* inverse)
         {
+            if (dimension == 1) {
+                const T magnitude = absolute(matrix[0]);
+                const T tolerance
+                    = math::constants<T>::epsilon * (magnitude > T(1) ? magnitude : T(1)) * T(128);
+                if (magnitude <= tolerance) {
+                    return false;
+                }
+                inverse[0] = T(1) / matrix[0];
+                return true;
+            }
+
             T augmented[max_joint_dofs][2 * max_joint_dofs] { };
             T scale = T(0);
             for (int row = 0; row < dimension; ++row) {
@@ -100,47 +112,44 @@ namespace articulus::cuda
                 const int qi = model.q_index[i];
                 T joint_q[7] { };
                 if (qi >= 0) {
-                    for (int coordinate = 0; coordinate < model.joint_models[i].nq();
-                        ++coordinate) {
+                    for (int coordinate = 0; coordinate < model.joint_nq[i]; ++coordinate) {
                         joint_q[coordinate] = q[(qi + coordinate) * workspace.batch_size + env];
                     }
                 }
-                const SE3<T> local = model.Xtree[i].to_pose() * model.joint_models[i].pose(joint_q);
-                workspace.Xup[index] = SpatialTransform<T>::from_pose(local);
+                workspace.Xup[index] = SpatialTransform<T>::compose(
+                    model.Xtree[i], model.joint_models[i].pose(joint_q));
                 const int parent = model.parent[i];
-                workspace.pose[index] = parent >= 0
-                    ? workspace.pose[static_cast<std::size_t>(parent) * workspace.batch_size + env]
-                        * local
-                    : local;
 
                 T joint_v[6] { };
                 const int vi = model.v_index[i];
                 if (vi >= 0) {
-                    for (int coordinate = 0; coordinate < model.joint_models[i].nv();
-                        ++coordinate) {
+                    for (int coordinate = 0; coordinate < model.joint_nv[i]; ++coordinate) {
                         joint_v[coordinate] = v[(vi + coordinate) * workspace.batch_size + env];
                     }
                 }
-                const SpatialMotion<T> vj = model.joint_models[i].motion(joint_v);
+                const SpatialMotion<T> vj = detail::joint_motion(model, i, joint_v);
                 const SpatialMotion<T> parent_v = parent >= 0
                     ? workspace.v[static_cast<std::size_t>(parent) * workspace.batch_size + env]
                     : SpatialMotion<T> { };
                 workspace.v[index] = workspace.Xup[index].apply_motion(parent_v) + vj;
                 workspace.c[index] = cross_motion(workspace.v[index], vj);
 
-                workspace.articulated_inertia[index]
-                    = SpatialMatrix6<T>::from_inertia(model.inertia[i]);
+                workspace.articulated_inertia[index] = model.inertia_matrix[i];
                 workspace.articulated_bias[index] = cross_force(
                     workspace.v[index], model.inertia[i].momentum(workspace.v[index]));
                 if (external_forces != nullptr) {
                     workspace.articulated_bias[index].torque -= external_forces[index].torque;
                     workspace.articulated_bias[index].force -= external_forces[index].force;
                 }
-                for (int entry = 0; entry < 36; ++entry) {
-                    workspace.articulated_D_inverse[(i * 36 + entry) * workspace.batch_size + env]
-                        = T(0);
+                const int dimension = model.joint_nv[i];
+                for (int row = 0; row < dimension; ++row) {
+                    for (int column = 0; column < dimension; ++column) {
+                        workspace.articulated_D_inverse[(i * 36 + row * 6 + column)
+                                * workspace.batch_size
+                            + env] = T(0);
+                    }
                 }
-                for (int entry = 0; entry < 6; ++entry) {
+                for (int entry = 0; entry < dimension; ++entry) {
                     workspace.articulated_u[(i * 6 + entry) * workspace.batch_size + env] = T(0);
                     workspace.articulated_U[(i * 6 + entry) * workspace.batch_size + env]
                         = SpatialForce<T> { };
@@ -150,18 +159,18 @@ namespace articulus::cuda
             for (int i = model.njoints - 1; i >= 0; --i) {
                 const std::size_t index = static_cast<std::size_t>(i) * workspace.batch_size + env;
                 const int vi = model.v_index[i];
-                const int dimension = model.joint_models[i].nv();
+                const int dimension = model.joint_nv[i];
+                const SpatialMotion<T>* subspaces = model.joint_subspaces + i * 6;
                 SpatialMatrix6<T> reduced_inertia = workspace.articulated_inertia[index];
                 T joint_inertia[36] { };
                 T joint_bias[6] { };
                 if (dimension > 0) {
                     for (int column = 0; column < dimension; ++column) {
-                        const SpatialMotion<T> S = model.joint_models[i].motion_subspace(column);
+                        const SpatialMotion<T> S = subspaces[column];
                         workspace.articulated_U[(i * 6 + column) * workspace.batch_size + env]
                             = workspace.articulated_inertia[index].mul(S);
                         for (int row = 0; row < dimension; ++row) {
-                            const SpatialMotion<T> row_S
-                                = model.joint_models[i].motion_subspace(row);
+                            const SpatialMotion<T> row_S = subspaces[row];
                             joint_inertia[row * 6 + column] = motion_force_dot(row_S,
                                 workspace
                                     .articulated_U[(i * 6 + column) * workspace.batch_size + env]);
@@ -183,7 +192,7 @@ namespace articulus::cuda
                     }
 
                     for (int column = 0; column < dimension; ++column) {
-                        const SpatialMotion<T> S = model.joint_models[i].motion_subspace(column);
+                        const SpatialMotion<T> S = subspaces[column];
                         joint_bias[column] = vi >= 0
                             ? tau[(vi + column) * workspace.batch_size + env]
                                 - motion_force_dot(S, workspace.articulated_bias[index])
@@ -255,14 +264,14 @@ namespace articulus::cuda
                 workspace.a[index]
                     = workspace.Xup[index].apply_motion(parent_a) + workspace.c[index];
                 const int vi = model.v_index[i];
-                const int dimension = model.joint_models[i].nv();
+                const int dimension = model.joint_nv[i];
                 if (dimension == 0) {
                     continue;
                 }
+                const SpatialMotion<T>* subspaces = model.joint_subspaces + i * 6;
                 T rhs[6] { };
                 T solved[6] { };
                 for (int column = 0; column < dimension; ++column) {
-                    const SpatialMotion<T> S = model.joint_models[i].motion_subspace(column);
                     rhs[column]
                         = workspace.articulated_u[(i * 6 + column) * workspace.batch_size + env]
                         - motion_force_dot(workspace.a[index],
@@ -278,8 +287,7 @@ namespace articulus::cuda
                 }
                 for (int column = 0; column < dimension; ++column) {
                     a[(vi + column) * workspace.batch_size + env] = solved[column];
-                    workspace.a[index]
-                        += model.joint_models[i].motion_subspace(column) * solved[column];
+                    workspace.a[index] += subspaces[column] * solved[column];
                 }
             }
         }
