@@ -91,7 +91,8 @@ namespace articulus
         SpatialMatrix6<T>* articulated_inertia { };
         SpatialForce<T>* articulated_U { };
         SpatialForce<T>* articulated_bias { };
-        T* articulated_D_inverse { };
+        T* articulated_D_factor { };
+        T* articulated_D_inverse_scalar { };
         T* articulated_u { };
     };
 

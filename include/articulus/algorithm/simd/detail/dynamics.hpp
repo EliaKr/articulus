@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/joint_space.hpp>
 #include <articulus/algorithm/simd/detail/kinematics.hpp>
 
 #include <array>
@@ -167,71 +168,28 @@ namespace articulus::simd::detail
         return false;
     }
 
-    // Invert a small joint-space matrix with lane-wise scaled partial
-    // pivoting. Pivot rows can differ between SIMD lanes, so row exchanges are
-    // selected independently without breaking the packed representation.
+    // Factor a small SPD joint-space matrix lane-wise. Each SIMD lane is an
+    // independent robot, so a failed positive-definiteness check rejects the
+    // complete packed call consistently with the existing SIMD API.
     template <class T, int Width>
-    void invert_joint_matrix(const Pack<T, Width>* matrix, int dimension, Pack<T, Width>* inverse)
+    void factor_joint_matrix(const Pack<T, Width>* matrix, int dimension, Pack<T, Width>* factor)
     {
         using P = Pack<T, Width>;
-        if (dimension == 1) {
-            const P magnitude = packed_abs(matrix[0]);
-            const P tolerance = P(math::constants<T>::epsilon * T(128))
-                * select(magnitude > P(T(1)), magnitude, P(T(1)));
-            if (any_mask(!(magnitude > tolerance))) {
-                throw std::runtime_error("SIMD ABA joint-space inertia is singular");
-            }
-            inverse[0] = P(T(1)) / matrix[0];
-            return;
-        }
-        P augmented[6][12] { };
         P scale(T(0));
         for (int row = 0; row < dimension; ++row) {
             for (int column = 0; column < dimension; ++column) {
-                augmented[row][column] = matrix[row * 6 + column];
-                scale = select(packed_abs(augmented[row][column]) > scale,
-                    packed_abs(augmented[row][column]), scale);
+                scale = select(packed_abs(matrix[row * 6 + column]) > scale,
+                    packed_abs(matrix[row * 6 + column]), scale);
             }
-            augmented[row][dimension + row] = P(T(1));
         }
 
         const P tolerance
             = P(math::constants<T>::epsilon * T(128)) * select(scale > P(T(1)), scale, P(T(1)));
-        for (int column = 0; column < dimension; ++column) {
-            P pivot_absolute = packed_abs(augmented[column][column]);
-            for (int row = column + 1; row < dimension; ++row) {
-                const P candidate_absolute = packed_abs(augmented[row][column]);
-                const Mask<T, Width> choose = candidate_absolute > pivot_absolute;
-                for (int entry = 0; entry < 2 * dimension; ++entry) {
-                    const P current = augmented[column][entry];
-                    augmented[column][entry] = select(choose, augmented[row][entry], current);
-                    augmented[row][entry] = select(choose, current, augmented[row][entry]);
-                }
-                pivot_absolute = select(choose, candidate_absolute, pivot_absolute);
-            }
-
-            if (any_mask(!(pivot_absolute > tolerance))) {
-                throw std::runtime_error("SIMD ABA joint-space inertia is singular");
-            }
-            const P pivot = augmented[column][column];
-            for (int entry = 0; entry < 2 * dimension; ++entry) {
-                augmented[column][entry] /= pivot;
-            }
-            for (int row = 0; row < dimension; ++row) {
-                if (row == column) {
-                    continue;
-                }
-                const P factor = augmented[row][column];
-                for (int entry = 0; entry < 2 * dimension; ++entry) {
-                    augmented[row][entry] -= factor * augmented[column][entry];
-                }
-            }
-        }
-
-        for (int row = 0; row < dimension; ++row) {
-            for (int column = 0; column < dimension; ++column) {
-                inverse[row * 6 + column] = augmented[row][dimension + column];
-            }
+        const bool valid = articulus::detail::cholesky_factor(
+            matrix, dimension, factor, [](P value) { return math::sqrt(value); },
+            [tolerance](P value) { return !any_mask(!(value > tolerance)); });
+        if (!valid) {
+            throw std::runtime_error("SIMD ABA joint-space inertia is not positive definite");
         }
     }
 

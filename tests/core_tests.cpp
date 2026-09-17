@@ -533,6 +533,96 @@ namespace
             static_cast<T*>(nullptr));
     }
 
+    void test_aba_positive_definite_edge_cases()
+    {
+        using T = double;
+
+        const auto run_aba = [](const articulus::Model<T>& model) {
+            articulus::Workspace<T> workspace(model);
+            std::vector<T> q(static_cast<std::size_t>(model.nq()));
+            std::vector<T> v(static_cast<std::size_t>(model.nv()));
+            std::vector<T> tau(static_cast<std::size_t>(model.nv()));
+            std::vector<T> a(static_cast<std::size_t>(model.nv()));
+            articulus::zero(model, q.data());
+            articulus::aba(model, workspace, q.data(), v.data(), tau.data(), a.data());
+            return a;
+        };
+
+        // A small but still positive-definite joint-space block should remain
+        // usable. This exercises the factorization near its scale-aware
+        // rejection threshold without relying on a well-conditioned inertia.
+        {
+            articulus::Model<T> model;
+            model.add_root();
+            const T small_mass = articulus::math::constants<T>::epsilon * T(1024);
+            model.add_body("small_translation", 0, articulus::JointModel<T>::translation3(),
+                articulus::SE3<T>::identity(),
+                articulus::SpatialInertia<T>::from_com(
+                    small_mass, { T(0), T(0), T(0) }, articulus::Mat3<T>::identity()));
+            const std::vector<T> acceleration = run_aba(model);
+            expect(acceleration.size() == 3, "small positive-definite ABA dimension");
+            for (const T value : acceleration) {
+                expect(std::isfinite(value), "small positive-definite ABA returned non-finite");
+            }
+        }
+
+        // A positive-definite rotational block with one very small principal
+        // inertia should also be accepted when it remains above the common
+        // numerical threshold.
+        {
+            articulus::Model<T> model;
+            model.add_root();
+            const T small_inertia = articulus::math::constants<T>::epsilon * T(1024);
+            model.add_body("ill_conditioned_rotation", 0, articulus::JointModel<T>::so3(),
+                articulus::SE3<T>::identity(),
+                articulus::SpatialInertia<T>::from_com(1.0, { T(0), T(0), T(0) },
+                    articulus::Mat3<T>(
+                        small_inertia, T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(2))));
+            const std::vector<T> acceleration = run_aba(model);
+            for (const T value : acceleration) {
+                expect(std::isfinite(value), "ill-conditioned ABA returned non-finite");
+            }
+        }
+
+        // The previous generic inverse could accept an indefinite block. ABA
+        // must reject it because the articulated-body elimination assumes an
+        // SPD joint-space inertia.
+        {
+            articulus::Model<T> model;
+            model.add_root();
+            model.add_body("negative_translation", 0, articulus::JointModel<T>::translation3(),
+                articulus::SE3<T>::identity(),
+                articulus::SpatialInertia<T>::from_com(
+                    T(-1), { T(0), T(0), T(0) }, articulus::Mat3<T>::identity()));
+            expect_throws([&] { run_aba(model); }, "indefinite translation inertia accepted");
+        }
+
+        // Check the specialized one-DoF path as well; positivity, not merely
+        // invertibility, is required there too.
+        {
+            articulus::Model<T> model;
+            model.add_root();
+            model.add_body("negative_rotation", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+                articulus::SE3<T>::identity(),
+                articulus::SpatialInertia<T>::from_com(1.0, { T(0), T(0), T(0) },
+                    articulus::Mat3<T>(T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(-1))));
+            expect_throws([&] { run_aba(model); }, "negative one-DoF inertia accepted");
+        }
+
+        // A block below the scale-aware threshold is treated as numerically
+        // singular rather than allowing a huge, meaningless acceleration.
+        {
+            articulus::Model<T> model;
+            model.add_root();
+            const T tiny_mass = articulus::math::constants<T>::epsilon * T(64);
+            model.add_body("tiny_translation", 0, articulus::JointModel<T>::translation3(),
+                articulus::SE3<T>::identity(),
+                articulus::SpatialInertia<T>::from_com(
+                    tiny_mass, { T(0), T(0), T(0) }, articulus::Mat3<T>::identity()));
+            expect_throws([&] { run_aba(model); }, "near-singular joint inertia accepted");
+        }
+    }
+
     void test_configuration_algorithms()
     {
         using T = double;
@@ -700,6 +790,7 @@ int main()
         test_joint_models_and_variable_dimensions();
         test_frames_and_jacobians();
         test_velocities_accelerations_and_aba();
+        test_aba_positive_definite_edge_cases();
         test_configuration_algorithms();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

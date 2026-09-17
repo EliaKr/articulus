@@ -1,4 +1,5 @@
 #include <articulus/algorithm/cuda/aba.hpp>
+#include <articulus/algorithm/detail/joint_space.hpp>
 
 #include "detail/dynamics.hpp"
 #include "detail/launch.hpp"
@@ -8,9 +9,19 @@ namespace articulus::cuda
     namespace
     {
 
-        constexpr int max_joint_dofs = 6;
-
         template <class T> __device__ T absolute(T value) { return value < T(0) ? -value : value; }
+
+        struct device_sqrt
+        {
+            template <class T> __device__ T operator()(T value) const { return math::sqrt(value); }
+        };
+
+        template <class T> struct device_positive
+        {
+            T tolerance;
+
+            __device__ bool operator()(T value) const { return value > tolerance; }
+        };
 
         template <class T>
         __device__ T motion_force_dot(const SpatialMotion<T>& motion, const SpatialForce<T>& force)
@@ -32,70 +43,21 @@ namespace articulus::cuda
         }
 
         template <class T>
-        __device__ bool invert_joint_matrix(const T* matrix, int dimension, T* inverse)
+        __device__ bool factor_joint_matrix(const T* matrix, int dimension, T* factor)
         {
-            if (dimension == 1) {
-                const T magnitude = absolute(matrix[0]);
-                const T tolerance
-                    = math::constants<T>::epsilon * (magnitude > T(1) ? magnitude : T(1)) * T(128);
-                if (!(magnitude > tolerance)) {
-                    return false;
-                }
-                inverse[0] = T(1) / matrix[0];
-                return true;
-            }
-
-            T augmented[max_joint_dofs][2 * max_joint_dofs] { };
             T scale = T(0);
             for (int row = 0; row < dimension; ++row) {
                 for (int column = 0; column < dimension; ++column) {
-                    augmented[row][column] = matrix[row * 6 + column];
-                    const T magnitude = absolute(augmented[row][column]);
+                    const T magnitude = absolute(matrix[row * 6 + column]);
                     if (magnitude > scale) {
                         scale = magnitude;
                     }
                 }
-                augmented[row][dimension + row] = T(1);
             }
             const T tolerance
                 = math::constants<T>::epsilon * (scale > T(1) ? scale : T(1)) * T(128);
-            for (int column = 0; column < dimension; ++column) {
-                int pivot = column;
-                for (int row = column + 1; row < dimension; ++row) {
-                    if (absolute(augmented[row][column]) > absolute(augmented[pivot][column])) {
-                        pivot = row;
-                    }
-                }
-                if (!(absolute(augmented[pivot][column]) > tolerance)) {
-                    return false;
-                }
-                if (pivot != column) {
-                    for (int entry = 0; entry < 2 * dimension; ++entry) {
-                        const T value = augmented[column][entry];
-                        augmented[column][entry] = augmented[pivot][entry];
-                        augmented[pivot][entry] = value;
-                    }
-                }
-                const T pivot_value = augmented[column][column];
-                for (int entry = 0; entry < 2 * dimension; ++entry) {
-                    augmented[column][entry] /= pivot_value;
-                }
-                for (int row = 0; row < dimension; ++row) {
-                    if (row == column) {
-                        continue;
-                    }
-                    const T factor = augmented[row][column];
-                    for (int entry = 0; entry < 2 * dimension; ++entry) {
-                        augmented[row][entry] -= factor * augmented[column][entry];
-                    }
-                }
-            }
-            for (int row = 0; row < dimension; ++row) {
-                for (int column = 0; column < dimension; ++column) {
-                    inverse[row * 6 + column] = augmented[row][dimension + column];
-                }
-            }
-            return true;
+            return articulus::detail::cholesky_factor(
+                matrix, dimension, factor, device_sqrt { }, device_positive<T> { tolerance });
         }
 
         template <class T>
@@ -144,11 +106,12 @@ namespace articulus::cuda
                 const int dimension = model.joint_nv[i];
                 for (int row = 0; row < dimension; ++row) {
                     for (int column = 0; column < dimension; ++column) {
-                        workspace.articulated_D_inverse[(i * 36 + row * 6 + column)
-                                * workspace.batch_size
-                            + env] = T(0);
+                        workspace
+                            .articulated_D_factor[(i * 36 + row * 6 + column) * workspace.batch_size
+                                + env] = T(0);
                     }
                 }
+                workspace.articulated_D_inverse_scalar[i * workspace.batch_size + env] = T(0);
                 for (int entry = 0; entry < dimension; ++entry) {
                     workspace.articulated_u[(i * 6 + entry) * workspace.batch_size + env] = T(0);
                     workspace.articulated_U[(i * 6 + entry) * workspace.batch_size + env]
@@ -173,14 +136,15 @@ namespace articulus::cuda
                     const T magnitude = absolute(joint_inertia_scalar);
                     const T tolerance = math::constants<T>::epsilon
                         * (magnitude > T(1) ? magnitude : T(1)) * T(128);
-                    if (!(magnitude > tolerance)) {
+                    if (!(joint_inertia_scalar > tolerance)) {
                         if (vi >= 0) {
                             a[vi * workspace.batch_size + env] = T(0) / T(0);
                         }
                         return;
                     }
                     const T inverse = T(1) / joint_inertia_scalar;
-                    workspace.articulated_D_inverse[i * 36 * workspace.batch_size + env] = inverse;
+                    workspace.articulated_D_inverse_scalar[i * workspace.batch_size + env]
+                        = inverse;
                     const T bias = vi >= 0
                         ? tau[vi * workspace.batch_size + env]
                             - motion_force_dot(S, workspace.articulated_bias[index])
@@ -204,8 +168,8 @@ namespace articulus::cuda
                                     .articulated_U[(i * 6 + column) * workspace.batch_size + env]);
                         }
                     }
-                    T inverse_block[36] { };
-                    if (!invert_joint_matrix(joint_inertia, dimension, inverse_block)) {
+                    T factor[36] { };
+                    if (!factor_joint_matrix(joint_inertia, dimension, factor)) {
                         for (int column = 0; column < dimension; ++column) {
                             a[(vi + column) * workspace.batch_size + env] = T(0) / T(0);
                         }
@@ -213,9 +177,9 @@ namespace articulus::cuda
                     }
                     for (int row = 0; row < dimension; ++row) {
                         for (int column = 0; column < dimension; ++column) {
-                            workspace.articulated_D_inverse[(i * 36 + row * 6 + column)
+                            workspace.articulated_D_factor[(i * 36 + row * 6 + column)
                                     * workspace.batch_size
-                                + env] = inverse_block[row * 6 + column];
+                                + env] = factor[row * 6 + column];
                         }
                     }
 
@@ -229,44 +193,48 @@ namespace articulus::cuda
                             = joint_bias[column];
                     }
 
+                    T solved_U[6][6] { };
+                    for (int column = 0; column < 6; ++column) {
+                        T rhs[6] { };
+                        T solution[6] { };
+                        for (int alpha = 0; alpha < dimension; ++alpha) {
+                            rhs[alpha] = force_component(
+                                workspace
+                                    .articulated_U[(i * 6 + alpha) * workspace.batch_size + env],
+                                column);
+                        }
+                        articulus::detail::cholesky_solve(
+                            workspace.articulated_D_factor + i * 36 * workspace.batch_size,
+                            dimension, rhs, solution);
+                        for (int alpha = 0; alpha < dimension; ++alpha) {
+                            solved_U[alpha][column] = solution[alpha];
+                        }
+                    }
                     for (int row = 0; row < 6; ++row) {
                         for (int column = 0; column < 6; ++column) {
                             T correction = T(0);
                             for (int alpha = 0; alpha < dimension; ++alpha) {
-                                for (int beta = 0; beta < dimension; ++beta) {
-                                    correction
-                                        += force_component(workspace.articulated_U[(i * 6 + alpha)
-                                                                   * workspace.batch_size
-                                                               + env],
-                                               row)
-                                        * workspace
-                                              .articulated_D_inverse[(i * 36 + alpha * 6 + beta)
-                                                      * workspace.batch_size
-                                                  + env]
-                                        * force_component(
-                                            workspace
-                                                .articulated_U[(i * 6 + beta) * workspace.batch_size
-                                                    + env],
-                                            column);
-                                }
+                                correction
+                                    += force_component(
+                                           workspace
+                                               .articulated_U[(i * 6 + alpha) * workspace.batch_size
+                                                   + env],
+                                           row)
+                                    * solved_U[alpha][column];
                             }
                             reduced_inertia(row, column) -= correction;
                         }
                     }
                     reduced_bias = workspace.articulated_bias[index]
                         + reduced_inertia.mul(workspace.c[index]);
+                    T solved_bias[6] { };
+                    articulus::detail::cholesky_solve(
+                        workspace.articulated_D_factor + i * 36 * workspace.batch_size, dimension,
+                        joint_bias, solved_bias);
                     for (int alpha = 0; alpha < dimension; ++alpha) {
-                        T coefficient = T(0);
-                        for (int beta = 0; beta < dimension; ++beta) {
-                            coefficient
-                                += workspace.articulated_D_inverse[(i * 36 + alpha * 6 + beta)
-                                           * workspace.batch_size
-                                       + env]
-                                * joint_bias[beta];
-                        }
                         add_scaled_force(reduced_bias,
                             workspace.articulated_U[(i * 6 + alpha) * workspace.batch_size + env],
-                            coefficient);
+                            solved_bias[alpha]);
                     }
                     workspace.articulated_inertia[index] = reduced_inertia;
                     workspace.articulated_bias[index] = reduced_bias;
@@ -307,7 +275,8 @@ namespace articulus::cuda
                     const T rhs = workspace.articulated_u[(i * 6) * workspace.batch_size + env]
                         - motion_force_dot(workspace.a[index],
                             workspace.articulated_U[(i * 6) * workspace.batch_size + env]);
-                    solved[0] = workspace.articulated_D_inverse[i * 36 * workspace.batch_size + env]
+                    solved[0]
+                        = workspace.articulated_D_inverse_scalar[i * workspace.batch_size + env]
                         * rhs;
                 } else {
                     T rhs[6] { };
@@ -318,15 +287,16 @@ namespace articulus::cuda
                                 workspace
                                     .articulated_U[(i * 6 + column) * workspace.batch_size + env]);
                     }
+                    T factor[36] { };
                     for (int row = 0; row < dimension; ++row) {
                         for (int column = 0; column < dimension; ++column) {
-                            solved[row]
-                                += workspace.articulated_D_inverse[(i * 36 + row * 6 + column)
-                                           * workspace.batch_size
-                                       + env]
-                                * rhs[column];
+                            factor[row * 6 + column]
+                                = workspace.articulated_D_factor[(i * 36 + row * 6 + column)
+                                        * workspace.batch_size
+                                    + env];
                         }
                     }
+                    articulus::detail::cholesky_solve(factor, dimension, rhs, solved);
                 }
                 for (int column = 0; column < dimension; ++column) {
                     a[(vi + column) * workspace.batch_size + env] = solved[column];

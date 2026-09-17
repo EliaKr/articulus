@@ -415,6 +415,55 @@ void test_cuda_two_dof_aba()
     }
 }
 
+void test_cuda_aba_positive_definite_edge_cases()
+{
+    auto run = [](const articulus::Model<float>& model) {
+        constexpr int batch_size = 3;
+        articulus::BatchState<float> state(model, batch_size);
+        articulus::cuda::DeviceModel<float> device_model(model);
+        articulus::cuda::Batch<float> device_batch(
+            device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
+        device_batch.upload_state(state);
+        device_batch.upload_tau(state);
+        articulus::cuda::aba(device_model, device_batch);
+        articulus::cuda::detail::check(
+            cudaDeviceSynchronize(), "CUDA edge-case ABA synchronization");
+        device_batch.download_accelerations(state);
+        return state.a;
+    };
+
+    {
+        const float small_mass = articulus::math::constants<float>::epsilon * 1024.0F;
+        articulus::Model<float> model;
+        model.add_root();
+        model.add_body("small_translation", 0, articulus::JointModel<float>::translation3(),
+            articulus::SE3<float>::identity(),
+            articulus::SpatialInertia<float>::from_com(
+                small_mass, { 0.0F, 0.0F, 0.0F }, articulus::Mat3<float>::identity()));
+        const std::vector<float> acceleration = run(model);
+        for (const float value : acceleration) {
+            if (!std::isfinite(value)) {
+                throw std::runtime_error("CUDA small positive-definite ABA returned non-finite");
+            }
+        }
+    }
+
+    {
+        articulus::Model<float> model;
+        model.add_root();
+        model.add_body("negative_translation", 0, articulus::JointModel<float>::translation3(),
+            articulus::SE3<float>::identity(),
+            articulus::SpatialInertia<float>::from_com(
+                -1.0F, { 0.0F, 0.0F, 0.0F }, articulus::Mat3<float>::identity()));
+        const std::vector<float> acceleration = run(model);
+        for (const float value : acceleration) {
+            if (std::isfinite(value)) {
+                throw std::runtime_error("CUDA indefinite translation inertia was accepted");
+            }
+        }
+    }
+}
+
 int main()
 {
     int device_count = 0;
@@ -443,6 +492,7 @@ int main()
         test_cuda_configuration_algorithms();
         test_cuda_one_dof_aba();
         test_cuda_two_dof_aba();
+        test_cuda_aba_positive_definite_edge_cases();
         MetadataSnapshot* device_snapshot = nullptr;
         articulus::cuda::detail::check(
             cudaMalloc(reinterpret_cast<void**>(&device_snapshot), sizeof(MetadataSnapshot)),

@@ -55,10 +55,11 @@ namespace articulus::simd
                 const int dimension = workspace.joint_nv_data()[body];
                 for (int row = 0; row < dimension; ++row) {
                     for (int column = 0; column < dimension; ++column) {
-                        workspace.articulated_D_inverse_data()[index * 36 + row * 6 + column]
+                        workspace.articulated_D_factor_data()[index * 36 + row * 6 + column]
                             = P(T(0));
                     }
                 }
+                workspace.articulated_D_inverse_scalar_data()[index] = P(T(0));
                 for (int entry = 0; entry < dimension; ++entry) {
                     workspace.articulated_u_data()[index * 6 + entry] = P(T(0));
                     workspace.articulated_U_data()[index * 6 + entry] = SpatialForce<P> { };
@@ -84,11 +85,12 @@ namespace articulus::simd
                     const P magnitude = detail::packed_abs(joint_inertia_scalar);
                     const P tolerance = P(math::constants<T>::epsilon * T(128))
                         * select(magnitude > P(T(1)), magnitude, P(T(1)));
-                    if (detail::any_mask(!(magnitude > tolerance))) {
-                        throw std::runtime_error("SIMD ABA joint-space inertia is singular");
+                    if (detail::any_mask(!(joint_inertia_scalar > tolerance))) {
+                        throw std::runtime_error(
+                            "SIMD ABA joint-space inertia is not positive definite");
                     }
                     const P inverse = P(T(1)) / joint_inertia_scalar;
-                    workspace.articulated_D_inverse_data()[index * 36] = inverse;
+                    workspace.articulated_D_inverse_scalar_data()[index] = inverse;
                     const P bias = vi >= 0
                         ? detail::load_coordinate<T, Width>(tau, vi, batch_size, base)
                             - detail::motion_force_dot<T, Width>(
@@ -113,8 +115,8 @@ namespace articulus::simd
                                 row_subspace, workspace.articulated_U_data()[index * 6 + column]);
                         }
                     }
-                    detail::invert_joint_matrix<T, Width>(joint_inertia, dimension,
-                        workspace.articulated_D_inverse_data() + index * 36);
+                    detail::factor_joint_matrix<T, Width>(joint_inertia, dimension,
+                        workspace.articulated_D_factor_data() + index * 36);
 
                     for (int column = 0; column < dimension; ++column) {
                         const SpatialMotion<P> subspace
@@ -128,37 +130,42 @@ namespace articulus::simd
                         workspace.articulated_u_data()[index * 6 + column] = joint_bias[column];
                     }
 
+                    P solved_U[6][6] { };
+                    for (int column = 0; column < 6; ++column) {
+                        P rhs[6] { };
+                        P solution[6] { };
+                        for (int alpha = 0; alpha < dimension; ++alpha) {
+                            rhs[alpha] = detail::force_component<T, Width>(
+                                workspace.articulated_U_data()[index * 6 + alpha], column);
+                        }
+                        articulus::detail::cholesky_solve(
+                            workspace.articulated_D_factor_data() + index * 36, dimension, rhs,
+                            solution);
+                        for (int alpha = 0; alpha < dimension; ++alpha) {
+                            solved_U[alpha][column] = solution[alpha];
+                        }
+                    }
                     for (int row = 0; row < 6; ++row) {
                         for (int column = 0; column < 6; ++column) {
                             P correction(T(0));
                             for (int alpha = 0; alpha < dimension; ++alpha) {
-                                for (int beta = 0; beta < dimension; ++beta) {
-                                    correction
-                                        += detail::force_component<T, Width>(
-                                               workspace.articulated_U_data()[index * 6 + alpha],
-                                               row)
-                                        * workspace.articulated_D_inverse_data()[index * 36
-                                            + alpha * 6 + beta]
-                                        * detail::force_component<T, Width>(
-                                            workspace.articulated_U_data()[index * 6 + beta],
-                                            column);
-                                }
+                                correction
+                                    += detail::force_component<T, Width>(
+                                           workspace.articulated_U_data()[index * 6 + alpha], row)
+                                    * solved_U[alpha][column];
                             }
                             reduced_inertia(row, column) -= correction;
                         }
                     }
                     reduced_bias = workspace.articulated_bias_data()[index]
                         + reduced_inertia.mul(workspace.c_data()[index]);
+                    P solved_bias[6] { };
+                    articulus::detail::cholesky_solve(
+                        workspace.articulated_D_factor_data() + index * 36, dimension, joint_bias,
+                        solved_bias);
                     for (int alpha = 0; alpha < dimension; ++alpha) {
-                        P coefficient(T(0));
-                        for (int beta = 0; beta < dimension; ++beta) {
-                            coefficient
-                                += workspace
-                                       .articulated_D_inverse_data()[index * 36 + alpha * 6 + beta]
-                                * joint_bias[beta];
-                        }
                         detail::add_scaled_force<T, Width>(reduced_bias,
-                            workspace.articulated_U_data()[index * 6 + alpha], coefficient);
+                            workspace.articulated_U_data()[index * 6 + alpha], solved_bias[alpha]);
                     }
                 } else {
                     reduced_bias = workspace.articulated_bias_data()[index]
@@ -200,7 +207,7 @@ namespace articulus::simd
                     const P rhs = workspace.articulated_u_data()[index * 6]
                         - detail::motion_force_dot<T, Width>(
                             workspace.a_data()[index], workspace.articulated_U_data()[index * 6]);
-                    solved[0] = workspace.articulated_D_inverse_data()[index * 36] * rhs;
+                    solved[0] = workspace.articulated_D_inverse_scalar_data()[index] * rhs;
                 } else {
                     P rhs[6] { };
                     for (int column = 0; column < dimension; ++column) {
@@ -208,14 +215,8 @@ namespace articulus::simd
                             - detail::motion_force_dot<T, Width>(workspace.a_data()[index],
                                 workspace.articulated_U_data()[index * 6 + column]);
                     }
-                    for (int row = 0; row < dimension; ++row) {
-                        for (int column = 0; column < dimension; ++column) {
-                            solved[row]
-                                += workspace
-                                       .articulated_D_inverse_data()[index * 36 + row * 6 + column]
-                                * rhs[column];
-                        }
-                    }
+                    articulus::detail::cholesky_solve(
+                        workspace.articulated_D_factor_data() + index * 36, dimension, rhs, solved);
                 }
                 if (vi >= 0) {
                     for (int column = 0; column < dimension; ++column) {

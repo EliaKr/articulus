@@ -21,6 +21,24 @@ namespace
         }
     }
 
+    void expect(bool condition, const char* message)
+    {
+        if (!condition) {
+            throw std::runtime_error(message);
+        }
+    }
+
+    template <class Function> void expect_throws(Function&& function, const char* message)
+    {
+        bool threw = false;
+        try {
+            function();
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        expect(threw, message);
+    }
+
     template <class T>
     void expect_pose_near(const articulus::SE3<T>& actual, const articulus::SE3<T>& expected,
         T tolerance, const char* message)
@@ -296,6 +314,45 @@ namespace
         for (std::size_t index = 0; index < actual_accelerations.size(); ++index) {
             expect_near(actual_accelerations[index], expected_accelerations[index], tolerance,
                 "SIMD ABA mismatch");
+        }
+    }
+
+    template <class T, int Width> void test_aba_positive_definite_edge_cases()
+    {
+        auto make_model = [](T mass) {
+            articulus::Model<T> model;
+            model.add_root();
+            model.add_body("translation", 0, articulus::JointModel<T>::translation3(),
+                articulus::SE3<T>::identity(),
+                articulus::SpatialInertia<T>::from_com(
+                    mass, { T(0), T(0), T(0) }, articulus::Mat3<T>::identity()));
+            return model;
+        };
+
+        const int batch_size = Width + 1;
+        {
+            const T small_mass = articulus::math::constants<T>::epsilon * T(1024);
+            const auto model = make_model(small_mass);
+            articulus::BatchState<T> state(model, batch_size);
+            articulus::simd::Workspace<T, Width> workspace(model, batch_size);
+            articulus::simd::aba(
+                model, workspace, state.q.data(), state.v.data(), state.tau.data(), state.a.data());
+            for (const T value : state.a) {
+                expect(
+                    std::isfinite(value), "SIMD small positive-definite ABA returned non-finite");
+            }
+        }
+
+        {
+            const auto model = make_model(T(-1));
+            articulus::BatchState<T> state(model, batch_size);
+            articulus::simd::Workspace<T, Width> workspace(model, batch_size);
+            expect_throws(
+                [&] {
+                    articulus::simd::aba(model, workspace, state.q.data(), state.v.data(),
+                        state.tau.data(), state.a.data());
+                },
+                "SIMD indefinite translation inertia accepted");
         }
     }
 
@@ -1016,6 +1073,8 @@ int main()
         const articulus::Model<float> float_dynamics_model = make_dynamics_model<float>();
         test_dynamics_batch<float, articulus::simd::native_width_v<float>>(float_dynamics_model);
         test_dynamics_batch<float, 1>(float_dynamics_model);
+        test_aba_positive_definite_edge_cases<float, articulus::simd::native_width_v<float>>();
+        test_aba_positive_definite_edge_cases<float, 1>();
         test_batch_facade<float, articulus::simd::native_width_v<float>>(float_dynamics_model);
         test_batch_view<float, articulus::simd::native_width_v<float>>(float_dynamics_model);
         const articulus::Model<double> double_model = make_test_model<double>();
@@ -1024,6 +1083,7 @@ int main()
         test_kinematics_batch<double, articulus::simd::native_width_v<double>>(double_model);
         const articulus::Model<double> double_dynamics_model = make_dynamics_model<double>();
         test_dynamics_batch<double, articulus::simd::native_width_v<double>>(double_dynamics_model);
+        test_aba_positive_definite_edge_cases<double, articulus::simd::native_width_v<double>>();
         test_batch_facade<double, articulus::simd::native_width_v<double>>(double_dynamics_model);
         test_batch_view<double, articulus::simd::native_width_v<double>>(double_dynamics_model);
     } catch (const std::exception& error) {

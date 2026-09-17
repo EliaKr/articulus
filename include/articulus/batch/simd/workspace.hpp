@@ -47,8 +47,10 @@ namespace articulus::simd
             articulated_inertia_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             articulated_U_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_ * 6),
             articulated_bias_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-            articulated_D_inverse_(
+            articulated_D_factor_(
                 static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_ * 36),
+            articulated_D_inverse_scalar_(
+                static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             articulated_u_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_ * 6)
         {
             const ModelView<T> model_view = model.view();
@@ -176,10 +178,15 @@ namespace articulus::simd
         {
             return articulated_bias_.data();
         }
-        pack_type* articulated_D_inverse_data() { return articulated_D_inverse_.data(); }
-        const pack_type* articulated_D_inverse_data() const
+        pack_type* articulated_D_factor_data() { return articulated_D_factor_.data(); }
+        const pack_type* articulated_D_factor_data() const { return articulated_D_factor_.data(); }
+        pack_type* articulated_D_inverse_scalar_data()
         {
-            return articulated_D_inverse_.data();
+            return articulated_D_inverse_scalar_.data();
+        }
+        const pack_type* articulated_D_inverse_scalar_data() const
+        {
+            return articulated_D_inverse_scalar_.data();
         }
         pack_type* articulated_u_data() { return articulated_u_.data(); }
         const pack_type* articulated_u_data() const { return articulated_u_.data(); }
@@ -341,7 +348,8 @@ namespace articulus::simd
         std::vector<SpatialMatrix6<pack_type>> articulated_inertia_;
         std::vector<SpatialForce<pack_type>> articulated_U_;
         std::vector<SpatialForce<pack_type>> articulated_bias_;
-        std::vector<pack_type> articulated_D_inverse_;
+        std::vector<pack_type> articulated_D_factor_;
+        std::vector<pack_type> articulated_D_inverse_scalar_;
         std::vector<pack_type> articulated_u_;
     };
 

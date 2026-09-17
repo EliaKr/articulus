@@ -268,8 +268,10 @@ namespace articulus::cuda
                 static_cast<std::size_t>(model_.njoints) * 6 * batch_size_)),
             articulated_bias_(detail::allocate<SpatialForce<T>>(
                 static_cast<std::size_t>(model_.njoints) * batch_size_)),
-            articulated_D_inverse_(
+            articulated_D_factor_(
                 detail::allocate<T>(static_cast<std::size_t>(model_.njoints) * 36 * batch_size_)),
+            articulated_D_inverse_scalar_(
+                detail::allocate<T>(static_cast<std::size_t>(model_.njoints) * batch_size_)),
             articulated_u_(
                 detail::allocate<T>(static_cast<std::size_t>(model_.njoints) * 6 * batch_size_))
         { }
@@ -294,7 +296,8 @@ namespace articulus::cuda
             cudaFree(articulated_inertia_);
             cudaFree(articulated_U_);
             cudaFree(articulated_bias_);
-            cudaFree(articulated_D_inverse_);
+            cudaFree(articulated_D_factor_);
+            cudaFree(articulated_D_inverse_scalar_);
             cudaFree(articulated_u_);
             cudaFree(external_forces_);
             cudaFree(frame_pose_);
@@ -335,7 +338,8 @@ namespace articulus::cuda
         {
             return { batch_size_, model_.njoints, model_.nframes, Xup_, v_, a_, c_, f_, pose_,
                 frame_pose_, body_jacobian_, frame_v_, frame_a_, articulated_inertia_,
-                articulated_U_, articulated_bias_, articulated_D_inverse_, articulated_u_ };
+                articulated_U_, articulated_bias_, articulated_D_factor_,
+                articulated_D_inverse_scalar_, articulated_u_ };
         }
         T* q_data() { return q_; }
         const T* q_data() const { return q_; }
@@ -563,7 +567,8 @@ namespace articulus::cuda
         SpatialMatrix6<T>* articulated_inertia_ { };
         SpatialForce<T>* articulated_U_ { };
         SpatialForce<T>* articulated_bias_ { };
-        T* articulated_D_inverse_ { };
+        T* articulated_D_factor_ { };
+        T* articulated_D_inverse_scalar_ { };
         T* articulated_u_ { };
         SpatialForce<T>* external_forces_ { };
         bool has_external_forces_ { false };

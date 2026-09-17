@@ -35,7 +35,10 @@ namespace articulus
         std::vector<SpatialMatrix6<T>> articulated_inertia;
         std::vector<SpatialForce<T>> articulated_U;
         std::vector<SpatialForce<T>> articulated_bias;
-        std::vector<T> articulated_D_inverse;
+        // Lower-triangular Cholesky factors for multi-DoF joint-space
+        // inertias. The one-DoF path keeps its scalar inverse separately.
+        std::vector<T> articulated_D_factor;
+        std::vector<T> articulated_D_inverse_scalar;
         std::vector<T> articulated_u;
 
         explicit Workspace(const Model<T>& model) :
@@ -54,7 +57,8 @@ namespace articulus
             articulated_inertia(static_cast<std::size_t>(njoints)),
             articulated_U(static_cast<std::size_t>(njoints) * 6),
             articulated_bias(static_cast<std::size_t>(njoints)),
-            articulated_D_inverse(static_cast<std::size_t>(njoints) * 36),
+            articulated_D_factor(static_cast<std::size_t>(njoints) * 36),
+            articulated_D_inverse_scalar(static_cast<std::size_t>(njoints)),
             articulated_u(static_cast<std::size_t>(njoints) * 6)
         { }
 
@@ -78,14 +82,24 @@ namespace articulus
             return articulated_U.data() + static_cast<std::size_t>(body) * 6;
         }
 
-        T* articulated_D_inverse_block(int body)
+        T* articulated_D_factor_block(int body)
         {
-            return articulated_D_inverse.data() + static_cast<std::size_t>(body) * 36;
+            return articulated_D_factor.data() + static_cast<std::size_t>(body) * 36;
         }
 
-        const T* articulated_D_inverse_block(int body) const
+        const T* articulated_D_factor_block(int body) const
         {
-            return articulated_D_inverse.data() + static_cast<std::size_t>(body) * 36;
+            return articulated_D_factor.data() + static_cast<std::size_t>(body) * 36;
+        }
+
+        T& articulated_D_inverse_scalar_value(int body)
+        {
+            return articulated_D_inverse_scalar[static_cast<std::size_t>(body)];
+        }
+
+        const T& articulated_D_inverse_scalar_value(int body) const
+        {
+            return articulated_D_inverse_scalar[static_cast<std::size_t>(body)];
         }
 
         T* articulated_u_block(int body)

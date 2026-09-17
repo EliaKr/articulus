@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/joint_space.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 
 #include <stdexcept>
@@ -8,8 +9,6 @@ namespace articulus
 {
     namespace detail
     {
-
-        inline constexpr int aba_max_joint_dofs = 6;
 
         template <class T> T aba_abs(T value) { return value < T(0) ? -value : value; }
 
@@ -31,73 +30,27 @@ namespace articulus
             target.force += value.force * scale;
         }
 
-        // Invert the small joint-space inertia block with scaled partial
-        // pivoting. Joint models currently have at most six velocity dofs.
-        template <class T> void invert_joint_matrix(const T* matrix, int dimension, T* inverse)
+        // Factor a small SPD joint-space inertia block. The factor is lower
+        // triangular and padded to the fixed six-DoF workspace stride.
+        template <class T> void factor_joint_matrix(const T* matrix, int dimension, T* factor)
         {
-            if (dimension == 1) {
-                const T magnitude = aba_abs(matrix[0]);
-                const T tolerance
-                    = math::constants<T>::epsilon * (magnitude > T(1) ? magnitude : T(1)) * T(128);
-                if (!(magnitude > tolerance)) {
-                    throw std::runtime_error("ABA joint-space inertia is singular");
-                }
-                inverse[0] = T(1) / matrix[0];
-                return;
-            }
-
-            T augmented[aba_max_joint_dofs][2 * aba_max_joint_dofs] { };
             T scale = T(0);
             for (int row = 0; row < dimension; ++row) {
                 for (int column = 0; column < dimension; ++column) {
-                    augmented[row][column] = matrix[row * 6 + column];
-                    const T magnitude = aba_abs(augmented[row][column]);
+                    const T magnitude = aba_abs(matrix[row * 6 + column]);
                     if (magnitude > scale) {
                         scale = magnitude;
                     }
                 }
-                augmented[row][dimension + row] = T(1);
             }
 
             const T tolerance
                 = math::constants<T>::epsilon * (scale > T(1) ? scale : T(1)) * T(128);
-            for (int column = 0; column < dimension; ++column) {
-                int pivot = column;
-                for (int row = column + 1; row < dimension; ++row) {
-                    if (aba_abs(augmented[row][column]) > aba_abs(augmented[pivot][column])) {
-                        pivot = row;
-                    }
-                }
-                if (!(aba_abs(augmented[pivot][column]) > tolerance)) {
-                    throw std::runtime_error("ABA joint-space inertia is singular");
-                }
-                if (pivot != column) {
-                    for (int entry = 0; entry < 2 * dimension; ++entry) {
-                        const T value = augmented[column][entry];
-                        augmented[column][entry] = augmented[pivot][entry];
-                        augmented[pivot][entry] = value;
-                    }
-                }
-
-                const T pivot_value = augmented[column][column];
-                for (int entry = 0; entry < 2 * dimension; ++entry) {
-                    augmented[column][entry] /= pivot_value;
-                }
-                for (int row = 0; row < dimension; ++row) {
-                    if (row == column) {
-                        continue;
-                    }
-                    const T factor = augmented[row][column];
-                    for (int entry = 0; entry < 2 * dimension; ++entry) {
-                        augmented[row][entry] -= factor * augmented[column][entry];
-                    }
-                }
-            }
-
-            for (int row = 0; row < dimension; ++row) {
-                for (int column = 0; column < dimension; ++column) {
-                    inverse[row * 6 + column] = augmented[row][dimension + column];
-                }
+            const bool valid = detail::cholesky_factor(
+                matrix, dimension, factor, [](T value) { return math::sqrt(value); },
+                [tolerance](T value) { return value > tolerance; });
+            if (!valid) {
+                throw std::runtime_error("ABA joint-space inertia is not positive definite");
             }
         }
 
@@ -119,9 +72,10 @@ namespace articulus
                 const int dimension = model.joint_nv[i];
                 for (int row = 0; row < dimension; ++row) {
                     for (int column = 0; column < dimension; ++column) {
-                        workspace.articulated_D_inverse_block(i)[row * 6 + column] = T(0);
+                        workspace.articulated_D_factor_block(i)[row * 6 + column] = T(0);
                     }
                 }
+                workspace.articulated_D_inverse_scalar_value(i) = T(0);
                 for (int entry = 0; entry < dimension; ++entry) {
                     workspace.articulated_u_block(i)[entry] = T(0);
                     workspace.articulated_U_columns(i)[entry] = SpatialForce<T> { };
@@ -147,11 +101,12 @@ namespace articulus
                     const T magnitude = aba_abs(joint_inertia_scalar);
                     const T tolerance = math::constants<T>::epsilon
                         * (magnitude > T(1) ? magnitude : T(1)) * T(128);
-                    if (!(magnitude > tolerance)) {
-                        throw std::runtime_error("ABA joint-space inertia is singular");
+                    if (!(joint_inertia_scalar > tolerance)) {
+                        throw std::runtime_error(
+                            "ABA joint-space inertia is not positive definite");
                     }
                     const T inverse = T(1) / joint_inertia_scalar;
-                    workspace.articulated_D_inverse_block(i)[0] = inverse;
+                    workspace.articulated_D_inverse_scalar_value(i) = inverse;
                     const T bias = vi >= 0
                         ? tau[vi] - motion_force_dot(S, workspace.articulated_bias[i])
                         : -motion_force_dot(S, workspace.articulated_bias[i]);
@@ -173,8 +128,8 @@ namespace articulus
                                 row_S, workspace.articulated_U_columns(i)[column]);
                         }
                     }
-                    invert_joint_matrix(
-                        joint_inertia, dimension, workspace.articulated_D_inverse_block(i));
+                    factor_joint_matrix(
+                        joint_inertia, dimension, workspace.articulated_D_factor_block(i));
 
                     for (int column = 0; column < dimension; ++column) {
                         const SpatialMotion<T> S = subspaces[column];
@@ -184,33 +139,39 @@ namespace articulus
                         workspace.articulated_u_block(i)[column] = joint_bias[column];
                     }
 
+                    T solved_U[6][6] { };
+                    for (int column = 0; column < 6; ++column) {
+                        T rhs[6] { };
+                        T solution[6] { };
+                        for (int alpha = 0; alpha < dimension; ++alpha) {
+                            rhs[alpha] = force_component(
+                                workspace.articulated_U_columns(i)[alpha], column);
+                        }
+                        detail::cholesky_solve(
+                            workspace.articulated_D_factor_block(i), dimension, rhs, solution);
+                        for (int alpha = 0; alpha < dimension; ++alpha) {
+                            solved_U[alpha][column] = solution[alpha];
+                        }
+                    }
                     for (int row = 0; row < 6; ++row) {
                         for (int column = 0; column < 6; ++column) {
                             T correction = T(0);
                             for (int alpha = 0; alpha < dimension; ++alpha) {
-                                for (int beta = 0; beta < dimension; ++beta) {
-                                    correction
-                                        += force_component(
-                                               workspace.articulated_U_columns(i)[alpha], row)
-                                        * workspace.articulated_D_inverse_block(i)[alpha * 6 + beta]
-                                        * force_component(
-                                            workspace.articulated_U_columns(i)[beta], column);
-                                }
+                                correction += force_component(
+                                                  workspace.articulated_U_columns(i)[alpha], row)
+                                    * solved_U[alpha][column];
                             }
                             reduced_inertia(row, column) -= correction;
                         }
                     }
                     reduced_bias
                         = workspace.articulated_bias[i] + reduced_inertia.mul(workspace.c[i]);
+                    T solved_bias[6] { };
+                    detail::cholesky_solve(workspace.articulated_D_factor_block(i), dimension,
+                        joint_bias, solved_bias);
                     for (int alpha = 0; alpha < dimension; ++alpha) {
-                        T coefficient = T(0);
-                        for (int beta = 0; beta < dimension; ++beta) {
-                            coefficient
-                                += workspace.articulated_D_inverse_block(i)[alpha * 6 + beta]
-                                * joint_bias[beta];
-                        }
-                        add_scaled_force(
-                            reduced_bias, workspace.articulated_U_columns(i)[alpha], coefficient);
+                        add_scaled_force(reduced_bias, workspace.articulated_U_columns(i)[alpha],
+                            solved_bias[alpha]);
                     }
                 } else {
                     reduced_bias
@@ -251,20 +212,15 @@ namespace articulus
                 if (dimension == 1) {
                     rhs[0] = workspace.articulated_u_block(i)[0]
                         - motion_force_dot(workspace.a[i], workspace.articulated_U_columns(i)[0]);
-                    solved[0] = workspace.articulated_D_inverse_block(i)[0] * rhs[0];
+                    solved[0] = workspace.articulated_D_inverse_scalar_value(i) * rhs[0];
                 } else {
                     for (int column = 0; column < dimension; ++column) {
                         rhs[column] = workspace.articulated_u_block(i)[column]
                             - motion_force_dot(
                                 workspace.a[i], workspace.articulated_U_columns(i)[column]);
                     }
-                    for (int row = 0; row < dimension; ++row) {
-                        for (int column = 0; column < dimension; ++column) {
-                            solved[row]
-                                += workspace.articulated_D_inverse_block(i)[row * 6 + column]
-                                * rhs[column];
-                        }
-                    }
+                    detail::cholesky_solve(
+                        workspace.articulated_D_factor_block(i), dimension, rhs, solved);
                 }
                 if (vi >= 0) {
                     for (int column = 0; column < dimension; ++column) {
