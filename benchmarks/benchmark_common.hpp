@@ -61,8 +61,10 @@ namespace articulus::benchmarks
             } else if (argument == "--model" && index + 1 < argc) {
                 options.model = argv[++index];
                 if (options.model != "arm" && options.model != "chain" && options.model != "go2"
-                    && options.model != "all") {
-                    throw std::invalid_argument("--model must be arm, go2, or all");
+                    && options.model != "a1" && options.model != "g1" && options.model != "panda"
+                    && options.model != "talos" && options.model != "all") {
+                    throw std::invalid_argument(
+                        "--model must be arm, a1, g1, go2, panda, talos, or all");
                 }
             } else if (argument == "--pose" && index + 1 < argc) {
                 options.pose = argv[++index];
@@ -74,8 +76,9 @@ namespace articulus::benchmarks
             } else if (argument == "--merge-fixed" && index + 1 < argc) {
                 options.merge_fixed_joints = parse_bool(argv[++index], "--merge-fixed");
             } else if (argument == "--help") {
-                std::cout << "Options: --model arm|go2|all --pose neutral|standing|crouched|all "
-                             "--robots N --warmup N --iterations N --merge-fixed on|off\n";
+                std::cout << "Options: --model arm|a1|g1|go2|panda|talos|all "
+                             "--pose neutral|standing|crouched|all --robots N --warmup N "
+                             "--iterations N --merge-fixed on|off\n";
                 std::exit(EXIT_SUCCESS);
             } else {
                 throw std::invalid_argument("unknown or incomplete benchmark option");
@@ -89,9 +92,9 @@ namespace articulus::benchmarks
         return options.model == "arm" || options.model == "chain" || options.model == "all";
     }
 
-    inline bool requests_go2(const BenchmarkOptions& options)
+    inline bool requests_model(const BenchmarkOptions& options, std::string_view model)
     {
-        return options.model == "go2" || options.model == "all";
+        return options.model == model || options.model == "all";
     }
 
     inline std::vector<std::string_view> selected_poses(std::string_view pose, bool go2)

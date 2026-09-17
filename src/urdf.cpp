@@ -4,7 +4,6 @@
 
 #include <cmath>
 #include <fstream>
-#include <functional>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
@@ -391,7 +390,7 @@ namespace articulus::urdf
             record.info.name = record.name;
             record.info.limits = joint_limits(joint, record.type);
             joint_dynamics(joint, record.info);
-            if (joint->FirstChildElement("mimic") != nullptr) {
+            if (joint->FirstChildElement("mimic") != nullptr && !options.allow_mimic_joints) {
                 throw std::runtime_error(
                     "URDF mimic joints are not supported by the current model");
             }
@@ -412,11 +411,6 @@ namespace articulus::urdf
             throw std::runtime_error("URDF contains no root link");
         }
 
-        std::vector<std::vector<int>> child_joints(links.size());
-        for (int i = 0; i < static_cast<int>(joints.size()); ++i) {
-            child_joints[link_index.at(joints[i].parent)].push_back(i);
-        }
-
         struct Component
         {
             int anchor_link { -1 };
@@ -426,33 +420,60 @@ namespace articulus::urdf
         std::vector<Component> components;
         std::vector<int> component_of(links.size(), -1);
         std::vector<SE3<double>> link_to_component(links.size(), SE3<double>::identity());
-        std::function<void(int, int, const SE3<double>&)> collect_component;
-        collect_component = [&](int link, int component, const SE3<double>& link_pose) {
-            if (component_of[link] >= 0) {
-                throw std::runtime_error("URDF joint graph is disconnected or cyclic");
-            }
-            component_of[link] = component;
-            link_to_component[link] = link_pose;
-            components[component].inertia = combine_inertia(
-                components[component].inertia, transform_inertia(links[link].inertia, link_pose));
 
-            for (const int joint_index : child_joints[link]) {
-                const JointRecord& joint = joints[joint_index];
-                if (options.merge_fixed_joints && joint.type == "fixed") {
-                    const int child = link_index.at(joint.child);
-                    collect_component(child, component, link_pose * joint.origin);
+        struct FixedNeighbor
+        {
+            int link;
+            // Transform from the neighbor link frame into the current link frame.
+            SE3<double> neighbor_to_current;
+        };
+        std::vector<std::vector<FixedNeighbor>> fixed_neighbors(links.size());
+        if (options.merge_fixed_joints) {
+            for (const JointRecord& joint : joints) {
+                if (joint.type != "fixed") {
+                    continue;
+                }
+                const int parent = link_index.at(joint.parent);
+                const int child = link_index.at(joint.child);
+                fixed_neighbors[parent].push_back({ child, joint.origin });
+                fixed_neighbors[child].push_back({ parent, joint.origin.inverse() });
+            }
+        }
+
+        // Discover fixed-connected components independently of XML link order.
+        // Some URDF generators emit a fixed child link before the dynamic link
+        // that anchors that component; a directed traversal from each link
+        // would otherwise create a false disconnected-graph error.
+        const auto discover_component = [&](int anchor, int component) {
+            std::vector<int> pending { anchor };
+            component_of[anchor] = component;
+            link_to_component[anchor] = SE3<double>::identity();
+            while (!pending.empty()) {
+                const int link = pending.back();
+                pending.pop_back();
+                components[component].inertia = combine_inertia(components[component].inertia,
+                    transform_inertia(links[link].inertia, link_to_component[link]));
+                for (const FixedNeighbor& neighbor : fixed_neighbors[link]) {
+                    if (component_of[neighbor.link] >= 0) {
+                        continue;
+                    }
+                    component_of[neighbor.link] = component;
+                    link_to_component[neighbor.link]
+                        = link_to_component[link] * neighbor.neighbor_to_current;
+                    pending.push_back(neighbor.link);
                 }
             }
         };
 
         components.push_back({ root, { } });
-        collect_component(root, 0, SE3<double>::identity());
+        discover_component(root, 0);
         for (int link = 0; link < static_cast<int>(links.size()); ++link) {
-            if (component_of[link] < 0) {
-                const int component = static_cast<int>(components.size());
-                components.push_back({ link, { } });
-                collect_component(link, component, SE3<double>::identity());
+            if (component_of[link] >= 0) {
+                continue;
             }
+            const int component = static_cast<int>(components.size());
+            components.push_back({ link, { } });
+            discover_component(link, component);
         }
 
         std::vector<int> incoming_joint(components.size(), -1);

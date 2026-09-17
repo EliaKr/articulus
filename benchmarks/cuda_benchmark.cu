@@ -1,10 +1,7 @@
+#include "benchmark_assets.hpp"
 #include "benchmark_common.hpp"
 
 #include <articulus/cuda.hpp>
-
-#if defined(ARTICULUS_BENCHMARK_HAS_URDF)
-#include <articulus/io/urdf.hpp>
-#endif
 
 #include <cuda_runtime_api.h>
 
@@ -64,8 +61,10 @@ namespace
             } else if (argument == "--model" && index + 1 < argc) {
                 options.model = argv[++index];
                 if (options.model != "arm" && options.model != "chain" && options.model != "go2"
-                    && options.model != "all") {
-                    throw std::invalid_argument("--model must be arm, go2, or all");
+                    && options.model != "a1" && options.model != "g1" && options.model != "panda"
+                    && options.model != "talos" && options.model != "all") {
+                    throw std::invalid_argument(
+                        "--model must be arm, a1, g1, go2, panda, talos, or all");
                 }
             } else if (argument == "--pose" && index + 1 < argc) {
                 options.pose = argv[++index];
@@ -77,8 +76,9 @@ namespace
             } else if (argument == "--merge-fixed" && index + 1 < argc) {
                 options.merge_fixed_joints = parse_bool(argv[++index], "--merge-fixed");
             } else if (argument == "--help") {
-                std::cout << "Options: --model arm|go2|all --pose neutral|standing|crouched|all "
-                             "--robots N --warmup N --iterations N --merge-fixed on|off\n";
+                std::cout << "Options: --model arm|a1|g1|go2|panda|talos|all "
+                             "--pose neutral|standing|crouched|all --robots N --warmup N "
+                             "--iterations N --merge-fixed on|off\n";
                 std::exit(EXIT_SUCCESS);
             } else {
                 throw std::invalid_argument("unknown or incomplete benchmark option");
@@ -203,22 +203,23 @@ int main(int argc, char** argv)
             }
         }
 
-        if (options.model == "go2" || options.model == "all") {
+        for (const auto& asset : articulus::benchmarks::urdf_assets) {
+            if (options.model != asset.name && options.model != "all") {
+                continue;
+            }
 #if defined(ARTICULUS_BENCHMARK_HAS_URDF)
-            articulus::urdf::UrdfOptions urdf_options;
-            urdf_options.merge_fixed_joints = options.merge_fixed_joints;
-            const auto host_model = articulus::urdf::load_file(
-                std::string(ARTICULUS_BENCHMARK_GO2_URDF_PATH), urdf_options);
+            const auto host_model
+                = articulus::benchmarks::load_urdf_asset(asset, options.merge_fixed_joints);
+            const std::string label = "Articulus " + std::string(asset.name);
             for (const std::string_view pose :
-                articulus::benchmarks::selected_poses(options.pose, true)) {
-                benchmark_cuda_model(options, "Articulus Go2", host_model, pose);
+                articulus::benchmarks::selected_poses(options.pose, asset.name == "go2")) {
+                benchmark_cuda_model(options, label.c_str(), host_model, pose);
             }
 #else
-            if (options.model == "go2") {
+            if (options.model == asset.name) {
                 throw std::runtime_error(
-                    "Go2 benchmark is unavailable; configure with ARTICULUS_BUILD_URDF=ON");
+                    "URDF benchmark is unavailable; configure with ARTICULUS_BUILD_URDF=ON");
             }
-            std::cout << "\nGo2 benchmark unavailable (ARTICULUS_BUILD_URDF=OFF)\n";
 #endif
         }
     } catch (const std::exception& error) {

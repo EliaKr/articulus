@@ -15,8 +15,10 @@ set(ARTICULUS_CUDA_ARCHITECTURES "native" CACHE STRING
     "CUDA architectures to compile for (native, all, all-major, or a semicolon-separated list)")
 option(ARTICULUS_BUILD_BENCHMARKS "Build Articulus CPU/SIMD/CUDA benchmarks" OFF)
 option(ARTICULUS_BUILD_EXAMPLES "Build Articulus usage examples" OFF)
-set(ARTICULUS_BENCHMARK_GO2_URDF "${CMAKE_CURRENT_SOURCE_DIR}/tests/data/go2.urdf" CACHE FILEPATH
-    "Go2 URDF used by the optional benchmark case")
+set(ARTICULUS_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets" CACHE PATH
+    "Project-local examples, tests, and benchmark assets")
+set(ARTICULUS_URDF_ASSET_DIR "${ARTICULUS_ASSET_DIR}/urdf" CACHE PATH
+    "Directory containing the project-local URDF assets")
 option(ARTICULUS_HIDE_URDF_DEPENDENCIES
     "Embed TinyXML2 in the static Articulus URDF archive when its sources are available" ON)
 set(ARTICULUS_DEPENDENCY_MODE "AUTO" CACHE STRING
@@ -241,10 +243,10 @@ if(ARTICULUS_BUILD_BENCHMARKS)
             "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks")
         target_link_libraries(${target} PRIVATE articulus)
 
-        if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_BENCHMARK_GO2_URDF}")
+        if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
             target_compile_definitions(${target} PRIVATE
                 ARTICULUS_BENCHMARK_HAS_URDF=1
-                ARTICULUS_BENCHMARK_GO2_URDF_PATH="${ARTICULUS_BENCHMARK_GO2_URDF}")
+                ARTICULUS_BENCHMARK_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
             target_link_libraries(${target} PRIVATE articulus::urdf)
         endif()
 
@@ -272,10 +274,10 @@ if(ARTICULUS_BUILD_BENCHMARKS)
         target_link_libraries(articulus_cuda_benchmark PRIVATE articulus::cuda)
         set_target_properties(articulus_cuda_benchmark PROPERTIES
             CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
-        if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_BENCHMARK_GO2_URDF}")
+        if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
             target_compile_definitions(articulus_cuda_benchmark PRIVATE
                 ARTICULUS_BENCHMARK_HAS_URDF=1
-                ARTICULUS_BENCHMARK_GO2_URDF_PATH="${ARTICULUS_BENCHMARK_GO2_URDF}")
+                ARTICULUS_BENCHMARK_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
             target_link_libraries(articulus_cuda_benchmark PRIVATE articulus::urdf)
         endif()
     endif()
@@ -293,6 +295,16 @@ if(ARTICULUS_BUILD_EXAMPLES)
     target_include_directories(articulus_simd_example PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/examples")
     target_link_libraries(articulus_simd_example PRIVATE articulus)
+
+    if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
+        add_executable(articulus_urdf_example examples/urdf_robots.cpp)
+        articulus_track_public_headers(articulus_urdf_example)
+        target_include_directories(articulus_urdf_example PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/examples")
+        target_compile_definitions(articulus_urdf_example PRIVATE
+            ARTICULUS_EXAMPLE_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
+        target_link_libraries(articulus_urdf_example PRIVATE articulus::urdf)
+    endif()
 
     if(TARGET articulus_cuda)
         add_executable(articulus_cuda_example examples/cuda_batch.cu)
@@ -338,20 +350,41 @@ if(ARTICULUS_BUILD_TESTS)
         add_executable(articulus_urdf_tests tests/urdf_tests.cpp)
         articulus_track_public_headers(articulus_urdf_tests)
         target_compile_definitions(articulus_urdf_tests PRIVATE
-            ARTICULUS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+            ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
         target_link_libraries(articulus_urdf_tests PRIVATE articulus::urdf)
         add_test(NAME articulus_urdf_tests COMMAND articulus_urdf_tests)
+
+        if(EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
+            add_executable(articulus_asset_tests tests/asset_tests.cpp)
+            articulus_track_public_headers(articulus_asset_tests)
+            target_compile_definitions(articulus_asset_tests PRIVATE
+                ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
+            target_link_libraries(articulus_asset_tests PRIVATE articulus::urdf)
+            add_test(NAME articulus_asset_tests COMMAND articulus_asset_tests)
+        endif()
 
         if(ARTICULUS_BUILD_PINOCCHIO_TESTS)
             if(ARTICULUS_PINOCCHIO_TARGET)
                 add_executable(articulus_pinocchio_tests tests/pinocchio_tests.cpp)
                 articulus_track_public_headers(articulus_pinocchio_tests)
                 target_compile_definitions(articulus_pinocchio_tests PRIVATE
-                    ARTICULUS_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
+                    ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
                 target_link_libraries(articulus_pinocchio_tests PRIVATE
                     articulus::urdf ${ARTICULUS_PINOCCHIO_TARGET}
                 )
                 add_test(NAME articulus_pinocchio_tests COMMAND articulus_pinocchio_tests)
+
+                if(EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
+                    add_executable(
+                        articulus_asset_pinocchio_tests tests/asset_pinocchio_tests.cpp)
+                    articulus_track_public_headers(articulus_asset_pinocchio_tests)
+                    target_compile_definitions(articulus_asset_pinocchio_tests PRIVATE
+                        ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
+                    target_link_libraries(articulus_asset_pinocchio_tests PRIVATE
+                        articulus::urdf ${ARTICULUS_PINOCCHIO_TARGET})
+                    add_test(NAME articulus_asset_pinocchio_tests
+                        COMMAND articulus_asset_pinocchio_tests)
+                endif()
             else()
                 message(STATUS "Pinocchio was not found; comparison tests will not be built")
             endif()

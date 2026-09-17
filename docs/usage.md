@@ -51,6 +51,33 @@ const articulus::Model<double> model = articulus::urdf::load_file("robot.urdf");
 
 URDF loading is optional and is not part of the dependency-free core.
 
+## Repository robot assets
+
+The repository includes URDF-only fixtures for A1, G1 (23 DoF), Go2, Panda,
+and Talos in `assets/urdf`. The example loads them through the same public
+parser API used by an application:
+
+```sh
+cmake -S . -B build-urdf-examples \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DARTICULUS_BUILD_EXAMPLES=ON \
+  -DARTICULUS_BUILD_URDF=ON
+cmake --build build-urdf-examples
+./build-urdf-examples/articulus_urdf_example --robot go2
+./build-urdf-examples/articulus_urdf_example --robot all --merge-fixed off
+```
+
+The example runs neutral configuration, FK, RNEA, and ABA for each selected
+robot. Fixed-connected links are merged by default and remain available as
+frames. No mesh files are bundled; visual and collision filenames stay in the
+URDF as metadata.
+
+Panda and Talos contain URDF mimic declarations. The current core model does
+not yet enforce dependent coordinates, so the fixture example opts into
+loading those declarations as independent coordinates with
+`UrdfOptions::allow_mimic_joints`. Use that option only when the application
+also handles the coupling or does not need it enforced.
+
 ## Shared state layout
 
 `BatchState<T>` is the host-side state container shared by the SIMD and CUDA
@@ -329,8 +356,8 @@ alias). RNEA and ABA are separate executables:
 ./build-bench/articulus_aba_benchmark --model arm --robots 32
 ```
 
-The arm is a small synthetic 7-DoF model. The Go2 case loads
-`tests/data/go2.urdf` through the optional private URDF parser and is available
+The arm is a small synthetic 7-DoF model. The Go2 case loads the canonical
+`assets/urdf/go2/go2.urdf` through the optional private URDF parser and is available
 when `ARTICULUS_BUILD_URDF=ON` (the default). Go2 uses valid configurations by
 default and accepts `--pose neutral|standing|crouched|all`; `standing` is the
 default. `all` runs every selected model and pose. Go2 fixed-joint components

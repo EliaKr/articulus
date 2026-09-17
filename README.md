@@ -79,17 +79,34 @@ cmake --build build-examples
 ./build-examples/articulus_simd_example
 ```
 
+Build the URDF robot example by enabling the private parser target:
+
+```sh
+cmake -S . -B build-urdf-examples \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DARTICULUS_BUILD_EXAMPLES=ON \
+  -DARTICULUS_BUILD_URDF=ON
+cmake --build build-urdf-examples
+./build-urdf-examples/articulus_urdf_example --robot all
+```
+
+The repository-local URDF fixtures are under [assets/urdf](assets/urdf). Only
+the URDF text is bundled; meshes are intentionally left for applications to
+resolve separately.
+
 Enable `-DARTICULUS_BUILD_CUDA=ON` to build and run the CUDA example as well.
 See [docs/usage.md](docs/usage.md) for the CUDA build, batch layouts, and
 benchmark commands.
 
-The optional benchmarks support a synthetic 7-DoF arm and the Go2 URDF through
-`--model arm|go2|all` (`chain` remains accepted as an alias). RNEA and ABA are
-separate host executables. Pinocchio, when enabled with
+The optional benchmarks support a synthetic 7-DoF arm plus the A1, G1, Go2,
+Panda, and Talos URDFs through `--model arm|a1|g1|go2|panda|talos|all`
+(`chain` remains accepted as an alias). RNEA and ABA are separate host
+executables. Pinocchio, when enabled with
 `-DARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON`, contributes only single-robot
-scalar CPU reference rows for both models; it is not linked into the CUDA
-benchmark. Go2 benchmarks use valid `neutral`, `standing`, or `crouched`
-poses; select one with `--pose` or run all with `--pose all`. Use
+scalar CPU reference rows for every selected model; it is not linked into the
+CUDA benchmark. All URDF assets use a valid neutral configuration; Go2 also
+has valid `standing` and `crouched` poses. Select one with `--pose` or run all
+available poses with `--pose all`. Use
 `--merge-fixed off` for a direct comparison against Pinocchio's unmerged URDF
 topology.
 

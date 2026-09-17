@@ -1,3 +1,4 @@
+#include "benchmark_assets.hpp"
 #include "benchmark_common.hpp"
 
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
@@ -5,10 +6,6 @@
 #endif
 
 #include <articulus/simd.hpp>
-
-#if defined(ARTICULUS_BENCHMARK_HAS_URDF)
-#include <articulus/io/urdf.hpp>
-#endif
 
 #include <algorithm>
 #include <iostream>
@@ -107,7 +104,10 @@ namespace
         Eigen::VectorXd v(pinocchio_model.nv);
         Eigen::VectorXd a(pinocchio_model.nv);
         Eigen::VectorXd tau(pinocchio_model.nv);
-        articulus::benchmarks::copy_state_to_pinocchio(source, q, v, a, tau);
+        articulus::benchmarks::copy_state_to_pinocchio(
+            articulus_model, pinocchio_model, source, q, v, a, tau);
+        const int first_velocity
+            = articulus::benchmarks::pinocchio_velocity_index(articulus_model, pinocchio_model, 0);
 
         std::cout << "\n"
                   << label << " [pose=" << pose << "] (" << pinocchio_model.nv << " DoF, "
@@ -115,8 +115,8 @@ namespace
                   << "backend      robots    algorithm           mode       time\n";
         double checksum = 0.0;
         const double compute = articulus::benchmarks::time_host(
-            [&] { return pinocchio::rnea(pinocchio_model, data, q, v, a)[0]; }, options.warmup,
-            options.iterations, checksum);
+            [&] { return pinocchio::rnea(pinocchio_model, data, q, v, a)[first_velocity]; },
+            options.warmup, options.iterations, checksum);
         articulus::benchmarks::print_result("Pinocchio", 1, "compute", "RNEA", compute, checksum);
     }
 #endif
@@ -137,27 +137,30 @@ namespace
         }
     }
 
-    void run_go2(const BenchmarkOptions& options)
+    void run_urdf_asset(
+        const BenchmarkOptions& options, const articulus::benchmarks::UrdfAsset& asset)
     {
 #if defined(ARTICULUS_BENCHMARK_HAS_URDF)
-        articulus::urdf::UrdfOptions urdf_options;
-        urdf_options.merge_fixed_joints = options.merge_fixed_joints;
-        const auto model = articulus::urdf::load_file(
-            std::string(ARTICULUS_BENCHMARK_GO2_URDF_PATH), urdf_options);
-        for (const std::string_view pose : articulus::benchmarks::selected_poses(options, true)) {
-            articulus::benchmarks::print_model_header("Articulus Go2", model, pose);
+        const auto model
+            = articulus::benchmarks::load_urdf_asset(asset, options.merge_fixed_joints);
+        const std::string label = "Articulus " + std::string(asset.name);
+        for (const std::string_view pose :
+            articulus::benchmarks::selected_poses(options, asset.name == "go2")) {
+            articulus::benchmarks::print_model_header(label.c_str(), model, pose);
             benchmark_cpu_rnea(options, model, pose);
             benchmark_simd_rnea<double, articulus::simd::native_width_v<double>>(
                 options, model, pose);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
-            static const pinocchio::Model pinocchio_model
-                = articulus::benchmarks::make_pinocchio_go2_model();
-            benchmark_pinocchio_rnea(options, "Pinocchio Go2", model, pinocchio_model, pose);
+            const auto pinocchio_model = articulus::benchmarks::make_pinocchio_urdf_model(
+                articulus::benchmarks::urdf_asset_path(asset));
+            const std::string pinocchio_label = "Pinocchio " + std::string(asset.name);
+            benchmark_pinocchio_rnea(
+                options, pinocchio_label.c_str(), model, pinocchio_model, pose);
 #endif
         }
 #else
         throw std::runtime_error(
-            "Go2 benchmark is unavailable; configure with ARTICULUS_BUILD_URDF=ON");
+            "URDF benchmark is unavailable; configure with ARTICULUS_BUILD_URDF=ON");
 #endif
     }
 
@@ -170,14 +173,17 @@ int main(int argc, char** argv)
         if (articulus::benchmarks::requests_arm(options)) {
             run_arm(options);
         }
-        if (articulus::benchmarks::requests_go2(options)) {
-#if defined(ARTICULUS_BENCHMARK_HAS_URDF)
-            run_go2(options);
-#else
-            if (options.model == "go2") {
-                run_go2(options);
+        for (const auto& asset : articulus::benchmarks::urdf_assets) {
+            if (!articulus::benchmarks::requests_model(options, asset.name)) {
+                continue;
             }
-            std::cout << "\nGo2 benchmark unavailable (ARTICULUS_BUILD_URDF=OFF)\n";
+#if defined(ARTICULUS_BENCHMARK_HAS_URDF)
+            run_urdf_asset(options, asset);
+#else
+            if (options.model == asset.name) {
+                throw std::runtime_error(
+                    "URDF benchmark is unavailable; configure with ARTICULUS_BUILD_URDF=ON");
+            }
 #endif
         }
     } catch (const std::exception& error) {

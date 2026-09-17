@@ -8,7 +8,7 @@ namespace articulus_test
 
     inline std::string go2_urdf_path()
     {
-        return std::string(ARTICULUS_TEST_DATA_DIR) + "/go2.urdf";
+        return std::string(ARTICULUS_ASSET_URDF_DIR) + "/go2/go2.urdf";
     }
 
     inline constexpr std::array<const char*, 29> go2_links = {

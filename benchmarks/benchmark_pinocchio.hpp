@@ -37,27 +37,68 @@ namespace articulus::benchmarks
         return model;
     }
 
-#if defined(ARTICULUS_BENCHMARK_HAS_URDF)
-    inline pinocchio::Model make_pinocchio_go2_model()
+    inline pinocchio::Model make_pinocchio_urdf_model(const std::string& path)
     {
         pinocchio::Model model;
-        pinocchio::urdf::buildModel(std::string(ARTICULUS_BENCHMARK_GO2_URDF_PATH), model);
+        pinocchio::urdf::buildModel(path, model);
         model.gravity.linear() = Eigen::Vector3d(0.0, 0.0, -9.81);
         return model;
     }
-#endif
 
     template <class T>
-    void copy_state_to_pinocchio(const BatchState<T>& source, Eigen::VectorXd& q,
-        Eigen::VectorXd& v, Eigen::VectorXd& a, Eigen::VectorXd& tau)
+    void copy_state_to_pinocchio(const Model<T>& model, const pinocchio::Model& pin_model,
+        const BatchState<T>& source, Eigen::VectorXd& q, Eigen::VectorXd& v, Eigen::VectorXd& a,
+        Eigen::VectorXd& tau)
     {
-        for (int coordinate = 0; coordinate < source.nq; ++coordinate) {
-            q[coordinate] = static_cast<double>(source.q_at(coordinate)[0]);
+        q.setZero();
+        v.setZero();
+        a.setZero();
+        tau.setZero();
+        bool has_joint_names = false;
+        for (int body = 1; body < model.num_bodies(); ++body) {
+            has_joint_names = has_joint_names || !model.joint_info()[body].name.empty();
         }
-        for (int coordinate = 0; coordinate < source.nv; ++coordinate) {
-            v[coordinate] = static_cast<double>(source.v_at(coordinate)[0]);
-            a[coordinate] = static_cast<double>(source.a_at(coordinate)[0]);
-            tau[coordinate] = static_cast<double>(source.tau_at(coordinate)[0]);
+        if (!has_joint_names) {
+            for (int coordinate = 0; coordinate < source.nq; ++coordinate) {
+                q[coordinate] = static_cast<double>(source.q_at(coordinate)[0]);
+            }
+            for (int coordinate = 0; coordinate < source.nv; ++coordinate) {
+                v[coordinate] = static_cast<double>(source.v_at(coordinate)[0]);
+                a[coordinate] = static_cast<double>(source.a_at(coordinate)[0]);
+                tau[coordinate] = static_cast<double>(source.tau_at(coordinate)[0]);
+            }
+            return;
+        }
+
+        for (int body = 1; body < model.num_bodies(); ++body) {
+            const int qi = model.q_index()[body];
+            const int vi = model.v_index()[body];
+            if (model.joint_info()[body].name.empty()) {
+                continue;
+            }
+            const pinocchio::JointIndex pin_joint
+                = pin_model.getJointId(model.joint_info()[body].name);
+            if (pin_joint >= static_cast<pinocchio::JointIndex>(pin_model.njoints)) {
+                continue;
+            }
+            if (qi >= 0) {
+                const int dimension = model.joint_models()[body].nq();
+                for (int coordinate = 0; coordinate < dimension; ++coordinate) {
+                    q[pin_model.idx_qs[pin_joint] + coordinate]
+                        = static_cast<double>(source.q_at(qi + coordinate)[0]);
+                }
+            }
+            if (vi >= 0) {
+                const int dimension = model.joint_models()[body].nv();
+                for (int coordinate = 0; coordinate < dimension; ++coordinate) {
+                    v[pin_model.idx_vs[pin_joint] + coordinate]
+                        = static_cast<double>(source.v_at(vi + coordinate)[0]);
+                    a[pin_model.idx_vs[pin_joint] + coordinate]
+                        = static_cast<double>(source.a_at(vi + coordinate)[0]);
+                    tau[pin_model.idx_vs[pin_joint] + coordinate]
+                        = static_cast<double>(source.tau_at(vi + coordinate)[0]);
+                }
+            }
         }
     }
 
@@ -69,6 +110,25 @@ namespace articulus::benchmarks
             throw std::runtime_error(
                 std::string(label) + " Pinocchio and Articulus dimensions differ");
         }
+    }
+
+    inline int pinocchio_velocity_index(
+        const Model<double>& model, const pinocchio::Model& pin_model, int articulus_index)
+    {
+        for (int body = 1; body < model.num_bodies(); ++body) {
+            const int vi = model.v_index()[body];
+            const int dimension = model.joint_models()[body].nv();
+            if (vi < 0 || articulus_index < vi || articulus_index >= vi + dimension) {
+                continue;
+            }
+            if (model.joint_info()[body].name.empty()) {
+                return articulus_index;
+            }
+            const pinocchio::JointIndex pin_joint
+                = pin_model.getJointId(model.joint_info()[body].name);
+            return pin_model.idx_vs[pin_joint] + articulus_index - vi;
+        }
+        return articulus_index;
     }
 
 } // namespace articulus::benchmarks

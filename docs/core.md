@@ -385,9 +385,11 @@ link frame.
 The parser validates XML structure, link names, root topology, joint references,
 supported joint types, finite numeric attributes, inertial structure, joint
 limits, dynamics values, duplicate parent/joint relationships, and non-zero axes
-for scalar-axis and planar joints. Mimic joints are rejected explicitly because
-the current model has no dependency-coordinate representation. URDF parsing is
-not part of the dependency-free core and can be disabled with
+for scalar-axis and planar joints. Mimic joints are rejected by default because
+the current model has no dependency-coordinate representation. Set
+`UrdfOptions::allow_mimic_joints` to load them as independent coordinates; the
+source relation is then informational and is not enforced by algorithms. URDF
+parsing is not part of the dependency-free core and can be disabled with
 `ARTICULUS_BUILD_URDF=OFF`.
 
 `UrdfOptions::merge_fixed_joints` defaults to `true`. Each connected component
@@ -403,7 +405,7 @@ to preserve one model body per URDF link.
 ## Current deliberate limits
 
 The initial core does not yet provide CRBA, constraint/contact dynamics, limit
-enforcement, mimic joints, user-defined joint types, or a static/AOT model
+enforcement of mimic relationships, user-defined joint types, or a static/AOT model
 specialization. The CPU `simd::Batch`/`simd::Workspace` and CUDA `Batch` APIs
 are the current production batched paths. They intentionally share
 `BatchState` layouts and state-transfer names while keeping their execution
@@ -419,9 +421,14 @@ The tests are split so core correctness never depends on an external reference:
   mass-matrix identities, invalid model operations, and edge dimensions.
 * `articulus_urdf_tests` covers valid models plus malformed XML and invalid graph
   and attribute cases.
+* `articulus_asset_tests` loads the repository's A1, G1, Go2, Panda, and Talos
+  URDF fixtures and checks neutral validity, merged/unmerged dimensions, FK,
+  RNEA, and ABA.
 * `articulus_pinocchio_tests` is optional and compares valid URDF models,
   manifold joints, randomized scalar chains, FK, RNEA, and local/world Jacobians
   against a private static reference build.
+* `articulus_asset_pinocchio_tests` repeats FK, RNEA, and ABA comparisons for
+  all five repository robot fixtures using joint-name mappings.
 
 Run the dependency-free checks with:
 

@@ -19,6 +19,12 @@ namespace articulus::urdf
         bool add_visual_frames { true };
         bool add_collision_frames { true };
         bool add_inertial_frames { false };
+
+        // The core model currently has independent joint coordinates only.
+        // When enabled, mimic declarations are accepted and their source
+        // relation remains informational; the dependent coordinate is not
+        // enforced by the algorithms yet.
+        bool allow_mimic_joints { false };
     };
 
     // URDF loading is intentionally kept outside the dependency-free core. The
