@@ -199,8 +199,8 @@ Source: [`cuda/kinematics_tests.cu`](cuda/kinematics_tests.cu)
   velocities, and accelerations on a mixed SO(3)/SE(3) model with external
   forces. It exercises the standalone body and frame propagation calls as well
   as the combined paths, in local and world representations, and compares
-  local/world frame Jacobians, local body Jacobians, RNEA, and ABA; it also
-  checks automatic versus explicit launch configuration.
+  local/world frame Jacobians, local/world body Jacobians, RNEA, and ABA; it
+  also checks automatic versus explicit launch configuration.
 
 ### RNEA
 

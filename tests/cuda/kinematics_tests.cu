@@ -279,6 +279,15 @@ void test_cuda_kinematics_and_rnea()
     std::vector<float> device_body_jacobian(static_cast<std::size_t>(6) * model.nv() * batch_size);
     device_batch.download_jacobian(device_body_jacobian);
 
+    articulus::cuda::body_jacobian(device_model, device_batch, 2, articulus::ReferenceFrame::World);
+    const cudaError_t world_body_jacobian_sync_status = cudaDeviceSynchronize();
+    if (world_body_jacobian_sync_status != cudaSuccess) {
+        throw std::runtime_error(cudaGetErrorString(world_body_jacobian_sync_status));
+    }
+    std::vector<float> device_world_body_jacobian(
+        static_cast<std::size_t>(6) * model.nv() * batch_size);
+    device_batch.download_jacobian(device_world_body_jacobian);
+
     device_batch.set_launch_config({ 64 });
     articulus::cuda::rnea(device_model, device_batch);
     const cudaError_t explicit_sync_status = cudaDeviceSynchronize();
@@ -434,6 +443,20 @@ void test_cuda_kinematics_and_rnea()
                         + env];
                 expect_near(actual, expected_body_jacobian[6 * column + row], 3e-4F,
                     "CUDA body Jacobian differs from CPU");
+            }
+        }
+
+        float expected_world_body_jacobian[54] { };
+        articulus::body_jacobian(model, host_workspace, q, 2, expected_world_body_jacobian,
+            articulus::ReferenceFrame::World);
+        for (int column = 0; column < model.nv(); ++column) {
+            for (int row = 0; row < 6; ++row) {
+                const float actual
+                    = device_world_body_jacobian[(static_cast<std::size_t>(6) * column + row)
+                            * batch_size
+                        + env];
+                expect_near(actual, expected_world_body_jacobian[6 * column + row], 3e-4F,
+                    "CUDA world body Jacobian differs from CPU");
             }
         }
     }
