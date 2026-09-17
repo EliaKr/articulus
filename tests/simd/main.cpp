@@ -28,6 +28,12 @@ namespace articulus_test::simd_batch_sizes
 {
     void run();
 }
+#if defined(ARTICULUS_SIMD_HAS_URDF_ASSETS)
+namespace articulus_test::simd_assets
+{
+    void run();
+}
+#endif
 
 int main()
 {
@@ -40,5 +46,8 @@ int main()
             { "ABA", &articulus_test::simd_aba::run },
             { "batch facade and views", &articulus_test::simd_batch::run },
             { "batch-size boundaries", &articulus_test::simd_batch_sizes::run },
+#if defined(ARTICULUS_SIMD_HAS_URDF_ASSETS)
+            { "representative URDF assets", &articulus_test::simd_assets::run },
+#endif
         });
 }

@@ -182,6 +182,15 @@ Source: [`simd/batch_size_tests.cpp`](simd/batch_size_tests.cpp)
   kinematics, dynamics, configuration algorithms, and scalar-reference
   agreement.
 
+### Representative URDF assets
+
+Source: [`simd/asset_tests.cpp`](simd/asset_tests.cpp)
+
+- `test_asset` (instantiated for `float` and `double`) loads the Go2 and Panda
+  assets, exercises Go2's free-floating standing pose and Panda's fixed-base
+  7-DoF arm, and compares SIMD FK, frame propagation, velocities,
+  accelerations, RNEA, and ABA with scalar references over a tail batch.
+
 ## CUDA backend
 
 The CUDA algorithm and metadata cases below are instantiated for both
@@ -244,6 +253,16 @@ Source: [`cuda/batch_size_tests.cu`](cuda/batch_size_tests.cu)
 - `test_cuda_batch_size_boundaries` checks zero, short, launch-boundary, and
   one-element-tail batches for kinematics, Jacobians, RNEA, ABA, and all CUDA
   configuration entry points, with float/double scalar-reference comparisons.
+
+### Representative URDF assets
+
+Source: [`cuda/asset_tests.cu`](cuda/asset_tests.cu)
+
+- `test_asset` (instantiated for `float` and `double`) loads the Go2 and Panda
+  assets, exercises Go2's free-floating standing pose and Panda's fixed-base
+  7-DoF arm, and compares CUDA FK, frame propagation, velocities,
+  accelerations, RNEA, ABA, and representative body/frame Jacobians with
+  scalar references.
 
 ## URDF parser and model integration
 

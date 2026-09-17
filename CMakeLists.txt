@@ -355,8 +355,15 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/aba_tests.cpp
             tests/simd/batch_tests.cpp
             tests/simd/batch_size_tests.cpp)
-        articulus_track_public_headers(articulus_simd_tests)
         target_link_libraries(articulus_simd_tests PRIVATE articulus)
+        if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
+            target_sources(articulus_simd_tests PRIVATE tests/simd/asset_tests.cpp)
+            target_compile_definitions(articulus_simd_tests PRIVATE
+                ARTICULUS_SIMD_HAS_URDF_ASSETS=1
+                ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
+            target_link_libraries(articulus_simd_tests PRIVATE articulus::urdf)
+        endif()
+        articulus_track_public_headers(articulus_simd_tests)
         add_test(NAME articulus_simd_tests COMMAND articulus_simd_tests)
         set_tests_properties(articulus_simd_tests PROPERTIES LABELS "simd")
     endif()
@@ -370,9 +377,16 @@ if(ARTICULUS_BUILD_TESTS)
             tests/cuda/kinematics_tests.cu
             tests/cuda/rnea_tests.cu
             tests/cuda/batch_size_tests.cu)
-        articulus_track_public_headers(articulus_cuda_tests)
         target_link_libraries(articulus_cuda_tests PRIVATE articulus::cuda)
         set_target_properties(articulus_cuda_tests PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+        if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
+            target_sources(articulus_cuda_tests PRIVATE tests/cuda/asset_tests.cu)
+            target_compile_definitions(articulus_cuda_tests PRIVATE
+                ARTICULUS_CUDA_HAS_URDF_ASSETS=1
+                ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
+            target_link_libraries(articulus_cuda_tests PRIVATE articulus::urdf)
+        endif()
+        articulus_track_public_headers(articulus_cuda_tests)
         add_test(NAME articulus_cuda_tests COMMAND articulus_cuda_tests)
         set_tests_properties(articulus_cuda_tests PROPERTIES SKIP_RETURN_CODE 77 LABELS "cuda")
     endif()
