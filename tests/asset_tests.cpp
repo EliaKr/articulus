@@ -92,6 +92,36 @@ namespace
             std::string(asset.name) + " fixed-joint merge changed DoF dimensions");
         expect(unmerged_model.num_bodies() >= model.num_bodies(),
             std::string(asset.name) + " fixed-joint merge increased body count");
+
+        articulus::urdf::UrdfOptions floating_options;
+        floating_options.allow_mimic_joints = true;
+        floating_options.free_floating_base = true;
+        const articulus::Model<double> floating_model
+            = articulus::urdf::load_file(asset_path(asset), floating_options);
+        expect(floating_model.nq() == model.nq() + 7 && floating_model.nv() == model.nv() + 6,
+            std::string(asset.name) + " free-floating dimensions");
+        expect(floating_model.num_bodies() == model.num_bodies() + 1,
+            std::string(asset.name) + " free-floating universe body count");
+
+        std::vector<double> floating_q(static_cast<std::size_t>(floating_model.nq()));
+        std::vector<double> floating_v(static_cast<std::size_t>(floating_model.nv()), 0.0);
+        std::vector<double> floating_a(static_cast<std::size_t>(floating_model.nv()), 0.0);
+        std::vector<double> floating_tau(static_cast<std::size_t>(floating_model.nv()));
+        std::vector<double> floating_recovered_a(static_cast<std::size_t>(floating_model.nv()));
+        std::vector<articulus::SE3<double>> floating_poses(
+            static_cast<std::size_t>(floating_model.num_bodies()));
+        articulus::Workspace<double> floating_workspace(floating_model);
+        articulus::neutral(floating_model, floating_q.data());
+        expect(articulus::is_configuration_valid(floating_model, floating_q.data()),
+            std::string(asset.name) + " free-floating neutral configuration is invalid");
+        articulus::forward_kinematics(
+            floating_model, floating_workspace, floating_q.data(), floating_poses.data());
+        articulus::rnea(floating_model, floating_workspace, floating_q.data(), floating_v.data(),
+            floating_a.data(), floating_tau.data());
+        articulus::aba(floating_model, floating_workspace, floating_q.data(), floating_v.data(),
+            floating_tau.data(), floating_recovered_a.data());
+        expect_finite(floating_tau, std::string(asset.name) + " free-floating RNEA failed");
+        expect_finite(floating_recovered_a, std::string(asset.name) + " free-floating ABA failed");
     }
 
 } // namespace

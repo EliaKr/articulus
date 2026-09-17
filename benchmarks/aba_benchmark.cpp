@@ -196,8 +196,8 @@ namespace
         const BenchmarkOptions& options, const articulus::benchmarks::UrdfAsset& asset)
     {
 #if defined(ARTICULUS_BENCHMARK_HAS_URDF)
-        const auto model
-            = articulus::benchmarks::load_urdf_asset(asset, options.merge_fixed_joints);
+        const auto model = articulus::benchmarks::load_urdf_asset(
+            asset, options.merge_fixed_joints, options.free_floating_base);
         const std::string label = "Articulus " + std::string(asset.name);
         for (const std::string_view pose :
             articulus::benchmarks::selected_poses(options, asset.name == "go2")) {
@@ -208,7 +208,7 @@ namespace
                 options, model, pose);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
             const auto pinocchio_model = articulus::benchmarks::make_pinocchio_urdf_model(
-                articulus::benchmarks::urdf_asset_path(asset));
+                articulus::benchmarks::urdf_asset_path(asset), options.free_floating_base);
             const std::string pinocchio_label = "Pinocchio " + std::string(asset.name);
             benchmark_pinocchio_aba(options, pinocchio_label.c_str(), model, pinocchio_model, pose);
 #endif

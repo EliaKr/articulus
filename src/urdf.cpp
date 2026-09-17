@@ -411,6 +411,14 @@ namespace articulus::urdf
             throw std::runtime_error("URDF contains no root link");
         }
 
+        bool has_explicit_root_floating_joint = false;
+        for (const JointRecord& joint : joints) {
+            if (joint.parent == links[root].name && joint.type == "floating") {
+                has_explicit_root_floating_joint = true;
+                break;
+            }
+        }
+
         struct Component
         {
             int anchor_link { -1 };
@@ -493,8 +501,23 @@ namespace articulus::urdf
 
         Model<double> result;
         std::vector<int> component_body(components.size(), -1);
-        const int root_body
-            = result.add_root(links[root].name, components[component_of[root]].inertia);
+        int root_body = -1;
+        if (options.free_floating_base && !has_explicit_root_floating_joint) {
+            std::string universe_name = "universe";
+            while (link_index.find(universe_name) != link_index.end()) {
+                universe_name += "#";
+            }
+            const int universe = result.add_root(std::move(universe_name));
+            JointInfo<double> floating_base_info;
+            // Match the conventional name used by the corresponding
+            // free-flyer model in comparison backends.
+            floating_base_info.name = "root_joint";
+            root_body = result.add_body(links[root].name, universe, JointModel<double>::se3(),
+                SE3<double>::identity(), components[component_of[root]].inertia,
+                std::move(floating_base_info));
+        } else {
+            root_body = result.add_root(links[root].name, components[component_of[root]].inertia);
+        }
         component_body[component_of[root]] = root_body;
 
         std::unordered_set<std::string> used_frame_names;

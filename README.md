@@ -90,6 +90,11 @@ cmake --build build-urdf-examples
 ./build-urdf-examples/articulus_urdf_example --robot all
 ```
 
+URDFs that omit a simulator-provided floating base can opt into one with
+`--free-floating-base on`, or directly through
+`UrdfOptions::free_floating_base`. Programmatic models use
+`Model::add_free_floating_base(...)`.
+
 The repository-local URDF fixtures are under [assets/urdf](assets/urdf). Only
 the URDF text is bundled; meshes are intentionally left for applications to
 resolve separately.
@@ -109,6 +114,8 @@ has valid `standing` and `crouched` poses. Select one with `--pose` or run all
 available poses with `--pose all`. Use
 `--merge-fixed off` for a direct comparison against Pinocchio's unmerged URDF
 topology.
+For floating-root benchmarks, add `--free-floating-base on`; the host
+Pinocchio row then uses a free-flyer too.
 
 Release builds use `-O3` (or `/O2` with MSVC) and, by default, host-native
 CPU instructions (`-march=native` with GCC/Clang-family compilers). This is
@@ -268,7 +275,7 @@ prismatic and screw joints; `(translation[3])` for 3D translation; `(rotation,
 translation)` for cylindrical joints;
 `(translation[2], angle)` for `SE(2)`; a unit quaternion in `(w, x, y, z)`
 order for `SO(3)`; and
-`(translation[3], quaternion[4])` for `SE(3)`. Tangent storage uses the
+`(quaternion[w,x,y,z], translation[3])` for `SE(3)`. Tangent storage uses the
 matching scalar, linear, or angular-plus-linear layouts; in particular,
 `SE(2)` uses `(angular_z, linear_x, linear_y)`, while `SO(3)` and `SE(3)` use
 `(angular[3])` and `(angular[3], linear[3])`. Pinocchio comparisons remap these

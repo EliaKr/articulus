@@ -550,8 +550,8 @@ namespace
                 = { random.uniform(-1.0, 1.0), random.uniform(-1.0, 1.0), random.uniform(-pi, pi) };
             const articulus::Quaternion<T> se3_q
                 = articulus::Quaternion<T>::exp(random.axis() * random.uniform(-pi, pi));
-            const T se3_configuration[] = { random.uniform(-1.0, 1.0), random.uniform(-1.0, 1.0),
-                random.uniform(-1.0, 1.0), se3_q.w, se3_q.x, se3_q.y, se3_q.z };
+            const T se3_configuration[] = { se3_q.w, se3_q.x, se3_q.y, se3_q.z,
+                random.uniform(-1.0, 1.0), random.uniform(-1.0, 1.0), random.uniform(-1.0, 1.0) };
             T next_so3[4] { };
             T difference_so3[3] { };
             so3.integrate(so3_configuration, so3_v, 0.01, next_so3);

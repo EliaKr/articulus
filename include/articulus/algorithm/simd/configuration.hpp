@@ -121,7 +121,7 @@ namespace articulus::simd
                 q_next[2] = packed_so2_log(q[2] + angle_increment);
             } else if constexpr (std::is_same_v<Joint, SE3Joint<T>>) {
                 const PackedQuaternion<T, Width> current = packed_quaternion_normalized(
-                    PackedQuaternion<T, Width> { q[3], q[4], q[5], q[6] });
+                    PackedQuaternion<T, Width> { q[0], q[1], q[2], q[3] });
                 const PackedVec3<T, Width> angular { v[0] * dt, v[1] * dt, v[2] * dt };
                 const PackedVec3<T, Width> local_translation { v[3] * dt, v[4] * dt, v[5] * dt };
                 const PackedVec3<T, Width> translated
@@ -129,13 +129,13 @@ namespace articulus::simd
                 const Mat3<P> rotation = packed_quaternion_matrix(current);
                 const PackedVec3<T, Width> world_translation = rotation * translated;
                 const PackedQuaternion<T, Width> next = current * packed_quaternion_exp(angular);
-                q_next[0] = q[0] + world_translation.x;
-                q_next[1] = q[1] + world_translation.y;
-                q_next[2] = q[2] + world_translation.z;
-                q_next[3] = next.w;
-                q_next[4] = next.x;
-                q_next[5] = next.y;
-                q_next[6] = next.z;
+                q_next[0] = next.w;
+                q_next[1] = next.x;
+                q_next[2] = next.y;
+                q_next[3] = next.z;
+                q_next[4] = q[4] + world_translation.x;
+                q_next[5] = q[5] + world_translation.y;
+                q_next[6] = q[6] + world_translation.z;
             } else {
                 static_assert(
                     std::is_same_v<Joint, FixedJoint<T>>, "Unhandled SIMD joint configuration");
@@ -182,14 +182,14 @@ namespace articulus::simd
                 tangent[1] = value.linear.x;
                 tangent[2] = value.linear.y;
             } else if constexpr (std::is_same_v<Joint, SE3Joint<T>>) {
-                const PackedQuaternion<T, Width> from { q_from[3], q_from[4], q_from[5],
-                    q_from[6] };
-                const PackedQuaternion<T, Width> to { q_to[3], q_to[4], q_to[5], q_to[6] };
+                const PackedQuaternion<T, Width> from { q_from[0], q_from[1], q_from[2],
+                    q_from[3] };
+                const PackedQuaternion<T, Width> to { q_to[0], q_to[1], q_to[2], q_to[3] };
                 const PackedQuaternion<T, Width> from_normalized
                     = packed_quaternion_normalized(from);
                 const Mat3<P> from_rotation = packed_quaternion_matrix(from_normalized);
-                const PackedVec3<T, Width> delta_translation { q_to[0] - q_from[0],
-                    q_to[1] - q_from[1], q_to[2] - q_from[2] };
+                const PackedVec3<T, Width> delta_translation { q_to[4] - q_from[4],
+                    q_to[5] - q_from[5], q_to[6] - q_from[6] };
                 const PackedVec3<T, Width> relative_translation
                     = from_rotation.transpose() * delta_translation;
                 const Twist6<P> value

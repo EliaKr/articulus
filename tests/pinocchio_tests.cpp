@@ -687,13 +687,13 @@ namespace
             ball_rotation.x,
             ball_rotation.y,
             ball_rotation.z,
-            0.6,
-            -0.3,
-            0.8,
             free_rotation.w,
             free_rotation.x,
             free_rotation.y,
             free_rotation.z,
+            0.6,
+            -0.3,
+            0.8,
         };
         const T v[] = { 0.3, -0.2, 0.1, 0.4, -0.1, 0.2, 0.15, 0.25, -0.35 };
         const T a[] = { -0.2, 0.1, 0.25, -0.3, 0.2, -0.15, 0.1, -0.25, 0.2 };

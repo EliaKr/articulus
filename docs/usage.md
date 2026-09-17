@@ -51,6 +51,34 @@ const articulus::Model<double> model = articulus::urdf::load_file("robot.urdf");
 
 URDF loading is optional and is not part of the dependency-free core.
 
+For a robot whose URDF omits its simulator-provided floating base, request an
+SE(3) base while loading:
+
+```cpp
+articulus::urdf::UrdfOptions options;
+options.free_floating_base = true;
+const articulus::Model<double> model
+    = articulus::urdf::load_file("robot.urdf", options);
+```
+
+For programmatically constructed models, use the corresponding convenience
+function. It creates the fixed universe at body zero and returns the physical
+base body at body one:
+
+```cpp
+articulus::Model<double> model;
+const auto base_inertia = articulus::SpatialInertia<double>::from_com(
+    5.0, {0.0, 0.0, 0.0}, articulus::Mat3<double>::identity());
+const int base = model.add_free_floating_base("base", base_inertia);
+model.add_body("link", base, articulus::JointModel<double>::revolute({0.0, 0.0, 1.0}),
+    articulus::SE3<double>::identity());
+```
+
+The base contributes seven configuration coordinates and six tangent,
+velocity, and acceleration coordinates. Its Articulus configuration layout is
+`(quaternion[w,x,y,z], translation[3])`, and its tangent layout is
+`(angular[3], linear[3])`.
+
 ## Repository robot assets
 
 The repository includes URDF-only fixtures for A1, G1 (23 DoF), Go2, Panda,
@@ -364,6 +392,29 @@ default. `all` runs every selected model and pose. Go2 fixed-joint components
 are merged by default; use `--merge-fixed off` to benchmark the original URDF
 topology and compare directly with Pinocchio's unmerged URDF model.
 
+To benchmark a floating-root model, add `--free-floating-base on`. This
+synthesizes an `SE(3)` root for URDFs that do not declare one; the base adds
+seven configuration values (`w,x,y,z,tx,ty,tz`) and six tangent values
+(`angular[3],linear[3]`). For example:
+
+```sh
+./build-bench-go2/articulus_rnea_benchmark --model go2 --pose standing \
+  --robots 32 --merge-fixed off --free-floating-base on
+./build-bench-go2/articulus_aba_benchmark --model go2 --pose standing \
+  --robots 32 --merge-fixed off --free-floating-base on
+```
+
+With CUDA enabled, use the same flag on the CUDA benchmark:
+
+```sh
+./build-bench-cuda/articulus_cuda_benchmark --model go2 --pose standing \
+  --robots 4096 --merge-fixed off --free-floating-base on
+```
+
+The host Pinocchio rows automatically use a free-flyer when this option is
+enabled. Pinocchio remains a single-robot reference; SIMD and CUDA run the
+Articulus batch path.
+
 For a build including the Go2 case and the optional single-robot Pinocchio
 reference rows:
 
@@ -408,8 +459,8 @@ cmake --build build-bench-cuda
 
 When the CUDA benchmark is configured with `ARTICULUS_BUILD_URDF=ON`, it
 accepts the same `--model arm|go2|all` selector and runs the Go2 case with the
-same batch size. It also accepts `--pose neutral|standing|crouched|all` and
-`--merge-fixed on|off`. Pinocchio is
+same batch size. It also accepts `--pose neutral|standing|crouched|all`,
+`--merge-fixed on|off`, and `--free-floating-base on|off`. Pinocchio is
 intentionally used only by the host benchmark for one scalar robot; it is a
 reference implementation, not a SIMD or CUDA batch backend.
 

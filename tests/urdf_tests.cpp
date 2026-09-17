@@ -436,7 +436,7 @@ int main()
             "URDF floating joint dimensions");
         const auto rotation = articulus::Quaternion<double>::exp({ 0.1, -0.2, 0.3 });
         const double floating_q[]
-            = { 0.4, -0.5, 0.6, rotation.w, rotation.x, rotation.y, rotation.z };
+            = { rotation.w, rotation.x, rotation.y, rotation.z, 0.4, -0.5, 0.6 };
         articulus::Workspace<double> floating_workspace(floating_model);
         articulus::SE3<double> floating_pose[2];
         articulus::forward_kinematics(
@@ -444,6 +444,47 @@ int main()
         expect_near(floating_pose[1].translation.x, 0.5, 1e-12, "URDF floating FK x");
         expect_near(floating_pose[1].translation.y, -0.3, 1e-12, "URDF floating FK y");
         expect_near(floating_pose[1].translation.z, 0.9, 1e-12, "URDF floating FK z");
+
+        articulus::urdf::UrdfOptions synthesized_floating_options;
+        synthesized_floating_options.free_floating_base = true;
+        synthesized_floating_options.add_visual_frames = false;
+        synthesized_floating_options.add_collision_frames = false;
+        const auto synthesized_floating_model
+            = articulus::urdf::parse(robot_xml, synthesized_floating_options);
+        expect(synthesized_floating_model.num_bodies() == 4 && synthesized_floating_model.nq() == 9
+                && synthesized_floating_model.nv() == 8,
+            "URDF synthesized floating base dimensions");
+        expect(synthesized_floating_model.body_index("base") == 1
+                && synthesized_floating_model.parent()[1] == 0
+                && synthesized_floating_model.joint_models()[1].nq() == 7
+                && synthesized_floating_model.joint_models()[1].nv() == 6,
+            "URDF synthesized floating base topology");
+        expect(synthesized_floating_model.joint_info()[1].name == "root_joint",
+            "URDF synthesized floating base joint name");
+        std::vector<double> synthesized_q(
+            static_cast<std::size_t>(synthesized_floating_model.nq()));
+        articulus::zero(synthesized_floating_model, synthesized_q.data());
+        synthesized_q[4] = 0.4;
+        synthesized_q[5] = -0.5;
+        synthesized_q[6] = 0.6;
+        std::vector<articulus::SE3<double>> synthesized_poses(
+            static_cast<std::size_t>(synthesized_floating_model.num_bodies()));
+        articulus::Workspace<double> synthesized_workspace(synthesized_floating_model);
+        articulus::forward_kinematics(synthesized_floating_model, synthesized_workspace,
+            synthesized_q.data(), synthesized_poses.data());
+        expect_near(
+            synthesized_poses[1].translation.x, 0.4, 1e-12, "URDF synthesized floating FK x");
+        expect_near(
+            synthesized_poses[1].translation.y, -0.5, 1e-12, "URDF synthesized floating FK y");
+        expect_near(
+            synthesized_poses[1].translation.z, 0.6, 1e-12, "URDF synthesized floating FK z");
+
+        const auto explicit_floating_with_option
+            = articulus::urdf::parse(floating_robot_xml, synthesized_floating_options);
+        expect(explicit_floating_with_option.num_bodies() == 2
+                && explicit_floating_with_option.nq() == 7
+                && explicit_floating_with_option.nv() == 6,
+            "URDF explicit floating base was duplicated");
 
         const auto metadata_model = articulus::urdf::parse(metadata_robot_xml);
         expect(metadata_model.nq() == 13 && metadata_model.nv() == 12,

@@ -6,6 +6,7 @@
 #include <iomanip>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -16,9 +17,10 @@ namespace
     {
         std::string_view robot { "all" };
         bool merge_fixed_joints { true };
+        bool free_floating_base { false };
     };
 
-    bool parse_bool(std::string_view value)
+    bool parse_bool(std::string_view value, std::string_view option)
     {
         if (value == "on" || value == "true" || value == "1") {
             return true;
@@ -26,7 +28,7 @@ namespace
         if (value == "off" || value == "false" || value == "0") {
             return false;
         }
-        throw std::invalid_argument("--merge-fixed must be on or off");
+        throw std::invalid_argument(std::string(option) + " must be on or off");
     }
 
     Options parse_options(int argc, char** argv)
@@ -37,10 +39,12 @@ namespace
             if (argument == "--robot" && index + 1 < argc) {
                 options.robot = argv[++index];
             } else if (argument == "--merge-fixed" && index + 1 < argc) {
-                options.merge_fixed_joints = parse_bool(argv[++index]);
+                options.merge_fixed_joints = parse_bool(argv[++index], "--merge-fixed");
+            } else if (argument == "--free-floating-base" && index + 1 < argc) {
+                options.free_floating_base = parse_bool(argv[++index], "--free-floating-base");
             } else if (argument == "--help") {
                 std::cout << "Usage: articulus_urdf_example [--robot NAME|all] "
-                             "[--merge-fixed on|off]\n"
+                             "[--merge-fixed on|off] [--free-floating-base on|off]\n"
                              "NAME is one of: a1, g1, go2, panda, talos.\n";
                 std::exit(EXIT_SUCCESS);
             } else {
@@ -55,6 +59,7 @@ namespace
         articulus::urdf::UrdfOptions urdf_options;
         urdf_options.merge_fixed_joints = options.merge_fixed_joints;
         urdf_options.allow_mimic_joints = true;
+        urdf_options.free_floating_base = options.free_floating_base;
         const std::string path = articulus::examples::urdf_asset_path(asset);
         const articulus::Model<double> model = articulus::urdf::load_file(path, urdf_options);
 

@@ -109,6 +109,21 @@ namespace articulus
                 SpatialTransform<T>::identity(), root_inertia, JointInfo<T> { });
         }
 
+        // Add a fixed universe followed by a free-floating SE(3) base. The
+        // returned index is the physical base body; the universe remains at
+        // index zero so all models keep the same root-body convention.
+        int add_free_floating_base(std::string name = "base",
+            const SpatialInertia<T>& base_inertia = SpatialInertia<T> { },
+            JointInfo<T> joint_info = JointInfo<T> { })
+        {
+            if (!parent_.empty()) {
+                throw std::logic_error("Articulus models may only have one root");
+            }
+            const int universe = add_root();
+            return add_body(std::move(name), universe, JointModel<T>::se3(), SE3<T>::identity(),
+                base_inertia, std::move(joint_info));
+        }
+
         int add_body(std::string name, int parent, const JointModel<T>& joint,
             const SE3<T>& child_to_parent_at_zero,
             const SpatialInertia<T>& inertia = SpatialInertia<T> { },

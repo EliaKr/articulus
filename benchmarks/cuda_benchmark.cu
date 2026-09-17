@@ -24,6 +24,8 @@ namespace
         std::string model { "all" };
         std::string pose { "standing" };
         bool merge_fixed_joints { true };
+        bool free_floating_base { false };
+        int threads_per_block { articulus::cuda::LaunchConfig::automatic };
     };
 
     int parse_positive(const char* value, const char* name)
@@ -75,10 +77,15 @@ namespace
                 }
             } else if (argument == "--merge-fixed" && index + 1 < argc) {
                 options.merge_fixed_joints = parse_bool(argv[++index], "--merge-fixed");
+            } else if (argument == "--free-floating-base" && index + 1 < argc) {
+                options.free_floating_base = parse_bool(argv[++index], "--free-floating-base");
+            } else if (argument == "--threads" && index + 1 < argc) {
+                options.threads_per_block = parse_positive(argv[++index], "--threads");
             } else if (argument == "--help") {
                 std::cout << "Options: --model arm|a1|g1|go2|panda|talos|all "
                              "--pose neutral|standing|crouched|all --robots N --warmup N "
-                             "--iterations N --merge-fixed on|off\n";
+                             "--iterations N --merge-fixed on|off "
+                             "--free-floating-base on|off --threads N\n";
                 std::exit(EXIT_SUCCESS);
             } else {
                 throw std::invalid_argument("unknown or incomplete benchmark option");
@@ -139,8 +146,11 @@ namespace
         const articulus::Model<double>& host_model, std::string_view pose)
     {
         articulus::cuda::DeviceModel<double> device_model(host_model);
-        articulus::cuda::Batch<double> batch(
-            device_model, options.robots, articulus::cuda::LaunchConfig::automatic_config());
+        const articulus::cuda::LaunchConfig launch_config
+            = options.threads_per_block == articulus::cuda::LaunchConfig::automatic
+            ? articulus::cuda::LaunchConfig::automatic_config()
+            : articulus::cuda::LaunchConfig { options.threads_per_block };
+        articulus::cuda::Batch<double> batch(device_model, options.robots, launch_config);
         articulus::BatchState<double> source(host_model, options.robots);
         articulus::BatchState<double> destination(host_model, options.robots);
         articulus::benchmarks::fill_state(host_model, source, pose);
@@ -208,8 +218,8 @@ int main(int argc, char** argv)
                 continue;
             }
 #if defined(ARTICULUS_BENCHMARK_HAS_URDF)
-            const auto host_model
-                = articulus::benchmarks::load_urdf_asset(asset, options.merge_fixed_joints);
+            const auto host_model = articulus::benchmarks::load_urdf_asset(
+                asset, options.merge_fixed_joints, options.free_floating_base);
             const std::string label = "Articulus " + std::string(asset.name);
             for (const std::string_view pose :
                 articulus::benchmarks::selected_poses(options.pose, asset.name == "go2")) {

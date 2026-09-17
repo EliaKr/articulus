@@ -37,10 +37,15 @@ namespace articulus::benchmarks
         return model;
     }
 
-    inline pinocchio::Model make_pinocchio_urdf_model(const std::string& path)
+    inline pinocchio::Model make_pinocchio_urdf_model(
+        const std::string& path, bool free_floating_base = false)
     {
         pinocchio::Model model;
-        pinocchio::urdf::buildModel(path, model);
+        if (free_floating_base) {
+            pinocchio::urdf::buildModel(path, pinocchio::JointModelFreeFlyer(), model);
+        } else {
+            pinocchio::urdf::buildModel(path, model);
+        }
         model.gravity.linear() = Eigen::Vector3d(0.0, 0.0, -9.81);
         return model;
     }
@@ -83,20 +88,54 @@ namespace articulus::benchmarks
             }
             if (qi >= 0) {
                 const int dimension = model.joint_models()[body].nq();
-                for (int coordinate = 0; coordinate < dimension; ++coordinate) {
-                    q[pin_model.idx_qs[pin_joint] + coordinate]
-                        = static_cast<double>(source.q_at(qi + coordinate)[0]);
+                if (body == 1 && dimension == 7 && model.joint_models()[body].nv() == 6) {
+                    q[pin_model.idx_qs[pin_joint] + 0]
+                        = static_cast<double>(source.q_at(qi + 4)[0]);
+                    q[pin_model.idx_qs[pin_joint] + 1]
+                        = static_cast<double>(source.q_at(qi + 5)[0]);
+                    q[pin_model.idx_qs[pin_joint] + 2]
+                        = static_cast<double>(source.q_at(qi + 6)[0]);
+                    q[pin_model.idx_qs[pin_joint] + 3]
+                        = static_cast<double>(source.q_at(qi + 1)[0]);
+                    q[pin_model.idx_qs[pin_joint] + 4]
+                        = static_cast<double>(source.q_at(qi + 2)[0]);
+                    q[pin_model.idx_qs[pin_joint] + 5]
+                        = static_cast<double>(source.q_at(qi + 3)[0]);
+                    q[pin_model.idx_qs[pin_joint] + 6]
+                        = static_cast<double>(source.q_at(qi + 0)[0]);
+                } else {
+                    for (int coordinate = 0; coordinate < dimension; ++coordinate) {
+                        q[pin_model.idx_qs[pin_joint] + coordinate]
+                            = static_cast<double>(source.q_at(qi + coordinate)[0]);
+                    }
                 }
             }
             if (vi >= 0) {
                 const int dimension = model.joint_models()[body].nv();
-                for (int coordinate = 0; coordinate < dimension; ++coordinate) {
-                    v[pin_model.idx_vs[pin_joint] + coordinate]
-                        = static_cast<double>(source.v_at(vi + coordinate)[0]);
-                    a[pin_model.idx_vs[pin_joint] + coordinate]
-                        = static_cast<double>(source.a_at(vi + coordinate)[0]);
-                    tau[pin_model.idx_vs[pin_joint] + coordinate]
-                        = static_cast<double>(source.tau_at(vi + coordinate)[0]);
+                if (body == 1 && dimension == 6) {
+                    for (int coordinate = 0; coordinate < 3; ++coordinate) {
+                        v[pin_model.idx_vs[pin_joint] + coordinate]
+                            = static_cast<double>(source.v_at(vi + 3 + coordinate)[0]);
+                        a[pin_model.idx_vs[pin_joint] + coordinate]
+                            = static_cast<double>(source.a_at(vi + 3 + coordinate)[0]);
+                        tau[pin_model.idx_vs[pin_joint] + coordinate]
+                            = static_cast<double>(source.tau_at(vi + 3 + coordinate)[0]);
+                        v[pin_model.idx_vs[pin_joint] + 3 + coordinate]
+                            = static_cast<double>(source.v_at(vi + coordinate)[0]);
+                        a[pin_model.idx_vs[pin_joint] + 3 + coordinate]
+                            = static_cast<double>(source.a_at(vi + coordinate)[0]);
+                        tau[pin_model.idx_vs[pin_joint] + 3 + coordinate]
+                            = static_cast<double>(source.tau_at(vi + coordinate)[0]);
+                    }
+                } else {
+                    for (int coordinate = 0; coordinate < dimension; ++coordinate) {
+                        v[pin_model.idx_vs[pin_joint] + coordinate]
+                            = static_cast<double>(source.v_at(vi + coordinate)[0]);
+                        a[pin_model.idx_vs[pin_joint] + coordinate]
+                            = static_cast<double>(source.a_at(vi + coordinate)[0]);
+                        tau[pin_model.idx_vs[pin_joint] + coordinate]
+                            = static_cast<double>(source.tau_at(vi + coordinate)[0]);
+                    }
                 }
             }
         }
@@ -126,7 +165,11 @@ namespace articulus::benchmarks
             }
             const pinocchio::JointIndex pin_joint
                 = pin_model.getJointId(model.joint_info()[body].name);
-            return pin_model.idx_vs[pin_joint] + articulus_index - vi;
+            const int offset = articulus_index - vi;
+            if (body == 1 && dimension == 6) {
+                return pin_model.idx_vs[pin_joint] + (offset < 3 ? offset + 3 : offset - 3);
+            }
+            return pin_model.idx_vs[pin_joint] + offset;
         }
         return articulus_index;
     }

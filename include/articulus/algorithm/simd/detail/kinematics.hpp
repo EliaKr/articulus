@@ -112,8 +112,8 @@ namespace articulus::simd::detail
                 basis * PackedVec3 { q[0], q[1], P(T(0)) } };
         } else if constexpr (std::is_same_v<Joint, SE3Joint<T>>) {
             return { SO3<P>(packed_quaternion_matrix(
-                         PackedQuaternion<T, Width> { q[3], q[4], q[5], q[6] })),
-                PackedVec3 { q[0], q[1], q[2] } };
+                         PackedQuaternion<T, Width> { q[0], q[1], q[2], q[3] })),
+                PackedVec3 { q[4], q[5], q[6] } };
         } else {
             static_assert(std::is_same_v<Joint, FixedJoint<T>>, "Unhandled SIMD FK joint");
         }

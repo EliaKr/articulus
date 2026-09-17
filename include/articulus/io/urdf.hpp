@@ -25,6 +25,11 @@ namespace articulus::urdf
         // relation remains informational; the dependent coordinate is not
         // enforced by the algorithms yet.
         bool allow_mimic_joints { false };
+
+        // Replace the implicit fixed root with an SE(3) free-floating base.
+        // An explicit floating joint at the URDF root is preserved and does
+        // not cause a second floating joint to be inserted.
+        bool free_floating_base { false };
     };
 
     // URDF loading is intentionally kept outside the dependency-free core. The

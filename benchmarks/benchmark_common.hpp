@@ -24,6 +24,7 @@ namespace articulus::benchmarks
         std::string model { "all" };
         std::string pose { "standing" };
         bool merge_fixed_joints { true };
+        bool free_floating_base { false };
     };
 
     inline int parse_positive(const char* value, const char* name)
@@ -75,10 +76,13 @@ namespace articulus::benchmarks
                 }
             } else if (argument == "--merge-fixed" && index + 1 < argc) {
                 options.merge_fixed_joints = parse_bool(argv[++index], "--merge-fixed");
+            } else if (argument == "--free-floating-base" && index + 1 < argc) {
+                options.free_floating_base = parse_bool(argv[++index], "--free-floating-base");
             } else if (argument == "--help") {
                 std::cout << "Options: --model arm|a1|g1|go2|panda|talos|all "
                              "--pose neutral|standing|crouched|all --robots N --warmup N "
-                             "--iterations N --merge-fixed on|off\n";
+                             "--iterations N --merge-fixed on|off "
+                             "--free-floating-base on|off\n";
                 std::exit(EXIT_SUCCESS);
             } else {
                 throw std::invalid_argument("unknown or incomplete benchmark option");
@@ -137,6 +141,12 @@ namespace articulus::benchmarks
             const T thigh = pose == "standing" ? T(0.8) : T(1.1);
             const T calf = pose == "standing" ? T(-1.5) : T(-2.15);
             std::vector<T> values(q, q + model.nq());
+            if (model.num_bodies() > 1 && model.q_index()[1] >= 0
+                && model.joint_models()[1].nq() == 7 && model.joint_models()[1].nv() == 6) {
+                const int base_q = model.q_index()[1];
+                values[static_cast<std::size_t>(base_q + 6)]
+                    = pose == "standing" ? T(0.35) : T(0.25);
+            }
             for (const char* leg : { "FL", "FR", "RL", "RR" }) {
                 set_go2_joint(model, values, std::string(leg) + "_hip", T(0));
                 set_go2_joint(model, values, std::string(leg) + "_thigh", thigh);

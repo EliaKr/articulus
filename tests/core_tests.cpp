@@ -287,13 +287,13 @@ namespace
         const articulus::Quaternion<T> free_quaternion
             = articulus::Quaternion<T>::exp(free_rotation);
         const T free_q[] = {
-            0.5,
-            -0.2,
-            0.7,
             free_quaternion.w,
             free_quaternion.x,
             free_quaternion.y,
             free_quaternion.z,
+            0.5,
+            -0.2,
+            0.7,
         };
         const T free_v[] = { 0.2, -0.3, 0.1, 0.4, 0.1, -0.2 };
         T free_next[7] { };
@@ -317,16 +317,16 @@ namespace
         T q[11] { };
         model.neutral_configuration(q);
         expect_near(q[0], 1.0, 1e-12, "spherical neutral quaternion");
-        expect_near(q[7], 1.0, 1e-12, "free-joint neutral quaternion");
+        expect_near(q[4], 1.0, 1e-12, "free-joint neutral quaternion");
         for (int i = 0; i < 4; ++i) {
             q[i] = spherical_q[i];
         }
-        q[4] = 0.2;
-        q[5] = -0.1;
-        q[6] = 0.4;
         for (int i = 0; i < 4; ++i) {
-            q[7 + i] = spherical_q[i];
+            q[4 + i] = spherical_q[i];
         }
+        q[8] = 0.2;
+        q[9] = -0.1;
+        q[10] = 0.4;
         const T v[9] = { 0.1, -0.2, 0.3, 0.2, -0.1, 0.4, -0.3, 0.2, 0.1 };
         const T a[9] = { -0.2, 0.1, 0.3, 0.1, 0.2, -0.2, 0.3, -0.1, 0.2 };
         T tau[9] { };
@@ -428,7 +428,7 @@ namespace
         const articulus::Quaternion<T> free_rotation
             = articulus::Quaternion<T>::exp({ -0.1, 0.15, 0.05 });
         const T q[] = { 0.4, ball_rotation.w, ball_rotation.x, ball_rotation.y, ball_rotation.z,
-            0.3, -0.2, 0.1, free_rotation.w, free_rotation.x, free_rotation.y, free_rotation.z };
+            free_rotation.w, free_rotation.x, free_rotation.y, free_rotation.z, 0.3, -0.2, 0.1 };
         const T v[] = { 0.6, -0.4, 0.2, 0.3, -0.1, 0.5, -0.2, 0.4, 0.7, -0.3 };
         const T a[] = { -0.2, 0.3, -0.1, 0.4, -0.5, 0.2, 0.1, -0.3, 0.6, -0.4 };
         articulus::Workspace<T> workspace(model);
@@ -531,6 +531,65 @@ namespace
         articulus::aba(empty, empty_workspace, static_cast<const T*>(nullptr),
             static_cast<const T*>(nullptr), static_cast<const T*>(nullptr),
             static_cast<T*>(nullptr));
+    }
+
+    void test_free_floating_base_construction()
+    {
+        using T = double;
+        const auto base_inertia = articulus::SpatialInertia<T>::from_com(
+            5.0, { 0.08, -0.04, 0.12 }, { 0.7, 0.01, 0.02, 0.01, 0.8, 0.03, 0.02, 0.03, 0.9 });
+        const auto link_inertia = articulus::SpatialInertia<T>::from_com(
+            1.2, { 0.2, 0.0, 0.0 }, { 0.2, 0.0, 0.0, 0.0, 0.25, 0.01, 0.0, 0.01, 0.3 });
+
+        articulus::Model<T> model;
+        const int base = model.add_free_floating_base("base", base_inertia);
+        const int hinge = model.add_body("hinge", base,
+            articulus::JointModel<T>::revolute({ 0.0, 0.0, 1.0 }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.35, 0.0, 0.15 } }, link_inertia);
+        model.set_gravity({ 0.4, -0.7, -9.6 });
+
+        expect(base == 1 && hinge == 2, "free-floating base body indices");
+        expect(model.num_bodies() == 3 && model.nq() == 8 && model.nv() == 7,
+            "free-floating base dimensions");
+        expect(
+            model.parent()[base] == 0 && model.q_index()[base] == 0 && model.v_index()[base] == 0,
+            "free-floating base topology");
+        expect(model.joint_models()[base].nq() == 7 && model.joint_models()[base].nv() == 6,
+            "free-floating base joint type");
+
+        std::vector<T> q(static_cast<std::size_t>(model.nq()));
+        std::vector<T> v(static_cast<std::size_t>(model.nv()));
+        std::vector<T> a(static_cast<std::size_t>(model.nv()));
+        std::vector<T> tau(static_cast<std::size_t>(model.nv()));
+        std::vector<T> recovered_a(static_cast<std::size_t>(model.nv()));
+        articulus::zero(model, q.data());
+        const auto rotation = articulus::Quaternion<T>::exp({ 0.1, -0.15, 0.08 });
+        q[0] = rotation.w;
+        q[1] = rotation.x;
+        q[2] = rotation.y;
+        q[3] = rotation.z;
+        q[4] = 0.4;
+        q[5] = -0.2;
+        q[6] = 0.65;
+        q[7] = 0.25;
+        for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
+            v[coordinate] = 0.1 * (coordinate + 1);
+            a[coordinate] = -0.07 + 0.03 * coordinate;
+        }
+
+        articulus::Workspace<T> workspace(model);
+        std::vector<articulus::SE3<T>> poses(static_cast<std::size_t>(model.num_bodies()));
+        articulus::forward_kinematics(model, workspace, q.data(), poses.data());
+        expect_near(poses[base].translation.x, q[4], 1e-12, "free-floating base pose x");
+        expect_near(poses[base].translation.y, q[5], 1e-12, "free-floating base pose y");
+        expect_near(poses[base].translation.z, q[6], 1e-12, "free-floating base pose z");
+
+        articulus::rnea(model, workspace, q.data(), v.data(), a.data(), tau.data());
+        articulus::aba(model, workspace, q.data(), v.data(), tau.data(), recovered_a.data());
+        for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
+            expect_near(recovered_a[coordinate], a[coordinate], 2e-10,
+                "free-floating base ABA does not invert RNEA");
+        }
     }
 
     void test_aba_positive_definite_edge_cases()
@@ -790,6 +849,7 @@ int main()
         test_joint_models_and_variable_dimensions();
         test_frames_and_jacobians();
         test_velocities_accelerations_and_aba();
+        test_free_floating_base_construction();
         test_aba_positive_definite_edge_cases();
         test_configuration_algorithms();
     } catch (const std::exception& error) {

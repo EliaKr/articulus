@@ -134,11 +134,11 @@ namespace articulus::cuda
                 q[1] = random_coordinate(lower[1], upper[1], unbounded_range, state);
                 q[2] = random_principal_angle(lower[2], upper[2], state);
             } else if constexpr (std::is_same_v<Joint, SE3Joint<T>>) {
+                random_quaternion(q, state);
                 for (int coordinate = 0; coordinate < 3; ++coordinate) {
-                    q[coordinate] = random_coordinate(
-                        lower[coordinate], upper[coordinate], unbounded_range, state);
+                    q[coordinate + 4] = random_coordinate(
+                        lower[coordinate + 4], upper[coordinate + 4], unbounded_range, state);
                 }
-                random_quaternion(q + 3, state);
             } else {
                 for (int coordinate = 0; coordinate < Joint { }.nq(); ++coordinate) {
                     q[coordinate] = random_coordinate(
@@ -164,7 +164,7 @@ namespace articulus::cuda
                 return q[2] >= -math::constants<T>::pi - tolerance
                     && q[2] <= math::constants<T>::pi + tolerance;
             } else if constexpr (std::is_same_v<Joint, SE3Joint<T>>) {
-                const T squared_norm = q[3] * q[3] + q[4] * q[4] + q[5] * q[5] + q[6] * q[6];
+                const T squared_norm = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
                 const T error = squared_norm - T(1);
                 return error >= -tolerance && error <= tolerance;
             } else {

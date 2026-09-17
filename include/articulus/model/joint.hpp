@@ -455,13 +455,13 @@ namespace articulus
 
     template <class T> struct SE3Joint
     {
-        // Configuration layout: (translation[3], quaternion(w, x, y, z)).
+        // Configuration layout: (quaternion(w, x, y, z), translation[3]).
         // Tangent layout: (angular[3], linear[3]).
         ARTICULUS_HD int nq() const { return 7; }
         ARTICULUS_HD int nv() const { return 6; }
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
-            return { SO3<T>(Quaternion<T> { q[3], q[4], q[5], q[6] }), { q[0], q[1], q[2] } };
+            return { SO3<T>(Quaternion<T> { q[0], q[1], q[2], q[3] }), { q[4], q[5], q[6] } };
         }
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
@@ -480,13 +480,13 @@ namespace articulus
                 * SE3<T>::exp(
                     { { v[0] * dt, v[1] * dt, v[2] * dt }, { v[3] * dt, v[4] * dt, v[5] * dt } });
             const Quaternion<T> rotation = next.rotation.quaternion();
-            q_next[0] = next.translation.x;
-            q_next[1] = next.translation.y;
-            q_next[2] = next.translation.z;
-            q_next[3] = rotation.w;
-            q_next[4] = rotation.x;
-            q_next[5] = rotation.y;
-            q_next[6] = rotation.z;
+            q_next[0] = rotation.w;
+            q_next[1] = rotation.x;
+            q_next[2] = rotation.y;
+            q_next[3] = rotation.z;
+            q_next[4] = next.translation.x;
+            q_next[5] = next.translation.y;
+            q_next[6] = next.translation.z;
         }
         ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
         {
@@ -500,10 +500,10 @@ namespace articulus
         }
         ARTICULUS_HD void neutral_configuration(T* q) const
         {
-            q[0] = T(0);
+            q[0] = T(1);
             q[1] = T(0);
             q[2] = T(0);
-            q[3] = T(1);
+            q[3] = T(0);
             q[4] = T(0);
             q[5] = T(0);
             q[6] = T(0);

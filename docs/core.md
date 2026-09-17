@@ -167,13 +167,20 @@ The currently supported concrete families are:
 | SO(2) | principal scalar angle | scalar angular rate | `(1, 1)` |
 | SO(3) / spherical | quaternion `[w,x,y,z]` | `angular[3]` | `(4, 3)` |
 | SE(2) / planar | `(translation_x, translation_y, angle)` | `(angular_z, linear_x, linear_y)` | `(3, 3)` |
-| SE(3) / free | `(translation[3], quaternion[4])` | `(angular[3], linear[3])` | `(7, 6)` |
+| SE(3) / free | `(quaternion[w,x,y,z], translation[3])` | `(angular[3], linear[3])` | `(7, 6)` |
 
 `Model` concatenates joint coordinates in body insertion order. Parent indices
 must precede child indices. `q_index()[body]` and `v_index()[body]` identify the
 start of the body’s local configuration and tangent ranges; fixed joints have
 index `-1`. A model’s `nq()` and `nv()` are the sums of the selected joints’
 dimensions. `a` uses exactly the same layout as `v`.
+
+`Model::add_root()` creates the fixed universe/body-zero convention used by
+fixed-base models. `Model::add_free_floating_base()` creates that universe and
+then adds an `SE(3)` base body at body one; the returned index identifies the
+physical base. URDF loading provides the same choice through
+`UrdfOptions::free_floating_base`. This option synthesizes an `SE(3)` root when
+the URDF has no explicit root floating joint, while preserving an explicit one.
 
 ## Model, workspace, and algorithms
 

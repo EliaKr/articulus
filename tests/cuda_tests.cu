@@ -125,15 +125,15 @@ void test_cuda_configuration_algorithms()
         q_env[5] = 0.03F * scale;
         q_env[6] = -0.02F * scale;
         q_env[7] = 0.04F * scale;
-        q_env[8] = 0.05F * scale;
-        q_env[9] = -0.03F * scale;
-        q_env[10] = 0.02F * scale;
         const auto free_rotation
             = articulus::Quaternion<float>::exp({ -0.01F * scale, 0.015F * scale, 0.02F * scale });
-        q_env[11] = free_rotation.w;
-        q_env[12] = free_rotation.x;
-        q_env[13] = free_rotation.y;
-        q_env[14] = free_rotation.z;
+        q_env[8] = free_rotation.w;
+        q_env[9] = free_rotation.x;
+        q_env[10] = free_rotation.y;
+        q_env[11] = free_rotation.z;
+        q_env[12] = 0.05F * scale;
+        q_env[13] = -0.03F * scale;
+        q_env[14] = 0.02F * scale;
         for (int coordinate = 0; coordinate < nq; ++coordinate) {
             q_from[static_cast<std::size_t>(coordinate) * batch_size + env] = q_env[coordinate];
         }
@@ -360,6 +360,126 @@ void test_cuda_one_dof_aba()
     }
 }
 
+void test_cuda_free_floating_base()
+{
+    articulus::Model<float> model;
+    const auto base_inertia = articulus::SpatialInertia<float>::from_com(4.0F,
+        { 0.08F, -0.04F, 0.12F }, { 0.7F, 0.01F, 0.02F, 0.01F, 0.8F, 0.03F, 0.02F, 0.03F, 0.9F });
+    const int base = model.add_free_floating_base("base", base_inertia);
+    model.add_body("hinge", base, articulus::JointModel<float>::revolute({ 0, 0, 1 }),
+        { articulus::SO3<float>::identity(), { 0.35F, 0.0F, 0.15F } },
+        articulus::SpatialInertia<float>::from_com(1.2F, { 0.2F, 0.0F, 0.0F },
+            { 0.2F, 0.0F, 0.0F, 0.0F, 0.25F, 0.01F, 0.0F, 0.01F, 0.3F }));
+    model.set_gravity({ 0.4F, -0.7F, -9.6F });
+
+    constexpr int batch_size = 5;
+    articulus::BatchState<float> state(model, batch_size);
+    std::vector<float> input_tau(state.tau.size());
+    std::vector<float> expected_tau(state.tau.size());
+    std::vector<float> expected_accelerations(state.a.size());
+    std::vector<articulus::SE3<float>> expected_poses(
+        static_cast<std::size_t>(model.num_bodies()) * batch_size);
+    articulus::Workspace<float> scalar_workspace(model);
+    for (int environment = 0; environment < batch_size; ++environment) {
+        const float scale = static_cast<float>(environment + 1);
+        float q[8] { };
+        float v[7] { };
+        float a[7] { };
+        float tau[7] { };
+        articulus::zero(model, q);
+        const auto rotation
+            = articulus::Quaternion<float>::exp({ 0.03F * scale, -0.02F * scale, 0.01F * scale });
+        q[0] = rotation.w;
+        q[1] = rotation.x;
+        q[2] = rotation.y;
+        q[3] = rotation.z;
+        q[4] = 0.1F * scale;
+        q[5] = -0.05F * scale;
+        q[6] = 0.6F + 0.02F * scale;
+        q[7] = 0.15F * scale;
+        for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
+            v[coordinate] = 0.02F * (static_cast<float>(coordinate) - 2.0F) + 0.003F * scale;
+            a[coordinate] = -0.015F * (static_cast<float>(coordinate) - 1.0F) + 0.002F * scale;
+            tau[coordinate] = 0.06F * (static_cast<float>(coordinate) - 3.0F) + 0.01F * scale;
+            state.v_at(coordinate)[environment] = v[coordinate];
+            state.a_at(coordinate)[environment] = a[coordinate];
+            state.tau_at(coordinate)[environment] = tau[coordinate];
+            input_tau[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                = tau[coordinate];
+        }
+        for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
+            state.q_at(coordinate)[environment] = q[coordinate];
+        }
+
+        std::vector<articulus::SE3<float>> poses(static_cast<std::size_t>(model.num_bodies()));
+        articulus::forward_kinematics(model, scalar_workspace, q, poses.data());
+        articulus::rnea(model, scalar_workspace, q, v, a, tau);
+        for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
+            expected_tau[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                = tau[coordinate];
+        }
+        float expected_a[7] { };
+        // input_tau is degree-of-freedom-major, so gather the lane for the
+        // scalar reference rather than passing its strided storage directly.
+        float lane_tau[7] { };
+        for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
+            lane_tau[coordinate]
+                = input_tau[static_cast<std::size_t>(coordinate) * batch_size + environment];
+        }
+        articulus::aba(model, scalar_workspace, q, v, lane_tau, expected_a);
+        for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
+            expected_accelerations[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                = expected_a[coordinate];
+        }
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            expected_poses[static_cast<std::size_t>(body) * batch_size + environment] = poses[body];
+        }
+    }
+
+    articulus::cuda::DeviceModel<float> device_model(model);
+    articulus::cuda::Batch<float> device_batch(
+        device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
+    device_batch.upload_state(state);
+    articulus::cuda::forward_kinematics(device_model, device_batch);
+    articulus::cuda::detail::check(
+        cudaDeviceSynchronize(), "CUDA free-floating FK synchronization");
+    std::vector<articulus::SE3<float>> actual_poses(expected_poses.size());
+    device_batch.download_body_poses(actual_poses);
+    for (std::size_t index = 0; index < expected_poses.size(); ++index) {
+        for (int entry = 0; entry < 9; ++entry) {
+            expect_near(actual_poses[index].rotation.matrix().v[entry],
+                expected_poses[index].rotation.matrix().v[entry], 3e-5F,
+                "CUDA free-floating FK rotation differs from CPU");
+        }
+        expect_near(actual_poses[index].translation.x, expected_poses[index].translation.x, 3e-5F,
+            "CUDA free-floating FK x differs from CPU");
+        expect_near(actual_poses[index].translation.y, expected_poses[index].translation.y, 3e-5F,
+            "CUDA free-floating FK y differs from CPU");
+        expect_near(actual_poses[index].translation.z, expected_poses[index].translation.z, 3e-5F,
+            "CUDA free-floating FK z differs from CPU");
+    }
+
+    articulus::cuda::rnea(device_model, device_batch);
+    articulus::cuda::detail::check(
+        cudaDeviceSynchronize(), "CUDA free-floating RNEA synchronization");
+    device_batch.download_tau(state);
+    for (std::size_t index = 0; index < state.tau.size(); ++index) {
+        expect_near(state.tau[index], expected_tau[index], 4e-3F,
+            "CUDA free-floating RNEA differs from CPU");
+    }
+
+    state.tau = input_tau;
+    device_batch.upload_tau(state);
+    articulus::cuda::aba(device_model, device_batch);
+    articulus::cuda::detail::check(
+        cudaDeviceSynchronize(), "CUDA free-floating ABA synchronization");
+    device_batch.download_accelerations(state);
+    for (std::size_t index = 0; index < state.a.size(); ++index) {
+        expect_near(state.a[index], expected_accelerations[index], 5e-3F,
+            "CUDA free-floating ABA differs from CPU");
+    }
+}
+
 void test_cuda_two_dof_aba()
 {
     articulus::Model<float> model;
@@ -491,6 +611,7 @@ int main()
         articulus::cuda::DeviceModel<float> metadata_device_model(metadata_model);
         test_cuda_configuration_algorithms();
         test_cuda_one_dof_aba();
+        test_cuda_free_floating_base();
         test_cuda_two_dof_aba();
         test_cuda_aba_positive_definite_edge_cases();
         MetadataSnapshot* device_snapshot = nullptr;
@@ -568,13 +689,13 @@ int main()
             host_state.q_at(1)[env] = ball_rotation.x;
             host_state.q_at(2)[env] = ball_rotation.y;
             host_state.q_at(3)[env] = ball_rotation.z;
-            host_state.q_at(4)[env] = 0.01F * scale;
-            host_state.q_at(5)[env] = -0.02F * scale;
-            host_state.q_at(6)[env] = 0.015F * scale;
-            host_state.q_at(7)[env] = free_rotation.w;
-            host_state.q_at(8)[env] = free_rotation.x;
-            host_state.q_at(9)[env] = free_rotation.y;
-            host_state.q_at(10)[env] = free_rotation.z;
+            host_state.q_at(4)[env] = free_rotation.w;
+            host_state.q_at(5)[env] = free_rotation.x;
+            host_state.q_at(6)[env] = free_rotation.y;
+            host_state.q_at(7)[env] = free_rotation.z;
+            host_state.q_at(8)[env] = 0.01F * scale;
+            host_state.q_at(9)[env] = -0.02F * scale;
+            host_state.q_at(10)[env] = 0.015F * scale;
             for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
                 host_state.v_at(coordinate)[env]
                     = 0.01F * (static_cast<float>(coordinate) - 3.0F) + 0.001F * scale;
