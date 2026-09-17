@@ -44,7 +44,9 @@ Source: [`core/kinematics_tests.cpp`](core/kinematics_tests.cpp)
 
 - `test_frames_and_kinematics` checks arbitrary frame registration and lookup,
   body-only forward kinematics, frame updates, combined body/frame kinematics,
-  frame-independent state dimensions, and model casting.
+  the split and combined body/frame velocity and acceleration paths in local
+  and world representations, frame-independent state dimensions, and model
+  casting.
 
 ### Jacobians
 
@@ -140,9 +142,10 @@ Source: [`simd/kinematics_tests.cpp`](simd/kinematics_tests.cpp)
   references, including separate body/frame passes, combined execution, mixed
   joint types, branch-cut rotations, and batches that are not multiples of the
   SIMD width.
-- `test_kinematics_batch` compares body and frame velocities and accelerations
-  in local and world representations, both through direct SIMD workspaces and
-  through the batch facade.
+- `test_kinematics_batch` compares the standalone body and frame velocity and
+  acceleration paths, their combined counterparts, and local/world
+  representations against scalar references through both direct SIMD
+  workspaces and the owning batch facade.
 
 ### Dynamics
 
@@ -193,9 +196,11 @@ Source: [`cuda/model_tests.cu`](cuda/model_tests.cu)
 Source: [`cuda/kinematics_tests.cu`](cuda/kinematics_tests.cu)
 
 - `test_cuda_kinematics_and_rnea` compares CUDA and CPU body/frame poses,
-  velocities, accelerations, local/world Jacobians, RNEA, and ABA on a mixed
-  SO(3)/SE(3) model with external forces; it also checks automatic versus
-  explicit launch configuration.
+  velocities, and accelerations on a mixed SO(3)/SE(3) model with external
+  forces. It exercises the standalone body and frame propagation calls as well
+  as the combined paths, in local and world representations, and compares
+  local/world frame Jacobians, local body Jacobians, RNEA, and ABA; it also
+  checks automatic versus explicit launch configuration.
 
 ### RNEA
 

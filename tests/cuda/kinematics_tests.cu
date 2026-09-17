@@ -16,7 +16,9 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+using articulus_test::expect_motion_near;
 using articulus_test::expect_near;
+using articulus_test::expect_pose_near;
 
 namespace
 {
@@ -109,6 +111,31 @@ void test_cuda_kinematics_and_rnea()
         static_cast<std::size_t>(model.num_bodies()) * batch_size);
     device_batch.download_body_poses(device_body_poses);
 
+    std::vector<articulus::SE3<float>> split_body_poses(
+        static_cast<std::size_t>(model.num_bodies()) * batch_size);
+    std::vector<articulus::SE3<float>> split_frame_poses(
+        static_cast<std::size_t>(model.num_frames()) * batch_size);
+    articulus::cuda::forward_kinematics(device_model, device_batch);
+    const cudaError_t split_fk_sync_status = cudaDeviceSynchronize();
+    if (split_fk_sync_status != cudaSuccess) {
+        throw std::runtime_error(cudaGetErrorString(split_fk_sync_status));
+    }
+    device_batch.download_body_poses(split_body_poses);
+    articulus::cuda::update_frames(device_model, device_batch);
+    const cudaError_t split_frame_sync_status = cudaDeviceSynchronize();
+    if (split_frame_sync_status != cudaSuccess) {
+        throw std::runtime_error(cudaGetErrorString(split_frame_sync_status));
+    }
+    device_batch.download_frame_poses(split_frame_poses);
+    for (std::size_t index = 0; index < device_body_poses.size(); ++index) {
+        expect_pose_near(split_body_poses[index], device_body_poses[index], 1e-6F,
+            "CUDA split and combined body poses differ");
+    }
+    for (std::size_t index = 0; index < device_frame_poses.size(); ++index) {
+        expect_pose_near(split_frame_poses[index], device_frame_poses[index], 1e-6F,
+            "CUDA split and combined frame poses differ");
+    }
+
     articulus::cuda::forward_frame_velocities(device_model, device_batch);
     const cudaError_t velocity_sync_status = cudaDeviceSynchronize();
     if (velocity_sync_status != cudaSuccess) {
@@ -129,6 +156,44 @@ void test_cuda_kinematics_and_rnea()
     device_batch.download_frame_velocities(
         device_world_frame_velocities, articulus::ReferenceFrame::World);
 
+    std::vector<articulus::SpatialMotion<float>> split_body_velocities(
+        static_cast<std::size_t>(model.num_bodies()) * batch_size);
+    std::vector<articulus::SpatialMotion<float>> split_world_body_velocities(
+        static_cast<std::size_t>(model.num_bodies()) * batch_size);
+    std::vector<articulus::SpatialMotion<float>> split_frame_velocities(
+        static_cast<std::size_t>(model.num_frames()) * batch_size);
+    std::vector<articulus::SpatialMotion<float>> split_world_frame_velocities(
+        static_cast<std::size_t>(model.num_frames()) * batch_size);
+    articulus::cuda::forward_velocities(device_model, device_batch);
+    const cudaError_t split_velocity_body_sync_status = cudaDeviceSynchronize();
+    if (split_velocity_body_sync_status != cudaSuccess) {
+        throw std::runtime_error(cudaGetErrorString(split_velocity_body_sync_status));
+    }
+    device_batch.download_body_velocities(split_body_velocities);
+    device_batch.download_body_velocities(
+        split_world_body_velocities, articulus::ReferenceFrame::World);
+    articulus::cuda::update_frame_velocities(device_model, device_batch);
+    const cudaError_t split_velocity_frame_sync_status = cudaDeviceSynchronize();
+    if (split_velocity_frame_sync_status != cudaSuccess) {
+        throw std::runtime_error(cudaGetErrorString(split_velocity_frame_sync_status));
+    }
+    device_batch.download_frame_velocities(split_frame_velocities);
+    device_batch.download_frame_velocities(
+        split_world_frame_velocities, articulus::ReferenceFrame::World);
+    for (std::size_t index = 0; index < device_body_velocities.size(); ++index) {
+        expect_motion_near(split_body_velocities[index], device_body_velocities[index], 1e-6F,
+            "CUDA split and combined body velocities differ");
+        expect_motion_near(split_world_body_velocities[index], device_world_body_velocities[index],
+            1e-6F, "CUDA split and combined world body velocities differ");
+    }
+    for (std::size_t index = 0; index < device_frame_velocities.size(); ++index) {
+        expect_motion_near(split_frame_velocities[index], device_frame_velocities[index], 1e-6F,
+            "CUDA split and combined frame velocities differ");
+        expect_motion_near(split_world_frame_velocities[index],
+            device_world_frame_velocities[index], 1e-6F,
+            "CUDA split and combined world frame velocities differ");
+    }
+
     articulus::cuda::forward_frame_accelerations(device_model, device_batch);
     const cudaError_t acceleration_sync_status = cudaDeviceSynchronize();
     if (acceleration_sync_status != cudaSuccess) {
@@ -148,6 +213,45 @@ void test_cuda_kinematics_and_rnea()
     device_batch.download_frame_accelerations(device_frame_accelerations);
     device_batch.download_frame_accelerations(
         device_world_frame_accelerations, articulus::ReferenceFrame::World);
+
+    std::vector<articulus::SpatialMotion<float>> split_body_accelerations(
+        static_cast<std::size_t>(model.num_bodies()) * batch_size);
+    std::vector<articulus::SpatialMotion<float>> split_world_body_accelerations(
+        static_cast<std::size_t>(model.num_bodies()) * batch_size);
+    std::vector<articulus::SpatialMotion<float>> split_frame_accelerations(
+        static_cast<std::size_t>(model.num_frames()) * batch_size);
+    std::vector<articulus::SpatialMotion<float>> split_world_frame_accelerations(
+        static_cast<std::size_t>(model.num_frames()) * batch_size);
+    articulus::cuda::forward_accelerations(device_model, device_batch);
+    const cudaError_t split_acceleration_body_sync_status = cudaDeviceSynchronize();
+    if (split_acceleration_body_sync_status != cudaSuccess) {
+        throw std::runtime_error(cudaGetErrorString(split_acceleration_body_sync_status));
+    }
+    device_batch.download_body_accelerations(split_body_accelerations);
+    device_batch.download_body_accelerations(
+        split_world_body_accelerations, articulus::ReferenceFrame::World);
+    articulus::cuda::update_frame_accelerations(device_model, device_batch);
+    const cudaError_t split_acceleration_frame_sync_status = cudaDeviceSynchronize();
+    if (split_acceleration_frame_sync_status != cudaSuccess) {
+        throw std::runtime_error(cudaGetErrorString(split_acceleration_frame_sync_status));
+    }
+    device_batch.download_frame_accelerations(split_frame_accelerations);
+    device_batch.download_frame_accelerations(
+        split_world_frame_accelerations, articulus::ReferenceFrame::World);
+    for (std::size_t index = 0; index < device_body_accelerations.size(); ++index) {
+        expect_motion_near(split_body_accelerations[index], device_body_accelerations[index], 1e-6F,
+            "CUDA split and combined body accelerations differ");
+        expect_motion_near(split_world_body_accelerations[index],
+            device_world_body_accelerations[index], 1e-6F,
+            "CUDA split and combined world body accelerations differ");
+    }
+    for (std::size_t index = 0; index < device_frame_accelerations.size(); ++index) {
+        expect_motion_near(split_frame_accelerations[index], device_frame_accelerations[index],
+            1e-6F, "CUDA split and combined frame accelerations differ");
+        expect_motion_near(split_world_frame_accelerations[index],
+            device_world_frame_accelerations[index], 1e-6F,
+            "CUDA split and combined world frame accelerations differ");
+    }
 
     articulus::cuda::frame_jacobian(device_model, device_batch, tool);
     const cudaError_t frame_jacobian_sync_status = cudaDeviceSynchronize();

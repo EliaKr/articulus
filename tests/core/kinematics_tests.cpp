@@ -42,6 +42,118 @@ namespace articulus_test::scalar_kinematics
         articulus::forward_frame_kinematics(model, workspace, q, body_poses, frame_poses);
         expect_near(frame_poses[tool].translation.y, 1.0, 1e-12, "combined tool pose y");
 
+        const T v[] = { 0.4 };
+        const T a[] = { -0.25 };
+
+        articulus::SE3<T> split_body_poses[2] { };
+        articulus::SE3<T> split_frame_poses[2] { };
+        articulus::Workspace<T> split_pose_workspace(model);
+        articulus::forward_kinematics(model, split_pose_workspace, q, split_body_poses);
+        articulus::update_frames(model, split_pose_workspace, split_frame_poses);
+
+        articulus::SE3<T> combined_body_poses[2] { };
+        articulus::SE3<T> combined_frame_poses[2] { };
+        articulus::Workspace<T> combined_pose_workspace(model);
+        articulus::forward_frame_kinematics(
+            model, combined_pose_workspace, q, combined_body_poses, combined_frame_poses);
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            expect_pose_near(split_body_poses[body], combined_body_poses[body], 1e-12,
+                "split and combined body poses differ");
+        }
+        for (int frame = 0; frame < model.num_frames(); ++frame) {
+            expect_pose_near(split_frame_poses[frame], combined_frame_poses[frame], 1e-12,
+                "split and combined frame poses differ");
+        }
+
+        articulus::SpatialMotion<T> split_body_velocities[2] { };
+        articulus::SpatialMotion<T> split_frame_velocities[2] { };
+        articulus::SpatialMotion<T> combined_body_velocities[2] { };
+        articulus::SpatialMotion<T> combined_frame_velocities[2] { };
+        articulus::Workspace<T> split_velocity_workspace(model);
+        articulus::forward_velocities(model, split_velocity_workspace, q, v, split_body_velocities);
+        articulus::update_frame_velocities(model, split_velocity_workspace, split_frame_velocities);
+        articulus::Workspace<T> combined_velocity_workspace(model);
+        articulus::forward_frame_velocities(model, combined_velocity_workspace, q, v,
+            combined_body_velocities, combined_frame_velocities);
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            expect_motion_near(split_body_velocities[body], combined_body_velocities[body], 1e-12,
+                "split and combined body velocities differ");
+        }
+        for (int frame = 0; frame < model.num_frames(); ++frame) {
+            expect_motion_near(split_frame_velocities[frame], combined_frame_velocities[frame],
+                1e-12, "split and combined frame velocities differ");
+        }
+
+        articulus::SpatialMotion<T> split_world_body_velocities[2] { };
+        articulus::SpatialMotion<T> split_world_frame_velocities[2] { };
+        articulus::SpatialMotion<T> combined_world_body_velocities[2] { };
+        articulus::SpatialMotion<T> combined_world_frame_velocities[2] { };
+        articulus::Workspace<T> split_world_velocity_workspace(model);
+        articulus::forward_velocities(model, split_world_velocity_workspace, q, v,
+            split_world_body_velocities, articulus::ReferenceFrame::World);
+        articulus::update_frame_velocities(model, split_world_velocity_workspace,
+            split_world_frame_velocities, articulus::ReferenceFrame::World);
+        articulus::Workspace<T> combined_world_velocity_workspace(model);
+        articulus::forward_frame_velocities(model, combined_world_velocity_workspace, q, v,
+            combined_world_body_velocities, combined_world_frame_velocities,
+            articulus::ReferenceFrame::World);
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            expect_motion_near(split_world_body_velocities[body],
+                combined_world_body_velocities[body], 1e-12,
+                "split and combined world body velocities differ");
+        }
+        for (int frame = 0; frame < model.num_frames(); ++frame) {
+            expect_motion_near(split_world_frame_velocities[frame],
+                combined_world_frame_velocities[frame], 1e-12,
+                "split and combined world frame velocities differ");
+        }
+
+        articulus::SpatialMotion<T> split_body_accelerations[2] { };
+        articulus::SpatialMotion<T> split_frame_accelerations[2] { };
+        articulus::SpatialMotion<T> combined_body_accelerations[2] { };
+        articulus::SpatialMotion<T> combined_frame_accelerations[2] { };
+        articulus::Workspace<T> split_acceleration_workspace(model);
+        articulus::forward_accelerations(
+            model, split_acceleration_workspace, q, v, a, split_body_accelerations);
+        articulus::update_frame_accelerations(
+            model, split_acceleration_workspace, split_frame_accelerations);
+        articulus::Workspace<T> combined_acceleration_workspace(model);
+        articulus::forward_frame_accelerations(model, combined_acceleration_workspace, q, v, a,
+            combined_body_accelerations, combined_frame_accelerations);
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            expect_motion_near(split_body_accelerations[body], combined_body_accelerations[body],
+                1e-12, "split and combined body accelerations differ");
+        }
+        for (int frame = 0; frame < model.num_frames(); ++frame) {
+            expect_motion_near(split_frame_accelerations[frame],
+                combined_frame_accelerations[frame], 1e-12,
+                "split and combined frame accelerations differ");
+        }
+
+        articulus::SpatialMotion<T> split_world_body_accelerations[2] { };
+        articulus::SpatialMotion<T> split_world_frame_accelerations[2] { };
+        articulus::SpatialMotion<T> combined_world_body_accelerations[2] { };
+        articulus::SpatialMotion<T> combined_world_frame_accelerations[2] { };
+        articulus::Workspace<T> split_world_acceleration_workspace(model);
+        articulus::forward_accelerations(model, split_world_acceleration_workspace, q, v, a,
+            split_world_body_accelerations, articulus::ReferenceFrame::World);
+        articulus::update_frame_accelerations(model, split_world_acceleration_workspace,
+            split_world_frame_accelerations, articulus::ReferenceFrame::World);
+        articulus::Workspace<T> combined_world_acceleration_workspace(model);
+        articulus::forward_frame_accelerations(model, combined_world_acceleration_workspace, q, v,
+            a, combined_world_body_accelerations, combined_world_frame_accelerations,
+            articulus::ReferenceFrame::World);
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            expect_motion_near(split_world_body_accelerations[body],
+                combined_world_body_accelerations[body], 1e-12,
+                "split and combined world body accelerations differ");
+        }
+        for (int frame = 0; frame < model.num_frames(); ++frame) {
+            expect_motion_near(split_world_frame_accelerations[frame],
+                combined_world_frame_accelerations[frame], 1e-12,
+                "split and combined world frame accelerations differ");
+        }
+
         const articulus::Model<float> float_model = model.cast<float>();
         expect(float_model.num_frames() == 2 && float_model.frame_index("tool") == tool,
             "cast preserves frames");

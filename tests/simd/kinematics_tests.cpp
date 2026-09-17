@@ -345,6 +345,32 @@ namespace articulus_test::simd_kinematics
                 tolerance, "SIMD world frame velocity mismatch");
         }
 
+        articulus::simd::forward_velocities(model, workspace, q.data(), v.data(),
+            actual_bodies.data(), articulus::ReferenceFrame::Local);
+        articulus::simd::update_frame_velocities(
+            model, workspace, actual_frames.data(), articulus::ReferenceFrame::Local);
+        for (std::size_t index = 0; index < body_count; ++index) {
+            expect_motion_near(actual_bodies[index], expected_body_velocities_local[index],
+                tolerance, "SIMD split body velocity mismatch");
+        }
+        for (std::size_t index = 0; index < frame_count; ++index) {
+            expect_motion_near(actual_frames[index], expected_frame_velocities_local[index],
+                tolerance, "SIMD split frame velocity mismatch");
+        }
+
+        articulus::simd::forward_velocities(model, workspace, q.data(), v.data(),
+            actual_bodies.data(), articulus::ReferenceFrame::World);
+        articulus::simd::update_frame_velocities(
+            model, workspace, actual_frames.data(), articulus::ReferenceFrame::World);
+        for (std::size_t index = 0; index < body_count; ++index) {
+            expect_motion_near(actual_bodies[index], expected_body_velocities_world[index],
+                tolerance, "SIMD split world body velocity mismatch");
+        }
+        for (std::size_t index = 0; index < frame_count; ++index) {
+            expect_motion_near(actual_frames[index], expected_frame_velocities_world[index],
+                tolerance, "SIMD split world frame velocity mismatch");
+        }
+
         articulus::simd::forward_frame_accelerations(model, workspace, q.data(), v.data(), a.data(),
             actual_bodies.data(), actual_frames.data(), articulus::ReferenceFrame::Local);
         for (std::size_t index = 0; index < body_count; ++index) {
@@ -354,6 +380,43 @@ namespace articulus_test::simd_kinematics
         for (std::size_t index = 0; index < frame_count; ++index) {
             expect_motion_near(actual_frames[index], expected_frame_accelerations_local[index],
                 tolerance, "SIMD frame acceleration mismatch");
+        }
+
+        articulus::simd::forward_accelerations(model, workspace, q.data(), v.data(), a.data(),
+            actual_bodies.data(), articulus::ReferenceFrame::Local);
+        articulus::simd::update_frame_accelerations(
+            model, workspace, actual_frames.data(), articulus::ReferenceFrame::Local);
+        for (std::size_t index = 0; index < body_count; ++index) {
+            expect_motion_near(actual_bodies[index], expected_body_accelerations_local[index],
+                tolerance, "SIMD split body acceleration mismatch");
+        }
+        for (std::size_t index = 0; index < frame_count; ++index) {
+            expect_motion_near(actual_frames[index], expected_frame_accelerations_local[index],
+                tolerance, "SIMD split frame acceleration mismatch");
+        }
+
+        articulus::simd::forward_frame_accelerations(model, workspace, q.data(), v.data(), a.data(),
+            actual_bodies.data(), actual_frames.data(), articulus::ReferenceFrame::World);
+        for (std::size_t index = 0; index < body_count; ++index) {
+            expect_motion_near(actual_bodies[index], expected_body_accelerations_world[index],
+                tolerance, "SIMD world body acceleration mismatch");
+        }
+        for (std::size_t index = 0; index < frame_count; ++index) {
+            expect_motion_near(actual_frames[index], expected_frame_accelerations_world[index],
+                tolerance, "SIMD world frame acceleration mismatch");
+        }
+
+        articulus::simd::forward_accelerations(model, workspace, q.data(), v.data(), a.data(),
+            actual_bodies.data(), articulus::ReferenceFrame::World);
+        articulus::simd::update_frame_accelerations(
+            model, workspace, actual_frames.data(), articulus::ReferenceFrame::World);
+        for (std::size_t index = 0; index < body_count; ++index) {
+            expect_motion_near(actual_bodies[index], expected_body_accelerations_world[index],
+                tolerance, "SIMD split world body acceleration mismatch");
+        }
+        for (std::size_t index = 0; index < frame_count; ++index) {
+            expect_motion_near(actual_frames[index], expected_frame_accelerations_world[index],
+                tolerance, "SIMD split world frame acceleration mismatch");
         }
 
         articulus::BatchState<T> input(model, batch_size);
@@ -376,6 +439,34 @@ namespace articulus_test::simd_kinematics
                 tolerance, "SIMD Batch frame velocity mismatch");
         }
 
+        std::vector<articulus::SpatialMotion<T>> split_batch_bodies(body_count);
+        std::vector<articulus::SpatialMotion<T>> split_batch_frames(frame_count);
+        articulus::simd::forward_velocities(
+            model, batch, split_batch_bodies.data(), articulus::ReferenceFrame::Local);
+        articulus::simd::update_frame_velocities(
+            model, batch, split_batch_frames.data(), articulus::ReferenceFrame::Local);
+        for (std::size_t index = 0; index < body_count; ++index) {
+            expect_motion_near(split_batch_bodies[index], expected_body_velocities_local[index],
+                tolerance, "SIMD Batch split body velocity mismatch");
+        }
+        for (std::size_t index = 0; index < frame_count; ++index) {
+            expect_motion_near(split_batch_frames[index], expected_frame_velocities_local[index],
+                tolerance, "SIMD Batch split frame velocity mismatch");
+        }
+
+        articulus::simd::forward_velocities(
+            model, batch, split_batch_bodies.data(), articulus::ReferenceFrame::World);
+        articulus::simd::update_frame_velocities(
+            model, batch, split_batch_frames.data(), articulus::ReferenceFrame::World);
+        for (std::size_t index = 0; index < body_count; ++index) {
+            expect_motion_near(split_batch_bodies[index], expected_body_velocities_world[index],
+                tolerance, "SIMD Batch split world body velocity mismatch");
+        }
+        for (std::size_t index = 0; index < frame_count; ++index) {
+            expect_motion_near(split_batch_frames[index], expected_frame_velocities_world[index],
+                tolerance, "SIMD Batch split world frame velocity mismatch");
+        }
+
         articulus::simd::forward_frame_accelerations(model, batch);
         batch.download_body_accelerations(downloaded_bodies, articulus::ReferenceFrame::World);
         batch.download_frame_accelerations(downloaded_frames, articulus::ReferenceFrame::World);
@@ -386,6 +477,32 @@ namespace articulus_test::simd_kinematics
         for (std::size_t index = 0; index < frame_count; ++index) {
             expect_motion_near(downloaded_frames[index], expected_frame_accelerations_world[index],
                 tolerance, "SIMD Batch world frame acceleration mismatch");
+        }
+
+        articulus::simd::forward_accelerations(
+            model, batch, split_batch_bodies.data(), articulus::ReferenceFrame::Local);
+        articulus::simd::update_frame_accelerations(
+            model, batch, split_batch_frames.data(), articulus::ReferenceFrame::Local);
+        for (std::size_t index = 0; index < body_count; ++index) {
+            expect_motion_near(split_batch_bodies[index], expected_body_accelerations_local[index],
+                tolerance, "SIMD Batch split body acceleration mismatch");
+        }
+        for (std::size_t index = 0; index < frame_count; ++index) {
+            expect_motion_near(split_batch_frames[index], expected_frame_accelerations_local[index],
+                tolerance, "SIMD Batch split frame acceleration mismatch");
+        }
+
+        articulus::simd::forward_accelerations(
+            model, batch, split_batch_bodies.data(), articulus::ReferenceFrame::World);
+        articulus::simd::update_frame_accelerations(
+            model, batch, split_batch_frames.data(), articulus::ReferenceFrame::World);
+        for (std::size_t index = 0; index < body_count; ++index) {
+            expect_motion_near(split_batch_bodies[index], expected_body_accelerations_world[index],
+                tolerance, "SIMD Batch split world body acceleration mismatch");
+        }
+        for (std::size_t index = 0; index < frame_count; ++index) {
+            expect_motion_near(split_batch_frames[index], expected_frame_accelerations_world[index],
+                tolerance, "SIMD Batch split world frame acceleration mismatch");
         }
     }
 
