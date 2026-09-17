@@ -1,6 +1,6 @@
 #pragma once
 
-#include <articulus/algorithm/simd/fk.hpp>
+#include <articulus/algorithm/simd/detail/kinematics.hpp>
 
 #include <array>
 #include <cstddef>

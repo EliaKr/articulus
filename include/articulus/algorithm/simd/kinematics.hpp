@@ -1,7 +1,6 @@
 #pragma once
 
 #include <articulus/algorithm/simd/detail/dynamics.hpp>
-#include <articulus/algorithm/simd/fk.hpp>
 #include <articulus/spatial/reference.hpp>
 
 namespace articulus::simd
@@ -205,6 +204,114 @@ namespace articulus::simd
         }
 
     } // namespace detail
+
+    // Compute body poses for every robot in the batch. Scalar outputs use
+    // body-major, robot-fastest storage: output[body * batch_size + robot].
+    template <class T, int Width = native_width_v<T>>
+    void forward_kinematics(
+        const Model<T>& model, Workspace<T, Width>& workspace, const T* q, SE3<T>* output = nullptr)
+    {
+        detail::validate_fk_buffers(model, workspace, q);
+        const int batch_size = workspace.batch_size();
+        const int packed_batch_size = workspace.packed_batch_size();
+        for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
+            const int base = packed_robot * Width;
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                const int qi = model.q_index()[body];
+                Pack<T, Width> joint_q[7] { };
+                if (qi >= 0) {
+                    for (int coordinate = 0; coordinate < model.joint_models()[body].nq();
+                        ++coordinate) {
+                        joint_q[coordinate] = detail::load_coordinate<T, Width>(
+                            q, qi + coordinate, batch_size, base);
+                    }
+                }
+
+                const auto joint_pose = std::visit(
+                    [&](const auto& joint) {
+                        return detail::packed_joint_pose<T, Width>(joint, joint_q);
+                    },
+                    model.joint_models()[body].model);
+                const SE3<Pack<T, Width>> local = workspace.Xtree_data()[body] * joint_pose;
+                const std::size_t index
+                    = static_cast<std::size_t>(body) * packed_batch_size + packed_robot;
+                workspace.Xup_data()[index] = SpatialTransform<Pack<T, Width>>::from_pose(local);
+                const int parent = model.parent()[body];
+                workspace.pose_data()[index] = parent >= 0
+                    ? workspace.pose_data()[static_cast<std::size_t>(parent) * packed_batch_size
+                          + packed_robot]
+                        * local
+                    : local;
+
+                if (output != nullptr) {
+                    for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                        output[static_cast<std::size_t>(body) * batch_size + base + lane]
+                            = detail::unpack_pose(workspace.pose_data()[index], lane);
+                    }
+                }
+            }
+        }
+    }
+
+    // Update only registered frame poses from body poses already computed in
+    // the same workspace. Scalar outputs use frame-major, robot-fastest
+    // storage: output[frame * batch_size + robot].
+    template <class T, int Width = native_width_v<T>>
+    void update_frames(
+        const Model<T>& model, Workspace<T, Width>& workspace, SE3<T>* output = nullptr)
+    {
+        detail::validate_workspace(model, workspace);
+        const int batch_size = workspace.batch_size();
+        const int packed_batch_size = workspace.packed_batch_size();
+        for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
+            const int base = packed_robot * Width;
+            for (int frame = 0; frame < model.num_frames(); ++frame) {
+                const FrameModelView<T>& descriptor = model.frames()[frame];
+                const std::size_t frame_index
+                    = static_cast<std::size_t>(frame) * packed_batch_size + packed_robot;
+                const std::size_t body_index
+                    = static_cast<std::size_t>(descriptor.parent_body) * packed_batch_size
+                    + packed_robot;
+                workspace.frame_pose_data()[frame_index]
+                    = workspace.pose_data()[body_index] * workspace.frame_transform_data()[frame];
+                if (output != nullptr) {
+                    for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                        output[static_cast<std::size_t>(frame) * batch_size + base + lane]
+                            = detail::unpack_pose(workspace.frame_pose_data()[frame_index], lane);
+                    }
+                }
+            }
+        }
+    }
+
+    // Compute body and frame poses using the same SIMD workspace.
+    template <class T, int Width = native_width_v<T>>
+    void forward_frame_kinematics(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        SE3<T>* body_output = nullptr, SE3<T>* frame_output = nullptr)
+    {
+        forward_kinematics(model, workspace, q, body_output);
+        update_frames(model, workspace, frame_output);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void forward_kinematics(const Model<T>& model, Batch<T, Width>& batch, SE3<T>* output = nullptr)
+    {
+        forward_kinematics(model, batch.workspace(), batch.q_data(), output);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void update_frames(const Model<T>& model, Batch<T, Width>& batch, SE3<T>* output = nullptr)
+    {
+        update_frames(model, batch.workspace(), output);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void forward_frame_kinematics(const Model<T>& model, Batch<T, Width>& batch,
+        SE3<T>* body_output = nullptr, SE3<T>* frame_output = nullptr)
+    {
+        forward_frame_kinematics(
+            model, batch.workspace(), batch.q_data(), body_output, frame_output);
+    }
 
     template <class T, int Width = native_width_v<T>>
     void forward_velocities(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
