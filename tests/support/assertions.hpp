@@ -1,0 +1,143 @@
+#pragma once
+
+#include <articulus/articulus.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+namespace articulus_test
+{
+
+    inline void expect(bool condition, const std::string& message)
+    {
+        if (!condition) {
+            throw std::runtime_error(message);
+        }
+    }
+
+    template <class Actual, class Expected, class Tolerance>
+    void expect_near(
+        Actual actual, Expected expected, Tolerance tolerance, const std::string& message)
+    {
+        using Value = std::common_type_t<Actual, Expected, Tolerance>;
+        const Value difference = static_cast<Value>(actual) - static_cast<Value>(expected);
+        if (!std::isfinite(static_cast<double>(difference))
+            || std::abs(difference) > static_cast<Value>(tolerance)) {
+            throw std::runtime_error(message
+                + " (actual=" + std::to_string(static_cast<double>(actual))
+                + ", expected=" + std::to_string(static_cast<double>(expected)) + ")");
+        }
+    }
+
+    template <class Function> void expect_throws(Function&& function, const std::string& message)
+    {
+        bool threw = false;
+        try {
+            function();
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        expect(threw, message);
+    }
+
+    template <class Function>
+    void expect_parse_failure(Function&& function, const std::string& message)
+    {
+        expect_throws(function, message);
+    }
+
+    template <class T>
+    void expect_vec_near(const articulus::Vec3<T>& actual, const articulus::Vec3<T>& expected,
+        T tolerance, const std::string& message)
+    {
+        expect_near(actual.x, expected.x, tolerance, message);
+        expect_near(actual.y, expected.y, tolerance, message);
+        expect_near(actual.z, expected.z, tolerance, message);
+    }
+
+    template <class T>
+    void expect_vec2_near(const articulus::Vec2<T>& actual, const articulus::Vec2<T>& expected,
+        T tolerance, const std::string& message)
+    {
+        expect_near(actual.x, expected.x, tolerance, message);
+        expect_near(actual.y, expected.y, tolerance, message);
+    }
+
+    template <class T>
+    T max_matrix_error(const articulus::Mat3<T>& actual, const articulus::Mat3<T>& expected)
+    {
+        T result { };
+        for (int entry = 0; entry < 9; ++entry) {
+            result = std::max(result, std::abs(actual.v[entry] - expected.v[entry]));
+        }
+        return result;
+    }
+
+    template <class T>
+    void expect_matrix_near(const articulus::Mat3<T>& actual, const articulus::Mat3<T>& expected,
+        T tolerance, const std::string& message)
+    {
+        if (max_matrix_error(actual, expected) > tolerance) {
+            throw std::runtime_error(message);
+        }
+    }
+
+    template <class T> void expect_identity(const articulus::Mat3<T>& matrix, T tolerance)
+    {
+        expect_matrix_near(
+            matrix, articulus::Mat3<T>::identity(), tolerance, "matrix is not identity");
+    }
+
+    template <class T>
+    void expect_motion_near(const articulus::SpatialMotion<T>& actual,
+        const articulus::SpatialMotion<T>& expected, T tolerance, const std::string& message)
+    {
+        expect_vec_near(actual.angular, expected.angular, tolerance, message);
+        expect_vec_near(actual.linear, expected.linear, tolerance, message);
+    }
+
+    template <class T>
+    T motion_force_dot(
+        const articulus::SpatialMotion<T>& motion, const articulus::SpatialForce<T>& force)
+    {
+        return motion.angular.dot(force.torque) + motion.linear.dot(force.force);
+    }
+
+    template <class T>
+    void expect_pose_near(const articulus::SE3<T>& actual, const articulus::SE3<T>& expected,
+        T tolerance, const std::string& message)
+    {
+        expect_matrix_near(
+            actual.rotation.matrix(), expected.rotation.matrix(), tolerance, message);
+        expect_vec_near(actual.translation, expected.translation, tolerance, message);
+    }
+
+    template <class T>
+    void expect_se2_near(const articulus::SE2<T>& actual, const articulus::SE2<T>& expected,
+        T tolerance, const std::string& message)
+    {
+        expect_near(
+            (actual.rotation.inverse() * expected.rotation).log(), T(0), tolerance, message);
+        expect_vec2_near(actual.translation, expected.translation, tolerance, message);
+    }
+
+    template <class T>
+    void expect_twist_near(const articulus::Twist6<T>& actual, const articulus::Twist6<T>& expected,
+        T tolerance, const std::string& message)
+    {
+        expect_vec_near(actual.angular, expected.angular, tolerance, message);
+        expect_vec_near(actual.linear, expected.linear, tolerance, message);
+    }
+
+    template <class T> void expect_finite(const std::vector<T>& values, const std::string& message)
+    {
+        for (const T value : values) {
+            expect(std::isfinite(value), message);
+        }
+    }
+
+} // namespace articulus_test

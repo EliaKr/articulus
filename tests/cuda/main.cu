@@ -1,0 +1,30 @@
+#include "../support/test_runner.hpp"
+
+#include <cuda_runtime_api.h>
+
+#include <iostream>
+
+void run_cuda_configuration_tests();
+void run_cuda_aba_tests();
+void run_cuda_model_tests();
+void run_cuda_kinematics_tests();
+void run_cuda_rnea_tests();
+
+int main()
+{
+    int device_count = 0;
+    const cudaError_t device_status = cudaGetDeviceCount(&device_count);
+    if (device_status != cudaSuccess || device_count == 0) {
+        std::cerr << "CUDA device unavailable; skipping\n";
+        return 77;
+    }
+
+    return articulus_test::run_tests("articulus CUDA tests",
+        {
+            { "configuration algorithms", &run_cuda_configuration_tests },
+            { "ABA", &run_cuda_aba_tests },
+            { "model metadata replication", &run_cuda_model_tests },
+            { "kinematics", &run_cuda_kinematics_tests },
+            { "RNEA", &run_cuda_rnea_tests },
+        });
+}

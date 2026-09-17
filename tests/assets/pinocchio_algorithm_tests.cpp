@@ -18,9 +18,10 @@
 #include <string>
 #include <vector>
 
-namespace
-{
+#include "../support/assertions.hpp"
 
+namespace articulus_test::assets_pinocchio
+{
     struct UrdfAsset
     {
         const char* name;
@@ -49,20 +50,6 @@ namespace
         std::ostringstream contents;
         contents << stream.rdbuf();
         return contents.str();
-    }
-
-    void expect(bool condition, const std::string& message)
-    {
-        if (!condition) {
-            throw std::runtime_error(message);
-        }
-    }
-
-    void expect_near(double actual, double expected, double tolerance, const std::string& message)
-    {
-        if (!std::isfinite(actual) || std::abs(actual - expected) > tolerance) {
-            throw std::runtime_error(message);
-        }
     }
 
     void expect_pose_near(const articulus::SE3<double>& actual, const pinocchio::SE3& expected,
@@ -388,19 +375,12 @@ namespace
         }
     }
 
-} // namespace
-
-int main()
-{
-    try {
+    void run()
+    {
         for (const auto& asset : assets) {
             test_asset(asset);
             test_free_floating_asset(asset);
         }
-    } catch (const std::exception& error) {
-        std::cerr << error.what() << '\n';
-        return EXIT_FAILURE;
     }
-    std::cout << "articulus robot asset Pinocchio tests passed\n";
-    return EXIT_SUCCESS;
-}
+
+} // namespace articulus_test::assets_pinocchio

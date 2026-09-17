@@ -203,9 +203,7 @@ namespace articulus::cuda
                                     .articulated_U[(i * 6 + alpha) * workspace.batch_size + env],
                                 column);
                         }
-                        articulus::detail::cholesky_solve(
-                            workspace.articulated_D_factor + i * 36 * workspace.batch_size,
-                            dimension, rhs, solution);
+                        articulus::detail::cholesky_solve(factor, dimension, rhs, solution);
                         for (int alpha = 0; alpha < dimension; ++alpha) {
                             solved_U[alpha][column] = solution[alpha];
                         }
@@ -228,9 +226,7 @@ namespace articulus::cuda
                     reduced_bias = workspace.articulated_bias[index]
                         + reduced_inertia.mul(workspace.c[index]);
                     T solved_bias[6] { };
-                    articulus::detail::cholesky_solve(
-                        workspace.articulated_D_factor + i * 36 * workspace.batch_size, dimension,
-                        joint_bias, solved_bias);
+                    articulus::detail::cholesky_solve(factor, dimension, joint_bias, solved_bias);
                     for (int alpha = 0; alpha < dimension; ++alpha) {
                         add_scaled_force(reduced_bias,
                             workspace.articulated_U[(i * 6 + alpha) * workspace.batch_size + env],

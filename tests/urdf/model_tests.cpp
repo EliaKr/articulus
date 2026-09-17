@@ -1,4 +1,4 @@
-#include "go2_fixture.hpp"
+#include "../support/go2_fixture.hpp"
 #include <articulus/articulus.hpp>
 
 #include <array>
@@ -12,33 +12,10 @@
 #include <variant>
 #include <vector>
 
-namespace
+#include "../support/assertions.hpp"
+
+namespace articulus_test::urdf_model
 {
-
-    void expect(bool condition, const char* message)
-    {
-        if (!condition) {
-            throw std::runtime_error(message);
-        }
-    }
-
-    template <class T> void expect_near(T actual, T expected, T tolerance, const char* message)
-    {
-        if (std::abs(actual - expected) > tolerance) {
-            throw std::runtime_error(message);
-        }
-    }
-
-    template <class Function> void expect_parse_failure(Function&& function, const char* message)
-    {
-        bool failed = false;
-        try {
-            function();
-        } catch (const std::exception&) {
-            failed = true;
-        }
-        expect(failed, message);
-    }
 
     const char* robot_xml = R"xml(
 <robot name="articulus_test">
@@ -158,258 +135,8 @@ namespace
 </robot>
 )xml";
 
-    void test_invalid_urdf_inputs()
+    void test_urdf_model_and_metadata()
     {
-        expect_parse_failure([] { articulus::urdf::parse("<robot><link name=\"base\"></robot>"); },
-            "malformed XML must fail");
-        expect_parse_failure(
-            [] { articulus::urdf::parse("<not_robot/>"); }, "missing robot must fail");
-        expect_parse_failure([] { articulus::urdf::parse("<robot name=\"empty\"/>"); },
-            "robot without links must fail");
-        expect_parse_failure(
-            [] { articulus::urdf::parse("<robot><link/></robot>"); }, "unnamed link must fail");
-        expect_parse_failure(
-            [] {
-                articulus::urdf::parse("<robot><link name=\"base\"/><link name=\"base\"/></robot>");
-            },
-            "duplicate links must fail");
-        expect_parse_failure(
-            [] {
-                articulus::urdf::parse(
-                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
-                    "<joint name=\"j\" type=\"revolute\"><parent link=\"base\"/>"
-                    "<child link=\"tip\"/><axis xyz=\"0 0 0\"/></joint></robot>");
-            },
-            "zero joint axis must fail");
-        expect_parse_failure(
-            [] {
-                articulus::urdf::parse(
-                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
-                    "<joint name=\"j\" type=\"revolute\"><parent link=\"missing\"/>"
-                    "<child link=\"tip\"/></joint></robot>");
-            },
-            "unknown joint link must fail");
-        expect_parse_failure(
-            [] {
-                articulus::urdf::parse(
-                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
-                    "<joint name=\"j\" type=\"unsupported\"><parent link=\"base\"/>"
-                    "<child link=\"tip\"/></joint></robot>");
-            },
-            "unsupported joint type must fail");
-        expect_parse_failure(
-            [] {
-                articulus::urdf::parse(
-                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
-                    "<joint name=\"j\" type=\"revolute\"><parent link=\"base\"/>"
-                    "<child link=\"tip\"/><limit lower=\"1\" upper=\"0\"/></joint></robot>");
-            },
-            "inverted joint limits must fail");
-        expect_parse_failure(
-            [] {
-                articulus::urdf::parse(
-                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
-                    "<joint name=\"j\" type=\"revolute\"><parent link=\"base\"/>"
-                    "<child link=\"tip\"/><limit lower=\"0\" upper=\"1\" velocity=\"bad\"/>"
-                    "</joint></robot>");
-            },
-            "malformed joint limits must fail");
-        expect_parse_failure(
-            [] {
-                articulus::urdf::parse(
-                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
-                    "<joint name=\"j\" type=\"continuous\"><parent link=\"base\"/>"
-                    "<child link=\"tip\"/><limit lower=\"0\" upper=\"1\"/></joint></robot>");
-            },
-            "continuous position limits must fail");
-        expect_parse_failure(
-            [] {
-                articulus::urdf::parse(
-                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
-                    "<joint name=\"j\" type=\"revolute\"><parent link=\"base\"/>"
-                    "<child link=\"tip\"/><mimic joint=\"other\"/></joint></robot>");
-            },
-            "mimic joints must fail explicitly");
-        expect_parse_failure(
-            [] {
-                articulus::urdf::parse(
-                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
-                    "<joint name=\"j\" type=\"revolute\"><parent link=\"base\"/>"
-                    "<child link=\"tip\"/><origin xyz=\"0 1 2 extra\"/></joint></robot>");
-            },
-            "vector attributes with extra values must fail");
-        expect_parse_failure(
-            [] { articulus::urdf::parse("<robot><link name=\"a\"/><link name=\"b\"/></robot>"); },
-            "multiple roots must fail");
-        expect_parse_failure(
-            [] {
-                articulus::urdf::parse("<robot><link name=\"a\"/><link name=\"b\"/>"
-                                       "<joint name=\"ab\" type=\"fixed\"><parent link=\"a\"/>"
-                                       "<child link=\"b\"/></joint>"
-                                       "<joint name=\"ba\" type=\"fixed\"><parent link=\"b\"/>"
-                                       "<child link=\"a\"/></joint></robot>");
-            },
-            "cyclic graph must fail");
-        expect_parse_failure(
-            [] {
-                articulus::urdf::parse("<robot><link name=\"base\"/><link name=\"tip\">"
-                                       "<inertial><mass value=\"1\"/></inertial></link></robot>");
-            },
-            "inertial tensor without required structure must fail");
-        expect_parse_failure(
-            [] {
-                articulus::urdf::parse(
-                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
-                    "<joint name=\"j\" type=\"fixed\"><parent link=\"base\"/>"
-                    "<child link=\"tip\"/><origin xyz=\"0 1\"/></joint></robot>");
-            },
-            "malformed vector attribute must fail");
-        expect_parse_failure(
-            [] { articulus::urdf::load_file("/articulus/path/that/does/not/exist.urdf"); },
-            "missing URDF file must fail");
-    }
-
-    void test_go2_fk_and_rnea()
-    {
-        using T = double;
-        const auto merged_model = articulus::urdf::load_file(articulus_test::go2_urdf_path());
-        articulus::urdf::UrdfOptions unmerged_options;
-        unmerged_options.merge_fixed_joints = false;
-        unmerged_options.add_visual_frames = false;
-        unmerged_options.add_collision_frames = false;
-        const auto unmerged_model
-            = articulus::urdf::load_file(articulus_test::go2_urdf_path(), unmerged_options);
-
-        expect(
-            merged_model.num_bodies() == 13 && merged_model.nq() == 12 && merged_model.nv() == 12,
-            "Go2 merged model dimensions");
-        expect(unmerged_model.num_bodies() == 29 && unmerged_model.nq() == 12
-                && unmerged_model.nv() == 12 && unmerged_model.num_frames() == 0,
-            "Go2 unmerged model dimensions");
-
-        for (const char* link : articulus_test::go2_actuated_links) {
-            const int body = merged_model.body_index(link);
-            const auto& info = merged_model.joint_info()[body];
-            expect(info.name == std::string(link) + "_joint" && info.limits.has_position_limits
-                    && info.limits.has_velocity_limit && info.limits.has_effort_limit,
-                "Go2 joint metadata");
-        }
-        expect(merged_model.frame_index("Head_upper") >= 0
-                && merged_model.frame_index("FL_foot") >= 0 && merged_model.frame_index("imu") >= 0,
-            "Go2 fixed-link frames");
-
-        articulus::Workspace<T> merged_workspace(merged_model);
-        articulus::Workspace<T> unmerged_workspace(unmerged_model);
-        std::vector<articulus::SE3<T>> merged_bodies(merged_model.num_bodies());
-        std::vector<articulus::SE3<T>> merged_frames(merged_model.num_frames());
-        std::vector<articulus::SE3<T>> unmerged_bodies(unmerged_model.num_bodies());
-        std::vector<T> merged_q(merged_model.nq());
-        std::vector<T> unmerged_q(unmerged_model.nq());
-        std::vector<T> merged_v(merged_model.nv());
-        std::vector<T> unmerged_v(unmerged_model.nv());
-        std::vector<T> merged_a(merged_model.nv());
-        std::vector<T> unmerged_a(unmerged_model.nv());
-        std::vector<T> merged_tau(merged_model.nv());
-        std::vector<T> unmerged_tau(unmerged_model.nv());
-        std::vector<articulus::SpatialForce<T>> merged_external(merged_model.num_bodies());
-        std::vector<articulus::SpatialForce<T>> unmerged_external(unmerged_model.num_bodies());
-
-        auto merged_link_pose = [&](const char* link) {
-            try {
-                return merged_bodies[merged_model.body_index(link)];
-            } catch (const std::out_of_range&) {
-                return merged_frames[merged_model.frame_index(link)];
-            }
-        };
-
-        auto set_state = [&](const std::array<T, 12>& q_values, std::mt19937_64& generator) {
-            std::uniform_real_distribution<T> velocity_distribution(-2.0, 2.0);
-            std::uniform_real_distribution<T> acceleration_distribution(-3.0, 3.0);
-            std::fill(merged_q.begin(), merged_q.end(), T { });
-            std::fill(unmerged_q.begin(), unmerged_q.end(), T { });
-            std::fill(merged_v.begin(), merged_v.end(), T { });
-            std::fill(unmerged_v.begin(), unmerged_v.end(), T { });
-            std::fill(merged_a.begin(), merged_a.end(), T { });
-            std::fill(unmerged_a.begin(), unmerged_a.end(), T { });
-            std::fill(
-                merged_external.begin(), merged_external.end(), articulus::SpatialForce<T> { });
-            std::fill(
-                unmerged_external.begin(), unmerged_external.end(), articulus::SpatialForce<T> { });
-
-            for (std::size_t i = 0; i < articulus_test::go2_actuated_links.size(); ++i) {
-                const char* link = articulus_test::go2_actuated_links[i];
-                const int merged_body = merged_model.body_index(link);
-                const int unmerged_body = unmerged_model.body_index(link);
-                const T q_value = q_values[i];
-                const T v_value = velocity_distribution(generator);
-                const T a_value = acceleration_distribution(generator);
-                merged_q[merged_model.q_index()[merged_body]] = q_value;
-                unmerged_q[unmerged_model.q_index()[unmerged_body]] = q_value;
-                merged_v[merged_model.v_index()[merged_body]] = v_value;
-                unmerged_v[unmerged_model.v_index()[unmerged_body]] = v_value;
-                merged_a[merged_model.v_index()[merged_body]] = a_value;
-                unmerged_a[unmerged_model.v_index()[unmerged_body]] = a_value;
-
-                const articulus::SpatialForce<T> force {
-                    { 0.01 * static_cast<T>(i + 1), -0.02 * q_value, 0.03 * v_value },
-                    { -0.04 * a_value, 0.05 * static_cast<T>(i), 0.06 * q_value },
-                };
-                merged_external[merged_body] = force;
-                unmerged_external[unmerged_body] = force;
-            }
-        };
-
-        std::mt19937_64 generator(0x8f4a2d19ULL);
-        for (int iteration = 0; iteration < 32; ++iteration) {
-            std::array<T, 12> q_values
-                = { 0.0, -0.4, -1.2, 0.15, -0.5, -1.3, 0.2, -0.35, -1.1, -0.25, -0.45, -1.0 };
-            if (iteration > 0) {
-                std::uniform_real_distribution<T> q_distribution(-0.8, 0.8);
-                for (T& value : q_values) {
-                    value = q_distribution(generator);
-                }
-            }
-            set_state(q_values, generator);
-
-            articulus::forward_frame_kinematics(merged_model, merged_workspace, merged_q.data(),
-                merged_bodies.data(), merged_frames.data());
-            articulus::forward_kinematics(
-                unmerged_model, unmerged_workspace, unmerged_q.data(), unmerged_bodies.data());
-            for (const char* link : articulus_test::go2_links) {
-                const articulus::SE3<T> actual = merged_link_pose(link);
-                const articulus::SE3<T>& expected
-                    = unmerged_bodies[unmerged_model.body_index(link)];
-                for (int row = 0; row < 3; ++row) {
-                    for (int column = 0; column < 3; ++column) {
-                        expect_near(actual.rotation.matrix()(row, column),
-                            expected.rotation.matrix()(row, column), 2e-12,
-                            "Go2 merged/unmerged FK rotation mismatch");
-                    }
-                    expect_near(actual.translation[row], expected.translation[row], 2e-12,
-                        "Go2 merged/unmerged FK translation mismatch");
-                }
-            }
-
-            articulus::rnea(merged_model, merged_workspace, merged_q.data(), merged_v.data(),
-                merged_a.data(), merged_external.data(), merged_tau.data());
-            articulus::rnea(unmerged_model, unmerged_workspace, unmerged_q.data(),
-                unmerged_v.data(), unmerged_a.data(), unmerged_external.data(),
-                unmerged_tau.data());
-            for (const char* link : articulus_test::go2_actuated_links) {
-                const int merged_body = merged_model.body_index(link);
-                const int unmerged_body = unmerged_model.body_index(link);
-                expect_near(merged_tau[merged_model.v_index()[merged_body]],
-                    unmerged_tau[unmerged_model.v_index()[unmerged_body]], 3e-10,
-                    "Go2 merged/unmerged RNEA mismatch");
-            }
-        }
-    }
-
-} // namespace
-
-int main()
-{
-    try {
         const auto model = articulus::urdf::parse(robot_xml);
         expect(model.num_bodies() == 3, "URDF body count");
         expect(model.nq() == 2 && model.nv() == 2, "URDF dof count");
@@ -608,13 +335,8 @@ int main()
             = articulus::urdf::parse(fixed_component_robot_xml, inertial_frame_options);
         expect(inertial_frame_model.frame_index("base::inertial[0]") >= 0,
             "URDF inertial frame option");
-
-        test_go2_fk_and_rnea();
-        test_invalid_urdf_inputs();
-    } catch (const std::exception& error) {
-        std::cerr << error.what() << '\n';
-        return EXIT_FAILURE;
     }
-    std::cout << "articulus URDF tests passed\n";
-    return EXIT_SUCCESS;
-}
+
+    void run() { test_urdf_model_and_metadata(); }
+
+} // namespace articulus_test::urdf_model

@@ -1,0 +1,44 @@
+#include "../support/test_runner.hpp"
+
+namespace articulus_test::scalar_spatial
+{
+    void run();
+}
+namespace articulus_test::scalar_model
+{
+    void run();
+}
+namespace articulus_test::scalar_rnea
+{
+    void run();
+}
+namespace articulus_test::scalar_kinematics
+{
+    void run();
+}
+namespace articulus_test::scalar_jacobian
+{
+    void run();
+}
+namespace articulus_test::scalar_aba
+{
+    void run();
+}
+namespace articulus_test::scalar_configuration
+{
+    void run();
+}
+
+int main()
+{
+    return articulus_test::run_tests("articulus core tests",
+        {
+            { "spatial", &articulus_test::scalar_spatial::run },
+            { "model", &articulus_test::scalar_model::run },
+            { "RNEA", &articulus_test::scalar_rnea::run },
+            { "kinematics", &articulus_test::scalar_kinematics::run },
+            { "Jacobians", &articulus_test::scalar_jacobian::run },
+            { "ABA", &articulus_test::scalar_aba::run },
+            { "configuration", &articulus_test::scalar_configuration::run },
+        });
+}

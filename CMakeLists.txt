@@ -322,52 +322,91 @@ endif()
 if(ARTICULUS_BUILD_TESTS)
     enable_testing()
 
-    add_executable(articulus_core_tests tests/core_tests.cpp)
+    add_executable(articulus_core_tests
+        tests/core/main.cpp
+        tests/core/spatial_tests.cpp
+        tests/core/model_tests.cpp
+        tests/core/rnea_tests.cpp
+        tests/core/kinematics_tests.cpp
+        tests/core/jacobian_tests.cpp
+        tests/core/aba_tests.cpp
+        tests/core/configuration_tests.cpp)
     articulus_track_public_headers(articulus_core_tests)
     target_link_libraries(articulus_core_tests PRIVATE articulus)
     add_test(NAME articulus_core_tests COMMAND articulus_core_tests)
+    set_tests_properties(articulus_core_tests PROPERTIES LABELS "cpu")
 
-    add_executable(articulus_core_property_tests tests/core_property_tests.cpp)
+    add_executable(articulus_core_property_tests
+        tests/core/property/main.cpp
+        tests/core/property/manifold_tests.cpp
+        tests/core/property/algorithm_tests.cpp)
     articulus_track_public_headers(articulus_core_property_tests)
     target_link_libraries(articulus_core_property_tests PRIVATE articulus)
     add_test(NAME articulus_core_property_tests COMMAND articulus_core_property_tests)
+    set_tests_properties(articulus_core_property_tests PROPERTIES LABELS "cpu;property")
 
     if(ARTICULUS_BUILD_SIMD_TESTS)
-        add_executable(articulus_simd_tests tests/simd_tests.cpp)
+        add_executable(articulus_simd_tests
+            tests/simd/main.cpp
+            tests/simd/pack_tests.cpp
+            tests/simd/configuration_tests.cpp
+            tests/simd/kinematics_tests.cpp
+            tests/simd/rnea_tests.cpp
+            tests/simd/aba_tests.cpp
+            tests/simd/batch_tests.cpp)
         articulus_track_public_headers(articulus_simd_tests)
         target_link_libraries(articulus_simd_tests PRIVATE articulus)
         add_test(NAME articulus_simd_tests COMMAND articulus_simd_tests)
+        set_tests_properties(articulus_simd_tests PROPERTIES LABELS "simd")
     endif()
 
     if(TARGET articulus_cuda)
-        add_executable(articulus_cuda_tests tests/cuda_tests.cu)
+        add_executable(articulus_cuda_tests
+            tests/cuda/main.cu
+            tests/cuda/configuration_tests.cu
+            tests/cuda/aba_tests.cu
+            tests/cuda/model_tests.cu
+            tests/cuda/kinematics_tests.cu
+            tests/cuda/rnea_tests.cu)
         articulus_track_public_headers(articulus_cuda_tests)
         target_link_libraries(articulus_cuda_tests PRIVATE articulus::cuda)
         set_target_properties(articulus_cuda_tests PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
         add_test(NAME articulus_cuda_tests COMMAND articulus_cuda_tests)
-        set_tests_properties(articulus_cuda_tests PROPERTIES SKIP_RETURN_CODE 77)
+        set_tests_properties(articulus_cuda_tests PROPERTIES SKIP_RETURN_CODE 77 LABELS "cuda")
     endif()
 
     if(TARGET articulus_urdf)
-        add_executable(articulus_urdf_tests tests/urdf_tests.cpp)
+        add_executable(articulus_urdf_tests
+            tests/urdf/main.cpp
+            tests/urdf/parser_tests.cpp
+            tests/urdf/model_tests.cpp
+            tests/urdf/kinematics_tests.cpp)
         articulus_track_public_headers(articulus_urdf_tests)
         target_compile_definitions(articulus_urdf_tests PRIVATE
             ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
         target_link_libraries(articulus_urdf_tests PRIVATE articulus::urdf)
         add_test(NAME articulus_urdf_tests COMMAND articulus_urdf_tests)
+        set_tests_properties(articulus_urdf_tests PROPERTIES LABELS "urdf")
 
         if(EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
-            add_executable(articulus_asset_tests tests/asset_tests.cpp)
+            add_executable(articulus_asset_tests
+                tests/assets/main.cpp
+                tests/assets/algorithm_tests.cpp)
             articulus_track_public_headers(articulus_asset_tests)
             target_compile_definitions(articulus_asset_tests PRIVATE
                 ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
             target_link_libraries(articulus_asset_tests PRIVATE articulus::urdf)
             add_test(NAME articulus_asset_tests COMMAND articulus_asset_tests)
+            set_tests_properties(articulus_asset_tests PROPERTIES LABELS "urdf;assets")
         endif()
 
         if(ARTICULUS_BUILD_PINOCCHIO_TESTS)
             if(ARTICULUS_PINOCCHIO_TARGET)
-                add_executable(articulus_pinocchio_tests tests/pinocchio_tests.cpp)
+                add_executable(articulus_pinocchio_tests
+                    tests/pinocchio/main.cpp
+                    tests/pinocchio/dynamics_tests.cpp
+                    tests/pinocchio/kinematics_tests.cpp
+                    tests/pinocchio/manifold_tests.cpp)
                 articulus_track_public_headers(articulus_pinocchio_tests)
                 target_compile_definitions(articulus_pinocchio_tests PRIVATE
                     ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
@@ -375,10 +414,13 @@ if(ARTICULUS_BUILD_TESTS)
                     articulus::urdf ${ARTICULUS_PINOCCHIO_TARGET}
                 )
                 add_test(NAME articulus_pinocchio_tests COMMAND articulus_pinocchio_tests)
+                set_tests_properties(articulus_pinocchio_tests PROPERTIES LABELS "pinocchio")
 
                 if(EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
                     add_executable(
-                        articulus_asset_pinocchio_tests tests/asset_pinocchio_tests.cpp)
+                        articulus_asset_pinocchio_tests
+                        tests/assets/pinocchio_main.cpp
+                        tests/assets/pinocchio_algorithm_tests.cpp)
                     articulus_track_public_headers(articulus_asset_pinocchio_tests)
                     target_compile_definitions(articulus_asset_pinocchio_tests PRIVATE
                         ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
@@ -386,6 +428,8 @@ if(ARTICULUS_BUILD_TESTS)
                         articulus::urdf ${ARTICULUS_PINOCCHIO_TARGET})
                     add_test(NAME articulus_asset_pinocchio_tests
                         COMMAND articulus_asset_pinocchio_tests)
+                    set_tests_properties(articulus_asset_pinocchio_tests
+                        PROPERTIES LABELS "pinocchio;assets")
                 endif()
             else()
                 message(STATUS "Pinocchio was not found; comparison tests will not be built")

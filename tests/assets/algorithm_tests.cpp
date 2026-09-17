@@ -8,9 +8,10 @@
 #include <string>
 #include <vector>
 
-namespace
-{
+#include "../support/assertions.hpp"
 
+namespace articulus_test::assets_algorithm
+{
     struct UrdfAsset
     {
         const char* name;
@@ -28,20 +29,6 @@ namespace
     std::string asset_path(const UrdfAsset& asset)
     {
         return std::string(ARTICULUS_ASSET_URDF_DIR) + "/" + asset.relative_path;
-    }
-
-    void expect(bool condition, const std::string& message)
-    {
-        if (!condition) {
-            throw std::runtime_error(message);
-        }
-    }
-
-    template <class T> void expect_finite(const std::vector<T>& values, const std::string& message)
-    {
-        for (const T value : values) {
-            expect(std::isfinite(value), message);
-        }
     }
 
     void test_asset(const UrdfAsset& asset)
@@ -124,18 +111,11 @@ namespace
         expect_finite(floating_recovered_a, std::string(asset.name) + " free-floating ABA failed");
     }
 
-} // namespace
-
-int main()
-{
-    try {
+    void run()
+    {
         for (const auto& asset : assets) {
             test_asset(asset);
         }
-    } catch (const std::exception& error) {
-        std::cerr << error.what() << '\n';
-        return EXIT_FAILURE;
     }
-    std::cout << "articulus robot asset tests passed\n";
-    return EXIT_SUCCESS;
-}
+
+} // namespace articulus_test::assets_algorithm
