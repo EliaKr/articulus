@@ -1,0 +1,299 @@
+# Test suite reference
+
+This document describes the test cases implemented in the repository. The
+CTest targets aggregate several translation units into one executable per
+backend/group; the functions below are the individual cases invoked by those
+executables. `run()` functions and shared assertion/fixture helpers are
+dispatch or support code and are not listed as test cases.
+
+Parameterized SIMD tests are run for the native SIMD width and, where useful,
+for a scalar-width configuration. The CUDA tests use device execution and
+compare results with scalar CPU references. Asset tests use the URDF files in
+the project asset directory.
+
+## Scalar CPU
+
+### Spatial math
+
+Source: [`core/spatial_tests.cpp`](core/spatial_tests.cpp)
+
+- `test_math_constants` checks type-dependent mathematical constants and
+  numerical thresholds for `float` and `double`.
+- `test_spatial_math` covers vector cross products, SO(3)/SE(3) exponential and
+  logarithmic maps, pose inversion/action, and spatial force transforms.
+
+### Model, joints, and state layout
+
+Source: [`core/model_tests.cpp`](core/model_tests.cpp)
+
+- `test_batch_state_layout` verifies coordinate-major batch storage, dimensions,
+  accessors, and rejection of invalid batch sizes.
+- `test_static_joint_collection` checks the statically supported joint families,
+  their dimensions, poses, motion subspaces, and continuous-angle wrapping.
+- `test_float_and_batch_types` checks model casting between scalar types and
+  basic `float` model, workspace, and batch-state operation.
+- `test_joint_models_and_variable_dimensions` exercises SO(3) and SE(3) joint
+  configuration/tangent layouts, manifold integration and difference, model
+  offsets, neutral values, and finite dynamics outputs.
+- `test_free_floating_base_construction` verifies free-floating base topology,
+  quaternion/translation layout, forward kinematics, and RNEA/ABA consistency.
+
+### Kinematics and frames
+
+Source: [`core/kinematics_tests.cpp`](core/kinematics_tests.cpp)
+
+- `test_frames_and_kinematics` checks arbitrary frame registration and lookup,
+  body-only forward kinematics, frame updates, combined body/frame kinematics,
+  frame-independent state dimensions, and model casting.
+
+### Jacobians
+
+Source: [`core/jacobian_tests.cpp`](core/jacobian_tests.cpp)
+
+- `test_frames_and_jacobians` verifies body, joint, and frame Jacobians in local
+  and world representations, including the expected angular/linear ordering.
+
+### Inverse dynamics
+
+Source: [`core/rnea_tests.cpp`](core/rnea_tests.cpp)
+
+- `test_one_link_rnea` checks a one-link gravity torque analytically, external
+  force contributions, and equivalence of null and zero external-force inputs.
+
+### Forward dynamics
+
+Source: [`core/aba_tests.cpp`](core/aba_tests.cpp)
+
+- `test_velocities_accelerations_and_aba` checks body/frame velocities and
+  accelerations, local/world propagation, RNEA, ABA, Jacobian-related workspace
+  use, and external-force handling on a mixed joint chain.
+- `test_aba_positive_definite_edge_cases` checks small but valid inertias and
+  rejection of negative, indefinite, and numerically near-singular joint-space
+  inertia blocks.
+
+### Configuration algorithms
+
+Source: [`core/configuration_tests.cpp`](core/configuration_tests.cpp)
+
+- `test_configuration_algorithms` exercises zero, neutral, random,
+  integrate, interpolate, difference, distance, validity checks, joint limits,
+  one-sided limits, principal-angle manifolds, invalid quaternions, and empty
+  models.
+
+### Randomized and property-style CPU tests
+
+#### Manifolds and spatial identities
+
+Source: [`core/property/manifold_tests.cpp`](core/property/manifold_tests.cpp)
+
+- `test_vectors_and_matrices` checks randomized vector/matrix algebra,
+  skew/cross-product identities, orthogonality, determinants, and normalization
+  behavior.
+- `test_so2_so3_and_quaternion_edges` covers small angles, branch cuts, and
+  near-π rotations for SO(2), SO(3), and quaternions, including exp/log,
+  inverse, sign equivalence, matrix round trips, and Jacobian inverses.
+- `test_se2_and_se3_manifolds` checks SE(2)/SE(3) exp/log reconstruction,
+  inverses, near-π behavior, random composition, and adjoint identities.
+- `test_se3_float_log_edges` specifically checks numerical stability of the SE(3)
+  logarithm for `float` at small and near-π rotations.
+- `test_spatial_identities` verifies randomized spatial-transform composition,
+  motion/force duality, cross-product duality, inertia momentum equivalence, and
+  inertia symmetry.
+- `test_joint_manifold_properties` checks randomized joint motion subspaces and
+  integrate/difference behavior across scalar, continuous, cylindrical,
+  translation, SO(2), SE(2), SO(3), and SE(3) joints.
+
+#### Model and algorithm properties
+
+Source: [`core/property/algorithm_tests.cpp`](core/property/algorithm_tests.cpp)
+
+- `test_model_algorithms_and_edges` checks empty-model behavior, model and frame
+  validation errors, fixed-body kinematics, split versus combined frame updates,
+  finite-difference Jacobians in local/world forms, gravity gradients, mass-matrix
+  symmetry/application, batch-state initialization, and zero-sized batches.
+
+## SIMD batch backend
+
+### Packed arithmetic and math
+
+Source: [`simd/pack_tests.cpp`](simd/pack_tests.cpp)
+
+- `test_pack_arithmetic` verifies lane-wise load/store and packed arithmetic for
+  supported scalar types and widths.
+- `test_pack_transcendental_math` compares packed sine, cosine, combined sine/cosine,
+  and `atan2` against scalar references over ordinary, large, and edge-case angles.
+
+### Configuration algorithms
+
+Source: [`simd/configuration_tests.cpp`](simd/configuration_tests.cpp)
+
+- `test_configuration_batch` compares batched SIMD integration, interpolation,
+  difference, distance, zero, neutral, random configuration, and validity
+  operations with scalar references across mixed Euclidean and manifold joints,
+  including tail batches and branch-cut rotations.
+
+### Kinematics
+
+Source: [`simd/kinematics_tests.cpp`](simd/kinematics_tests.cpp)
+
+- `test_fk_batch` compares SIMD body/frame forward kinematics with scalar
+  references, including separate body/frame passes, combined execution, mixed
+  joint types, branch-cut rotations, and batches that are not multiples of the
+  SIMD width.
+- `test_kinematics_batch` compares body and frame velocities and accelerations
+  in local and world representations, both through direct SIMD workspaces and
+  through the batch facade.
+
+### Dynamics
+
+Source: [`simd/rnea_tests.cpp`](simd/rnea_tests.cpp)
+
+- `test_dynamics_batch` compares SIMD RNEA and ABA against independent scalar
+  references for mixed one- and multi-DoF joints, prescribed forces, and
+  external body forces.
+
+### ABA and numerical edges
+
+Source: [`simd/aba_tests.cpp`](simd/aba_tests.cpp)
+
+- `test_free_floating_base_batch` checks SIMD FK, RNEA, and ABA for a batch of
+  free-floating robots using the quaternion/translation base layout.
+- `test_aba_positive_definite_edge_cases` checks that small valid inertias remain
+  finite and that indefinite inertias are rejected consistently by the SIMD path.
+
+### Batch facade and views
+
+Source: [`simd/batch_tests.cpp`](simd/batch_tests.cpp)
+
+- `test_batch_facade` verifies the owning SIMD batch object, state upload/download,
+  algorithm dispatch, output storage, and workspace reuse.
+- `test_batch_view` verifies non-owning batch views, in-place operation, external
+  storage, and consistency with the owning batch interface.
+
+## CUDA backend
+
+### Configuration algorithms
+
+Source: [`cuda/configuration_tests.cu`](cuda/configuration_tests.cu)
+
+- `test_cuda_configuration_algorithms` compares CUDA integration, interpolation,
+  difference, distance, zero, neutral, random configuration, and validity
+  operations with scalar references for mixed joint/manifold batches.
+
+### Replicated model metadata
+
+Source: [`cuda/model_tests.cu`](cuda/model_tests.cu)
+
+- `test_cuda_model_metadata` verifies that position/velocity/effort limits,
+  damping/friction metadata, expanded coordinate limits, and unbounded values
+  are correctly replicated to device model views.
+
+### Kinematics and derived quantities
+
+Source: [`cuda/kinematics_tests.cu`](cuda/kinematics_tests.cu)
+
+- `test_cuda_kinematics_and_rnea` compares CUDA and CPU body/frame poses,
+  velocities, accelerations, local/world Jacobians, RNEA, and ABA on a mixed
+  SO(3)/SE(3) model with external forces; it also checks automatic versus
+  explicit launch configuration.
+
+### RNEA
+
+Source: [`cuda/rnea_tests.cu`](cuda/rnea_tests.cu)
+
+- `test_cuda_rnea_external_forces` compares batched CUDA RNEA with scalar RNEA
+  for a multi-link model with body-aligned external forces and nontrivial gravity.
+
+### ABA
+
+Source: [`cuda/aba_tests.cu`](cuda/aba_tests.cu)
+
+- `test_cuda_one_dof_aba` compares the CUDA one-DoF ABA path with scalar ABA
+  across multiple environments and external forces.
+- `test_cuda_free_floating_base` compares CUDA free-floating FK, RNEA, and ABA
+  with scalar references, including base layout and a revolute child.
+- `test_cuda_two_dof_aba` exercises the CUDA multi-DoF factorization path with a
+  cylindrical joint and compares accelerations with scalar ABA.
+- `test_cuda_aba_positive_definite_edge_cases` checks finite results for small
+  valid inertias and detects invalid/indefinite inertias in the device path.
+
+## URDF parser and model integration
+
+### Parser validation
+
+Source: [`urdf/parser_tests.cpp`](urdf/parser_tests.cpp)
+
+- `test_invalid_urdf_inputs` verifies rejection of malformed XML, missing or
+  duplicate links, invalid roots/cycles, unknown links, unsupported joints,
+  invalid axes and limits, unsupported mimic joints, malformed vectors/inertials,
+  and missing files.
+
+### URDF model and metadata
+
+Source: [`urdf/model_tests.cpp`](urdf/model_tests.cpp)
+
+- `test_urdf_model_and_metadata` checks URDF topology and FK, explicit and
+  synthesized free-floating bases, static joint-family selection, joint limits
+  and dynamics metadata, expanded DoF limits, model casting, fixed-joint merging,
+  retained link frames, visual/collision/inertial frames, and merge opt-out.
+
+### Go2 merged/unmerged behavior
+
+Source: [`urdf/kinematics_tests.cpp`](urdf/kinematics_tests.cpp)
+
+- `test_go2_fk_and_rnea` compares merged and unmerged Go2 models over standing and
+  randomized joint configurations, checking retained link poses, joint metadata,
+  RNEA consistency, and fixed-link frame access.
+
+## URDF asset smoke tests
+
+Source: [`assets/algorithm_tests.cpp`](assets/algorithm_tests.cpp)
+
+- `test_asset` is executed for `a1`, `g1`, `go2`, `panda`, and `talos`. It checks
+  that each URDF loads, neutral configurations are valid, FK/RNEA/ABA produce
+  finite results, fixed-joint merging preserves DoF dimensions, and the
+  free-floating loading option produces valid finite dynamics results.
+
+## Pinocchio comparison backend
+
+These tests are only built when Pinocchio is enabled. They compare numerical
+results and conventions; they are not required by the ordinary library tests.
+
+### Manifolds
+
+Source: [`pinocchio/manifold_tests.cpp`](pinocchio/manifold_tests.cpp)
+
+- `test_manifold_joints_against_pinocchio` compares mixed SO(3)/SE(3) joint
+  dimensions, kinematics, RNEA, and configuration conventions with Pinocchio.
+- `test_se3_log_against_pinocchio` compares SE(3) logarithms over small, random,
+  and near-π rotations against Pinocchio's Lie-group logarithm.
+
+### Go2 kinematics and dynamics
+
+Source: [`pinocchio/kinematics_tests.cpp`](pinocchio/kinematics_tests.cpp)
+
+- `test_go2_against_pinocchio` compares Go2 FK, frame placements, local/world
+  velocities and accelerations, local/world Jacobians, RNEA with external
+  forces, ABA, and integrate/interpolate/difference/distance over standing and
+  randomized states.
+
+### Random scalar-chain comparison
+
+Source: [`pinocchio/dynamics_tests.cpp`](pinocchio/dynamics_tests.cpp)
+
+- `test_random_scalar_chain_against_pinocchio` builds a matching randomized
+  scalar chain and compares FK, body/frame velocities and accelerations, local/
+  world Jacobians, RNEA, ABA, and configuration-manifold algorithms over ordinary
+  and branch-cut states.
+
+## Pinocchio comparisons on URDF assets
+
+Source: [`assets/pinocchio_algorithm_tests.cpp`](assets/pinocchio_algorithm_tests.cpp)
+
+- `test_asset` is executed for `a1`, `g1`, `go2`, `panda`, and `talos`; it maps
+  joint names between the two models and compares dimensions, valid generated
+  configurations, FK, RNEA, and ABA with fixed joints retained.
+- `test_free_floating_asset` runs the same asset set with a synthesized
+  free-floating base and compares the base/joint layout, FK, RNEA, and ABA,
+  including Articulus' angular-then-linear tangent ordering versus Pinocchio's
+  free-flyer ordering.

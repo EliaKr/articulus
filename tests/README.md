@@ -1,5 +1,8 @@
 # Test layout
 
+For a function-by-function description of the suite, see
+[`test_suites.md`](test_suites.md).
+
 The test suite is organized by backend and dependency boundary. Each directory
 contains focused translation units and a small runner; the CMake target remains
 the same as before, so a backend is still built and run as one CTest test.
