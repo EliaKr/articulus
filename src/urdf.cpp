@@ -23,7 +23,8 @@ namespace articulus::urdf
             }
             if (element->QueryDoubleAttribute(name, &value) != tinyxml2::XML_SUCCESS
                 || !std::isfinite(value)) {
-                throw std::runtime_error(std::string("Malformed URDF numeric attribute: ") + name);
+                throw std::invalid_argument(
+                    std::string("Malformed URDF numeric attribute: ") + name);
             }
             return true;
         }
@@ -32,7 +33,8 @@ namespace articulus::urdf
         {
             double value = 0.0;
             if (!optional_attribute(element, name, value)) {
-                throw std::runtime_error(std::string("URDF element is missing attribute: ") + name);
+                throw std::invalid_argument(
+                    std::string("URDF element is missing attribute: ") + name);
             }
             return value;
         }
@@ -53,7 +55,8 @@ namespace articulus::urdf
             if (!(stream >> result.x >> result.y >> result.z) || (stream >> extra)
                 || !std::isfinite(result.x) || !std::isfinite(result.y)
                 || !std::isfinite(result.z)) {
-                throw std::runtime_error(std::string("Malformed URDF vector attribute: ") + name);
+                throw std::invalid_argument(
+                    std::string("Malformed URDF vector attribute: ") + name);
             }
             return result;
         }
@@ -81,10 +84,10 @@ namespace articulus::urdf
             const XMLElement* inertia_element = inertial->FirstChildElement("inertia");
             const double mass = required_attribute(mass_element, "value");
             if (mass < 0.0) {
-                throw std::runtime_error("URDF link mass must be non-negative");
+                throw std::invalid_argument("URDF link mass must be non-negative");
             }
             if (inertia_element == nullptr) {
-                throw std::runtime_error("URDF inertial element is missing its inertia tensor");
+                throw std::invalid_argument("URDF inertial element is missing its inertia tensor");
             }
 
             const Mat3<double> inertia_inertial(required_attribute(inertia_element, "ixx"),
@@ -98,7 +101,7 @@ namespace articulus::urdf
                 required_attribute(inertia_element, "izz"));
             if (inertia_inertial(0, 0) < 0.0 || inertia_inertial(1, 1) < 0.0
                 || inertia_inertial(2, 2) < 0.0) {
-                throw std::runtime_error("URDF link inertia diagonal must be non-negative");
+                throw std::invalid_argument("URDF link inertia diagonal must be non-negative");
             }
             const SE3<double> inertial_origin = origin_pose(inertial->FirstChildElement("origin"));
             const Mat3<double> rotation = inertial_origin.rotation.matrix();
@@ -215,23 +218,24 @@ namespace articulus::urdf
             const bool has_effort = optional_attribute(limit, "effort", effort);
 
             if (has_lower != has_upper) {
-                throw std::runtime_error("URDF joint position limits require both lower and upper");
+                throw std::invalid_argument(
+                    "URDF joint position limits require both lower and upper");
             }
             if ((has_lower || has_velocity || has_effort) && !scalar_joint_type(type)) {
-                throw std::runtime_error(
+                throw std::invalid_argument(
                     "URDF position, velocity, and effort limits require a scalar joint");
             }
             if (type == "continuous" && has_lower) {
-                throw std::runtime_error("URDF continuous joints cannot have position limits");
+                throw std::invalid_argument("URDF continuous joints cannot have position limits");
             }
             if (has_lower && lower > upper) {
-                throw std::runtime_error("URDF joint lower limit exceeds its upper limit");
+                throw std::invalid_argument("URDF joint lower limit exceeds its upper limit");
             }
             if (has_velocity && velocity < 0.0) {
-                throw std::runtime_error("URDF joint velocity limit must be non-negative");
+                throw std::invalid_argument("URDF joint velocity limit must be non-negative");
             }
             if (has_effort && effort < 0.0) {
-                throw std::runtime_error("URDF joint effort limit must be non-negative");
+                throw std::invalid_argument("URDF joint effort limit must be non-negative");
             }
 
             result.has_position_limits = has_lower;
@@ -256,10 +260,10 @@ namespace articulus::urdf
             info.has_damping = optional_attribute(dynamics, "damping", damping);
             info.has_friction = optional_attribute(dynamics, "friction", friction);
             if (info.has_damping && damping < 0.0) {
-                throw std::runtime_error("URDF joint damping must be non-negative");
+                throw std::invalid_argument("URDF joint damping must be non-negative");
             }
             if (info.has_friction && friction < 0.0) {
-                throw std::runtime_error("URDF joint friction must be non-negative");
+                throw std::invalid_argument("URDF joint friction must be non-negative");
             }
             info.damping = damping;
             info.friction = friction;
@@ -299,7 +303,7 @@ namespace articulus::urdf
             if (joint.type == "floating") {
                 return JointModel<double>::se3();
             }
-            throw std::runtime_error("Unsupported URDF joint type: " + joint.type);
+            throw std::invalid_argument("Unsupported URDF joint type: " + joint.type);
         }
 
     } // namespace
@@ -309,13 +313,13 @@ namespace articulus::urdf
         tinyxml2::XMLDocument document;
         const auto status = document.Parse(xml.data(), xml.size());
         if (status != tinyxml2::XML_SUCCESS) {
-            throw std::runtime_error(
+            throw std::invalid_argument(
                 std::string("Could not parse URDF XML: ") + document.ErrorStr());
         }
 
         const XMLElement* robot = document.FirstChildElement("robot");
         if (robot == nullptr) {
-            throw std::runtime_error("URDF is missing its robot element");
+            throw std::invalid_argument("URDF is missing its robot element");
         }
 
         std::vector<LinkRecord> links;
@@ -324,17 +328,17 @@ namespace articulus::urdf
             link = link->NextSiblingElement("link")) {
             const char* name = link->Attribute("name");
             if (name == nullptr || *name == '\0') {
-                throw std::runtime_error("URDF link is missing its name");
+                throw std::invalid_argument("URDF link is missing its name");
             }
             if (!link_index.emplace(name, static_cast<int>(links.size())).second) {
-                throw std::runtime_error(std::string("Duplicate URDF link: ") + name);
+                throw std::invalid_argument(std::string("Duplicate URDF link: ") + name);
             }
             LinkRecord record { name, link_inertia(link), { } };
             append_link_frames(record, link, options);
             links.push_back(std::move(record));
         }
         if (links.empty()) {
-            throw std::runtime_error("URDF contains no links");
+            throw std::invalid_argument("URDF contains no links");
         }
 
         std::vector<JointRecord> joints;
@@ -348,34 +352,35 @@ namespace articulus::urdf
             const XMLElement* parent = joint->FirstChildElement("parent");
             const XMLElement* child = joint->FirstChildElement("child");
             if (name == nullptr || type == nullptr || parent == nullptr || child == nullptr) {
-                throw std::runtime_error("URDF joint is missing name, type, parent, or child");
+                throw std::invalid_argument("URDF joint is missing name, type, parent, or child");
             }
             if (*name == '\0' || *type == '\0') {
-                throw std::runtime_error("URDF joint name and type must not be empty");
+                throw std::invalid_argument("URDF joint name and type must not be empty");
             }
             record.name = name;
             record.type = type;
             if (!joint_index.emplace(record.name, static_cast<int>(joints.size())).second) {
-                throw std::runtime_error("Duplicate URDF joint: " + record.name);
+                throw std::invalid_argument("Duplicate URDF joint: " + record.name);
             }
             const char* parent_name = parent->Attribute("link");
             const char* child_name = child->Attribute("link");
             if (parent_name == nullptr || child_name == nullptr || *parent_name == '\0'
                 || *child_name == '\0') {
-                throw std::runtime_error("URDF joint parent/child is missing a link name");
+                throw std::invalid_argument("URDF joint parent/child is missing a link name");
             }
             record.parent = parent_name;
             record.child = child_name;
             if (link_index.find(record.parent) == link_index.end()
                 || link_index.find(record.child) == link_index.end()) {
-                throw std::runtime_error("URDF joint references an unknown link");
+                throw std::invalid_argument("URDF joint references an unknown link");
             }
             if (record.parent == record.child) {
-                throw std::runtime_error("URDF joint cannot connect a link to itself");
+                throw std::invalid_argument("URDF joint cannot connect a link to itself");
             }
             const int child_index = link_index.at(record.child);
             if (is_child[child_index]) {
-                throw std::runtime_error("URDF link has multiple parent joints: " + record.child);
+                throw std::invalid_argument(
+                    "URDF link has multiple parent joints: " + record.child);
             }
             record.origin = origin_pose(joint->FirstChildElement("origin"));
             const bool has_scalar_axis = scalar_joint_type(record.type);
@@ -385,13 +390,13 @@ namespace articulus::urdf
                                                    : Vec3<double> { })
                               .normalized();
             if (record.axis.squared_norm() == 0.0 && (has_scalar_axis || has_planar_axis)) {
-                throw std::runtime_error("Non-fixed URDF joint has a zero axis");
+                throw std::invalid_argument("Non-fixed URDF joint has a zero axis");
             }
             record.info.name = record.name;
             record.info.limits = joint_limits(joint, record.type);
             joint_dynamics(joint, record.info);
             if (joint->FirstChildElement("mimic") != nullptr && !options.allow_mimic_joints) {
-                throw std::runtime_error(
+                throw std::invalid_argument(
                     "URDF mimic joints are not supported by the current model");
             }
             is_child[child_index] = true;
@@ -402,13 +407,13 @@ namespace articulus::urdf
         for (int i = 0; i < static_cast<int>(links.size()); ++i) {
             if (!is_child[i]) {
                 if (root >= 0) {
-                    throw std::runtime_error("URDF contains multiple root links");
+                    throw std::invalid_argument("URDF contains multiple root links");
                 }
                 root = i;
             }
         }
         if (root < 0) {
-            throw std::runtime_error("URDF contains no root link");
+            throw std::invalid_argument("URDF contains no root link");
         }
 
         bool has_explicit_root_floating_joint = false;
@@ -494,7 +499,7 @@ namespace articulus::urdf
                 continue;
             }
             if (incoming_joint[child_component] >= 0) {
-                throw std::runtime_error("URDF component graph has multiple parent joints");
+                throw std::invalid_argument("URDF component graph has multiple parent joints");
             }
             incoming_joint[child_component] = i;
         }
@@ -563,7 +568,7 @@ namespace articulus::urdf
                 }
             }
             if (!progress) {
-                throw std::runtime_error("URDF joint graph is disconnected or cyclic");
+                throw std::invalid_argument("URDF joint graph is disconnected or cyclic");
             }
         }
 

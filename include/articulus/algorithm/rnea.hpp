@@ -12,6 +12,12 @@ namespace articulus
     void rnea(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         const T* a, const SpatialForce<T>* external_forces, T* tau)
     {
+        detail::validate_workspace(model, workspace);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a input");
+        detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau output");
+        workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, q, workspace);
 
         for (int i = 0; i < model.njoints; ++i) {
@@ -62,6 +68,7 @@ namespace articulus
     void rnea(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* a,
         const SpatialForce<T>* external_forces, T* tau)
     {
+        detail::validate_workspace(model, workspace);
         rnea(model.view(), workspace, q, v, a, external_forces, tau);
     }
 
@@ -76,6 +83,7 @@ namespace articulus
     void rnea(
         const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* a, T* tau)
     {
+        detail::validate_workspace(model, workspace);
         rnea(model.view(), workspace, q, v, a, static_cast<const SpatialForce<T>*>(nullptr), tau);
     }
 

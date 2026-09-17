@@ -58,6 +58,7 @@ namespace articulus::cuda
     template <class T>
     void forward_kinematics(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+        batch.validate_model(model);
         if (batch.batch_size() == 0) {
             return;
         }
@@ -73,14 +74,17 @@ namespace articulus::cuda
         forward_kinematics_kernel<<<blocks, block_size, 0, stream>>>(
             model.view(), batch.workspace_view(), batch.q_data());
         detail::check(cudaGetLastError(), "forward_kinematics kernel launch");
+        batch.mark_body_poses();
     }
 
     template <class T>
     void update_frames(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+        batch.validate_model(model);
         if (batch.batch_size() == 0) {
             return;
         }
+        batch.require_body_poses();
         batch.ensure_frame_pose_storage();
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
@@ -94,6 +98,7 @@ namespace articulus::cuda
         update_frames_kernel<<<blocks, block_size, 0, stream>>>(
             model.view(), batch.workspace_view());
         detail::check(cudaGetLastError(), "update_frames kernel launch");
+        batch.mark_frame_poses();
     }
 
     template <class T>

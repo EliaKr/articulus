@@ -84,6 +84,7 @@ namespace articulus::cuda
 
     template <class T> void rnea(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+        batch.validate_model(model);
         if (batch.batch_size() == 0) {
             return;
         }
@@ -100,6 +101,7 @@ namespace articulus::cuda
             batch.q_data(), batch.v_data(), batch.a_data(), batch.external_forces_device(),
             batch.tau_data());
         detail::check(cudaGetLastError(), "rnea kernel launch");
+        batch.invalidate_computed_state();
     }
 
     template void rnea<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);

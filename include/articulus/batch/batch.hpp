@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace articulus
@@ -40,29 +41,69 @@ namespace articulus
             }
         }
 
-        T* q_at(int dof) { return q.data() + static_cast<std::size_t>(dof) * batch_size; }
-        T* v_at(int dof) { return v.data() + static_cast<std::size_t>(dof) * batch_size; }
-        T* a_at(int dof) { return a.data() + static_cast<std::size_t>(dof) * batch_size; }
-        T* tau_at(int dof) { return tau.data() + static_cast<std::size_t>(dof) * batch_size; }
+        T* q_at(int dof) { return data_at(q, dof, nq, "q"); }
+        T* v_at(int dof) { return data_at(v, dof, nv, "v"); }
+        T* a_at(int dof) { return data_at(a, dof, nv, "a"); }
+        T* tau_at(int dof) { return data_at(tau, dof, nv, "tau"); }
 
-        const T* q_at(int dof) const
+        const T* q_at(int dof) const { return data_at(q, dof, nq, "q"); }
+        const T* v_at(int dof) const { return data_at(v, dof, nv, "v"); }
+        const T* a_at(int dof) const { return data_at(a, dof, nv, "a"); }
+        const T* tau_at(int dof) const { return data_at(tau, dof, nv, "tau"); }
+
+        void validate() const
         {
-            return q.data() + static_cast<std::size_t>(dof) * batch_size;
-        }
-        const T* v_at(int dof) const
-        {
-            return v.data() + static_cast<std::size_t>(dof) * batch_size;
-        }
-        const T* a_at(int dof) const
-        {
-            return a.data() + static_cast<std::size_t>(dof) * batch_size;
-        }
-        const T* tau_at(int dof) const
-        {
-            return tau.data() + static_cast<std::size_t>(dof) * batch_size;
+            if (batch_size < 0 || nq < 0 || nv < 0) {
+                throw std::invalid_argument("BatchState dimensions must not be negative");
+            }
+            validate_vector(q, nq, "q");
+            validate_vector(v, nv, "v");
+            validate_vector(a, nv, "a");
+            validate_vector(tau, nv, "tau");
         }
 
     private:
+        static std::size_t expected_size(int dimension, int batch)
+        {
+            return static_cast<std::size_t>(dimension) * static_cast<std::size_t>(batch);
+        }
+
+        template <class Vector>
+        void validate_vector(const Vector& values, int dimension, const char* name) const
+        {
+            if (values.size() != expected_size(dimension, batch_size)) {
+                throw std::invalid_argument(
+                    std::string("BatchState ") + name + " size does not match its dimensions");
+            }
+        }
+
+        template <class Vector> T* data_at(Vector& values, int dof, int dimension, const char* name)
+        {
+            if (dof < 0 || dof >= dimension) {
+                throw std::out_of_range(
+                    std::string("BatchState ") + name + " index is out of range");
+            }
+            if (values.size() != expected_size(dimension, batch_size)) {
+                throw std::invalid_argument(
+                    std::string("BatchState ") + name + " size does not match its dimensions");
+            }
+            return values.data() + static_cast<std::size_t>(dof) * batch_size;
+        }
+
+        template <class Vector>
+        const T* data_at(const Vector& values, int dof, int dimension, const char* name) const
+        {
+            if (dof < 0 || dof >= dimension) {
+                throw std::out_of_range(
+                    std::string("BatchState ") + name + " index is out of range");
+            }
+            if (values.size() != expected_size(dimension, batch_size)) {
+                throw std::invalid_argument(
+                    std::string("BatchState ") + name + " size does not match its dimensions");
+            }
+            return values.data() + static_cast<std::size_t>(dof) * batch_size;
+        }
+
         static int checked_batch_size(int value)
         {
             if (value < 0) {
@@ -110,7 +151,7 @@ namespace articulus
         std::vector<SE3<T>> frame_pose;
 
         BatchWorkspace(const Model<T>& model, int batch_size_) :
-            batch_size(batch_size_),
+            batch_size(checked_batch_size(batch_size_)),
             njoints(model.num_bodies()),
             nframes(model.num_frames()),
             Xup(static_cast<std::size_t>(njoints) * batch_size),
@@ -126,6 +167,15 @@ namespace articulus
         {
             return { batch_size, njoints, nframes, Xup.data(), v.data(), a.data(), c.data(),
                 f.data(), pose.data(), frame_pose.data(), nullptr };
+        }
+
+    private:
+        static int checked_batch_size(int value)
+        {
+            if (value < 0) {
+                throw std::invalid_argument("Batch workspace size cannot be negative");
+            }
+            return value;
         }
     };
 

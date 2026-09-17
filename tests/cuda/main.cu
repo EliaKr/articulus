@@ -10,6 +10,7 @@ void run_cuda_model_tests();
 void run_cuda_kinematics_tests();
 void run_cuda_rnea_tests();
 void run_cuda_batch_size_tests();
+void run_cuda_error_tests();
 #if defined(ARTICULUS_CUDA_HAS_URDF_ASSETS)
 void run_cuda_asset_tests();
 #endif
@@ -31,6 +32,7 @@ int main()
             { "kinematics", &run_cuda_kinematics_tests },
             { "RNEA", &run_cuda_rnea_tests },
             { "batch-size boundaries", &run_cuda_batch_size_tests },
+            { "error and input validation", &run_cuda_error_tests },
 #if defined(ARTICULUS_CUDA_HAS_URDF_ASSETS)
             { "representative URDF assets", &run_cuda_asset_tests },
 #endif

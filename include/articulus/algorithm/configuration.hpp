@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/detail/validation.hpp>
 #include <articulus/math/constants.hpp>
 #include <articulus/model/model.hpp>
 
@@ -146,6 +147,10 @@ namespace articulus
     template <class T>
     void integrate(const Model<T>& model, const T* q, const T* v, T dt, T* q_next)
     {
+        detail::require_finite(dt, "integration timestep");
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv()), "v input");
+        detail::require_buffer(q_next, static_cast<std::size_t>(model.nq()), "q output");
         integrate(model.view(), q, v, dt, q_next);
     }
 
@@ -169,6 +174,10 @@ namespace articulus
     void interpolate(
         const Model<T>& model, const T* q_from, const T* q_to, T alpha, T* q_interpolated)
     {
+        detail::require_finite(alpha, "interpolation parameter");
+        detail::require_buffer(q_from, static_cast<std::size_t>(model.nq()), "q_from input");
+        detail::require_buffer(q_to, static_cast<std::size_t>(model.nq()), "q_to input");
+        detail::require_buffer(q_interpolated, static_cast<std::size_t>(model.nq()), "q output");
         interpolate(model.view(), q_from, q_to, alpha, q_interpolated);
     }
 
@@ -186,6 +195,9 @@ namespace articulus
 
     template <class T> void difference(const Model<T>& model, const T* q_from, const T* q_to, T* v)
     {
+        detail::require_buffer(q_from, static_cast<std::size_t>(model.nq()), "q_from input");
+        detail::require_buffer(q_to, static_cast<std::size_t>(model.nq()), "q_to input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv()), "v output");
         difference(model.view(), q_from, q_to, v);
     }
 
@@ -209,6 +221,8 @@ namespace articulus
 
     template <class T> T distance(const Model<T>& model, const T* q_from, const T* q_to)
     {
+        detail::require_buffer(q_from, static_cast<std::size_t>(model.nq()), "q_from input");
+        detail::require_buffer(q_to, static_cast<std::size_t>(model.nq()), "q_to input");
         return distance(model.view(), q_from, q_to);
     }
 
@@ -239,7 +253,11 @@ namespace articulus
         }
     }
 
-    template <class T> void neutral(const Model<T>& model, T* q) { neutral(model.view(), q); }
+    template <class T> void neutral(const Model<T>& model, T* q)
+    {
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q output");
+        neutral(model.view(), q);
+    }
 
     // Initialize every joint at its zero state. This ignores configuration
     // limits; finite scalar limits are handled by neutral() instead. Group
@@ -255,7 +273,11 @@ namespace articulus
         }
     }
 
-    template <class T> void zero(const Model<T>& model, T* q) { zero(model.view(), q); }
+    template <class T> void zero(const Model<T>& model, T* q)
+    {
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q output");
+        zero(model.view(), q);
+    }
 
     // Sample a valid configuration. Finite scalar limits are honored. Since
     // an unbounded Euclidean coordinate has no uniform distribution, its
@@ -292,6 +314,7 @@ namespace articulus
     void random_configuration(
         const Model<T>& model, Generator& generator, T* q, T unbounded_range = T(1))
     {
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q output");
         random_configuration(model.view(), generator, q, unbounded_range);
     }
 
@@ -339,6 +362,8 @@ namespace articulus
     bool is_configuration_valid(
         const Model<T>& model, const T* q, T tolerance = T(10) * math::constants<T>::sqrt_epsilon)
     {
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
+        detail::require_finite_nonnegative(tolerance, "configuration validity tolerance");
         return is_configuration_valid(model.view(), q, tolerance);
     }
 

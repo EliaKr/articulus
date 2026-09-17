@@ -13,6 +13,7 @@ namespace articulus::simd
         const T* tau, const SpatialForce<T>* external_forces, T* a)
     {
         detail::validate_aba_buffers(model, workspace, q, v, tau, a);
+        workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, workspace, q);
 
         using P = Pack<T, Width>;
@@ -86,8 +87,7 @@ namespace articulus::simd
                     const P tolerance = P(math::constants<T>::epsilon * T(128))
                         * select(magnitude > P(T(1)), magnitude, P(T(1)));
                     if (detail::any_mask(!(joint_inertia_scalar > tolerance))) {
-                        throw std::runtime_error(
-                            "SIMD ABA joint-space inertia is not positive definite");
+                        throw std::domain_error("ABA joint-space inertia is not positive definite");
                     }
                     const P inverse = P(T(1)) / joint_inertia_scalar;
                     workspace.articulated_D_inverse_scalar_data()[index] = inverse;
@@ -244,6 +244,7 @@ namespace articulus::simd
     {
         aba(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.tau_data(),
             batch.external_forces_data(), batch.a_data());
+        batch.mark_generalized_accelerations();
     }
 
     template <class T, int Width = native_width_v<T>>

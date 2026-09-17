@@ -40,6 +40,9 @@ The detailed implementation contracts, including frame directions, storage
 layouts, manifold conventions, workspace ownership, and current limits, are in
 [docs/core.md](docs/core.md).
 
+The common exception taxonomy and invalid-input rules are in
+[docs/errors.md](docs/errors.md).
+
 The step-by-step API guide with runnable CPU, SIMD, and CUDA examples is in
 [docs/usage.md](docs/usage.md).
 

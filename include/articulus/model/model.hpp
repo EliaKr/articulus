@@ -1,10 +1,12 @@
 #pragma once
 
+#include <articulus/detail/validation.hpp>
 #include <articulus/model/frame.hpp>
 #include <articulus/model/joint.hpp>
 #include <articulus/spatial/inertia.hpp>
 #include <articulus/spatial/matrix6.hpp>
 
+#include <cmath>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
@@ -160,7 +162,11 @@ namespace articulus
                 child_to_parent_at_zero, inertia, std::move(joint_info));
         }
 
-        void set_gravity(const Vec3<T>& gravity) { gravity_ = gravity; }
+        void set_gravity(const Vec3<T>& gravity)
+        {
+            detail::require_finite_vector(gravity, "gravity");
+            gravity_ = gravity;
+        }
 
         int num_bodies() const { return static_cast<int>(parent_.size()); }
         int num_frames() const { return static_cast<int>(frames_.size()); }
@@ -179,6 +185,9 @@ namespace articulus
         int add_frame(
             std::string name, int parent_body, const SE3<T>& frame_to_body = SE3<T>::identity())
         {
+            if (name.empty()) {
+                throw std::invalid_argument("Articulus frame name must not be empty");
+            }
             if (parent_body < 0 || parent_body >= num_bodies()) {
                 throw std::out_of_range("Articulus frame parent is not a valid body");
             }
@@ -255,6 +264,7 @@ namespace articulus
         // as the unit quaternion for SO(3), rather than an all-zero buffer.
         void zero_configuration(T* q) const
         {
+            detail::require_buffer(q, static_cast<std::size_t>(nq_), "q output");
             for (int i = 0; i < num_bodies(); ++i) {
                 const int qi = q_index_[i];
                 if (qi >= 0) {
@@ -265,6 +275,7 @@ namespace articulus
 
         void neutral_configuration(T* q) const
         {
+            detail::require_buffer(q, static_cast<std::size_t>(nq_), "q output");
             for (int i = 0; i < num_bodies(); ++i) {
                 const int qi = q_index_[i];
                 if (qi >= 0) {
@@ -340,10 +351,14 @@ namespace articulus
             const SpatialTransform<T>& xtree, const SpatialInertia<T>& inertia,
             JointInfo<T> joint_info)
         {
+            if (name.empty()) {
+                throw std::invalid_argument("Articulus body name must not be empty");
+            }
             if (name_to_index_.find(name) != name_to_index_.end()
                 || frame_name_to_index_.find(name) != frame_name_to_index_.end()) {
                 throw std::invalid_argument("Duplicate Articulus body: " + name);
             }
+            validate_joint_info(joint, joint_info);
             const int index = num_bodies();
             const int nq = joint.nq();
             const int nv = joint.nv();
@@ -388,6 +403,37 @@ namespace articulus
             nq_ += nq;
             nv_ += nv;
             return index;
+        }
+
+        static void validate_joint_info(const JointModelView<T>& joint, const JointInfo<T>& info)
+        {
+            if (info.limits.has_position_limits) {
+                if (joint.nq() != 1) {
+                    throw std::invalid_argument(
+                        "Position limits are only supported for scalar joints");
+                }
+                if (!std::isfinite(info.limits.position_lower)
+                    || !std::isfinite(info.limits.position_upper)
+                    || info.limits.position_lower > info.limits.position_upper) {
+                    throw std::invalid_argument("Joint position limits are invalid");
+                }
+            }
+            if (info.limits.has_velocity_limit) {
+                if (!std::isfinite(info.limits.velocity) || info.limits.velocity < T(0)) {
+                    throw std::invalid_argument("Joint velocity limit is invalid");
+                }
+            }
+            if (info.limits.has_effort_limit) {
+                if (!std::isfinite(info.limits.effort) || info.limits.effort < T(0)) {
+                    throw std::invalid_argument("Joint effort limit is invalid");
+                }
+            }
+            if (info.has_damping && (!std::isfinite(info.damping) || info.damping < T(0))) {
+                throw std::invalid_argument("Joint damping is invalid");
+            }
+            if (info.has_friction && (!std::isfinite(info.friction) || info.friction < T(0))) {
+                throw std::invalid_argument("Joint friction is invalid");
+            }
         }
 
         std::vector<std::int32_t> parent_;

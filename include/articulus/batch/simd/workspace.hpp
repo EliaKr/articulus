@@ -240,8 +240,64 @@ namespace articulus::simd
         int packed_batch_size() const { return packed_batch_size_; }
         int thread_count() const { return thread_pool_.thread_count(); }
 
+        bool has_body_poses() const { return body_poses_valid_; }
+        bool has_frame_poses() const { return frame_poses_valid_; }
+        bool has_body_velocities() const { return body_velocities_valid_; }
+        bool has_frame_velocities() const { return frame_velocities_valid_; }
+        bool has_body_accelerations() const { return body_accelerations_valid_; }
+        bool has_frame_accelerations() const { return frame_accelerations_valid_; }
+
+        void mark_body_poses()
+        {
+            body_poses_valid_ = true;
+            frame_poses_valid_ = false;
+            body_velocities_valid_ = false;
+            frame_velocities_valid_ = false;
+            body_accelerations_valid_ = false;
+            frame_accelerations_valid_ = false;
+        }
+
+        void mark_frame_poses() { frame_poses_valid_ = true; }
+
+        void mark_body_velocities()
+        {
+            body_poses_valid_ = true;
+            body_velocities_valid_ = true;
+            frame_poses_valid_ = false;
+            frame_velocities_valid_ = false;
+            body_accelerations_valid_ = false;
+            frame_accelerations_valid_ = false;
+        }
+
+        void mark_frame_velocities() { frame_velocities_valid_ = true; }
+
+        void mark_body_accelerations()
+        {
+            body_poses_valid_ = true;
+            body_velocities_valid_ = true;
+            body_accelerations_valid_ = true;
+            frame_poses_valid_ = false;
+            frame_velocities_valid_ = false;
+            frame_accelerations_valid_ = false;
+        }
+
+        void mark_frame_accelerations() { frame_accelerations_valid_ = true; }
+
+        void invalidate_body_state()
+        {
+            body_poses_valid_ = false;
+            frame_poses_valid_ = false;
+            body_velocities_valid_ = false;
+            frame_velocities_valid_ = false;
+            body_accelerations_valid_ = false;
+            frame_accelerations_valid_ = false;
+        }
+
         template <class Function> void parallel_for(int count, Function&& function) const
         {
+            if (count < 0) {
+                throw std::invalid_argument("SIMD parallel-for count cannot be negative");
+            }
             thread_pool_.parallel_for(count, std::forward<Function>(function));
         }
 
@@ -428,6 +484,7 @@ namespace articulus::simd
         SpatialMotion<T> express_body_motion(const std::vector<SpatialMotion<pack_type>>& motions,
             int body, int robot, ReferenceFrame reference, const char* label) const
         {
+            articulus::detail::require_valid_reference_frame(reference);
             if (body < 0 || body >= model_->num_bodies() || robot < 0 || robot >= batch_size_) {
                 throw std::out_of_range(std::string("Invalid SIMD body ") + label + " index");
             }
@@ -445,6 +502,7 @@ namespace articulus::simd
         SpatialMotion<T> express_frame_motion(const std::vector<SpatialMotion<pack_type>>& motions,
             int frame, int robot, ReferenceFrame reference, const char* label) const
         {
+            articulus::detail::require_valid_reference_frame(reference);
             if (frame < 0 || frame >= model_->num_frames() || robot < 0 || robot >= batch_size_) {
                 throw std::out_of_range(std::string("Invalid SIMD frame ") + label + " index");
             }
@@ -530,6 +588,12 @@ namespace articulus::simd
         std::vector<pack_type> articulated_D_factor_;
         std::vector<pack_type> articulated_D_inverse_scalar_;
         std::vector<pack_type> articulated_u_;
+        bool body_poses_valid_ { false };
+        bool frame_poses_valid_ { false };
+        bool body_velocities_valid_ { false };
+        bool frame_velocities_valid_ { false };
+        bool body_accelerations_valid_ { false };
+        bool frame_accelerations_valid_ { false };
         mutable detail::ThreadPool thread_pool_;
     };
 

@@ -13,6 +13,7 @@ namespace articulus::simd
         const T* a, const SpatialForce<T>* external_forces, T* tau)
     {
         detail::validate_rnea_buffers(model, workspace, q, v, a, tau);
+        workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, workspace, q);
 
         using P = Pack<T, Width>;

@@ -330,7 +330,8 @@ if(ARTICULUS_BUILD_TESTS)
         tests/core/kinematics_tests.cpp
         tests/core/jacobian_tests.cpp
         tests/core/aba_tests.cpp
-        tests/core/configuration_tests.cpp)
+        tests/core/configuration_tests.cpp
+        tests/core/error_tests.cpp)
     articulus_track_public_headers(articulus_core_tests)
     target_link_libraries(articulus_core_tests PRIVATE articulus)
     add_test(NAME articulus_core_tests COMMAND articulus_core_tests)
@@ -354,7 +355,8 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/rnea_tests.cpp
             tests/simd/aba_tests.cpp
             tests/simd/batch_tests.cpp
-            tests/simd/batch_size_tests.cpp)
+            tests/simd/batch_size_tests.cpp
+            tests/simd/error_tests.cpp)
         target_link_libraries(articulus_simd_tests PRIVATE articulus)
         if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
             target_sources(articulus_simd_tests PRIVATE tests/simd/asset_tests.cpp)
@@ -376,7 +378,8 @@ if(ARTICULUS_BUILD_TESTS)
             tests/cuda/model_tests.cu
             tests/cuda/kinematics_tests.cu
             tests/cuda/rnea_tests.cu
-            tests/cuda/batch_size_tests.cu)
+            tests/cuda/batch_size_tests.cu
+            tests/cuda/error_tests.cu)
         target_link_libraries(articulus_cuda_tests PRIVATE articulus::cuda)
         set_target_properties(articulus_cuda_tests PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
         if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")

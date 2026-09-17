@@ -50,7 +50,7 @@ namespace articulus
                 matrix, dimension, factor, [](T value) { return math::sqrt(value); },
                 [tolerance](T value) { return value > tolerance; });
             if (!valid) {
-                throw std::runtime_error("ABA joint-space inertia is not positive definite");
+                throw std::domain_error("ABA joint-space inertia is not positive definite");
             }
         }
 
@@ -102,8 +102,7 @@ namespace articulus
                     const T tolerance = math::constants<T>::epsilon
                         * (magnitude > T(1) ? magnitude : T(1)) * T(128);
                     if (!(joint_inertia_scalar > tolerance)) {
-                        throw std::runtime_error(
-                            "ABA joint-space inertia is not positive definite");
+                        throw std::domain_error("ABA joint-space inertia is not positive definite");
                     }
                     const T inverse = T(1) / joint_inertia_scalar;
                     workspace.articulated_D_inverse_scalar_value(i) = inverse;
@@ -242,9 +241,12 @@ namespace articulus
     void aba(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         const T* tau, const SpatialForce<T>* external_forces, T* a)
     {
-        if (model.nv > 0 && a == nullptr) {
-            throw std::invalid_argument("ABA requires a generalized acceleration output");
-        }
+        detail::validate_workspace(model, workspace);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
+        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a output");
+        workspace.invalidate_body_state();
         detail::compute_aba(model, workspace, q, v, tau, external_forces, a);
     }
 
@@ -252,6 +254,7 @@ namespace articulus
     void aba(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* tau,
         const SpatialForce<T>* external_forces, T* a)
     {
+        detail::validate_workspace(model, workspace);
         aba(model.view(), workspace, q, v, tau, external_forces, a);
     }
 
@@ -266,6 +269,7 @@ namespace articulus
     void aba(
         const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* tau, T* a)
     {
+        detail::validate_workspace(model, workspace);
         aba(model.view(), workspace, q, v, tau, static_cast<const SpatialForce<T>*>(nullptr), a);
     }
 

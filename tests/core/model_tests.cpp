@@ -134,7 +134,7 @@ namespace articulus_test::scalar_model
             articulus::SE3<float>::identity());
         articulus::BatchState<float> state(direct_model, 4);
         state.q_at(0)[2] = 0.25F;
-        articulus::Workspace<float> workspace(direct_model);
+        articulus::Workspace<float> workspace(model);
         const float q[] = { 0.25F };
         const float v[] = { 0.0F };
         const float a[] = { 0.0F };

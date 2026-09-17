@@ -189,7 +189,7 @@ namespace articulus::simd::detail
             matrix, dimension, factor, [](P value) { return math::sqrt(value); },
             [tolerance](P value) { return !any_mask(!(value > tolerance)); });
         if (!valid) {
-            throw std::runtime_error("SIMD ABA joint-space inertia is not positive definite");
+            throw std::domain_error("ABA joint-space inertia is not positive definite");
         }
     }
 
@@ -206,13 +206,14 @@ namespace articulus::simd::detail
         const T* q, const T* v, const T* a, T* tau)
     {
         validate_dynamics_workspace(model, workspace);
-        if (workspace.batch_size() > 0 && model.nq() > 0 && q == nullptr) {
-            throw std::invalid_argument("SIMD RNEA q buffer is null");
-        }
-        if (workspace.batch_size() > 0 && model.nv() > 0
-            && (v == nullptr || a == nullptr || tau == nullptr)) {
-            throw std::invalid_argument("SIMD RNEA tangent buffer is null");
-        }
+        articulus::detail::require_buffer(
+            q, static_cast<std::size_t>(workspace.batch_size()) * model.nq(), "q input");
+        articulus::detail::require_buffer(
+            v, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "v input");
+        articulus::detail::require_buffer(
+            a, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "a input");
+        articulus::detail::require_buffer(
+            tau, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "tau output");
     }
 
     template <class T, int Width>
@@ -220,13 +221,14 @@ namespace articulus::simd::detail
         const T* q, const T* v, const T* tau, T* a)
     {
         validate_dynamics_workspace(model, workspace);
-        if (workspace.batch_size() > 0 && model.nq() > 0 && q == nullptr) {
-            throw std::invalid_argument("SIMD ABA q buffer is null");
-        }
-        if (workspace.batch_size() > 0 && model.nv() > 0
-            && (v == nullptr || tau == nullptr || a == nullptr)) {
-            throw std::invalid_argument("SIMD ABA tangent buffer is null");
-        }
+        articulus::detail::require_buffer(
+            q, static_cast<std::size_t>(workspace.batch_size()) * model.nq(), "q input");
+        articulus::detail::require_buffer(
+            v, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "v input");
+        articulus::detail::require_buffer(
+            tau, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "tau input");
+        articulus::detail::require_buffer(
+            a, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "a output");
     }
 
 } // namespace articulus::simd::detail

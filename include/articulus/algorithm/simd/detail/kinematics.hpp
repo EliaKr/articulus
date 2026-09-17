@@ -160,9 +160,8 @@ namespace articulus::simd::detail
         const Model<T>& model, const Workspace<T, Width>& workspace, const T* q)
     {
         validate_workspace(model, workspace);
-        if (workspace.batch_size() > 0 && model.nq() > 0 && q == nullptr) {
-            throw std::invalid_argument("SIMD FK q buffer is null");
-        }
+        articulus::detail::require_buffer(
+            q, static_cast<std::size_t>(model.nq()) * workspace.batch_size(), "q input");
     }
 
     template <class T, int Width>
