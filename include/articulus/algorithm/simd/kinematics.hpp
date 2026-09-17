@@ -314,6 +314,27 @@ namespace articulus::simd
     }
 
     template <class T, int Width = native_width_v<T>>
+    void forward_kinematics(
+        const Model<T>& model, BatchView<T, Width>& batch, SE3<T>* output = nullptr)
+    {
+        forward_kinematics(model, batch.workspace(), batch.q_data(), output);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void update_frames(const Model<T>& model, BatchView<T, Width>& batch, SE3<T>* output = nullptr)
+    {
+        update_frames(model, batch.workspace(), output);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void forward_frame_kinematics(const Model<T>& model, BatchView<T, Width>& batch,
+        SE3<T>* body_output = nullptr, SE3<T>* frame_output = nullptr)
+    {
+        forward_frame_kinematics(
+            model, batch.workspace(), batch.q_data(), body_output, frame_output);
+    }
+
+    template <class T, int Width = native_width_v<T>>
     void forward_velocities(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, SpatialMotion<T>* output = nullptr,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -413,6 +434,54 @@ namespace articulus::simd
 
     template <class T, int Width = native_width_v<T>>
     void forward_frame_accelerations(const Model<T>& model, Batch<T, Width>& batch,
+        SpatialMotion<T>* body_output = nullptr, SpatialMotion<T>* frame_output = nullptr,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        forward_frame_accelerations(model, batch.workspace(), batch.q_data(), batch.v_data(),
+            batch.a_data(), body_output, frame_output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void forward_velocities(const Model<T>& model, BatchView<T, Width>& batch,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        forward_velocities(
+            model, batch.workspace(), batch.q_data(), batch.v_data(), output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void update_frame_velocities(const Model<T>& model, BatchView<T, Width>& batch,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        update_frame_velocities(model, batch.workspace(), output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void forward_frame_velocities(const Model<T>& model, BatchView<T, Width>& batch,
+        SpatialMotion<T>* body_output = nullptr, SpatialMotion<T>* frame_output = nullptr,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        forward_frame_velocities(model, batch.workspace(), batch.q_data(), batch.v_data(),
+            body_output, frame_output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void forward_accelerations(const Model<T>& model, BatchView<T, Width>& batch,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        forward_accelerations(model, batch.workspace(), batch.q_data(), batch.v_data(),
+            batch.a_data(), output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void update_frame_accelerations(const Model<T>& model, BatchView<T, Width>& batch,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        update_frame_accelerations(model, batch.workspace(), output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void forward_frame_accelerations(const Model<T>& model, BatchView<T, Width>& batch,
         SpatialMotion<T>* body_output = nullptr, SpatialMotion<T>* frame_output = nullptr,
         ReferenceFrame reference = ReferenceFrame::Local)
     {

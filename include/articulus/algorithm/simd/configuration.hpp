@@ -643,4 +643,83 @@ namespace articulus::simd
         is_configuration_valid(model, batch.workspace(), q, output, tolerance);
     }
 
+    template <class T, int Width = native_width_v<T>>
+    void integrate(
+        const Model<T>& model, BatchView<T, Width>& batch, const T* q, const T* v, T dt, T* q_next)
+    {
+        integrate(model, batch.workspace(), q, v, dt, q_next);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void integrate(const Model<T>& model, BatchView<T, Width>& batch, T dt)
+    {
+        integrate(model, batch.workspace(), batch.q_data(), batch.v_data(), dt, batch.q_data());
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void interpolate(const Model<T>& model, BatchView<T, Width>& batch, const T* q_from,
+        const T* q_to, T alpha, T* q_interpolated)
+    {
+        interpolate(model, batch.workspace(), q_from, q_to, alpha, q_interpolated);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void difference(
+        const Model<T>& model, BatchView<T, Width>& batch, const T* q_from, const T* q_to, T* v)
+    {
+        difference(model, batch.workspace(), q_from, q_to, v);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void distance(const Model<T>& model, BatchView<T, Width>& batch, const T* q_from, const T* q_to,
+        T* output)
+    {
+        distance(model, batch.workspace(), q_from, q_to, output);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void zero(const Model<T>& model, BatchView<T, Width>& batch, T* q)
+    {
+        zero(model, batch.workspace(), q);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void zero(const Model<T>& model, BatchView<T, Width>& batch)
+    {
+        zero(model, batch.workspace(), batch.q_data());
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void neutral(const Model<T>& model, BatchView<T, Width>& batch, T* q)
+    {
+        neutral(model, batch.workspace(), q);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void neutral(const Model<T>& model, BatchView<T, Width>& batch)
+    {
+        neutral(model, batch.workspace(), batch.q_data());
+    }
+
+    template <class T, int Width = native_width_v<T>, class Generator>
+    void random_configuration(const Model<T>& model, BatchView<T, Width>& batch,
+        Generator& generator, T* q, T unbounded_range = T(1))
+    {
+        random_configuration(model, batch.workspace(), generator, q, unbounded_range);
+    }
+
+    template <class T, int Width = native_width_v<T>, class Generator>
+    void random_configuration(const Model<T>& model, BatchView<T, Width>& batch,
+        Generator& generator, T unbounded_range = T(1))
+    {
+        random_configuration(model, batch.workspace(), generator, batch.q_data(), unbounded_range);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void is_configuration_valid(const Model<T>& model, BatchView<T, Width>& batch, const T* q,
+        std::uint8_t* output, T tolerance = T(10) * math::constants<T>::sqrt_epsilon)
+    {
+        is_configuration_valid(model, batch.workspace(), q, output, tolerance);
+    }
+
 } // namespace articulus::simd

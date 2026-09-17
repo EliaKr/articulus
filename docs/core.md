@@ -357,6 +357,13 @@ The `simd::Batch` overloads take `model, batch` and use the batch's resident
 and `simd::Batch::download_body_*`/`download_frame_*` provide the same output
 and `ReferenceFrame` vocabulary as the CUDA batch.
 
+`simd::BatchView` is the non-owning alternative. It references caller-owned
+coordinate-major `q`, `v`, `a`, and `tau` arrays and can reference a caller-owned
+`simd::Workspace`; therefore it performs no state copies or state allocations.
+The view has the same algorithm overloads as `simd::Batch`, including
+configuration, kinematics, RNEA, and ABA. The caller must keep the referenced
+arrays and workspace alive for the view's lifetime.
+
 CPU SIMD RNEA and ABA reuse that same workspace. Generalized `q`, `v`, `a`,
 and `tau` arrays use the degree-of-freedom-major layout above, while external
 forces use `external[body * batch_size + robot]`. RNEA writes batched `tau`,

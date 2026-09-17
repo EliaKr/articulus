@@ -63,33 +63,37 @@ namespace
         const BenchmarkOptions& options, const articulus::Model<T>& model, std::string_view pose)
     {
         articulus::BatchState<T> source(model, options.robots);
-        articulus::BatchState<T> destination(model, options.robots);
         articulus::benchmarks::fill_state(model, source, pose);
-        articulus::simd::Batch<T, Width> batch(model, options.robots);
-        batch.upload_state(source);
-        batch.upload_tau(source);
+        articulus::simd::Workspace<T, Width> workspace(model, options.robots);
+        articulus::simd::BatchView<T, Width> view(model, workspace, source);
 
         double checksum = 0.0;
         const double compute = articulus::benchmarks::time_host(
             [&] {
-                articulus::simd::aba(model, batch);
-                return static_cast<double>(batch.a_data()[0]);
+                articulus::simd::aba(model, view);
+                return static_cast<double>(source.a[0]);
             },
             options.warmup, options.iterations, checksum);
         articulus::benchmarks::print_result(
             "SIMD", options.robots, "compute", "ABA", compute, checksum);
 
-        const double end_to_end = articulus::benchmarks::time_host(
-            [&] {
-                batch.upload_state(source);
-                batch.upload_tau(source);
-                articulus::simd::aba(model, batch);
-                batch.download_accelerations(destination);
-                return static_cast<double>(destination.a[0]);
-            },
-            options.warmup, options.iterations, checksum);
-        articulus::benchmarks::print_result(
-            "SIMD", options.robots, "end-to-end", "ABA", end_to_end, checksum);
+        {
+            articulus::BatchState<T> destination(model, options.robots);
+            articulus::simd::Batch<T, Width> batch(model, options.robots);
+            batch.upload_state(source);
+            batch.upload_tau(source);
+            const double end_to_end = articulus::benchmarks::time_host(
+                [&] {
+                    batch.upload_state(source);
+                    batch.upload_tau(source);
+                    articulus::simd::aba(model, batch);
+                    batch.download_accelerations(destination);
+                    return static_cast<double>(destination.a[0]);
+                },
+                options.warmup, options.iterations, checksum);
+            articulus::benchmarks::print_result(
+                "SIMD", options.robots, "end-to-end", "ABA", end_to_end, checksum);
+        }
     }
 
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)

@@ -5,12 +5,125 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <memory>
 #include <stdexcept>
 #include <utility>
 #include <vector>
 
 namespace articulus::simd
 {
+
+    // Non-owning host-side batch. The caller owns all state and external-force
+    // buffers; this object only owns the reusable packed workspace. State uses
+    // the same degree-of-freedom-major layout as BatchState and Batch.
+    template <class T, int Width = native_width_v<T>> class BatchView
+    {
+    public:
+        BatchView(const Model<T>& model, int batch_size, T* q, T* v, T* a, T* tau,
+            const SpatialForce<T>* external_forces = nullptr) :
+            model_(&model),
+            batch_size_(checked_batch_size(batch_size)),
+            q_(q),
+            v_(v),
+            a_(a),
+            tau_(tau),
+            external_forces_(external_forces),
+            owned_workspace_(std::make_unique<Workspace<T, Width>>(model, batch_size_)),
+            workspace_(owned_workspace_.get())
+        { }
+
+        BatchView(const Model<T>& model, Workspace<T, Width>& workspace, int batch_size, T* q, T* v,
+            T* a, T* tau, const SpatialForce<T>* external_forces = nullptr) :
+            model_(&model),
+            batch_size_(checked_batch_size(batch_size)),
+            q_(q),
+            v_(v),
+            a_(a),
+            tau_(tau),
+            external_forces_(external_forces),
+            workspace_(&workspace)
+        {
+            validate_workspace();
+        }
+
+        explicit BatchView(const Model<T>& model, BatchState<T>& state) :
+            BatchView(model, state.batch_size, state.q.data(), state.v.data(), state.a.data(),
+                state.tau.data())
+        {
+            validate_state(state);
+        }
+
+        BatchView(const Model<T>& model, Workspace<T, Width>& workspace, BatchState<T>& state) :
+            BatchView(model, workspace, state.batch_size, state.q.data(), state.v.data(),
+                state.a.data(), state.tau.data())
+        {
+            validate_state(state);
+        }
+
+        BatchView(const BatchView&) = delete;
+        BatchView& operator=(const BatchView&) = delete;
+
+        const Model<T>& model() const { return *model_; }
+        int batch_size() const { return batch_size_; }
+        int num_bodies() const { return model_->num_bodies(); }
+        int num_frames() const { return model_->num_frames(); }
+        int nq() const { return model_->nq(); }
+        int nv() const { return model_->nv(); }
+        Workspace<T, Width>& workspace() { return *workspace_; }
+        const Workspace<T, Width>& workspace() const { return *workspace_; }
+
+        T* q_data() { return q_; }
+        const T* q_data() const { return q_; }
+        T* v_data() { return v_; }
+        const T* v_data() const { return v_; }
+        T* a_data() { return a_; }
+        const T* a_data() const { return a_; }
+        T* tau_data() { return tau_; }
+        const T* tau_data() const { return tau_; }
+
+        void set_external_forces(const SpatialForce<T>* external_forces)
+        {
+            external_forces_ = external_forces;
+        }
+
+        void clear_external_forces() { external_forces_ = nullptr; }
+
+        const SpatialForce<T>* external_forces_data() const { return external_forces_; }
+
+    private:
+        const Model<T>* model_ { };
+        int batch_size_ { };
+        T* q_ { };
+        T* v_ { };
+        T* a_ { };
+        T* tau_ { };
+        const SpatialForce<T>* external_forces_ { };
+        std::unique_ptr<Workspace<T, Width>> owned_workspace_;
+        Workspace<T, Width>* workspace_ { };
+
+        static int checked_batch_size(int value)
+        {
+            if (value < 0) {
+                throw std::invalid_argument("SIMD batch size cannot be negative");
+            }
+            return value;
+        }
+
+        void validate_state(const BatchState<T>& state) const
+        {
+            if (state.batch_size != batch_size_ || state.nq != model_->nq()
+                || state.nv != model_->nv()) {
+                throw std::invalid_argument("SIMD batch state dimensions do not match model");
+            }
+        }
+
+        void validate_workspace() const
+        {
+            if (&workspace_->model() != model_ || workspace_->batch_size() != batch_size_) {
+                throw std::invalid_argument("SIMD batch workspace does not match model or size");
+            }
+        }
+    };
 
     // Host-side batched execution object. It mirrors the ownership and data
     // movement vocabulary of cuda::Batch while keeping all data resident in

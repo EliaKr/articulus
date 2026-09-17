@@ -63,31 +63,35 @@ namespace
         const BenchmarkOptions& options, const articulus::Model<T>& model, std::string_view pose)
     {
         articulus::BatchState<T> source(model, options.robots);
-        articulus::BatchState<T> destination(model, options.robots);
         articulus::benchmarks::fill_state(model, source, pose);
-        articulus::simd::Batch<T, Width> batch(model, options.robots);
-        batch.upload_state(source);
+        articulus::simd::Workspace<T, Width> workspace(model, options.robots);
+        articulus::simd::BatchView<T, Width> view(model, workspace, source);
 
         double checksum = 0.0;
         const double compute = articulus::benchmarks::time_host(
             [&] {
-                articulus::simd::rnea(model, batch);
-                return static_cast<double>(batch.tau_data()[0]);
+                articulus::simd::rnea(model, view);
+                return static_cast<double>(source.tau[0]);
             },
             options.warmup, options.iterations, checksum);
         articulus::benchmarks::print_result(
             "SIMD", options.robots, "compute", "RNEA", compute, checksum);
 
-        const double end_to_end = articulus::benchmarks::time_host(
-            [&] {
-                batch.upload_state(source);
-                articulus::simd::rnea(model, batch);
-                batch.download_tau(destination);
-                return static_cast<double>(destination.tau[0]);
-            },
-            options.warmup, options.iterations, checksum);
-        articulus::benchmarks::print_result(
-            "SIMD", options.robots, "end-to-end", "RNEA", end_to_end, checksum);
+        {
+            articulus::BatchState<T> destination(model, options.robots);
+            articulus::simd::Batch<T, Width> batch(model, options.robots);
+            batch.upload_state(source);
+            const double end_to_end = articulus::benchmarks::time_host(
+                [&] {
+                    batch.upload_state(source);
+                    articulus::simd::rnea(model, batch);
+                    batch.download_tau(destination);
+                    return static_cast<double>(destination.tau[0]);
+                },
+                options.warmup, options.iterations, checksum);
+            articulus::benchmarks::print_result(
+                "SIMD", options.robots, "end-to-end", "RNEA", end_to_end, checksum);
+        }
     }
 
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)

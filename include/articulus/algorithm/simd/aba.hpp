@@ -213,4 +213,11 @@ namespace articulus::simd
             batch.external_forces_data(), batch.a_data());
     }
 
+    template <class T, int Width = native_width_v<T>>
+    void aba(const Model<T>& model, BatchView<T, Width>& batch)
+    {
+        aba(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.tau_data(),
+            batch.external_forces_data(), batch.a_data());
+    }
+
 } // namespace articulus::simd

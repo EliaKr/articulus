@@ -410,6 +410,103 @@ namespace
         }
     }
 
+    template <class T, int Width> void test_batch_view(const articulus::Model<T>& model)
+    {
+        constexpr int batch_size = Width + 1;
+        const int nq = model.nq();
+        const int nv = model.nv();
+        articulus::BatchState<T> state(model, batch_size);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            const T scale = T(environment + 1);
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                state.q_at(coordinate)[environment] = T(0.01) * scale * T(coordinate + 1);
+            }
+            for (int coordinate = 0; coordinate < nv; ++coordinate) {
+                state.v_at(coordinate)[environment] = T(0.02) * scale * T(coordinate - 2);
+                state.a_at(coordinate)[environment] = T(-0.01) * scale * T(coordinate + 1);
+                state.tau_at(coordinate)[environment] = T(0.03) * scale * T(coordinate - 1);
+            }
+        }
+
+        const std::vector<T> input_tau = state.tau;
+        std::vector<T> expected_tau(state.tau.size());
+        std::vector<T> expected_accelerations(state.a.size());
+        articulus::Workspace<T> reference_workspace(model);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            std::vector<T> q_lane(static_cast<std::size_t>(nq));
+            std::vector<T> v_lane(static_cast<std::size_t>(nv));
+            std::vector<T> a_lane(static_cast<std::size_t>(nv));
+            std::vector<T> tau_lane(static_cast<std::size_t>(nv));
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                q_lane[coordinate] = state.q_at(coordinate)[environment];
+            }
+            for (int coordinate = 0; coordinate < nv; ++coordinate) {
+                v_lane[coordinate] = state.v_at(coordinate)[environment];
+                a_lane[coordinate] = state.a_at(coordinate)[environment];
+                tau_lane[coordinate]
+                    = input_tau[static_cast<std::size_t>(coordinate) * batch_size + environment];
+            }
+            std::vector<T> scalar_tau(static_cast<std::size_t>(nv));
+            std::vector<T> scalar_accelerations(static_cast<std::size_t>(nv));
+            articulus::rnea(model, reference_workspace, q_lane.data(), v_lane.data(), a_lane.data(),
+                scalar_tau.data());
+            articulus::aba(model, reference_workspace, q_lane.data(), v_lane.data(),
+                tau_lane.data(), scalar_accelerations.data());
+            for (int coordinate = 0; coordinate < nv; ++coordinate) {
+                expected_tau[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                    = scalar_tau[coordinate];
+                expected_accelerations[static_cast<std::size_t>(coordinate) * batch_size
+                    + environment] = scalar_accelerations[coordinate];
+            }
+        }
+
+        articulus::simd::BatchView<T, Width> owning_batch(model, state);
+        if (owning_batch.q_data() != state.q.data() || owning_batch.v_data() != state.v.data()
+            || owning_batch.a_data() != state.a.data()
+            || owning_batch.tau_data() != state.tau.data()) {
+            throw std::runtime_error("SIMD owning BatchView copied state storage");
+        }
+
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size);
+        articulus::simd::BatchView<T, Width> batch(model, workspace, state);
+        articulus::simd::BatchView<T, Width> raw_batch(model, workspace, batch_size, state.q.data(),
+            state.v.data(), state.a.data(), state.tau.data());
+        if (batch.q_data() != state.q.data() || batch.v_data() != state.v.data()
+            || batch.a_data() != state.a.data() || batch.tau_data() != state.tau.data()) {
+            throw std::runtime_error("SIMD BatchView copied state storage");
+        }
+        if (&batch.workspace() != &workspace) {
+            throw std::runtime_error("SIMD BatchView copied workspace storage");
+        }
+
+        articulus::simd::forward_kinematics(model, batch);
+        articulus::simd::rnea(model, batch);
+        const T tolerance = std::is_same_v<T, float> ? T(7e-4) : T(7e-11);
+        for (std::size_t index = 0; index < state.tau.size(); ++index) {
+            expect_near(
+                state.tau[index], expected_tau[index], tolerance, "SIMD BatchView RNEA mismatch");
+        }
+
+        state.tau = input_tau;
+        articulus::simd::aba(model, batch);
+        for (std::size_t index = 0; index < state.a.size(); ++index) {
+            expect_near(state.a[index], expected_accelerations[index], tolerance,
+                "SIMD BatchView ABA mismatch");
+        }
+
+        articulus::simd::integrate(model, batch, T(0.01));
+        std::vector<T> expected_zero(static_cast<std::size_t>(nq));
+        articulus::zero(model, expected_zero.data());
+        articulus::simd::zero(model, batch);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                if (state.q_at(coordinate)[environment] != expected_zero[coordinate]) {
+                    throw std::runtime_error("SIMD BatchView configuration output mismatch");
+                }
+            }
+        }
+    }
+
     template <class T, int Width> void test_fk_batch(const articulus::Model<T>& model)
     {
         constexpr int batch_size = 2 * Width + 1;
@@ -920,6 +1017,7 @@ int main()
         test_dynamics_batch<float, articulus::simd::native_width_v<float>>(float_dynamics_model);
         test_dynamics_batch<float, 1>(float_dynamics_model);
         test_batch_facade<float, articulus::simd::native_width_v<float>>(float_dynamics_model);
+        test_batch_view<float, articulus::simd::native_width_v<float>>(float_dynamics_model);
         const articulus::Model<double> double_model = make_test_model<double>();
         test_configuration_batch<double, articulus::simd::native_width_v<double>>(double_model);
         test_fk_batch<double, articulus::simd::native_width_v<double>>(double_model);
@@ -927,6 +1025,7 @@ int main()
         const articulus::Model<double> double_dynamics_model = make_dynamics_model<double>();
         test_dynamics_batch<double, articulus::simd::native_width_v<double>>(double_dynamics_model);
         test_batch_facade<double, articulus::simd::native_width_v<double>>(double_dynamics_model);
+        test_batch_view<double, articulus::simd::native_width_v<double>>(double_dynamics_model);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

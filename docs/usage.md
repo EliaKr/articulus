@@ -167,6 +167,21 @@ On SIMD they are ordinary host copies; for maximum throughput, update the
 batch's resident state through `q_data()`, `v_data()`, `a_data()`, and
 `tau_data()` directly.
 
+When the application already owns the state arrays, use the non-owning
+`BatchView` to avoid the `Batch` state copy entirely:
+
+```cpp
+articulus::simd::Workspace<float> workspace(model, robots);
+articulus::simd::BatchView<float> batch(model, workspace, input);
+articulus::simd::rnea(model, batch);        // reads input, writes input.tau
+articulus::simd::aba(model, batch);         // reads input.tau, writes input.a
+```
+
+`BatchView` stores pointers to the supplied `BatchState` (or to caller-owned
+coordinate-major arrays) and does not copy them. Its workspace can either be
+owned by the view or supplied by the caller, as above. The referenced state and
+workspace must outlive the view.
+
 External forces use the same layout on SIMD and CUDA:
 
 ```cpp
@@ -345,6 +360,11 @@ reported in two modes:
 
 * `compute`: resident workspace and state, measuring algorithm execution;
 * `end-to-end`: state copies, algorithm execution, and output copies.
+
+For SIMD, `compute` uses a non-owning `BatchView` over the benchmark state,
+whereas `end-to-end` uses the copying, state-owning `Batch` façade. This keeps
+the two measurements explicit about whether host-to-host state movement is
+part of the path.
 
 CUDA adds the GPU counterpart:
 
