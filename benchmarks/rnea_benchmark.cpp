@@ -25,14 +25,20 @@ namespace
         std::vector<T> v(static_cast<std::size_t>(model.nv()));
         std::vector<T> a(static_cast<std::size_t>(model.nv()));
         std::vector<T> tau(static_cast<std::size_t>(model.nv()));
-        articulus::BatchState<T> state(model, 1);
+        // Use the same first-robot input as the batched benchmark. The state
+        // generator intentionally varies inputs by batch size.
+        articulus::BatchState<T> state(model, options.robots);
         articulus::benchmarks::fill_state(model, state, pose);
-        const std::vector<T> input_q = state.q;
-        const std::vector<T> input_v = state.v;
-        const std::vector<T> input_a = state.a;
-        std::copy(input_q.begin(), input_q.end(), q.begin());
-        std::copy(input_v.begin(), input_v.end(), v.begin());
-        std::copy(input_a.begin(), input_a.end(), a.begin());
+        for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
+            q[static_cast<std::size_t>(coordinate)] = state.q_at(coordinate)[0];
+        }
+        for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
+            v[static_cast<std::size_t>(coordinate)] = state.v_at(coordinate)[0];
+            a[static_cast<std::size_t>(coordinate)] = state.a_at(coordinate)[0];
+        }
+        const std::vector<T> input_q = q;
+        const std::vector<T> input_v = v;
+        const std::vector<T> input_a = a;
 
         double checksum = 0.0;
         const double compute = articulus::benchmarks::time_host(
@@ -53,6 +59,52 @@ namespace
             },
             options.warmup, options.iterations, checksum);
         articulus::benchmarks::print_result("CPU", 1, "end-to-end", "RNEA", end_to_end, checksum);
+    }
+
+    template <class T>
+    void benchmark_cpu_batch_rnea(
+        const BenchmarkOptions& options, const articulus::Model<T>& model, std::string_view pose)
+    {
+        articulus::BatchState<T> source(model, options.robots);
+        articulus::benchmarks::fill_state(model, source, pose);
+        articulus::Workspace<T> workspace(model);
+        const std::size_t nq = static_cast<std::size_t>(model.nq());
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        std::vector<T> q(nq * options.robots);
+        std::vector<T> v(nv * options.robots);
+        std::vector<T> a(nv * options.robots);
+        std::vector<T> tau(nv * options.robots);
+        for (int robot = 0; robot < options.robots; ++robot) {
+            for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
+                q[static_cast<std::size_t>(robot) * nq + coordinate]
+                    = source.q_at(coordinate)[robot];
+            }
+            for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
+                v[static_cast<std::size_t>(robot) * nv + coordinate]
+                    = source.v_at(coordinate)[robot];
+                a[static_cast<std::size_t>(robot) * nv + coordinate]
+                    = source.a_at(coordinate)[robot];
+            }
+        }
+
+        double checksum = 0.0;
+        const double compute = articulus::benchmarks::time_host(
+            [&] {
+                double result = 0.0;
+                for (int robot = 0; robot < options.robots; ++robot) {
+                    const std::size_t q_offset = static_cast<std::size_t>(robot) * nq;
+                    const std::size_t v_offset = static_cast<std::size_t>(robot) * nv;
+                    articulus::rnea(model, workspace, q.data() + q_offset, v.data() + v_offset,
+                        a.data() + v_offset, tau.data() + v_offset);
+                    if (model.nv() > 0) {
+                        result += tau[v_offset];
+                    }
+                }
+                return result;
+            },
+            options.warmup, options.iterations, checksum);
+        articulus::benchmarks::print_result(
+            "CPU-loop", options.robots, "compute", "RNEA", compute, checksum);
     }
 
     template <class T, int Width>
@@ -127,6 +179,7 @@ namespace
         for (const std::string_view pose : articulus::benchmarks::selected_poses(options, false)) {
             articulus::benchmarks::print_model_header("Articulus 7-DoF arm", model, pose);
             benchmark_cpu_rnea(options, model, pose);
+            benchmark_cpu_batch_rnea(options, model, pose);
             benchmark_simd_rnea<double, articulus::simd::native_width_v<double>>(
                 options, model, pose);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
@@ -148,6 +201,7 @@ namespace
             articulus::benchmarks::selected_poses(options, asset.name == "go2")) {
             articulus::benchmarks::print_model_header(label.c_str(), model, pose);
             benchmark_cpu_rnea(options, model, pose);
+            benchmark_cpu_batch_rnea(options, model, pose);
             benchmark_simd_rnea<double, articulus::simd::native_width_v<double>>(
                 options, model, pose);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)

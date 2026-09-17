@@ -24,8 +24,7 @@ namespace articulus::simd
         for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
             const int base = packed_robot * Width;
             for (int body = 0; body < model.num_bodies(); ++body) {
-                const std::size_t index
-                    = static_cast<std::size_t>(body) * packed_batch_size + packed_robot;
+                const std::size_t index = workspace.body_index(body, packed_robot);
                 P joint_v[6] { };
                 P joint_a[6] { };
                 const int vi = model.v_index()[body];
@@ -44,12 +43,10 @@ namespace articulus::simd
                     workspace.joint_subspace_data(body), joint_a, workspace.joint_nv_data()[body]);
                 const int parent = model.parent()[body];
                 const SpatialMotion<P> parent_velocity = parent >= 0
-                    ? workspace.v_data()[static_cast<std::size_t>(parent) * packed_batch_size
-                          + packed_robot]
+                    ? workspace.v_data()[workspace.body_index(parent, packed_robot)]
                     : SpatialMotion<P> { };
                 const SpatialMotion<P> parent_acceleration = parent >= 0
-                    ? workspace.a_data()[static_cast<std::size_t>(parent) * packed_batch_size
-                          + packed_robot]
+                    ? workspace.a_data()[workspace.body_index(parent, packed_robot)]
                     : SpatialMotion<P> { { }, { -gravity_x, -gravity_y, -gravity_z } };
 
                 workspace.v_data()[index]
@@ -59,9 +56,9 @@ namespace articulus::simd
                     = workspace.Xup_data()[index].apply_motion(parent_acceleration)
                     + joint_acceleration + workspace.c_data()[index];
                 workspace.f_data()[index]
-                    = workspace.inertia_data()[body].mul(workspace.a_data()[index])
+                    = workspace.spatial_inertia_data()[body].mul(workspace.a_data()[index])
                     + cross_force(workspace.v_data()[index],
-                        workspace.inertia_data()[body].mul(workspace.v_data()[index]));
+                        workspace.spatial_inertia_data()[body].momentum(workspace.v_data()[index]));
                 if (external_forces != nullptr) {
                     const SpatialForce<P> external = detail::load_external_force<T, Width>(
                         external_forces, body, batch_size, base);
@@ -71,8 +68,7 @@ namespace articulus::simd
             }
 
             for (int body = model.num_bodies() - 1; body >= 0; --body) {
-                const std::size_t index
-                    = static_cast<std::size_t>(body) * packed_batch_size + packed_robot;
+                const std::size_t index = workspace.body_index(body, packed_robot);
                 const int vi = model.v_index()[body];
                 if (vi >= 0) {
                     for (int column = 0; column < workspace.joint_nv_data()[body]; ++column) {
@@ -86,8 +82,7 @@ namespace articulus::simd
                 }
                 const int parent = model.parent()[body];
                 if (parent >= 0) {
-                    workspace.f_data()[static_cast<std::size_t>(parent) * packed_batch_size
-                        + packed_robot]
+                    workspace.f_data()[workspace.body_index(parent, packed_robot)]
                         += workspace.Xup_data()[index].apply_force_to_parent(
                             workspace.f_data()[index]);
                 }

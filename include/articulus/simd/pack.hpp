@@ -468,10 +468,23 @@ namespace articulus::math
 
     template <class T, int Width> simd::Pack<T, Width> sqrt(const simd::Pack<T, Width>& value)
     {
-        return simd::unary_math(value, [](T lane) {
-            using std::sqrt;
-            return sqrt(lane);
-        });
+#if defined(__AVX2__)
+        if constexpr (simd::Pack<T, Width>::avx_float) {
+            simd::Pack<T, Width> result;
+            result.value = _mm256_sqrt_ps(value.value);
+            return result;
+        } else if constexpr (simd::Pack<T, Width>::avx_double) {
+            simd::Pack<T, Width> result;
+            result.value = _mm256_sqrt_pd(value.value);
+            return result;
+        } else
+#endif
+        {
+            return simd::unary_math(value, [](T lane) {
+                using std::sqrt;
+                return sqrt(lane);
+            });
+        }
     }
 
     template <class T, int Width> simd::Pack<T, Width> sin(const simd::Pack<T, Width>& value)

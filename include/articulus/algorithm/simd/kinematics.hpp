@@ -37,8 +37,7 @@ namespace articulus::simd
             for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
                 const int base = packed_robot * Width;
                 for (int body = 0; body < model.num_bodies(); ++body) {
-                    const std::size_t index
-                        = static_cast<std::size_t>(body) * packed_batch_size + packed_robot;
+                    const std::size_t index = workspace.body_index(body, packed_robot);
                     P joint_v[6] { };
                     const int vi = model.v_index()[body];
                     if (vi >= 0) {
@@ -53,8 +52,7 @@ namespace articulus::simd
                             joint_v, workspace.joint_nv_data()[body]);
                     const int parent = model.parent()[body];
                     const SpatialMotion<P> parent_velocity = parent >= 0
-                        ? workspace.v_data()[static_cast<std::size_t>(parent) * packed_batch_size
-                              + packed_robot]
+                        ? workspace.v_data()[workspace.body_index(parent, packed_robot)]
                         : SpatialMotion<P> { };
                     workspace.v_data()[index]
                         = workspace.Xup_data()[index].apply_motion(parent_velocity)
@@ -75,8 +73,7 @@ namespace articulus::simd
             for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
                 const int base = packed_robot * Width;
                 for (int body = 0; body < model.num_bodies(); ++body) {
-                    const std::size_t index
-                        = static_cast<std::size_t>(body) * packed_batch_size + packed_robot;
+                    const std::size_t index = workspace.body_index(body, packed_robot);
                     P joint_a[6] { };
                     const int vi = model.v_index()[body];
                     if (vi >= 0) {
@@ -91,8 +88,7 @@ namespace articulus::simd
                             joint_a, workspace.joint_nv_data()[body]);
                     const int parent = model.parent()[body];
                     const SpatialMotion<P> parent_acceleration = parent >= 0
-                        ? workspace.a_data()[static_cast<std::size_t>(parent) * packed_batch_size
-                              + packed_robot]
+                        ? workspace.a_data()[workspace.body_index(parent, packed_robot)]
                         : SpatialMotion<P> { };
                     workspace.a_data()[index]
                         = workspace.Xup_data()[index].apply_motion(parent_acceleration)
@@ -108,11 +104,9 @@ namespace articulus::simd
             for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
                 for (int frame = 0; frame < model.num_frames(); ++frame) {
                     const FrameModelView<T>& descriptor = model.frames()[frame];
-                    const std::size_t frame_index
-                        = static_cast<std::size_t>(frame) * packed_batch_size + packed_robot;
+                    const std::size_t frame_index = workspace.frame_index(frame, packed_robot);
                     const std::size_t body_index
-                        = static_cast<std::size_t>(descriptor.parent_body) * packed_batch_size
-                        + packed_robot;
+                        = workspace.body_index(descriptor.parent_body, packed_robot);
                     const SpatialTransform<Pack<T, Width>> frame_transform
                         = SpatialTransform<Pack<T, Width>>::from_pose(
                             workspace.frame_transform_data()[frame]);
@@ -129,11 +123,9 @@ namespace articulus::simd
             for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
                 for (int frame = 0; frame < model.num_frames(); ++frame) {
                     const FrameModelView<T>& descriptor = model.frames()[frame];
-                    const std::size_t frame_index
-                        = static_cast<std::size_t>(frame) * packed_batch_size + packed_robot;
+                    const std::size_t frame_index = workspace.frame_index(frame, packed_robot);
                     const std::size_t body_index
-                        = static_cast<std::size_t>(descriptor.parent_body) * packed_batch_size
-                        + packed_robot;
+                        = workspace.body_index(descriptor.parent_body, packed_robot);
                     const SpatialTransform<Pack<T, Width>> frame_transform
                         = SpatialTransform<Pack<T, Width>>::from_pose(
                             workspace.frame_transform_data()[frame]);
@@ -161,12 +153,10 @@ namespace articulus::simd
             for (int body = 0; body < model.num_bodies(); ++body) {
                 for (int robot = 0; robot < workspace.batch_size(); ++robot) {
                     SpatialMotion<Pack<T, Width>> value
-                        = motions[static_cast<std::size_t>(body) * workspace.packed_batch_size()
-                            + robot / Width];
+                        = motions[workspace.body_index(body, robot / Width)];
                     if (reference == ReferenceFrame::World) {
-                        const auto& pose = workspace.pose_data()[static_cast<std::size_t>(body)
-                                * workspace.packed_batch_size()
-                            + robot / Width];
+                        const auto& pose
+                            = workspace.pose_data()[workspace.body_index(body, robot / Width)];
                         value = express_world_motion<T, Width>(value, pose.rotation);
                     }
                     output[static_cast<std::size_t>(body) * workspace.batch_size() + robot]
@@ -186,13 +176,11 @@ namespace articulus::simd
             for (int frame = 0; frame < model.num_frames(); ++frame) {
                 for (int robot = 0; robot < workspace.batch_size(); ++robot) {
                     SpatialMotion<Pack<T, Width>> value
-                        = motions[static_cast<std::size_t>(frame) * workspace.packed_batch_size()
-                            + robot / Width];
+                        = motions[workspace.frame_index(frame, robot / Width)];
                     if (reference == ReferenceFrame::World) {
                         const int body = model.frames()[frame].parent_body;
-                        const auto& body_pose = workspace.pose_data()[static_cast<std::size_t>(body)
-                                * workspace.packed_batch_size()
-                            + robot / Width];
+                        const auto& body_pose
+                            = workspace.pose_data()[workspace.body_index(body, robot / Width)];
                         const SO3<Pack<T, Width>> rotation
                             = body_pose.rotation * workspace.frame_transform_data()[frame].rotation;
                         value = express_world_motion<T, Width>(value, rotation);
@@ -233,14 +221,11 @@ namespace articulus::simd
                     },
                     model.joint_models()[body].model);
                 const SE3<Pack<T, Width>> local = workspace.Xtree_data()[body] * joint_pose;
-                const std::size_t index
-                    = static_cast<std::size_t>(body) * packed_batch_size + packed_robot;
+                const std::size_t index = workspace.body_index(body, packed_robot);
                 workspace.Xup_data()[index] = SpatialTransform<Pack<T, Width>>::from_pose(local);
                 const int parent = model.parent()[body];
                 workspace.pose_data()[index] = parent >= 0
-                    ? workspace.pose_data()[static_cast<std::size_t>(parent) * packed_batch_size
-                          + packed_robot]
-                        * local
+                    ? workspace.pose_data()[workspace.body_index(parent, packed_robot)] * local
                     : local;
 
                 if (output != nullptr) {
@@ -267,11 +252,9 @@ namespace articulus::simd
             const int base = packed_robot * Width;
             for (int frame = 0; frame < model.num_frames(); ++frame) {
                 const FrameModelView<T>& descriptor = model.frames()[frame];
-                const std::size_t frame_index
-                    = static_cast<std::size_t>(frame) * packed_batch_size + packed_robot;
+                const std::size_t frame_index = workspace.frame_index(frame, packed_robot);
                 const std::size_t body_index
-                    = static_cast<std::size_t>(descriptor.parent_body) * packed_batch_size
-                    + packed_robot;
+                    = workspace.body_index(descriptor.parent_body, packed_robot);
                 workspace.frame_pose_data()[frame_index]
                     = workspace.pose_data()[body_index] * workspace.frame_transform_data()[frame];
                 if (output != nullptr) {

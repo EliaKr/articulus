@@ -41,8 +41,24 @@ namespace articulus::simd::detail
     SO3<SimdPack<T, Width>> pack_axis_angle(const Vec3<T>& axis, SimdPack<T, Width> angle)
     {
         using P = SimdPack<T, Width>;
-        return SO3<P>(
-            packed_quaternion_matrix(packed_quaternion_exp(pack_axis<T, Width>(axis, angle))));
+        const P x(axis.x);
+        const P y(axis.y);
+        const P z(axis.z);
+        P sine;
+        P cosine;
+        math::sincos(angle, sine, cosine);
+        const P one_minus_cosine = P(T(1)) - cosine;
+        return SO3<P>(Mat3<P> {
+            cosine + x * x * one_minus_cosine,
+            x * y * one_minus_cosine - z * sine,
+            x * z * one_minus_cosine + y * sine,
+            y * x * one_minus_cosine + z * sine,
+            cosine + y * y * one_minus_cosine,
+            y * z * one_minus_cosine - x * sine,
+            z * x * one_minus_cosine - y * sine,
+            z * y * one_minus_cosine + x * sine,
+            cosine + z * z * one_minus_cosine,
+        });
     }
 
     template <class T, int Width> SO3<SimdPack<T, Width>> pack_rotation_z(SimdPack<T, Width> angle)
@@ -106,6 +122,10 @@ namespace articulus::simd::detail
     template <class T, int Width>
     SimdPack<T, Width> load_coordinate(const T* source, int coordinate, int batch_size, int base)
     {
+        if (base + Width <= batch_size) {
+            return SimdPack<T, Width>::load(
+                source + static_cast<std::size_t>(coordinate) * batch_size + base);
+        }
         std::array<T, Width> values { };
         for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
             values[static_cast<std::size_t>(lane)]
@@ -166,8 +186,7 @@ namespace articulus::simd::detail
                 const auto joint_pose = std::visit(
                     [&](const auto& joint) { return packed_joint_pose<T, Width>(joint, joint_q); },
                     model.joint_models()[body].model);
-                const std::size_t index
-                    = static_cast<std::size_t>(body) * packed_batch_size + packed_robot;
+                const std::size_t index = workspace.body_index(body, packed_robot);
                 workspace.Xup_data()[index] = SpatialTransform<Pack<T, Width>>::compose(
                     workspace.Xtree_transform_data()[body], joint_pose);
             }

@@ -119,6 +119,10 @@ namespace articulus::simd::detail
     void store_coordinate(
         Pack<T, Width> value, T* destination, int coordinate, int batch_size, int base)
     {
+        if (base + Width <= batch_size) {
+            value.store(destination + static_cast<std::size_t>(coordinate) * batch_size + base);
+            return;
+        }
         std::array<T, Width> values { };
         value.store(values.data());
         for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
@@ -146,6 +150,19 @@ namespace articulus::simd::detail
     {
         target.torque += value.torque * scale;
         target.force += value.force * scale;
+    }
+
+    template <class T, int Width>
+    void subtract_rank_one(SpatialMatrix6<Pack<T, Width>>& matrix,
+        const SpatialForce<Pack<T, Width>>& column, Pack<T, Width> scale)
+    {
+        const Pack<T, Width> values[6] = { column.torque.x, column.torque.y, column.torque.z,
+            column.force.x, column.force.y, column.force.z };
+        for (int row = 0; row < 6; ++row) {
+            for (int column_index = 0; column_index < 6; ++column_index) {
+                matrix.v[row * 6 + column_index] -= values[row] * scale * values[column_index];
+            }
+        }
     }
 
     template <class T, int Width> Pack<T, Width> packed_abs(Pack<T, Width> value)

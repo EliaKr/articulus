@@ -24,8 +24,7 @@ namespace articulus::simd
         for (int packed_robot = 0; packed_robot < packed_batch_size; ++packed_robot) {
             const int base = packed_robot * Width;
             for (int body = 0; body < model.num_bodies(); ++body) {
-                const std::size_t index
-                    = static_cast<std::size_t>(body) * packed_batch_size + packed_robot;
+                const std::size_t index = workspace.body_index(body, packed_robot);
                 P joint_v[6] { };
                 const int vi = model.v_index()[body];
                 if (vi >= 0) {
@@ -39,15 +38,14 @@ namespace articulus::simd
                     workspace.joint_subspace_data(body), joint_v, workspace.joint_nv_data()[body]);
                 const int parent = model.parent()[body];
                 const SpatialMotion<P> parent_velocity = parent >= 0
-                    ? workspace.v_data()[static_cast<std::size_t>(parent) * packed_batch_size
-                          + packed_robot]
+                    ? workspace.v_data()[workspace.body_index(parent, packed_robot)]
                     : SpatialMotion<P> { };
                 workspace.v_data()[index]
                     = workspace.Xup_data()[index].apply_motion(parent_velocity) + joint_velocity;
                 workspace.c_data()[index] = cross_motion(workspace.v_data()[index], joint_velocity);
                 workspace.articulated_inertia_data()[index] = workspace.inertia_data()[body];
                 workspace.articulated_bias_data()[index] = cross_force(workspace.v_data()[index],
-                    workspace.inertia_data()[body].mul(workspace.v_data()[index]));
+                    workspace.spatial_inertia_data()[body].momentum(workspace.v_data()[index]));
                 if (external_forces != nullptr) {
                     const SpatialForce<P> external = detail::load_external_force<T, Width>(
                         external_forces, body, batch_size, base);
@@ -70,14 +68,39 @@ namespace articulus::simd
             // Backward pass: eliminate each joint's acceleration and fold its
             // articulated body into the parent.
             for (int body = model.num_bodies() - 1; body >= 0; --body) {
-                const std::size_t index
-                    = static_cast<std::size_t>(body) * packed_batch_size + packed_robot;
+                const std::size_t index = workspace.body_index(body, packed_robot);
                 const int vi = model.v_index()[body];
                 const int dimension = workspace.joint_nv_data()[body];
                 SpatialMatrix6<P> reduced_inertia = workspace.articulated_inertia_data()[index];
                 P joint_inertia[36] { };
                 P joint_bias[6] { };
-                if (dimension > 0) {
+                SpatialForce<P> reduced_bias;
+                if (dimension == 1) {
+                    const SpatialMotion<P> subspace = workspace.joint_subspace_data(body)[0];
+                    const SpatialForce<P> U
+                        = workspace.articulated_inertia_data()[index].mul(subspace);
+                    workspace.articulated_U_data()[index * 6] = U;
+                    const P joint_inertia_scalar = detail::motion_force_dot<T, Width>(subspace, U);
+                    const P magnitude = detail::packed_abs(joint_inertia_scalar);
+                    const P tolerance = P(math::constants<T>::epsilon * T(128))
+                        * select(magnitude > P(T(1)), magnitude, P(T(1)));
+                    if (detail::any_mask(!(magnitude > tolerance))) {
+                        throw std::runtime_error("SIMD ABA joint-space inertia is singular");
+                    }
+                    const P inverse = P(T(1)) / joint_inertia_scalar;
+                    workspace.articulated_D_inverse_data()[index * 36] = inverse;
+                    const P bias = vi >= 0
+                        ? detail::load_coordinate<T, Width>(tau, vi, batch_size, base)
+                            - detail::motion_force_dot<T, Width>(
+                                subspace, workspace.articulated_bias_data()[index])
+                        : -detail::motion_force_dot<T, Width>(
+                              subspace, workspace.articulated_bias_data()[index]);
+                    workspace.articulated_u_data()[index * 6] = bias;
+                    detail::subtract_rank_one<T, Width>(reduced_inertia, U, inverse);
+                    reduced_bias = workspace.articulated_bias_data()[index]
+                        + reduced_inertia.mul(workspace.c_data()[index]);
+                    detail::add_scaled_force<T, Width>(reduced_bias, U, inverse * bias);
+                } else if (dimension > 1) {
                     for (int column = 0; column < dimension; ++column) {
                         const SpatialMotion<P> subspace
                             = workspace.joint_subspace_data(body)[column];
@@ -124,27 +147,29 @@ namespace articulus::simd
                             reduced_inertia(row, column) -= correction;
                         }
                     }
-                }
-
-                SpatialForce<P> reduced_bias = workspace.articulated_bias_data()[index]
-                    + reduced_inertia.mul(workspace.c_data()[index]);
-                for (int alpha = 0; alpha < dimension; ++alpha) {
-                    P coefficient(T(0));
-                    for (int beta = 0; beta < dimension; ++beta) {
-                        coefficient
-                            += workspace.articulated_D_inverse_data()[index * 36 + alpha * 6 + beta]
-                            * joint_bias[beta];
+                    reduced_bias = workspace.articulated_bias_data()[index]
+                        + reduced_inertia.mul(workspace.c_data()[index]);
+                    for (int alpha = 0; alpha < dimension; ++alpha) {
+                        P coefficient(T(0));
+                        for (int beta = 0; beta < dimension; ++beta) {
+                            coefficient
+                                += workspace
+                                       .articulated_D_inverse_data()[index * 36 + alpha * 6 + beta]
+                                * joint_bias[beta];
+                        }
+                        detail::add_scaled_force<T, Width>(reduced_bias,
+                            workspace.articulated_U_data()[index * 6 + alpha], coefficient);
                     }
-                    detail::add_scaled_force<T, Width>(reduced_bias,
-                        workspace.articulated_U_data()[index * 6 + alpha], coefficient);
+                } else {
+                    reduced_bias = workspace.articulated_bias_data()[index]
+                        + reduced_inertia.mul(workspace.c_data()[index]);
                 }
                 workspace.articulated_inertia_data()[index] = reduced_inertia;
                 workspace.articulated_bias_data()[index] = reduced_bias;
 
                 const int parent = model.parent()[body];
                 if (parent >= 0) {
-                    const std::size_t parent_index
-                        = static_cast<std::size_t>(parent) * packed_batch_size + packed_robot;
+                    const std::size_t parent_index = workspace.body_index(parent, packed_robot);
                     workspace.articulated_inertia_data()[parent_index]
                         += reduced_inertia.transform_symmetric_to_parent(
                             workspace.Xup_data()[index]);
@@ -156,12 +181,10 @@ namespace articulus::simd
             // Forward pass: solve each joint acceleration after its parent
             // acceleration is known.
             for (int body = 0; body < model.num_bodies(); ++body) {
-                const std::size_t index
-                    = static_cast<std::size_t>(body) * packed_batch_size + packed_robot;
+                const std::size_t index = workspace.body_index(body, packed_robot);
                 const int parent = model.parent()[body];
                 const SpatialMotion<P> parent_acceleration = parent >= 0
-                    ? workspace.a_data()[static_cast<std::size_t>(parent) * packed_batch_size
-                          + packed_robot]
+                    ? workspace.a_data()[workspace.body_index(parent, packed_robot)]
                     : SpatialMotion<P> { { }, { -gravity_x, -gravity_y, -gravity_z } };
                 workspace.a_data()[index]
                     = workspace.Xup_data()[index].apply_motion(parent_acceleration)
@@ -172,18 +195,26 @@ namespace articulus::simd
                 if (dimension == 0) {
                     continue;
                 }
-                P rhs[6] { };
                 P solved[6] { };
-                for (int column = 0; column < dimension; ++column) {
-                    rhs[column] = workspace.articulated_u_data()[index * 6 + column]
-                        - detail::motion_force_dot<T, Width>(workspace.a_data()[index],
-                            workspace.articulated_U_data()[index * 6 + column]);
-                }
-                for (int row = 0; row < dimension; ++row) {
+                if (dimension == 1) {
+                    const P rhs = workspace.articulated_u_data()[index * 6]
+                        - detail::motion_force_dot<T, Width>(
+                            workspace.a_data()[index], workspace.articulated_U_data()[index * 6]);
+                    solved[0] = workspace.articulated_D_inverse_data()[index * 36] * rhs;
+                } else {
+                    P rhs[6] { };
                     for (int column = 0; column < dimension; ++column) {
-                        solved[row]
-                            += workspace.articulated_D_inverse_data()[index * 36 + row * 6 + column]
-                            * rhs[column];
+                        rhs[column] = workspace.articulated_u_data()[index * 6 + column]
+                            - detail::motion_force_dot<T, Width>(workspace.a_data()[index],
+                                workspace.articulated_U_data()[index * 6 + column]);
+                    }
+                    for (int row = 0; row < dimension; ++row) {
+                        for (int column = 0; column < dimension; ++column) {
+                            solved[row]
+                                += workspace
+                                       .articulated_D_inverse_data()[index * 36 + row * 6 + column]
+                                * rhs[column];
+                        }
                     }
                 }
                 if (vi >= 0) {

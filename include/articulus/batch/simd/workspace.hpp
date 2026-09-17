@@ -34,6 +34,7 @@ namespace articulus::simd
             Xtree_(static_cast<std::size_t>(model.num_bodies())),
             Xtree_transform_(static_cast<std::size_t>(model.num_bodies())),
             frame_transform_(static_cast<std::size_t>(model.num_frames())),
+            spatial_inertia_(static_cast<std::size_t>(model.num_bodies())),
             inertia_(static_cast<std::size_t>(model.num_bodies())),
             joint_nv_(static_cast<std::size_t>(model.num_bodies())),
             joint_subspace_(static_cast<std::size_t>(model.num_bodies()) * 6),
@@ -54,7 +55,10 @@ namespace articulus::simd
                 Xtree_[static_cast<std::size_t>(body)] = pack_pose(model.Xtree()[body].to_pose());
                 Xtree_transform_[static_cast<std::size_t>(body)]
                     = pack_transform(model.Xtree()[body]);
-                inertia_[static_cast<std::size_t>(body)] = pack_inertia(model.inertia()[body]);
+                spatial_inertia_[static_cast<std::size_t>(body)]
+                    = pack_spatial_inertia(model.inertia()[body]);
+                inertia_[static_cast<std::size_t>(body)] = SpatialMatrix6<pack_type>::from_inertia(
+                    spatial_inertia_[static_cast<std::size_t>(body)]);
                 joint_nv_[static_cast<std::size_t>(body)] = model.joint_models()[body].nv();
                 for (int column = 0; column < 6; ++column) {
                     joint_subspace_[static_cast<std::size_t>(body) * 6 + column]
@@ -71,6 +75,18 @@ namespace articulus::simd
         int batch_size() const { return batch_size_; }
         int packed_batch_size() const { return packed_batch_size_; }
 
+        // Packed scratch is traversed pack-major: one SIMD pack walks the
+        // complete kinematic tree before the next pack is started.
+        std::size_t body_index(int body, int packed_robot) const
+        {
+            return static_cast<std::size_t>(packed_robot) * model_->num_bodies() + body;
+        }
+
+        std::size_t frame_index(int frame, int packed_robot) const
+        {
+            return static_cast<std::size_t>(packed_robot) * model_->num_frames() + frame;
+        }
+
         packed_transform_type* Xup_data() { return Xup_.data(); }
         const packed_transform_type* Xup_data() const { return Xup_.data(); }
         packed_pose_type* pose_data() { return pose_.data(); }
@@ -84,6 +100,10 @@ namespace articulus::simd
         }
         const packed_pose_type* frame_transform_data() const { return frame_transform_.data(); }
         const SpatialMatrix6<pack_type>* inertia_data() const { return inertia_.data(); }
+        const SpatialInertia<pack_type>* spatial_inertia_data() const
+        {
+            return spatial_inertia_.data();
+        }
         const int* joint_nv_data() const { return joint_nv_.data(); }
         SpatialMotion<pack_type>* joint_subspace_data(int body)
         {
@@ -226,11 +246,9 @@ namespace articulus::simd
             }
             const int packed_robot = robot / Width;
             const int lane = robot % Width;
-            const auto& packed
-                = motions[static_cast<std::size_t>(body) * packed_batch_size_ + packed_robot];
+            const auto& packed = motions[body_index(body, packed_robot)];
             if (reference == ReferenceFrame::World) {
-                const auto& pose
-                    = pose_[static_cast<std::size_t>(body) * packed_batch_size_ + packed_robot];
+                const auto& pose = pose_[body_index(body, packed_robot)];
                 return unpack_motion(
                     { pose.rotation.act(packed.angular), pose.rotation.act(packed.linear) }, lane);
             }
@@ -245,12 +263,10 @@ namespace articulus::simd
             }
             const int packed_robot = robot / Width;
             const int lane = robot % Width;
-            const auto& packed
-                = motions[static_cast<std::size_t>(frame) * packed_batch_size_ + packed_robot];
+            const auto& packed = motions[frame_index(frame, packed_robot)];
             if (reference == ReferenceFrame::World) {
                 const int body = model_->frames()[frame].parent_body;
-                const auto& body_pose
-                    = pose_[static_cast<std::size_t>(body) * packed_batch_size_ + packed_robot];
+                const auto& body_pose = pose_[body_index(body, packed_robot)];
                 const auto& frame_pose = frame_transform_[static_cast<std::size_t>(frame)];
                 const SO3<pack_type> rotation = body_pose.rotation * frame_pose.rotation;
                 return unpack_motion(
@@ -270,8 +286,7 @@ namespace articulus::simd
             if (robot >= batch_size_ || packed_robot >= packed_batch_size_) {
                 throw std::out_of_range(std::string("Invalid SIMD ") + label + " pose index");
             }
-            const auto& packed
-                = poses[static_cast<std::size_t>(index) * packed_batch_size_ + packed_robot];
+            const auto& packed = poses[static_cast<std::size_t>(packed_robot) * count + index];
             Mat3<T> rotation;
             const Mat3<pack_type>& packed_rotation = packed.rotation.matrix();
             for (int entry = 0; entry < 9; ++entry) {
@@ -282,14 +297,16 @@ namespace articulus::simd
                     packed.translation.z.lane(lane) } };
         }
 
-        static SpatialMatrix6<pack_type> pack_inertia(const SpatialInertia<T>& inertia)
+        static SpatialInertia<pack_type> pack_spatial_inertia(const SpatialInertia<T>& inertia)
         {
-            const SpatialMatrix6<T> scalar_matrix = SpatialMatrix6<T>::from_inertia(inertia);
-            SpatialMatrix6<pack_type> result;
-            for (int entry = 0; entry < 36; ++entry) {
-                result.v[entry] = pack_type(scalar_matrix.v[entry]);
+            Mat3<pack_type> inertia_com;
+            for (int entry = 0; entry < 9; ++entry) {
+                inertia_com.v[entry] = pack_type(inertia.inertia_com.v[entry]);
             }
-            return result;
+            return { pack_type(inertia.mass),
+                { pack_type(inertia.center.x), pack_type(inertia.center.y),
+                    pack_type(inertia.center.z) },
+                inertia_com };
         }
 
         const Model<T>* model_ { };
@@ -301,6 +318,7 @@ namespace articulus::simd
         std::vector<packed_pose_type> Xtree_;
         std::vector<packed_transform_type> Xtree_transform_;
         std::vector<packed_pose_type> frame_transform_;
+        std::vector<SpatialInertia<pack_type>> spatial_inertia_;
         std::vector<SpatialMatrix6<pack_type>> inertia_;
         std::vector<int> joint_nv_;
         std::vector<SpatialMotion<pack_type>> joint_subspace_;

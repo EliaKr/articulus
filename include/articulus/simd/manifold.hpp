@@ -68,10 +68,10 @@ namespace articulus::simd::detail
         const P theta = math::sqrt(theta_squared);
         const P half_angle = theta * T(0.5);
         const P safe_half_angle = select(small, P(T(1)), half_angle);
-        const PackedQuaternion<T, Width> regular { math::cos(half_angle),
-            tangent.x * (math::sin(safe_half_angle) / (P(T(2)) * safe_half_angle)),
-            tangent.y * (math::sin(safe_half_angle) / (P(T(2)) * safe_half_angle)),
-            tangent.z * (math::sin(safe_half_angle) / (P(T(2)) * safe_half_angle)) };
+        const P sine = math::sin(safe_half_angle);
+        const P scale = sine / (P(T(2)) * safe_half_angle);
+        const PackedQuaternion<T, Width> regular { math::cos(half_angle), tangent.x * scale,
+            tangent.y * scale, tangent.z * scale };
         const PackedQuaternion<T, Width> small_value
             = packed_quaternion_normalized(PackedQuaternion<T, Width> {
                 P(T(1)), tangent.x * T(0.5), tangent.y * T(0.5), tangent.z * T(0.5) });
