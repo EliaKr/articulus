@@ -39,7 +39,7 @@ namespace articulus
         ARTICULUS_HD int nv() const { return 1; }
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
-            return { SO3<T>::exp(axis * q[0]), Vec3<T> { } };
+            return { SO3<T>::from_unit_axis_angle(axis, q[0]), Vec3<T> { } };
         }
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
@@ -81,7 +81,7 @@ namespace articulus
         ARTICULUS_HD int nv() const { return 1; }
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
-            return { SO3<T>::exp(axis * q[0]), Vec3<T> { } };
+            return { SO3<T>::from_unit_axis_angle(axis, q[0]), Vec3<T> { } };
         }
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
@@ -210,7 +210,7 @@ namespace articulus
         ARTICULUS_HD int nv() const { return 1; }
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
-            return { SO3<T>::exp(axis * q[0]), axis * (pitch * q[0]) };
+            return { SO3<T>::from_unit_axis_angle(axis, q[0]), axis * (pitch * q[0]) };
         }
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
@@ -250,7 +250,7 @@ namespace articulus
         ARTICULUS_HD int nv() const { return 2; }
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
-            return { SO3<T>::exp(axis * q[0]), axis * q[1] };
+            return { SO3<T>::from_unit_axis_angle(axis, q[0]), axis * q[1] };
         }
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {

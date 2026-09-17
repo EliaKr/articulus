@@ -31,6 +31,19 @@ namespace articulus
             target.force += value.force * scale;
         }
 
+        template <class T>
+        ARTICULUS_FORCEINLINE void subtract_rank_one(
+            SpatialMatrix6<T>& matrix, const SpatialForce<T>& column, T scale)
+        {
+            const T values[6] = { column.torque.x, column.torque.y, column.torque.z, column.force.x,
+                column.force.y, column.force.z };
+            for (int row = 0; row < 6; ++row) {
+                for (int column_index = 0; column_index < 6; ++column_index) {
+                    matrix.v[row * 6 + column_index] -= values[row] * scale * values[column_index];
+                }
+            }
+        }
+
         // Invert the small joint-space inertia block with scaled partial
         // pivoting. Joint models currently have at most six velocity dofs.
         template <class T> void invert_joint_matrix(const T* matrix, int dimension, T* inverse)
@@ -138,7 +151,31 @@ namespace articulus
 
                 T joint_inertia[36] { };
                 T joint_bias[6] { };
-                if (dimension > 0) {
+                SpatialForce<T> reduced_bias;
+                if (dimension == 1) {
+                    const SpatialMotion<T> S = subspaces[0];
+                    workspace.articulated_U_columns(i)[0] = workspace.articulated_inertia[i].mul(S);
+                    const T joint_inertia_scalar
+                        = motion_force_dot(S, workspace.articulated_U_columns(i)[0]);
+                    const T magnitude = aba_abs(joint_inertia_scalar);
+                    const T tolerance = math::constants<T>::epsilon
+                        * (magnitude > T(1) ? magnitude : T(1)) * T(128);
+                    if (magnitude <= tolerance) {
+                        throw std::runtime_error("ABA joint-space inertia is singular");
+                    }
+                    const T inverse = T(1) / joint_inertia_scalar;
+                    workspace.articulated_D_inverse_block(i)[0] = inverse;
+                    const T bias = vi >= 0
+                        ? tau[vi] - motion_force_dot(S, workspace.articulated_bias[i])
+                        : -motion_force_dot(S, workspace.articulated_bias[i]);
+                    workspace.articulated_u_block(i)[0] = bias;
+                    subtract_rank_one(
+                        reduced_inertia, workspace.articulated_U_columns(i)[0], inverse);
+                    reduced_bias
+                        = workspace.articulated_bias[i] + reduced_inertia.mul(workspace.c[i]);
+                    add_scaled_force(
+                        reduced_bias, workspace.articulated_U_columns(i)[0], inverse * bias);
+                } else if (dimension > 0) {
                     for (int column = 0; column < dimension; ++column) {
                         const SpatialMotion<T> S = subspaces[column];
                         workspace.articulated_U_columns(i)[column]
@@ -176,26 +213,30 @@ namespace articulus
                             reduced_inertia(row, column) -= correction;
                         }
                     }
+                    reduced_bias
+                        = workspace.articulated_bias[i] + reduced_inertia.mul(workspace.c[i]);
+                    for (int alpha = 0; alpha < dimension; ++alpha) {
+                        T coefficient = T(0);
+                        for (int beta = 0; beta < dimension; ++beta) {
+                            coefficient
+                                += workspace.articulated_D_inverse_block(i)[alpha * 6 + beta]
+                                * joint_bias[beta];
+                        }
+                        add_scaled_force(
+                            reduced_bias, workspace.articulated_U_columns(i)[alpha], coefficient);
+                    }
+                } else {
+                    reduced_bias
+                        = workspace.articulated_bias[i] + reduced_inertia.mul(workspace.c[i]);
                 }
 
-                SpatialForce<T> reduced_bias
-                    = workspace.articulated_bias[i] + reduced_inertia.mul(workspace.c[i]);
-                for (int alpha = 0; alpha < dimension; ++alpha) {
-                    T coefficient = T(0);
-                    for (int beta = 0; beta < dimension; ++beta) {
-                        coefficient += workspace.articulated_D_inverse_block(i)[alpha * 6 + beta]
-                            * joint_bias[beta];
-                    }
-                    add_scaled_force(
-                        reduced_bias, workspace.articulated_U_columns(i)[alpha], coefficient);
-                }
                 workspace.articulated_inertia[i] = reduced_inertia;
                 workspace.articulated_bias[i] = reduced_bias;
 
                 const int parent = model.parent[i];
                 if (parent >= 0) {
                     workspace.articulated_inertia[parent]
-                        += reduced_inertia.transform_to_parent(workspace.Xup[i]);
+                        += reduced_inertia.transform_symmetric_to_parent(workspace.Xup[i]);
                     workspace.articulated_bias[parent]
                         += workspace.Xup[i].apply_force_to_parent(reduced_bias);
                 }
@@ -220,15 +261,22 @@ namespace articulus
                 T rhs[6] { };
                 T solved[6] { };
                 const SpatialMotion<T>* subspaces = model.joint_subspaces + i * 6;
-                for (int column = 0; column < dimension; ++column) {
-                    rhs[column] = workspace.articulated_u_block(i)[column]
-                        - motion_force_dot(
-                            workspace.a[i], workspace.articulated_U_columns(i)[column]);
-                }
-                for (int row = 0; row < dimension; ++row) {
+                if (dimension == 1) {
+                    rhs[0] = workspace.articulated_u_block(i)[0]
+                        - motion_force_dot(workspace.a[i], workspace.articulated_U_columns(i)[0]);
+                    solved[0] = workspace.articulated_D_inverse_block(i)[0] * rhs[0];
+                } else {
                     for (int column = 0; column < dimension; ++column) {
-                        solved[row] += workspace.articulated_D_inverse_block(i)[row * 6 + column]
-                            * rhs[column];
+                        rhs[column] = workspace.articulated_u_block(i)[column]
+                            - motion_force_dot(
+                                workspace.a[i], workspace.articulated_U_columns(i)[column]);
+                    }
+                    for (int row = 0; row < dimension; ++row) {
+                        for (int column = 0; column < dimension; ++column) {
+                            solved[row]
+                                += workspace.articulated_D_inverse_block(i)[row * 6 + column]
+                                * rhs[column];
+                        }
                     }
                 }
                 if (vi >= 0) {

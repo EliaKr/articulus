@@ -146,7 +146,8 @@ namespace articulus::simd
                     const std::size_t parent_index
                         = static_cast<std::size_t>(parent) * packed_batch_size + packed_robot;
                     workspace.articulated_inertia_data()[parent_index]
-                        += reduced_inertia.transform_to_parent(workspace.Xup_data()[index]);
+                        += reduced_inertia.transform_symmetric_to_parent(
+                            workspace.Xup_data()[index]);
                     workspace.articulated_bias_data()[parent_index]
                         += workspace.Xup_data()[index].apply_force_to_parent(reduced_bias);
                 }

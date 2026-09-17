@@ -20,8 +20,6 @@ namespace articulus
         ARTICULUS_HD static SO3 exp(const Vec3<T>& tangent)
         {
             const T theta2 = tangent.squared_norm();
-            const Mat3<T> K = Mat3<T>::skew(tangent);
-            const Mat3<T> K2 = K * K;
 
             T a;
             T b;
@@ -34,10 +32,47 @@ namespace articulus
                 b = (T(1) - math::cos(theta)) / theta2;
             }
 
-            Mat3<T> result = Mat3<T>::identity();
-            result += K * a;
-            result += K2 * b;
-            return SO3(result);
+            // K^2 = tangent * tangent^T - theta^2 I for K = [tangent]x.
+            // Writing the entries directly avoids a general 3x3 matrix
+            // multiplication in this very common exponential map.
+            const T x = tangent.x;
+            const T y = tangent.y;
+            const T z = tangent.z;
+            return SO3(Mat3<T> {
+                T(1) + b * (x * x - theta2),
+                -a * z + b * x * y,
+                a * y + b * x * z,
+                a * z + b * x * y,
+                T(1) + b * (y * y - theta2),
+                -a * x + b * y * z,
+                -a * y + b * x * z,
+                a * x + b * y * z,
+                T(1) + b * (z * z - theta2),
+            });
+        }
+
+        // Construct a rotation from an axis that is already normalized. This
+        // is the fast path used by one-DoF rotational joints, whose axis is
+        // normalized once when the model is built.
+        ARTICULUS_HD static SO3 from_unit_axis_angle(const Vec3<T>& axis, T angle)
+        {
+            const T x = axis.x;
+            const T y = axis.y;
+            const T z = axis.z;
+            const T sine = math::sin(angle);
+            const T cosine = math::cos(angle);
+            const T one_minus_cosine = T(1) - cosine;
+            return SO3(Mat3<T> {
+                cosine + x * x * one_minus_cosine,
+                x * y * one_minus_cosine - z * sine,
+                x * z * one_minus_cosine + y * sine,
+                y * x * one_minus_cosine + z * sine,
+                cosine + y * y * one_minus_cosine,
+                y * z * one_minus_cosine - x * sine,
+                z * x * one_minus_cosine - y * sine,
+                z * y * one_minus_cosine + x * sine,
+                cosine + z * z * one_minus_cosine,
+            });
         }
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE const Mat3<T>& matrix() const { return rotation; }

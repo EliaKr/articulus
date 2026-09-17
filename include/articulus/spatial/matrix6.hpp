@@ -103,6 +103,38 @@ namespace articulus
             return result;
         }
 
+        // Fast X^T * A * X for the symmetric articulated-body inertia used by
+        // ABA. Symmetry lets us derive the upper-right block from the
+        // lower-left block and replace the six translation-related 3x3
+        // products with direct skew-matrix operations.
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialMatrix6 transform_symmetric_to_parent(
+            const SpatialTransform<T>& X) const
+        {
+            const Mat3<T> Aaa = block(0, 0);
+            const Mat3<T> Ala = block(3, 0);
+            const Mat3<T> All = block(3, 3);
+            const Mat3<T> Et = X.E.transpose();
+
+            const Mat3<T> Baa = (Et * Aaa) * X.E;
+            const Mat3<T> Bla = (Et * Ala) * X.E;
+            const Mat3<T> Bll = (Et * All) * X.E;
+            const Mat3<T> Bal = Bla.transpose();
+
+            const Mat3<T> C_Bla = skew_left(X.r, Bla);
+            const Mat3<T> C_Bll = skew_left(X.r, Bll);
+            const Mat3<T> C_Bll_C = skew_right(C_Bll, X.r);
+            const Mat3<T> translated_aa = Baa + C_Bla + C_Bla.transpose() - C_Bll_C;
+            const Mat3<T> translated_al = Bal + C_Bll;
+            const Mat3<T> translated_la = Bla + C_Bll.transpose();
+
+            SpatialMatrix6 result;
+            result.set_block(0, 0, translated_aa);
+            result.set_block(0, 3, translated_al);
+            result.set_block(3, 0, translated_la);
+            result.set_block(3, 3, Bll);
+            return result;
+        }
+
     private:
         ARTICULUS_HD Mat3<T> block(int row, int column) const
         {
@@ -120,6 +152,44 @@ namespace articulus
                         = value(block_row, block_column);
                 }
             }
+        }
+
+        ARTICULUS_HD static ARTICULUS_FORCEINLINE Mat3<T> skew_left(
+            const Vec3<T>& r, const Mat3<T>& matrix)
+        {
+            const T x = r.x;
+            const T y = r.y;
+            const T z = r.z;
+            return {
+                -z * matrix(1, 0) + y * matrix(2, 0),
+                -z * matrix(1, 1) + y * matrix(2, 1),
+                -z * matrix(1, 2) + y * matrix(2, 2),
+                z * matrix(0, 0) - x * matrix(2, 0),
+                z * matrix(0, 1) - x * matrix(2, 1),
+                z * matrix(0, 2) - x * matrix(2, 2),
+                -y * matrix(0, 0) + x * matrix(1, 0),
+                -y * matrix(0, 1) + x * matrix(1, 1),
+                -y * matrix(0, 2) + x * matrix(1, 2),
+            };
+        }
+
+        ARTICULUS_HD static ARTICULUS_FORCEINLINE Mat3<T> skew_right(
+            const Mat3<T>& matrix, const Vec3<T>& r)
+        {
+            const T x = r.x;
+            const T y = r.y;
+            const T z = r.z;
+            return {
+                z * matrix(0, 1) - y * matrix(0, 2),
+                -z * matrix(0, 0) + x * matrix(0, 2),
+                y * matrix(0, 0) - x * matrix(0, 1),
+                z * matrix(1, 1) - y * matrix(1, 2),
+                -z * matrix(1, 0) + x * matrix(1, 2),
+                y * matrix(1, 0) - x * matrix(1, 1),
+                z * matrix(2, 1) - y * matrix(2, 2),
+                -z * matrix(2, 0) + x * matrix(2, 2),
+                y * matrix(2, 0) - x * matrix(2, 1),
+            };
         }
     };
 

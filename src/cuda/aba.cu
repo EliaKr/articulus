@@ -249,7 +249,7 @@ namespace articulus::cuda
                     const std::size_t parent_index
                         = static_cast<std::size_t>(parent) * workspace.batch_size + env;
                     workspace.articulated_inertia[parent_index]
-                        += reduced_inertia.transform_to_parent(workspace.Xup[index]);
+                        += reduced_inertia.transform_symmetric_to_parent(workspace.Xup[index]);
                     workspace.articulated_bias[parent_index]
                         += workspace.Xup[index].apply_force_to_parent(reduced_bias);
                 }
