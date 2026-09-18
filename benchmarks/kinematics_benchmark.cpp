@@ -442,6 +442,7 @@ namespace
     struct PinocchioTargets
     {
         pinocchio::JointIndex body { 0 };
+        pinocchio::FrameIndex body_frame { 0 };
         pinocchio::FrameIndex frame { 0 };
     };
 
@@ -468,9 +469,11 @@ namespace
         const pinocchio::SE3 frame_pose(
             Eigen::AngleAxisd(0.18, Eigen::Vector3d::UnitZ()).toRotationMatrix(),
             Eigen::Vector3d(0.12, -0.04, 0.08));
+        const pinocchio::FrameIndex body_frame = pinocchio_model.addFrame(pinocchio::Frame(
+            "articulus_benchmark_body", body, pinocchio::SE3::Identity(), pinocchio::OP_FRAME));
         const pinocchio::FrameIndex frame = pinocchio_model.addFrame(
             pinocchio::Frame("articulus_benchmark_tool", body, frame_pose, pinocchio::OP_FRAME));
-        return { body, frame };
+        return { body, body_frame, frame };
     }
 
     template <class Function>
@@ -540,19 +543,24 @@ namespace
         });
         const auto benchmark_body_jacobian
             = [&](const char* algorithm, pinocchio::ReferenceFrame reference) {
+                  Eigen::Matrix<double, 6, Eigen::Dynamic> target_jacobian
+                      = Eigen::Matrix<double, 6, Eigen::Dynamic>::Zero(6, pinocchio_model.nv);
                   benchmark_pinocchio_operation(options, algorithm, [&] {
-                      pinocchio::computeJointJacobians(pinocchio_model, data, q);
-                      return pinocchio::getJointJacobian(
-                          pinocchio_model, data, targets.body, reference)(3, 0);
+                      target_jacobian.setZero();
+                      pinocchio::computeFrameJacobian(
+                          pinocchio_model, data, q, targets.body_frame, reference, target_jacobian);
+                      return target_jacobian(3, 0);
                   });
               };
         const auto benchmark_frame_jacobian
             = [&](const char* algorithm, pinocchio::ReferenceFrame reference) {
+                  Eigen::Matrix<double, 6, Eigen::Dynamic> target_jacobian
+                      = Eigen::Matrix<double, 6, Eigen::Dynamic>::Zero(6, pinocchio_model.nv);
                   benchmark_pinocchio_operation(options, algorithm, [&] {
-                      pinocchio::computeJointJacobians(pinocchio_model, data, q);
-                      pinocchio::updateFramePlacements(pinocchio_model, data);
-                      return pinocchio::getFrameJacobian(
-                          pinocchio_model, data, targets.frame, reference)(3, 0);
+                      target_jacobian.setZero();
+                      pinocchio::computeFrameJacobian(
+                          pinocchio_model, data, q, targets.frame, reference, target_jacobian);
+                      return target_jacobian(3, 0);
                   });
               };
         benchmark_pinocchio_operation(options, "JacobianTree", [&] {
