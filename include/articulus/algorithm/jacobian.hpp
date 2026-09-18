@@ -49,8 +49,10 @@ namespace articulus
 
             const int vi = model.v_index[body];
             if (vi >= 0) {
-                for (int column = 0; column < model.joint_models[body].nv(); ++column) {
-                    columns[vi + column] += model.joint_models[body].motion_subspace(column);
+                const int dimension = model.joint_nv[body];
+                const SpatialMotion<T>* subspaces = model.joint_subspaces + body * 6;
+                for (int column = 0; column < dimension; ++column) {
+                    columns[vi + column] += subspaces[column];
                 }
             }
             workspace.mark_body_jacobian(body);

@@ -533,10 +533,12 @@ namespace
               };
         benchmark_pinocchio_operation(options, "JacobianTree", [&] {
             pinocchio::computeJointJacobians(pinocchio_model, data, q);
-            return pinocchio::getJointJacobian(
-                pinocchio_model, data, targets.body, pinocchio::LOCAL)
-                .col(0)
-                .sum();
+            return data.J(0, 0);
+        });
+        pinocchio::forwardKinematics(pinocchio_model, data, q);
+        benchmark_pinocchio_operation(options, "JacobianTreeCached", [&] {
+            pinocchio::computeJointJacobians(pinocchio_model, data);
+            return data.J(0, 0);
         });
         benchmark_body_jacobian("BodyJac-L", pinocchio::LOCAL);
         benchmark_body_jacobian("BodyJac-W", pinocchio::WORLD);

@@ -15,8 +15,11 @@ namespace articulus
                 const int qi = model.q_index[i];
                 const SE3<T> motion
                     = qi >= 0 ? model.joint_models[i].pose(q + qi) : SE3<T>::identity();
-                const SE3<T> local = model.Xtree[i].to_pose() * motion;
-                workspace.Xup[i] = SpatialTransform<T>::from_pose(local);
+                // Build Xup directly. This avoids converting Xtree to an
+                // SE3 and then converting the composed pose back to a
+                // SpatialTransform.
+                workspace.Xup[i] = SpatialTransform<T>::compose(model.Xtree[i], motion);
+                const SE3<T> local = workspace.Xup[i].to_pose();
                 const int parent = model.parent[i];
                 workspace.pose[i] = parent >= 0 ? workspace.pose[parent] * local : local;
             }
