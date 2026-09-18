@@ -1,0 +1,198 @@
+\section{API reference: from equations to calls}
+\label{sec:api-reference}
+
+The public API follows the mathematical separation developed in this
+document: a \emph{model} describes the robot, a \emph{workspace} stores
+reusable state and caches, and algorithm calls receive caller-owned inputs and
+write caller-owned outputs. This section is a compact map from the equations
+to the names used in code. The more exhaustive interface and build notes are
+in \code{docs/core.md}.
+
+\subsection{The four pieces of a single-robot call}
+
+\begin{center}
+\begin{tabular}{@{}p{0.20\linewidth}p{0.31\linewidth}p{0.36\linewidth}@{}}
+\toprule
+API object & Mathematical role & Typical contents\\
+\midrule
+\code{Model<T>} & the rooted body--joint tree of Section~\ref{sec:model} &
+parent indices, joint maps $g_i(q_i)$, inertias, fixed placements, frames,
+coordinate offsets, gravity, and metadata\\
+\code{Workspace<T>} & reusable intermediate values in the recursions &
+$X_{\mathrm{up}}$, poses, spatial motions, forces, Jacobian cache, and ABA
+articulated-inertia scratch\\
+\code{q}, \code{v}, \code{a}, \code{tau} & generalized state vectors &
+the concatenated blocks described in Section~\ref{sec:conventions}; \code{a}
+has the same $n_v$ layout as \code{v}\\
+outputs & selected derived quantities &
+poses, spatial motions, Jacobians, generalized forces, or accelerations\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The model and workspace are normally constructed once and reused. A normal
+algorithm call does not allocate. The workspace is deliberately not an
+additional source of truth: its cached values are valid only for the inputs
+and passes that produced them. This is the implementation form of the
+separation between the mathematical state $(q,v,a)$ and derived quantities.
+
+\subsection{Minimal scalar workflow}
+
+The following is representative C++ for a single robot. Model construction
+is omitted; it may come from explicit calls to \code{Model::add\_body}, a
+free-floating-base helper, or the private URDF boundary.
+
+\begin{lstlisting}
+#include <articulus/articulus.hpp>
+
+articulus::Workspace<double> workspace(model);
+std::vector<double> q(model.nq()), v(model.nv()), a(model.nv());
+std::vector<double> tau(model.nv());
+std::vector<articulus::SE3<double>> body_pose(model.num_bodies());
+std::vector<articulus::SE3<double>> frame_pose(model.num_frames());
+
+// g_(i -> W) = g_(parent(i) -> W) g_(i -> parent(i))
+articulus::forward_kinematics(model, workspace, q.data(), body_pose.data());
+articulus::update_frames(model, workspace, frame_pose.data());
+
+// V_i = X_up,i V_parent(i) + S_i v_i
+articulus::forward_velocities(model, workspace, q.data(), v.data(), nullptr,
+    articulus::ReferenceFrame::World);
+
+// V_T = J_T(q) v; output is a 6 x nv column-major matrix.
+std::vector<double> jacobian(6 * model.nv());
+articulus::body_jacobian(model, workspace, target_body, jacobian.data(),
+    articulus::ReferenceFrame::Local);
+
+// tau = RNEA(q, v, a; gravity, external forces)
+articulus::rnea(model, workspace, q.data(), v.data(), a.data(), tau.data());
+
+// a = ABA(q, v, tau; gravity, external forces)
+articulus::aba(model, workspace, q.data(), v.data(), tau.data(), a.data());
+\end{lstlisting}
+
+The pose pass in the example establishes the caches needed by the
+workspace-only Jacobian call. If only one target is needed, the overload that
+also receives \code{q} can compute its support path directly; it does not
+require a complete-tree FK pass. The analogous frame call is
+\code{frame\_jacobian}. The exact scope of each call is therefore visible in
+its name, matching the support-path and cache discussion in
+Section~\ref{sec:hotpaths}.
+
+\subsection{Kinematics and frame scope}
+
+\begin{center}
+\begin{tabular}{@{}p{0.35\linewidth}p{0.28\linewidth}p{0.25\linewidth}@{}}
+\toprule
+API call & Mathematical operation & Computes\\
+\midrule
+\code{forward\_kinematics} & equation~\eqref{eq:fk-pose-recursion} & body
+poses only\\
+\code{update\_frames} & equation~\eqref{eq:frame-pose} & registered frame
+poses from cached body poses\\
+\code{forward\_frame\_kinematics} & the two operations above & body and frame
+poses\\
+\code{forward\_velocities} & equation~\eqref{eq:velocity-recursion} & body
+spatial velocities\\
+\code{forward\_accelerations} & equation~\eqref{eq:acceleration-recursion} &
+body spatial accelerations\\
+\code{update\_frame\_velocities} & equation~\eqref{eq:frame-velocity} & all
+registered frame velocities\\
+\code{update\_frame\_accelerations} & equation~\eqref{eq:frame-acceleration} &
+all registered frame accelerations\\
+\begin{tabular}[t]{@{}l@{}}
+\code{frame\_velocity}\\
+\code{frame\_acceleration}
+\end{tabular} & one application of a fixed frame transform & one requested
+frame, without updating all-frame caches\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The \code{forward\_frame\_*} functions are convenience compositions. They do
+not define a different mathematical operation. Use the split form when a
+cached body pass is already available or when frames are not needed. This
+distinction is important for frame-heavy models and for control loops that
+query only one end-effector.
+
+The optional \code{ReferenceFrame} argument applies to motion, acceleration,
+and Jacobian outputs. \code{ReferenceFrame::Local} uses the target axes;
+\code{ReferenceFrame::World} uses world axes while retaining the target
+origin, exactly as in equation~\eqref{eq:world-motion-output}. It is not a
+request to move the six-vector to the world origin.
+
+\subsection{Jacobians, inverse dynamics, and forward dynamics}
+
+\begin{center}
+\begin{tabular}{@{}p{0.30\linewidth}p{0.33\linewidth}p{0.27\linewidth}@{}}
+\toprule
+API call & Mathematical relation & Scope and result\\
+\midrule
+\code{body\_jacobian} & $V_B=J_B(q)v$ & one body, $6\times n_v$ output; local or
+world\\
+\code{frame\_jacobian} & $V_F=J_F(q)v$ & one registered frame, including its
+fixed origin shift\\
+\code{compute\_jacobians} & equations~\eqref{eq:jacobian-local-column}--
+\eqref{eq:world-jacobian-column} & cache one world motion-subspace block per
+joint for later target queries\\
+\code{rnea} & equation~\eqref{eq:rnea-body-force} and projection
+\eqref{eq:rnea-torque} & computes generalized effort \code{tau} from \code{q},
+\code{v}, and \code{a}\\
+\code{aba} & equations~\eqref{eq:aba-joint-quantities}--
+\eqref{eq:aba-forward-body} & computes generalized acceleration \code{a} from
+\code{q}, \code{v}, and \code{tau}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Both dynamics calls accept an optional array of one body-local
+\code{SpatialForce<T>} per body, including the universe body. With no force
+array, the external-force term is omitted. The sign convention is the one in
+equation~\eqref{eq:rnea-body-force}: a positive applied external wrench
+reduces the internal wrench that the joints must provide.
+
+\subsection{Configuration-space operations}
+
+The configuration utilities operate on the product manifold represented by
+the model; they do not require a workspace:
+
+\begin{center}
+\begin{tabular}{@{}p{0.27\linewidth}p{0.40\linewidth}p{0.21\linewidth}@{}}
+\toprule
+API call & Mathematical meaning & Output\\
+\midrule
+\code{integrate} & $q_{+}=q\oplus(dt\,v)$ & a valid next configuration\\
+\code{difference} & $\delta=\ominus(q_{\mathrm{from}},q_{\mathrm{to}})$ &
+short/local tangent in $v$ layout\\
+\code{interpolate} & follows the same manifold difference at parameter $\alpha$
+& configuration; extrapolation is allowed\\
+\code{distance} & $\norm{\operatorname{difference}(q_1,q_2)}$ & scalar distance\\
+\code{zero} & identity element of every joint manifold & valid identity state;
+limits are ignored\\
+\code{neutral} & zero/identity adjusted using position limits & preferred valid
+initial state\\
+\code{random\_configuration} & samples each joint representation & valid
+random state when limits and fallback ranges permit\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+For example, an $\SO(3)$ joint stores four scalar quaternion coefficients in
+\code{q} but consumes and produces a three-vector in \code{v}; an $\SE(3)$
+joint stores $(w,x,y,z,t_x,t_y,t_z)$ but uses angular components followed by
+linear components in its tangent. These operations are therefore preferable
+to manually adding configuration arrays. They apply the exponential and
+logarithm maps from Section~\ref{sec:manifolds}, including branch-cut and
+small-angle handling.
+
+\subsection{Batched correspondence}
+
+The SIMD and CUDA facades preserve the same algorithm names and mathematical
+scopes. A SIMD \code{Batch<T,Width>} evaluates the same model for independent
+robots in packed lanes; a CUDA \code{Batch<T>} evaluates independent robots
+in device threads. Their state arrays use the degree-of-freedom-major layout
+\code{coordinate * batch\_size + robot}, while body/frame outputs use
+body/frame-major, robot-fastest storage. Thus a scalar call and a batch call
+have the same $q$, $v$, $a$, Jacobian, RNEA, and ABA meaning; only execution
+parallelism and storage location differ. The detailed batch mapping is given
+in Section~\ref{sec:hotpaths}.

@@ -50,6 +50,10 @@ The common exception taxonomy and invalid-input rules are in
 The step-by-step API guide with runnable CPU, SIMD, and CUDA examples is in
 [docs/usage.md](docs/usage.md).
 
+The mathematical derivations and their compact API mapping are in
+[docs/articulus_math.pdf](docs/articulus_math.pdf); the editable LaTeX source is
+[docs/articulus_math.tex](docs/articulus_math.tex).
+
 The latest reproducible performance snapshot and benchmark methodology are in
 [docs/benchmarks.md](docs/benchmarks.md).
 
