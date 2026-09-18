@@ -28,6 +28,26 @@ namespace articulus::benchmarks
         int threads { 1 };
     };
 
+    struct KinematicsTargets
+    {
+        int body { -1 };
+        int frame { -1 };
+    };
+
+    template <class T> KinematicsTargets add_benchmark_targets(Model<T>& model)
+    {
+        int body = model.num_bodies() - 1;
+        while (body > 0 && model.v_index()[body] < 0) {
+            --body;
+        }
+        if (body < 0 || model.num_bodies() == 0) {
+            throw std::runtime_error("Benchmark model has no body target");
+        }
+        const SE3<T> frame_pose { SO3<T>(Mat3<T>::rotation_z(T(0.18))),
+            { T(0.12), T(-0.04), T(0.08) } };
+        return { body, model.add_frame("articulus_benchmark_tool", body, frame_pose) };
+    }
+
     inline int parse_positive(const char* value, const char* name)
     {
         const int result = std::atoi(value);

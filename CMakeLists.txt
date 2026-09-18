@@ -281,6 +281,8 @@ if(ARTICULUS_BUILD_BENCHMARKS)
         articulus_rnea_benchmark benchmarks/rnea_benchmark.cpp)
     articulus_configure_host_benchmark(
         articulus_aba_benchmark benchmarks/aba_benchmark.cpp)
+    articulus_configure_host_benchmark(
+        articulus_kinematics_benchmark benchmarks/kinematics_benchmark.cpp)
 
     if(TARGET articulus_cuda)
         add_executable(articulus_cuda_benchmark benchmarks/cuda_benchmark.cu)

@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace
 {
@@ -142,8 +143,21 @@ namespace
                   << " ns/robot  checksum=" << checksum << '\n';
     }
 
+    template <class Compute, class EndToEnd, class Retrieve>
+    void benchmark_operation(const Options& options, const char* algorithm, Compute compute,
+        EndToEnd end_to_end, Retrieve retrieve)
+    {
+        const double compute_time = time_cuda(compute, options.warmup, options.iterations);
+        print_result(options.robots, "compute", algorithm, compute_time, retrieve());
+
+        const double end_to_end_time
+            = time_end_to_end(end_to_end, options.warmup, options.iterations);
+        print_result(options.robots, "end-to-end", algorithm, end_to_end_time, retrieve());
+    }
+
     void benchmark_cuda_model(const Options& options, const char* label,
-        const articulus::Model<double>& host_model, std::string_view pose)
+        const articulus::Model<double>& host_model, std::string_view pose,
+        const articulus::benchmarks::KinematicsTargets& targets)
     {
         articulus::cuda::DeviceModel<double> device_model(host_model);
         const articulus::cuda::LaunchConfig launch_config
@@ -153,6 +167,16 @@ namespace
         articulus::cuda::Batch<double> batch(device_model, options.robots, launch_config);
         articulus::BatchState<double> source(host_model, options.robots);
         articulus::BatchState<double> destination(host_model, options.robots);
+        std::vector<articulus::SE3<double>> body_poses(
+            static_cast<std::size_t>(host_model.num_bodies()) * options.robots);
+        std::vector<articulus::SE3<double>> frame_poses(
+            static_cast<std::size_t>(host_model.num_frames()) * options.robots);
+        std::vector<articulus::SpatialMotion<double>> body_motions(
+            static_cast<std::size_t>(host_model.num_bodies()) * options.robots);
+        std::vector<articulus::SpatialMotion<double>> frame_motions(
+            static_cast<std::size_t>(host_model.num_frames()) * options.robots);
+        std::vector<double> jacobian(
+            static_cast<std::size_t>(6) * host_model.nv() * options.robots);
         articulus::benchmarks::fill_state(host_model, source, pose);
         batch.upload_state(source);
         batch.upload_tau(source);
@@ -198,6 +222,188 @@ namespace
             options.warmup, options.iterations);
         checksum = destination.a.empty() ? 0.0 : destination.a[0];
         print_result(options.robots, "end-to-end", "ABA", aba_end_to_end, checksum);
+
+        const auto body_pose_checksum = [&] {
+            return body_poses.empty()
+                ? 0.0
+                : static_cast<double>(
+                      body_poses[static_cast<std::size_t>(targets.body) * options.robots]
+                          .translation.x
+                      + body_poses[static_cast<std::size_t>(targets.body) * options.robots]
+                          .translation.y
+                      + body_poses[static_cast<std::size_t>(targets.body) * options.robots]
+                          .translation.z
+                      + body_poses[static_cast<std::size_t>(targets.body) * options.robots]
+                          .rotation.matrix()(0, 0));
+        };
+        const auto frame_pose_checksum = [&] {
+            return frame_poses.empty()
+                ? 0.0
+                : static_cast<double>(
+                      frame_poses[static_cast<std::size_t>(targets.frame) * options.robots]
+                          .translation.x
+                      + frame_poses[static_cast<std::size_t>(targets.frame) * options.robots]
+                          .translation.y
+                      + frame_poses[static_cast<std::size_t>(targets.frame) * options.robots]
+                          .translation.z
+                      + frame_poses[static_cast<std::size_t>(targets.frame) * options.robots]
+                          .rotation.matrix()(0, 0));
+        };
+        const auto motion_checksum = [](const articulus::SpatialMotion<double>& motion) {
+            return motion.angular.x + motion.angular.y + motion.angular.z + motion.linear.x
+                + motion.linear.y + motion.linear.z;
+        };
+        const auto body_motion_checksum = [&] {
+            return body_motions.empty()
+                ? 0.0
+                : motion_checksum(
+                      body_motions[static_cast<std::size_t>(targets.body) * options.robots]);
+        };
+        const auto frame_motion_checksum = [&] {
+            return frame_motions.empty()
+                ? 0.0
+                : motion_checksum(
+                      frame_motions[static_cast<std::size_t>(targets.frame) * options.robots]);
+        };
+        const auto jacobian_checksum = [&] { return jacobian.empty() ? 0.0 : jacobian[0]; };
+
+        benchmark_operation(
+            options, "FK", [&] { articulus::cuda::forward_kinematics(device_model, batch); },
+            [&] {
+                batch.upload_state(source);
+                articulus::cuda::forward_kinematics(device_model, batch);
+                batch.download_body_poses(body_poses);
+            },
+            [&] {
+                batch.download_body_poses(body_poses);
+                return body_pose_checksum();
+            });
+
+        articulus::cuda::forward_kinematics(device_model, batch);
+        articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA frame-pose priming");
+        benchmark_operation(
+            options, "FramePose", [&] { articulus::cuda::update_frames(device_model, batch); },
+            [&] {
+                batch.upload_state(source);
+                articulus::cuda::forward_kinematics(device_model, batch);
+                articulus::cuda::update_frames(device_model, batch);
+                batch.download_frame_poses(frame_poses);
+            },
+            [&] {
+                batch.download_frame_poses(frame_poses);
+                return frame_pose_checksum();
+            });
+
+        benchmark_operation(
+            options, "FK+Frames",
+            [&] { articulus::cuda::forward_frame_kinematics(device_model, batch); },
+            [&] {
+                batch.upload_state(source);
+                articulus::cuda::forward_frame_kinematics(device_model, batch);
+                batch.download_body_poses(body_poses);
+                batch.download_frame_poses(frame_poses);
+            },
+            [&] {
+                batch.download_body_poses(body_poses);
+                batch.download_frame_poses(frame_poses);
+                return body_pose_checksum() + frame_pose_checksum();
+            });
+
+        benchmark_operation(
+            options, "BodyVel", [&] { articulus::cuda::forward_velocities(device_model, batch); },
+            [&] {
+                batch.upload_state(source);
+                articulus::cuda::forward_velocities(device_model, batch);
+                batch.download_body_velocities(body_motions);
+            },
+            [&] {
+                batch.download_body_velocities(body_motions);
+                return body_motion_checksum();
+            });
+
+        articulus::cuda::forward_velocities(device_model, batch);
+        articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA frame-velocity priming");
+        benchmark_operation(
+            options, "FrameVel",
+            [&] { articulus::cuda::update_frame_velocities(device_model, batch); },
+            [&] {
+                batch.upload_state(source);
+                articulus::cuda::forward_velocities(device_model, batch);
+                articulus::cuda::update_frame_velocities(device_model, batch);
+                batch.download_frame_velocities(frame_motions);
+            },
+            [&] {
+                batch.download_frame_velocities(frame_motions);
+                return frame_motion_checksum();
+            });
+
+        benchmark_operation(
+            options, "BodyAcc",
+            [&] { articulus::cuda::forward_accelerations(device_model, batch); },
+            [&] {
+                batch.upload_state(source);
+                articulus::cuda::forward_accelerations(device_model, batch);
+                batch.download_body_accelerations(body_motions);
+            },
+            [&] {
+                batch.download_body_accelerations(body_motions);
+                return body_motion_checksum();
+            });
+
+        articulus::cuda::forward_accelerations(device_model, batch);
+        articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA frame-acceleration priming");
+        benchmark_operation(
+            options, "FrameAcc",
+            [&] { articulus::cuda::update_frame_accelerations(device_model, batch); },
+            [&] {
+                batch.upload_state(source);
+                articulus::cuda::forward_accelerations(device_model, batch);
+                articulus::cuda::update_frame_accelerations(device_model, batch);
+                batch.download_frame_accelerations(frame_motions);
+            },
+            [&] {
+                batch.download_frame_accelerations(frame_motions);
+                return frame_motion_checksum();
+            });
+
+        const auto benchmark_body_jacobian = [&](const char* algorithm,
+                                                 articulus::ReferenceFrame reference) {
+            benchmark_operation(
+                options, algorithm,
+                [&] {
+                    articulus::cuda::body_jacobian(device_model, batch, targets.body, reference);
+                },
+                [&] {
+                    batch.upload_state(source);
+                    articulus::cuda::body_jacobian(device_model, batch, targets.body, reference);
+                    batch.download_jacobian(jacobian);
+                },
+                [&] {
+                    batch.download_jacobian(jacobian);
+                    return jacobian_checksum();
+                });
+        };
+        const auto benchmark_frame_jacobian = [&](const char* algorithm,
+                                                  articulus::ReferenceFrame reference) {
+            benchmark_operation(
+                options, algorithm,
+                [&] {
+                    articulus::cuda::frame_jacobian(device_model, batch, targets.frame, reference);
+                },
+                [&] {
+                    batch.upload_state(source);
+                    articulus::cuda::frame_jacobian(device_model, batch, targets.frame, reference);
+                    batch.download_jacobian(jacobian);
+                },
+                [&] {
+                    batch.download_jacobian(jacobian);
+                    return jacobian_checksum();
+                });
+        };
+        benchmark_body_jacobian("BodyJac-L", articulus::ReferenceFrame::Local);
+        benchmark_body_jacobian("BodyJac-W", articulus::ReferenceFrame::World);
+        benchmark_frame_jacobian("FrameJac-L", articulus::ReferenceFrame::Local);
+        benchmark_frame_jacobian("FrameJac-W", articulus::ReferenceFrame::World);
     }
 
 } // namespace
@@ -208,10 +414,11 @@ int main(int argc, char** argv)
         const Options options = parse_options(argc, argv);
         using T = double;
         if (options.model == "arm" || options.model == "chain" || options.model == "all") {
-            const auto host_model = articulus::benchmarks::make_arm_model<T>();
+            auto host_model = articulus::benchmarks::make_arm_model<T>();
+            const auto targets = articulus::benchmarks::add_benchmark_targets(host_model);
             for (const std::string_view pose :
                 articulus::benchmarks::selected_poses(options.pose, false)) {
-                benchmark_cuda_model(options, "Articulus 7-DoF arm", host_model, pose);
+                benchmark_cuda_model(options, "Articulus 7-DoF arm", host_model, pose, targets);
             }
         }
 
@@ -220,12 +427,13 @@ int main(int argc, char** argv)
                 continue;
             }
 #if defined(ARTICULUS_BENCHMARK_HAS_URDF)
-            const auto host_model = articulus::benchmarks::load_urdf_asset(
+            auto host_model = articulus::benchmarks::load_urdf_asset(
                 asset, options.merge_fixed_joints, options.free_floating_base);
+            const auto targets = articulus::benchmarks::add_benchmark_targets(host_model);
             const std::string label = "Articulus " + std::string(asset.name);
             for (const std::string_view pose :
                 articulus::benchmarks::selected_poses(options.pose, asset.name == "go2")) {
-                benchmark_cuda_model(options, label.c_str(), host_model, pose);
+                benchmark_cuda_model(options, label.c_str(), host_model, pose, targets);
             }
 #else
             if (options.model == asset.name) {

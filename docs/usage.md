@@ -399,6 +399,20 @@ alias). RNEA and ABA are separate executables:
 ./build-bench/articulus_aba_benchmark --model arm --robots 32
 ```
 
+Kinematics and frame propagation are measured by a separate executable:
+
+```sh
+./build-bench/articulus_kinematics_benchmark --model arm --robots 32
+```
+
+It reports FK, frame-only pose updates, combined body/frame FK, body and
+frame velocities, body and frame accelerations, and body/frame Jacobians in
+both local (`*-L`) and world (`*-W`) coordinates. The benchmark adds the same
+fixed tool frame to each model so frame rows are comparable across assets.
+Frame-only `compute` rows assume the corresponding body state is already in
+the workspace; their `end-to-end` rows include body propagation and output
+retrieval.
+
 Host SIMD execution is serial by default for reproducible baseline timings.
 Use `--threads N` to enable threaded SIMD groups; `--threads 0` selects
 hardware concurrency automatically:
