@@ -223,13 +223,12 @@ The document proceeds from the least specialized ideas to the tree algorithms:
 
 \subsection{A benchmark teaser}
 
-To give the abstract discussion a concrete scale, the following is a small
-compute-only excerpt from the benchmark report in
-\code{docs/benchmarks.md}. It uses the valid Go2 neutral pose from the
-18~September~2026 Release snapshot: one scalar CPU robot, 32 robots in the
-SIMD batch, 4096 robots on CUDA, and one scalar Pinocchio reference robot.
-Values are nanoseconds per robot; they are not universal constants and will
-vary with the compiler, processor, GPU, clock state, and build options.
+To give the abstract discussion a concrete scale, the following is a
+self-contained compute-only benchmark snapshot. It uses the valid Go2 neutral
+pose from the 18~September~2026 Release build: one scalar CPU robot, 32 robots
+in the SIMD batch, 4096 robots on CUDA, and one scalar Pinocchio reference
+robot. Values are nanoseconds per robot; they are not universal constants and
+will vary with the compiler, processor, GPU, clock state, and build options.
 
 \begin{center}
 \begin{tabular}{@{}lrrrr@{}}
@@ -247,9 +246,8 @@ In this snapshot, the SIMD path is about $2.33\times$ faster than scalar for
 RNEA and the CUDA compute path is about $24.0\times$ faster per robot. For
 ABA the corresponding factors are about $2.11\times$ and $15.1\times$; for
 forward kinematics they are about $1.89\times$ and $22.2\times$. These are
-compute-only comparisons: end-to-end CUDA timings include transfers, and the
-full report explains the cache, fixed-joint, pose, and Pinocchio comparison
-details.
+compute-only comparisons: end-to-end CUDA timings include transfers, and all
+measurements use the same valid pose and fixed-joint policy for the rows shown.
 
 \part{Pure mathematics}
 
@@ -650,7 +648,7 @@ values so a tree recursion can use the same operations for every body.
 Write a spatial motion as $V=(\omega,v)$. The Lie bracket, implemented as
 \code{cross\_motion}, is
 \begin{equation}
-  V\times W=	wist{\omega_V\times\omega_W}
+  V\times W=\twist{\omega_V\times\omega_W}
   {\omega_V\times v_W+v_V\times\omega_W}.
   \label{eq:motion-cross}
 \end{equation}
@@ -670,7 +668,7 @@ transform and Jacobian origin shift.
 Write a spatial force as $F=(n,f)$. Its dual cross product, implemented as
 \code{cross\_force}, is
 \begin{equation}
-  V\times^*F=	wist{\omega\times n+v\times f}{\omega\times f}.
+  V\times^*F=\twist{\omega\times n+v\times f}{\omega\times f}.
   \label{eq:force-cross}
 \end{equation}
 It is defined by the power identity
@@ -987,7 +985,7 @@ Then move its linear component from the joint origin to the target origin:
 \end{equation}
 Thus
 \begin{equation}
-  J_{T,jk}^{\mathrm{world}}=	wist{\omega_W}{v_{W,T}}.
+  J_{T,jk}^{\mathrm{world}}=\twist{\omega_W}{v_{W,T}}.
 \end{equation}
 This is Articulus' \code{ReferenceFrame::World}: world axes, target origin.
 
