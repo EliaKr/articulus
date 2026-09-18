@@ -125,6 +125,49 @@ rigid links connected by joints. The joints constrain how one link can move
 relative to its parent. A robot configuration says where all of its joints
 are; it does not, by itself, say how the robot is moving.
 
+\subsection{The robot as a rooted tree}
+
+The mechanical topology is a directed graph with a particularly useful
+restriction: in the ordinary articulated-robot case, every body has exactly
+one parent and there are no cycles. That makes the graph a rooted tree. The
+artificial universe body is the root. A directed edge from parent body $P$ to
+child body $C$ represents the joint and fixed placement that determine how
+$C$ can move relative to $P$.
+
+It is useful to keep three objects separate:
+
+\begin{center}
+\begin{tabular}{@{}p{0.18\linewidth}p{0.31\linewidth}p{0.34\linewidth}@{}}
+\toprule
+Object & Mechanical meaning & Does it add generalized coordinates?\\
+\midrule
+Body & rigid link and its attached inertial properties & no, by itself\\
+Joint & allowed relative motion between a parent and child body & yes, unless fixed\\
+Frame & named coordinate system rigidly attached to a body & no\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Branches are normal: a torso can have two legs and two arms. A target body's
+\emph{support path} is the unique sequence of bodies from the root to that
+target. A target Jacobian or frame query depends on that path, while a full
+tree algorithm visits every branch. This is the structural reason that some
+queries can be cheaper than a full-tree update.
+
+Fixed joints are still edges in the input topology but contribute no motion
+subspace and no entries to $q$, $v$, or $a$. Articulus can either retain those
+components as bodies or merge them into a neighboring body. When they are
+merged, the original link locations remain available as fixed frames. The
+tree invariant is preserved in either representation. Closed kinematic loops
+are a more general constrained-graph problem and are not silently treated as
+an ordinary tree.
+
+The tree also determines evaluation order. A forward pass visits parents
+before children, so parent poses and motions are available when a child is
+processed. A backward pass visits children before parents, so child forces or
+articulated inertias can be accumulated into the parent. Figure~\ref{fig:robot-tree-coordinates}
+shows the topology and the two ways of describing its configuration.
+
 \subsection{The three state quantities}
 
 Articulus uses three different kinds of generalized vectors:
@@ -147,6 +190,53 @@ $a=\ddot q$, and $\tau$ as a torque or force. For a rotation represented by
 a quaternion, $q$ has four stored coefficients but $v$ and $a$ still have
 three angular components. This is why configuration and tangent vectors are
 kept conceptually separate throughout the document.
+
+\subsection{Maximal and generalized coordinates}
+
+There are two useful conceptual ways to describe a robot configuration.
+
+In \emph{maximal coordinates}, every body is assigned its own pose in an
+ambient space. For a planar rigid body this might be $(x,y,\theta)$; for a
+spatial body it might be position plus a rotation matrix or quaternion. These
+values are easy to visualize, but neighboring bodies are initially
+independent. Joint constraints must then enforce coincident joint points,
+allowed relative rotations or translations, and valid orientations. The
+coordinates are therefore redundant and the constraint equations must be
+carried through a solver.
+
+In \emph{generalized coordinates}, we store only the independent joint
+coordinates. For a fixed-base two-link planar arm, maximal coordinates could
+store two planar poses, six scalar values in total, while generalized
+coordinates store only
+\begin{equation}
+  q=\mat{q_1\\q_2}.
+\end{equation}
+The joint placement functions and the tree recursion reconstruct the body
+poses. The joint constraints are satisfied by construction rather than
+introduced as separate equations after the fact.
+
+Generalized coordinates are not always ordinary Euclidean vectors. A joint
+configuration may be an angle, a unit quaternion, or an element of $\SE(3)$.
+Articulus therefore uses a product of joint manifolds for $q$ and the
+corresponding tangent spaces for $v$ and $a$. The distinction between stored
+configuration values and tangent dimensions is visible in a free-floating
+base: its configuration uses seven values (quaternion plus translation),
+while its velocity and acceleration use six (angular plus linear).
+
+\begin{center}
+\begin{tabular}{@{}p{0.23\linewidth}p{0.29\linewidth}p{0.31\linewidth}@{}}
+\toprule
+Representation & Strength & Role in Articulus\\
+\midrule
+Maximal & direct body poses; convenient for general constraints and contact formulations & derived body/frame values, not the primary state\\
+Generalized & minimal independent joint state; efficient tree algorithms & primary $q$, $v$, $a$, and $\tau$ representation\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+This distinction is conceptual even when an implementation stores temporary
+six-vectors for every body. Those spatial body quantities are derived cache
+values. They do not turn the model into a maximal-coordinate formulation.
 
 \subsection{The main computations}
 
