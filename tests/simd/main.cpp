@@ -12,6 +12,10 @@ namespace articulus_test::simd_kinematics
 {
     void run();
 }
+namespace articulus_test::simd_jacobian
+{
+    void run();
+}
 namespace articulus_test::simd_rnea
 {
     void run();
@@ -46,6 +50,7 @@ int main()
             { "pack arithmetic and transcendental math", &articulus_test::simd_pack::run },
             { "configuration algorithms", &articulus_test::simd_configuration::run },
             { "kinematics", &articulus_test::simd_kinematics::run },
+            { "Jacobians", &articulus_test::simd_jacobian::run },
             { "RNEA", &articulus_test::simd_rnea::run },
             { "ABA", &articulus_test::simd_aba::run },
             { "batch facade and views", &articulus_test::simd_batch::run },

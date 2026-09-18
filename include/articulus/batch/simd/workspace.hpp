@@ -204,6 +204,8 @@ namespace articulus::simd
             a_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             frame_v_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
             frame_a_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
+            body_jacobian_(
+                static_cast<std::size_t>(model.num_bodies()) * model.nv() * packed_batch_size_),
             c_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             f_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             articulated_inertia_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
@@ -317,6 +319,13 @@ namespace articulus::simd
             return static_cast<std::size_t>(packed_robot) * model_->num_frames() + frame;
         }
 
+        std::size_t body_jacobian_index(int body, int column, int packed_robot) const
+        {
+            return (static_cast<std::size_t>(packed_robot) * model_->num_bodies() + body)
+                * model_->nv()
+                + column;
+        }
+
         packed_transform_type* Xup_data() { return Xup_.data(); }
         const packed_transform_type* Xup_data() const { return Xup_.data(); }
         packed_pose_type* pose_data() { return pose_.data(); }
@@ -386,6 +395,8 @@ namespace articulus::simd
         const SpatialMotion<pack_type>* frame_v_data() const { return frame_v_.data(); }
         SpatialMotion<pack_type>* frame_a_data() { return frame_a_.data(); }
         const SpatialMotion<pack_type>* frame_a_data() const { return frame_a_.data(); }
+        SpatialMotion<pack_type>* body_jacobian_data() { return body_jacobian_.data(); }
+        const SpatialMotion<pack_type>* body_jacobian_data() const { return body_jacobian_.data(); }
         SpatialMotion<pack_type>* c_data() { return c_.data(); }
         const SpatialMotion<pack_type>* c_data() const { return c_.data(); }
         SpatialForce<pack_type>* f_data() { return f_.data(); }
@@ -594,6 +605,7 @@ namespace articulus::simd
         std::vector<SpatialMotion<pack_type>> a_;
         std::vector<SpatialMotion<pack_type>> frame_v_;
         std::vector<SpatialMotion<pack_type>> frame_a_;
+        std::vector<SpatialMotion<pack_type>> body_jacobian_;
         std::vector<SpatialMotion<pack_type>> c_;
         std::vector<SpatialForce<pack_type>> f_;
         std::vector<SpatialMatrix6<pack_type>> articulated_inertia_;

@@ -368,6 +368,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/pack_tests.cpp
             tests/simd/configuration_tests.cpp
             tests/simd/kinematics_tests.cpp
+            tests/simd/jacobian_tests.cpp
             tests/simd/rnea_tests.cpp
             tests/simd/aba_tests.cpp
             tests/simd/batch_tests.cpp

@@ -158,7 +158,10 @@ namespace articulus::simd
     {
     public:
         Batch(const Model<T>& model, int batch_size, int threads = 1) :
-            model_(&model), state_(model, batch_size), workspace_(model, batch_size, threads)
+            model_(&model),
+            state_(model, batch_size),
+            workspace_(model, batch_size, threads),
+            jacobian_(static_cast<std::size_t>(6) * model.nv() * batch_size)
         { }
 
         Batch(const Batch&) = delete;
@@ -195,6 +198,7 @@ namespace articulus::simd
             state_.v = source.v;
             state_.a = source.a;
             workspace_.invalidate_body_state();
+            jacobian_valid_ = false;
             generalized_accelerations_valid_ = false;
         }
 
@@ -229,6 +233,22 @@ namespace articulus::simd
             }
 #endif
             destination.a = state_.a;
+        }
+
+        // Host output is column-major with a batch-fastest dimension:
+        // output[(6 * column + row) * batch_size + environment].
+        void download_jacobian(std::vector<T>& output) const
+        {
+            const std::size_t expected = static_cast<std::size_t>(6) * model_->nv() * batch_size();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (output.size() != expected) {
+                throw std::invalid_argument("SIMD Jacobian output has an incorrect size");
+            }
+            if (expected != 0 && !jacobian_valid_) {
+                throw std::logic_error("No batched Jacobian has been computed");
+            }
+#endif
+            output = jacobian_;
         }
 
         void upload_external_forces(const std::vector<SpatialForce<T>>& forces)
@@ -326,13 +346,20 @@ namespace articulus::simd
         const Model<T>* model_ { };
         BatchState<T> state_;
         Workspace<T, Width> workspace_;
+        std::vector<T> jacobian_;
         std::vector<SpatialForce<T>> external_forces_;
+        bool jacobian_valid_ { false };
         bool has_external_forces_ { false };
         bool generalized_accelerations_valid_ { false };
 
         template <class U, int W> friend void aba(const Model<U>&, Batch<U, W>&);
+        template <class U, int W>
+        friend void body_jacobian(const Model<U>&, Batch<U, W>&, int, ReferenceFrame);
+        template <class U, int W>
+        friend void frame_jacobian(const Model<U>&, Batch<U, W>&, int, ReferenceFrame);
 
         void mark_generalized_accelerations() { generalized_accelerations_valid_ = true; }
+        void mark_jacobian() { jacobian_valid_ = true; }
 
         void validate_state(const BatchState<T>& state) const
         {

@@ -1,0 +1,215 @@
+#include <articulus/algorithm/jacobian.hpp>
+#include <articulus/simd.hpp>
+
+#include <cmath>
+#include <type_traits>
+#include <vector>
+
+#include "../support/assertions.hpp"
+
+namespace articulus_test::simd_jacobian
+{
+
+    template <class T> articulus::Model<T> make_model()
+    {
+        articulus::Model<T> model;
+        model.add_root();
+        const int hinge = model.add_body("hinge", 0,
+            articulus::JointModel<T>::revolute(
+                articulus::Vec3<T> { T(0.2), T(-0.3), T(0.7) }.normalized()),
+            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.2))),
+                { T(0.3), T(-0.1), T(0.2) } });
+        const int slider = model.add_body("slider", hinge,
+            articulus::JointModel<T>::prismatic(
+                articulus::Vec3<T> { T(0.4), T(0.8), T(-0.1) }.normalized()),
+            { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(T(-0.25))),
+                { T(-0.2), T(0.15), T(0.1) } });
+        const int ball = model.add_body("ball", slider, articulus::JointModel<T>::so3(),
+            { articulus::SO3<T>(articulus::Mat3<T>::rotation_z(T(0.15))),
+                { T(0.1), T(0.25), T(-0.05) } });
+        model.add_frame("tool", ball,
+            { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(T(-0.35))),
+                { T(0.2), T(-0.15), T(0.12) } });
+        model.add_frame("slider_marker", slider,
+            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.1))),
+                { T(-0.08), T(0.04), T(0.06) } });
+        return model;
+    }
+
+    template <class T> articulus::Model<T> make_free_floating_model()
+    {
+        articulus::Model<T> model;
+        const int base = model.add_free_floating_base("base",
+            articulus::SpatialInertia<T>::from_com(
+                T(3), { T(0.1), T(-0.05), T(0.08) }, articulus::Mat3<T>::identity()));
+        const int hinge = model.add_body("hinge", base,
+            articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
+            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.1))),
+                { T(0.35), T(0.05), T(0.2) } });
+        model.add_frame("tool", hinge,
+            { articulus::SO3<T>(articulus::Mat3<T>::rotation_z(T(-0.2))),
+                { T(0.12), T(-0.07), T(0.09) } });
+        return model;
+    }
+
+    template <class T> void make_configuration(const articulus::Model<T>& model, int robot, T* q)
+    {
+        articulus::zero(model, q);
+        const T scale = T(robot + 1);
+        q[model.q_index()[1]] = T(0.1) * scale;
+        q[model.q_index()[2]] = T(-0.04) * scale;
+        const auto ball = articulus::Quaternion<T>::exp(
+            articulus::Vec3<T> { T(0.04) * scale, T(-0.03), T(0.02) * scale });
+        const int ball_q = model.q_index()[3];
+        q[ball_q + 0] = ball.w;
+        q[ball_q + 1] = ball.x;
+        q[ball_q + 2] = ball.y;
+        q[ball_q + 3] = ball.z;
+    }
+
+    template <class T>
+    void make_free_configuration(const articulus::Model<T>& model, int robot, T* q)
+    {
+        articulus::zero(model, q);
+        const T scale = T(robot + 1);
+        const auto rotation = articulus::Quaternion<T>::exp(
+            articulus::Vec3<T> { T(0.03) * scale, T(-0.02), T(0.01) * scale });
+        q[0] = rotation.w;
+        q[1] = rotation.x;
+        q[2] = rotation.y;
+        q[3] = rotation.z;
+        q[4] = T(0.15) * scale;
+        q[5] = T(-0.08) * scale;
+        q[6] = T(0.04) * scale;
+        q[model.q_index()[1]] = T(-0.07) * scale;
+    }
+
+    template <class T>
+    void expect_batch_jacobian_near(const std::vector<T>& actual, const std::vector<T>& expected,
+        int batch_size, T tolerance, const char* message)
+    {
+        const int columns = static_cast<int>(expected.size() / (6 * batch_size));
+        for (int column = 0; column < columns; ++column) {
+            for (int row = 0; row < 6; ++row) {
+                for (int robot = 0; robot < batch_size; ++robot) {
+                    const std::size_t index
+                        = (static_cast<std::size_t>(6 * column + row) * batch_size) + robot;
+                    expect_near(actual[index], expected[index], tolerance, message);
+                }
+            }
+        }
+    }
+
+    template <class T, int Width>
+    void test_jacobian_parity(
+        const articulus::Model<T>& model, int target_body, int target_frame, bool free_floating)
+    {
+        const int batch_size = Width + 3;
+        const int nq = model.nq();
+        const int nv = model.nv();
+        const T tolerance = std::is_same_v<T, float> ? T(2e-4) : T(3e-12);
+        std::vector<T> q(static_cast<std::size_t>(nq) * batch_size);
+        std::vector<T> expected_body_local(static_cast<std::size_t>(6) * nv * batch_size);
+        std::vector<T> expected_body_world(expected_body_local.size());
+        std::vector<T> expected_frame_local(expected_body_local.size());
+        std::vector<T> expected_frame_world(expected_body_local.size());
+
+        articulus::Workspace<T> scalar_workspace(model);
+        for (int robot = 0; robot < batch_size; ++robot) {
+            std::vector<T> q_lane(static_cast<std::size_t>(nq));
+            if (free_floating) {
+                make_free_configuration(model, robot, q_lane.data());
+            } else {
+                make_configuration(model, robot, q_lane.data());
+            }
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                q[static_cast<std::size_t>(coordinate) * batch_size + robot] = q_lane[coordinate];
+            }
+
+            std::vector<T> body_local(static_cast<std::size_t>(6) * nv);
+            std::vector<T> body_world(body_local.size());
+            std::vector<T> frame_local(body_local.size());
+            std::vector<T> frame_world(body_local.size());
+            articulus::body_jacobian(model, scalar_workspace, q_lane.data(), target_body,
+                body_local.data(), articulus::ReferenceFrame::Local);
+            articulus::body_jacobian(model, scalar_workspace, q_lane.data(), target_body,
+                body_world.data(), articulus::ReferenceFrame::World);
+            articulus::frame_jacobian(model, scalar_workspace, q_lane.data(), target_frame,
+                frame_local.data(), articulus::ReferenceFrame::Local);
+            articulus::frame_jacobian(model, scalar_workspace, q_lane.data(), target_frame,
+                frame_world.data(), articulus::ReferenceFrame::World);
+            for (int column = 0; column < 6 * nv; ++column) {
+                expected_body_local[static_cast<std::size_t>(column) * batch_size + robot]
+                    = body_local[column];
+                expected_body_world[static_cast<std::size_t>(column) * batch_size + robot]
+                    = body_world[column];
+                expected_frame_local[static_cast<std::size_t>(column) * batch_size + robot]
+                    = frame_local[column];
+                expected_frame_world[static_cast<std::size_t>(column) * batch_size + robot]
+                    = frame_world[column];
+            }
+        }
+
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
+        std::vector<T> actual(expected_body_local.size());
+        articulus::simd::body_jacobian(model, workspace, q.data(), target_body, actual.data(),
+            articulus::ReferenceFrame::Local);
+        expect_batch_jacobian_near(actual, expected_body_local, batch_size, tolerance,
+            "SIMD local body Jacobian mismatch");
+
+        articulus::simd::body_jacobian(
+            model, workspace, target_body, actual.data(), articulus::ReferenceFrame::World);
+        expect_batch_jacobian_near(actual, expected_body_world, batch_size, tolerance,
+            "SIMD world body Jacobian mismatch");
+
+        articulus::simd::frame_jacobian(
+            model, workspace, target_frame, actual.data(), articulus::ReferenceFrame::Local);
+        expect_batch_jacobian_near(actual, expected_frame_local, batch_size, tolerance,
+            "SIMD local frame Jacobian mismatch");
+
+        articulus::simd::frame_jacobian(
+            model, workspace, target_frame, actual.data(), articulus::ReferenceFrame::World);
+        expect_batch_jacobian_near(actual, expected_frame_world, batch_size, tolerance,
+            "SIMD world frame Jacobian mismatch");
+    }
+
+    template <class T, int Width> void test_batch_view(const articulus::Model<T>& model)
+    {
+        const int batch_size = Width + 1;
+        articulus::BatchState<T> state(model, batch_size);
+        for (int robot = 0; robot < batch_size; ++robot) {
+            std::vector<T> q_lane(static_cast<std::size_t>(model.nq()));
+            make_configuration(model, robot, q_lane.data());
+            for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
+                state.q_at(coordinate)[robot] = q_lane[coordinate];
+            }
+        }
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
+        articulus::simd::BatchView<T, Width> view(model, workspace, state);
+        std::vector<T> actual(static_cast<std::size_t>(6) * model.nv() * batch_size);
+        articulus::simd::body_jacobian(
+            model, view, 3, actual.data(), articulus::ReferenceFrame::World);
+        expect_finite(actual, "SIMD BatchView Jacobian is not finite");
+
+        articulus::simd::Batch<T, Width> batch(model, batch_size, 2);
+        batch.upload_state(state);
+        articulus::simd::frame_jacobian(model, batch, 0, articulus::ReferenceFrame::Local);
+        batch.download_jacobian(actual);
+        expect_finite(actual, "SIMD owning Batch Jacobian is not finite");
+    }
+
+    void run()
+    {
+        test_jacobian_parity<float, articulus::simd::native_width_v<float>>(
+            make_model<float>(), 3, 0, false);
+        test_jacobian_parity<double, articulus::simd::native_width_v<double>>(
+            make_model<double>(), 3, 0, false);
+        test_jacobian_parity<float, articulus::simd::native_width_v<float>>(
+            make_free_floating_model<float>(), 1, 0, true);
+        test_jacobian_parity<double, articulus::simd::native_width_v<double>>(
+            make_free_floating_model<double>(), 1, 0, true);
+        test_batch_view<float, articulus::simd::native_width_v<float>>(make_model<float>());
+        test_batch_view<double, articulus::simd::native_width_v<double>>(make_model<double>());
+    }
+
+} // namespace articulus_test::simd_jacobian

@@ -163,6 +163,16 @@ Source: [`simd/kinematics_tests.cpp`](simd/kinematics_tests.cpp)
   representations against scalar references through both direct SIMD
   workspaces and the owning batch facade.
 
+### Jacobians
+
+Source: [`simd/jacobian_tests.cpp`](simd/jacobian_tests.cpp)
+
+- `test_jacobian_parity` compares SIMD body and frame Jacobians in local/world
+  references with scalar results for ordinary and free-floating models,
+  including non-multiple-of-width batches and multi-DoF joints.
+- `test_batch_view` checks Jacobian execution through non-owning and owning
+  SIMD batch facades, including the owning batch's download path.
+
 ### Dynamics
 
 Source: [`simd/rnea_tests.cpp`](simd/rnea_tests.cpp)
