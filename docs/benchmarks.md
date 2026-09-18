@@ -7,7 +7,7 @@ guide because benchmark numbers are machine-, compiler-, and build-dependent.
 ## Snapshot
 
 - Date: 2026-09-18
-- Articulus revision: `7dd49b6`
+- Articulus revision: `12515d8`
 - Build directory: `build-prebuilt-pinocchio`
 - Build type: `Release`
 - Runtime validation: disabled (`ARTICULUS_ENABLE_RUNTIME_VALIDATION=OFF`)
@@ -50,7 +50,7 @@ The CUDA command line was:
 ```sh
 ./build-prebuilt-pinocchio/articulus_cuda_benchmark \
   --model all --pose all --merge-fixed on --robots 4096 \
-  --warmup 1000 --iterations 5000
+  --warmup 200 --iterations 1000
 ```
 
 The host runs therefore use:
@@ -205,63 +205,57 @@ nanoseconds per robot. End-to-end values include batch transfers and are
 therefore not expected to track compute-only values when the algorithm is
 small or the model has many output quantities.
 
-The CUDA tables remain the last completed device snapshot. The current host
-Jacobian optimization was validated with the scalar, SIMD, and Pinocchio
-rows above; a new all-model CUDA sweep was started outside the sandbox but
-was stopped after it exceeded the host run time, so its partial output is not
-mixed into this report.
-
 ### Dynamics
 
 | Model / pose | RNEA | ABA |
 |---|---:|---:|
-| Arm / neutral | 18.81 / 68.82 | 74.39 / 136.39 |
-| A1 / neutral | 30.45 / 111.16 | 124.50 / 224.18 |
-| G1 / neutral | 56.95 / 206.36 | 234.85 / 420.83 |
-| Go2 / neutral | 30.87 / 111.52 | 125.18 / 224.84 |
-| Go2 / standing | 30.99 / 111.38 | 124.30 / 223.85 |
-| Go2 / crouched | 31.09 / 111.69 | 125.19 / 224.67 |
-| Panda / neutral | 23.29 / 85.14 | 94.38 / 171.19 |
-| Talos / neutral | 107.85 / 371.35 | 443.57 / 773.79 |
+| Arm / neutral | 20.65 / 68.08 | 74.20 / 135.47 |
+| A1 / neutral | 30.08 / 110.42 | 125.00 / 224.28 |
+| G1 / neutral | 55.85 / 205.96 | 235.13 / 422.84 |
+| Go2 / neutral | 30.28 / 110.56 | 125.54 / 224.52 |
+| Go2 / standing | 30.39 / 110.73 | 125.12 / 224.77 |
+| Go2 / crouched | 30.46 / 110.43 | 125.56 / 224.80 |
+| Panda / neutral | 22.77 / 84.30 | 93.97 / 171.06 |
+| Talos / neutral | 105.83 / 370.25 | 443.77 / 773.76 |
 
 ### Forward kinematics and frame poses
 
 | Model / pose | FK | Frame pose | FK + frames |
 |---|---:|---:|---:|
-| Arm / neutral | 10.98 / 185.51 | 0.92 / 71.22 | 12.00 / 209.67 |
-| A1 / neutral | 17.03 / 284.96 | 15.97 / 701.79 | 33.15 / 910.26 |
-| G1 / neutral | 30.47 / 512.85 | 32.13 / 1373.87 | 62.20 / 1749.32 |
-| Go2 / neutral | 17.42 / 286.26 | 25.58 / 1023.52 | 43.10 / 1231.44 |
-| Go2 / standing | 17.36 / 285.31 | 25.62 / 1022.97 | 42.99 / 1231.84 |
-| Go2 / crouched | 17.41 / 285.40 | 25.57 / 1021.44 | 43.09 / 1234.00 |
-| Panda / neutral | 13.22 / 220.88 | 10.73 / 468.33 | 23.96 / 631.85 |
-| Talos / neutral | 55.60 / 932.64 | 49.57 / 2220.08 | 104.94 / 2901.63 |
+| Arm / neutral | 9.30 / 184.06 | 0.87 / 69.71 | 10.20 / 207.22 |
+| A1 / neutral | 14.81 / 283.86 | 14.87 / 699.36 | 29.68 / 909.84 |
+| G1 / neutral | 26.23 / 509.60 | 29.87 / 1366.07 | 56.10 / 1740.41 |
+| Go2 / neutral | 14.84 / 284.06 | 23.38 / 1015.57 | 38.33 / 1224.97 |
+| Go2 / standing | 14.84 / 283.58 | 23.77 / 1018.68 | 38.70 / 1224.63 |
+| Go2 / crouched | 14.86 / 283.58 | 23.35 / 1016.10 | 38.33 / 1224.71 |
+| Panda / neutral | 11.11 / 219.85 | 10.10 / 466.28 | 21.18 / 628.36 |
+| Talos / neutral | 48.77 / 926.30 | 46.51 / 2214.40 | 95.34 / 2892.60 |
 
 ### Body/frame velocities and accelerations
 
 | Model / pose | Body velocity | Frame velocity all | Body acceleration | Frame acceleration all |
 |---|---:|---:|---:|---:|
-| Arm / neutral | 11.97 / 124.51 | 0.61 / 61.96 | 14.15 / 126.32 | 0.61 / 63.82 |
-| A1 / neutral | 19.18 / 189.54 | 8.43 / 474.14 | 23.19 / 194.37 | 8.48 / 475.38 |
-| G1 / neutral | 35.02 / 338.86 | 16.17 / 953.81 | 42.17 / 341.81 | 16.17 / 954.67 |
-| Go2 / neutral | 19.47 / 190.56 | 12.31 / 704.60 | 23.44 / 194.64 | 12.28 / 703.19 |
-| Go2 / standing | 19.46 / 191.18 | 12.31 / 704.15 | 23.44 / 195.02 | 12.30 / 703.52 |
-| Go2 / crouched | 19.47 / 197.14 | 12.31 / 707.42 | 23.45 / 194.12 | 12.28 / 703.94 |
-| Panda / neutral | 14.65 / 153.47 | 5.90 / 320.67 | 17.55 / 156.24 | 5.92 / 319.84 |
-| Talos / neutral | 65.60 / 632.91 | 26.21 / 1562.28 | 78.69 / 632.81 | 26.19 / 1561.29 |
+| Arm / neutral | 11.56 / 123.04 | 0.62 / 61.13 | 14.22 / 125.75 | 0.62 / 63.56 |
+| A1 / neutral | 18.85 / 190.49 | 8.50 / 473.93 | 23.41 / 194.83 | 8.46 / 474.20 |
+| G1 / neutral | 34.41 / 340.58 | 16.16 / 950.06 | 42.23 / 343.03 | 16.17 / 948.59 |
+| Go2 / neutral | 18.95 / 190.80 | 12.29 / 699.78 | 23.57 / 195.22 | 12.27 / 702.73 |
+| Go2 / standing | 18.97 / 190.37 | 12.31 / 703.12 | 23.58 / 194.53 | 12.29 / 702.72 |
+| Go2 / crouched | 18.95 / 189.52 | 12.30 / 704.43 | 23.58 / 194.78 | 12.27 / 703.85 |
+| Panda / neutral | 14.32 / 152.84 | 5.89 / 322.40 | 17.61 / 156.43 | 5.90 / 322.96 |
+| Talos / neutral | 64.38 / 634.27 | 26.18 / 1554.11 | 79.19 / 631.42 | 26.16 / 1556.41 |
 
 ### Jacobians
 
 | Model / pose | Tree | Body J-L | Body J-W | Frame J-L | Frame J-W |
 |---|---:|---:|---:|---:|---:|
-| Arm / neutral | 2.43 / 119.02 | 2.08 / 116.61 | 14.01 / 116.28 | 14.48 / 116.45 | 14.96 / 117.60 |
-| A1 / neutral | 4.89 / 187.39 | 1.51 / 170.56 | 8.13 / 170.09 | 8.37 / 170.15 | 8.57 / 170.99 |
-| G1 / neutral | 8.54 / 335.31 | 3.64 / 307.00 | 15.39 / 307.68 | 15.87 / 308.50 | 16.28 / 308.25 |
-| Go2 / neutral | 4.91 / 186.90 | 1.52 / 169.95 | 8.32 / 170.16 | 8.58 / 169.96 | 8.79 / 169.96 |
-| Go2 / standing | 4.86 / 187.17 | 1.52 / 170.02 | 8.06 / 170.41 | 8.31 / 170.29 | 8.51 / 170.65 |
-| Go2 / crouched | 4.90 / 186.34 | 1.52 / 169.93 | 8.30 / 169.91 | 8.57 / 170.00 | 8.76 / 169.86 |
-| Panda / neutral | 3.15 / 145.76 | 2.45 / 144.74 | 15.77 / 142.25 | 16.25 / 142.34 | 16.82 / 142.43 |
-| Talos / neutral | 15.68 / 613.23 | 6.49 / 564.59 | 28.33 / 565.33 | 29.09 / 565.69 | 29.84 / 567.10 |
+| Arm / neutral | 2.44 / 117.59 | 2.07 / 113.54 | 13.33 / 114.72 | 13.83 / 115.62 | 14.29 / 116.25 |
+| A1 / neutral | 4.90 / 184.64 | 1.51 / 169.85 | 7.71 / 170.16 | 7.99 / 170.39 | 8.27 / 171.55 |
+| G1 / neutral | 8.53 / 331.86 | 3.65 / 306.91 | 14.85 / 306.56 | 15.33 / 308.85 | 15.73 / 309.37 |
+| Go2 / neutral | 4.89 / 184.64 | 1.51 / 170.40 | 7.81 / 170.50 | 8.06 / 170.80 | 8.26 / 170.63 |
+| Go2 / standing | 4.83 / 184.43 | 1.51 / 170.22 | 7.60 / 169.92 | 7.85 / 170.30 | 8.06 / 170.27 |
+| Go2 / crouched | 4.90 / 185.16 | 1.51 / 170.65 | 7.79 / 171.14 | 8.04 / 170.56 | 8.24 / 170.26 |
+| Panda / neutral | 3.15 / 142.66 | 2.45 / 139.44 | 15.13 / 141.26 | 15.62 / 141.63 | 16.15 / 141.79 |
+| Talos / neutral | 15.69 / 607.92 | 6.48 / 564.74 | 27.65 / 564.53 | 28.41 / 565.41 | 29.18 / 565.75 |
 
 ## Compute-only speed-ups
 
@@ -290,40 +284,40 @@ keeps the compact speed-up table like-for-like.
 
 | Model / pose | RNEA P / S / C | ABA P / S / C |
 |---|---:|---:|
-| Arm / neutral | 1.59x / 2.33x / 23.00x | 1.27x / 2.16x / 15.37x |
-| A1 / neutral | 1.59x / 2.47x / 24.58x | 1.20x / 2.13x / 16.01x |
-| G1 / neutral | 1.70x / 2.33x / 24.46x | 1.42x / 2.00x / 15.28x |
-| Go2 / neutral | 1.59x / 2.33x / 23.54x | 1.25x / 2.11x / 15.18x |
-| Go2 / standing | 1.63x / 2.34x / 23.53x | 1.24x / 2.08x / 15.14x |
-| Go2 / crouched | 1.63x / 2.33x / 23.71x | 1.26x / 2.08x / 14.98x |
-| Panda / neutral | 1.68x / 2.46x / 22.57x | 1.35x / 2.04x / 15.02x |
-| Talos / neutral | 1.78x / 2.13x / 23.92x | 1.40x / 1.95x / 15.60x |
+| Arm / neutral | 1.59x / 2.33x / 20.95x | 1.27x / 2.16x / 15.41x |
+| A1 / neutral | 1.59x / 2.47x / 24.88x | 1.20x / 2.13x / 15.95x |
+| G1 / neutral | 1.70x / 2.33x / 24.95x | 1.42x / 2.00x / 15.26x |
+| Go2 / neutral | 1.59x / 2.33x / 24.00x | 1.25x / 2.11x / 15.14x |
+| Go2 / standing | 1.63x / 2.34x / 23.99x | 1.24x / 2.08x / 15.04x |
+| Go2 / crouched | 1.63x / 2.33x / 24.20x | 1.26x / 2.08x / 14.94x |
+| Panda / neutral | 1.68x / 2.46x / 23.09x | 1.35x / 2.04x / 15.09x |
+| Talos / neutral | 1.78x / 2.13x / 24.37x | 1.40x / 1.95x / 15.59x |
 
 ### Kinematics speed-ups: pose propagation
 
 | Model / pose | FK P / S / C | Frame pose P / S / C | FK + frames P / S / C |
 |---|---:|---:|---:|
-| Arm / neutral | 0.73x / 1.76x / 17.52x | 0.52x / 3.66x / 13.32x | 0.75x / 1.76x / 16.57x |
-| A1 / neutral | 0.89x / 2.00x / 20.10x | 0.70x / 2.49x / 17.88x | 0.81x / 2.15x / 18.86x |
-| G1 / neutral | 0.98x / 1.86x / 19.50x | 0.81x / 2.17x / 17.66x | 0.88x / 1.91x / 18.76x |
-| Go2 / neutral | 0.96x / 1.89x / 18.87x | 0.76x / 2.32x / 16.46x | 0.89x / 2.06x / 17.84x |
-| Go2 / standing | 0.90x / 1.94x / 18.89x | 0.81x / 2.23x / 16.37x | 0.84x / 2.03x / 17.57x |
-| Go2 / crouched | 0.87x / 1.97x / 19.79x | 0.74x / 2.39x / 17.03x | 0.83x / 2.03x / 17.87x |
-| Panda / neutral | 0.89x / 1.96x / 17.27x | 0.77x / 2.83x / 17.15x | 0.91x / 2.11x / 16.44x |
-| Talos / neutral | 1.07x / 1.84x / 20.94x | 0.87x / 2.03x / 18.30x | 1.00x / 1.87x / 19.90x |
+| Arm / neutral | 0.73x / 1.76x / 20.69x | 0.52x / 3.66x / 14.08x | 0.75x / 1.76x / 19.50x |
+| A1 / neutral | 0.89x / 2.00x / 23.11x | 0.70x / 2.49x / 19.20x | 0.81x / 2.15x / 21.07x |
+| G1 / neutral | 0.98x / 1.86x / 22.65x | 0.81x / 2.17x / 19.00x | 0.88x / 1.91x / 20.79x |
+| Go2 / neutral | 0.96x / 1.89x / 22.15x | 0.76x / 2.32x / 18.01x | 0.89x / 2.06x / 20.06x |
+| Go2 / standing | 0.90x / 1.94x / 22.10x | 0.81x / 2.23x / 17.65x | 0.84x / 2.03x / 19.52x |
+| Go2 / crouched | 0.87x / 1.97x / 23.19x | 0.74x / 2.39x / 18.65x | 0.83x / 2.03x / 20.09x |
+| Panda / neutral | 0.89x / 1.96x / 20.56x | 0.77x / 2.83x / 18.22x | 0.91x / 2.11x / 18.59x |
+| Talos / neutral | 1.07x / 1.84x / 23.88x | 0.87x / 2.03x / 19.50x | 1.00x / 1.87x / 21.90x |
 
 ### Kinematics speed-ups: motion propagation
 
 | Model / pose | Body velocity P / S / C | Frame velocity* P / S / C | Body acceleration P / S / C | Frame acceleration* P / S / C |
 |---|---:|---:|---:|---:|
-| Arm / neutral | 0.88x / 1.95x / 23.14x | 1.36x / 6.97x / 18.74x | 1.37x / 2.08x / 24.26x | 1.63x / 6.67x / 16.51x |
-| A1 / neutral | 0.87x / 2.04x / 24.35x | 0.09x / 3.21x / 21.24x | 1.15x / 2.15x / 25.47x | 0.09x / 3.21x / 21.00x |
-| G1 / neutral | 1.03x / 1.84x / 23.12x | 0.06x / 2.30x / 21.85x | 1.36x / 1.96x / 24.41x | 0.05x / 2.40x / 21.26x |
-| Go2 / neutral | 0.88x / 2.05x / 24.02x | 0.05x / 2.66x / 23.61x | 1.23x / 2.05x / 24.08x | 0.06x / 2.63x / 21.99x |
-| Go2 / standing | 0.90x / 2.02x / 23.49x | 0.06x / 2.53x / 21.82x | 1.22x / 2.11x / 24.57x | 0.06x / 2.65x / 22.09x |
-| Go2 / crouched | 0.84x / 2.08x / 24.77x | 0.06x / 2.64x / 21.91x | 1.09x / 2.23x / 26.12x | 0.05x / 2.79x / 23.18x |
-| Panda / neutral | 1.04x / 1.85x / 20.14x | 0.13x / 3.32x / 19.65x | 1.31x / 2.06x / 22.73x | 0.13x / 3.30x / 19.57x |
-| Talos / neutral | 1.10x / 1.81x / 24.16x | 0.03x / 2.22x / 21.42x | 1.39x / 1.82x / 24.80x | 0.03x / 2.23x / 21.66x |
+| Arm / neutral | 0.88x / 1.95x / 23.96x | 1.36x / 6.97x / 18.44x | 1.37x / 2.08x / 24.14x | 1.63x / 6.67x / 16.24x |
+| A1 / neutral | 0.87x / 2.04x / 24.77x | 0.09x / 3.21x / 21.06x | 1.15x / 2.15x / 25.23x | 0.09x / 3.21x / 21.04x |
+| G1 / neutral | 1.03x / 1.84x / 23.53x | 0.06x / 2.30x / 21.86x | 1.36x / 1.96x / 24.37x | 0.05x / 2.40x / 21.26x |
+| Go2 / neutral | 0.88x / 2.05x / 24.67x | 0.05x / 2.66x / 23.65x | 1.23x / 2.05x / 23.95x | 0.06x / 2.63x / 22.01x |
+| Go2 / standing | 0.90x / 2.02x / 24.09x | 0.06x / 2.53x / 21.82x | 1.22x / 2.11x / 24.42x | 0.06x / 2.65x / 22.11x |
+| Go2 / crouched | 0.84x / 2.08x / 25.45x | 0.06x / 2.64x / 21.93x | 1.09x / 2.23x / 25.98x | 0.05x / 2.79x / 23.19x |
+| Panda / neutral | 1.04x / 1.85x / 20.60x | 0.13x / 3.32x / 19.68x | 1.31x / 2.06x / 22.65x | 0.13x / 3.30x / 19.64x |
+| Talos / neutral | 1.10x / 1.81x / 24.62x | 0.03x / 2.22x / 21.45x | 1.39x / 1.82x / 24.65x | 0.03x / 2.23x / 21.68x |
 
 \* The `P` component for frame velocity/acceleration is not a like-for-like
 comparison: it compares an all-frame Articulus update with one Pinocchio frame
@@ -334,14 +328,14 @@ other.
 
 | Model / pose | Tree P / S / C | Body J-L P / S / C | Body J-W P / S / C | Frame J-L P / S / C | Frame J-W P / S / C |
 |---|---:|---:|---:|---:|---:|
-| Arm / neutral | 1.14x / 4.30x / 24.47x | 0.94x / 6.74x / 145.57x | 0.91x / 7.41x / 21.61x | 0.74x / 6.60x / 23.38x | 0.89x / 6.51x / 24.98x |
-| A1 / neutral | 1.25x / 3.77x / 19.83x | 0.98x / 4.01x / 115.07x | 0.92x / 4.68x / 19.75x | 0.85x / 4.50x / 23.96x | 0.96x / 4.64x / 29.26x |
-| G1 / neutral | 1.05x / 3.80x / 23.89x | 0.95x / 2.58x / 79.34x | 0.98x / 3.10x / 18.01x | 0.80x / 2.95x / 22.18x | 0.96x / 2.92x / 26.77x |
-| Go2 / neutral | 1.11x / 3.76x / 20.56x | 0.98x / 4.13x / 109.25x | 0.86x / 4.89x / 19.24x | 0.78x / 4.36x / 23.31x | 0.88x / 4.39x / 28.77x |
-| Go2 / standing | 1.13x / 3.82x / 20.01x | 0.97x / 4.02x / 110.30x | 0.95x / 4.52x / 19.53x | 0.88x / 4.34x / 23.76x | 0.93x / 3.99x / 29.10x |
-| Go2 / crouched | 1.09x / 3.94x / 19.77x | 0.95x / 4.09x / 108.09x | 0.91x / 4.66x / 19.09x | 0.81x / 4.41x / 23.56x | 0.90x / 4.26x / 28.38x |
-| Panda / neutral | 1.14x / 3.88x / 23.99x | 0.88x / 6.14x / 142.68x | 0.96x / 6.94x / 21.23x | 0.74x / 6.29x / 25.01x | 0.98x / 6.19x / 25.41x |
-| Talos / neutral | 1.17x / 2.84x / 21.67x | 0.92x / 2.55x / 79.15x | 0.99x / 2.91x / 18.08x | 0.78x / 2.87x / 23.04x | 1.02x / 2.85x / 27.23x |
+| Arm / neutral | 1.14x / 4.30x / 25.25x | 0.94x / 6.74x / 115.01x | 0.91x / 7.41x / 21.49x | 0.74x / 6.60x / 20.18x | 0.89x / 6.51x / 20.28x |
+| A1 / neutral | 1.25x / 3.77x / 19.37x | 0.98x / 4.01x / 82.50x | 0.92x / 4.68x / 19.54x | 0.85x / 4.50x / 18.06x | 0.96x / 4.64x / 18.59x |
+| G1 / neutral | 1.05x / 3.80x / 22.69x | 0.95x / 2.58x / 57.72x | 0.98x / 3.10x / 17.48x | 0.80x / 2.95x / 16.54x | 0.96x / 2.92x / 16.48x |
+| Go2 / neutral | 1.11x / 3.76x / 19.39x | 0.98x / 4.13x / 81.91x | 0.86x / 4.89x / 19.79x | 0.78x / 4.36x / 17.62x | 0.88x / 4.39x / 18.13x |
+| Go2 / standing | 1.13x / 3.82x / 19.65x | 0.97x / 4.02x / 79.55x | 0.95x / 4.52x / 18.59x | 0.88x / 4.34x / 17.86x | 0.93x / 3.99x / 17.83x |
+| Go2 / crouched | 1.09x / 3.94x / 19.98x | 0.95x / 4.09x / 80.91x | 0.91x / 4.66x / 18.80x | 0.81x / 4.41x / 17.61x | 0.90x / 4.26x / 18.00x |
+| Panda / neutral | 1.14x / 3.88x / 23.34x | 0.88x / 6.14x / 107.28x | 0.96x / 6.94x / 21.63x | 0.74x / 6.29x / 19.74x | 0.98x / 6.19x / 20.89x |
+| Talos / neutral | 1.17x / 2.84x / 21.71x | 0.92x / 2.55x / 63.60x | 0.99x / 2.91x / 17.88x | 0.78x / 2.87x / 16.79x | 1.02x / 2.85x / 16.74x |
 
 ## Interpretation
 
