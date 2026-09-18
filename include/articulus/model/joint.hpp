@@ -374,7 +374,7 @@ namespace articulus
 
     template <class T> struct SE2Joint
     {
-        // Configuration layout: (translation_x, translation_y, angle).
+        // Configuration layout: (angle, translation_x, translation_y).
         // Tangent layout: (angular_z, linear_x, linear_y).
         Mat3<T> basis = Mat3<T>::identity();
 
@@ -385,9 +385,9 @@ namespace articulus
         ARTICULUS_HD int nv() const { return 3; }
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
-            const Mat3<T> canonical_rotation = Mat3<T>::rotation_z(q[2]);
+            const Mat3<T> canonical_rotation = Mat3<T>::rotation_z(q[0]);
             return { SO3<T>(basis * canonical_rotation * basis.transpose()),
-                basis * Vec3<T> { q[0], q[1], T(0) } };
+                basis * Vec3<T> { q[1], q[2], T(0) } };
         }
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
@@ -405,17 +405,17 @@ namespace articulus
         }
         ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
         {
-            const SE2<T> current { SO2<T>(q[2]), { q[0], q[1] } };
+            const SE2<T> current { SO2<T>(q[0]), { q[1], q[2] } };
             const Twist3<T> increment { v[0] * dt, { v[1] * dt, v[2] * dt } };
             const SE2<T> next = current * SE2<T>::exp(increment);
-            q_next[0] = next.translation.x;
-            q_next[1] = next.translation.y;
-            q_next[2] = next.rotation.log();
+            q_next[0] = next.rotation.log();
+            q_next[1] = next.translation.x;
+            q_next[2] = next.translation.y;
         }
         ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
         {
-            const SE2<T> from { SO2<T>(q_from[2]), { q_from[0], q_from[1] } };
-            const SE2<T> to { SO2<T>(q_to[2]), { q_to[0], q_to[1] } };
+            const SE2<T> from { SO2<T>(q_from[0]), { q_from[1], q_from[2] } };
+            const SE2<T> to { SO2<T>(q_to[0]), { q_to[1], q_to[2] } };
             const Twist3<T> value = (from.inverse() * to).log();
             tangent[0] = value.angular;
             tangent[1] = value.linear.x;

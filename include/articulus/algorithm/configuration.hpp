@@ -88,9 +88,9 @@ namespace articulus
                 q[2] = rotation.y;
                 q[3] = rotation.z;
             } else if constexpr (std::is_same_v<Joint, SE2Joint<T>>) {
-                q[0] = sample_coordinate(lower[0], upper[0], unbounded_range, generator);
+                q[0] = sample_principal_angle(lower[0], upper[0], generator);
                 q[1] = sample_coordinate(lower[1], upper[1], unbounded_range, generator);
-                q[2] = sample_principal_angle(lower[2], upper[2], generator);
+                q[2] = sample_coordinate(lower[2], upper[2], unbounded_range, generator);
             } else if constexpr (std::is_same_v<Joint, SE3Joint<T>>) {
                 const Quaternion<T> rotation = random_quaternion<T>(generator);
                 q[0] = rotation.w;
@@ -122,8 +122,8 @@ namespace articulus
                 const T squared_norm = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
                 return std::abs(squared_norm - T(1)) <= tolerance;
             } else if constexpr (std::is_same_v<Joint, SE2Joint<T>>) {
-                return q[2] >= -math::constants<T>::pi - tolerance
-                    && q[2] <= math::constants<T>::pi + tolerance;
+                return q[0] >= -math::constants<T>::pi - tolerance
+                    && q[0] <= math::constants<T>::pi + tolerance;
             } else if constexpr (std::is_same_v<Joint, SE3Joint<T>>) {
                 const T squared_norm = q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3];
                 return std::abs(squared_norm - T(1)) <= tolerance;

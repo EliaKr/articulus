@@ -166,8 +166,12 @@ The currently supported concrete families are:
 | cylindrical | `(rotation, translation)` | `(angular, linear)` | `(2, 2)` |
 | SO(2) | principal scalar angle | scalar angular rate | `(1, 1)` |
 | SO(3) / spherical | quaternion `[w,x,y,z]` | `angular[3]` | `(4, 3)` |
-| SE(2) / planar | `(translation_x, translation_y, angle)` | `(angular_z, linear_x, linear_y)` | `(3, 3)` |
+| SE(2) / planar | `(angle, translation_x, translation_y)` | `(angular_z, linear_x, linear_y)` | `(3, 3)` |
 | SE(3) / free | `(quaternion[w,x,y,z], translation[3])` | `(angular[3], linear[3])` | `(7, 6)` |
+
+The `SE2<T>` value type itself still stores its rotation object followed by
+its translation object; the angle-first order above is the flat joint
+configuration layout exposed through `q`.
 
 `Model` concatenates joint coordinates in body insertion order. Parent indices
 must precede child indices. `q_index()[body]` and `v_index()[body]` identify the

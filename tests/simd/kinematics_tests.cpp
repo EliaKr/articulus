@@ -132,9 +132,9 @@ namespace articulus_test::simd_kinematics
             q_lane[so3 + 1] = so3_rotation.x;
             q_lane[so3 + 2] = so3_rotation.y;
             q_lane[so3 + 3] = so3_rotation.z;
-            q_lane[se2] = T(0.03) * scale;
-            q_lane[se2 + 1] = T(-0.02) * scale;
-            q_lane[se2 + 2] = group_angle;
+            q_lane[se2] = group_angle;
+            q_lane[se2 + 1] = T(0.03) * scale;
+            q_lane[se2 + 2] = T(-0.02) * scale;
             const auto se3_rotation = articulus::Quaternion<T>::exp(
                 rotation_axis * (environment == 0 ? -group_angle : group_angle));
             q_lane[se3] = se3_rotation.w;
@@ -237,9 +237,9 @@ namespace articulus_test::simd_kinematics
             q_lane[so3 + 1] = so3_rotation.x;
             q_lane[so3 + 2] = so3_rotation.y;
             q_lane[so3 + 3] = so3_rotation.z;
-            q_lane[se2] = T(0.02) * scale;
-            q_lane[se2 + 1] = T(-0.01) * scale;
-            q_lane[se2 + 2] = T(0.07) * scale;
+            q_lane[se2] = T(0.07) * scale;
+            q_lane[se2 + 1] = T(0.02) * scale;
+            q_lane[se2 + 2] = T(-0.01) * scale;
             const auto se3_rotation
                 = articulus::Quaternion<T>::exp(rotation_axis * T(-0.05) * scale);
             q_lane[se3] = se3_rotation.w;

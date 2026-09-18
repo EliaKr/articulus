@@ -116,10 +116,10 @@ namespace articulus::simd
                     angle_increment, PackedVec2<T, Width> { v[1] * dt, v[2] * dt });
                 P sine;
                 P cosine;
-                math::sincos(q[2], sine, cosine);
-                q_next[0] = q[0] + cosine * local_translation.x - sine * local_translation.y;
-                q_next[1] = q[1] + sine * local_translation.x + cosine * local_translation.y;
-                q_next[2] = packed_so2_log(q[2] + angle_increment);
+                math::sincos(q[0], sine, cosine);
+                q_next[0] = packed_so2_log(q[0] + angle_increment);
+                q_next[1] = q[1] + cosine * local_translation.x - sine * local_translation.y;
+                q_next[2] = q[2] + sine * local_translation.x + cosine * local_translation.y;
             } else if constexpr (std::is_same_v<Joint, SE3Joint<T>>) {
                 const PackedQuaternion<T, Width> current = packed_quaternion_normalized(
                     PackedQuaternion<T, Width> { q[0], q[1], q[2], q[3] });
@@ -170,12 +170,12 @@ namespace articulus::simd
                 tangent[1] = value.y;
                 tangent[2] = value.z;
             } else if constexpr (std::is_same_v<Joint, SE2Joint<T>>) {
-                const P angle = packed_so2_log(q_to[2] - q_from[2]);
+                const P angle = packed_so2_log(q_to[0] - q_from[0]);
                 P sine;
                 P cosine;
-                math::sincos(q_from[2], sine, cosine);
-                const P delta_x = q_to[0] - q_from[0];
-                const P delta_y = q_to[1] - q_from[1];
+                math::sincos(q_from[0], sine, cosine);
+                const P delta_x = q_to[1] - q_from[1];
+                const P delta_y = q_to[2] - q_from[2];
                 const PackedVec2<T, Width> relative_translation { cosine * delta_x + sine * delta_y,
                     -sine * delta_x + cosine * delta_y };
                 const Twist3<P> value = packed_se2_log(angle, relative_translation);

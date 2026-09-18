@@ -101,13 +101,17 @@ namespace articulus_test::scalar_model
         expect_near(so2.pose(so2_q).rotation.log().z, 0.7, 1e-12, "SO(2) pose");
 
         const auto se2 = articulus::JointModel<T>::se2().view();
-        const T se2_q[] = { 0.2, -0.3, 0.4 };
+        const T se2_q[] = { 0.4, 0.2, -0.3 };
         const T se2_v[] = { -0.1, 0.5, 0.2 };
         T se2_next[3] { };
         T se2_difference[3] { };
+        const auto se2_pose = se2.pose(se2_q);
         se2.integrate(se2_q, se2_v, 0.01, se2_next);
         se2.difference(se2_q, se2_next, se2_difference);
         expect(se2.nq() == 3 && se2.nv() == 3, "SE(2) dimensions");
+        expect_near(se2_pose.rotation.log().z, 0.4, 1e-12, "SE(2) angle-first pose");
+        expect_near(se2_pose.translation.x, 0.2, 1e-12, "SE(2) x translation");
+        expect_near(se2_pose.translation.y, -0.3, 1e-12, "SE(2) y translation");
         for (int i = 0; i < 3; ++i) {
             expect_near(se2_difference[i], 0.01 * se2_v[i], 1e-12, "SE(2) integrate/difference");
         }

@@ -107,9 +107,9 @@ namespace articulus::simd::detail
                 PackedVec3 { } };
         } else if constexpr (std::is_same_v<Joint, SE2Joint<T>>) {
             const Mat3<P> basis = pack_matrix<T, Width>(joint.basis);
-            const Mat3<P> canonical_rotation = pack_rotation_z<T, Width>(q[2]).matrix();
+            const Mat3<P> canonical_rotation = pack_rotation_z<T, Width>(q[0]).matrix();
             return { SO3<P>(basis * canonical_rotation * basis.transpose()),
-                basis * PackedVec3 { q[0], q[1], P(T(0)) } };
+                basis * PackedVec3 { q[1], q[2], P(T(0)) } };
         } else if constexpr (std::is_same_v<Joint, SE3Joint<T>>) {
             return { SO3<P>(packed_quaternion_matrix(
                          PackedQuaternion<T, Width> { q[0], q[1], q[2], q[3] })),
