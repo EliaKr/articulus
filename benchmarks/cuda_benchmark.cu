@@ -334,7 +334,7 @@ namespace
         articulus::cuda::forward_velocities(device_model, batch);
         articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA frame-velocity priming");
         benchmark_operation(
-            options, "FrameVel",
+            options, "FrameVelAll",
             [&] { articulus::cuda::update_frame_velocities(device_model, batch); },
             [&] {
                 batch.upload_state(source);
@@ -363,7 +363,7 @@ namespace
         articulus::cuda::forward_accelerations(device_model, batch);
         articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA frame-acceleration priming");
         benchmark_operation(
-            options, "FrameAcc",
+            options, "FrameAccAll",
             [&] { articulus::cuda::update_frame_accelerations(device_model, batch); },
             [&] {
                 batch.upload_state(source);

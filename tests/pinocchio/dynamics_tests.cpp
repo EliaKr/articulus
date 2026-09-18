@@ -356,6 +356,26 @@ namespace articulus_test::pinocchio_dynamics
             expect_motion_near(world_frame_accelerations[articulus_tip_frame],
                 pin_world_frame_acceleration, 3e-10,
                 "world frame acceleration differs from Pinocchio");
+            // RNEA above invalidates the workspace body-motion cache. Rebuild
+            // the cached kinematics before exercising target-frame accessors.
+            articulus::forward_frame_velocities(
+                articulus_model, workspace, q.data(), v.data(), body_velocities.data());
+            articulus::forward_frame_accelerations(articulus_model, workspace, q.data(), v.data(),
+                a.data(), body_accelerations.data());
+            expect_motion_near(
+                articulus::frame_velocity(articulus_model, workspace, articulus_tip_frame),
+                pin_frame_velocity, 3e-10, "target frame velocity differs from Pinocchio");
+            expect_motion_near(articulus::frame_velocity(articulus_model, workspace,
+                                   articulus_tip_frame, articulus::ReferenceFrame::World),
+                pin_world_frame_velocity, 3e-10,
+                "target world frame velocity differs from Pinocchio");
+            expect_motion_near(
+                articulus::frame_acceleration(articulus_model, workspace, articulus_tip_frame),
+                pin_frame_acceleration, 3e-10, "target frame acceleration differs from Pinocchio");
+            expect_motion_near(articulus::frame_acceleration(articulus_model, workspace,
+                                   articulus_tip_frame, articulus::ReferenceFrame::World),
+                pin_world_frame_acceleration, 3e-10,
+                "target world frame acceleration differs from Pinocchio");
             expect_pose_near(workspace.frame_pose[articulus_tip_frame], data.oMf[pin_tip_frame],
                 3e-11, "frame FK differs from Pinocchio");
 

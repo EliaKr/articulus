@@ -215,15 +215,19 @@ The CPU algorithms are:
   computes body poses and then frame poses.
 * `forward_velocities(model, workspace, q, v, body_output, reference)` computes
   all body spatial velocities. `update_frame_velocities` propagates them to
-  registered frames after body velocities are available, and
+  all registered frames after body velocities are available. `frame_velocity`
+  reads one requested frame directly from the cached body velocity without
+  updating the all-frame cache, and
   `forward_frame_velocities` performs both passes.
 * `forward_accelerations(model, workspace, q, v, a, body_output, reference)`
-  computes all body spatial accelerations. `update_frame_accelerations` and
-  `forward_frame_accelerations` provide the corresponding frame-only and
-  combined passes. Body and frame values cached in the workspace are local;
-  `ReferenceFrame::World` output rotates the components to world axes while
-  retaining the target body's or frame's origin. The kinematics acceleration
-  pass uses a zero fixed-root acceleration.
+  computes all body spatial accelerations. `update_frame_accelerations`
+  propagates them to all registered frames, while `frame_acceleration` reads
+  one requested frame directly from the cached body acceleration.
+  `forward_frame_accelerations` provides the combined pass. Body and frame
+  values cached in the workspace are local; `ReferenceFrame::World` output
+  rotates the components to world axes while retaining the target body's or
+  frame's origin. The kinematics acceleration pass uses a zero fixed-root
+  acceleration.
 * `body_jacobian` and `frame_jacobian` propagate geometric Jacobian columns.
   They accept `ReferenceFrame::Local` or `ReferenceFrame::World`. `World`
   changes the coordinate axes to world axes while keeping the linear velocity

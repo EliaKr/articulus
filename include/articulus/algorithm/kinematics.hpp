@@ -133,12 +133,31 @@ namespace articulus
                 * descriptor.Xframe.to_pose().rotation;
         }
 
+        // Compute one frame motion directly from the cached parent-body motion.
+        // These target-specific helpers intentionally do not populate the
+        // all-frame workspace arrays; callers that need every frame should use
+        // compute_frame_velocities/compute_frame_accelerations instead.
+        template <class T>
+        SpatialMotion<T> compute_frame_velocity(
+            const ModelView<T>& model, const Workspace<T>& workspace, int frame_index)
+        {
+            const FrameModelView<T>& frame = model.frames[frame_index];
+            return frame.Xframe.apply_motion(workspace.v[frame.parent_body]);
+        }
+
+        template <class T>
+        SpatialMotion<T> compute_frame_acceleration(
+            const ModelView<T>& model, const Workspace<T>& workspace, int frame_index)
+        {
+            const FrameModelView<T>& frame = model.frames[frame_index];
+            return frame.Xframe.apply_motion(workspace.a[frame.parent_body]);
+        }
+
         template <class T>
         void compute_frame_velocities(const ModelView<T>& model, Workspace<T>& workspace)
         {
             for (int i = 0; i < model.nframes; ++i) {
-                const FrameModelView<T>& frame = model.frames[i];
-                workspace.frame_v[i] = frame.Xframe.apply_motion(workspace.v[frame.parent_body]);
+                workspace.frame_v[i] = compute_frame_velocity(model, workspace, i);
             }
         }
 
@@ -146,8 +165,7 @@ namespace articulus
         void compute_frame_accelerations(const ModelView<T>& model, Workspace<T>& workspace)
         {
             for (int i = 0; i < model.nframes; ++i) {
-                const FrameModelView<T>& frame = model.frames[i];
-                workspace.frame_a[i] = frame.Xframe.apply_motion(workspace.a[frame.parent_body]);
+                workspace.frame_a[i] = compute_frame_acceleration(model, workspace, i);
             }
         }
 
@@ -332,6 +350,37 @@ namespace articulus
         update_frame_velocities(model.view(), workspace, output, reference);
     }
 
+    // Read one frame velocity from the cached body velocity.  This is the
+    // target-specific counterpart to update_frame_velocities: it does not
+    // update the all-frame cache and therefore costs only one fixed-frame
+    // transform.
+    template <class T>
+    SpatialMotion<T> frame_velocity(const ModelView<T>& model, const Workspace<T>& workspace,
+        int frame, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_valid_reference_frame(reference);
+        detail::validate_workspace(model, workspace);
+        if (frame < 0 || frame >= model.nframes) {
+            throw std::out_of_range("Articulus frame velocity index is out of range");
+        }
+        detail::require_body_velocities(workspace, 1);
+#endif
+        const SpatialMotion<T> local = detail::compute_frame_velocity(model, workspace, frame);
+        return detail::express_motion(
+            local, detail::frame_rotation_in_world(model, workspace, frame), reference);
+    }
+
+    template <class T>
+    SpatialMotion<T> frame_velocity(const Model<T>& model, const Workspace<T>& workspace, int frame,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        return frame_velocity(model.view(), workspace, frame, reference);
+    }
+
     template <class T>
     void forward_frame_velocities(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, SpatialMotion<T>* body_output = nullptr,
@@ -411,6 +460,36 @@ namespace articulus
         detail::validate_workspace(model, workspace);
 #endif
         update_frame_accelerations(model.view(), workspace, output, reference);
+    }
+
+    // Read one frame acceleration from the cached body acceleration.  This is
+    // the target-specific counterpart to update_frame_accelerations and does
+    // not update the all-frame cache.
+    template <class T>
+    SpatialMotion<T> frame_acceleration(const ModelView<T>& model, const Workspace<T>& workspace,
+        int frame, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_valid_reference_frame(reference);
+        detail::validate_workspace(model, workspace);
+        if (frame < 0 || frame >= model.nframes) {
+            throw std::out_of_range("Articulus frame acceleration index is out of range");
+        }
+        detail::require_body_accelerations(workspace, 1);
+#endif
+        const SpatialMotion<T> local = detail::compute_frame_acceleration(model, workspace, frame);
+        return detail::express_motion(
+            local, detail::frame_rotation_in_world(model, workspace, frame), reference);
+    }
+
+    template <class T>
+    SpatialMotion<T> frame_acceleration(const Model<T>& model, const Workspace<T>& workspace,
+        int frame, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        return frame_acceleration(model.view(), workspace, frame, reference);
     }
 
     template <class T>

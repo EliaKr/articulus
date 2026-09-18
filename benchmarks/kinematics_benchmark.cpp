@@ -151,7 +151,7 @@ namespace
 
         articulus::forward_velocities(model, workspace, q.data(), v.data());
         benchmark_host_operation(
-            options, "CPU", 1, "FrameVel",
+            options, "CPU", 1, "FrameVelAll",
             [&] {
                 articulus::update_frame_velocities(model, workspace);
                 return motion_checksum(workspace.frame_v[targets.frame]);
@@ -161,6 +161,17 @@ namespace
                 articulus::forward_frame_velocities(model, workspace, q.data(), v.data(),
                     body_motions.data(), frame_motions.data());
                 return motion_checksum(frame_motions[targets.frame]);
+            });
+
+        benchmark_host_operation(
+            options, "CPU", 1, "FrameVelTarget",
+            [&] {
+                return motion_checksum(articulus::frame_velocity(model, workspace, targets.frame));
+            },
+            [&] {
+                reset_qv();
+                articulus::forward_velocities(model, workspace, q.data(), v.data());
+                return motion_checksum(articulus::frame_velocity(model, workspace, targets.frame));
             });
 
         benchmark_host_operation(
@@ -178,7 +189,7 @@ namespace
 
         articulus::forward_accelerations(model, workspace, q.data(), v.data(), a.data());
         benchmark_host_operation(
-            options, "CPU", 1, "FrameAcc",
+            options, "CPU", 1, "FrameAccAll",
             [&] {
                 articulus::update_frame_accelerations(model, workspace);
                 return motion_checksum(workspace.frame_a[targets.frame]);
@@ -188,6 +199,19 @@ namespace
                 articulus::forward_frame_accelerations(model, workspace, q.data(), v.data(),
                     a.data(), body_motions.data(), frame_motions.data());
                 return motion_checksum(frame_motions[targets.frame]);
+            });
+
+        benchmark_host_operation(
+            options, "CPU", 1, "FrameAccTarget",
+            [&] {
+                return motion_checksum(
+                    articulus::frame_acceleration(model, workspace, targets.frame));
+            },
+            [&] {
+                reset_qva();
+                articulus::forward_accelerations(model, workspace, q.data(), v.data(), a.data());
+                return motion_checksum(
+                    articulus::frame_acceleration(model, workspace, targets.frame));
             });
 
         const auto benchmark_body_jacobian
@@ -324,7 +348,7 @@ namespace
 
         articulus::simd::forward_velocities(model, view);
         benchmark_host_operation(
-            options, "SIMD", robots, "FrameVel",
+            options, "SIMD", robots, "FrameVelAll",
             [&] {
                 articulus::simd::update_frame_velocities(model, view);
                 return motion_checksum(view.workspace().frame_velocity(targets.frame, 0));
@@ -351,7 +375,7 @@ namespace
 
         articulus::simd::forward_accelerations(model, view);
         benchmark_host_operation(
-            options, "SIMD", robots, "FrameAcc",
+            options, "SIMD", robots, "FrameAccAll",
             [&] {
                 articulus::simd::update_frame_accelerations(model, view);
                 return motion_checksum(view.workspace().frame_acceleration(targets.frame, 0));
@@ -500,7 +524,7 @@ namespace
             pinocchio::forwardKinematics(pinocchio_model, data, q, v);
             return pinocchio_motion_checksum(data.v[targets.body]);
         });
-        benchmark_pinocchio_operation(options, "FrameVel", [&] {
+        benchmark_pinocchio_operation(options, "FrameVelTarget", [&] {
             return pinocchio_motion_checksum(pinocchio::getFrameVelocity(
                 pinocchio_model, data, targets.frame, pinocchio::LOCAL));
         });
@@ -510,7 +534,7 @@ namespace
         });
 
         pinocchio::forwardKinematics(pinocchio_model, data, q, v, a);
-        benchmark_pinocchio_operation(options, "FrameAcc", [&] {
+        benchmark_pinocchio_operation(options, "FrameAccTarget", [&] {
             return pinocchio_motion_checksum(pinocchio::getFrameAcceleration(
                 pinocchio_model, data, targets.frame, pinocchio::LOCAL));
         });

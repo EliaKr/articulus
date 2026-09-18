@@ -177,6 +177,24 @@ articulus::aba(model, workspace, q, v, tau, external, acceleration);
 The workspace is intended to be constructed once and reused in the control or
 simulation loop. The scalar algorithms do not allocate during normal calls.
 
+When only one registered frame is needed, first compute the corresponding body
+motion and query that frame directly from the workspace:
+
+```cpp
+articulus::forward_velocities(model, workspace, q, v);
+const articulus::SpatialMotion<double> tool_velocity
+    = articulus::frame_velocity(model, workspace, tool_frame);
+
+articulus::forward_accelerations(model, workspace, q, v, a);
+const articulus::SpatialMotion<double> tool_acceleration
+    = articulus::frame_acceleration(model, workspace, tool_frame,
+        articulus::ReferenceFrame::World);
+```
+
+These target-specific accessors transform only the requested frame from the
+cached body motion. Use `update_frame_velocities` or
+`update_frame_accelerations` when all registered frames are needed.
+
 ## A few robots on CPU SIMD
 
 `simd::Batch<T, Width>` combines the host state and one packed workspace. Each

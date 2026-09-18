@@ -90,6 +90,20 @@ Pinocchio state where the corresponding reference row is present. Pinocchio
 is deliberately included only for the single-robot scalar CPU case; it is not
 a batched or CUDA competitor in this report.
 
+The benchmark now labels the original full propagation rows
+`FrameVelAll`/`FrameAccAll` and adds `FrameVelTarget`/`FrameAccTarget` for the
+target-specific CPU-versus-Pinocchio comparison. The full matrix below is the
+baseline snapshot collected before those target rows were added; the first
+target-path spot check after the change was:
+
+| Model / pose | Articulus FrameVelTarget | Pinocchio FrameVelTarget | Articulus FrameAccTarget | Pinocchio FrameAccTarget |
+|---|---:|---:|---:|---:|
+| A1 / neutral | 10.17 ns | 16.05 ns | 10.44 ns | 16.35 ns |
+
+This gives target-frame speed-ups of `1.58x` for velocity and `1.57x` for
+acceleration in that spot check. A complete post-change matrix should be
+collected before using target-frame values for final cross-robot conclusions.
+
 ## RNEA
 
 | Model / pose | CPU C / E | CPU loop (32) | SIMD C / E | Pinocchio C |
@@ -125,6 +139,16 @@ column additionally reports `full / cached` for that operation because the
 benchmark measures both a full tree update and the subsequent cached-tree
 path.
 
+There is one important granularity caveat for the frame-motion rows. Articulus
+`update_frame_velocities` and `update_frame_accelerations` update every
+registered frame, while the Pinocchio rows currently time one
+`getFrameVelocity` or `getFrameAcceleration` query for the selected target
+frame after body kinematics are cached. Consequently, the Pinocchio values for
+frame velocity/acceleration are target-query timings, not all-frame update
+timings. Articulus SIMD/CUDA comparisons remain all-frame comparisons; the
+Pinocchio scalar comparison for these two families should not be interpreted
+as a like-for-like speed-up.
+
 ### Forward kinematics and frame poses
 
 | Model / pose | CPU FK | SIMD FK | Pinocchio FK | CPU frame pose | SIMD frame pose | Pinocchio frame pose | CPU FK + frames | SIMD FK + frames | Pinocchio FK + frames |
@@ -140,7 +164,7 @@ path.
 
 ### Body/frame velocities and accelerations
 
-| Model / pose | CPU body vel | SIMD body vel | Pinocchio body vel | CPU frame vel | SIMD frame vel | Pinocchio frame vel | CPU body acc | SIMD body acc | Pinocchio body acc | CPU frame acc | SIMD frame acc | Pinocchio frame acc |
+| Model / pose | CPU body vel | SIMD body vel | Pinocchio body vel | CPU frame vel all | SIMD frame vel all | Pinocchio frame vel target | CPU body acc | SIMD body acc | Pinocchio body acc | CPU frame acc all | SIMD frame acc all | Pinocchio frame acc target |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Arm / neutral | 276.99 / 279.60 | 141.82 / 167.96 | 244.93 | 11.43 / 289.95 | 1.64 / 154.24 | 15.54 | 343.23 / 341.54 | 165.35 / 209.34 | 470.82 | 10.07 / 345.57 | 1.51 / 230.31 | 16.39 |
 | A1 / neutral | 466.99 / 474.82 | 228.54 / 273.60 | 405.71 | 179.02 / 661.19 | 55.77 / 551.40 | 15.84 | 590.65 / 591.01 | 274.77 / 337.85 | 681.89 | 178.04 / 780.33 | 55.39 / 610.52 | 15.72 |
@@ -199,7 +223,7 @@ small or the model has many output quantities.
 
 ### Body/frame velocities and accelerations
 
-| Model / pose | Body velocity | Frame velocity | Body acceleration | Frame acceleration |
+| Model / pose | Body velocity | Frame velocity all | Body acceleration | Frame acceleration all |
 |---|---:|---:|---:|---:|
 | Arm / neutral | 11.97 / 124.51 | 0.61 / 61.96 | 14.15 / 126.32 | 0.61 / 63.82 |
 | A1 / neutral | 19.18 / 189.54 | 8.43 / 474.14 | 23.19 / 194.37 | 8.48 / 475.38 |
@@ -268,7 +292,7 @@ dependent.
 
 ### Kinematics speed-ups: motion propagation
 
-| Model / pose | Body velocity P / S / C | Frame velocity P / S / C | Body acceleration P / S / C | Frame acceleration P / S / C |
+| Model / pose | Body velocity P / S / C | Frame velocity* P / S / C | Body acceleration P / S / C | Frame acceleration* P / S / C |
 |---|---:|---:|---:|---:|
 | Arm / neutral | 0.88x / 1.95x / 23.14x | 1.36x / 6.97x / 18.74x | 1.37x / 2.08x / 24.26x | 1.63x / 6.67x / 16.51x |
 | A1 / neutral | 0.87x / 2.04x / 24.35x | 0.09x / 3.21x / 21.24x | 1.15x / 2.15x / 25.47x | 0.09x / 3.21x / 21.00x |
@@ -278,6 +302,11 @@ dependent.
 | Go2 / crouched | 0.84x / 2.08x / 24.77x | 0.06x / 2.64x / 21.91x | 1.09x / 2.23x / 26.12x | 0.05x / 2.79x / 23.18x |
 | Panda / neutral | 1.04x / 1.85x / 20.14x | 0.13x / 3.32x / 19.65x | 1.31x / 2.06x / 22.73x | 0.13x / 3.30x / 19.57x |
 | Talos / neutral | 1.10x / 1.81x / 24.16x | 0.03x / 2.22x / 21.42x | 1.39x / 1.82x / 24.80x | 0.03x / 2.23x / 21.66x |
+
+\* The `P` component for frame velocity/acceleration is not a like-for-like
+comparison: it compares an all-frame Articulus update with one Pinocchio frame
+getter. The `S` and `C` components compare all-frame Articulus paths with each
+other.
 
 ### Kinematics speed-ups: Jacobians
 
