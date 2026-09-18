@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/detail/validation.hpp>
 #include <articulus/math/constants.hpp>
 #include <articulus/model/model.hpp>
 
@@ -35,9 +36,11 @@ namespace articulus
                 = has_lower ? lower : (has_upper ? upper - unbounded_range : -unbounded_range);
             const T sampled_upper
                 = has_upper ? upper : (has_lower ? lower + unbounded_range : unbounded_range);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (!(sampled_lower <= sampled_upper)) {
                 throw std::invalid_argument("Articulus configuration limits are invalid");
             }
+#endif
             return std::uniform_real_distribution<T>(sampled_lower, sampled_upper)(generator);
         }
 
@@ -52,10 +55,12 @@ namespace articulus
             if (has_upper_configuration_limit(upper)) {
                 sampled_upper = std::min(sampled_upper, upper);
             }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (!(sampled_lower <= sampled_upper)) {
                 throw std::invalid_argument(
                     "Articulus angular configuration limits do not intersect [-pi, pi]");
             }
+#endif
             return std::uniform_real_distribution<T>(sampled_lower, sampled_upper)(generator);
         }
 
@@ -146,6 +151,12 @@ namespace articulus
     template <class T>
     void integrate(const Model<T>& model, const T* q, const T* v, T dt, T* q_next)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_finite(dt, "integration timestep");
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv()), "v input");
+        detail::require_buffer(q_next, static_cast<std::size_t>(model.nq()), "q output");
+#endif
         integrate(model.view(), q, v, dt, q_next);
     }
 
@@ -169,6 +180,12 @@ namespace articulus
     void interpolate(
         const Model<T>& model, const T* q_from, const T* q_to, T alpha, T* q_interpolated)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_finite(alpha, "interpolation parameter");
+        detail::require_buffer(q_from, static_cast<std::size_t>(model.nq()), "q_from input");
+        detail::require_buffer(q_to, static_cast<std::size_t>(model.nq()), "q_to input");
+        detail::require_buffer(q_interpolated, static_cast<std::size_t>(model.nq()), "q output");
+#endif
         interpolate(model.view(), q_from, q_to, alpha, q_interpolated);
     }
 
@@ -186,6 +203,11 @@ namespace articulus
 
     template <class T> void difference(const Model<T>& model, const T* q_from, const T* q_to, T* v)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_buffer(q_from, static_cast<std::size_t>(model.nq()), "q_from input");
+        detail::require_buffer(q_to, static_cast<std::size_t>(model.nq()), "q_to input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv()), "v output");
+#endif
         difference(model.view(), q_from, q_to, v);
     }
 
@@ -209,6 +231,10 @@ namespace articulus
 
     template <class T> T distance(const Model<T>& model, const T* q_from, const T* q_to)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_buffer(q_from, static_cast<std::size_t>(model.nq()), "q_from input");
+        detail::require_buffer(q_to, static_cast<std::size_t>(model.nq()), "q_to input");
+#endif
         return distance(model.view(), q_from, q_to);
     }
 
@@ -239,7 +265,13 @@ namespace articulus
         }
     }
 
-    template <class T> void neutral(const Model<T>& model, T* q) { neutral(model.view(), q); }
+    template <class T> void neutral(const Model<T>& model, T* q)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q output");
+#endif
+        neutral(model.view(), q);
+    }
 
     // Initialize every joint at its zero state. This ignores configuration
     // limits; finite scalar limits are handled by neutral() instead. Group
@@ -255,7 +287,13 @@ namespace articulus
         }
     }
 
-    template <class T> void zero(const Model<T>& model, T* q) { zero(model.view(), q); }
+    template <class T> void zero(const Model<T>& model, T* q)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q output");
+#endif
+        zero(model.view(), q);
+    }
 
     // Sample a valid configuration. Finite scalar limits are honored. Since
     // an unbounded Euclidean coordinate has no uniform distribution, its
@@ -267,12 +305,14 @@ namespace articulus
     void random_configuration(
         const ModelView<T>& model, Generator& generator, T* q, T unbounded_range = T(1))
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if (model.nq > 0 && q == nullptr) {
             throw std::invalid_argument("Articulus random configuration requires an output");
         }
         if (!(unbounded_range > T(0)) || !std::isfinite(unbounded_range)) {
             throw std::invalid_argument("Articulus unbounded random range must be positive");
         }
+#endif
         for (int i = 0; i < model.njoints; ++i) {
             const int qi = model.q_index[i];
             if (qi >= 0) {
@@ -292,6 +332,9 @@ namespace articulus
     void random_configuration(
         const Model<T>& model, Generator& generator, T* q, T unbounded_range = T(1))
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q output");
+#endif
         random_configuration(model.view(), generator, q, unbounded_range);
     }
 
@@ -339,6 +382,10 @@ namespace articulus
     bool is_configuration_valid(
         const Model<T>& model, const T* q, T tolerance = T(10) * math::constants<T>::sqrt_epsilon)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
+        detail::require_finite_nonnegative(tolerance, "configuration validity tolerance");
+#endif
         return is_configuration_valid(model.view(), q, tolerance);
     }
 

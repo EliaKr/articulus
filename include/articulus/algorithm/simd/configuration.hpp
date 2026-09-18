@@ -24,31 +24,31 @@ namespace articulus::simd
             || std::is_same_v<Joint, Translation3Joint<T>> || std::is_same_v<Joint, ScrewJoint<T>>
             || std::is_same_v<Joint, CylindricalJoint<T>>;
 
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         template <class T, int Width>
         void validate_buffers(const Workspace<T, Width>& workspace, const T* q, const T* v,
             T* q_output, bool requires_velocity)
         {
-            if (workspace.batch_size() > 0 && workspace.model().nq() > 0
-                && (q == nullptr || q_output == nullptr)) {
-                throw std::invalid_argument("SIMD configuration q buffer is null");
-            }
-            if (requires_velocity && workspace.batch_size() > 0 && workspace.model().nv() > 0
-                && v == nullptr) {
-                throw std::invalid_argument("SIMD configuration v buffer is null");
+            const std::size_t batch_size = static_cast<std::size_t>(workspace.batch_size());
+            articulus::detail::require_buffer(
+                q, static_cast<std::size_t>(workspace.model().nq()) * batch_size, "q input");
+            articulus::detail::require_buffer(q_output,
+                static_cast<std::size_t>(workspace.model().nq()) * batch_size, "q output");
+            if (requires_velocity) {
+                articulus::detail::require_buffer(
+                    v, static_cast<std::size_t>(workspace.model().nv()) * batch_size, "v input");
             }
         }
-
         template <class T, int Width>
-        void validate_input_buffers(
-            const Workspace<T, Width>& workspace, const T* q_from, const T* q_to, T* output)
+        void validate_input_buffers(const Workspace<T, Width>& workspace, const T* q_from,
+            const T* q_to, T* output, std::size_t output_count)
         {
-            if (workspace.batch_size() > 0 && workspace.model().nq() > 0
-                && (q_from == nullptr || q_to == nullptr)) {
-                throw std::invalid_argument("SIMD configuration q buffer is null");
-            }
-            if (workspace.batch_size() > 0 && output == nullptr) {
-                throw std::invalid_argument("SIMD configuration output buffer is null");
-            }
+            const std::size_t batch_size = static_cast<std::size_t>(workspace.batch_size());
+            const std::size_t q_count
+                = static_cast<std::size_t>(workspace.model().nq()) * batch_size;
+            articulus::detail::require_buffer(q_from, q_count, "q_from input");
+            articulus::detail::require_buffer(q_to, q_count, "q_to input");
+            articulus::detail::require_buffer(output, output_count, "configuration output");
         }
 
         template <class T, int Width>
@@ -58,6 +58,7 @@ namespace articulus::simd
                 throw std::invalid_argument("SIMD workspace belongs to a different model");
             }
         }
+#endif
 
         template <class T, int Width>
         void load_joint(const T* source, int coordinate, int batch_size, int base,
@@ -298,8 +299,11 @@ namespace articulus::simd
     void integrate(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         T dt, T* q_next)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_finite(dt, "integration timestep");
         detail::validate_model_workspace(model, workspace);
         detail::validate_buffers(workspace, q, v, q_next, true);
+#endif
         const int batch_size = workspace.batch_size();
         const int first_tail = batch_size - batch_size % Width;
         workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
@@ -336,14 +340,18 @@ namespace articulus::simd
             detail::scatter_scalar_configuration(
                 next_lane.data(), batch_size, environment, model.nq(), q_next);
         }
+        workspace.invalidate_body_state();
     }
 
     template <class T, int Width = native_width_v<T>>
     void difference(
         const Model<T>& model, Workspace<T, Width>& workspace, const T* q_from, const T* q_to, T* v)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_model_workspace(model, workspace);
-        detail::validate_input_buffers(workspace, q_from, q_to, v);
+        detail::validate_input_buffers(workspace, q_from, q_to, v,
+            static_cast<std::size_t>(model.nv()) * workspace.batch_size());
+#endif
         const int batch_size = workspace.batch_size();
         const int first_tail = batch_size - batch_size % Width;
         workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
@@ -383,8 +391,12 @@ namespace articulus::simd
     void interpolate(const Model<T>& model, Workspace<T, Width>& workspace, const T* q_from,
         const T* q_to, T alpha, T* q_interpolated)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_finite(alpha, "interpolation parameter");
         detail::validate_model_workspace(model, workspace);
-        detail::validate_input_buffers(workspace, q_from, q_to, q_interpolated);
+        detail::validate_input_buffers(workspace, q_from, q_to, q_interpolated,
+            static_cast<std::size_t>(model.nq()) * workspace.batch_size());
+#endif
         const int batch_size = workspace.batch_size();
         const int first_tail = batch_size - batch_size % Width;
         workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
@@ -422,14 +434,18 @@ namespace articulus::simd
             detail::scatter_scalar_configuration(
                 output.data(), batch_size, environment, model.nq(), q_interpolated);
         }
+        workspace.invalidate_body_state();
     }
 
     template <class T, int Width = native_width_v<T>>
     void distance(const Model<T>& model, Workspace<T, Width>& workspace, const T* q_from,
         const T* q_to, T* output)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_model_workspace(model, workspace);
-        detail::validate_input_buffers(workspace, q_from, q_to, output);
+        detail::validate_input_buffers(
+            workspace, q_from, q_to, output, static_cast<std::size_t>(workspace.batch_size()));
+#endif
         const int batch_size = workspace.batch_size();
         const int first_tail = batch_size - batch_size % Width;
         workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
@@ -471,8 +487,10 @@ namespace articulus::simd
     template <class T, int Width = native_width_v<T>>
     void zero(const Model<T>& model, Workspace<T, Width>& workspace, T* q)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_model_workspace(model, workspace);
         detail::validate_buffers(workspace, q, static_cast<const T*>(nullptr), q, false);
+#endif
         const int batch_size = workspace.batch_size();
         const int first_tail = batch_size - batch_size % Width;
         workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
@@ -500,13 +518,16 @@ namespace articulus::simd
             detail::scatter_scalar_configuration(
                 output.data(), batch_size, environment, model.nq(), q);
         }
+        workspace.invalidate_body_state();
     }
 
     template <class T, int Width = native_width_v<T>>
     void neutral(const Model<T>& model, Workspace<T, Width>& workspace, T* q)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_model_workspace(model, workspace);
         detail::validate_buffers(workspace, q, static_cast<const T*>(nullptr), q, false);
+#endif
         const int batch_size = workspace.batch_size();
         const int first_tail = batch_size - batch_size % Width;
         workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
@@ -534,33 +555,41 @@ namespace articulus::simd
             detail::scatter_scalar_configuration(
                 output.data(), batch_size, environment, model.nq(), q);
         }
+        workspace.invalidate_body_state();
     }
 
     template <class T, int Width = native_width_v<T>, class Generator>
     void random_configuration(const Model<T>& model, Workspace<T, Width>& workspace,
         Generator& generator, T* q, T unbounded_range = T(1))
     {
-        if (workspace.batch_size() > 0 && model.nq() > 0 && q == nullptr) {
-            throw std::invalid_argument("SIMD random configuration q buffer is null");
-        }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_model_workspace(model, workspace);
+        articulus::detail::require_buffer(
+            q, static_cast<std::size_t>(model.nq()) * workspace.batch_size(), "q output");
+        articulus::detail::require_finite_positive(unbounded_range, "unbounded random range");
+#endif
         for (int environment = 0; environment < workspace.batch_size(); ++environment) {
             std::vector<T> q_lane(static_cast<std::size_t>(model.nq()));
             articulus::random_configuration(model, generator, q_lane.data(), unbounded_range);
             detail::scatter_scalar_configuration(
                 q_lane.data(), workspace.batch_size(), environment, model.nq(), q);
         }
+        workspace.invalidate_body_state();
     }
 
     template <class T, int Width = native_width_v<T>>
     void is_configuration_valid(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         std::uint8_t* output, T tolerance = T(10) * math::constants<T>::sqrt_epsilon)
     {
-        if (workspace.batch_size() > 0 && model.nq() > 0 && q == nullptr) {
-            throw std::invalid_argument("SIMD validity q buffer is null");
-        }
-        if (workspace.batch_size() > 0 && output == nullptr) {
-            throw std::invalid_argument("SIMD validity output buffer is null");
-        }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_model_workspace(model, workspace);
+        articulus::detail::require_buffer(
+            q, static_cast<std::size_t>(model.nq()) * workspace.batch_size(), "q input");
+        articulus::detail::require_buffer(output, static_cast<std::size_t>(workspace.batch_size()),
+            "configuration validity output");
+        articulus::detail::require_finite_nonnegative(
+            tolerance, "configuration validity tolerance");
+#endif
         const int first_tail = workspace.batch_size() - workspace.batch_size() % Width;
         workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
             const int base = packed_robot * Width;

@@ -57,9 +57,11 @@ namespace articulus::simd::detail
 
             {
                 std::lock_guard<std::mutex> lock(mutex_);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
                 if (running_) {
                     throw std::logic_error("SIMD workspace execution is already in progress");
                 }
+#endif
                 task_ = std::forward<Function>(function);
                 job_count_ = count;
                 next_job_.store(0, std::memory_order_relaxed);
@@ -240,8 +242,66 @@ namespace articulus::simd
         int packed_batch_size() const { return packed_batch_size_; }
         int thread_count() const { return thread_pool_.thread_count(); }
 
+        bool has_body_poses() const { return body_poses_valid_; }
+        bool has_frame_poses() const { return frame_poses_valid_; }
+        bool has_body_velocities() const { return body_velocities_valid_; }
+        bool has_frame_velocities() const { return frame_velocities_valid_; }
+        bool has_body_accelerations() const { return body_accelerations_valid_; }
+        bool has_frame_accelerations() const { return frame_accelerations_valid_; }
+
+        void mark_body_poses()
+        {
+            body_poses_valid_ = true;
+            frame_poses_valid_ = false;
+            body_velocities_valid_ = false;
+            frame_velocities_valid_ = false;
+            body_accelerations_valid_ = false;
+            frame_accelerations_valid_ = false;
+        }
+
+        void mark_frame_poses() { frame_poses_valid_ = true; }
+
+        void mark_body_velocities()
+        {
+            body_poses_valid_ = true;
+            body_velocities_valid_ = true;
+            frame_poses_valid_ = false;
+            frame_velocities_valid_ = false;
+            body_accelerations_valid_ = false;
+            frame_accelerations_valid_ = false;
+        }
+
+        void mark_frame_velocities() { frame_velocities_valid_ = true; }
+
+        void mark_body_accelerations()
+        {
+            body_poses_valid_ = true;
+            body_velocities_valid_ = true;
+            body_accelerations_valid_ = true;
+            frame_poses_valid_ = false;
+            frame_velocities_valid_ = false;
+            frame_accelerations_valid_ = false;
+        }
+
+        void mark_frame_accelerations() { frame_accelerations_valid_ = true; }
+
+        void invalidate_body_state()
+        {
+            body_poses_valid_ = false;
+            frame_poses_valid_ = false;
+            body_velocities_valid_ = false;
+            frame_velocities_valid_ = false;
+            body_accelerations_valid_ = false;
+            frame_accelerations_valid_ = false;
+        }
+
         template <class Function> void parallel_for(int count, Function&& function) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (count < 0) {
+                throw std::invalid_argument("SIMD parallel-for count cannot be negative");
+            }
+#endif
             thread_pool_.parallel_for(count, std::forward<Function>(function));
         }
 
@@ -369,17 +429,21 @@ namespace articulus::simd
     private:
         static int checked_packed_batch_size(int batch_size)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (batch_size < 0) {
                 throw std::invalid_argument("SIMD batch size cannot be negative");
             }
+#endif
             return (batch_size + Width - 1) / Width;
         }
 
         static int checked_thread_count(int requested, int packed_batch_size)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (requested < 0) {
                 throw std::invalid_argument("SIMD thread count cannot be negative");
             }
+#endif
             const int hardware_threads = static_cast<int>(std::thread::hardware_concurrency());
             const int automatic_threads = hardware_threads > 0 ? hardware_threads : 1;
             const int selected = requested == 0 ? automatic_threads : requested;
@@ -428,9 +492,12 @@ namespace articulus::simd
         SpatialMotion<T> express_body_motion(const std::vector<SpatialMotion<pack_type>>& motions,
             int body, int robot, ReferenceFrame reference, const char* label) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_valid_reference_frame(reference);
             if (body < 0 || body >= model_->num_bodies() || robot < 0 || robot >= batch_size_) {
                 throw std::out_of_range(std::string("Invalid SIMD body ") + label + " index");
             }
+#endif
             const int packed_robot = robot / Width;
             const int lane = robot % Width;
             const auto& packed = motions[body_index(body, packed_robot)];
@@ -445,9 +512,12 @@ namespace articulus::simd
         SpatialMotion<T> express_frame_motion(const std::vector<SpatialMotion<pack_type>>& motions,
             int frame, int robot, ReferenceFrame reference, const char* label) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_valid_reference_frame(reference);
             if (frame < 0 || frame >= model_->num_frames() || robot < 0 || robot >= batch_size_) {
                 throw std::out_of_range(std::string("Invalid SIMD frame ") + label + " index");
             }
+#endif
             const int packed_robot = robot / Width;
             const int lane = robot % Width;
             const auto& packed = motions[frame_index(frame, packed_robot)];
@@ -465,14 +535,16 @@ namespace articulus::simd
         SE3<T> scalar_pose(const std::vector<packed_pose_type>& poses, int count, int index,
             int robot, const char* label) const
         {
+            const int packed_robot = robot / Width;
+            const int lane = robot % Width;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (index < 0 || index >= count || robot < 0) {
                 throw std::out_of_range(std::string("Invalid SIMD ") + label + " pose index");
             }
-            const int packed_robot = robot / Width;
-            const int lane = robot % Width;
             if (robot >= batch_size_ || packed_robot >= packed_batch_size_) {
                 throw std::out_of_range(std::string("Invalid SIMD ") + label + " pose index");
             }
+#endif
             const auto& packed = poses[static_cast<std::size_t>(packed_robot) * count + index];
             Mat3<T> rotation;
             const Mat3<pack_type>& packed_rotation = packed.rotation.matrix();
@@ -530,6 +602,12 @@ namespace articulus::simd
         std::vector<pack_type> articulated_D_factor_;
         std::vector<pack_type> articulated_D_inverse_scalar_;
         std::vector<pack_type> articulated_u_;
+        bool body_poses_valid_ { false };
+        bool frame_poses_valid_ { false };
+        bool body_velocities_valid_ { false };
+        bool frame_velocities_valid_ { false };
+        bool body_accelerations_valid_ { false };
+        bool frame_accelerations_valid_ { false };
         mutable detail::ThreadPool thread_pool_;
     };
 

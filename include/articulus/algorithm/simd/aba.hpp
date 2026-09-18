@@ -8,11 +8,26 @@ namespace articulus::simd
     // Compute forward dynamics for every robot in the batch. Generalized
     // vectors use coordinate-major, robot-fastest storage. External forces
     // use body-major, robot-fastest storage and are expressed in body frames.
-    template <class T, int Width = native_width_v<T>>
-    void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+    template <bool Validate, class T, int Width>
+    void aba_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const SpatialForce<T>* external_forces, T* a)
     {
-        detail::validate_aba_buffers(model, workspace, q, v, tau, a);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        if constexpr (Validate) {
+            detail::validate_workspace(model, workspace);
+            articulus::detail::require_buffer(
+                q, static_cast<std::size_t>(workspace.batch_size()) * model.nq(), "q input");
+            articulus::detail::require_buffer(
+                v, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "v input");
+            articulus::detail::require_buffer(
+                tau, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "tau input");
+            articulus::detail::require_buffer(
+                a, static_cast<std::size_t>(workspace.batch_size()) * model.nv(), "a output");
+        }
+#else
+        (void)Validate;
+#endif
+        workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, workspace, q);
 
         using P = Pack<T, Width>;
@@ -86,8 +101,7 @@ namespace articulus::simd
                     const P tolerance = P(math::constants<T>::epsilon * T(128))
                         * select(magnitude > P(T(1)), magnitude, P(T(1)));
                     if (detail::any_mask(!(joint_inertia_scalar > tolerance))) {
-                        throw std::runtime_error(
-                            "SIMD ABA joint-space inertia is not positive definite");
+                        throw std::domain_error("ABA joint-space inertia is not positive definite");
                     }
                     const P inverse = P(T(1)) / joint_inertia_scalar;
                     workspace.articulated_D_inverse_scalar_data()[index] = inverse;
@@ -232,6 +246,16 @@ namespace articulus::simd
         });
     }
 
+    // The raw workspace entry point retains boundary validation. Batch and
+    // BatchView already validate their storage and ownership when constructed,
+    // so their hot path goes directly through the unchecked implementation.
+    template <class T, int Width = native_width_v<T>>
+    void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* tau, const SpatialForce<T>* external_forces, T* a)
+    {
+        aba_impl<true>(model, workspace, q, v, tau, external_forces, a);
+    }
+
     template <class T, int Width = native_width_v<T>>
     void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, T* a)
@@ -242,14 +266,15 @@ namespace articulus::simd
     template <class T, int Width = native_width_v<T>>
     void aba(const Model<T>& model, Batch<T, Width>& batch)
     {
-        aba(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.tau_data(),
+        aba_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.tau_data(),
             batch.external_forces_data(), batch.a_data());
+        batch.mark_generalized_accelerations();
     }
 
     template <class T, int Width = native_width_v<T>>
     void aba(const Model<T>& model, BatchView<T, Width>& batch)
     {
-        aba(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.tau_data(),
+        aba_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.tau_data(),
             batch.external_forces_data(), batch.a_data());
     }
 

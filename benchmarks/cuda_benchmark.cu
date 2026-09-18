@@ -161,6 +161,8 @@ namespace
         std::cout << "\n"
                   << label << " [pose=" << pose << "] (" << host_model.nv() << " DoF, "
                   << host_model.num_bodies() << " bodies)\n"
+                  << "runtime validation: " << (ARTICULUS_ENABLE_RUNTIME_VALIDATION ? "on" : "off")
+                  << '\n'
                   << "backend   robots    algorithm           mode       time\n";
 
         double checksum = 0.0;

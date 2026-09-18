@@ -44,6 +44,19 @@ namespace articulus_test
         expect(threw, message);
     }
 
+    template <class Exception, class Function>
+    void expect_throws_as(Function&& function, const std::string& message)
+    {
+        bool correct_exception = false;
+        try {
+            function();
+        } catch (const Exception&) {
+            correct_exception = true;
+        } catch (...) {
+        }
+        expect(correct_exception, message);
+    }
+
     template <class Function>
     void expect_parse_failure(Function&& function, const std::string& message)
     {

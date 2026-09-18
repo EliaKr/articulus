@@ -147,6 +147,7 @@ namespace articulus::simd::detail
                 packed.translation.z.lane(lane) } };
     }
 
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
     template <class T, int Width>
     void validate_workspace(const Model<T>& model, const Workspace<T, Width>& workspace)
     {
@@ -160,10 +161,10 @@ namespace articulus::simd::detail
         const Model<T>& model, const Workspace<T, Width>& workspace, const T* q)
     {
         validate_workspace(model, workspace);
-        if (workspace.batch_size() > 0 && model.nq() > 0 && q == nullptr) {
-            throw std::invalid_argument("SIMD FK q buffer is null");
-        }
+        articulus::detail::require_buffer(
+            q, static_cast<std::size_t>(model.nq()) * workspace.batch_size(), "q input");
     }
+#endif
 
     template <class T, int Width>
     void compute_dynamics_kinematics(

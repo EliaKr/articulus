@@ -189,43 +189,7 @@ namespace articulus::simd::detail
             matrix, dimension, factor, [](P value) { return math::sqrt(value); },
             [tolerance](P value) { return !any_mask(!(value > tolerance)); });
         if (!valid) {
-            throw std::runtime_error("SIMD ABA joint-space inertia is not positive definite");
-        }
-    }
-
-    template <class T, int Width>
-    void validate_dynamics_workspace(const Model<T>& model, const Workspace<T, Width>& workspace)
-    {
-        if (&model != &workspace.model()) {
-            throw std::invalid_argument("SIMD workspace belongs to a different model");
-        }
-    }
-
-    template <class T, int Width>
-    void validate_rnea_buffers(const Model<T>& model, const Workspace<T, Width>& workspace,
-        const T* q, const T* v, const T* a, T* tau)
-    {
-        validate_dynamics_workspace(model, workspace);
-        if (workspace.batch_size() > 0 && model.nq() > 0 && q == nullptr) {
-            throw std::invalid_argument("SIMD RNEA q buffer is null");
-        }
-        if (workspace.batch_size() > 0 && model.nv() > 0
-            && (v == nullptr || a == nullptr || tau == nullptr)) {
-            throw std::invalid_argument("SIMD RNEA tangent buffer is null");
-        }
-    }
-
-    template <class T, int Width>
-    void validate_aba_buffers(const Model<T>& model, const Workspace<T, Width>& workspace,
-        const T* q, const T* v, const T* tau, T* a)
-    {
-        validate_dynamics_workspace(model, workspace);
-        if (workspace.batch_size() > 0 && model.nq() > 0 && q == nullptr) {
-            throw std::invalid_argument("SIMD ABA q buffer is null");
-        }
-        if (workspace.batch_size() > 0 && model.nv() > 0
-            && (v == nullptr || tau == nullptr || a == nullptr)) {
-            throw std::invalid_argument("SIMD ABA tangent buffer is null");
+            throw std::domain_error("ABA joint-space inertia is not positive definite");
         }
     }
 

@@ -305,6 +305,9 @@ namespace articulus::cuda
 
     template <class T> void aba(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
@@ -321,6 +324,8 @@ namespace articulus::cuda
             batch.q_data(), batch.v_data(), batch.tau_data(), batch.external_forces_device(),
             batch.a_data());
         detail::check(cudaGetLastError(), "aba kernel launch");
+        batch.invalidate_computed_state();
+        batch.mark_generalized_accelerations();
     }
 
     template void aba<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);

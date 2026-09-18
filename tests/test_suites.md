@@ -82,6 +82,22 @@ Source: [`core/configuration_tests.cpp`](core/configuration_tests.cpp)
   one-sided limits, principal-angle manifolds, invalid quaternions, and empty
   models.
 
+### Error and input validation
+
+Source: [`core/error_tests.cpp`](core/error_tests.cpp)
+
+- `test_null_and_nonfinite_inputs` checks rejection of null buffers for
+  non-empty scalar operations and non-finite integration, interpolation,
+  random-sampling, and validity parameters, plus invalid reference-frame
+  values.
+- `test_workspace_state_and_indices` checks model/workspace ownership,
+  workspace lifecycle prerequisites, invalid indices, malformed batch state and
+  workspace dimensions, and the scalar ABA domain-error contract for singular
+  inertia.
+- `test_predicates_and_model_metadata` checks the distinction between a
+  validity predicate returning `false` for bad values and exceptions for bad
+  arguments, plus validation of frame names, gravity, and joint limits.
+
 ### Randomized and property-style CPU tests
 
 #### Manifolds and spatial identities
@@ -182,6 +198,17 @@ Source: [`simd/batch_size_tests.cpp`](simd/batch_size_tests.cpp)
   kinematics, dynamics, configuration algorithms, and scalar-reference
   agreement.
 
+### Error and input validation
+
+Source: [`simd/error_tests.cpp`](simd/error_tests.cpp)
+
+- `test_buffers_and_parameters` checks null SIMD buffers, non-finite scalar
+  parameters, invalid reference-frame values, model/workspace ownership, and
+  split frame-operation order.
+- `test_batch_validation_and_download_lifecycle` checks negative thread counts,
+  malformed/non-owning batch storage, and rejection of downloads before the
+  corresponding computation.
+
 ### Representative URDF assets
 
 Source: [`simd/asset_tests.cpp`](simd/asset_tests.cpp)
@@ -254,6 +281,15 @@ Source: [`cuda/batch_size_tests.cu`](cuda/batch_size_tests.cu)
   one-element-tail batches for kinematics, Jacobians, RNEA, ABA, and all CUDA
   configuration entry points, with float/double scalar-reference comparisons.
 
+### Error and input validation
+
+Source: [`cuda/error_tests.cu`](cuda/error_tests.cu)
+
+- `run_cuda_error_tests` checks synchronous validation of CUDA buffers,
+  dimensions, model/batch ownership, launch configuration, non-finite
+  parameters, invalid reference-frame values and indices, split-operation
+  prerequisites, malformed state transfers, and downloads before computation.
+
 ### Representative URDF assets
 
 Source: [`cuda/asset_tests.cu`](cuda/asset_tests.cu)
@@ -274,6 +310,9 @@ Source: [`urdf/parser_tests.cpp`](urdf/parser_tests.cpp)
   duplicate links, invalid roots/cycles, unknown links, unsupported joints,
   invalid axes and limits, unsupported mimic joints, malformed vectors/inertials,
   and missing files.
+
+  Content failures use `std::invalid_argument`; missing-file I/O uses
+  `std::runtime_error`.
 
 ### URDF model and metadata
 

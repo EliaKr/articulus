@@ -17,9 +17,15 @@ namespace articulus::cuda
         template <class T>
         void require_device_buffer(const T* pointer, std::size_t count, const char* name)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (count != 0 && pointer == nullptr) {
                 throw std::invalid_argument(std::string("CUDA ") + name + " buffer is null");
             }
+#else
+            (void)pointer;
+            (void)count;
+            (void)name;
+#endif
         }
 
         template <class T>
@@ -412,10 +418,14 @@ namespace articulus::cuda
         T* q_next, cudaStream_t stream)
     {
         const ModelView<T> view = model.view();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+        articulus::detail::require_finite(dt, "integration timestep");
         require_device_buffer(q, static_cast<std::size_t>(view.nq) * batch.batch_size(), "q input");
         require_device_buffer(v, static_cast<std::size_t>(view.nv) * batch.batch_size(), "v input");
         require_device_buffer(
             q_next, static_cast<std::size_t>(view.nq) * batch.batch_size(), "q output");
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
@@ -431,12 +441,16 @@ namespace articulus::cuda
         T alpha, T* q_interpolated, cudaStream_t stream)
     {
         const ModelView<T> view = model.view();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+        articulus::detail::require_finite(alpha, "interpolation parameter");
         require_device_buffer(
             q_from, static_cast<std::size_t>(view.nq) * batch.batch_size(), "q_from input");
         require_device_buffer(
             q_to, static_cast<std::size_t>(view.nq) * batch.batch_size(), "q_to input");
         require_device_buffer(q_interpolated,
             static_cast<std::size_t>(view.nq) * batch.batch_size(), "interpolation output");
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
@@ -452,12 +466,15 @@ namespace articulus::cuda
         T* v, cudaStream_t stream)
     {
         const ModelView<T> view = model.view();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
         require_device_buffer(
             q_from, static_cast<std::size_t>(view.nq) * batch.batch_size(), "q_from input");
         require_device_buffer(
             q_to, static_cast<std::size_t>(view.nq) * batch.batch_size(), "q_to input");
         require_device_buffer(
             v, static_cast<std::size_t>(view.nv) * batch.batch_size(), "difference output");
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
@@ -473,12 +490,15 @@ namespace articulus::cuda
         T* output, cudaStream_t stream)
     {
         const ModelView<T> view = model.view();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
         require_device_buffer(
             q_from, static_cast<std::size_t>(view.nq) * batch.batch_size(), "q_from input");
         require_device_buffer(
             q_to, static_cast<std::size_t>(view.nq) * batch.batch_size(), "q_to input");
         require_device_buffer(
             output, static_cast<std::size_t>(batch.batch_size()), "distance output");
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
@@ -493,8 +513,11 @@ namespace articulus::cuda
     void zero(const DeviceModel<T>& model, Batch<T>& batch, T* q, cudaStream_t stream)
     {
         const ModelView<T> view = model.view();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
         require_device_buffer(
             q, static_cast<std::size_t>(view.nq) * batch.batch_size(), "q output");
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
@@ -509,8 +532,11 @@ namespace articulus::cuda
     void neutral(const DeviceModel<T>& model, Batch<T>& batch, T* q, cudaStream_t stream)
     {
         const ModelView<T> view = model.view();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
         require_device_buffer(
             q, static_cast<std::size_t>(view.nq) * batch.batch_size(), "q output");
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
@@ -526,11 +552,12 @@ namespace articulus::cuda
         T* q, T unbounded_range, cudaStream_t stream)
     {
         const ModelView<T> view = model.view();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+        articulus::detail::require_finite_positive(unbounded_range, "unbounded random range");
         require_device_buffer(
             q, static_cast<std::size_t>(view.nq) * batch.batch_size(), "q output");
-        if (!(unbounded_range > T(0)) || !std::isfinite(unbounded_range)) {
-            throw std::invalid_argument("CUDA unbounded random range must be positive");
-        }
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
@@ -546,12 +573,14 @@ namespace articulus::cuda
         T tolerance, std::uint8_t* output, cudaStream_t stream)
     {
         const ModelView<T> view = model.view();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+        articulus::detail::require_finite_nonnegative(
+            tolerance, "configuration validity tolerance");
         require_device_buffer(q, static_cast<std::size_t>(view.nq) * batch.batch_size(), "q input");
         require_device_buffer(
             output, static_cast<std::size_t>(batch.batch_size()), "configuration validity output");
-        if (!(tolerance >= T(0)) || !std::isfinite(tolerance)) {
-            throw std::invalid_argument("CUDA configuration validity tolerance must be finite");
-        }
+#endif
         if (batch.batch_size() == 0) {
             return;
         }

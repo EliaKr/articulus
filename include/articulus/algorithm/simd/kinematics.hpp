@@ -8,14 +8,14 @@ namespace articulus::simd
     namespace detail
     {
 
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         template <class T, int Width>
         void validate_velocity_buffers(
             const Model<T>& model, const Workspace<T, Width>& workspace, const T* q, const T* v)
         {
             validate_fk_buffers(model, workspace, q);
-            if (workspace.batch_size() > 0 && model.nv() > 0 && v == nullptr) {
-                throw std::invalid_argument("SIMD velocity buffer is null");
-            }
+            articulus::detail::require_buffer(
+                v, static_cast<std::size_t>(model.nv()) * workspace.batch_size(), "v input");
         }
 
         template <class T, int Width>
@@ -23,10 +23,10 @@ namespace articulus::simd
             const Workspace<T, Width>& workspace, const T* q, const T* v, const T* a)
         {
             validate_velocity_buffers(model, workspace, q, v);
-            if (workspace.batch_size() > 0 && model.nv() > 0 && a == nullptr) {
-                throw std::invalid_argument("SIMD acceleration buffer is null");
-            }
+            articulus::detail::require_buffer(
+                a, static_cast<std::size_t>(model.nv()) * workspace.batch_size(), "a input");
         }
+#endif
 
         template <class T, int Width>
         void compute_velocities(const Model<T>& model, Workspace<T, Width>& workspace, const T* v)
@@ -199,7 +199,14 @@ namespace articulus::simd
     void forward_kinematics(
         const Model<T>& model, Workspace<T, Width>& workspace, const T* q, SE3<T>* output = nullptr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_fk_buffers(model, workspace, q);
+        if (output != nullptr) {
+            articulus::detail::require_buffer(output,
+                static_cast<std::size_t>(model.num_bodies()) * workspace.batch_size(),
+                "body pose output");
+        }
+#endif
         const int batch_size = workspace.batch_size();
         const int packed_batch_size = workspace.packed_batch_size();
         workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
@@ -236,6 +243,7 @@ namespace articulus::simd
                 }
             }
         });
+        workspace.mark_body_poses();
     }
 
     // Update only registered frame poses from body poses already computed in
@@ -245,7 +253,17 @@ namespace articulus::simd
     void update_frames(
         const Model<T>& model, Workspace<T, Width>& workspace, SE3<T>* output = nullptr)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
+        if (output != nullptr) {
+            articulus::detail::require_buffer(output,
+                static_cast<std::size_t>(model.num_frames()) * workspace.batch_size(),
+                "frame pose output");
+        }
+        if (workspace.batch_size() > 0 && model.num_frames() > 0 && !workspace.has_body_poses()) {
+            throw std::logic_error("Body poses must be computed before updating frames");
+        }
+#endif
         const int batch_size = workspace.batch_size();
         const int packed_batch_size = workspace.packed_batch_size();
         workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
@@ -265,6 +283,7 @@ namespace articulus::simd
                 }
             }
         });
+        workspace.mark_frame_poses();
     }
 
     // Compute body and frame poses using the same SIMD workspace.
@@ -322,9 +341,18 @@ namespace articulus::simd
         const T* v, SpatialMotion<T>* output = nullptr,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_valid_reference_frame(reference);
         detail::validate_velocity_buffers(model, workspace, q, v);
+        if (output != nullptr) {
+            articulus::detail::require_buffer(output,
+                static_cast<std::size_t>(model.num_bodies()) * workspace.batch_size(),
+                "body velocity output");
+        }
+#endif
         forward_kinematics(model, workspace, q);
         detail::compute_velocities(model, workspace, v);
+        workspace.mark_body_velocities();
         detail::copy_body_motions(model, workspace, workspace.v_data(), output, reference);
     }
 
@@ -332,8 +360,22 @@ namespace articulus::simd
     void update_frame_velocities(const Model<T>& model, Workspace<T, Width>& workspace,
         SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_valid_reference_frame(reference);
         detail::validate_workspace(model, workspace);
+        if (output != nullptr) {
+            articulus::detail::require_buffer(output,
+                static_cast<std::size_t>(model.num_frames()) * workspace.batch_size(),
+                "frame velocity output");
+        }
+        if (workspace.batch_size() > 0 && model.num_frames() > 0
+            && !workspace.has_body_velocities()) {
+            throw std::logic_error(
+                "Body velocities must be computed before updating frame velocities");
+        }
+#endif
         detail::compute_frame_velocities(model, workspace);
+        workspace.mark_frame_velocities();
         detail::copy_frame_motions(model, workspace, workspace.frame_v_data(), output, reference);
     }
 
@@ -351,10 +393,19 @@ namespace articulus::simd
         const T* v, const T* a, SpatialMotion<T>* output = nullptr,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_valid_reference_frame(reference);
         detail::validate_acceleration_buffers(model, workspace, q, v, a);
+        if (output != nullptr) {
+            articulus::detail::require_buffer(output,
+                static_cast<std::size_t>(model.num_bodies()) * workspace.batch_size(),
+                "body acceleration output");
+        }
+#endif
         forward_kinematics(model, workspace, q);
         detail::compute_velocities(model, workspace, v);
         detail::compute_accelerations(model, workspace, a);
+        workspace.mark_body_accelerations();
         detail::copy_body_motions(model, workspace, workspace.a_data(), output, reference);
     }
 
@@ -362,8 +413,22 @@ namespace articulus::simd
     void update_frame_accelerations(const Model<T>& model, Workspace<T, Width>& workspace,
         SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_valid_reference_frame(reference);
         detail::validate_workspace(model, workspace);
+        if (output != nullptr) {
+            articulus::detail::require_buffer(output,
+                static_cast<std::size_t>(model.num_frames()) * workspace.batch_size(),
+                "frame acceleration output");
+        }
+        if (workspace.batch_size() > 0 && model.num_frames() > 0
+            && !workspace.has_body_accelerations()) {
+            throw std::logic_error(
+                "Body accelerations must be computed before updating frame accelerations");
+        }
+#endif
         detail::compute_frame_accelerations(model, workspace);
+        workspace.mark_frame_accelerations();
         detail::copy_frame_motions(model, workspace, workspace.frame_a_data(), output, reference);
     }
 

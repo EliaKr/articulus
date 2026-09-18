@@ -244,6 +244,12 @@ namespace articulus_test::urdf_parser
         expect_parse_failure(
             [] { articulus::urdf::load_file("/articulus/path/that/does/not/exist.urdf"); },
             "missing URDF file must fail");
+        expect_throws_as<std::invalid_argument>(
+            [] { articulus::urdf::parse("<robot><link name=\"base\""); },
+            "malformed URDF content must use invalid_argument");
+        expect_throws_as<std::runtime_error>(
+            [] { articulus::urdf::load_file("/articulus/path/that/does/not/exist.urdf"); },
+            "URDF file I/O failures must use runtime_error");
     }
 
     void run() { test_invalid_urdf_inputs(); }

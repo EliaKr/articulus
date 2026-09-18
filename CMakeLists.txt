@@ -11,6 +11,9 @@ option(ARTICULUS_BUILD_CUDA "Build the native CUDA backend" OFF)
 option(ARTICULUS_BUILD_SIMD_TESTS "Build CPU SIMD batch tests" ON)
 option(ARTICULUS_ENABLE_SLEEF
     "Use the privately linked SLEEF backend for CPU SIMD transcendental math" ON)
+option(ARTICULUS_ENABLE_RUNTIME_VALIDATION
+    "Validate public API inputs and workspace state at runtime (enable for development/debugging)"
+    OFF)
 set(ARTICULUS_CUDA_ARCHITECTURES "native" CACHE STRING
     "CUDA architectures to compile for (native, all, all-major, or a semicolon-separated list)")
 option(ARTICULUS_BUILD_BENCHMARKS "Build Articulus CPU/SIMD/CUDA benchmarks" OFF)
@@ -82,6 +85,9 @@ add_library(articulus::articulus ALIAS articulus)
 
 target_compile_features(articulus INTERFACE cxx_std_17)
 target_link_libraries(articulus INTERFACE Threads::Threads)
+if(ARTICULUS_ENABLE_RUNTIME_VALIDATION)
+    target_compile_definitions(articulus INTERFACE ARTICULUS_ENABLE_RUNTIME_VALIDATION=1)
+endif()
 articulus_apply_release_optimization_flags(articulus INTERFACE)
 target_include_directories(articulus INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -128,6 +134,13 @@ function(articulus_track_public_headers target)
                 "${_articulus_public_headers}")
         endif()
     endforeach()
+endfunction()
+
+# Tests exercise the documented invalid-input behavior. Keep that behavior
+# enabled for test translation units even though the library's default build
+# is optimized for trusted, validated inputs.
+function(articulus_enable_test_validation target)
+    target_compile_definitions(${target} PRIVATE ARTICULUS_ENABLE_RUNTIME_VALIDATION=1)
 endfunction()
 
 if(ARTICULUS_SLEEF_TARGET)
@@ -219,7 +232,7 @@ if(ARTICULUS_BUILD_CUDA)
     message(STATUS "Articulus CUDA architectures: ${CMAKE_CUDA_ARCHITECTURES}")
     enable_language(CUDA)
     find_package(CUDAToolkit REQUIRED)
-    add_library(articulus_cuda STATIC
+    set(_articulus_cuda_sources
         src/cuda/batch.cu
         src/cuda/aba.cu
         src/cuda/configuration.cu
@@ -228,6 +241,7 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/kinematics.cu
         src/cuda/rnea.cu
     )
+    add_library(articulus_cuda STATIC ${_articulus_cuda_sources})
     add_library(articulus::cuda ALIAS articulus_cuda)
     articulus_track_public_headers(articulus_cuda)
     target_compile_features(articulus_cuda PUBLIC cxx_std_17)
@@ -330,7 +344,9 @@ if(ARTICULUS_BUILD_TESTS)
         tests/core/kinematics_tests.cpp
         tests/core/jacobian_tests.cpp
         tests/core/aba_tests.cpp
-        tests/core/configuration_tests.cpp)
+        tests/core/configuration_tests.cpp
+        tests/core/error_tests.cpp)
+    articulus_enable_test_validation(articulus_core_tests)
     articulus_track_public_headers(articulus_core_tests)
     target_link_libraries(articulus_core_tests PRIVATE articulus)
     add_test(NAME articulus_core_tests COMMAND articulus_core_tests)
@@ -340,6 +356,7 @@ if(ARTICULUS_BUILD_TESTS)
         tests/core/property/main.cpp
         tests/core/property/manifold_tests.cpp
         tests/core/property/algorithm_tests.cpp)
+    articulus_enable_test_validation(articulus_core_property_tests)
     articulus_track_public_headers(articulus_core_property_tests)
     target_link_libraries(articulus_core_property_tests PRIVATE articulus)
     add_test(NAME articulus_core_property_tests COMMAND articulus_core_property_tests)
@@ -354,7 +371,9 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/rnea_tests.cpp
             tests/simd/aba_tests.cpp
             tests/simd/batch_tests.cpp
-            tests/simd/batch_size_tests.cpp)
+            tests/simd/batch_size_tests.cpp
+            tests/simd/error_tests.cpp)
+        articulus_enable_test_validation(articulus_simd_tests)
         target_link_libraries(articulus_simd_tests PRIVATE articulus)
         if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
             target_sources(articulus_simd_tests PRIVATE tests/simd/asset_tests.cpp)
@@ -369,6 +388,24 @@ if(ARTICULUS_BUILD_TESTS)
     endif()
 
     if(TARGET articulus_cuda)
+        set(_articulus_cuda_test_target articulus::cuda)
+        if(NOT ARTICULUS_ENABLE_RUNTIME_VALIDATION)
+            # Keep the production CUDA target on the fast unchecked path. The
+            # CUDA error tests need a separate checked backend because the
+            # validation code is compiled into the .cu entry points.
+            add_library(articulus_cuda_test_backend STATIC ${_articulus_cuda_sources})
+            articulus_track_public_headers(articulus_cuda_test_backend)
+            target_compile_features(articulus_cuda_test_backend PUBLIC cxx_std_17)
+            set_target_properties(articulus_cuda_test_backend PROPERTIES
+                CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+            target_compile_options(articulus_cuda_test_backend PUBLIC
+                $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
+            target_compile_definitions(articulus_cuda_test_backend PRIVATE
+                ARTICULUS_ENABLE_RUNTIME_VALIDATION=1)
+            target_link_libraries(articulus_cuda_test_backend PUBLIC articulus CUDA::cudart)
+            set(_articulus_cuda_test_target articulus_cuda_test_backend)
+        endif()
+
         add_executable(articulus_cuda_tests
             tests/cuda/main.cu
             tests/cuda/configuration_tests.cu
@@ -376,8 +413,10 @@ if(ARTICULUS_BUILD_TESTS)
             tests/cuda/model_tests.cu
             tests/cuda/kinematics_tests.cu
             tests/cuda/rnea_tests.cu
-            tests/cuda/batch_size_tests.cu)
-        target_link_libraries(articulus_cuda_tests PRIVATE articulus::cuda)
+            tests/cuda/batch_size_tests.cu
+            tests/cuda/error_tests.cu)
+        articulus_enable_test_validation(articulus_cuda_tests)
+        target_link_libraries(articulus_cuda_tests PRIVATE ${_articulus_cuda_test_target})
         set_target_properties(articulus_cuda_tests PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
         if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
             target_sources(articulus_cuda_tests PRIVATE tests/cuda/asset_tests.cu)
@@ -397,6 +436,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/urdf/parser_tests.cpp
             tests/urdf/model_tests.cpp
             tests/urdf/kinematics_tests.cpp)
+        articulus_enable_test_validation(articulus_urdf_tests)
         articulus_track_public_headers(articulus_urdf_tests)
         target_compile_definitions(articulus_urdf_tests PRIVATE
             ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
@@ -408,6 +448,7 @@ if(ARTICULUS_BUILD_TESTS)
             add_executable(articulus_asset_tests
                 tests/assets/main.cpp
                 tests/assets/algorithm_tests.cpp)
+            articulus_enable_test_validation(articulus_asset_tests)
             articulus_track_public_headers(articulus_asset_tests)
             target_compile_definitions(articulus_asset_tests PRIVATE
                 ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
@@ -423,6 +464,7 @@ if(ARTICULUS_BUILD_TESTS)
                     tests/pinocchio/dynamics_tests.cpp
                     tests/pinocchio/kinematics_tests.cpp
                     tests/pinocchio/manifold_tests.cpp)
+                articulus_enable_test_validation(articulus_pinocchio_tests)
                 articulus_track_public_headers(articulus_pinocchio_tests)
                 target_compile_definitions(articulus_pinocchio_tests PRIVATE
                     ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
@@ -437,6 +479,7 @@ if(ARTICULUS_BUILD_TESTS)
                         articulus_asset_pinocchio_tests
                         tests/assets/pinocchio_main.cpp
                         tests/assets/pinocchio_algorithm_tests.cpp)
+                    articulus_enable_test_validation(articulus_asset_pinocchio_tests)
                     articulus_track_public_headers(articulus_asset_pinocchio_tests)
                     target_compile_definitions(articulus_asset_pinocchio_tests PRIVATE
                         ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")

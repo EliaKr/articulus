@@ -3,6 +3,8 @@
 #include <articulus/model/model.hpp>
 #include <articulus/spatial/matrix6.hpp>
 
+#include <cstddef>
+#include <stdexcept>
 #include <vector>
 
 namespace articulus
@@ -59,8 +61,43 @@ namespace articulus
             articulated_bias(static_cast<std::size_t>(njoints)),
             articulated_D_factor(static_cast<std::size_t>(njoints) * 36),
             articulated_D_inverse_scalar(static_cast<std::size_t>(njoints)),
-            articulated_u(static_cast<std::size_t>(njoints) * 6)
+            articulated_u(static_cast<std::size_t>(njoints) * 6),
+            model_(&model)
         { }
+
+        const Model<T>& model() const { return *model_; }
+
+        bool has_body_poses() const { return body_poses_valid_; }
+        bool has_body_velocities() const { return body_velocities_valid_; }
+        bool has_body_accelerations() const { return body_accelerations_valid_; }
+
+        void mark_body_poses()
+        {
+            body_poses_valid_ = true;
+            body_velocities_valid_ = false;
+            body_accelerations_valid_ = false;
+        }
+
+        void mark_body_velocities()
+        {
+            body_poses_valid_ = true;
+            body_velocities_valid_ = true;
+            body_accelerations_valid_ = false;
+        }
+
+        void mark_body_accelerations()
+        {
+            body_poses_valid_ = true;
+            body_velocities_valid_ = true;
+            body_accelerations_valid_ = true;
+        }
+
+        void invalidate_body_state()
+        {
+            body_poses_valid_ = false;
+            body_velocities_valid_ = false;
+            body_accelerations_valid_ = false;
+        }
 
         SpatialMotion<T>* body_columns(int body)
         {
@@ -114,6 +151,104 @@ namespace articulus
 
         Workspace(const Workspace&) = delete;
         Workspace& operator=(const Workspace&) = delete;
+
+    private:
+        const Model<T>* model_ { };
+        bool body_poses_valid_ { false };
+        bool body_velocities_valid_ { false };
+        bool body_accelerations_valid_ { false };
     };
+
+    namespace detail
+    {
+
+        template <class T>
+        void validate_workspace(const ModelView<T>& model, const Workspace<T>& workspace)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            const bool dimensions_match = workspace.njoints == model.njoints
+                && workspace.nv == model.nv
+                && workspace.pose.size() == static_cast<std::size_t>(model.njoints)
+                && workspace.Xup.size() == static_cast<std::size_t>(model.njoints)
+                && workspace.v.size() == static_cast<std::size_t>(model.njoints)
+                && workspace.a.size() == static_cast<std::size_t>(model.njoints)
+                && workspace.c.size() == static_cast<std::size_t>(model.njoints)
+                && workspace.f.size() == static_cast<std::size_t>(model.njoints)
+                && workspace.frame_pose.size() == static_cast<std::size_t>(model.nframes)
+                && workspace.frame_v.size() == static_cast<std::size_t>(model.nframes)
+                && workspace.frame_a.size() == static_cast<std::size_t>(model.nframes)
+                && workspace.body_jacobian.size()
+                    == static_cast<std::size_t>(model.njoints) * model.nv
+                && workspace.articulated_inertia.size() == static_cast<std::size_t>(model.njoints)
+                && workspace.articulated_U.size() == static_cast<std::size_t>(model.njoints) * 6
+                && workspace.articulated_bias.size() == static_cast<std::size_t>(model.njoints)
+                && workspace.articulated_D_factor.size()
+                    == static_cast<std::size_t>(model.njoints) * 36
+                && workspace.articulated_D_inverse_scalar.size()
+                    == static_cast<std::size_t>(model.njoints)
+                && workspace.articulated_u.size() == static_cast<std::size_t>(model.njoints) * 6;
+            if (!dimensions_match) {
+                throw std::invalid_argument("Workspace dimensions do not match the model");
+            }
+#else
+            (void)model;
+            (void)workspace;
+#endif
+        }
+
+        template <class T>
+        void validate_workspace(const Model<T>& model, const Workspace<T>& workspace)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (&model != &workspace.model()) {
+                throw std::invalid_argument("Workspace belongs to a different model");
+            }
+#else
+            (void)model;
+            (void)workspace;
+#endif
+            validate_workspace(model.view(), workspace);
+        }
+
+        template <class T> void require_body_poses(const Workspace<T>& workspace, int nframes)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (nframes > 0 && !workspace.has_body_poses()) {
+                throw std::logic_error("Body poses must be computed before updating frames");
+            }
+#else
+            (void)workspace;
+            (void)nframes;
+#endif
+        }
+
+        template <class T> void require_body_velocities(const Workspace<T>& workspace, int nframes)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (nframes > 0 && !workspace.has_body_velocities()) {
+                throw std::logic_error(
+                    "Body velocities must be computed before updating frame velocities");
+            }
+#else
+            (void)workspace;
+            (void)nframes;
+#endif
+        }
+
+        template <class T>
+        void require_body_accelerations(const Workspace<T>& workspace, int nframes)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (nframes > 0 && !workspace.has_body_accelerations()) {
+                throw std::logic_error(
+                    "Body accelerations must be computed before updating frame accelerations");
+            }
+#else
+            (void)workspace;
+            (void)nframes;
+#endif
+        }
+
+    } // namespace detail
 
 } // namespace articulus

@@ -139,6 +139,9 @@ namespace articulus::cuda
     template <class T>
     void forward_velocities(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
@@ -154,14 +157,21 @@ namespace articulus::cuda
         forward_velocities_kernel<<<blocks, block_size, 0, stream>>>(
             model.view(), batch.workspace_view(), batch.q_data(), batch.v_data());
         detail::check(cudaGetLastError(), "forward_velocities kernel launch");
+        batch.mark_body_velocities();
     }
 
     template <class T>
     void update_frame_velocities(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.require_body_velocities();
+#endif
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_update_frame_velocities_threads_ == 0) {
@@ -175,6 +185,7 @@ namespace articulus::cuda
         update_frame_velocities_kernel<<<blocks, block_size, 0, stream>>>(
             model.view(), batch.workspace_view());
         detail::check(cudaGetLastError(), "update_frame_velocities kernel launch");
+        batch.mark_frame_velocities();
     }
 
     template <class T>
@@ -187,6 +198,9 @@ namespace articulus::cuda
     template <class T>
     void forward_accelerations(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
@@ -203,15 +217,22 @@ namespace articulus::cuda
         forward_accelerations_kernel<<<blocks, block_size, 0, stream>>>(
             model.view(), batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data());
         detail::check(cudaGetLastError(), "forward_accelerations kernel launch");
+        batch.mark_body_accelerations();
     }
 
     template <class T>
     void update_frame_accelerations(
         const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#endif
         if (batch.batch_size() == 0) {
             return;
         }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.require_body_accelerations();
+#endif
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_update_frame_accelerations_threads_ == 0) {
@@ -225,6 +246,7 @@ namespace articulus::cuda
         update_frame_accelerations_kernel<<<blocks, block_size, 0, stream>>>(
             model.view(), batch.workspace_view());
         detail::check(cudaGetLastError(), "update_frame_accelerations kernel launch");
+        batch.mark_frame_accelerations();
     }
 
     template <class T>

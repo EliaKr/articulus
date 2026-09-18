@@ -240,10 +240,14 @@ The CPU algorithms are:
   joint-space solve, supporting every currently built-in joint with up to six
   velocity coordinates; singular joint-space inertia is reported as an error.
 
-The algorithms assume a valid model and correctly sized input/output storage.
-They overwrite the relevant workspace fields each call. Empty models are valid;
+The public error and invalid-input contract is documented in
+[docs/errors.md](errors.md). Algorithms overwrite the relevant workspace fields
+each call after validating their structural inputs. Empty models are valid;
 callers may pass null state/output pointers when the corresponding dimension or
-output count is zero.
+output count is zero. `ModelView` and other low-level host/device-compatible
+overloads can validate dimensions and null pointers, but cannot verify owning
+object identity or raw-pointer capacity; the owning `Model` overloads add those
+checks where applicable.
 
 Configuration-space algorithms operate on the model's concatenated `q` and `v`
 arrays without a workspace:
