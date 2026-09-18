@@ -118,8 +118,9 @@ scalar CPU reference rows for every selected model; it is not linked into the
 CUDA benchmark. All URDF assets use a valid neutral configuration; Go2 also
 has valid `standing` and `crouched` poses. Select one with `--pose` or run all
 available poses with `--pose all`. Use
-`--merge-fixed off` for a direct comparison against Pinocchio's unmerged URDF
-topology.
+`--merge-fixed on` for the standard comparison against Pinocchio: both loaders
+collapse fixed joints into the articulated model while retaining fixed-link
+frames. Use `--merge-fixed off` only to study the unmerged Articulus topology.
 For floating-root benchmarks, add `--free-floating-base on`; the host
 Pinocchio row then uses a free-flyer too.
 

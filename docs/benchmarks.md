@@ -33,15 +33,15 @@ The host command lines were:
 
 ```sh
 ./build-prebuilt-pinocchio/articulus_rnea_benchmark \
-  --model all --pose all --robots 32 --threads 1 \
+  --model all --pose all --merge-fixed on --robots 32 --threads 1 \
   --warmup 2000 --iterations 10000
 
 ./build-prebuilt-pinocchio/articulus_aba_benchmark \
-  --model all --pose all --robots 32 --threads 1 \
+  --model all --pose all --merge-fixed on --robots 32 --threads 1 \
   --warmup 2000 --iterations 10000
 
 ./build-prebuilt-pinocchio/articulus_kinematics_benchmark \
-  --model all --pose all --robots 32 --threads 1 \
+  --model all --pose all --merge-fixed on --robots 32 --threads 1 \
   --warmup 2000 --iterations 10000
 ```
 
@@ -49,7 +49,7 @@ The CUDA command line was:
 
 ```sh
 ./build-prebuilt-pinocchio/articulus_cuda_benchmark \
-  --model all --pose all --robots 4096 \
+  --model all --pose all --merge-fixed on --robots 4096 \
   --warmup 1000 --iterations 5000
 ```
 
@@ -73,12 +73,17 @@ those transfers/copies. Pinocchio reports compute-only scalar CPU time.
 
 ## Important comparison details
 
-The benchmark commands leave `--merge-fixed` at its default `on` value for the
-Articulus model. Fixed-connected bodies are therefore reduced in the Articulus
-model. Pinocchio loads the URDF independently for its reference rows. The
-comparison is useful for algorithmic performance and numerical checks, but it
-is not a strict same-internal-topology comparison. For a topology-matched
-comparison, repeat the commands with `--merge-fixed off`.
+The benchmark commands explicitly use `--merge-fixed on`. This matches the
+standard Pinocchio URDF loader: fixed joints are not inserted as articulated
+degrees of freedom; their link inertias are attached to the parent articulated
+joint, while fixed-link/joint frames remain available. Articulus likewise
+reduces each fixed-connected component to one articulated body, shifts and
+combines its inertia, and retains removed link names as frames. Therefore the
+reported Articulus and Pinocchio rows use the matching fixed-joint policy.
+
+`--merge-fixed off` is still useful as a separate structural/performance test
+for retaining every URDF link as a model body, but it is not the closer match
+to Pinocchio's standard URDF model.
 
 The benchmark uses the same valid configuration pose for the Articulus and
 Pinocchio state where the corresponding reference row is present. Pinocchio
@@ -314,20 +319,23 @@ The main conclusions from this snapshot are:
   threaded-SIMD study should vary robot count, packed width, and worker count;
   it should report both throughput and the cost of scheduling/thread startup.
 
-## Reproducing a stricter comparison
+## Reproducing the reported comparison
 
-For a direct unmerged-topology comparison, configure a build with the same
-dependencies and run:
+The host command below reproduces the fixed-joint policy used for this report:
 
 ```sh
 ./build-prebuilt-pinocchio/articulus_rnea_benchmark \
-  --model all --pose all --merge-fixed off --robots 32 --threads 1 \
+  --model all --pose all --merge-fixed on --robots 32 --threads 1 \
   --warmup 2000 --iterations 10000
 ```
 
 Repeat the same option set for `articulus_aba_benchmark` and
-`articulus_kinematics_benchmark`. For CUDA, use the same `--merge-fixed off`
+`articulus_kinematics_benchmark`. For CUDA, use the same `--merge-fixed on`
 option and keep the CUDA batch size large enough to amortize launch overhead.
+
+To measure the cost and behavior of retaining the original URDF body graph,
+repeat the runs with `--merge-fixed off`; those results should be labeled as an
+unmerged Articulus topology study rather than as the primary Pinocchio match.
 
 For statistically stronger results, run each executable several times after a
 single warm-up run, record the median and an interval (for example, the 10th

@@ -427,8 +427,10 @@ The arm is a small synthetic 7-DoF model. The Go2 case loads the canonical
 when `ARTICULUS_BUILD_URDF=ON` (the default). Go2 uses valid configurations by
 default and accepts `--pose neutral|standing|crouched|all`; `standing` is the
 default. `all` runs every selected model and pose. Go2 fixed-joint components
-are merged by default; use `--merge-fixed off` to benchmark the original URDF
-topology and compare directly with Pinocchio's unmerged URDF model.
+are merged by default. Use `--merge-fixed on` for the standard Pinocchio
+comparison: Pinocchio's URDF loader also collapses fixed joints into the
+articulated model and retains them as frames. Use `--merge-fixed off` only to
+benchmark the original unmerged Articulus body topology.
 
 To benchmark a floating-root model, add `--free-floating-base on`. This
 synthesizes an `SE(3)` root for URDFs that do not declare one; the base adds
@@ -437,16 +439,16 @@ seven configuration values (`w,x,y,z,tx,ty,tz`) and six tangent values
 
 ```sh
 ./build-bench-go2/articulus_rnea_benchmark --model go2 --pose standing \
-  --robots 32 --merge-fixed off --free-floating-base on
+  --robots 32 --merge-fixed on --free-floating-base on
 ./build-bench-go2/articulus_aba_benchmark --model go2 --pose standing \
-  --robots 32 --merge-fixed off --free-floating-base on
+  --robots 32 --merge-fixed on --free-floating-base on
 ```
 
 With CUDA enabled, use the same flag on the CUDA benchmark:
 
 ```sh
 ./build-bench-cuda/articulus_cuda_benchmark --model go2 --pose standing \
-  --robots 4096 --merge-fixed off --free-floating-base on
+  --robots 4096 --merge-fixed on --free-floating-base on
 ```
 
 The host Pinocchio rows automatically use a free-flyer when this option is
