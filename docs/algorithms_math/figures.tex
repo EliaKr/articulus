@@ -14,9 +14,10 @@ whereas a recursion arrow says in which order information is propagated.
 
 \begin{figure}[ht]
   \centering
-  \begin{tikzpicture}[
+    \begin{tikzpicture}[
       >=Latex,
       axis/.style={->,very thick},
+      translation/.style={->,dashed,gray!70!black},
       pose/.style={->,thick,blue!70!black},
       every node/.style={font=\small}]
     \coordinate (P) at (0,0);
@@ -27,10 +28,11 @@ whereas a recursion arrow says in which order information is propagated.
     \draw[axis,green!55!black] (C) -- ++(-0.35,0.95) node[above] {$y_C$};
     \fill (P) circle (2pt) node[below left=2pt] {$O_P$};
     \fill (C) circle (2pt) node[below right=2pt] {$O_C$};
-    \draw[pose] (C) to[bend left=12]
-      node[midway,above] {$X_{C\to P}=(R_{PC},t_{PC})$} (P);
-    \draw[decorate,decoration={brace,amplitude=5pt,mirror}]
-      (P) -- (C) node[midway,below=8pt] {$t_{PC}$ in frame $P$};
+    \draw[translation] (P) -- (C);
+    \draw[pose] (C) to[bend left=18]
+      node[midway,above=8pt] {$X_{C\to P}=(R_{PC},t_{PC})$} (P);
+    \node[gray!70!black,align=center] at (2.5,-0.38)
+      {$t_{PC}$ (in $P$)};
     \node[align=center] at (2,-1.0)
       {$p_P=R_{PC}p_C+t_{PC}$\\
        child coordinates $\longrightarrow$ parent coordinates};
@@ -58,11 +60,11 @@ whereas a recursion arrow says in which order information is propagated.
     \draw[axis,green!55!black] (C) -- ++(-0.2,0.9) node[above] {$y_C$};
     \fill (P) circle (2pt) node[below left=2pt] {$O_P$};
     \fill (C) circle (2pt) node[below right=2pt] {$O_C$};
-    \draw[dashed] (P) -- (C) node[midway,above] {$r$};
+    \draw[->,dashed,gray!70!black] (P) -- (C)
+      node[midway,above=3pt] {$r$};
+    \draw[motion] (P) -- ++(0.85,0.65) node[right] {$v_P$};
     \draw[motion] (0.0,2.0) arc (180:40:0.42)
       node[right] {$\omega_P$};
-    \draw[motion] (C) ++(0,1.0) -- ++(0.9,0.0)
-      node[right] {$v_P$};
     \node[align=center] at (2.3,-1.0)
       {$\omega_C=E\omega_P,\quad
        v_C=E\bigl(v_P-r\times\omega_P\bigr)$};
@@ -82,7 +84,6 @@ whereas a recursion arrow says in which order information is propagated.
   \begin{tikzpicture}[
       >=Latex,
       body/.style={circle,draw,minimum size=7mm,inner sep=0pt},
-      edge/.style={-,thick},
       support/.style={-,very thick,blue!70!black},
       unrelated/.style={-,thick,gray!55},
       every node/.style={font=\small}]
@@ -93,16 +94,15 @@ whereas a recursion arrow says in which order information is propagated.
     \node[body] (d) at (-1.0,-2.25) {$4$};
     \node[body,fill=blue!10] (e) at (-1.0,-3.4) {$5$};
     \node[body] (f) at (2.5,-2.25) {$6$};
-    \draw[edge] (r)--(a);
+    \draw[support] (r)--(a);
     \draw[unrelated] (r)--(b);
-    \draw[support] (a)--(c);
+    \draw[unrelated] (a)--(c);
     \draw[support] (a)--(d);
     \draw[support] (d)--(e);
     \draw[unrelated] (b)--(f);
     \node[align=left,anchor=west] at (3.2,-1.0)
-      {target body: $5$\\support path: $0\to1\to4\to5$};
-    \draw[->,blue!70!black,thick] (3.15,-2.0) -- (2.65,-2.8)
-      node[midway,right] {only these joints};
+      {target body: $5$\\
+       \textcolor{blue!70!black}{highlighted path}: $0\to1\to4\to5$};
   \end{tikzpicture}
   \caption{A target Jacobian or target-frame query needs the target support
   path. The unrelated branch may be skipped unless a full-tree cache is
@@ -118,20 +118,20 @@ whereas a recursion arrow says in which order information is propagated.
       >=Latex,
       pass/.style={rounded corners,draw,minimum width=31mm,minimum height=9mm,
                    align=center,fill=blue!7},
-      arrow/.style={->,very thick,blue!70!black},
+      arrow/.style={->,very thick,blue!70!black,shorten >=2pt,shorten <=2pt},
       every node/.style={font=\small}]
     \node[pass] (r1) at (0,0) {root data};
     \node[pass] (r2) at (4.1,0) {body motion\\and bias};
     \node[pass] (r3) at (8.2,0) {joint outputs};
-    \draw[arrow] (r1)--node[above]{forward} (r2);
-    \draw[arrow] (r2)--node[above]{backward} (r3);
+    \draw[arrow] (r1.east)--node[above=6pt]{forward} (r2.west);
+    \draw[arrow] (r2.east)--node[above=6pt]{backward} (r3.west);
     \node[align=center] at (2.05,-1.0)
       {RNEA\\propagate $V,A,F$ forward, then $F$ backward};
     \node[pass] (a1) at (0,-2.3) {link inertias\\and bias forces};
     \node[pass] (a2) at (4.1,-2.3) {articulated\\inertia elimination};
     \node[pass] (a3) at (8.2,-2.3) {accelerations\\forward};
-    \draw[arrow] (a1)--node[above]{backward} (a2);
-    \draw[arrow] (a2)--node[above]{forward} (a3);
+    \draw[arrow] (a1.east)--node[above=6pt]{backward} (a2.west);
+    \draw[arrow] (a2.east)--node[above=6pt]{forward} (a3.west);
     \node[align=center] at (2.05,-3.3)
       {ABA\\reduce children, then recover accelerations};
   \end{tikzpicture}

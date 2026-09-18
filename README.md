@@ -1,5 +1,9 @@
 # Articulus Dynamics
 
+<p align="center">
+  <img src="docs/assets/articulus_logo.png" alt="Articulus Dynamics" width="760">
+</p>
+
 Articulus Dynamics is a dependency-light rigid-body dynamics and kinematics library
 intended for low-latency CPU execution and batched CPU/CUDA execution.
 
@@ -305,3 +309,7 @@ batch Jacobian storage is allocated only when a batched Jacobian is requested.
 Single-robot algorithm calls consistently place arguments in the order
 `model, workspace, inputs, outputs`. CUDA calls use the analogous
 `model, batch, inputs, outputs` order, with the optional stream last.
+
+<p align="center">
+  <img src="docs/assets/articulus_logo_small.png" alt="Articulus logo mark" height="110">
+</p>

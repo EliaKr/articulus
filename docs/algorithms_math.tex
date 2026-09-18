@@ -4,6 +4,7 @@
 \usepackage{amsmath,amssymb,mathtools}
 \usepackage{booktabs,longtable,array}
 \usepackage{xcolor}
+\usepackage{graphicx}
 \usepackage{listings}
 \usepackage{microtype}
 \usepackage{enumitem}
@@ -47,7 +48,22 @@
 
 \begin{document}
 
-\maketitle
+\begin{titlepage}
+  \centering
+  \vspace*{12mm}
+  \includegraphics[width=0.92\textwidth]{assets/articulus_logo.png}\par
+  \vspace{18mm}
+  {\Huge\bfseries The Mathematics of Articulus\par}
+  \vspace{5mm}
+  {\Large Spatial Algebra, Lie Groups, Kinematics, Jacobians, and
+  Rigid-Body Dynamics\par}
+  \vfill
+  \includegraphics[height=22mm]{assets/articulus_logo_small.png}\par
+  \vspace{8mm}
+  {\large Articulus technical documentation\par}
+  \vspace{3mm}
+  {\large\today\par}
+\end{titlepage}
 \tableofcontents
 \clearpage
 
@@ -56,7 +72,8 @@ This document develops the mathematics implemented by Articulus from basic
 linear algebra upward. It introduces rotations and rigid transformations,
 spatial motion and force vectors, articulated-body inertias, joint manifolds,
 forward kinematics, velocities, accelerations, geometric Jacobians, inverse
-dynamics (RNEA), and forward dynamics (ABA). It also explains the exact
+dynamics (the recursive Newton--Euler algorithm, RNEA), and forward dynamics
+(the articulated-body algorithm, ABA). It also explains the exact
 coordinate conventions and the implementation choices that make the same
 mathematics usable on a scalar CPU, a SIMD CPU batch, and CUDA.
 
@@ -94,6 +111,112 @@ There are four recurring distinctions:
 The implementation uses $a$ for generalized acceleration. It does not use
 $qdd$ as a public name. For a joint with velocity dimension $n_v$, the
 corresponding acceleration block has the same $n_v$ entries.
+
+\section{The robotics problem in plain language}
+\label{sec:plain-language}
+
+Before introducing rotations, spatial vectors, or Lie groups, it helps to
+state the problem that the library is solving. A robot is a collection of
+rigid links connected by joints. The joints constrain how one link can move
+relative to its parent. A robot configuration says where all of its joints
+are; it does not, by itself, say how the robot is moving.
+
+\subsection{The three state quantities}
+
+Articulus uses three different kinds of generalized vectors:
+
+\begin{center}
+\begin{tabular}{@{}p{0.18\linewidth}p{0.29\linewidth}p{0.38\linewidth}@{}}
+\toprule
+Quantity & Meaning & Typical question answered\\
+\midrule
+$q$ & configuration: joint positions and manifold values & Where is every link?\\
+$v$ & tangent/velocity: instantaneous motion in the configuration tangent space & How fast is every link moving?\\
+$a$ & acceleration: rate of change of the tangent/velocity & How is the motion changing?\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The generalized force or effort is written $\tau$. For an ordinary scalar
+joint, the familiar picture is $q$ as an angle or distance, $v=\dot q$,
+$a=\ddot q$, and $\tau$ as a torque or force. For a rotation represented by
+a quaternion, $q$ has four stored coefficients but $v$ and $a$ still have
+three angular components. This is why configuration and tangent vectors are
+kept conceptually separate throughout the document.
+
+\subsection{The main computations}
+
+The library answers several related questions. The names below are introduced
+before their derivations so that later sections can focus on the mathematics.
+
+\begin{center}
+\begin{tabular}{@{}p{0.23\linewidth}p{0.30\linewidth}p{0.31\linewidth}@{}}
+\toprule
+Computation & Given & Returns / interpretation\\
+\midrule
+Forward kinematics (FK) & $q$ & poses of bodies and registered frames; where things are\\
+Velocity/acceleration kinematics & $q,v,a$ & body or frame spatial motion\\
+Geometric Jacobian & $q$ and a target body/frame & maps joint velocity to target spatial velocity\\
+Inverse dynamics & $q,v,a$ & $\tau$ required to produce the motion\\
+Forward dynamics & $q,v,\tau$ & $a$ produced by the applied effort\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The first three are kinematics: they describe motion and geometry without
+solving for the forces that cause the motion. The last two are dynamics. They
+use mass, inertia, gravity, and external forces in addition to the kinematic
+state.
+
+\subsection{What RNEA and ABA mean}
+
+\emph{RNEA} is short for the \emph{recursive Newton--Euler algorithm}. It is
+an inverse-dynamics algorithm. Given $q$, $v$, and $a$, it first walks from
+the root toward the leaves to compute each body's motion and acceleration.
+It then walks from the leaves back toward the root, accumulating the forces
+and moments that each child transmits to its parent. Projecting the resulting
+body wrench onto each joint's motion directions produces $\tau$.
+
+\emph{ABA} is short for the \emph{articulated-body algorithm}. It is a
+forward-dynamics algorithm. Given $q$, $v$, and $\tau$, it computes $a$ by
+eliminating the unknown joint accelerations through the tree. It combines
+each body's inertia with the inertias of its descendants, removes the
+motion allowed by a joint, and then makes a forward pass to recover the
+accelerations. ABA does not explicitly construct or invert the full joint
+mass matrix.
+
+The word \emph{recursive} refers to the tree structure, not to a recursive
+function call requirement. A parent value is available before its children
+in a forward pass; a child contribution is available before its parent in a
+backward pass. Articulus stores bodies in topological order and implements
+these passes with predictable loops.
+
+\subsection{A one-joint mental model}
+
+Imagine a single revolute link with angle $q$, angular velocity $v$, angular
+acceleration $a$, rotational inertia $I$, and applied torque $\tau$. In the
+simplest case, its dynamics are
+\begin{equation}
+  I a = \tau.
+\end{equation}
+RNEA evaluates the left-hand side when $a$ is known and reports the required
+torque. ABA solves the same equation for $a$ when $\tau$ is known. A real
+robot adds gravity, velocity-dependent terms, translations, multiple joints,
+and branching, but the two algorithms still answer these two opposite
+questions.
+
+\subsection{How the rest of the document builds the answer}
+
+The document proceeds from the least specialized ideas to the tree algorithms:
+
+\begin{enumerate}[leftmargin=2em]
+  \item establish vectors, frames, and the $q/v/a$ conventions;
+  \item define rotations and rigid poses as mathematical manifolds;
+  \item introduce spatial motion, force, and inertia representations;
+  \item derive FK and Jacobians from the joint tree;
+  \item derive RNEA and ABA from the same spatial quantities;
+  \item explain workspaces, caches, scalar hot paths, SIMD, CUDA, and tests.
+\end{enumerate}
 
 \part{Pure mathematics}
 
