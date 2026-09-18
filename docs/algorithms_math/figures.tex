@@ -34,7 +34,7 @@ whereas a recursion arrow says in which order information is propagated.
     \node[body] (link1) at (-1.7,-1.05) {$1$};
     \node[body] (link2) at (-0.6,-2.05) {$2$};
     \node[body] (branch) at (-0.35,-0.95) {$3$};
-    \node[frame] (tool) at (0.6,-2.85) {tool frame};
+    \node[frame] (tool) at (0.25,-3.15) {tool frame};
     \draw[treeedge] (world)--(base);
     \draw[treeedge] (base)--(link1);
     \draw[treeedge] (link1)--(link2);
@@ -44,20 +44,22 @@ whereas a recursion arrow says in which order information is propagated.
       {\scriptsize $0$: universe/root; blue: support path;\\
        gray: another branch; orange: frame, not body};
 
-    \node[align=center,font=\bfseries] at (3.1,1.55)
+    \node[align=center,font=\bfseries] at (3.45,1.55)
       {two configuration descriptions};
-    \node[box,fill=gray!10] (maximal) at (3.1,0.45)
+    \node[box,fill=gray!10] (maximal) at (3.45,0.70)
       {maximal coordinates\\
        \scriptsize independent body poses\\
        $(p_1,R_1),(p_2,R_2),(p_3,R_3)$};
-    \node[box,fill=blue!8] (generalized) at (3.1,-1.55)
+    \node[box,fill=blue!8] (generalized) at (3.45,-2.00)
       {generalized coordinates\\
        \scriptsize independent joint values\\
        $q=(q_{\mathrm{base}},q_1,q_2,\ldots)$\\
        \scriptsize constraints by construction};
-    \draw[map] (generalized.north) -- (maximal.south);
-    \node[align=center,fill=white,inner sep=1.5pt] at (4.25,-0.55)
-      {\scriptsize joint maps and FK};
+    \draw[map] (generalized.north) --
+      node[right=5pt,align=center,fill=white,draw=blue!50!black,
+           rounded corners=1pt,inner sep=2pt]
+      {\small joint maps\\and FK}
+      (maximal.south);
   \end{tikzpicture}
   \caption{A robot model is a rooted body--joint tree. Maximal coordinates
   assign a pose to every body and require explicit joint constraints;
