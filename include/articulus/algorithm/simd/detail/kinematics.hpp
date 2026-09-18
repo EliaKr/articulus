@@ -147,7 +147,7 @@ namespace articulus::simd::detail
                 packed.translation.z.lane(lane) } };
     }
 
-    #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
     template <class T, int Width>
     void validate_workspace(const Model<T>& model, const Workspace<T, Width>& workspace)
     {
@@ -164,7 +164,7 @@ namespace articulus::simd::detail
         articulus::detail::require_buffer(
             q, static_cast<std::size_t>(model.nq()) * workspace.batch_size(), "q input");
     }
-    #endif
+#endif
 
     template <class T, int Width>
     void compute_dynamics_kinematics(

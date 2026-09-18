@@ -1,16 +1,21 @@
 # Invalid input and error behavior
 
-Articulus validates public host-side entry points before changing outputs or
-enqueueing CUDA work. The exception type identifies whether the problem is in
-the caller's data, the requested index, the operation order, the numerical
-problem, or the backend runtime.
+When enabled, Articulus validates public host-side entry points before
+changing outputs or enqueueing CUDA work. The exception type identifies
+whether the problem is in the caller's data, the requested index, the
+operation order, the numerical problem, or the backend runtime.
 
-Runtime validation is enabled by default. The compile-time CMake option
-`ARTICULUS_ENABLE_RUNTIME_VALIDATION=OFF` removes public-input and workspace
-lifecycle validation branches for controlled performance experiments only; it
-makes the caller responsible for every documented precondition and invalid
-input can result in undefined behavior. The validity predicate
-`is_configuration_valid` still computes configuration validity when called.
+Runtime validation is disabled by default for maximum performance. The
+compile-time CMake option `ARTICULUS_ENABLE_RUNTIME_VALIDATION=ON` enables
+public-input and workspace lifecycle validation for development and debugging;
+with validation disabled, the caller is responsible for every documented
+precondition and invalid input can result in undefined behavior. The validity
+predicate `is_configuration_valid` still computes configuration validity when
+called.
+
+The CMake test targets enable runtime validation explicitly so that invalid
+input and operation-order behavior is tested even when the library default is
+used.
 
 | Exception | Meaning | Typical examples |
 | --- | --- | --- |

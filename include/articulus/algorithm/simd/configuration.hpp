@@ -24,7 +24,7 @@ namespace articulus::simd
             || std::is_same_v<Joint, Translation3Joint<T>> || std::is_same_v<Joint, ScrewJoint<T>>
             || std::is_same_v<Joint, CylindricalJoint<T>>;
 
-        #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         template <class T, int Width>
         void validate_buffers(const Workspace<T, Width>& workspace, const T* q, const T* v,
             T* q_output, bool requires_velocity)
@@ -58,7 +58,7 @@ namespace articulus::simd
                 throw std::invalid_argument("SIMD workspace belongs to a different model");
             }
         }
-        #endif
+#endif
 
         template <class T, int Width>
         void load_joint(const T* source, int coordinate, int batch_size, int base,

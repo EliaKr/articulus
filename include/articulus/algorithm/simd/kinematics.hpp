@@ -8,7 +8,7 @@ namespace articulus::simd
     namespace detail
     {
 
-        #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         template <class T, int Width>
         void validate_velocity_buffers(
             const Model<T>& model, const Workspace<T, Width>& workspace, const T* q, const T* v)
@@ -26,7 +26,7 @@ namespace articulus::simd
             articulus::detail::require_buffer(
                 a, static_cast<std::size_t>(model.nv()) * workspace.batch_size(), "a input");
         }
-        #endif
+#endif
 
         template <class T, int Width>
         void compute_velocities(const Model<T>& model, Workspace<T, Width>& workspace, const T* v)
