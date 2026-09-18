@@ -1,0 +1,200 @@
+\section{Implementation analysis}
+\label{sec:implementation-analysis}
+
+The preceding sections derive the algorithms without tying them to a storage
+layout. This section makes the bridge explicit. It answers a practical
+question that equations alone do not answer: for a requested output, which
+quantities must be computed, which can be reused, and which should never be
+materialized?
+
+\subsection{Scopes, work, and reuse}
+
+Let $N_b$ be the number of bodies, $N_f$ the number of registered frames,
+$n_v$ the total tangent dimension, $d_i$ the tangent dimension of joint $i$,
+and $L(t)$ the number of joints on the root-to-target support path. The
+following are leading-order counts. They describe tree visits; constant
+factors depend on whether a joint is scalar, multi-DoF, or fixed.
+
+\begin{center}
+\begin{tabular}{@{}p{0.28\linewidth}p{0.24\linewidth}p{0.38\linewidth}@{}}
+\toprule
+Query & Leading tree work & What is deliberately omitted\\
+\midrule
+Body forward kinematics & $O(N_b)$ & frame propagation\\
+Frame update after FK & $O(N_f)$ & joint recursion and body pose recomputation\\
+Combined body/frame FK & $O(N_b+N_f)$ & no dynamics quantities\\
+One target Jacobian & $O(L(t))$ & unrelated branches and unused columns\\
+Full Jacobian cache & $O(N_b)$ & no frame work unless requested\\
+One target-frame velocity & $O(1)$ after body cache & all other frames\\
+RNEA & $O(N_b)$ & world poses and Jacobians\\
+ABA & $O(N_b)$ plus small joint blocks & full mass matrix and dense inverse\\
+Batch of $B$ robots & $B$ times scalar work & cross-robot dependencies\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The $O(1)$ entry for a target-frame velocity assumes that the body velocity
+cache is current. If it is not, the implementation must first run the
+required body recursion. This distinction is important in benchmarks:
+measuring a query with a warm cache and measuring a complete algorithm are
+both meaningful, but they answer different questions.
+
+\subsection{Operation-level simplifications}
+
+The mathematical notation often suggests a general matrix operation. The
+hot path uses the smallest equivalent operation for the actual joint model.
+
+\begin{center}
+\begin{tabular}{@{}p{0.28\linewidth}p{0.31\linewidth}p{0.31\linewidth}@{}}
+\toprule
+Mathematical operation & Generic expression & Common implementation form\\
+\midrule
+Motion transform & $X\mathcal V$ & two $3\times3$ rotations, one cross product, two vector additions\\
+Force transform & $X\transpose\mathcal F$ & dual rotation plus one origin-shift cross product\\
+Joint velocity & $Sv$ & sum of at most six stored six-vectors\\
+Scalar ABA solve & $(S\transpose AS)^{-1}$ & one reciprocal and one rank-one update\\
+Joint torque & $S\transpose F$ & one six-vector dot product per DoF\\
+World Jacobian column & $X\,S$ & transform one six-vector along the support path\\
+Frame value & $X_{F\leftarrow B}\,y_B$ & one fixed transform at the requested body/frame\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+These are algebraic simplifications, not approximations. A generic dense
+factorization can be useful as a reference implementation or for a future
+joint with a large tangent dimension, but replacing the scalar rank-one path
+with it would spend work without adding information for the usual robot
+models.
+
+\subsection{Cache validity as a state machine}
+
+A workspace cache is valid only relative to the inputs that produced it. A
+compact way to reason about invalidation is:
+
+\begin{center}
+\begin{tikzpicture}[
+    >=Latex,
+    state/.style={rounded corners,draw,minimum width=29mm,minimum height=9mm,
+                  align=center,fill=blue!7},
+    transition/.style={->,thick,blue!70!black},
+    every node/.style={font=\small}]
+  \node[state] (empty) at (0,0) {empty};
+  \node[state] (body) at (4.0,0) {body cache\\current};
+  \node[state] (frames) at (8.0,0) {frame cache\\current};
+  \node[state] (jac) at (4.0,-2.0) {Jacobian cache\\current};
+  \node[state] (dyn) at (8.0,-2.0) {dynamics\\scratch current};
+  \draw[transition] (empty)--node[above]{FK} (body);
+  \draw[transition] (body)--node[above]{update frames} (frames);
+  \draw[transition] (body)--node[left]{full Jacobian} (jac);
+  \draw[transition] (body)--node[below]{RNEA/ABA prep} (dyn);
+  \draw[transition,dashed] (frames) to[bend left=20]
+      node[above]{new $q$} (empty);
+  \draw[transition,dashed] (jac) to[bend right=20]
+      node[left]{new $q$ or reference} (empty);
+\end{tikzpicture}
+\end{center}
+
+Changing $q$ invalidates every pose-derived cache. Changing $v$ invalidates
+velocity, bias, and dynamics caches but does not by itself invalidate poses
+or a purely geometric Jacobian. Changing the reference frame invalidates
+world/local transformed outputs, even if the underlying body poses remain
+unchanged. A public algorithm should either establish the cache it needs or
+state its precondition clearly; it should not silently consume a stale value.
+
+\subsection{Worked example: a two-link planar arm}
+
+Consider two revolute joints about the common out-of-plane axis, with link
+lengths $l_1,l_2$ and configuration $(q_1,q_2)$. The end-effector position
+in the world plane is
+
+\begin{equation}
+  p(q)=\mat{l_1\cos q_1+l_2\cos(q_1+q_2)\\
+            l_1\sin q_1+l_2\sin(q_1+q_2)}.
+\end{equation}
+
+Differentiating gives the linear part of the geometric Jacobian:
+
+\begin{equation}
+  J_v(q)=\mat{
+    -l_1\sin q_1-l_2\sin(q_1+q_2) & -l_2\sin(q_1+q_2)\\
+     l_1\cos q_1+l_2\cos(q_1+q_2) &  l_2\cos(q_1+q_2)}.
+\end{equation}
+
+Both angular columns are the same planar axis, so the full spatial columns
+are $J_i=(\hat z,J_{v,i})$. This example exposes three implementation checks:
+
+\begin{enumerate}[leftmargin=2em]
+  \item the second joint column uses the end-effector origin but does not
+  include the first link length in its lever arm;
+  \item changing the Jacobian reference from local to world rotates the
+  angular and linear rows together, while a target-origin shift changes the
+  linear rows through $r\times\omega$;
+  \item a zero-length second link makes the second column's linear part zero,
+  but does not remove its angular contribution.
+\end{enumerate}
+
+\subsection{One RNEA body step expanded}
+
+For a one-DoF joint, the body-local RNEA step can be written without any
+matrix-of-matrices notation. Given parent motion $(\omega_p,v_p)$, stored
+$E,r$, joint axis $S=(s_\omega,s_v)$, and scalar velocity $\dot q$:
+
+\begin{lstlisting}
+omega = E * omega_parent + s_omega * qdot;
+v     = E * (v_parent - cross(r, omega_parent)) + s_v * qdot;
+V_J   = (s_omega * qdot, s_v * qdot);
+V     = Xup * V_parent + V_J;
+c     = motion_cross(V) * V_J;
+A     = Xup * A_parent + S * a + c;
+h     = inertia * A + force_cross(V) * (inertia * V);
+f     = h - f_external;
+tau   = dot(S, f);
+\end{lstlisting}
+
+The displayed code is pseudocode, not a promise about member names. Its
+purpose is to show the operation graph: fixed-size vector operations, one
+joint scalar, one inertia application, and one force accumulation. In a
+multi-DoF joint, the scalar products become small blocks over the joint's
+$d_i$ columns; no global dense matrix is required.
+
+\subsection{Backend correspondence}
+
+All backends are intended to evaluate the same tree equations. Their
+parallel decomposition changes, but their semantic layout does not.
+
+\begin{center}
+\begin{tabular}{@{}p{0.18\linewidth}p{0.27\linewidth}p{0.25\linewidth}p{0.20\linewidth}@{}}
+\toprule
+Backend & Parallel unit & Primary storage view & Main overhead\\
+\midrule
+Scalar CPU & one robot, one tree & contiguous per-robot vectors & none beyond fixed-size arithmetic\\
+SIMD CPU & one SIMD lane per robot & coordinate-major SoA & packing groups and tail handling\\
+Threaded SIMD & one packed group per worker & SoA groups & worker scheduling\\
+CUDA & one thread per robot & robot-fastest batch arrays & launch and device memory traffic\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+For SIMD, "packed arithmetic" means that an addition or multiplication is
+performed on the same coordinate across several robots at once. It does not
+mean that one robot's $x,y,z$ coordinates are mixed into a vector lane. The
+CUDA mapping follows the same logical decomposition with a different hardware
+execution unit.
+
+\subsection{A review checklist for a new algorithm}
+
+Every new algorithm should be reviewed in the following order:
+
+\begin{enumerate}[leftmargin=2em]
+  \item State the mathematical output and its frame/reference convention.
+  \item Identify the minimum required cache and the input that invalidates it.
+  \item Write the scalar tree recursion with explicit angular-first blocks.
+  \item Specialize fixed and one-DoF cases before considering generic blocks.
+  \item Map the same recursion to SoA SIMD lanes and CUDA environments.
+  \item Add scalar-vs-SIMD-vs-CUDA parity tests, including zero, short, and
+  tail batches where applicable.
+  \item Add a numerical edge case near each singular or limiting formula.
+\end{enumerate}
+
+This ordering keeps an optimization from accidentally changing the meaning
+of a frame, the tangent layout, or the cache precondition.

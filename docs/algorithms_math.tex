@@ -7,6 +7,8 @@
 \usepackage{listings}
 \usepackage{microtype}
 \usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc,decorations.pathreplacing,positioning,shapes.geometric}
 \usepackage[hidelinks]{hyperref}
 
 \definecolor{codegray}{RGB}{245,245,245}
@@ -92,6 +94,8 @@ There are four recurring distinctions:
 The implementation uses $a$ for generalized acceleration. It does not use
 $qdd$ as a public name. For a joint with velocity dimension $n_v$, the
 corresponding acceleration block has the same $n_v$ entries.
+
+\part{Pure mathematics}
 
 \section{Global conventions}
 \label{sec:conventions}
@@ -201,6 +205,8 @@ The quaternion layout is scalar-first, $(w,x,y,z)$. A free-floating base is
 therefore the first physical body's seven configuration values, followed by
 the joint configuration values. Its tangent, velocity, and acceleration start
 with angular components and then linear components.
+
+\input{algorithms_math/figures.tex}
 
 \section{The rotation and rigid-motion manifolds}
 \label{sec:manifolds}
@@ -618,6 +624,8 @@ This is useful conceptually for understanding frame changes. The actual
 hot-path transform is written in the $(E,r)$ convention of
 equations~\eqref{eq:motion-transform}--\eqref{eq:force-transform}, because
 that convention matches the parent-to-child recursion.
+
+\part{Rigid-body algorithms}
 
 \section{Robot model and joint motion subspaces}
 \label{sec:model}
@@ -1138,6 +1146,8 @@ This is still mathematically $X\transpose AX$, but it uses $3\times3$
 products and skew-matrix operations, preserves symmetry explicitly, and
 avoids unnecessary zero blocks.
 
+\part{Articulus implementation}
+
 \section{Initialization and manifold-aware utilities}
 \label{sec:configuration}
 
@@ -1287,6 +1297,10 @@ CUDA Jacobian queries follow the same scopes as scalar code. A full cache
 kernel computes one world motion-subspace block per joint and robot. A target
 query may first compute only the target support path, then a target kernel
 assembles columns. The output is still angular-first and robot-fastest.
+
+\input{algorithms_math/implementation_appendix.tex}
+
+\part{Verification and reference}
 
 \section{Numerical policy and edge cases}
 \label{sec:numerics}

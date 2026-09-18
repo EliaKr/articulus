@@ -1,0 +1,142 @@
+% Visual companion to the mathematical conventions. These are intentionally
+% schematic: their purpose is to make directions and data dependencies easy to
+% inspect, not to prescribe a drawing scale for a particular robot.
+
+\section{Visual guide}
+\label{sec:visual-guide}
+
+The following diagrams summarize the conventions that are easiest to reverse
+by accident when implementing a spatial algorithm. The arrows are part of
+the notation: a pose arrow says which coordinates are mapped to which frame,
+whereas a recursion arrow says in which order information is propagated.
+
+\subsection{Pose direction and frame origins}
+
+\begin{figure}[ht]
+  \centering
+  \begin{tikzpicture}[
+      >=Latex,
+      axis/.style={->,very thick},
+      pose/.style={->,thick,blue!70!black},
+      every node/.style={font=\small}]
+    \coordinate (P) at (0,0);
+    \coordinate (C) at (4.1,1.25);
+    \draw[axis,red] (P) -- ++(1.1,0) node[below] {$x_P$};
+    \draw[axis,green!55!black] (P) -- ++(0,1.1) node[left] {$y_P$};
+    \draw[axis,red] (C) -- ++(0.95,0.45) node[right] {$x_C$};
+    \draw[axis,green!55!black] (C) -- ++(-0.35,0.95) node[above] {$y_C$};
+    \fill (P) circle (2pt) node[below left=2pt] {$O_P$};
+    \fill (C) circle (2pt) node[below right=2pt] {$O_C$};
+    \draw[pose] (C) to[bend left=12]
+      node[midway,above] {$X_{C\to P}=(R_{PC},t_{PC})$} (P);
+    \draw[decorate,decoration={brace,amplitude=5pt,mirror}]
+      (P) -- (C) node[midway,below=8pt] {$t_{PC}$ in frame $P$};
+    \node[align=center] at (2,-1.0)
+      {$p_P=R_{PC}p_C+t_{PC}$\\
+       child coordinates $\longrightarrow$ parent coordinates};
+  \end{tikzpicture}
+  \caption{Articulus pose direction. The translation is the child origin
+  expressed in the parent axes; it is not a displacement expressed in the
+  child axes.}
+  \label{fig:pose-direction}
+\end{figure}
+
+\subsection{Spatial motion and an origin shift}
+
+\begin{figure}[ht]
+  \centering
+  \begin{tikzpicture}[
+      >=Latex,
+      axis/.style={->,thick},
+      motion/.style={->,very thick,blue!70!black},
+      every node/.style={font=\small}]
+    \coordinate (P) at (0,0);
+    \coordinate (C) at (4.6,0.5);
+    \draw[axis,red] (P) -- ++(1.0,0) node[below] {$x_P$};
+    \draw[axis,green!55!black] (P) -- ++(0,1.0) node[left] {$y_P$};
+    \draw[axis,red] (C) -- ++(0.9,0.2) node[right] {$x_C$};
+    \draw[axis,green!55!black] (C) -- ++(-0.2,0.9) node[above] {$y_C$};
+    \fill (P) circle (2pt) node[below left=2pt] {$O_P$};
+    \fill (C) circle (2pt) node[below right=2pt] {$O_C$};
+    \draw[dashed] (P) -- (C) node[midway,above] {$r$};
+    \draw[motion] (0.0,2.0) arc (180:40:0.42)
+      node[right] {$\omega_P$};
+    \draw[motion] (C) ++(0,1.0) -- ++(0.9,0.0)
+      node[right] {$v_P$};
+    \node[align=center] at (2.3,-1.0)
+      {$\omega_C=E\omega_P,\quad
+       v_C=E\bigl(v_P-r\times\omega_P\bigr)$};
+  \end{tikzpicture}
+  \caption{A spatial transform rotates the angular component and both rotates
+  and shifts the linear component. The shift is the cross product with the
+  parent-to-child origin vector.}
+  \label{fig:spatial-origin-shift}
+\end{figure}
+
+\clearpage
+
+\subsection{A support path in a tree}
+
+\begin{figure}[ht]
+  \centering
+  \begin{tikzpicture}[
+      >=Latex,
+      body/.style={circle,draw,minimum size=7mm,inner sep=0pt},
+      edge/.style={-,thick},
+      support/.style={-,very thick,blue!70!black},
+      unrelated/.style={-,thick,gray!55},
+      every node/.style={font=\small}]
+    \node[body] (r) at (0,0) {$0$};
+    \node[body] (a) at (-1.7,-1.1) {$1$};
+    \node[body] (b) at (1.7,-1.1) {$2$};
+    \node[body] (c) at (-2.4,-2.25) {$3$};
+    \node[body] (d) at (-1.0,-2.25) {$4$};
+    \node[body,fill=blue!10] (e) at (-1.0,-3.4) {$5$};
+    \node[body] (f) at (2.5,-2.25) {$6$};
+    \draw[edge] (r)--(a);
+    \draw[unrelated] (r)--(b);
+    \draw[support] (a)--(c);
+    \draw[support] (a)--(d);
+    \draw[support] (d)--(e);
+    \draw[unrelated] (b)--(f);
+    \node[align=left,anchor=west] at (3.2,-1.0)
+      {target body: $5$\\support path: $0\to1\to4\to5$};
+    \draw[->,blue!70!black,thick] (3.15,-2.0) -- (2.65,-2.8)
+      node[midway,right] {only these joints};
+  \end{tikzpicture}
+  \caption{A target Jacobian or target-frame query needs the target support
+  path. The unrelated branch may be skipped unless a full-tree cache is
+  requested.}
+  \label{fig:support-path}
+\end{figure}
+
+\subsection{The two directions of articulated dynamics}
+
+\begin{figure}[ht]
+  \centering
+  \begin{tikzpicture}[
+      >=Latex,
+      pass/.style={rounded corners,draw,minimum width=31mm,minimum height=9mm,
+                   align=center,fill=blue!7},
+      arrow/.style={->,very thick,blue!70!black},
+      every node/.style={font=\small}]
+    \node[pass] (r1) at (0,0) {root data};
+    \node[pass] (r2) at (4.1,0) {body motion\\and bias};
+    \node[pass] (r3) at (8.2,0) {joint outputs};
+    \draw[arrow] (r1)--node[above]{forward} (r2);
+    \draw[arrow] (r2)--node[above]{backward} (r3);
+    \node[align=center] at (2.05,-1.0)
+      {RNEA\\propagate $V,A,F$ forward, then $F$ backward};
+    \node[pass] (a1) at (0,-2.3) {link inertias\\and bias forces};
+    \node[pass] (a2) at (4.1,-2.3) {articulated\\inertia elimination};
+    \node[pass] (a3) at (8.2,-2.3) {accelerations\\forward};
+    \draw[arrow] (a1)--node[above]{backward} (a2);
+    \draw[arrow] (a2)--node[above]{forward} (a3);
+    \node[align=center] at (2.05,-3.3)
+      {ABA\\reduce children, then recover accelerations};
+  \end{tikzpicture}
+  \caption{RNEA and ABA use opposite tree-pass patterns. Both reuse the
+  same spatial transforms and motion subspaces; they differ in what is
+  accumulated and when a joint block is eliminated.}
+  \label{fig:dynamics-passes}
+\end{figure}
