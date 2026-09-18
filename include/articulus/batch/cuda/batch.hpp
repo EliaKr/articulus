@@ -45,6 +45,8 @@ namespace articulus::cuda
     template <class T>
     void frame_jacobian(const DeviceModel<T>&, Batch<T>&, int, ReferenceFrame, cudaStream_t);
 
+    template <class T> void compute_jacobians(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
     template <class T> void rnea(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
     template <class T> void forward_velocities(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
@@ -318,6 +320,14 @@ namespace articulus::cuda
         int nq() const { return model_.nq; }
         int nv() const { return model_.nv; }
         const LaunchConfig& launch_config() const { return launch_config_; }
+        bool has_body_poses() const { return body_poses_valid_; }
+        bool has_body_jacobians() const { return body_jacobians_valid_; }
+
+        void invalidate_body_jacobians()
+        {
+            body_jacobians_valid_ = false;
+            jacobian_valid_ = false;
+        }
 
         void validate_model(const DeviceModel<T>& model) const
         {
@@ -617,6 +627,7 @@ namespace articulus::cuda
         bool frame_accelerations_valid_ { false };
         bool generalized_accelerations_valid_ { false };
         bool jacobian_valid_ { false };
+        bool body_jacobians_valid_ { false };
 
         static int checked_batch_size(int value)
         {
@@ -674,6 +685,7 @@ namespace articulus::cuda
             frame_accelerations_valid_ = false;
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
+            body_jacobians_valid_ = false;
         }
 
         void require_body_poses() const
@@ -717,6 +729,7 @@ namespace articulus::cuda
             frame_accelerations_valid_ = false;
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
+            body_jacobians_valid_ = false;
         }
 
         void mark_frame_velocities() { frame_velocities_valid_ = true; }
@@ -731,6 +744,7 @@ namespace articulus::cuda
             frame_accelerations_valid_ = false;
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
+            body_jacobians_valid_ = false;
         }
 
         void mark_frame_accelerations() { frame_accelerations_valid_ = true; }
@@ -738,6 +752,8 @@ namespace articulus::cuda
         void mark_generalized_accelerations() { generalized_accelerations_valid_ = true; }
 
         void mark_jacobian() { jacobian_valid_ = true; }
+
+        void mark_body_jacobians() { body_jacobians_valid_ = true; }
 
         void invalidate_computed_state()
         {
@@ -749,6 +765,7 @@ namespace articulus::cuda
             frame_accelerations_valid_ = false;
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
+            body_jacobians_valid_ = false;
         }
 
         void ensure_jacobian_storage()
@@ -871,6 +888,8 @@ namespace articulus::cuda
         template <class U>
         friend void frame_jacobian(
             const DeviceModel<U>&, Batch<U>&, int, ReferenceFrame, cudaStream_t);
+        template <class U>
+        friend void compute_jacobians(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U> friend void rnea(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void forward_velocities(const DeviceModel<U>&, Batch<U>&, cudaStream_t);

@@ -266,6 +266,16 @@ namespace
                       frame_motions[static_cast<std::size_t>(targets.frame) * options.robots]);
         };
         const auto jacobian_checksum = [&] { return jacobian.empty() ? 0.0 : jacobian[0]; };
+        const auto jacobian_column_checksum = [&] {
+            if (jacobian.empty()) {
+                return 0.0;
+            }
+            double checksum = 0.0;
+            for (int row = 0; row < 6; ++row) {
+                checksum += jacobian[static_cast<std::size_t>(row) * options.robots];
+            }
+            return checksum;
+        };
 
         benchmark_operation(
             options, "FK", [&] { articulus::cuda::forward_kinematics(device_model, batch); },
@@ -400,6 +410,23 @@ namespace
                     return jacobian_checksum();
                 });
         };
+        benchmark_operation(
+            options, "JacobianTree",
+            [&] {
+                batch.invalidate_body_jacobians();
+                articulus::cuda::compute_jacobians(device_model, batch);
+            },
+            [&] {
+                batch.upload_state(source);
+                articulus::cuda::compute_jacobians(device_model, batch);
+                articulus::cuda::body_jacobian(device_model, batch, targets.body);
+                batch.download_jacobian(jacobian);
+            },
+            [&] {
+                articulus::cuda::body_jacobian(device_model, batch, targets.body);
+                batch.download_jacobian(jacobian);
+                return jacobian_column_checksum();
+            });
         benchmark_body_jacobian("BodyJac-L", articulus::ReferenceFrame::Local);
         benchmark_body_jacobian("BodyJac-W", articulus::ReferenceFrame::World);
         benchmark_frame_jacobian("FrameJac-L", articulus::ReferenceFrame::Local);

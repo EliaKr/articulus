@@ -34,29 +34,97 @@ namespace articulus
         }
 
         template <class T>
-        void compute_body_jacobians(const ModelView<T>& model, Workspace<T>& workspace)
+        void compute_body_jacobian_body(
+            const ModelView<T>& model, Workspace<T>& workspace, int body)
         {
-            for (int i = 0; i < model.njoints; ++i) {
-                SpatialMotion<T>* columns = workspace.body_columns(i);
-                const int parent = model.parent[i];
-                const SpatialMotion<T>* parent_columns
-                    = parent >= 0 ? workspace.body_columns(parent) : nullptr;
-                for (int column = 0; column < model.nv; ++column) {
-                    columns[column] = parent >= 0
-                        ? workspace.Xup[i].apply_motion(parent_columns[column])
-                        : SpatialMotion<T> { };
-                }
+            SpatialMotion<T>* columns = workspace.body_columns(body);
+            const int parent = model.parent[body];
+            const SpatialMotion<T>* parent_columns
+                = parent >= 0 ? workspace.body_columns(parent) : nullptr;
+            for (int column = 0; column < model.nv; ++column) {
+                columns[column] = parent >= 0
+                    ? workspace.Xup[body].apply_motion(parent_columns[column])
+                    : SpatialMotion<T> { };
+            }
 
-                const int vi = model.v_index[i];
-                if (vi >= 0) {
-                    for (int column = 0; column < model.joint_models[i].nv(); ++column) {
-                        columns[vi + column] += model.joint_models[i].motion_subspace(column);
-                    }
+            const int vi = model.v_index[body];
+            if (vi >= 0) {
+                for (int column = 0; column < model.joint_models[body].nv(); ++column) {
+                    columns[vi + column] += model.joint_models[body].motion_subspace(column);
                 }
             }
+            workspace.mark_body_jacobian(body);
+        }
+
+        template <class T>
+        void compute_body_jacobian_path(
+            const ModelView<T>& model, Workspace<T>& workspace, int body)
+        {
+            if (workspace.has_body_jacobian(body)) {
+                return;
+            }
+            const int parent = model.parent[body];
+            if (parent >= 0) {
+                compute_body_jacobian_path(model, workspace, parent);
+            }
+            compute_body_jacobian_body(model, workspace, body);
+        }
+
+        template <class T>
+        void compute_body_jacobians(const ModelView<T>& model, Workspace<T>& workspace)
+        {
+            if (model.njoints == 0) {
+                return;
+            }
+            for (int body = 0; body < model.njoints; ++body) {
+                if (!workspace.has_body_jacobian(body)) {
+                    compute_body_jacobian_body(model, workspace, body);
+                }
+            }
+            workspace.mark_body_jacobians();
         }
 
     } // namespace detail
+
+    // Compute and cache the body Jacobian data for every body after body poses
+    // have been computed. Subsequent body/frame Jacobian queries can reuse it.
+    template <class T> void compute_jacobians(const ModelView<T>& model, Workspace<T>& workspace)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::require_body_poses(workspace, 1);
+#endif
+        detail::compute_body_jacobians(model, workspace);
+    }
+
+    template <class T> void compute_jacobians(const Model<T>& model, Workspace<T>& workspace)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        compute_jacobians(model.view(), workspace);
+    }
+
+    template <class T>
+    void compute_jacobians(const ModelView<T>& model, Workspace<T>& workspace, const T* q)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+#endif
+        detail::compute_kinematics(model, q, workspace);
+        workspace.mark_body_poses();
+        compute_jacobians(model, workspace);
+    }
+
+    template <class T>
+    void compute_jacobians(const Model<T>& model, Workspace<T>& workspace, const T* q)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        compute_jacobians(model.view(), workspace, q);
+    }
 
     // Compute the geometric Jacobian of one body.  The output is a 6 x nv
     // column-major matrix with angular rows [0:3] and linear rows [3:6].  The
@@ -76,7 +144,7 @@ namespace articulus
         detail::require_body_poses(workspace, 1);
         detail::require_buffer(output, static_cast<std::size_t>(6) * model.nv, "Jacobian output");
 #endif
-        detail::compute_body_jacobians(model, workspace);
+        detail::compute_body_jacobian_path(model, workspace, body);
         for (int column = 0; column < model.nv; ++column) {
             SpatialMotion<T> value = workspace.body_columns(body)[column];
             if (reference == ReferenceFrame::World) {
@@ -137,8 +205,8 @@ namespace articulus
         detail::require_body_poses(workspace, 1);
         detail::require_buffer(output, static_cast<std::size_t>(6) * model.nv, "Jacobian output");
 #endif
-        detail::compute_body_jacobians(model, workspace);
         const FrameModelView<T>& descriptor = model.frames[frame];
+        detail::compute_body_jacobian_path(model, workspace, descriptor.parent_body);
         const SpatialMotion<T>* body_columns = workspace.body_columns(descriptor.parent_body);
         for (int column = 0; column < model.nv; ++column) {
             SpatialMotion<T> frame_column = descriptor.Xframe.apply_motion(body_columns[column]);

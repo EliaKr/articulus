@@ -31,6 +31,18 @@ namespace articulus::cuda
         frame_jacobian(model, batch, frame, reference, nullptr);
     }
 
+    // Compute and cache the body Jacobian data for the complete tree. A
+    // subsequent body/frame query reuses this cache instead of propagating
+    // Jacobians again.
+    template <class T> inline void compute_jacobians(const DeviceModel<T>& model, Batch<T>& batch)
+    {
+        compute_jacobians(model, batch, nullptr);
+    }
+
+    extern template void compute_jacobians<float>(
+        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    extern template void compute_jacobians<double>(
+        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
     extern template void body_jacobian<float>(
         const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame, cudaStream_t);
     extern template void body_jacobian<double>(

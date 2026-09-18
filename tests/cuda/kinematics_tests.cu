@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+using articulus_test::expect;
 using articulus_test::expect_motion_near;
 using articulus_test::expect_near;
 using articulus_test::expect_pose_near;
@@ -292,6 +293,35 @@ template <class T> void test_cuda_kinematics_and_rnea()
     std::vector<T> device_world_body_jacobian(
         static_cast<std::size_t>(6) * model.nv() * batch_size);
     device_batch.download_jacobian(device_world_body_jacobian);
+
+    articulus::cuda::compute_jacobians(device_model, device_batch);
+    const cudaError_t full_jacobian_sync_status = cudaDeviceSynchronize();
+    if (full_jacobian_sync_status != cudaSuccess) {
+        throw std::runtime_error(cudaGetErrorString(full_jacobian_sync_status));
+    }
+    expect(device_batch.has_body_jacobians(), "CUDA full Jacobian cache is not valid");
+    articulus::cuda::body_jacobian(device_model, device_batch, 2);
+    const cudaError_t cached_body_jacobian_sync_status = cudaDeviceSynchronize();
+    if (cached_body_jacobian_sync_status != cudaSuccess) {
+        throw std::runtime_error(cudaGetErrorString(cached_body_jacobian_sync_status));
+    }
+    std::vector<T> cached_body_jacobian(device_body_jacobian.size());
+    device_batch.download_jacobian(cached_body_jacobian);
+    for (std::size_t index = 0; index < cached_body_jacobian.size(); ++index) {
+        expect_near(cached_body_jacobian[index], device_body_jacobian[index], jacobian_tolerance,
+            "CUDA cached body Jacobian differs from target computation");
+    }
+    articulus::cuda::frame_jacobian(device_model, device_batch, tool);
+    const cudaError_t cached_frame_jacobian_sync_status = cudaDeviceSynchronize();
+    if (cached_frame_jacobian_sync_status != cudaSuccess) {
+        throw std::runtime_error(cudaGetErrorString(cached_frame_jacobian_sync_status));
+    }
+    std::vector<T> cached_frame_jacobian(device_frame_jacobian.size());
+    device_batch.download_jacobian(cached_frame_jacobian);
+    for (std::size_t index = 0; index < cached_frame_jacobian.size(); ++index) {
+        expect_near(cached_frame_jacobian[index], device_frame_jacobian[index], jacobian_tolerance,
+            "CUDA cached frame Jacobian differs from target computation");
+    }
 
     device_batch.set_launch_config({ 64 });
     articulus::cuda::rnea(device_model, device_batch);

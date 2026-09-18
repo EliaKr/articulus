@@ -12,33 +12,68 @@ namespace articulus::simd
     {
 
         template <class T, int Width>
-        void compute_body_jacobians(const Model<T>& model, Workspace<T, Width>& workspace)
+        void compute_body_jacobian_body(
+            const Model<T>& model, Workspace<T, Width>& workspace, int body, int packed_robot)
         {
             using P = Pack<T, Width>;
+            const int parent = model.parent()[body];
+            for (int column = 0; column < model.nv(); ++column) {
+                const std::size_t index = workspace.body_jacobian_index(body, column, packed_robot);
+                workspace.body_jacobian_data()[index] = parent >= 0
+                    ? workspace.Xup_data()[workspace.body_index(body, packed_robot)].apply_motion(
+                          workspace.body_jacobian_data()[workspace.body_jacobian_index(
+                              parent, column, packed_robot)])
+                    : SpatialMotion<P> { };
+            }
+
+            const int vi = model.v_index()[body];
+            if (vi >= 0) {
+                for (int column = 0; column < workspace.joint_nv_data()[body]; ++column) {
+                    workspace.body_jacobian_data()[workspace.body_jacobian_index(body, vi + column,
+                        packed_robot)] += workspace.joint_subspace_data(body)[column];
+                }
+            }
+        }
+
+        template <class T, int Width>
+        void compute_body_jacobian_path(
+            const Model<T>& model, Workspace<T, Width>& workspace, int body)
+        {
+            if (workspace.has_body_jacobian(body)) {
+                return;
+            }
+
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+                const auto compute_path = [&](const auto& self, int current) -> void {
+                    const int parent = model.parent()[current];
+                    if (parent >= 0 && !workspace.has_body_jacobian(parent)) {
+                        self(self, parent);
+                    }
+                    if (!workspace.has_body_jacobian(current)) {
+                        compute_body_jacobian_body(model, workspace, current, packed_robot);
+                    }
+                };
+                compute_path(compute_path, body);
+            });
+            for (int current = body; current >= 0; current = model.parent()[current]) {
+                workspace.mark_body_jacobian(current);
+            }
+        }
+
+        template <class T, int Width>
+        void compute_body_jacobians(const Model<T>& model, Workspace<T, Width>& workspace)
+        {
+            if (model.num_bodies() == 0 || workspace.has_body_jacobians()) {
+                return;
+            }
             workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
                 for (int body = 0; body < model.num_bodies(); ++body) {
-                    const int parent = model.parent()[body];
-                    for (int column = 0; column < model.nv(); ++column) {
-                        const std::size_t index
-                            = workspace.body_jacobian_index(body, column, packed_robot);
-                        workspace.body_jacobian_data()[index] = parent >= 0
-                            ? workspace.Xup_data()[workspace.body_index(body, packed_robot)]
-                                  .apply_motion(
-                                      workspace.body_jacobian_data()[workspace.body_jacobian_index(
-                                          parent, column, packed_robot)])
-                            : SpatialMotion<P> { };
-                    }
-
-                    const int vi = model.v_index()[body];
-                    if (vi >= 0) {
-                        for (int column = 0; column < workspace.joint_nv_data()[body]; ++column) {
-                            workspace.body_jacobian_data()[workspace.body_jacobian_index(
-                                body, vi + column, packed_robot)]
-                                += workspace.joint_subspace_data(body)[column];
-                        }
+                    if (!workspace.has_body_jacobian(body)) {
+                        compute_body_jacobian_body(model, workspace, body, packed_robot);
                     }
                 }
             });
+            workspace.mark_body_jacobians();
         }
 
         template <class T, int Width>
@@ -111,6 +146,43 @@ namespace articulus::simd
 
     } // namespace detail
 
+    template <class T, int Width = native_width_v<T>>
+    void compute_jacobians(const Model<T>& model, Workspace<T, Width>& workspace)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        if (workspace.batch_size() > 0 && !workspace.has_body_poses()) {
+            throw std::logic_error("Body poses must be computed before Jacobians");
+        }
+#endif
+        detail::compute_body_jacobians(model, workspace);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void compute_jacobians(const Model<T>& model, Workspace<T, Width>& workspace, const T* q)
+    {
+        forward_kinematics(model, workspace, q);
+        compute_jacobians(model, workspace);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void compute_jacobians(const Model<T>& model, Batch<T, Width>& batch)
+    {
+        if (!batch.workspace().has_body_poses()) {
+            forward_kinematics(model, batch.workspace(), batch.q_data());
+        }
+        compute_jacobians(model, batch.workspace());
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void compute_jacobians(const Model<T>& model, BatchView<T, Width>& batch)
+    {
+        if (!batch.workspace().has_body_poses()) {
+            forward_kinematics(model, batch.workspace(), batch.q_data());
+        }
+        compute_jacobians(model, batch.workspace());
+    }
+
     // Compute one body Jacobian for all robots in the batch. The output is
     // column-major with a batch-fastest dimension:
     // output[(6 * column + row) * batch_size + robot].
@@ -128,7 +200,7 @@ namespace articulus::simd
             throw std::logic_error("Body poses must be computed before a Jacobian");
         }
 #endif
-        detail::compute_body_jacobians(model, workspace);
+        detail::compute_body_jacobian_path(model, workspace, body);
         detail::write_jacobian_target(model, workspace, body, -1, output, reference);
     }
 
@@ -156,7 +228,7 @@ namespace articulus::simd
             throw std::logic_error("Body poses must be computed before a Jacobian");
         }
 #endif
-        detail::compute_body_jacobians(model, workspace);
+        detail::compute_body_jacobian_path(model, workspace, model.frames()[frame].parent_body);
         detail::write_jacobian_target(model, workspace, -1, frame, output, reference);
     }
 
@@ -172,22 +244,30 @@ namespace articulus::simd
     void body_jacobian(const Model<T>& model, Batch<T, Width>& batch, int body, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
-        body_jacobian(model, batch.workspace(), batch.q_data(), body, output, reference);
+        if (!batch.workspace().has_body_poses()) {
+            forward_kinematics(model, batch.workspace(), batch.q_data());
+        }
+        body_jacobian(model, batch.workspace(), body, output, reference);
     }
 
     template <class T, int Width = native_width_v<T>>
     void frame_jacobian(const Model<T>& model, Batch<T, Width>& batch, int frame, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
-        frame_jacobian(model, batch.workspace(), batch.q_data(), frame, output, reference);
+        if (!batch.workspace().has_body_poses()) {
+            forward_kinematics(model, batch.workspace(), batch.q_data());
+        }
+        frame_jacobian(model, batch.workspace(), frame, output, reference);
     }
 
     template <class T, int Width = native_width_v<T>>
     void body_jacobian(
         const Model<T>& model, Batch<T, Width>& batch, int body, ReferenceFrame reference)
     {
-        body_jacobian(
-            model, batch.workspace(), batch.q_data(), body, batch.jacobian_.data(), reference);
+        if (!batch.workspace().has_body_poses()) {
+            forward_kinematics(model, batch.workspace(), batch.q_data());
+        }
+        body_jacobian(model, batch.workspace(), body, batch.jacobian_.data(), reference);
         batch.mark_jacobian();
     }
 
@@ -201,8 +281,10 @@ namespace articulus::simd
     void frame_jacobian(
         const Model<T>& model, Batch<T, Width>& batch, int frame, ReferenceFrame reference)
     {
-        frame_jacobian(
-            model, batch.workspace(), batch.q_data(), frame, batch.jacobian_.data(), reference);
+        if (!batch.workspace().has_body_poses()) {
+            forward_kinematics(model, batch.workspace(), batch.q_data());
+        }
+        frame_jacobian(model, batch.workspace(), frame, batch.jacobian_.data(), reference);
         batch.mark_jacobian();
     }
 
@@ -216,14 +298,20 @@ namespace articulus::simd
     void body_jacobian(const Model<T>& model, BatchView<T, Width>& batch, int body, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
-        body_jacobian(model, batch.workspace(), batch.q_data(), body, output, reference);
+        if (!batch.workspace().has_body_poses()) {
+            forward_kinematics(model, batch.workspace(), batch.q_data());
+        }
+        body_jacobian(model, batch.workspace(), body, output, reference);
     }
 
     template <class T, int Width = native_width_v<T>>
     void frame_jacobian(const Model<T>& model, BatchView<T, Width>& batch, int frame, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
-        frame_jacobian(model, batch.workspace(), batch.q_data(), frame, output, reference);
+        if (!batch.workspace().has_body_poses()) {
+            forward_kinematics(model, batch.workspace(), batch.q_data());
+        }
+        frame_jacobian(model, batch.workspace(), frame, output, reference);
     }
 
 } // namespace articulus::simd

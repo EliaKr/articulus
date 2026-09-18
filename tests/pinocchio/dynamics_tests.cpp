@@ -369,6 +369,27 @@ namespace articulus_test::pinocchio_dynamics
             }
 
             pinocchio::computeJointJacobians(pinocchio_model, data, pin_q);
+            articulus::compute_jacobians(articulus_model, workspace, q.data());
+            for (std::size_t i = 0; i < pin_joints.size(); ++i) {
+                const Eigen::MatrixXd pin_local = pinocchio::getJointJacobian(
+                    pinocchio_model, data, pin_joints[i], pinocchio::LOCAL);
+                const articulus::SpatialMotion<T>* cached_columns
+                    = workspace.body_columns(static_cast<int>(i + 1));
+                for (int column = 0; column < articulus_model.nv(); ++column) {
+                    expect_near(cached_columns[column].angular.x, pin_local(3, column), 3e-10,
+                        "full-tree angular-x Jacobian differs from Pinocchio");
+                    expect_near(cached_columns[column].angular.y, pin_local(4, column), 3e-10,
+                        "full-tree angular-y Jacobian differs from Pinocchio");
+                    expect_near(cached_columns[column].angular.z, pin_local(5, column), 3e-10,
+                        "full-tree angular-z Jacobian differs from Pinocchio");
+                    expect_near(cached_columns[column].linear.x, pin_local(0, column), 3e-10,
+                        "full-tree linear-x Jacobian differs from Pinocchio");
+                    expect_near(cached_columns[column].linear.y, pin_local(1, column), 3e-10,
+                        "full-tree linear-y Jacobian differs from Pinocchio");
+                    expect_near(cached_columns[column].linear.z, pin_local(2, column), 3e-10,
+                        "full-tree linear-z Jacobian differs from Pinocchio");
+                }
+            }
             for (std::size_t i = 0; i < pin_joints.size(); ++i) {
                 articulus::body_jacobian(articulus_model, workspace, q.data(),
                     static_cast<int>(i + 1), local_jacobian.data(),

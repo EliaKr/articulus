@@ -75,6 +75,29 @@ namespace articulus_test::scalar_jacobian
         model.joint_models()[link].jacobian(joint_jacobian);
         expect_near(joint_jacobian[2], 1.0, 1e-12, "joint Jacobian angular z");
         expect_near(joint_jacobian[3], 0.0, 1e-12, "joint Jacobian linear x");
+
+        articulus::Workspace<T> cached_workspace(model);
+        articulus::forward_kinematics(model, cached_workspace, q);
+        articulus::compute_jacobians(model, cached_workspace);
+        expect(cached_workspace.has_body_jacobians(), "full Jacobian cache is not marked valid");
+        T cached_body_jacobian[6] { };
+        articulus::body_jacobian(
+            model, cached_workspace, link, cached_body_jacobian, articulus::ReferenceFrame::Local);
+        for (int row = 0; row < 6; ++row) {
+            expect_near(cached_body_jacobian[row], body_jacobian[row], 1e-12,
+                "cached body Jacobian differs from target computation");
+        }
+        T cached_frame_jacobian[6] { };
+        articulus::frame_jacobian(
+            model, cached_workspace, tool, cached_frame_jacobian, articulus::ReferenceFrame::Local);
+        for (int row = 0; row < 6; ++row) {
+            expect_near(cached_frame_jacobian[row], frame_jacobian[row], 1e-12,
+                "cached frame Jacobian differs from target computation");
+        }
+
+        cached_workspace.mark_body_poses();
+        expect(!cached_workspace.has_body_jacobian(link),
+            "body Jacobian cache was not invalidated with body poses");
     }
 
     void run() { test_frames_and_jacobians(); }

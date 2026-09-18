@@ -222,6 +222,19 @@ namespace
                           return static_cast<double>(jacobian.empty() ? T(0) : jacobian[0]);
                       });
               };
+
+        benchmark_host_operation(
+            options, "CPU", 1, "JacobianTree",
+            [&] {
+                workspace.invalidate_body_jacobians();
+                articulus::compute_jacobians(model, workspace);
+                return motion_checksum(workspace.body_columns(targets.body)[0]);
+            },
+            [&] {
+                reset_q();
+                articulus::compute_jacobians(model, workspace, q.data());
+                return motion_checksum(workspace.body_columns(targets.body)[0]);
+            });
         benchmark_body_jacobian("BodyJac-L", articulus::ReferenceFrame::Local);
         benchmark_body_jacobian("BodyJac-W", articulus::ReferenceFrame::World);
         benchmark_frame_jacobian("FrameJac-L", articulus::ReferenceFrame::Local);
@@ -382,6 +395,19 @@ namespace
                           return static_cast<double>(jacobian.empty() ? T(0) : jacobian[0]);
                       });
               };
+
+        benchmark_host_operation(
+            options, "SIMD", robots, "JacobianTree",
+            [&] {
+                workspace.invalidate_body_jacobians();
+                articulus::simd::compute_jacobians(model, workspace);
+                return motion_checksum(workspace.body_jacobian(targets.body, 0, 0));
+            },
+            [&] {
+                batch.upload_state(source);
+                articulus::simd::compute_jacobians(model, batch);
+                return motion_checksum(batch.workspace().body_jacobian(targets.body, 0, 0));
+            });
         benchmark_body_jacobian("BodyJac-L", articulus::ReferenceFrame::Local);
         benchmark_body_jacobian("BodyJac-W", articulus::ReferenceFrame::World);
         benchmark_frame_jacobian("FrameJac-L", articulus::ReferenceFrame::Local);
@@ -505,6 +531,13 @@ namespace
                           pinocchio_model, data, targets.frame, reference)(3, 0);
                   });
               };
+        benchmark_pinocchio_operation(options, "JacobianTree", [&] {
+            pinocchio::computeJointJacobians(pinocchio_model, data, q);
+            return pinocchio::getJointJacobian(
+                pinocchio_model, data, targets.body, pinocchio::LOCAL)
+                .col(0)
+                .sum();
+        });
         benchmark_body_jacobian("BodyJac-L", pinocchio::LOCAL);
         benchmark_body_jacobian("BodyJac-W", pinocchio::WORLD);
         benchmark_frame_jacobian("FrameJac-L", pinocchio::LOCAL);

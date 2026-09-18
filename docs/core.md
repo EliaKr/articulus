@@ -227,7 +227,10 @@ The CPU algorithms are:
 * `body_jacobian` and `frame_jacobian` propagate geometric Jacobian columns.
   They accept `ReferenceFrame::Local` or `ReferenceFrame::World`. `World`
   changes the coordinate axes to world axes while keeping the linear velocity
-  at the target body/frame origin.
+  at the target body/frame origin. Without a complete cache, these queries
+  propagate only the target body's support path. `compute_jacobians(model,
+  workspace)` computes and caches the body Jacobian columns for the complete
+  tree; later body/frame queries reuse those columns.
 * `rnea(model, workspace, q, v, a, tau)` performs recursive Newton-Euler inverse
   dynamics. It computes joint torques in concatenated `v`/`a` order.
 * `rnea(model, workspace, q, v, a, external_forces, tau)` additionally accepts
@@ -297,6 +300,11 @@ and environments inside each column:
 output[(6 * column + row) * batch_size + environment]
 ```
 
+`cuda::compute_jacobians(model, batch)` computes and caches the complete body
+Jacobian tree. A body/frame query before that pass uses only the relevant
+support path; a query after it uses the cached body columns and performs only
+the target expression/output step.
+
 CUDA RNEA consumes optional external forces uploaded through
 `Batch::upload_external_forces()`. The input is body-major with
 environment-fastest storage: `forces[body * batch_size + environment]`.
@@ -365,6 +373,10 @@ path, with coordinate-major input arrays and body/frame-major output arrays:
 * `simd::forward_accelerations(model, workspace, q, v, a, body_output,
   reference)` and `simd::update_frame_accelerations` provide the matching
   acceleration passes; `simd::forward_frame_accelerations` combines them.
+* `simd::body_jacobian` and `simd::frame_jacobian` use the target support path
+  when the workspace has no complete Jacobian cache. `simd::compute_jacobians`
+  fills the complete cache, so later target queries only express and unpack
+  the requested result.
 
 The `simd::Batch` overloads take `model, batch` and use the batch's resident
 `q`, `v`, and `a` state. Optional scalar outputs have the same storage layout,

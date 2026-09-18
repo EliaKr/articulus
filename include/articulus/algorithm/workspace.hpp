@@ -3,6 +3,7 @@
 #include <articulus/model/model.hpp>
 #include <articulus/spatial/matrix6.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <stdexcept>
 #include <vector>
@@ -30,6 +31,7 @@ namespace articulus
         std::vector<SpatialMotion<T>> frame_v;
         std::vector<SpatialMotion<T>> frame_a;
         std::vector<SpatialMotion<T>> body_jacobian;
+        std::vector<unsigned char> body_jacobian_valid;
 
         // ABA scratch.  Articulated inertia is a general 6 x 6 operator and
         // therefore cannot be represented by SpatialInertia's physical-link
@@ -56,6 +58,7 @@ namespace articulus
             frame_v(static_cast<std::size_t>(model.num_frames())),
             frame_a(static_cast<std::size_t>(model.num_frames())),
             body_jacobian(static_cast<std::size_t>(njoints) * nv),
+            body_jacobian_valid(static_cast<std::size_t>(njoints)),
             articulated_inertia(static_cast<std::size_t>(njoints)),
             articulated_U(static_cast<std::size_t>(njoints) * 6),
             articulated_bias(static_cast<std::size_t>(njoints)),
@@ -70,12 +73,23 @@ namespace articulus
         bool has_body_poses() const { return body_poses_valid_; }
         bool has_body_velocities() const { return body_velocities_valid_; }
         bool has_body_accelerations() const { return body_accelerations_valid_; }
+        bool has_body_jacobian(int body) const
+        {
+            return body_jacobian_valid[static_cast<std::size_t>(body)] != 0;
+        }
+
+        bool has_body_jacobians() const
+        {
+            return std::all_of(body_jacobian_valid.begin(), body_jacobian_valid.end(),
+                [](unsigned char valid) { return valid != 0; });
+        }
 
         void mark_body_poses()
         {
             body_poses_valid_ = true;
             body_velocities_valid_ = false;
             body_accelerations_valid_ = false;
+            invalidate_body_jacobians();
         }
 
         void mark_body_velocities()
@@ -83,6 +97,7 @@ namespace articulus
             body_poses_valid_ = true;
             body_velocities_valid_ = true;
             body_accelerations_valid_ = false;
+            invalidate_body_jacobians();
         }
 
         void mark_body_accelerations()
@@ -90,6 +105,7 @@ namespace articulus
             body_poses_valid_ = true;
             body_velocities_valid_ = true;
             body_accelerations_valid_ = true;
+            invalidate_body_jacobians();
         }
 
         void invalidate_body_state()
@@ -97,6 +113,22 @@ namespace articulus
             body_poses_valid_ = false;
             body_velocities_valid_ = false;
             body_accelerations_valid_ = false;
+            invalidate_body_jacobians();
+        }
+
+        void mark_body_jacobian(int body)
+        {
+            body_jacobian_valid[static_cast<std::size_t>(body)] = 1;
+        }
+
+        void mark_body_jacobians()
+        {
+            std::fill(body_jacobian_valid.begin(), body_jacobian_valid.end(), 1);
+        }
+
+        void invalidate_body_jacobians()
+        {
+            std::fill(body_jacobian_valid.begin(), body_jacobian_valid.end(), 0);
         }
 
         SpatialMotion<T>* body_columns(int body)
