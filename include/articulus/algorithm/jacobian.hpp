@@ -103,6 +103,25 @@ namespace articulus
             }
         }
 
+        template <class T>
+        void compute_frame_jacobian(const ModelView<T>& model, Workspace<T>& workspace, int frame,
+            T* output, ReferenceFrame reference)
+        {
+            const FrameModelView<T>& descriptor = model.frames[frame];
+            compute_body_jacobian(
+                model, workspace, descriptor.parent_body, output, ReferenceFrame::Local);
+            for (int column = 0; column < model.nv; ++column) {
+                const SpatialMotion<T> body_column = read_jacobian_column(column, output);
+                SpatialMotion<T> frame_column = descriptor.Xframe.apply_motion(body_column);
+                if (reference == ReferenceFrame::World) {
+                    const SE3<T> frame_pose
+                        = workspace.pose[descriptor.parent_body] * descriptor.Xframe.to_pose();
+                    frame_column = express_in_world(frame_column, frame_pose.rotation);
+                }
+                write_jacobian_column(frame_column, column, output);
+            }
+        }
+
     } // namespace detail
 
     // Compute and cache the world-expressed motion subspace of every joint
@@ -172,12 +191,17 @@ namespace articulus
         T* output, ReferenceFrame reference = ReferenceFrame::Local)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_valid_reference_frame(reference);
         detail::validate_workspace(model, workspace);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        if (body < 0 || body >= model.njoints) {
+            throw std::out_of_range("Articulus body Jacobian index is out of range");
+        }
+        detail::require_buffer(output, static_cast<std::size_t>(6) * model.nv, "Jacobian output");
 #endif
-        detail::compute_kinematics(model, q, workspace);
-        workspace.mark_body_poses();
-        body_jacobian(model, workspace, body, output, reference);
+        workspace.invalidate_body_state();
+        detail::compute_kinematics_path(model, q, workspace, body);
+        detail::compute_body_jacobian(model, workspace, body, output, reference);
     }
 
     template <class T>
@@ -218,19 +242,7 @@ namespace articulus
         detail::require_body_poses(workspace, 1);
         detail::require_buffer(output, static_cast<std::size_t>(6) * model.nv, "Jacobian output");
 #endif
-        const FrameModelView<T>& descriptor = model.frames[frame];
-        detail::compute_body_jacobian(
-            model, workspace, descriptor.parent_body, output, ReferenceFrame::Local);
-        for (int column = 0; column < model.nv; ++column) {
-            const SpatialMotion<T> body_column = detail::read_jacobian_column(column, output);
-            SpatialMotion<T> frame_column = descriptor.Xframe.apply_motion(body_column);
-            if (reference == ReferenceFrame::World) {
-                const SE3<T> frame_pose
-                    = workspace.pose[descriptor.parent_body] * descriptor.Xframe.to_pose();
-                frame_column = detail::express_in_world(frame_column, frame_pose.rotation);
-            }
-            detail::write_jacobian_column(frame_column, column, output);
-        }
+        detail::compute_frame_jacobian(model, workspace, frame, output, reference);
     }
 
     template <class T>
@@ -238,12 +250,17 @@ namespace articulus
         T* output, ReferenceFrame reference = ReferenceFrame::Local)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::require_valid_reference_frame(reference);
         detail::validate_workspace(model, workspace);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        if (frame < 0 || frame >= model.nframes) {
+            throw std::out_of_range("Articulus frame Jacobian index is out of range");
+        }
+        detail::require_buffer(output, static_cast<std::size_t>(6) * model.nv, "Jacobian output");
 #endif
-        detail::compute_kinematics(model, q, workspace);
-        workspace.mark_body_poses();
-        frame_jacobian(model, workspace, frame, output, reference);
+        workspace.invalidate_body_state();
+        detail::compute_kinematics_path(model, q, workspace, model.frames[frame].parent_body);
+        detail::compute_frame_jacobian(model, workspace, frame, output, reference);
     }
 
     template <class T>

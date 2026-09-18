@@ -157,18 +157,18 @@ namespace articulus_test::simd_jacobian
         expect_batch_jacobian_near(actual, expected_body_local, batch_size, tolerance,
             "SIMD local body Jacobian mismatch");
 
-        articulus::simd::body_jacobian(
-            model, workspace, target_body, actual.data(), articulus::ReferenceFrame::World);
+        articulus::simd::body_jacobian(model, workspace, q.data(), target_body, actual.data(),
+            articulus::ReferenceFrame::World);
         expect_batch_jacobian_near(actual, expected_body_world, batch_size, tolerance,
             "SIMD world body Jacobian mismatch");
 
-        articulus::simd::frame_jacobian(
-            model, workspace, target_frame, actual.data(), articulus::ReferenceFrame::Local);
+        articulus::simd::frame_jacobian(model, workspace, q.data(), target_frame, actual.data(),
+            articulus::ReferenceFrame::Local);
         expect_batch_jacobian_near(actual, expected_frame_local, batch_size, tolerance,
             "SIMD local frame Jacobian mismatch");
 
-        articulus::simd::frame_jacobian(
-            model, workspace, target_frame, actual.data(), articulus::ReferenceFrame::World);
+        articulus::simd::frame_jacobian(model, workspace, q.data(), target_frame, actual.data(),
+            articulus::ReferenceFrame::World);
         expect_batch_jacobian_near(actual, expected_frame_world, batch_size, tolerance,
             "SIMD world frame Jacobian mismatch");
 

@@ -212,28 +212,8 @@ namespace articulus::simd
         workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
             const int base = packed_robot * Width;
             for (int body = 0; body < model.num_bodies(); ++body) {
-                const int qi = model.q_index()[body];
-                Pack<T, Width> joint_q[7] { };
-                if (qi >= 0) {
-                    for (int coordinate = 0; coordinate < model.joint_models()[body].nq();
-                        ++coordinate) {
-                        joint_q[coordinate] = detail::load_coordinate<T, Width>(
-                            q, qi + coordinate, batch_size, base);
-                    }
-                }
-
-                const auto joint_pose = std::visit(
-                    [&](const auto& joint) {
-                        return detail::packed_joint_pose<T, Width>(joint, joint_q);
-                    },
-                    model.joint_models()[body].model);
-                const SE3<Pack<T, Width>> local = workspace.Xtree_data()[body] * joint_pose;
+                detail::compute_kinematics_body(model, workspace, q, packed_robot, body);
                 const std::size_t index = workspace.body_index(body, packed_robot);
-                workspace.Xup_data()[index] = SpatialTransform<Pack<T, Width>>::from_pose(local);
-                const int parent = model.parent()[body];
-                workspace.pose_data()[index] = parent >= 0
-                    ? workspace.pose_data()[workspace.body_index(parent, packed_robot)] * local
-                    : local;
 
                 if (output != nullptr) {
                     for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {

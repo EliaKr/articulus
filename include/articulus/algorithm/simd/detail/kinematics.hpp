@@ -147,6 +147,53 @@ namespace articulus::simd::detail
                 packed.translation.z.lane(lane) } };
     }
 
+    template <class T, int Width>
+    void compute_kinematics_body(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        int packed_robot, int body)
+    {
+        const int batch_size = workspace.batch_size();
+        const int base = packed_robot * Width;
+        const int qi = model.q_index()[body];
+        Pack<T, Width> joint_q[7] { };
+        if (qi >= 0) {
+            for (int coordinate = 0; coordinate < model.joint_models()[body].nq(); ++coordinate) {
+                joint_q[coordinate]
+                    = load_coordinate<T, Width>(q, qi + coordinate, batch_size, base);
+            }
+        }
+
+        const auto joint_pose = std::visit(
+            [&](const auto& joint) { return packed_joint_pose<T, Width>(joint, joint_q); },
+            model.joint_models()[body].model);
+        const SE3<Pack<T, Width>> local = workspace.Xtree_data()[body] * joint_pose;
+        const std::size_t index = workspace.body_index(body, packed_robot);
+        workspace.Xup_data()[index] = SpatialTransform<Pack<T, Width>>::from_pose(local);
+        const int parent = model.parent()[body];
+        workspace.pose_data()[index] = parent >= 0
+            ? workspace.pose_data()[workspace.body_index(parent, packed_robot)] * local
+            : local;
+    }
+
+    template <class T, int Width>
+    void compute_kinematics_path_body(const Model<T>& model, Workspace<T, Width>& workspace,
+        const T* q, int packed_robot, int body)
+    {
+        const int parent = model.parent()[body];
+        if (parent >= 0) {
+            compute_kinematics_path_body(model, workspace, q, packed_robot, parent);
+        }
+        compute_kinematics_body(model, workspace, q, packed_robot, body);
+    }
+
+    template <class T, int Width>
+    void compute_kinematics_path(
+        const Model<T>& model, Workspace<T, Width>& workspace, const T* q, int body)
+    {
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+            compute_kinematics_path_body(model, workspace, q, packed_robot, body);
+        });
+    }
+
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
     template <class T, int Width>
     void validate_workspace(const Model<T>& model, const Workspace<T, Width>& workspace)

@@ -104,6 +104,52 @@ namespace articulus::cuda
         }
 
         template <class T>
+        __device__ bool on_support_path(const ModelView<T>& model, int target, int candidate)
+        {
+            for (int current = target; current >= 0; current = model.parent[current]) {
+                if (current == candidate) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        template <class T>
+        __global__ void target_kinematics_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, int target_body)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            // Body indices are topological, as required by the full FK path.
+            // Restricting the loop to the target support path avoids touching
+            // unrelated branches while preserving parent-before-child order.
+            for (int body = 0; body < model.njoints; ++body) {
+                if (!on_support_path(model, target_body, body)) {
+                    continue;
+                }
+                const int qi = model.q_index[body];
+                T joint_q[7] { };
+                if (qi >= 0) {
+                    for (int coordinate = 0; coordinate < model.joint_nq[body]; ++coordinate) {
+                        joint_q[coordinate] = q[(qi + coordinate) * workspace.batch_size + env];
+                    }
+                }
+                const SE3<T> motion = model.joint_models[body].pose(joint_q);
+                const SE3<T> local = model.Xtree[body].to_pose() * motion;
+                const std::size_t index
+                    = static_cast<std::size_t>(body) * workspace.batch_size + env;
+                workspace.Xup[index] = SpatialTransform<T>::from_pose(local);
+                const int parent = model.parent[body];
+                workspace.pose[index] = parent >= 0
+                    ? workspace.pose[static_cast<std::size_t>(parent) * workspace.batch_size + env]
+                        * local
+                    : local;
+            }
+        }
+
+        template <class T>
         __global__ void jacobian_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             int target_body, int target_frame, ReferenceFrame reference, T* output)
         {
@@ -125,6 +171,21 @@ namespace articulus::cuda
             }
             write_jacobian_output(
                 model, workspace, env, target_body, target_frame, reference, true, output);
+        }
+
+        template <class T>
+        void compute_target_kinematics(
+            const DeviceModel<T>& model, Batch<T>& batch, int target_body, cudaStream_t stream)
+        {
+            int block_size = batch.launch_config().threads_per_block;
+            if (block_size == LaunchConfig::automatic) {
+                block_size
+                    = detail::automatic_threads_per_block(jacobian_kernel<T>, batch.batch_size());
+            }
+            const int blocks = detail::blocks_for(batch.batch_size(), block_size);
+            target_kinematics_kernel<<<blocks, block_size, 0, stream>>>(
+                model.view(), batch.workspace_view(), batch.q_data(), target_body);
+            detail::check(cudaGetLastError(), "target kinematics kernel launch");
         }
 
     } // namespace
@@ -173,7 +234,7 @@ namespace articulus::cuda
         }
         batch.ensure_jacobian_storage();
         if (!batch.has_body_poses()) {
-            forward_kinematics(model, batch, stream);
+            compute_target_kinematics(model, batch, body, stream);
         }
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
@@ -212,7 +273,7 @@ namespace articulus::cuda
         }
         batch.ensure_jacobian_storage();
         if (!batch.has_body_poses()) {
-            forward_kinematics(model, batch, stream);
+            compute_target_kinematics(model, batch, model.host_frames()[frame].parent_body, stream);
         }
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {

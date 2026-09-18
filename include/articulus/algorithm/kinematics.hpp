@@ -25,6 +25,26 @@ namespace articulus
             }
         }
 
+        // Compute only the transforms on the support path ending at body.
+        // Target-specific algorithms use this when poses for unrelated
+        // branches of the model tree are not needed.
+        template <class T>
+        void compute_kinematics_path(
+            const ModelView<T>& model, const T* q, Workspace<T>& workspace, int body)
+        {
+            const int parent = model.parent[body];
+            if (parent >= 0) {
+                compute_kinematics_path(model, q, workspace, parent);
+            }
+
+            const int qi = model.q_index[body];
+            const SE3<T> motion
+                = qi >= 0 ? model.joint_models[body].pose(q + qi) : SE3<T>::identity();
+            workspace.Xup[body] = SpatialTransform<T>::compose(model.Xtree[body], motion);
+            const SE3<T> local = workspace.Xup[body].to_pose();
+            workspace.pose[body] = parent >= 0 ? workspace.pose[parent] * local : local;
+        }
+
         // Dynamics only needs the local Xup transforms.  In particular, the
         // world poses are not consumed by RNEA or ABA, so do not populate that
         // separate FK cache on their hot path.

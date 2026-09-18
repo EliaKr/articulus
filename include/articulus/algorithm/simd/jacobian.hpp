@@ -118,6 +118,17 @@ namespace articulus::simd
         }
 
         template <class T, int Width>
+        void compute_target_jacobian(const Model<T>& model, Workspace<T, Width>& workspace,
+            const T* q, int target_body, int target_frame, T* output, ReferenceFrame reference)
+        {
+            workspace.invalidate_body_state();
+            const int body
+                = target_frame >= 0 ? model.frames()[target_frame].parent_body : target_body;
+            compute_kinematics_path(model, workspace, q, body);
+            write_jacobian_target(model, workspace, target_body, target_frame, output, reference);
+        }
+
+        template <class T, int Width>
         void validate_jacobian_buffers(
             const Model<T>& model, const Workspace<T, Width>& workspace, T* output)
         {
@@ -125,6 +136,30 @@ namespace articulus::simd
             articulus::detail::require_buffer(output,
                 static_cast<std::size_t>(6) * model.nv() * workspace.batch_size(),
                 "Jacobian output");
+        }
+
+        template <class T, int Width>
+        void validate_target_jacobian(const Model<T>& model, const Workspace<T, Width>& workspace,
+            int target_body, int target_frame, T* output, ReferenceFrame reference)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_valid_reference_frame(reference);
+            validate_jacobian_buffers(model, workspace, output);
+            if (target_frame >= 0) {
+                if (target_frame >= model.num_frames()) {
+                    throw std::out_of_range("Articulus SIMD frame Jacobian index is out of range");
+                }
+            } else if (target_body < 0 || target_body >= model.num_bodies()) {
+                throw std::out_of_range("Articulus SIMD body Jacobian index is out of range");
+            }
+#else
+            (void)model;
+            (void)workspace;
+            (void)target_body;
+            (void)target_frame;
+            (void)output;
+            (void)reference;
+#endif
         }
 
     } // namespace detail
@@ -190,8 +225,16 @@ namespace articulus::simd
     void body_jacobian(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, int body,
         T* output, ReferenceFrame reference = ReferenceFrame::Local)
     {
-        forward_kinematics(model, workspace, q);
-        body_jacobian(model, workspace, body, output, reference);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_valid_reference_frame(reference);
+        detail::validate_fk_buffers(model, workspace, q);
+        if (body < 0 || body >= model.num_bodies()) {
+            throw std::out_of_range("Articulus SIMD body Jacobian index is out of range");
+        }
+        articulus::detail::require_buffer(output,
+            static_cast<std::size_t>(6) * model.nv() * workspace.batch_size(), "Jacobian output");
+#endif
+        detail::compute_target_jacobian(model, workspace, q, body, -1, output, reference);
     }
 
     // Compute one frame Jacobian for all robots in the batch. The output has
@@ -217,8 +260,16 @@ namespace articulus::simd
     void frame_jacobian(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         int frame, T* output, ReferenceFrame reference = ReferenceFrame::Local)
     {
-        forward_kinematics(model, workspace, q);
-        frame_jacobian(model, workspace, frame, output, reference);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_valid_reference_frame(reference);
+        detail::validate_fk_buffers(model, workspace, q);
+        if (frame < 0 || frame >= model.num_frames()) {
+            throw std::out_of_range("Articulus SIMD frame Jacobian index is out of range");
+        }
+        articulus::detail::require_buffer(output,
+            static_cast<std::size_t>(6) * model.nv() * workspace.batch_size(), "Jacobian output");
+#endif
+        detail::compute_target_jacobian(model, workspace, q, -1, frame, output, reference);
     }
 
     template <class T, int Width = native_width_v<T>>
@@ -226,7 +277,14 @@ namespace articulus::simd
         ReferenceFrame reference = ReferenceFrame::Local)
     {
         if (!batch.workspace().has_body_poses()) {
-            forward_kinematics(model, batch.workspace(), batch.q_data());
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            detail::validate_target_jacobian(model, batch.workspace(), body, -1, output, reference);
+            articulus::detail::require_buffer(batch.q_data(),
+                static_cast<std::size_t>(model.nq()) * batch.workspace().batch_size(), "q input");
+#endif
+            detail::compute_target_jacobian(
+                model, batch.workspace(), batch.q_data(), body, -1, output, reference);
+            return;
         }
         body_jacobian(model, batch.workspace(), body, output, reference);
     }
@@ -236,7 +294,15 @@ namespace articulus::simd
         ReferenceFrame reference = ReferenceFrame::Local)
     {
         if (!batch.workspace().has_body_poses()) {
-            forward_kinematics(model, batch.workspace(), batch.q_data());
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            detail::validate_target_jacobian(
+                model, batch.workspace(), -1, frame, output, reference);
+            articulus::detail::require_buffer(batch.q_data(),
+                static_cast<std::size_t>(model.nq()) * batch.workspace().batch_size(), "q input");
+#endif
+            detail::compute_target_jacobian(
+                model, batch.workspace(), batch.q_data(), -1, frame, output, reference);
+            return;
         }
         frame_jacobian(model, batch.workspace(), frame, output, reference);
     }
@@ -246,9 +312,17 @@ namespace articulus::simd
         const Model<T>& model, Batch<T, Width>& batch, int body, ReferenceFrame reference)
     {
         if (!batch.workspace().has_body_poses()) {
-            forward_kinematics(model, batch.workspace(), batch.q_data());
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            detail::validate_target_jacobian(
+                model, batch.workspace(), body, -1, batch.jacobian_.data(), reference);
+            articulus::detail::require_buffer(batch.q_data(),
+                static_cast<std::size_t>(model.nq()) * batch.workspace().batch_size(), "q input");
+#endif
+            detail::compute_target_jacobian(model, batch.workspace(), batch.q_data(), body, -1,
+                batch.jacobian_.data(), reference);
+        } else {
+            body_jacobian(model, batch.workspace(), body, batch.jacobian_.data(), reference);
         }
-        body_jacobian(model, batch.workspace(), body, batch.jacobian_.data(), reference);
         batch.mark_jacobian();
     }
 
@@ -263,9 +337,17 @@ namespace articulus::simd
         const Model<T>& model, Batch<T, Width>& batch, int frame, ReferenceFrame reference)
     {
         if (!batch.workspace().has_body_poses()) {
-            forward_kinematics(model, batch.workspace(), batch.q_data());
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            detail::validate_target_jacobian(
+                model, batch.workspace(), -1, frame, batch.jacobian_.data(), reference);
+            articulus::detail::require_buffer(batch.q_data(),
+                static_cast<std::size_t>(model.nq()) * batch.workspace().batch_size(), "q input");
+#endif
+            detail::compute_target_jacobian(model, batch.workspace(), batch.q_data(), -1, frame,
+                batch.jacobian_.data(), reference);
+        } else {
+            frame_jacobian(model, batch.workspace(), frame, batch.jacobian_.data(), reference);
         }
-        frame_jacobian(model, batch.workspace(), frame, batch.jacobian_.data(), reference);
         batch.mark_jacobian();
     }
 
@@ -280,7 +362,14 @@ namespace articulus::simd
         ReferenceFrame reference = ReferenceFrame::Local)
     {
         if (!batch.workspace().has_body_poses()) {
-            forward_kinematics(model, batch.workspace(), batch.q_data());
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            detail::validate_target_jacobian(model, batch.workspace(), body, -1, output, reference);
+            articulus::detail::require_buffer(batch.q_data(),
+                static_cast<std::size_t>(model.nq()) * batch.workspace().batch_size(), "q input");
+#endif
+            detail::compute_target_jacobian(
+                model, batch.workspace(), batch.q_data(), body, -1, output, reference);
+            return;
         }
         body_jacobian(model, batch.workspace(), body, output, reference);
     }
@@ -290,7 +379,15 @@ namespace articulus::simd
         ReferenceFrame reference = ReferenceFrame::Local)
     {
         if (!batch.workspace().has_body_poses()) {
-            forward_kinematics(model, batch.workspace(), batch.q_data());
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            detail::validate_target_jacobian(
+                model, batch.workspace(), -1, frame, output, reference);
+            articulus::detail::require_buffer(batch.q_data(),
+                static_cast<std::size_t>(model.nq()) * batch.workspace().batch_size(), "q input");
+#endif
+            detail::compute_target_jacobian(
+                model, batch.workspace(), batch.q_data(), -1, frame, output, reference);
+            return;
         }
         frame_jacobian(model, batch.workspace(), frame, output, reference);
     }

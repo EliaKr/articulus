@@ -202,7 +202,7 @@ length `nq()`, while `velocity_limits()` and `effort_limits()` have length
 configuration and `max()` for velocity/effort. `Workspace<T>` owns reusable
 scratch and results for one model:
 `Xup`, spatial velocities, accelerations, bias motions, forces, body poses,
-frame poses, frame-local velocities/accelerations, propagated body Jacobian
+frame poses, frame-local velocities/accelerations, compact per-joint Jacobian
 columns, and articulated-body scratch. Construct it once and reuse it across
 configurations and time steps.
 
@@ -227,13 +227,14 @@ The CPU algorithms are:
 * `body_jacobian` and `frame_jacobian` propagate geometric Jacobian columns.
   They accept `ReferenceFrame::Local` or `ReferenceFrame::World`. `World`
   changes the coordinate axes to world axes while keeping the linear velocity
-  at the target body/frame origin. Without a complete cache, these queries
-  propagate only the target body's support path. `compute_jacobians(model,
-  workspace)` computes and caches one world-expressed motion-subspace block
-  per joint; later body/frame queries transform only the requested support
-  path. This follows the compact full-tree cache used by established rigid
-  body algorithms and avoids materializing a full 6 x nv matrix for every
-  body.
+  at the target body/frame origin. The overload that receives `q` computes
+  only the target body's support path; it does not populate a complete body
+  pose cache. The workspace-only overload consumes poses already computed by
+  `forward_kinematics`. `compute_jacobians(model, workspace)` computes and
+  caches one world-expressed motion-subspace block per joint; later body/frame
+  queries transform only the requested support path. This follows the compact
+  full-tree cache used by established rigid-body algorithms and avoids
+  materializing a full `6 x nv` matrix for every body.
 * `rnea(model, workspace, q, v, a, tau)` performs recursive Newton-Euler inverse
   dynamics. It computes joint torques in concatenated `v`/`a` order.
 * `rnea(model, workspace, q, v, a, external_forces, tau)` additionally accepts
@@ -305,8 +306,10 @@ output[(6 * column + row) * batch_size + environment]
 
 `cuda::compute_jacobians(model, batch)` computes and caches one
 world-expressed motion-subspace block per joint. A body/frame query before
-that pass computes the required support path directly; a query after it uses
-the compact cache and transforms only the requested support path.
+that pass computes the required support path directly, without launching full
+FK; a query after it uses the compact cache and transforms only the requested
+support path. The same resident-q behavior is used by the SIMD batch facade.
+Full `forward_kinematics` remains available when all body poses are needed.
 
 CUDA RNEA consumes optional external forces uploaded through
 `Batch::upload_external_forces()`. The input is body-major with
@@ -376,8 +379,10 @@ path, with coordinate-major input arrays and body/frame-major output arrays:
 * `simd::forward_accelerations(model, workspace, q, v, a, body_output,
   reference)` and `simd::update_frame_accelerations` provide the matching
   acceleration passes; `simd::forward_frame_accelerations` combines them.
-* `simd::body_jacobian` and `simd::frame_jacobian` use the target support path
-  and the compact per-joint cache. `simd::compute_jacobians` fills that cache
+* `simd::body_jacobian` and `simd::frame_jacobian` overloads receiving `q` use
+  only the target support path. Workspace and batch-resident-q overloads reuse
+  full FK results when available, otherwise they compute only the target
+  support path. `simd::compute_jacobians` fills the compact per-joint cache
   for the complete model, so later target queries only transform and unpack
   the requested result.
 
