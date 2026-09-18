@@ -3,6 +3,7 @@
 #include <articulus/algorithm/kinematics.hpp>
 #include <articulus/spatial/reference.hpp>
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace articulus
@@ -25,6 +26,12 @@ namespace articulus
             target[5] = column.linear.z;
         }
 
+        template <class T> SpatialMotion<T> read_jacobian_column(int index, const T* input)
+        {
+            const T* source = input + 6 * index;
+            return { { source[0], source[1], source[2] }, { source[3], source[4], source[5] } };
+        }
+
         template <class T>
         SpatialMotion<T> express_in_world(const SpatialMotion<T>& column, const SO3<T>& rotation)
         {
@@ -34,69 +41,80 @@ namespace articulus
         }
 
         template <class T>
-        void compute_body_jacobian_body(
-            const ModelView<T>& model, Workspace<T>& workspace, int body)
+        void compute_joint_jacobians(const ModelView<T>& model, Workspace<T>& workspace)
         {
-            SpatialMotion<T>* columns = workspace.body_columns(body);
-            const int parent = model.parent[body];
-            const SpatialMotion<T>* parent_columns
-                = parent >= 0 ? workspace.body_columns(parent) : nullptr;
-            for (int column = 0; column < model.nv; ++column) {
-                columns[column] = parent >= 0
-                    ? workspace.Xup[body].apply_motion(parent_columns[column])
-                    : SpatialMotion<T> { };
-            }
-
-            const int vi = model.v_index[body];
-            if (vi >= 0) {
-                const int dimension = model.joint_nv[body];
-                const SpatialMotion<T>* subspaces = model.joint_subspaces + body * 6;
-                for (int column = 0; column < dimension; ++column) {
-                    columns[vi + column] += subspaces[column];
-                }
-            }
-            workspace.mark_body_jacobian(body);
-        }
-
-        template <class T>
-        void compute_body_jacobian_path(
-            const ModelView<T>& model, Workspace<T>& workspace, int body)
-        {
-            if (workspace.has_body_jacobian(body)) {
-                return;
-            }
-            const int parent = model.parent[body];
-            if (parent >= 0) {
-                compute_body_jacobian_path(model, workspace, parent);
-            }
-            compute_body_jacobian_body(model, workspace, body);
-        }
-
-        template <class T>
-        void compute_body_jacobians(const ModelView<T>& model, Workspace<T>& workspace)
-        {
-            if (model.njoints == 0) {
+            if (workspace.has_jacobians()) {
                 return;
             }
             for (int body = 0; body < model.njoints; ++body) {
-                if (!workspace.has_body_jacobian(body)) {
-                    compute_body_jacobian_body(model, workspace, body);
+                const int dimension = model.joint_nv[body];
+                if (dimension == 0) {
+                    continue;
+                }
+                const SpatialTransform<T> world_from_body
+                    = SpatialTransform<T>::from_pose(workspace.pose[body].inverse());
+                const SpatialMotion<T>* subspaces = model.joint_subspaces + body * 6;
+                SpatialMotion<T>* columns = workspace.joint_columns(body);
+                for (int column = 0; column < dimension; ++column) {
+                    columns[column] = world_from_body.apply_motion(subspaces[column]);
                 }
             }
-            workspace.mark_body_jacobians();
+            workspace.mark_jacobians();
+        }
+
+        template <class T>
+        SpatialMotion<T> world_aligned_motion(
+            const SpatialMotion<T>& world_motion, const Vec3<T>& target_translation)
+        {
+            return { world_motion.angular,
+                world_motion.linear - target_translation.cross(world_motion.angular) };
+        }
+
+        template <class T>
+        SpatialMotion<T> joint_world_motion(
+            const ModelView<T>& model, Workspace<T>& workspace, int body, int column)
+        {
+            if (workspace.has_jacobians()) {
+                return workspace.joint_columns(body)[column];
+            }
+            const SpatialTransform<T> world_from_body
+                = SpatialTransform<T>::from_pose(workspace.pose[body].inverse());
+            return world_from_body.apply_motion(model.joint_subspaces[body * 6 + column]);
+        }
+
+        template <class T>
+        void compute_body_jacobian(const ModelView<T>& model, Workspace<T>& workspace, int body,
+            T* output, ReferenceFrame reference)
+        {
+            std::fill(output, output + static_cast<std::size_t>(6) * model.nv, T(0));
+            const SpatialTransform<T> local_from_world
+                = SpatialTransform<T>::from_pose(workspace.pose[body]);
+            for (int current = body; current >= 0; current = model.parent[current]) {
+                const int vi = model.v_index[current];
+                const int dimension = model.joint_nv[current];
+                for (int column = 0; column < dimension; ++column) {
+                    const SpatialMotion<T> world_motion
+                        = joint_world_motion(model, workspace, current, column);
+                    const SpatialMotion<T> value = reference == ReferenceFrame::World
+                        ? world_aligned_motion(world_motion, workspace.pose[body].translation)
+                        : local_from_world.apply_motion(world_motion);
+                    write_jacobian_column(value, vi + column, output);
+                }
+            }
         }
 
     } // namespace detail
 
-    // Compute and cache the body Jacobian data for every body after body poses
-    // have been computed. Subsequent body/frame Jacobian queries can reuse it.
+    // Compute and cache the world-expressed motion subspace of every joint
+    // after body poses have been computed. Subsequent body/frame Jacobian
+    // queries transform only the requested support path.
     template <class T> void compute_jacobians(const ModelView<T>& model, Workspace<T>& workspace)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::require_body_poses(workspace, 1);
 #endif
-        detail::compute_body_jacobians(model, workspace);
+        detail::compute_joint_jacobians(model, workspace);
     }
 
     template <class T> void compute_jacobians(const Model<T>& model, Workspace<T>& workspace)
@@ -146,14 +164,7 @@ namespace articulus
         detail::require_body_poses(workspace, 1);
         detail::require_buffer(output, static_cast<std::size_t>(6) * model.nv, "Jacobian output");
 #endif
-        detail::compute_body_jacobian_path(model, workspace, body);
-        for (int column = 0; column < model.nv; ++column) {
-            SpatialMotion<T> value = workspace.body_columns(body)[column];
-            if (reference == ReferenceFrame::World) {
-                value = detail::express_in_world(value, workspace.pose[body].rotation);
-            }
-            detail::write_jacobian_column(value, column, output);
-        }
+        detail::compute_body_jacobian(model, workspace, body, output, reference);
     }
 
     template <class T>
@@ -208,10 +219,11 @@ namespace articulus
         detail::require_buffer(output, static_cast<std::size_t>(6) * model.nv, "Jacobian output");
 #endif
         const FrameModelView<T>& descriptor = model.frames[frame];
-        detail::compute_body_jacobian_path(model, workspace, descriptor.parent_body);
-        const SpatialMotion<T>* body_columns = workspace.body_columns(descriptor.parent_body);
+        detail::compute_body_jacobian(
+            model, workspace, descriptor.parent_body, output, ReferenceFrame::Local);
         for (int column = 0; column < model.nv; ++column) {
-            SpatialMotion<T> frame_column = descriptor.Xframe.apply_motion(body_columns[column]);
+            const SpatialMotion<T> body_column = detail::read_jacobian_column(column, output);
+            SpatialMotion<T> frame_column = descriptor.Xframe.apply_motion(body_column);
             if (reference == ReferenceFrame::World) {
                 const SE3<T> frame_pose
                     = workspace.pose[descriptor.parent_body] * descriptor.Xframe.to_pose();

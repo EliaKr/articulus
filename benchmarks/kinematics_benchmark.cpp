@@ -226,14 +226,14 @@ namespace
         benchmark_host_operation(
             options, "CPU", 1, "JacobianTree",
             [&] {
-                workspace.invalidate_body_jacobians();
+                workspace.invalidate_jacobians();
                 articulus::compute_jacobians(model, workspace);
-                return motion_checksum(workspace.body_columns(targets.body)[0]);
+                return motion_checksum(workspace.joint_columns(targets.body)[0]);
             },
             [&] {
                 reset_q();
                 articulus::compute_jacobians(model, workspace, q.data());
-                return motion_checksum(workspace.body_columns(targets.body)[0]);
+                return motion_checksum(workspace.joint_columns(targets.body)[0]);
             });
         benchmark_body_jacobian("BodyJac-L", articulus::ReferenceFrame::Local);
         benchmark_body_jacobian("BodyJac-W", articulus::ReferenceFrame::World);
@@ -399,14 +399,14 @@ namespace
         benchmark_host_operation(
             options, "SIMD", robots, "JacobianTree",
             [&] {
-                workspace.invalidate_body_jacobians();
+                workspace.invalidate_jacobians();
                 articulus::simd::compute_jacobians(model, workspace);
-                return motion_checksum(workspace.body_jacobian(targets.body, 0, 0));
+                return motion_checksum(workspace.joint_jacobian(targets.body, 0, 0));
             },
             [&] {
                 batch.upload_state(source);
                 articulus::simd::compute_jacobians(model, batch);
-                return motion_checksum(batch.workspace().body_jacobian(targets.body, 0, 0));
+                return motion_checksum(batch.workspace().joint_jacobian(targets.body, 0, 0));
             });
         benchmark_body_jacobian("BodyJac-L", articulus::ReferenceFrame::Local);
         benchmark_body_jacobian("BodyJac-W", articulus::ReferenceFrame::World);

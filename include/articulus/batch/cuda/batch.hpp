@@ -310,7 +310,7 @@ namespace articulus::cuda
             cudaFree(articulated_u_);
             cudaFree(external_forces_);
             cudaFree(frame_pose_);
-            cudaFree(body_jacobian_);
+            cudaFree(joint_jacobian_);
             cudaFree(jacobian_);
         }
 
@@ -321,11 +321,11 @@ namespace articulus::cuda
         int nv() const { return model_.nv; }
         const LaunchConfig& launch_config() const { return launch_config_; }
         bool has_body_poses() const { return body_poses_valid_; }
-        bool has_body_jacobians() const { return body_jacobians_valid_; }
+        bool has_jacobians() const { return jacobians_valid_; }
 
-        void invalidate_body_jacobians()
+        void invalidate_jacobians()
         {
-            body_jacobians_valid_ = false;
+            jacobians_valid_ = false;
             jacobian_valid_ = false;
         }
 
@@ -365,7 +365,7 @@ namespace articulus::cuda
         BatchWorkspaceView<T> workspace_view()
         {
             return { batch_size_, model_.njoints, model_.nframes, Xup_, v_, a_, c_, f_, pose_,
-                frame_pose_, body_jacobian_, frame_v_, frame_a_, articulated_inertia_,
+                frame_pose_, joint_jacobian_, frame_v_, frame_a_, articulated_inertia_,
                 articulated_U_, articulated_bias_, articulated_D_factor_,
                 articulated_D_inverse_scalar_, articulated_u_ };
         }
@@ -617,7 +617,7 @@ namespace articulus::cuda
         SpatialForce<T>* external_forces_ { };
         bool has_external_forces_ { false };
         SE3<T>* frame_pose_ { };
-        SpatialMotion<T>* body_jacobian_ { };
+        SpatialMotion<T>* joint_jacobian_ { };
         T* jacobian_ { };
         bool body_poses_valid_ { false };
         bool frame_poses_valid_ { false };
@@ -627,7 +627,7 @@ namespace articulus::cuda
         bool frame_accelerations_valid_ { false };
         bool generalized_accelerations_valid_ { false };
         bool jacobian_valid_ { false };
-        bool body_jacobians_valid_ { false };
+        bool jacobians_valid_ { false };
 
         static int checked_batch_size(int value)
         {
@@ -685,7 +685,7 @@ namespace articulus::cuda
             frame_accelerations_valid_ = false;
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
-            body_jacobians_valid_ = false;
+            jacobians_valid_ = false;
         }
 
         void require_body_poses() const
@@ -729,7 +729,7 @@ namespace articulus::cuda
             frame_accelerations_valid_ = false;
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
-            body_jacobians_valid_ = false;
+            jacobians_valid_ = false;
         }
 
         void mark_frame_velocities() { frame_velocities_valid_ = true; }
@@ -744,7 +744,7 @@ namespace articulus::cuda
             frame_accelerations_valid_ = false;
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
-            body_jacobians_valid_ = false;
+            jacobians_valid_ = false;
         }
 
         void mark_frame_accelerations() { frame_accelerations_valid_ = true; }
@@ -753,7 +753,7 @@ namespace articulus::cuda
 
         void mark_jacobian() { jacobian_valid_ = true; }
 
-        void mark_body_jacobians() { body_jacobians_valid_ = true; }
+        void mark_jacobians() { jacobians_valid_ = true; }
 
         void invalidate_computed_state()
         {
@@ -765,14 +765,14 @@ namespace articulus::cuda
             frame_accelerations_valid_ = false;
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
-            body_jacobians_valid_ = false;
+            jacobians_valid_ = false;
         }
 
         void ensure_jacobian_storage()
         {
-            if (body_jacobian_ == nullptr) {
-                body_jacobian_ = detail::allocate<SpatialMotion<T>>(
-                    static_cast<std::size_t>(model_.njoints) * model_.nv * batch_size_);
+            if (joint_jacobian_ == nullptr) {
+                joint_jacobian_ = detail::allocate<SpatialMotion<T>>(
+                    static_cast<std::size_t>(model_.njoints) * 6 * batch_size_);
             }
             if (jacobian_ == nullptr) {
                 jacobian_

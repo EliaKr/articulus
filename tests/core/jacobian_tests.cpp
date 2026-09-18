@@ -79,7 +79,7 @@ namespace articulus_test::scalar_jacobian
         articulus::Workspace<T> cached_workspace(model);
         articulus::forward_kinematics(model, cached_workspace, q);
         articulus::compute_jacobians(model, cached_workspace);
-        expect(cached_workspace.has_body_jacobians(), "full Jacobian cache is not marked valid");
+        expect(cached_workspace.has_jacobians(), "joint Jacobian cache is not marked valid");
         T cached_body_jacobian[6] { };
         articulus::body_jacobian(
             model, cached_workspace, link, cached_body_jacobian, articulus::ReferenceFrame::Local);
@@ -96,8 +96,8 @@ namespace articulus_test::scalar_jacobian
         }
 
         cached_workspace.mark_body_poses();
-        expect(!cached_workspace.has_body_jacobian(link),
-            "body Jacobian cache was not invalidated with body poses");
+        expect(!cached_workspace.has_jacobians(),
+            "joint Jacobian cache was not invalidated with body poses");
     }
 
     void run() { test_frames_and_jacobians(); }

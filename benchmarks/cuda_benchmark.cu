@@ -413,7 +413,7 @@ namespace
         benchmark_operation(
             options, "JacobianTree",
             [&] {
-                batch.invalidate_body_jacobians();
+                batch.invalidate_jacobians();
                 articulus::cuda::compute_jacobians(device_model, batch);
             },
             [&] {

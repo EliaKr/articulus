@@ -138,7 +138,7 @@ namespace articulus
         SE3<T>* pose { };
         // Frame poses use frame-major storage: frame * batch_size + environment.
         SE3<T>* frame_pose { };
-        SpatialMotion<T>* body_jacobian { };
+        SpatialMotion<T>* joint_jacobian { };
         SpatialMotion<T>* frame_v { };
         SpatialMotion<T>* frame_a { };
         SpatialMatrix6<T>* articulated_inertia { };

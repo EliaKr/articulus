@@ -31,9 +31,9 @@ namespace articulus::cuda
         frame_jacobian(model, batch, frame, reference, nullptr);
     }
 
-    // Compute and cache the body Jacobian data for the complete tree. A
-    // subsequent body/frame query reuses this cache instead of propagating
-    // Jacobians again.
+    // Compute and cache one world-expressed motion-subspace block per joint.
+    // A subsequent body/frame query transforms only the requested support
+    // path, matching the scalar and SIMD implementations.
     template <class T> inline void compute_jacobians(const DeviceModel<T>& model, Batch<T>& batch)
     {
         compute_jacobians(model, batch, nullptr);

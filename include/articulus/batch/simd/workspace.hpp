@@ -205,9 +205,7 @@ namespace articulus::simd
             a_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             frame_v_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
             frame_a_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
-            body_jacobian_(
-                static_cast<std::size_t>(model.num_bodies()) * model.nv() * packed_batch_size_),
-            body_jacobian_valid_(static_cast<std::size_t>(model.num_bodies())),
+            joint_jacobian_(static_cast<std::size_t>(model.num_bodies()) * 6 * packed_batch_size_),
             c_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             f_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             articulated_inertia_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
@@ -252,16 +250,7 @@ namespace articulus::simd
         bool has_frame_velocities() const { return frame_velocities_valid_; }
         bool has_body_accelerations() const { return body_accelerations_valid_; }
         bool has_frame_accelerations() const { return frame_accelerations_valid_; }
-        bool has_body_jacobian(int body) const
-        {
-            return body_jacobian_valid_[static_cast<std::size_t>(body)] != 0;
-        }
-
-        bool has_body_jacobians() const
-        {
-            return std::all_of(body_jacobian_valid_.begin(), body_jacobian_valid_.end(),
-                [](unsigned char valid) { return valid != 0; });
-        }
+        bool has_jacobians() const { return jacobians_valid_; }
 
         void mark_body_poses()
         {
@@ -271,7 +260,7 @@ namespace articulus::simd
             frame_velocities_valid_ = false;
             body_accelerations_valid_ = false;
             frame_accelerations_valid_ = false;
-            invalidate_body_jacobians();
+            invalidate_jacobians();
         }
 
         void mark_frame_poses() { frame_poses_valid_ = true; }
@@ -284,7 +273,7 @@ namespace articulus::simd
             frame_velocities_valid_ = false;
             body_accelerations_valid_ = false;
             frame_accelerations_valid_ = false;
-            invalidate_body_jacobians();
+            invalidate_jacobians();
         }
 
         void mark_frame_velocities() { frame_velocities_valid_ = true; }
@@ -297,7 +286,7 @@ namespace articulus::simd
             frame_poses_valid_ = false;
             frame_velocities_valid_ = false;
             frame_accelerations_valid_ = false;
-            invalidate_body_jacobians();
+            invalidate_jacobians();
         }
 
         void mark_frame_accelerations() { frame_accelerations_valid_ = true; }
@@ -310,23 +299,12 @@ namespace articulus::simd
             frame_velocities_valid_ = false;
             body_accelerations_valid_ = false;
             frame_accelerations_valid_ = false;
-            invalidate_body_jacobians();
+            invalidate_jacobians();
         }
 
-        void mark_body_jacobian(int body)
-        {
-            body_jacobian_valid_[static_cast<std::size_t>(body)] = 1;
-        }
+        void mark_jacobians() { jacobians_valid_ = true; }
 
-        void mark_body_jacobians()
-        {
-            std::fill(body_jacobian_valid_.begin(), body_jacobian_valid_.end(), 1);
-        }
-
-        void invalidate_body_jacobians()
-        {
-            std::fill(body_jacobian_valid_.begin(), body_jacobian_valid_.end(), 0);
-        }
+        void invalidate_jacobians() { jacobians_valid_ = false; }
 
         template <class Function> void parallel_for(int count, Function&& function) const
         {
@@ -350,10 +328,9 @@ namespace articulus::simd
             return static_cast<std::size_t>(packed_robot) * model_->num_frames() + frame;
         }
 
-        std::size_t body_jacobian_index(int body, int column, int packed_robot) const
+        std::size_t joint_jacobian_index(int body, int column, int packed_robot) const
         {
-            return (static_cast<std::size_t>(packed_robot) * model_->num_bodies() + body)
-                * model_->nv()
+            return (static_cast<std::size_t>(packed_robot) * model_->num_bodies() + body) * 6
                 + column;
         }
 
@@ -406,10 +383,10 @@ namespace articulus::simd
             return express_body_motion(a_, body, robot, reference, "acceleration");
         }
 
-        SpatialMotion<T> body_jacobian(int body, int column, int robot) const
+        SpatialMotion<T> joint_jacobian(int body, int column, int robot) const
         {
             return unpack_motion(
-                body_jacobian_[body_jacobian_index(body, column, robot / Width)], robot % Width);
+                joint_jacobian_[joint_jacobian_index(body, column, robot / Width)], robot % Width);
         }
 
         SpatialMotion<T> frame_velocity(
@@ -432,8 +409,11 @@ namespace articulus::simd
         const SpatialMotion<pack_type>* frame_v_data() const { return frame_v_.data(); }
         SpatialMotion<pack_type>* frame_a_data() { return frame_a_.data(); }
         const SpatialMotion<pack_type>* frame_a_data() const { return frame_a_.data(); }
-        SpatialMotion<pack_type>* body_jacobian_data() { return body_jacobian_.data(); }
-        const SpatialMotion<pack_type>* body_jacobian_data() const { return body_jacobian_.data(); }
+        SpatialMotion<pack_type>* joint_jacobian_data() { return joint_jacobian_.data(); }
+        const SpatialMotion<pack_type>* joint_jacobian_data() const
+        {
+            return joint_jacobian_.data();
+        }
         SpatialMotion<pack_type>* c_data() { return c_.data(); }
         const SpatialMotion<pack_type>* c_data() const { return c_.data(); }
         SpatialForce<pack_type>* f_data() { return f_.data(); }
@@ -642,8 +622,7 @@ namespace articulus::simd
         std::vector<SpatialMotion<pack_type>> a_;
         std::vector<SpatialMotion<pack_type>> frame_v_;
         std::vector<SpatialMotion<pack_type>> frame_a_;
-        std::vector<SpatialMotion<pack_type>> body_jacobian_;
-        std::vector<unsigned char> body_jacobian_valid_;
+        std::vector<SpatialMotion<pack_type>> joint_jacobian_;
         std::vector<SpatialMotion<pack_type>> c_;
         std::vector<SpatialForce<pack_type>> f_;
         std::vector<SpatialMatrix6<pack_type>> articulated_inertia_;
@@ -657,6 +636,7 @@ namespace articulus::simd
         bool body_velocities_valid_ { false };
         bool frame_velocities_valid_ { false };
         bool body_accelerations_valid_ { false };
+        bool jacobians_valid_ { false };
         bool frame_accelerations_valid_ { false };
         mutable detail::ThreadPool thread_pool_;
     };

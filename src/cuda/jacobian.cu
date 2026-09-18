@@ -8,49 +8,98 @@ namespace articulus::cuda
     {
 
         template <class T>
-        __device__ bool is_body_on_support_path(
-            const ModelView<T>& model, int target_body, int body)
+        __device__ SpatialMotion<T> joint_world_motion(const ModelView<T>& model,
+            const BatchWorkspaceView<T>& workspace, int body, int column, int env, bool use_cache)
         {
-            for (int current = target_body; current >= 0; current = model.parent[current]) {
-                if (current == body) {
-                    return true;
-                }
+            const std::size_t index
+                = (static_cast<std::size_t>(body) * 6 + column) * workspace.batch_size + env;
+            if (use_cache) {
+                return workspace.joint_jacobian[index];
             }
-            return false;
+            const std::size_t pose_index
+                = static_cast<std::size_t>(body) * workspace.batch_size + env;
+            const SpatialTransform<T> world_from_body
+                = SpatialTransform<T>::from_pose(workspace.pose[pose_index].inverse());
+            return world_from_body.apply_motion(model.joint_subspaces[body * 6 + column]);
         }
 
         template <class T>
-        __device__ void write_jacobian_output(ModelView<T> model, BatchWorkspaceView<T> workspace,
-            int env, int target_body, int target_frame, ReferenceFrame reference, T* output)
+        __device__ void write_jacobian_output(const ModelView<T>& model,
+            const BatchWorkspaceView<T>& workspace, int env, int target_body, int target_frame,
+            ReferenceFrame reference, bool use_cache, T* output)
         {
             const bool write_frame = target_frame >= 0;
             const int body = write_frame ? model.frames[target_frame].parent_body : target_body;
+            const std::size_t pose_index
+                = static_cast<std::size_t>(body) * workspace.batch_size + env;
+            const SpatialTransform<T> local_from_world
+                = SpatialTransform<T>::from_pose(workspace.pose[pose_index]);
+            const SpatialTransform<T> frame_transform = write_frame
+                ? SpatialTransform<T>::from_pose(model.frames[target_frame].Xframe.to_pose())
+                : SpatialTransform<T>::identity();
+            const SE3<T> target_pose = write_frame
+                ? workspace.pose[pose_index] * model.frames[target_frame].Xframe.to_pose()
+                : workspace.pose[pose_index];
+
             for (int column = 0; column < model.nv; ++column) {
-                const std::size_t index
-                    = (static_cast<std::size_t>(body) * model.nv + column) * workspace.batch_size
-                    + env;
-                const SpatialMotion<T> local_value = write_frame
-                    ? model.frames[target_frame].Xframe.apply_motion(workspace.body_jacobian[index])
-                    : workspace.body_jacobian[index];
-                SpatialMotion<T> value = local_value;
-                if (reference == ReferenceFrame::World) {
-                    const SE3<T> target_pose = write_frame
-                        ? workspace
-                                .pose[static_cast<std::size_t>(body) * workspace.batch_size + env]
-                            * model.frames[target_frame].Xframe.to_pose()
-                        : workspace
-                              .pose[static_cast<std::size_t>(body) * workspace.batch_size + env];
-                    value = { target_pose.rotation.act(local_value.angular),
-                        target_pose.rotation.act(local_value.linear) };
-                }
                 const std::size_t output_index
                     = static_cast<std::size_t>(6 * column) * workspace.batch_size + env;
-                output[output_index + 0 * workspace.batch_size] = value.angular.x;
-                output[output_index + 1 * workspace.batch_size] = value.angular.y;
-                output[output_index + 2 * workspace.batch_size] = value.angular.z;
-                output[output_index + 3 * workspace.batch_size] = value.linear.x;
-                output[output_index + 4 * workspace.batch_size] = value.linear.y;
-                output[output_index + 5 * workspace.batch_size] = value.linear.z;
+                for (int row = 0; row < 6; ++row) {
+                    output[output_index + static_cast<std::size_t>(row) * workspace.batch_size]
+                        = T(0);
+                }
+            }
+
+            for (int current = body; current >= 0; current = model.parent[current]) {
+                const int vi = model.v_index[current];
+                const int dimension = model.joint_nv[current];
+                for (int joint_column = 0; joint_column < dimension; ++joint_column) {
+                    const SpatialMotion<T> world_value = joint_world_motion(
+                        model, workspace, current, joint_column, env, use_cache);
+                    const SpatialMotion<T> body_value = local_from_world.apply_motion(world_value);
+                    const SpatialMotion<T> frame_value
+                        = write_frame ? frame_transform.apply_motion(body_value) : body_value;
+                    const SpatialMotion<T> value = reference == ReferenceFrame::World
+                        ? SpatialMotion<T> { target_pose.rotation.act(frame_value.angular),
+                              target_pose.rotation.act(frame_value.linear) }
+                        : frame_value;
+                    const std::size_t output_index
+                        = static_cast<std::size_t>(6 * (vi + joint_column)) * workspace.batch_size
+                        + env;
+                    output[output_index + 0 * workspace.batch_size] = value.angular.x;
+                    output[output_index + 1 * workspace.batch_size] = value.angular.y;
+                    output[output_index + 2 * workspace.batch_size] = value.angular.z;
+                    output[output_index + 3 * workspace.batch_size] = value.linear.x;
+                    output[output_index + 4 * workspace.batch_size] = value.linear.y;
+                    output[output_index + 5 * workspace.batch_size] = value.linear.z;
+                }
+            }
+        }
+
+        template <class T>
+        __global__ void compute_joint_jacobians_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            for (int body = 0; body < model.njoints; ++body) {
+                const int dimension = model.joint_nv[body];
+                if (dimension == 0) {
+                    continue;
+                }
+                const std::size_t pose_index
+                    = static_cast<std::size_t>(body) * workspace.batch_size + env;
+                const SpatialTransform<T> world_from_body
+                    = SpatialTransform<T>::from_pose(workspace.pose[pose_index].inverse());
+                for (int column = 0; column < dimension; ++column) {
+                    const std::size_t index
+                        = (static_cast<std::size_t>(body) * 6 + column) * workspace.batch_size
+                        + env;
+                    workspace.joint_jacobian[index]
+                        = world_from_body.apply_motion(model.joint_subspaces[body * 6 + column]);
+                }
             }
         }
 
@@ -62,47 +111,8 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-
-            const int support_body
-                = target_frame >= 0 ? model.frames[target_frame].parent_body : target_body;
-            for (int i = 0; i < model.njoints; ++i) {
-                if (support_body >= 0 && !is_body_on_support_path(model, support_body, i)) {
-                    continue;
-                }
-                const int parent = model.parent[i];
-                for (int column = 0; column < model.nv; ++column) {
-                    const std::size_t index
-                        = (static_cast<std::size_t>(i) * model.nv + column) * workspace.batch_size
-                        + env;
-                    SpatialMotion<T> value { };
-                    if (parent >= 0) {
-                        const std::size_t parent_index
-                            = (static_cast<std::size_t>(parent) * model.nv + column)
-                                * workspace.batch_size
-                            + env;
-                        value = workspace
-                                    .Xup[static_cast<std::size_t>(i) * workspace.batch_size + env]
-                                    .apply_motion(workspace.body_jacobian[parent_index]);
-                    }
-                    workspace.body_jacobian[index] = value;
-                }
-
-                const int vi = model.v_index[i];
-                if (vi >= 0) {
-                    for (int column = 0; column < model.joint_nv[i]; ++column) {
-                        const std::size_t index
-                            = (static_cast<std::size_t>(i) * model.nv + vi + column)
-                                * workspace.batch_size
-                            + env;
-                        workspace.body_jacobian[index] += model.joint_subspaces[i * 6 + column];
-                    }
-                }
-            }
-
-            if (output != nullptr) {
-                write_jacobian_output(
-                    model, workspace, env, target_body, target_frame, reference, output);
-            }
+            write_jacobian_output(
+                model, workspace, env, target_body, target_frame, reference, false, output);
         }
 
         template <class T>
@@ -114,7 +124,7 @@ namespace articulus::cuda
                 return;
             }
             write_jacobian_output(
-                model, workspace, env, target_body, target_frame, reference, output);
+                model, workspace, env, target_body, target_frame, reference, true, output);
         }
 
     } // namespace
@@ -125,7 +135,7 @@ namespace articulus::cuda
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
 #endif
-        if (batch.batch_size() == 0 || batch.has_body_jacobians()) {
+        if (batch.batch_size() == 0 || batch.has_jacobians()) {
             return;
         }
         batch.ensure_jacobian_storage();
@@ -135,16 +145,16 @@ namespace articulus::cuda
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_jacobian_threads_ == 0) {
-                batch.automatic_jacobian_threads_
-                    = detail::automatic_threads_per_block(jacobian_kernel<T>, batch.batch_size());
+                batch.automatic_jacobian_threads_ = detail::automatic_threads_per_block(
+                    compute_joint_jacobians_kernel<T>, batch.batch_size());
             }
             block_size = batch.automatic_jacobian_threads_;
         }
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        jacobian_kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(), -1,
-            -1, ReferenceFrame::Local, static_cast<T*>(nullptr));
+        compute_joint_jacobians_kernel<<<blocks, block_size, 0, stream>>>(
+            model.view(), batch.workspace_view());
         detail::check(cudaGetLastError(), "compute_jacobians kernel launch");
-        batch.mark_body_jacobians();
+        batch.mark_jacobians();
     }
 
     template <class T>
@@ -174,7 +184,7 @@ namespace articulus::cuda
             block_size = batch.automatic_jacobian_threads_;
         }
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        if (batch.has_body_jacobians()) {
+        if (batch.has_jacobians()) {
             write_jacobian_kernel<<<blocks, block_size, 0, stream>>>(
                 model.view(), batch.workspace_view(), body, -1, reference, batch.jacobian_device());
             detail::check(cudaGetLastError(), "body_jacobian cached kernel launch");
@@ -213,7 +223,7 @@ namespace articulus::cuda
             block_size = batch.automatic_jacobian_threads_;
         }
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        if (batch.has_body_jacobians()) {
+        if (batch.has_jacobians()) {
             write_jacobian_kernel<<<blocks, block_size, 0, stream>>>(model.view(),
                 batch.workspace_view(), -1, frame, reference, batch.jacobian_device());
             detail::check(cudaGetLastError(), "frame_jacobian cached kernel launch");

@@ -12,72 +12,46 @@ namespace articulus::simd
     {
 
         template <class T, int Width>
-        void compute_body_jacobian_body(
-            const Model<T>& model, Workspace<T, Width>& workspace, int body, int packed_robot)
+        void compute_joint_jacobians(const Model<T>& model, Workspace<T, Width>& workspace)
         {
             using P = Pack<T, Width>;
-            const int parent = model.parent()[body];
-            for (int column = 0; column < model.nv(); ++column) {
-                const std::size_t index = workspace.body_jacobian_index(body, column, packed_robot);
-                workspace.body_jacobian_data()[index] = parent >= 0
-                    ? workspace.Xup_data()[workspace.body_index(body, packed_robot)].apply_motion(
-                          workspace.body_jacobian_data()[workspace.body_jacobian_index(
-                              parent, column, packed_robot)])
-                    : SpatialMotion<P> { };
-            }
-
-            const int vi = model.v_index()[body];
-            if (vi >= 0) {
-                for (int column = 0; column < workspace.joint_nv_data()[body]; ++column) {
-                    workspace.body_jacobian_data()[workspace.body_jacobian_index(body, vi + column,
-                        packed_robot)] += workspace.joint_subspace_data(body)[column];
-                }
-            }
-        }
-
-        template <class T, int Width>
-        void compute_body_jacobian_path(
-            const Model<T>& model, Workspace<T, Width>& workspace, int body)
-        {
-            if (workspace.has_body_jacobian(body)) {
-                return;
-            }
-
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-                const auto compute_path = [&](const auto& self, int current) -> void {
-                    const int parent = model.parent()[current];
-                    if (parent >= 0 && !workspace.has_body_jacobian(parent)) {
-                        self(self, parent);
-                    }
-                    if (!workspace.has_body_jacobian(current)) {
-                        compute_body_jacobian_body(model, workspace, current, packed_robot);
-                    }
-                };
-                compute_path(compute_path, body);
-            });
-            for (int current = body; current >= 0; current = model.parent()[current]) {
-                workspace.mark_body_jacobian(current);
-            }
-        }
-
-        template <class T, int Width>
-        void compute_body_jacobians(const Model<T>& model, Workspace<T, Width>& workspace)
-        {
-            if (model.num_bodies() == 0 || workspace.has_body_jacobians()) {
+            if (model.num_bodies() == 0 || workspace.has_jacobians()) {
                 return;
             }
             workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
                 for (int body = 0; body < model.num_bodies(); ++body) {
-                    if (!workspace.has_body_jacobian(body)) {
-                        compute_body_jacobian_body(model, workspace, body, packed_robot);
+                    const int dimension = workspace.joint_nv_data()[body];
+                    if (dimension == 0) {
+                        continue;
+                    }
+                    const auto world_from_body = SpatialTransform<P>::from_pose(
+                        workspace.pose_data()[workspace.body_index(body, packed_robot)].inverse());
+                    const SpatialMotion<P>* subspaces = workspace.joint_subspace_data(body);
+                    for (int column = 0; column < dimension; ++column) {
+                        workspace.joint_jacobian_data()[workspace.joint_jacobian_index(body, column,
+                            packed_robot)] = world_from_body.apply_motion(subspaces[column]);
                     }
                 }
             });
-            workspace.mark_body_jacobians();
+            workspace.mark_jacobians();
         }
 
         template <class T, int Width>
-        void write_jacobian_target(const Model<T>& model, const Workspace<T, Width>& workspace,
+        SpatialMotion<Pack<T, Width>> joint_world_motion(const Model<T>& model,
+            Workspace<T, Width>& workspace, int body, int column, int packed_robot)
+        {
+            using P = Pack<T, Width>;
+            if (workspace.has_jacobians()) {
+                return workspace.joint_jacobian_data()[workspace.joint_jacobian_index(
+                    body, column, packed_robot)];
+            }
+            const auto world_from_body = SpatialTransform<P>::from_pose(
+                workspace.pose_data()[workspace.body_index(body, packed_robot)].inverse());
+            return world_from_body.apply_motion(workspace.joint_subspace_data(body)[column]);
+        }
+
+        template <class T, int Width>
+        void write_jacobian_target(const Model<T>& model, Workspace<T, Width>& workspace,
             int target_body, int target_frame, T* output, ReferenceFrame reference)
         {
             using P = Pack<T, Width>;
@@ -89,46 +63,55 @@ namespace articulus::simd
                 const int body
                     = target_frame >= 0 ? model.frames()[target_frame].parent_body : target_body;
                 const std::size_t body_index = workspace.body_index(body, packed_robot);
-
-                SpatialTransform<P> frame_transform;
-                if (target_frame >= 0) {
-                    frame_transform = SpatialTransform<P>::from_pose(
-                        workspace.frame_transform_data()[target_frame]);
-                }
-
-                SO3<P> world_rotation;
-                if (world_reference) {
-                    world_rotation = target_frame >= 0 ? workspace.pose_data()[body_index].rotation
-                            * workspace.frame_transform_data()[target_frame].rotation
-                                                       : workspace.pose_data()[body_index].rotation;
-                }
-
+                const SpatialTransform<P> local_from_world
+                    = SpatialTransform<P>::from_pose(workspace.pose_data()[body_index]);
+                const SpatialTransform<P> frame_transform = target_frame >= 0
+                    ? SpatialTransform<P>::from_pose(workspace.frame_transform_data()[target_frame])
+                    : SpatialTransform<P>::identity();
+                const SE3<P> target_pose = target_frame >= 0 ? workspace.pose_data()[body_index]
+                        * workspace.frame_transform_data()[target_frame]
+                                                             : workspace.pose_data()[body_index];
                 for (int column = 0; column < model.nv(); ++column) {
-                    SpatialMotion<P> value
-                        = workspace.body_jacobian_data()[workspace.body_jacobian_index(
-                            body, column, packed_robot)];
-                    if (target_frame >= 0) {
-                        value = frame_transform.apply_motion(value);
+                    const std::size_t output_index
+                        = static_cast<std::size_t>(6 * column) * batch_size + base;
+                    for (int row = 0; row < 6; ++row) {
+                        for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                            output[output_index + static_cast<std::size_t>(row) * batch_size + lane]
+                                = T(0);
+                        }
                     }
-                    if (world_reference) {
-                        value = { world_rotation.act(value.angular),
-                            world_rotation.act(value.linear) };
-                    }
-
-                    for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                        const int robot = base + lane;
-                        output[(static_cast<std::size_t>(6 * column) + 0) * batch_size + robot]
-                            = value.angular.x.lane(lane);
-                        output[(static_cast<std::size_t>(6 * column) + 1) * batch_size + robot]
-                            = value.angular.y.lane(lane);
-                        output[(static_cast<std::size_t>(6 * column) + 2) * batch_size + robot]
-                            = value.angular.z.lane(lane);
-                        output[(static_cast<std::size_t>(6 * column) + 3) * batch_size + robot]
-                            = value.linear.x.lane(lane);
-                        output[(static_cast<std::size_t>(6 * column) + 4) * batch_size + robot]
-                            = value.linear.y.lane(lane);
-                        output[(static_cast<std::size_t>(6 * column) + 5) * batch_size + robot]
-                            = value.linear.z.lane(lane);
+                }
+                for (int current = body; current >= 0; current = model.parent()[current]) {
+                    const int vi = model.v_index()[current];
+                    const int dimension = workspace.joint_nv_data()[current];
+                    for (int joint_column = 0; joint_column < dimension; ++joint_column) {
+                        const SpatialMotion<P> world_value = joint_world_motion(
+                            model, workspace, current, joint_column, packed_robot);
+                        const SpatialMotion<P> body_value
+                            = local_from_world.apply_motion(world_value);
+                        const SpatialMotion<P> frame_value = target_frame >= 0
+                            ? frame_transform.apply_motion(body_value)
+                            : body_value;
+                        const SpatialMotion<P> value = world_reference
+                            ? SpatialMotion<P> { target_pose.rotation.act(frame_value.angular),
+                                  target_pose.rotation.act(frame_value.linear) }
+                            : frame_value;
+                        const std::size_t output_index
+                            = static_cast<std::size_t>(6 * (vi + joint_column)) * batch_size + base;
+                        for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                            output[output_index + 0 * batch_size + lane]
+                                = value.angular.x.lane(lane);
+                            output[output_index + 1 * batch_size + lane]
+                                = value.angular.y.lane(lane);
+                            output[output_index + 2 * batch_size + lane]
+                                = value.angular.z.lane(lane);
+                            output[output_index + 3 * batch_size + lane]
+                                = value.linear.x.lane(lane);
+                            output[output_index + 4 * batch_size + lane]
+                                = value.linear.y.lane(lane);
+                            output[output_index + 5 * batch_size + lane]
+                                = value.linear.z.lane(lane);
+                        }
                     }
                 }
             });
@@ -155,7 +138,7 @@ namespace articulus::simd
             throw std::logic_error("Body poses must be computed before Jacobians");
         }
 #endif
-        detail::compute_body_jacobians(model, workspace);
+        detail::compute_joint_jacobians(model, workspace);
     }
 
     template <class T, int Width = native_width_v<T>>
@@ -200,7 +183,6 @@ namespace articulus::simd
             throw std::logic_error("Body poses must be computed before a Jacobian");
         }
 #endif
-        detail::compute_body_jacobian_path(model, workspace, body);
         detail::write_jacobian_target(model, workspace, body, -1, output, reference);
     }
 
@@ -228,7 +210,6 @@ namespace articulus::simd
             throw std::logic_error("Body poses must be computed before a Jacobian");
         }
 #endif
-        detail::compute_body_jacobian_path(model, workspace, model.frames()[frame].parent_body);
         detail::write_jacobian_target(model, workspace, -1, frame, output, reference);
     }
 

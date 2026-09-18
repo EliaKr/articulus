@@ -30,8 +30,10 @@ namespace articulus
         // expression without changing these canonical scratch values.
         std::vector<SpatialMotion<T>> frame_v;
         std::vector<SpatialMotion<T>> frame_a;
-        std::vector<SpatialMotion<T>> body_jacobian;
-        std::vector<unsigned char> body_jacobian_valid;
+        // One world-expressed motion-subspace block per joint. Target body
+        // and frame Jacobians are assembled from this cache along their
+        // support path.
+        std::vector<SpatialMotion<T>> joint_jacobian;
 
         // ABA scratch.  Articulated inertia is a general 6 x 6 operator and
         // therefore cannot be represented by SpatialInertia's physical-link
@@ -57,8 +59,7 @@ namespace articulus
             frame_pose(static_cast<std::size_t>(model.num_frames())),
             frame_v(static_cast<std::size_t>(model.num_frames())),
             frame_a(static_cast<std::size_t>(model.num_frames())),
-            body_jacobian(static_cast<std::size_t>(njoints) * nv),
-            body_jacobian_valid(static_cast<std::size_t>(njoints)),
+            joint_jacobian(static_cast<std::size_t>(njoints) * 6),
             articulated_inertia(static_cast<std::size_t>(njoints)),
             articulated_U(static_cast<std::size_t>(njoints) * 6),
             articulated_bias(static_cast<std::size_t>(njoints)),
@@ -73,23 +74,14 @@ namespace articulus
         bool has_body_poses() const { return body_poses_valid_; }
         bool has_body_velocities() const { return body_velocities_valid_; }
         bool has_body_accelerations() const { return body_accelerations_valid_; }
-        bool has_body_jacobian(int body) const
-        {
-            return body_jacobian_valid[static_cast<std::size_t>(body)] != 0;
-        }
-
-        bool has_body_jacobians() const
-        {
-            return std::all_of(body_jacobian_valid.begin(), body_jacobian_valid.end(),
-                [](unsigned char valid) { return valid != 0; });
-        }
+        bool has_jacobians() const { return joint_jacobians_valid_; }
 
         void mark_body_poses()
         {
             body_poses_valid_ = true;
             body_velocities_valid_ = false;
             body_accelerations_valid_ = false;
-            invalidate_body_jacobians();
+            invalidate_jacobians();
         }
 
         void mark_body_velocities()
@@ -97,7 +89,7 @@ namespace articulus
             body_poses_valid_ = true;
             body_velocities_valid_ = true;
             body_accelerations_valid_ = false;
-            invalidate_body_jacobians();
+            invalidate_jacobians();
         }
 
         void mark_body_accelerations()
@@ -105,7 +97,7 @@ namespace articulus
             body_poses_valid_ = true;
             body_velocities_valid_ = true;
             body_accelerations_valid_ = true;
-            invalidate_body_jacobians();
+            invalidate_jacobians();
         }
 
         void invalidate_body_state()
@@ -113,32 +105,21 @@ namespace articulus
             body_poses_valid_ = false;
             body_velocities_valid_ = false;
             body_accelerations_valid_ = false;
-            invalidate_body_jacobians();
+            invalidate_jacobians();
         }
 
-        void mark_body_jacobian(int body)
+        void mark_jacobians() { joint_jacobians_valid_ = true; }
+
+        void invalidate_jacobians() { joint_jacobians_valid_ = false; }
+
+        SpatialMotion<T>* joint_columns(int body)
         {
-            body_jacobian_valid[static_cast<std::size_t>(body)] = 1;
+            return joint_jacobian.data() + static_cast<std::size_t>(body) * 6;
         }
 
-        void mark_body_jacobians()
+        const SpatialMotion<T>* joint_columns(int body) const
         {
-            std::fill(body_jacobian_valid.begin(), body_jacobian_valid.end(), 1);
-        }
-
-        void invalidate_body_jacobians()
-        {
-            std::fill(body_jacobian_valid.begin(), body_jacobian_valid.end(), 0);
-        }
-
-        SpatialMotion<T>* body_columns(int body)
-        {
-            return body_jacobian.data() + static_cast<std::size_t>(body) * nv;
-        }
-
-        const SpatialMotion<T>* body_columns(int body) const
-        {
-            return body_jacobian.data() + static_cast<std::size_t>(body) * nv;
+            return joint_jacobian.data() + static_cast<std::size_t>(body) * 6;
         }
 
         SpatialForce<T>* articulated_U_columns(int body)
@@ -189,6 +170,7 @@ namespace articulus
         bool body_poses_valid_ { false };
         bool body_velocities_valid_ { false };
         bool body_accelerations_valid_ { false };
+        bool joint_jacobians_valid_ { false };
     };
 
     namespace detail
@@ -209,8 +191,7 @@ namespace articulus
                 && workspace.frame_pose.size() == static_cast<std::size_t>(model.nframes)
                 && workspace.frame_v.size() == static_cast<std::size_t>(model.nframes)
                 && workspace.frame_a.size() == static_cast<std::size_t>(model.nframes)
-                && workspace.body_jacobian.size()
-                    == static_cast<std::size_t>(model.njoints) * model.nv
+                && workspace.joint_jacobian.size() == static_cast<std::size_t>(model.njoints) * 6
                 && workspace.articulated_inertia.size() == static_cast<std::size_t>(model.njoints)
                 && workspace.articulated_U.size() == static_cast<std::size_t>(model.njoints) * 6
                 && workspace.articulated_bias.size() == static_cast<std::size_t>(model.njoints)

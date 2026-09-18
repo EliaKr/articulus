@@ -229,8 +229,11 @@ The CPU algorithms are:
   changes the coordinate axes to world axes while keeping the linear velocity
   at the target body/frame origin. Without a complete cache, these queries
   propagate only the target body's support path. `compute_jacobians(model,
-  workspace)` computes and caches the body Jacobian columns for the complete
-  tree; later body/frame queries reuse those columns.
+  workspace)` computes and caches one world-expressed motion-subspace block
+  per joint; later body/frame queries transform only the requested support
+  path. This follows the compact full-tree cache used by established rigid
+  body algorithms and avoids materializing a full 6 x nv matrix for every
+  body.
 * `rnea(model, workspace, q, v, a, tau)` performs recursive Newton-Euler inverse
   dynamics. It computes joint torques in concatenated `v`/`a` order.
 * `rnea(model, workspace, q, v, a, external_forces, tau)` additionally accepts
@@ -300,10 +303,10 @@ and environments inside each column:
 output[(6 * column + row) * batch_size + environment]
 ```
 
-`cuda::compute_jacobians(model, batch)` computes and caches the complete body
-Jacobian tree. A body/frame query before that pass uses only the relevant
-support path; a query after it uses the cached body columns and performs only
-the target expression/output step.
+`cuda::compute_jacobians(model, batch)` computes and caches one
+world-expressed motion-subspace block per joint. A body/frame query before
+that pass computes the required support path directly; a query after it uses
+the compact cache and transforms only the requested support path.
 
 CUDA RNEA consumes optional external forces uploaded through
 `Batch::upload_external_forces()`. The input is body-major with
@@ -374,8 +377,8 @@ path, with coordinate-major input arrays and body/frame-major output arrays:
   reference)` and `simd::update_frame_accelerations` provide the matching
   acceleration passes; `simd::forward_frame_accelerations` combines them.
 * `simd::body_jacobian` and `simd::frame_jacobian` use the target support path
-  when the workspace has no complete Jacobian cache. `simd::compute_jacobians`
-  fills the complete cache, so later target queries only express and unpack
+  and the compact per-joint cache. `simd::compute_jacobians` fills that cache
+  for the complete model, so later target queries only transform and unpack
   the requested result.
 
 The `simd::Batch` overloads take `model, batch` and use the batch's resident

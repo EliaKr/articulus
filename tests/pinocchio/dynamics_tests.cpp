@@ -370,23 +370,25 @@ namespace articulus_test::pinocchio_dynamics
 
             pinocchio::computeJointJacobians(pinocchio_model, data, pin_q);
             articulus::compute_jacobians(articulus_model, workspace, q.data());
+            std::vector<T> cached_local_jacobian(
+                static_cast<std::size_t>(6) * articulus_model.nv());
             for (std::size_t i = 0; i < pin_joints.size(); ++i) {
                 const Eigen::MatrixXd pin_local = pinocchio::getJointJacobian(
                     pinocchio_model, data, pin_joints[i], pinocchio::LOCAL);
-                const articulus::SpatialMotion<T>* cached_columns
-                    = workspace.body_columns(static_cast<int>(i + 1));
+                articulus::body_jacobian(articulus_model, workspace, static_cast<int>(i + 1),
+                    cached_local_jacobian.data(), articulus::ReferenceFrame::Local);
                 for (int column = 0; column < articulus_model.nv(); ++column) {
-                    expect_near(cached_columns[column].angular.x, pin_local(3, column), 3e-10,
+                    expect_near(cached_local_jacobian[6 * column + 0], pin_local(3, column), 3e-10,
                         "full-tree angular-x Jacobian differs from Pinocchio");
-                    expect_near(cached_columns[column].angular.y, pin_local(4, column), 3e-10,
+                    expect_near(cached_local_jacobian[6 * column + 1], pin_local(4, column), 3e-10,
                         "full-tree angular-y Jacobian differs from Pinocchio");
-                    expect_near(cached_columns[column].angular.z, pin_local(5, column), 3e-10,
+                    expect_near(cached_local_jacobian[6 * column + 2], pin_local(5, column), 3e-10,
                         "full-tree angular-z Jacobian differs from Pinocchio");
-                    expect_near(cached_columns[column].linear.x, pin_local(0, column), 3e-10,
+                    expect_near(cached_local_jacobian[6 * column + 3], pin_local(0, column), 3e-10,
                         "full-tree linear-x Jacobian differs from Pinocchio");
-                    expect_near(cached_columns[column].linear.y, pin_local(1, column), 3e-10,
+                    expect_near(cached_local_jacobian[6 * column + 4], pin_local(1, column), 3e-10,
                         "full-tree linear-y Jacobian differs from Pinocchio");
-                    expect_near(cached_columns[column].linear.z, pin_local(2, column), 3e-10,
+                    expect_near(cached_local_jacobian[6 * column + 5], pin_local(2, column), 3e-10,
                         "full-tree linear-z Jacobian differs from Pinocchio");
                 }
             }

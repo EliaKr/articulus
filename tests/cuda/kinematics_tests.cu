@@ -299,7 +299,7 @@ template <class T> void test_cuda_kinematics_and_rnea()
     if (full_jacobian_sync_status != cudaSuccess) {
         throw std::runtime_error(cudaGetErrorString(full_jacobian_sync_status));
     }
-    expect(device_batch.has_body_jacobians(), "CUDA full Jacobian cache is not valid");
+    expect(device_batch.has_jacobians(), "CUDA Jacobian cache is not valid");
     articulus::cuda::body_jacobian(device_model, device_batch, 2);
     const cudaError_t cached_body_jacobian_sync_status = cudaDeviceSynchronize();
     if (cached_body_jacobian_sync_status != cudaSuccess) {

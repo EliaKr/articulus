@@ -175,7 +175,7 @@ namespace articulus_test::simd_jacobian
         articulus::simd::Workspace<T, Width> cached_workspace(model, batch_size, 2);
         articulus::simd::forward_kinematics(model, cached_workspace, q.data());
         articulus::simd::compute_jacobians(model, cached_workspace);
-        expect(cached_workspace.has_body_jacobians(), "SIMD full Jacobian cache is not valid");
+        expect(cached_workspace.has_jacobians(), "SIMD Jacobian cache is not valid");
         articulus::simd::body_jacobian(
             model, cached_workspace, target_body, actual.data(), articulus::ReferenceFrame::Local);
         expect_batch_jacobian_near(actual, expected_body_local, batch_size, tolerance,
@@ -185,8 +185,8 @@ namespace articulus_test::simd_jacobian
         expect_batch_jacobian_near(actual, expected_frame_local, batch_size, tolerance,
             "SIMD cached frame Jacobian mismatch");
         cached_workspace.mark_body_poses();
-        expect(!cached_workspace.has_body_jacobian(target_body),
-            "SIMD body Jacobian cache was not invalidated with body poses");
+        expect(!cached_workspace.has_jacobians(),
+            "SIMD Jacobian cache was not invalidated with body poses");
     }
 
     template <class T, int Width> void test_batch_view(const articulus::Model<T>& model)
