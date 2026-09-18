@@ -46,6 +46,9 @@ The common exception taxonomy and invalid-input rules are in
 The step-by-step API guide with runnable CPU, SIMD, and CUDA examples is in
 [docs/usage.md](docs/usage.md).
 
+The latest reproducible performance snapshot and benchmark methodology are in
+[docs/benchmarks.md](docs/benchmarks.md).
+
 The optional `articulus_urdf` target is a static parser library. When the
 TinyXML2 source tree is available, its objects are compiled into that archive
 so TinyXML2 is not exposed as a link dependency. When only a pre-built
