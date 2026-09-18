@@ -11,6 +11,26 @@ for a scalar-width configuration. The CUDA tests use device execution and
 compare results with scalar CPU references. Asset tests use the URDF files in
 the project asset directory.
 
+## Cross-backend parity matrix
+
+The comparison tests use the scalar CPU implementation as the numerical
+reference for SIMD and CUDA. Pinocchio comparisons use matching scalar models
+and explicitly remap its linear-then-angular spatial/Jacobian layout to
+Articulus' angular-then-linear layout.
+
+| Algorithm family | Scalar CPU | SIMD vs scalar | CUDA vs scalar | Pinocchio vs scalar |
+| --- | --- | --- | --- | --- |
+| `zero`, `neutral`, `random_configuration`, `is_configuration_valid` | Full values, validity, bounds | Values where deterministic; validity/bounds for random values | Values where deterministic; validity/bounds for random values | Validity/geometry semantics; random samples are not expected to match |
+| `integrate`, `interpolate`, `difference`, `distance` | Full mixed-manifold coverage | Full batch parity | Full batch parity | Full scalar-chain and Go2 parity |
+| Body/frame FK and frame updates | Bodies, frames, split and combined paths | Full body/frame parity | Full body/frame parity | Body and representative frame parity |
+| Body/frame velocities and accelerations | Local/world and split/combined paths | Full body/frame parity | Full body/frame parity | Full body/frame parity on the randomized chain |
+| Body/frame Jacobians | Local/world, angular-then-linear layout | Full body/frame parity | Full body/frame parity | Full body/frame parity on the randomized chain |
+| RNEA and ABA | External-force and edge-case coverage | Full batch parity | Full batch parity | Full scalar-chain and Go2 parity, including external forces on Go2 |
+
+The matrix intentionally does not require identical random-number streams: each
+backend may use a different generator and execution order. Random outputs are
+instead checked for manifold validity, principal-angle conventions, and bounds.
+
 ## Scalar CPU
 
 ### Spatial math
@@ -226,7 +246,8 @@ Source: [`simd/asset_tests.cpp`](simd/asset_tests.cpp)
 - `test_asset` (instantiated for `float` and `double`) loads the Go2 and Panda
   assets, exercises Go2's free-floating standing pose and Panda's fixed-base
   7-DoF arm, and compares SIMD FK, frame propagation, velocities,
-  accelerations, RNEA, and ABA with scalar references over a tail batch.
+  accelerations, body/frame Jacobians, RNEA, and ABA with scalar references over
+  a tail batch.
 
 ## CUDA backend
 
@@ -257,8 +278,9 @@ Source: [`cuda/kinematics_tests.cu`](cuda/kinematics_tests.cu)
   velocities, and accelerations on a mixed SO(3)/SE(3) model with external
   forces. It exercises the standalone body and frame propagation calls as well
   as the combined paths, in local and world representations, and compares
-  local/world frame Jacobians, local/world body Jacobians, RNEA, and ABA; it
-  also checks automatic versus explicit launch configuration.
+  every body/frame pose and motion component, local/world frame Jacobians,
+  local/world body Jacobians, RNEA, and ABA; it also checks automatic versus
+  explicit launch configuration.
 
 ### RNEA
 
@@ -360,7 +382,8 @@ results and conventions; they are not required by the ordinary library tests.
 Source: [`pinocchio/manifold_tests.cpp`](pinocchio/manifold_tests.cpp)
 
 - `test_manifold_joints_against_pinocchio` compares mixed SO(3)/SE(3) joint
-  dimensions, kinematics, RNEA, and configuration conventions with Pinocchio.
+  dimensions, configuration algorithms, body kinematics, local/world
+  velocities and accelerations, Jacobians, RNEA, and ABA with Pinocchio.
 - `test_se3_log_against_pinocchio` compares SE(3) logarithms over small, random,
   and near-π rotations against Pinocchio's Lie-group logarithm.
 
@@ -368,10 +391,11 @@ Source: [`pinocchio/manifold_tests.cpp`](pinocchio/manifold_tests.cpp)
 
 Source: [`pinocchio/kinematics_tests.cpp`](pinocchio/kinematics_tests.cpp)
 
-- `test_go2_against_pinocchio` compares Go2 FK, frame placements, local/world
-  velocities and accelerations, local/world Jacobians, RNEA with external
-  forces, ABA, and integrate/interpolate/difference/distance over standing and
-  randomized states.
+- `test_go2_against_pinocchio` compares Go2 FK, frame placements, RNEA with
+  external forces, ABA, and integrate/interpolate/difference/distance over
+  standing and randomized states. The randomized scalar-chain comparison
+  below supplies the complete body/frame velocity, acceleration, and Jacobian
+  parity coverage.
 
 ### Random scalar-chain comparison
 
@@ -379,8 +403,8 @@ Source: [`pinocchio/dynamics_tests.cpp`](pinocchio/dynamics_tests.cpp)
 
 - `test_random_scalar_chain_against_pinocchio` builds a matching randomized
   scalar chain and compares FK, body/frame velocities and accelerations, local/
-  world Jacobians, RNEA, ABA, and configuration-manifold algorithms over ordinary
-  and branch-cut states.
+  world body/frame Jacobians, RNEA, ABA, and configuration-manifold algorithms
+  over ordinary and branch-cut states.
 
 ## Pinocchio comparisons on URDF assets
 

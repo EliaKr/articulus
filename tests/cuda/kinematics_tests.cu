@@ -349,35 +349,31 @@ template <class T> void test_cuda_kinematics_and_rnea()
         articulus::rnea(model, host_workspace, q, v, a, external_force_at_body, expected);
         for (int body = 0; body < model.num_bodies(); ++body) {
             const std::size_t body_index = static_cast<std::size_t>(body) * batch_size + env;
-            expect_near(device_body_velocities[body_index].angular.x,
-                expected_body_velocities[body].angular.x, motion_tolerance,
-                "CUDA body angular velocity differs from CPU");
-            expect_near(device_body_velocities[body_index].linear.y,
-                expected_body_velocities[body].linear.y, motion_tolerance,
-                "CUDA body linear velocity differs from CPU");
-            expect_near(device_world_body_velocities[body_index].angular.z,
-                expected_world_body_velocities[body].angular.z, motion_tolerance,
+            expect_motion_near(device_body_velocities[body_index], expected_body_velocities[body],
+                motion_tolerance, "CUDA body velocity differs from CPU");
+            expect_motion_near(device_world_body_velocities[body_index],
+                expected_world_body_velocities[body], motion_tolerance,
                 "CUDA world body velocity differs from CPU");
-            expect_near(device_body_accelerations[body_index].linear.x,
-                expected_body_accelerations[body].linear.x, motion_tolerance,
-                "CUDA body linear acceleration differs from CPU");
-            expect_near(device_world_body_accelerations[body_index].angular.y,
-                expected_world_body_accelerations[body].angular.y, motion_tolerance,
+            expect_motion_near(device_body_accelerations[body_index],
+                expected_body_accelerations[body], motion_tolerance,
+                "CUDA body acceleration differs from CPU");
+            expect_motion_near(device_world_body_accelerations[body_index],
+                expected_world_body_accelerations[body], motion_tolerance,
                 "CUDA world body acceleration differs from CPU");
         }
         for (int frame = 0; frame < model.num_frames(); ++frame) {
             const std::size_t frame_index = static_cast<std::size_t>(frame) * batch_size + env;
-            expect_near(device_frame_velocities[frame_index].linear.x,
-                expected_frame_velocities[frame].linear.x, motion_tolerance,
-                "CUDA frame linear velocity differs from CPU");
-            expect_near(device_world_frame_velocities[frame_index].angular.z,
-                expected_world_frame_velocities[frame].angular.z, motion_tolerance,
+            expect_motion_near(device_frame_velocities[frame_index],
+                expected_frame_velocities[frame], motion_tolerance,
+                "CUDA frame velocity differs from CPU");
+            expect_motion_near(device_world_frame_velocities[frame_index],
+                expected_world_frame_velocities[frame], motion_tolerance,
                 "CUDA world frame velocity differs from CPU");
-            expect_near(device_frame_accelerations[frame_index].angular.x,
-                expected_frame_accelerations[frame].angular.x, motion_tolerance,
-                "CUDA frame angular acceleration differs from CPU");
-            expect_near(device_world_frame_accelerations[frame_index].linear.y,
-                expected_world_frame_accelerations[frame].linear.y, motion_tolerance,
+            expect_motion_near(device_frame_accelerations[frame_index],
+                expected_frame_accelerations[frame], motion_tolerance,
+                "CUDA frame acceleration differs from CPU");
+            expect_motion_near(device_world_frame_accelerations[frame_index],
+                expected_world_frame_accelerations[frame], motion_tolerance,
                 "CUDA world frame acceleration differs from CPU");
         }
         for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
@@ -387,27 +383,16 @@ template <class T> void test_cuda_kinematics_and_rnea()
 
         articulus::forward_kinematics(model, host_workspace, q);
         articulus::update_frames(model, host_workspace);
-        const articulus::SE3<T>& expected_frame_pose = host_workspace.frame_pose[tool];
-        const articulus::SE3<T>& actual_frame_pose = device_frame_poses[env];
-        for (int row = 0; row < 3; ++row) {
-            for (int col = 0; col < 3; ++col) {
-                expect_near(actual_frame_pose.rotation.matrix()(row, col),
-                    expected_frame_pose.rotation.matrix()(row, col), pose_tolerance,
-                    "CUDA frame rotation differs from CPU");
-            }
-            expect_near(actual_frame_pose.translation[row], expected_frame_pose.translation[row],
-                pose_tolerance, "CUDA frame translation differs from CPU");
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            const std::size_t body_index = static_cast<std::size_t>(body) * batch_size + env;
+            expect_pose_near(device_body_poses[body_index], host_workspace.pose[body],
+                pose_tolerance, "CUDA body pose differs from CPU");
         }
-        const articulus::SE3<T>& expected_body_pose = host_workspace.pose[2];
-        const articulus::SE3<T>& actual_body_pose
-            = device_body_poses[static_cast<std::size_t>(2) * batch_size + env];
-        for (int entry = 0; entry < 9; ++entry) {
-            expect_near(actual_body_pose.rotation.matrix().v[entry],
-                expected_body_pose.rotation.matrix().v[entry], pose_tolerance,
-                "CUDA body rotation differs from CPU");
+        for (int frame = 0; frame < model.num_frames(); ++frame) {
+            const std::size_t frame_index = static_cast<std::size_t>(frame) * batch_size + env;
+            expect_pose_near(device_frame_poses[frame_index], host_workspace.frame_pose[frame],
+                pose_tolerance, "CUDA frame pose differs from CPU");
         }
-        expect_near(actual_body_pose.translation.x, expected_body_pose.translation.x,
-            pose_tolerance, "CUDA body translation x differs from CPU");
 
         T expected_frame_jacobian[54] { };
         articulus::frame_jacobian(model, host_workspace, q, tool, expected_frame_jacobian);

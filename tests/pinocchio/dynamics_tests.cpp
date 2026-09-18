@@ -88,6 +88,17 @@ namespace articulus_test::pinocchio_dynamics
         }
     }
 
+    void expect_motion_near(const articulus::SpatialMotion<double>& actual,
+        const pinocchio::Motion& expected, double tolerance, const char* message)
+    {
+        for (int coordinate = 0; coordinate < 3; ++coordinate) {
+            expect_near(
+                actual.angular[coordinate], expected.angular()[coordinate], tolerance, message);
+            expect_near(
+                actual.linear[coordinate], expected.linear()[coordinate], tolerance, message);
+        }
+    }
+
     std::string read_file(const std::string& path)
     {
         std::ifstream stream(path);
@@ -219,6 +230,8 @@ namespace articulus_test::pinocchio_dynamics
             articulus_model.num_frames());
         std::vector<T> local_jacobian(6 * articulus_model.nv());
         std::vector<T> world_jacobian(6 * articulus_model.nv());
+        std::vector<T> local_frame_jacobian(6 * articulus_model.nv());
+        std::vector<T> world_frame_jacobian(6 * articulus_model.nv());
 
         for (int iteration = 0; iteration < 64; ++iteration) {
             for (int i = 0; i < articulus_model.nq(); ++i) {
@@ -313,37 +326,18 @@ namespace articulus_test::pinocchio_dynamics
                     pinocchio_model, data, pin_joints[i], pinocchio::LOCAL);
                 const pinocchio::Motion pin_acceleration = pinocchio::getAcceleration(
                     pinocchio_model, data, pin_joints[i], pinocchio::LOCAL);
-                expect_near(body_velocities[i + 1].angular.x, pin_velocity.angular()[0], 3e-10,
-                    "body angular velocity differs from Pinocchio");
-                expect_near(body_velocities[i + 1].angular.y, pin_velocity.angular()[1], 3e-10,
-                    "body angular velocity differs from Pinocchio");
-                expect_near(body_velocities[i + 1].angular.z, pin_velocity.angular()[2], 3e-10,
-                    "body angular velocity differs from Pinocchio");
+                expect_motion_near(body_velocities[i + 1], pin_velocity, 3e-10,
+                    "body velocity differs from Pinocchio");
+                expect_motion_near(body_accelerations[i + 1], pin_acceleration, 3e-10,
+                    "body acceleration differs from Pinocchio");
                 const pinocchio::Motion pin_world_velocity = pinocchio::getVelocity(
                     pinocchio_model, data, pin_joints[i], pinocchio::LOCAL_WORLD_ALIGNED);
                 const pinocchio::Motion pin_world_acceleration = pinocchio::getAcceleration(
                     pinocchio_model, data, pin_joints[i], pinocchio::LOCAL_WORLD_ALIGNED);
-                expect_near(world_body_velocities[i + 1].linear.x, pin_world_velocity.linear()[0],
-                    3e-10, "world linear velocity differs from Pinocchio");
-                expect_near(world_body_velocities[i + 1].linear.y, pin_world_velocity.linear()[1],
-                    3e-10, "world linear velocity differs from Pinocchio");
-                expect_near(world_body_velocities[i + 1].linear.z, pin_world_velocity.linear()[2],
-                    3e-10, "world linear velocity differs from Pinocchio");
-                expect_near(body_accelerations[i + 1].linear.x, pin_acceleration.linear()[0], 3e-10,
-                    "body linear acceleration differs from Pinocchio");
-                expect_near(body_accelerations[i + 1].linear.y, pin_acceleration.linear()[1], 3e-10,
-                    "body linear acceleration differs from Pinocchio");
-                expect_near(body_accelerations[i + 1].linear.z, pin_acceleration.linear()[2], 3e-10,
-                    "body linear acceleration differs from Pinocchio");
-                expect_near(world_body_accelerations[i + 1].angular.x,
-                    pin_world_acceleration.angular()[0], 3e-10,
-                    "world angular acceleration differs from Pinocchio");
-                expect_near(world_body_accelerations[i + 1].angular.y,
-                    pin_world_acceleration.angular()[1], 3e-10,
-                    "world angular acceleration differs from Pinocchio");
-                expect_near(world_body_accelerations[i + 1].angular.z,
-                    pin_world_acceleration.angular()[2], 3e-10,
-                    "world angular acceleration differs from Pinocchio");
+                expect_motion_near(world_body_velocities[i + 1], pin_world_velocity, 3e-10,
+                    "world body velocity differs from Pinocchio");
+                expect_motion_near(world_body_accelerations[i + 1], pin_world_acceleration, 3e-10,
+                    "world body acceleration differs from Pinocchio");
             }
             const pinocchio::Motion pin_frame_velocity = pinocchio::getFrameVelocity(
                 pinocchio_model, data, pin_tip_frame, pinocchio::LOCAL);
@@ -353,26 +347,17 @@ namespace articulus_test::pinocchio_dynamics
                 pinocchio_model, data, pin_tip_frame, pinocchio::LOCAL);
             const pinocchio::Motion pin_world_frame_acceleration = pinocchio::getFrameAcceleration(
                 pinocchio_model, data, pin_tip_frame, pinocchio::LOCAL_WORLD_ALIGNED);
+            expect_motion_near(frame_velocities[articulus_tip_frame], pin_frame_velocity, 3e-10,
+                "frame velocity differs from Pinocchio");
+            expect_motion_near(world_frame_velocities[articulus_tip_frame],
+                pin_world_frame_velocity, 3e-10, "world frame velocity differs from Pinocchio");
+            expect_motion_near(frame_accelerations[articulus_tip_frame], pin_frame_acceleration,
+                3e-10, "frame acceleration differs from Pinocchio");
+            expect_motion_near(world_frame_accelerations[articulus_tip_frame],
+                pin_world_frame_acceleration, 3e-10,
+                "world frame acceleration differs from Pinocchio");
             expect_pose_near(workspace.frame_pose[articulus_tip_frame], data.oMf[pin_tip_frame],
                 3e-11, "frame FK differs from Pinocchio");
-            expect_near(frame_velocities[articulus_tip_frame].linear.x,
-                pin_frame_velocity.linear()[0], 3e-10,
-                "frame linear velocity differs from Pinocchio");
-            expect_near(frame_velocities[articulus_tip_frame].linear.y,
-                pin_frame_velocity.linear()[1], 3e-10,
-                "frame linear velocity differs from Pinocchio");
-            expect_near(frame_velocities[articulus_tip_frame].linear.z,
-                pin_frame_velocity.linear()[2], 3e-10,
-                "frame linear velocity differs from Pinocchio");
-            expect_near(world_frame_velocities[articulus_tip_frame].angular.z,
-                pin_world_frame_velocity.angular()[2], 3e-10,
-                "world frame angular velocity differs from Pinocchio");
-            expect_near(frame_accelerations[articulus_tip_frame].angular.x,
-                pin_frame_acceleration.angular()[0], 3e-10,
-                "frame angular acceleration differs from Pinocchio");
-            expect_near(world_frame_accelerations[articulus_tip_frame].linear.y,
-                pin_world_frame_acceleration.linear()[1], 3e-10,
-                "world frame linear acceleration differs from Pinocchio");
 
             const Eigen::VectorXd pin_aba_a
                 = pinocchio::aba(pinocchio_model, data, pin_q, pin_v, pin_tau);
@@ -421,6 +406,40 @@ namespace articulus_test::pinocchio_dynamics
                     expect_near(world_jacobian[6 * column + 5], pin_world(2, column), 3e-10,
                         "world linear-z Jacobian differs from Pinocchio");
                 }
+            }
+            articulus::frame_jacobian(articulus_model, workspace, q.data(), articulus_tip_frame,
+                local_frame_jacobian.data(), articulus::ReferenceFrame::Local);
+            articulus::frame_jacobian(articulus_model, workspace, q.data(), articulus_tip_frame,
+                world_frame_jacobian.data(), articulus::ReferenceFrame::World);
+            const Eigen::MatrixXd pin_local_frame = pinocchio::getFrameJacobian(
+                pinocchio_model, data, pin_tip_frame, pinocchio::LOCAL);
+            const Eigen::MatrixXd pin_world_frame = pinocchio::getFrameJacobian(
+                pinocchio_model, data, pin_tip_frame, pinocchio::LOCAL_WORLD_ALIGNED);
+            for (int column = 0; column < articulus_model.nv(); ++column) {
+                expect_near(local_frame_jacobian[6 * column + 0], pin_local_frame(3, column), 3e-10,
+                    "local frame angular-x Jacobian differs from Pinocchio");
+                expect_near(local_frame_jacobian[6 * column + 1], pin_local_frame(4, column), 3e-10,
+                    "local frame angular-y Jacobian differs from Pinocchio");
+                expect_near(local_frame_jacobian[6 * column + 2], pin_local_frame(5, column), 3e-10,
+                    "local frame angular-z Jacobian differs from Pinocchio");
+                expect_near(local_frame_jacobian[6 * column + 3], pin_local_frame(0, column), 3e-10,
+                    "local frame linear-x Jacobian differs from Pinocchio");
+                expect_near(local_frame_jacobian[6 * column + 4], pin_local_frame(1, column), 3e-10,
+                    "local frame linear-y Jacobian differs from Pinocchio");
+                expect_near(local_frame_jacobian[6 * column + 5], pin_local_frame(2, column), 3e-10,
+                    "local frame linear-z Jacobian differs from Pinocchio");
+                expect_near(world_frame_jacobian[6 * column + 0], pin_world_frame(3, column), 3e-10,
+                    "world frame angular-x Jacobian differs from Pinocchio");
+                expect_near(world_frame_jacobian[6 * column + 1], pin_world_frame(4, column), 3e-10,
+                    "world frame angular-y Jacobian differs from Pinocchio");
+                expect_near(world_frame_jacobian[6 * column + 2], pin_world_frame(5, column), 3e-10,
+                    "world frame angular-z Jacobian differs from Pinocchio");
+                expect_near(world_frame_jacobian[6 * column + 3], pin_world_frame(0, column), 3e-10,
+                    "world frame linear-x Jacobian differs from Pinocchio");
+                expect_near(world_frame_jacobian[6 * column + 4], pin_world_frame(1, column), 3e-10,
+                    "world frame linear-y Jacobian differs from Pinocchio");
+                expect_near(world_frame_jacobian[6 * column + 5], pin_world_frame(2, column), 3e-10,
+                    "world frame linear-z Jacobian differs from Pinocchio");
             }
         }
     }

@@ -1,4 +1,5 @@
 #include <articulus/algorithm/aba.hpp>
+#include <articulus/algorithm/jacobian.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 #include <articulus/algorithm/rnea.hpp>
 #include <articulus/io/urdf.hpp>
@@ -19,13 +20,18 @@ namespace articulus_test::simd_assets
 
     template <class T, int Width> void test_asset(const robot_assets::Asset& asset)
     {
-        const articulus::Model<T> model = robot_assets::load<T>(asset);
+        articulus::Model<T> model = robot_assets::load<T>(asset);
+        const int target_body = model.num_bodies() - 1;
+        const int target_frame = model.add_frame("articulus_test_tip", target_body,
+            { articulus::SO3<T>(articulus::Mat3<T>::rotation_z(T(0.18))),
+                { T(0.04), T(-0.03), T(0.06) } });
         const int nq = model.nq();
         const int nv = model.nv();
         const int body_count = model.num_bodies();
         const int frame_count = model.num_frames();
         const int batch_size = Width + 3;
         const T tolerance = std::is_same_v<T, float> ? T(3e-3) : T(3e-10);
+        const T jacobian_tolerance = std::is_same_v<T, float> ? T(5e-3) : T(5e-10);
 
         articulus::BatchState<T> source(model, batch_size);
         std::vector<articulus::SpatialForce<T>> external(
@@ -108,6 +114,14 @@ namespace articulus_test::simd_assets
         articulus::BatchState<T> aba_output(model, batch_size);
         batch.download_accelerations(aba_output);
 
+        articulus::simd::body_jacobian(model, batch, target_body, articulus::ReferenceFrame::World);
+        std::vector<T> actual_body_jacobian(static_cast<std::size_t>(6) * nv * batch_size);
+        batch.download_jacobian(actual_body_jacobian);
+        articulus::simd::frame_jacobian(
+            model, batch, target_frame, articulus::ReferenceFrame::Local);
+        std::vector<T> actual_frame_jacobian(static_cast<std::size_t>(6) * nv * batch_size);
+        batch.download_jacobian(actual_frame_jacobian);
+
         articulus::Workspace<T> reference_workspace(model);
         for (int environment = 0; environment < batch_size; ++environment) {
             std::vector<T> q(static_cast<std::size_t>(nq));
@@ -169,6 +183,13 @@ namespace articulus_test::simd_assets
             articulus::aba(model, reference_workspace, q.data(), v.data(), tau.data(),
                 environment_external.data(), expected_a.data());
 
+            std::vector<T> expected_body_jacobian(static_cast<std::size_t>(6) * nv);
+            std::vector<T> expected_frame_jacobian(static_cast<std::size_t>(6) * nv);
+            articulus::body_jacobian(model, reference_workspace, q.data(), target_body,
+                expected_body_jacobian.data(), articulus::ReferenceFrame::World);
+            articulus::frame_jacobian(model, reference_workspace, q.data(), target_frame,
+                expected_frame_jacobian.data(), articulus::ReferenceFrame::Local);
+
             for (int body = 0; body < body_count; ++body) {
                 const std::size_t index = static_cast<std::size_t>(body) * batch_size + environment;
                 expect_pose_near(actual_body_poses[index], expected_body_poses[body], tolerance,
@@ -207,6 +228,20 @@ namespace articulus_test::simd_assets
                     tolerance, std::string(asset.name) + " SIMD RNEA mismatch");
                 expect_near(aba_output.a_at(coordinate)[environment], expected_a[coordinate],
                     tolerance, std::string(asset.name) + " SIMD ABA mismatch");
+            }
+            for (int column = 0; column < nv; ++column) {
+                for (int row = 0; row < 6; ++row) {
+                    const std::size_t index
+                        = (static_cast<std::size_t>(6 * column + row) * batch_size) + environment;
+                    expect_near(actual_body_jacobian[index],
+                        expected_body_jacobian[static_cast<std::size_t>(6 * column + row)],
+                        jacobian_tolerance,
+                        std::string(asset.name) + " SIMD body Jacobian mismatch");
+                    expect_near(actual_frame_jacobian[index],
+                        expected_frame_jacobian[static_cast<std::size_t>(6 * column + row)],
+                        jacobian_tolerance,
+                        std::string(asset.name) + " SIMD frame Jacobian mismatch");
+                }
             }
         }
     }
