@@ -108,15 +108,21 @@ namespace articulus
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3 operator*(const Mat3& other) const
         {
-            Mat3 result = zero();
-            for (int row = 0; row < 3; ++row) {
-                for (int col = 0; col < 3; ++col) {
-                    for (int k = 0; k < 3; ++k) {
-                        result(row, col) += (*this)(row, k) * other(k, col);
-                    }
-                }
-            }
-            return result;
+            // Keep this fixed-size operation fully explicit. It is used in
+            // every kinematics support-path update; the generic triply nested
+            // loop inhibits the compiler's best scheduling and SIMD choices
+            // on some host and device compilers.
+            return {
+                v[0] * other.v[0] + v[1] * other.v[3] + v[2] * other.v[6],
+                v[0] * other.v[1] + v[1] * other.v[4] + v[2] * other.v[7],
+                v[0] * other.v[2] + v[1] * other.v[5] + v[2] * other.v[8],
+                v[3] * other.v[0] + v[4] * other.v[3] + v[5] * other.v[6],
+                v[3] * other.v[1] + v[4] * other.v[4] + v[5] * other.v[7],
+                v[3] * other.v[2] + v[4] * other.v[5] + v[5] * other.v[8],
+                v[6] * other.v[0] + v[7] * other.v[3] + v[8] * other.v[6],
+                v[6] * other.v[1] + v[7] * other.v[4] + v[8] * other.v[7],
+                v[6] * other.v[2] + v[7] * other.v[5] + v[8] * other.v[8],
+            };
         }
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3 transpose() const

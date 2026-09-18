@@ -552,7 +552,7 @@ namespace
                               pinocchio_model, data, q, targets.body, target_jacobian);
                       } else {
                           pinocchio::computeFrameJacobian(pinocchio_model, data, q,
-                              targets.body_frame, reference, target_jacobian);
+                              targets.body_frame, pinocchio::LOCAL_WORLD_ALIGNED, target_jacobian);
                       }
                       return target_jacobian(3, 0);
                   });
@@ -563,8 +563,10 @@ namespace
                       = Eigen::Matrix<double, 6, Eigen::Dynamic>::Zero(6, pinocchio_model.nv);
                   benchmark_pinocchio_operation(options, algorithm, [&] {
                       target_jacobian.setZero();
-                      pinocchio::computeFrameJacobian(
-                          pinocchio_model, data, q, targets.frame, reference, target_jacobian);
+                      pinocchio::computeFrameJacobian(pinocchio_model, data, q, targets.frame,
+                          reference == pinocchio::LOCAL ? pinocchio::LOCAL
+                                                        : pinocchio::LOCAL_WORLD_ALIGNED,
+                          target_jacobian);
                       return target_jacobian(3, 0);
                   });
               };

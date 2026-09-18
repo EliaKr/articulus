@@ -26,20 +26,6 @@ namespace articulus
             target[5] = column.linear.z;
         }
 
-        template <class T> SpatialMotion<T> read_jacobian_column(int index, const T* input)
-        {
-            const T* source = input + 6 * index;
-            return { { source[0], source[1], source[2] }, { source[3], source[4], source[5] } };
-        }
-
-        template <class T>
-        SpatialMotion<T> express_in_world(const SpatialMotion<T>& column, const SO3<T>& rotation)
-        {
-            // Keep the linear component at the target origin.  World versus
-            // local selects the coordinate axes, not the reference origin.
-            return { rotation.act(column.angular), rotation.act(column.linear) };
-        }
-
         template <class T>
         void compute_joint_jacobians(const ModelView<T>& model, Workspace<T>& workspace)
         {
@@ -71,15 +57,81 @@ namespace articulus
         }
 
         template <class T>
-        SpatialMotion<T> joint_world_motion(
-            const ModelView<T>& model, Workspace<T>& workspace, int body, int column)
+        SpatialMotion<T> world_aligned_subspace(const Workspace<T>& workspace, int body,
+            const SpatialMotion<T>& subspace, const Vec3<T>& target_translation)
         {
-            if (workspace.has_jacobians()) {
-                return workspace.joint_columns(body)[column];
+            const SE3<T>& body_pose = workspace.pose[body];
+            const Vec3<T> angular = body_pose.rotation.act(subspace.angular);
+            const Vec3<T> linear = body_pose.rotation.act(subspace.linear)
+                + (body_pose.translation - target_translation).cross(angular);
+            return { angular, linear };
+        }
+
+        // Compose an outer transform (target <- current) with an inner
+        // transform (current <- parent).  SpatialTransform stores the
+        // translation in the source frame, so the translation composition is
+        // not ordinary SE(3) translation addition.
+        template <class T>
+        SpatialTransform<T> compose_motion_transforms(
+            const SpatialTransform<T>& outer, const SpatialTransform<T>& inner)
+        {
+            return { outer.E * inner.E, inner.r + inner.E.transpose() * outer.r };
+        }
+
+        template <class T>
+        void compute_body_jacobian_local_from_q(
+            const ModelView<T>& model, const T* q, Workspace<T>& workspace, int body, T* output)
+        {
+            std::fill(output, output + static_cast<std::size_t>(6) * model.nv, T(0));
+            SpatialTransform<T> target_from_current = SpatialTransform<T>::identity();
+            for (int current = body; current >= 0; current = model.parent[current]) {
+                const int qi = model.q_index[current];
+                const SE3<T> motion
+                    = qi >= 0 ? model.joint_models[current].pose(q + qi) : SE3<T>::identity();
+                workspace.Xup[current] = SpatialTransform<T>::compose(model.Xtree[current], motion);
+
+                const int vi = model.v_index[current];
+                const int dimension = model.joint_nv[current];
+                const SpatialMotion<T>* subspaces = model.joint_subspaces + current * 6;
+                for (int column = 0; column < dimension; ++column) {
+                    write_jacobian_column(
+                        target_from_current.apply_motion(subspaces[column]), vi + column, output);
+                }
+                const int parent = model.parent[current];
+                if (parent >= 0) {
+                    target_from_current
+                        = compose_motion_transforms(target_from_current, workspace.Xup[current]);
+                }
             }
-            const SpatialTransform<T> world_from_body
-                = SpatialTransform<T>::from_pose(workspace.pose[body].inverse());
-            return world_from_body.apply_motion(model.joint_subspaces[body * 6 + column]);
+        }
+
+        template <class T>
+        void compute_frame_jacobian_local_from_q(
+            const ModelView<T>& model, const T* q, Workspace<T>& workspace, int frame, T* output)
+        {
+            std::fill(output, output + static_cast<std::size_t>(6) * model.nv, T(0));
+            const FrameModelView<T>& descriptor = model.frames[frame];
+            SpatialTransform<T> frame_from_current = descriptor.Xframe;
+            for (int current = descriptor.parent_body; current >= 0;
+                current = model.parent[current]) {
+                const int qi = model.q_index[current];
+                const SE3<T> motion
+                    = qi >= 0 ? model.joint_models[current].pose(q + qi) : SE3<T>::identity();
+                workspace.Xup[current] = SpatialTransform<T>::compose(model.Xtree[current], motion);
+
+                const int vi = model.v_index[current];
+                const int dimension = model.joint_nv[current];
+                const SpatialMotion<T>* subspaces = model.joint_subspaces + current * 6;
+                for (int column = 0; column < dimension; ++column) {
+                    write_jacobian_column(
+                        frame_from_current.apply_motion(subspaces[column]), vi + column, output);
+                }
+                const int parent = model.parent[current];
+                if (parent >= 0) {
+                    frame_from_current
+                        = compose_motion_transforms(frame_from_current, workspace.Xup[current]);
+                }
+            }
         }
 
         template <class T>
@@ -87,17 +139,58 @@ namespace articulus
             T* output, ReferenceFrame reference)
         {
             std::fill(output, output + static_cast<std::size_t>(6) * model.nv, T(0));
-            const SpatialTransform<T> local_from_world
-                = SpatialTransform<T>::from_pose(workspace.pose[body]);
+
+            if (reference == ReferenceFrame::Local) {
+                if (workspace.has_jacobians()) {
+                    const SpatialTransform<T> local_from_world
+                        = SpatialTransform<T>::from_pose(workspace.pose[body]);
+                    for (int current = body; current >= 0; current = model.parent[current]) {
+                        const int vi = model.v_index[current];
+                        const int dimension = model.joint_nv[current];
+                        for (int column = 0; column < dimension; ++column) {
+                            write_jacobian_column(local_from_world.apply_motion(
+                                                      workspace.joint_columns(current)[column]),
+                                vi + column, output);
+                        }
+                    }
+                    return;
+                }
+
+                // Propagate each joint subspace directly from its body frame
+                // to the target body frame. This avoids both global poses and
+                // a world-to-local conversion for every support-path column.
+                SpatialTransform<T> target_from_current = SpatialTransform<T>::identity();
+                for (int current = body; current >= 0; current = model.parent[current]) {
+                    const int vi = model.v_index[current];
+                    const int dimension = model.joint_nv[current];
+                    const SpatialMotion<T>* subspaces = model.joint_subspaces + current * 6;
+                    for (int column = 0; column < dimension; ++column) {
+                        write_jacobian_column(target_from_current.apply_motion(subspaces[column]),
+                            vi + column, output);
+                    }
+                    const int parent = model.parent[current];
+                    if (parent >= 0) {
+                        target_from_current = compose_motion_transforms(
+                            target_from_current, workspace.Xup[current]);
+                    }
+                }
+                return;
+            }
+
+            const Vec3<T>& target_translation = workspace.pose[body].translation;
             for (int current = body; current >= 0; current = model.parent[current]) {
                 const int vi = model.v_index[current];
                 const int dimension = model.joint_nv[current];
+                const SpatialMotion<T>* subspaces = model.joint_subspaces + current * 6;
                 for (int column = 0; column < dimension; ++column) {
-                    const SpatialMotion<T> world_motion
-                        = joint_world_motion(model, workspace, current, column);
-                    const SpatialMotion<T> value = reference == ReferenceFrame::World
-                        ? world_aligned_motion(world_motion, workspace.pose[body].translation)
-                        : local_from_world.apply_motion(world_motion);
+                    SpatialMotion<T> value;
+                    if (workspace.has_jacobians()) {
+                        value = world_aligned_motion(
+                            workspace.joint_columns(current)[column], target_translation);
+                    } else {
+                        value = world_aligned_subspace(
+                            workspace, current, subspaces[column], target_translation);
+                    }
                     write_jacobian_column(value, vi + column, output);
                 }
             }
@@ -108,17 +201,58 @@ namespace articulus
             T* output, ReferenceFrame reference)
         {
             const FrameModelView<T>& descriptor = model.frames[frame];
-            compute_body_jacobian(
-                model, workspace, descriptor.parent_body, output, ReferenceFrame::Local);
-            for (int column = 0; column < model.nv; ++column) {
-                const SpatialMotion<T> body_column = read_jacobian_column(column, output);
-                SpatialMotion<T> frame_column = descriptor.Xframe.apply_motion(body_column);
-                if (reference == ReferenceFrame::World) {
-                    const SE3<T> frame_pose
-                        = workspace.pose[descriptor.parent_body] * descriptor.Xframe.to_pose();
-                    frame_column = express_in_world(frame_column, frame_pose.rotation);
+            std::fill(output, output + static_cast<std::size_t>(6) * model.nv, T(0));
+
+            const int parent_body = descriptor.parent_body;
+            if (reference == ReferenceFrame::World) {
+                const Vec3<T> frame_translation
+                    = (workspace.pose[parent_body] * descriptor.Xframe.to_pose()).translation;
+                for (int current = parent_body; current >= 0; current = model.parent[current]) {
+                    const int vi = model.v_index[current];
+                    const int dimension = model.joint_nv[current];
+                    const SpatialMotion<T>* subspaces = model.joint_subspaces + current * 6;
+                    for (int column = 0; column < dimension; ++column) {
+                        const SpatialMotion<T> value = workspace.has_jacobians()
+                            ? world_aligned_motion(
+                                  workspace.joint_columns(current)[column], frame_translation)
+                            : world_aligned_subspace(
+                                  workspace, current, subspaces[column], frame_translation);
+                        write_jacobian_column(value, vi + column, output);
+                    }
                 }
-                write_jacobian_column(frame_column, column, output);
+                return;
+            }
+
+            if (workspace.has_jacobians()) {
+                const SE3<T> frame_pose = workspace.pose[parent_body] * descriptor.Xframe.to_pose();
+                const SpatialTransform<T> local_from_world
+                    = SpatialTransform<T>::from_pose(frame_pose);
+                for (int current = parent_body; current >= 0; current = model.parent[current]) {
+                    const int vi = model.v_index[current];
+                    const int dimension = model.joint_nv[current];
+                    for (int column = 0; column < dimension; ++column) {
+                        write_jacobian_column(
+                            local_from_world.apply_motion(workspace.joint_columns(current)[column]),
+                            vi + column, output);
+                    }
+                }
+                return;
+            }
+
+            SpatialTransform<T> frame_from_current = descriptor.Xframe;
+            for (int current = parent_body; current >= 0; current = model.parent[current]) {
+                const int vi = model.v_index[current];
+                const int dimension = model.joint_nv[current];
+                const SpatialMotion<T>* subspaces = model.joint_subspaces + current * 6;
+                for (int column = 0; column < dimension; ++column) {
+                    write_jacobian_column(
+                        frame_from_current.apply_motion(subspaces[column]), vi + column, output);
+                }
+                const int parent = model.parent[current];
+                if (parent >= 0) {
+                    frame_from_current
+                        = compose_motion_transforms(frame_from_current, workspace.Xup[current]);
+                }
             }
         }
 
@@ -200,7 +334,12 @@ namespace articulus
         detail::require_buffer(output, static_cast<std::size_t>(6) * model.nv, "Jacobian output");
 #endif
         workspace.invalidate_body_state();
-        detail::compute_kinematics_path(model, q, workspace, body);
+        if (reference == ReferenceFrame::Local) {
+            detail::compute_body_jacobian_local_from_q(model, q, workspace, body, output);
+            return;
+        } else {
+            detail::compute_kinematics_path(model, q, workspace, body);
+        }
         detail::compute_body_jacobian(model, workspace, body, output, reference);
     }
 
@@ -259,7 +398,12 @@ namespace articulus
         detail::require_buffer(output, static_cast<std::size_t>(6) * model.nv, "Jacobian output");
 #endif
         workspace.invalidate_body_state();
-        detail::compute_kinematics_path(model, q, workspace, model.frames[frame].parent_body);
+        if (reference == ReferenceFrame::Local) {
+            detail::compute_frame_jacobian_local_from_q(model, q, workspace, frame, output);
+            return;
+        } else {
+            detail::compute_kinematics_path(model, q, workspace, model.frames[frame].parent_body);
+        }
         detail::compute_frame_jacobian(model, workspace, frame, output, reference);
     }
 
