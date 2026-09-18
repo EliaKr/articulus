@@ -35,7 +35,10 @@
 \newcommand{\Exp}{\operatorname{Exp}}
 \newcommand{\mat}[1]{\begin{bmatrix}#1\end{bmatrix}}
 \newcommand{\skewmat}[1]{[#1]_{\times}}
-\newcommand{\twist}[2]{\mat{#1\\#2}}
+% Keep the two-block column explicit instead of nesting a row-separator inside
+% \mat. This is more robust when either block contains a matrix command or a
+% line break-sensitive expression.
+\newcommand{\twist}[2]{\begin{bmatrix}#1\\#2\end{bmatrix}}
 \newcommand{\norm}[1]{\left\lVert #1\right\rVert}
 \newcommand{\transpose}{^{\mathsf T}}
 \newcommand{\inv}{^{-1}}
@@ -217,6 +220,36 @@ The document proceeds from the least specialized ideas to the tree algorithms:
   \item derive RNEA and ABA from the same spatial quantities;
   \item explain workspaces, caches, scalar hot paths, SIMD, CUDA, and tests.
 \end{enumerate}
+
+\subsection{A benchmark teaser}
+
+To give the abstract discussion a concrete scale, the following is a small
+compute-only excerpt from the benchmark report in
+\code{docs/benchmarks.md}. It uses the valid Go2 neutral pose from the
+18~September~2026 Release snapshot: one scalar CPU robot, 32 robots in the
+SIMD batch, 4096 robots on CUDA, and one scalar Pinocchio reference robot.
+Values are nanoseconds per robot; they are not universal constants and will
+vary with the compiler, processor, GPU, clock state, and build options.
+
+\begin{center}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Operation & Articulus CPU & Articulus SIMD & Articulus CUDA & Pinocchio CPU\\
+\midrule
+RNEA & 726.77 & 312.34 & 30.28 & 1154.32\\
+ABA & 1900.81 & 900.13 & 125.54 & 2372.39\\
+Forward kinematics & 328.69 & 174.06 & 14.84 & 315.41\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+In this snapshot, the SIMD path is about $2.33\times$ faster than scalar for
+RNEA and the CUDA compute path is about $24.0\times$ faster per robot. For
+ABA the corresponding factors are about $2.11\times$ and $15.1\times$; for
+forward kinematics they are about $1.89\times$ and $22.2\times$. These are
+compute-only comparisons: end-to-end CUDA timings include transfers, and the
+full report explains the cache, fixed-joint, pose, and Pinocchio comparison
+details.
 
 \part{Pure mathematics}
 
