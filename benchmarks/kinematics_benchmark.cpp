@@ -547,8 +547,13 @@ namespace
                       = Eigen::Matrix<double, 6, Eigen::Dynamic>::Zero(6, pinocchio_model.nv);
                   benchmark_pinocchio_operation(options, algorithm, [&] {
                       target_jacobian.setZero();
-                      pinocchio::computeFrameJacobian(
-                          pinocchio_model, data, q, targets.body_frame, reference, target_jacobian);
+                      if (reference == pinocchio::LOCAL) {
+                          pinocchio::computeJointJacobian(
+                              pinocchio_model, data, q, targets.body, target_jacobian);
+                      } else {
+                          pinocchio::computeFrameJacobian(pinocchio_model, data, q,
+                              targets.body_frame, reference, target_jacobian);
+                      }
                       return target_jacobian(3, 0);
                   });
               };

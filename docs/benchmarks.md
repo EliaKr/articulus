@@ -140,10 +140,11 @@ benchmark measures both a full tree update and the subsequent cached-tree
 path.
 
 The body and frame Jacobian rows are target-only comparisons. Articulus walks
-the selected support path, while Pinocchio uses `computeFrameJacobian` for the
-selected body frame or tool frame. They no longer call Pinocchio's full-tree
-`computeJointJacobians`; that function is retained only for the explicitly
-labeled tree rows.
+the selected support path. Pinocchio uses `computeJointJacobian` for the local
+body row, and `computeFrameJacobian` for the world body row (through an
+identity body frame) and both tool-frame rows. They no longer call
+Pinocchio's full-tree `computeJointJacobians`; that function is retained only
+for the explicitly labeled tree rows.
 
 There is one important granularity caveat for the frame-motion rows. Articulus
 `update_frame_velocities` and `update_frame_accelerations` update every
@@ -185,14 +186,14 @@ as a like-for-like speed-up.
 
 | Model / pose | CPU tree | SIMD tree | Pinocchio tree full / cached | CPU body J-L | SIMD body J-L | Pinocchio body J-L | CPU body J-W | SIMD body J-W | Pinocchio body J-W | CPU frame J-L | SIMD frame J-L | Pinocchio frame J-L | CPU frame J-W | SIMD frame J-W | Pinocchio frame J-W |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Arm / neutral | 59.46 / 221.61 | 14.55 / 125.98 | 205.97 / 63.23 | 302.78 / 308.48 | 35.70 / 163.63 | 208.32 | 302.71 / 304.49 | 39.38 / 167.92 | 204.13 | 338.54 / 340.25 | 39.24 / 171.58 | 211.36 | 373.76 / 375.93 | 43.29 / 176.36 | 196.81 |
-| A1 / neutral | 96.96 / 437.40 | 25.52 / 204.99 | 339.76 / 104.93 | 173.76 / 168.42 | 29.08 / 103.84 | 114.97 | 160.57 / 162.47 | 31.17 / 105.87 | 98.26 | 200.52 / 202.43 | 30.71 / 106.45 | 114.94 | 250.80 / 252.63 | 34.43 / 111.05 | 98.25 |
-| G1 / neutral | 204.04 / 767.90 | 51.57 / 411.88 | 660.14 / 197.44 | 288.80 / 298.25 | 80.81 / 217.49 | 212.17 | 277.11 / 279.86 | 83.74 / 222.00 | 191.89 | 351.99 / 355.19 | 83.46 / 225.20 | 212.29 | 435.81 / 459.56 | 87.05 / 226.06 | 195.19 |
-| Go2 / neutral | 100.95 / 436.57 | 25.40 / 217.82 | 375.21 / 106.53 | 166.06 / 168.23 | 29.74 / 104.67 | 113.23 | 160.09 / 162.07 | 30.89 / 106.24 | 98.93 | 199.99 / 202.66 | 31.38 / 104.57 | 113.45 | 252.91 / 250.66 | 32.74 / 106.18 | 98.18 |
-| Go2 / standing | 97.23 / 432.79 | 25.64 / 210.97 | 347.16 / 104.91 | 167.65 / 169.94 | 28.33 / 102.55 | 111.88 | 157.45 / 159.49 | 30.11 / 104.37 | 94.84 | 197.43 / 199.57 | 32.54 / 105.26 | 111.85 | 247.67 / 249.64 | 32.48 / 108.05 | 98.47 |
-| Go2 / crouched | 96.85 / 437.77 | 26.53 / 208.22 | 337.04 / 102.83 | 164.30 / 169.94 | 29.48 / 101.11 | 113.62 | 158.46 / 160.63 | 31.07 / 102.72 | 93.92 | 201.90 / 201.52 | 30.42 / 103.43 | 110.29 | 248.60 / 251.66 | 33.43 / 105.36 | 93.93 |
-| Panda / neutral | 75.58 / 284.43 | 18.91 / 143.01 | 239.28 / 93.98 | 349.57 / 409.09 | 41.39 / 182.74 | 237.62 | 334.84 / 337.21 | 47.30 / 185.25 | 236.05 | 406.41 / 386.84 | 47.73 / 187.08 | 237.68 | 427.46 / 430.65 | 52.91 / 191.71 | 232.79 |
-| Talos / neutral | 339.74 / 1455.36 | 122.98 / 836.48 | 1404.12 / 384.51 | 513.66 / 533.28 | 158.08 / 415.11 | 374.71 | 512.29 / 501.57 | 162.76 / 422.95 | 346.95 | 670.35 / 640.16 | 160.56 / 427.87 | 381.40 | 812.62 / 796.51 | 168.52 / 436.57 | 353.90 |
+| Arm / neutral | 59.46 / 221.61 | 14.55 / 125.98 | 205.97 / 63.23 | 302.78 / 308.48 | 35.70 / 163.63 | 265.81 | 302.71 / 304.49 | 39.38 / 167.92 | 204.13 | 338.54 / 340.25 | 39.24 / 171.58 | 211.36 | 373.76 / 375.93 | 43.29 / 176.36 | 196.81 |
+| A1 / neutral | 96.96 / 437.40 | 25.52 / 204.99 | 339.76 / 104.93 | 173.76 / 168.42 | 29.08 / 103.84 | 114.82 | 160.57 / 162.47 | 31.17 / 105.87 | 98.26 | 200.52 / 202.43 | 30.71 / 106.45 | 114.94 | 250.80 / 252.63 | 34.43 / 111.05 | 98.25 |
+| G1 / neutral | 204.04 / 767.90 | 51.57 / 411.88 | 660.14 / 197.44 | 288.80 / 298.25 | 80.81 / 217.49 | 200.48 | 277.11 / 279.86 | 83.74 / 222.00 | 191.89 | 351.99 / 355.19 | 83.46 / 225.20 | 212.29 | 435.81 / 459.56 | 87.05 / 226.06 | 195.19 |
+| Go2 / neutral | 100.95 / 436.57 | 25.40 / 217.82 | 375.21 / 106.53 | 166.06 / 168.23 | 29.74 / 104.67 | 116.65 | 160.09 / 162.07 | 30.89 / 106.24 | 98.93 | 199.99 / 202.66 | 31.38 / 104.57 | 113.45 | 252.91 / 250.66 | 32.74 / 106.18 | 98.18 |
+| Go2 / standing | 97.23 / 432.79 | 25.64 / 210.97 | 347.16 / 104.91 | 167.65 / 169.94 | 28.33 / 102.55 | 123.61 | 157.45 / 159.49 | 30.11 / 104.37 | 94.84 | 197.43 / 199.57 | 32.54 / 105.26 | 111.85 | 247.67 / 249.64 | 32.48 / 108.05 | 98.47 |
+| Go2 / crouched | 96.85 / 437.77 | 26.53 / 208.22 | 337.04 / 102.83 | 164.30 / 169.94 | 29.48 / 101.11 | 112.44 | 158.46 / 160.63 | 31.07 / 102.72 | 93.92 | 201.90 / 201.52 | 30.42 / 103.43 | 110.29 | 248.60 / 251.66 | 33.43 / 105.36 | 93.93 |
+| Panda / neutral | 75.58 / 284.43 | 18.91 / 143.01 | 239.28 / 93.98 | 349.57 / 409.09 | 41.39 / 182.74 | 247.96 | 334.84 / 337.21 | 47.30 / 185.25 | 236.05 | 406.41 / 386.84 | 47.73 / 187.08 | 237.68 | 427.46 / 430.65 | 52.91 / 191.71 | 232.79 |
+| Talos / neutral | 339.74 / 1455.36 | 122.98 / 836.48 | 1404.12 / 384.51 | 513.66 / 533.28 | 158.08 / 415.11 | 377.07 | 512.29 / 501.57 | 162.76 / 422.95 | 346.95 | 670.35 / 640.16 | 160.56 / 427.87 | 381.40 | 812.62 / 796.51 | 168.52 / 436.57 | 353.90 |
 
 ## CUDA results
 
@@ -270,6 +271,12 @@ scalar, respectively. End-to-end speed-ups are intentionally not mixed into
 these values because transfer and copy costs are workload- and interface-
 dependent.
 
+For the `Tree` column, `P` compares the cached Pinocchio tree update with the
+cached Articulus tree update. The Articulus `compute` cell reuses the body FK
+already present in the workspace, while its `end-to-end` cell includes FK; the
+Pinocchio tree cell reports those corresponding `full / cached` paths. This
+keeps the compact speed-up table like-for-like.
+
 ### Dynamics speed-ups
 
 | Model / pose | RNEA P / S / C | ABA P / S / C |
@@ -318,14 +325,14 @@ other.
 
 | Model / pose | Tree P / S / C | Body J-L P / S / C | Body J-W P / S / C | Frame J-L P / S / C | Frame J-W P / S / C |
 |---|---:|---:|---:|---:|---:|
-| Arm / neutral | 3.46x / 4.09x / 24.47x | 0.69x / 8.48x / 145.57x | 0.67x / 7.69x / 21.61x | 0.62x / 8.63x / 23.38x | 0.53x / 8.63x / 24.98x |
-| A1 / neutral | 3.50x / 3.80x / 19.83x | 0.66x / 5.98x / 115.07x | 0.61x / 5.15x / 19.75x | 0.57x / 6.53x / 23.96x | 0.39x / 7.28x / 29.26x |
-| G1 / neutral | 3.24x / 3.96x / 23.89x | 0.73x / 3.57x / 79.34x | 0.69x / 3.31x / 18.01x | 0.60x / 4.22x / 22.18x | 0.45x / 5.01x / 26.77x |
-| Go2 / neutral | 3.72x / 3.97x / 20.56x | 0.68x / 5.58x / 109.25x | 0.62x / 5.18x / 19.24x | 0.57x / 6.37x / 23.31x | 0.39x / 7.72x / 28.77x |
-| Go2 / standing | 3.57x / 3.79x / 20.01x | 0.67x / 5.92x / 110.30x | 0.60x / 5.23x / 19.53x | 0.57x / 6.07x / 23.76x | 0.40x / 7.63x / 29.10x |
-| Go2 / crouched | 3.48x / 3.65x / 19.77x | 0.69x / 5.57x / 108.09x | 0.59x / 5.10x / 19.09x | 0.55x / 6.64x / 23.56x | 0.38x / 7.44x / 28.38x |
-| Panda / neutral | 3.17x / 4.00x / 23.99x | 0.68x / 8.45x / 142.68x | 0.70x / 7.08x / 21.23x | 0.58x / 8.51x / 25.01x | 0.54x / 8.08x / 25.41x |
-| Talos / neutral | 4.13x / 2.76x / 21.67x | 0.73x / 3.25x / 79.15x | 0.68x / 3.15x / 18.08x | 0.57x / 4.18x / 23.04x | 0.44x / 4.82x / 27.23x |
+| Arm / neutral | 1.06x / 4.09x / 24.47x | 0.88x / 8.48x / 145.57x | 0.67x / 7.69x / 21.61x | 0.62x / 8.63x / 23.38x | 0.53x / 8.63x / 24.98x |
+| A1 / neutral | 1.08x / 3.80x / 19.83x | 0.66x / 5.98x / 115.07x | 0.61x / 5.15x / 19.75x | 0.57x / 6.53x / 23.96x | 0.39x / 7.28x / 29.26x |
+| G1 / neutral | 0.97x / 3.96x / 23.89x | 0.69x / 3.57x / 79.34x | 0.69x / 3.31x / 18.01x | 0.60x / 4.22x / 22.18x | 0.45x / 5.01x / 26.77x |
+| Go2 / neutral | 1.06x / 3.97x / 20.56x | 0.70x / 5.58x / 109.25x | 0.62x / 5.18x / 19.24x | 0.57x / 6.37x / 23.31x | 0.39x / 7.72x / 28.77x |
+| Go2 / standing | 1.08x / 3.79x / 20.01x | 0.74x / 5.92x / 110.30x | 0.60x / 5.23x / 19.53x | 0.57x / 6.07x / 23.76x | 0.40x / 7.63x / 29.10x |
+| Go2 / crouched | 1.06x / 3.65x / 19.77x | 0.68x / 5.57x / 108.09x | 0.59x / 5.10x / 19.09x | 0.55x / 6.64x / 23.56x | 0.38x / 7.44x / 28.38x |
+| Panda / neutral | 1.24x / 4.00x / 23.99x | 0.71x / 8.45x / 142.68x | 0.70x / 7.08x / 21.23x | 0.58x / 8.51x / 25.01x | 0.54x / 8.08x / 25.41x |
+| Talos / neutral | 1.13x / 2.76x / 21.67x | 0.73x / 3.25x / 79.15x | 0.68x / 3.15x / 18.08x | 0.57x / 4.18x / 23.04x | 0.44x / 4.82x / 27.23x |
 
 ## Interpretation
 
