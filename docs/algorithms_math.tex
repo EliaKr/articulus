@@ -1,0 +1,1480 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[a4paper,margin=25mm]{geometry}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{booktabs,longtable,array}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{codegray}{RGB}{245,245,245}
+\definecolor{codecomment}{RGB}{70,110,70}
+\definecolor{codekeyword}{RGB}{30,60,140}
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{codegray},
+  frame=single,
+  rulecolor=\color{black!15},
+  columns=fullflexible,
+  keepspaces=true,
+  breaklines=true,
+  showstringspaces=false,
+  commentstyle=\color{codecomment},
+  keywordstyle=\color{codekeyword},
+  language=C++
+}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\SO}{\mathrm{SO}}
+\newcommand{\SE}{\mathrm{SE}}
+\newcommand{\Exp}{\operatorname{Exp}}
+\newcommand{\mat}[1]{\begin{bmatrix}#1\end{bmatrix}}
+\newcommand{\skewmat}[1]{[#1]_{\times}}
+\newcommand{\twist}[2]{\mat{#1\\#2}}
+\newcommand{\norm}[1]{\left\lVert #1\right\rVert}
+\newcommand{\transpose}{^{\mathsf T}}
+\newcommand{\inv}{^{-1}}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{\textbf{The Mathematics of Articulus}\protect\\
+\large Spatial Algebra, Lie Groups, Kinematics, Jacobians, and Rigid-Body Dynamics}
+\author{Articulus technical documentation}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+\tableofcontents
+\clearpage
+
+\begin{abstract}
+This document develops the mathematics implemented by Articulus from basic
+linear algebra upward. It introduces rotations and rigid transformations,
+spatial motion and force vectors, articulated-body inertias, joint manifolds,
+forward kinematics, velocities, accelerations, geometric Jacobians, inverse
+dynamics (RNEA), and forward dynamics (ABA). It also explains the exact
+coordinate conventions and the implementation choices that make the same
+mathematics usable on a scalar CPU, a SIMD CPU batch, and CUDA.
+
+The intended reader knows vectors, matrices, matrix multiplication, and basic
+calculus, but does not need prior robotics or Lie-group knowledge. Equations
+are followed by implementation-oriented interpretations. The final chapters
+call out hot paths, algebraic simplifications, numerical safeguards, caching,
+and the distinction between a mathematically complete operation and the
+minimum computation needed for a particular query.
+\end{abstract}
+
+\section{How to read this document}
+
+Articulus represents a robot as a directed tree. Every body has one parent,
+except the artificial universe body. A joint attaches a child body to its
+parent. The word ``body'' below means a rigid link together with the joint
+that connects it to its parent. A ``frame'' is an additional coordinate
+system fixed to an existing body; adding a frame does not add a degree of
+freedom.
+
+There are four recurring distinctions:
+
+\begin{enumerate}[leftmargin=2em]
+  \item A \emph{pose} describes where a coordinate frame is. A \emph{spatial
+  motion} describes angular and linear velocity or acceleration at an origin.
+  \item A \emph{local} value uses the target frame's axes and origin. A
+  \emph{world} value uses world axes but still uses the target's origin.
+  \item A configuration $q$ belongs to a product of manifolds. A tangent,
+  velocity, or acceleration vector belongs to the corresponding tangent space
+  and need not have the same number of entries as $q$.
+  \item ``Compute'' means the reusable mathematical pass. ``End-to-end'' may
+  additionally include packing, host/device transfers, or output copies.
+\end{enumerate}
+
+The implementation uses $a$ for generalized acceleration. It does not use
+$qdd$ as a public name. For a joint with velocity dimension $n_v$, the
+corresponding acceleration block has the same $n_v$ entries.
+
+\section{Global conventions}
+\label{sec:conventions}
+
+\subsection{Vectors, matrices, and the cross-product matrix}
+
+Vectors are columns. For $x=(x_1,x_2,x_3)\transpose$, define the skew matrix
+\begin{equation}
+  \skewmat{x} =
+  \begin{bmatrix}
+    0 & -x_3 & x_2\\
+    x_3 & 0 & -x_1\\
+    -x_2 & x_1 & 0
+  \end{bmatrix}.
+\end{equation}
+It satisfies
+\begin{equation}
+  \skewmat{x}y = x\times y,
+  \qquad
+  \skewmat{x}\transpose=-\skewmat{x},
+  \qquad
+  \skewmat{x}^2=xx\transpose-\norm{x}^2 I.
+\end{equation}
+
+The public fixed-size matrix type \code{Mat3<T>} stores nine values in row-major
+order. The implementation writes the nine products of a $3\times3$ product
+explicitly rather than using a general matrix loop. This lets compilers keep
+the operation in registers and exposes a predictable operation graph to host
+and device compilers.
+
+\subsection{Coordinate frames and pose direction}
+
+An Articulus $\SE(3)$ pose is named by its mapping direction. The pose
+$\prescript{P}{}{X}_{C}$, also written $X_{C\to P}$, maps coordinates of a
+point in child frame $C$ into parent frame $P$:
+\begin{equation}
+  p_P = R_{PC}p_C+t_{PC}.
+  \label{eq:pose-action}
+\end{equation}
+The rotation therefore maps child axes into parent axes, and the translation
+is the child origin expressed in parent coordinates. Composition is ordinary
+function composition:
+\begin{equation}
+  (R_1,t_1)(R_2,t_2)
+  = (R_1R_2,\;R_1t_2+t_1).
+  \label{eq:se3-composition}
+\end{equation}
+
+If $X_{B\to W}$ is a body pose, its translation is the body origin in world
+coordinates. The body pose cache and frame pose cache use this direction.
+
+\subsection{Spatial ordering}
+
+Every six-vector uses angular components first and linear components second:
+\begin{equation}
+  \mathcal{V}=\twist{\omega}{v},
+  \qquad
+  \mathcal{F}=\twist{n}{f}.
+  \label{eq:spatial-order}
+\end{equation}
+Here $\omega$ is angular velocity, $v$ is linear velocity of the chosen
+origin, $n$ is torque/moment about that origin, and $f$ is force. The same
+ordering is used for acceleration and for Jacobian rows:
+\[
+  J = \begin{bmatrix}J_\omega\\J_v\end{bmatrix},
+  \quad \text{rows 0--2 angular, rows 3--5 linear.}
+\]
+
+The scalar product between a force and a motion is power:
+\begin{equation}
+  \mathcal{F}\cdot\mathcal{V}=n\cdot\omega+f\cdot v.
+  \label{eq:power-pairing}
+\end{equation}
+This pairing explains the transpose operations in inverse dynamics.
+
+\subsection{Configuration, tangent, velocity, and acceleration layouts}
+
+The global configuration vector is the concatenation of joint configuration
+blocks and has length $n_q$. The global tangent, velocity, acceleration, and
+generalized-force vectors have length $n_v$. For body $i$, the model stores
+the starting offsets $q_i$ and $v_i$; fixed joints have no block and use an
+index of $-1$.
+
+The relevant joint layouts are:
+
+\begin{center}
+\begin{tabular}{@{}llll@{}}
+\toprule
+Joint & $q$ block & $v$ and $a$ block & $(n_q,n_v)$\\
+\midrule
+Fixed & empty & empty & $(0,0)$\\
+Revolute / hinge & scalar angle & angular scalar & $(1,1)$\\
+Continuous rotation & principal angle & angular scalar & $(1,1)$\\
+Prismatic / translation & scalar distance & linear scalar & $(1,1)$\\
+Translation $\R^3$ & $(x,y,z)$ & $(v_x,v_y,v_z)$ & $(3,3)$\\
+Screw & scalar angle & scalar rate & $(1,1)$\\
+Cylindrical & (angle, distance) & (angular, linear) & $(2,2)$\\
+$\SO(2)$ & principal angle & scalar angular rate & $(1,1)$\\
+$\SO(3)$ & $(w,x,y,z)$ & angular 3-vector & $(4,3)$\\
+$\SE(2)$ & $(x,y,\text{angle})$ & (angular, linear $x$, linear $y$) & $(3,3)$\\
+$\SE(3)$ & $(w,x,y,z,t_x,t_y,t_z)$ & (angular 3-vector, linear 3-vector) & $(7,6)$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The quaternion layout is scalar-first, $(w,x,y,z)$. A free-floating base is
+therefore the first physical body's seven configuration values, followed by
+the joint configuration values. Its tangent, velocity, and acceleration start
+with angular components and then linear components.
+
+\section{The rotation and rigid-motion manifolds}
+\label{sec:manifolds}
+
+Ordinary addition is not the correct operation for all configurations. An
+angle wraps, a rotation is constrained to be orthogonal, and a rigid pose
+contains coupled rotation and translation. A manifold supplies the operations
+needed by an algorithm:
+
+\begin{itemize}
+  \item an identity element;
+  \item composition and inverse;
+  \item an exponential map from a tangent vector to a finite motion;
+  \item a logarithm map from a finite relative motion to a tangent vector.
+\end{itemize}
+
+\subsection{$\SO(2)$}
+
+In two dimensions a rotation is represented by an angle $\theta$. Its matrix
+is
+\begin{equation}
+  R(\theta)=
+  \begin{bmatrix}\cos\theta&-\sin\theta\\
+  \sin\theta&\cos\theta\end{bmatrix}.
+\end{equation}
+The group exponential is represented by the angle itself:
+\[
+  \exp(\delta\theta)=R(\delta\theta),
+  \qquad
+  R(\theta_1)R(\theta_2)=R(\theta_1+\theta_2).
+\]
+The logarithm is the principal angle
+\begin{equation}
+  \log R(\theta)=\operatorname{atan2}(\sin\theta,\cos\theta)
+  \in[-\pi,\pi].
+\end{equation}
+This is why a continuous rotation can integrate indefinitely while storing a
+bounded representative: after each update its stored angle is replaced by the
+principal representative. The physical rotation is unchanged by adding any
+integer multiple of $2\pi$.
+
+\subsection{$\SO(3)$ and Rodrigues' formula}
+
+$\SO(3)$ is the set of matrices satisfying
+\begin{equation}
+  R\transpose R=I,\qquad \det R=1.
+\end{equation}
+For a rotation vector $\phi\in\R^3$, let $\theta=\norm{\phi}$ and
+$K=\skewmat{\phi}$. The exponential map is
+\begin{equation}
+  \Exp(\phi)=I+A(\theta)K+B(\theta)K^2,
+  \label{eq:so3-exp}
+\end{equation}
+where
+\begin{equation}
+  A(\theta)=\frac{\sin\theta}{\theta},
+  \qquad
+  B(\theta)=\frac{1-\cos\theta}{\theta^2}.
+\end{equation}
+The limit at $\theta=0$ is $A(0)=1$, $B(0)=1/2$. Using
+$K^2=\phi\phi\transpose-\theta^2I$ gives an entry-wise formula without a
+general matrix product. Articulus uses this direct form in the hot path.
+
+For a rotation matrix $R$, define the antisymmetric vector
+\begin{equation}
+  s=\frac12\begin{bmatrix}
+    R_{32}-R_{23}\\R_{13}-R_{31}\\R_{21}-R_{12}
+  \end{bmatrix}=\sin\theta\,u,
+  \qquad
+  c=\frac{\operatorname{tr}(R)-1}{2}=\cos\theta.
+\end{equation}
+The angle is computed as $\theta=\operatorname{atan2}(\norm{s},c)$, rather
+than only with $\arccos(c)$. The $\operatorname{atan2}$ form retains the small
+distance from $\pi$ when $c$ has rounded close to $-1$.
+
+For small angles, $s\approx\phi$ and direct division by $\norm{s}$ is
+unnecessary and inaccurate. Articulus uses
+\begin{equation}
+  \log(R)\approx s\left(1+\frac{\norm{s}^2}{6}
+  +\frac{3\norm{s}^4}{40}\right).
+  \label{eq:so3-log-small}
+\end{equation}
+Near $\pi$, $s$ is nearly zero even though the rotation is large. The axis is
+then recovered from the largest diagonal entry and the symmetric off-diagonal
+terms. This is more reliable than dividing by a vanishing sine.
+
+\subsection{Quaternions: compact configuration, matrix hot path}
+
+A unit quaternion is
+\[
+  q=w+xi+yj+zk,\qquad w^2+x^2+y^2+z^2=1.
+\]
+It represents the same active rotation as a matrix, but uses four values
+instead of nine. Quaternion multiplication composes rotations. Its matrix
+conversion is
+\begin{equation}
+R(q)=
+\begin{bmatrix}
+1-2(y^2+z^2)&2(xy-wz)&2(xz+wy)\\
+2(xy+wz)&1-2(x^2+z^2)&2(yz-wx)\\
+2(xz-wy)&2(yz+wx)&1-2(x^2+y^2)
+\end{bmatrix}.
+\end{equation}
+
+The reason Articulus uses both representations is computational, not
+conceptual:
+
+\begin{itemize}
+  \item $q$ is compact and natural for configuration storage, integration,
+  and manifold interpolation;
+  \item $R$ applies to a vector using nine multiply-add terms, without
+  quaternion products or repeated quaternion normalization;
+  \item spatial transforms repeatedly rotate vectors and $3\times3$ blocks,
+  so matrix form avoids converting the same quaternion at every operation.
+\end{itemize}
+
+At a public operation boundary, Articulus normalizes a quaternion before
+using it as a rotation. The configurations $q$ and $-q$ represent the same
+rotation. The quaternion logarithm changes sign when needed so that the scalar
+part is non-negative, producing the principal rotation with angle in
+$[0,\pi]$.
+
+For $\phi\in\R^3$, quaternion exponential is
+\begin{equation}
+  \Exp_q(\phi)=
+  \left(\cos\frac{\theta}{2},\;
+  \frac{\sin(\theta/2)}{\theta}\phi\right).
+\end{equation}
+Near zero, the scale is evaluated using a Taylor expansion. For a unit
+quaternion $q=(w,r)$, the logarithm uses
+\begin{equation}
+  \log_q(q)=2\frac{\operatorname{atan2}(\norm{r},w)}{\norm{r}}r,
+\end{equation}
+with a small-$\norm{r}$ expansion. The $\SO(3)$ class also has a direct
+matrix logarithm. The matrix logarithm is used when the input is already a
+matrix and when the translational coupling of $\SE(3)$ is evaluated. The
+quaternion logarithm is used by the $\SO(3)$ joint configuration difference,
+where the input is stored as quaternions.
+
+\subsection{The $\SO(3)$ Jacobians}
+
+The exponential map is nonlinear. A small change in a tangent vector does not
+simply add in a fixed coordinate basis. The left Jacobian $J_l(\phi)$ is
+\begin{equation}
+  J_l(\phi)=I+B(\theta)K+C(\theta)K^2,
+  \qquad
+  C(\theta)=\frac{\theta-\sin\theta}{\theta^3}.
+  \label{eq:so3-jacobian}
+\end{equation}
+Its inverse is
+\begin{equation}
+  J_l(\phi)^{-1}=I-\frac12K+D(\theta)K^2,
+  \qquad
+  D(\theta)=\frac{1}{\theta^2}
+  -\frac{\sin\theta}{2\theta(1-\cos\theta)}.
+  \label{eq:so3-jacobian-inverse}
+\end{equation}
+The right Jacobian satisfies
+\begin{equation}
+  J_r(\phi)=J_l(-\phi),
+  \qquad
+  J_r(\phi)^{-1}=J_l(-\phi)^{-1}.
+\end{equation}
+
+Near zero, Articulus evaluates
+\begin{align}
+  B(\theta)&=\frac12-\frac{\theta^2}{24}+O(\theta^4),\\
+  C(\theta)&=\frac16-\frac{\theta^2}{120}+O(\theta^4),\\
+  D(\theta)&=\frac1{12}+\frac{\theta^2}{720}+O(\theta^4).
+\end{align}
+This avoids cancellation in $1-\cos\theta$ and preserves useful precision
+for both float and double.
+
+\subsection{$\SE(2)$}
+
+A planar pose consists of a planar rotation and a two-dimensional translation:
+\begin{equation}
+  g=(R(\theta),p),
+  \qquad
+  g_1g_2=(R_1R_2,\;R_1p_2+p_1).
+\end{equation}
+For a planar tangent $\xi=(\omega,\rho_x,\rho_y)$, define
+\begin{equation}
+  J(\theta)=aI+bK_2,
+  \quad
+  a=\frac{\sin\theta}{\theta},
+  \quad
+  b=\frac{1-\cos\theta}{\theta},
+  \quad
+  K_2=\begin{bmatrix}0&-1\\1&0\end{bmatrix}.
+\end{equation}
+Then
+\begin{equation}
+  \Exp_{\SE(2)}(\omega,\rho)=
+  (R(\omega),J(\omega)\rho).
+\end{equation}
+The inverse of $J$ is especially cheap because $K_2^2=-I$:
+\begin{equation}
+  J^{-1}=\frac{aI-bK_2}{a^2+b^2}.
+\end{equation}
+Articulus uses Taylor expansions for $a$ and $b$ near zero.
+
+\subsection{$\SE(3)$}
+
+A rigid transformation is
+\begin{equation}
+  g=(R,p),
+  \qquad
+  g_1g_2=(R_1R_2,\;R_1p_2+p_1).
+\end{equation}
+The tangent is a six-vector with angular part $\phi$ and translational part
+$\rho$:
+\[
+  \xi=\twist{\phi}{\rho}.
+\]
+The exponential is
+\begin{equation}
+  \Exp_{\SE(3)}(\phi,\rho)
+  =\left(\Exp_{\SO(3)}(\phi),\;J_l(\phi)\rho\right).
+  \label{eq:se3-exp}
+\end{equation}
+The translation is not simply $\rho$. During a finite rotation, a body-fixed
+translation sweeps an arc; $J_l$ accounts for that coupling.
+
+For $g=(R,p)$, first compute $\phi=\log(R)$. Then
+\begin{equation}
+  \log_{\SE(3)}(g)=\twist{\phi}{J_l(\phi)^{-1}p}.
+  \label{eq:se3-log}
+\end{equation}
+Writing $\theta^2=\phi\cdot\phi$, the implementation evaluates the lower
+block without building a general matrix:
+\begin{equation}
+  J_l(\phi)^{-1}p
+  =\alpha p-\frac12(\phi\times p)
+   +\beta\,\phi(\phi\cdot p),
+  \label{eq:se3-log-expanded}
+\end{equation}
+where
+\begin{align}
+  \alpha&=1-\frac{\theta^2}{12}-\frac{\theta^4}{720}+O(\theta^6),\\
+  \beta&=\frac1{12}+\frac{\theta^2}{720}+O(\theta^4)
+\end{align}
+near zero, and away from zero the stable equivalent form is
+\begin{align}
+  \alpha&=\frac{\theta\sin\theta}{2(1-\cos\theta)},\\
+  \beta&=\frac1{\theta^2}-\frac{\sin\theta}{2\theta(1-\cos\theta)}.
+\end{align}
+
+\subsection{Trivialization and configuration operations}
+
+Articulus uses a right increment for group-valued joint integration:
+\begin{equation}
+  q_{k+1}=q_k\,\Exp(v\,\Delta t).
+  \label{eq:right-integration}
+\end{equation}
+The tangent is therefore interpreted in the joint's current/body frame. The
+relative difference from $q_{\mathrm{from}}$ to $q_{\mathrm{to}}$ is
+\begin{equation}
+  \Delta=q_{\mathrm{from}}^{-1}q_{\mathrm{to}},
+  \qquad
+  \operatorname{difference}(q_{\mathrm{from}},q_{\mathrm{to}})=\log(\Delta).
+  \label{eq:difference}
+\end{equation}
+For a Euclidean joint this reduces to subtraction. For $\SO(3)$, $\SE(2)$,
+and $\SE(3)$ it follows the group logarithm.
+
+Interpolation uses the same geodesic:
+\begin{equation}
+  \operatorname{interpolate}(q_0,q_1,\alpha)
+  =q_0\Exp\left(\alpha\,\operatorname{difference}(q_0,q_1)\right).
+  \label{eq:interpolation}
+\end{equation}
+$\alpha$ outside $[0,1]$ intentionally gives manifold extrapolation. A
+robot-level difference concatenates the joint differences, and the robot
+distance is the Euclidean norm of that concatenated tangent vector.
+
+\section{Spatial vector algebra}
+\label{sec:spatial}
+
+Spatial algebra packages rotational and translational quantities into six
+values so a tree recursion can use the same operations for every body.
+
+\subsection{Motion vectors and their cross product}
+
+Write a spatial motion as $V=(\omega,v)$. The Lie bracket, implemented as
+\code{cross\_motion}, is
+\begin{equation}
+  V\times W=	wist{\omega_V\times\omega_W}
+  {\omega_V\times v_W+v_V\times\omega_W}.
+  \label{eq:motion-cross}
+\end{equation}
+It is the velocity-level version of the fact that angular velocity rotates a
+linear velocity and also changes the point at which it is measured.
+
+For a fixed point offset $r$, the velocity of that point is
+\begin{equation}
+  v_{\mathrm{point}}=v+\omega\times r=v-r\times\omega.
+  \label{eq:point-velocity}
+\end{equation}
+This identity is the source of the translation term in every spatial motion
+transform and Jacobian origin shift.
+
+\subsection{Force vectors and dual cross product}
+
+Write a spatial force as $F=(n,f)$. Its dual cross product, implemented as
+\code{cross\_force}, is
+\begin{equation}
+  V\times^*F=	wist{\omega\times n+v\times f}{\omega\times f}.
+  \label{eq:force-cross}
+\end{equation}
+It is defined by the power identity
+\begin{equation}
+  (V\times W)\cdot F=W\cdot(V\times^*F).
+\end{equation}
+The distinction between $\times$ and $\times^*$ matters in RNEA and ABA:
+accelerations use $V\times W$, while momentum-rate bias forces use
+$V\times^*F$.
+
+\subsection{Spatial transforms}
+
+Let a pose from child coordinates to parent coordinates be $(R,r)$, with $r$
+the child origin expressed in the parent frame. Define
+\begin{equation}
+  E=R\transpose.
+\end{equation}
+The Articulus spatial transform stores $(E,r)$ and maps parent motion to child
+motion:
+\begin{equation}
+  \begin{split}
+  \omega_C &=E\omega_P,\\
+  v_C&=E(v_P-r\times\omega_P).
+  \end{split}
+  \label{eq:motion-transform}
+\end{equation}
+In block matrix form,
+\begin{equation}
+  X=\begin{bmatrix}E&0\\-E\skewmat{r}&E\end{bmatrix},
+  \qquad V_C=XV_P.
+\end{equation}
+
+The force mapping is the transpose under the power pairing:
+\begin{equation}
+  F_P=X\transpose F_C,
+\end{equation}
+or explicitly,
+\begin{equation}
+  \begin{split}
+  f_P&=E\transpose f_C,\\
+  n_P&=E\transpose n_C+r\times f_P.
+  \end{split}
+  \label{eq:force-transform}
+\end{equation}
+The separate \code{SpatialTransform} type is useful because dynamics needs
+these two actions, not merely point-pose composition.
+
+If $X_{\mathrm{tree}}$ is the fixed parent-to-child placement at zero joint
+configuration and $g(q)$ is a joint motion pose, the local child-to-parent
+pose is
+\begin{equation}
+  g_{\mathrm{local}}=g_{\mathrm{tree}}g(q).
+\end{equation}
+The hot path constructs its motion transform directly:
+\begin{equation}
+  E_{\mathrm{up}}=R(q)\transpose E_{\mathrm{tree}},
+  \qquad
+  r_{\mathrm{up}}=r_{\mathrm{tree}}+E_{\mathrm{tree}}\transpose t(q).
+  \label{eq:xup-compose}
+\end{equation}
+This avoids converting $X_{\mathrm{tree}}$ to an $\SE(3)$ value and then
+converting the product back to a spatial transform.
+
+\subsection{Spatial inertia}
+
+For a body with mass $m$, center of mass $c$, and rotational inertia
+$I_C$ about the center of mass, expressed in the body frame, the spatial
+inertia about the body origin acts on acceleration $A=(\alpha,a)$ as
+\begin{equation}
+  I A=\twist{I_C\alpha+c\times f}{f},
+  \qquad
+  f=m(a-c\times\alpha).
+  \label{eq:physical-inertia-action}
+\end{equation}
+The corresponding dense $6\times6$ matrix is
+\begin{equation}
+  I_O^{\mathrm{sp}}=
+  \begin{bmatrix}
+    I_O&m\skewmat{c}\\
+    -m\skewmat{c}&mI
+  \end{bmatrix},
+  \qquad
+  I_O=I_C-m\skewmat{c}^2.
+  \label{eq:spatial-inertia-matrix}
+\end{equation}
+The physical representation $(m,c,I_C)$ is compact and is used for each
+link's ordinary inertia. ABA produces a more general articulated inertia, so
+the workspace also has a dense symmetric $6\times6$ representation.
+
+The momentum is $h=Iv$. The net body force required by Newton--Euler is
+\begin{equation}
+  F=IA+V\times^*h.
+  \label{eq:newton-euler-spatial}
+\end{equation}
+Articulus evaluates the two terms with specialized six-component operations;
+it does not create a generic linear-algebra object for every multiplication.
+
+\subsection{Adjoint action of a rigid pose}
+
+For $g=(R,p)$ and a twist expressed in the source frame,
+\begin{equation}
+  \operatorname{Ad}_g\twist{\omega}{v}
+  =\twist{R\omega}{Rv+p\times R\omega}.
+  \label{eq:adjoint}
+\end{equation}
+This is useful conceptually for understanding frame changes. The actual
+hot-path transform is written in the $(E,r)$ convention of
+equations~\eqref{eq:motion-transform}--\eqref{eq:force-transform}, because
+that convention matches the parent-to-child recursion.
+
+\section{Robot model and joint motion subspaces}
+\label{sec:model}
+
+\subsection{The tree}
+
+Bodies are stored in topological order: every parent index is smaller than its
+child index. Body zero is the universe/root. A fixed-base robot has a fixed
+body zero and its first physical link is normally body one. A free-floating
+robot has the same universe body zero, followed by an $\SE(3)$ base joint at
+body one. This keeps all tree recursions uniform.
+
+Each body stores:
+
+\begin{itemize}
+  \item its parent index;
+  \item $X_{\mathrm{tree}}$, the fixed placement at zero joint configuration;
+  \item link inertia;
+  \item a joint model and its $n_q$, $n_v$ dimensions;
+  \item global $q$ and $v$ offsets;
+  \item six possible motion-subspace columns, with only the first $n_v$ used.
+\end{itemize}
+
+For a joint with generalized velocity block $v_i$, the joint spatial velocity
+is
+\begin{equation}
+  V_{J_i}=S_i v_i=\sum_{k=1}^{d_i}S_{ik}v_{ik},
+  \qquad d_i=n_{v,i}.
+  \label{eq:joint-motion-subspace}
+\end{equation}
+Each $S_{ik}$ is a six-vector. A revolute joint has
+$S=(\hat a,0)$; a prismatic joint has $S=(0,\hat a)$; a screw joint has
+$S=(\hat a,h\hat a)$. Multi-DoF manifolds use several independent columns,
+for example the six canonical angular and linear columns of $\SE(3)$.
+
+\subsection{Joint pose functions}
+
+The joint pose $g_i(q_i)$ is inserted after the fixed tree placement. Examples
+are:
+
+\begin{align}
+  g_{\mathrm{rev}}(q)&=(\Exp(q\hat a),0),\\
+  g_{\mathrm{pris}}(q)&=(I,q\hat a),\\
+  g_{\mathrm{screw}}(q)&=(\Exp(q\hat a),hq\hat a),\\
+  g_{\mathrm{SO(3)}}(q)&=(R(q),0),\\
+  g_{\mathrm{SE(3)}}(q)&=(R(q_0),t(q_0)).
+\end{align}
+
+The joint model exposes a common set of operations: pose, motion, motion
+subspace, integration, difference, and neutral configuration. The runtime
+model stores a closed static variant of concrete joint types. Dispatch is
+through visitors, and the view copied to CUDA is non-owning, trivially
+copyable model data.
+
+\section{Forward kinematics}
+\label{sec:fk}
+
+\subsection{Local recursion}
+
+For body $i$, let $p(i)$ be its parent. Define
+\begin{equation}
+  X_{\mathrm{up},i}=X_{\mathrm{tree},i}g_i(q_i),
+\end{equation}
+where the product is interpreted as the child-to-parent placement and then as
+the parent-motion-to-child spatial transform. In pose form,
+\begin{equation}
+  g_{i\to W}=g_{p(i)\to W}g_{i\to p(i)}.
+  \label{eq:fk-pose-recursion}
+\end{equation}
+For the root, the parent pose is the identity.
+
+The public body-only pass computes $X_{\mathrm{up}}$ and every body pose. It
+does not compute frames. The frame-only pass is valid after body poses exist:
+\begin{equation}
+  g_{F\to W}=g_{B\to W}g_{F\to B},
+  \label{eq:frame-pose}
+\end{equation}
+where $F$ is the frame and $B$ its parent body. The combined pass performs
+both in sequence.
+
+\subsection{Velocity recursion}
+
+The body-local velocity recursion is
+\begin{equation}
+  V_i=X_{\mathrm{up},i}V_{p(i)}+V_{J_i},
+  \qquad V_0=0.
+  \label{eq:velocity-recursion}
+\end{equation}
+Expanded using the stored transform,
+\begin{align}
+  \omega_i&=E_i\omega_p+\omega_{J_i},\\
+  v_i&=E_i(v_p-r_i\times\omega_p)+v_{J_i}.
+\end{align}
+
+The velocity-dependent acceleration term is
+\begin{equation}
+  c_i=V_i\times V_{J_i}.
+  \label{eq:c-term}
+\end{equation}
+The frame velocity is simply the fixed-transform action
+\begin{equation}
+  V_F=X_{F\leftarrow B}V_B.
+  \label{eq:frame-velocity}
+\end{equation}
+This shift changes the linear velocity to the frame origin; it is not just a
+rotation of the six-vector.
+
+\subsection{Acceleration recursion}
+
+Given generalized acceleration $a_i$ and the same joint subspace,
+\begin{equation}
+  A_i=X_{\mathrm{up},i}A_{p(i)}+A_{J_i}+c_i,
+  \label{eq:acceleration-recursion}
+\end{equation}
+where $A_{J_i}=S_i a_i$. The ordinary kinematics API uses zero acceleration
+for the fixed root. RNEA and ABA use the gravity-offset root acceleration
+$A_0=(0,-g)$ so that gravity enters the dynamics equations without adding a
+separate force to every body.
+
+The frame acceleration is
+\begin{equation}
+  A_F=X_{F\leftarrow B}A_B.
+  \label{eq:frame-acceleration}
+\end{equation}
+The fixed spatial transform already contains the origin shift. This is why
+frame acceleration cannot be obtained by rotating body acceleration alone.
+
+\subsection{World and local output}
+
+The workspace stores body and frame motions in their canonical local frames.
+For a target with world rotation $R_{WT}$, a world output is
+\begin{equation}
+  \twist{\omega_W}{v_W}
+  =\twist{R_{WT}\omega_T}{R_{WT}v_T}.
+  \label{eq:world-motion-output}
+\end{equation}
+The origin remains the target origin. This differs from a transform that moves
+the motion to the world origin; the latter would introduce an additional
+$-p_{WT}\times\omega_W$ term.
+
+\subsection{Cache-aware API}
+
+The separation into passes is mathematically important because it exposes
+different computational scopes:
+
+\begin{itemize}
+  \item \code{forward\_kinematics}: body transforms only;
+  \item \code{update\_frames}: frame transforms from already cached bodies;
+  \item \code{forward\_frame\_kinematics}: both;
+  \item \code{frame\_velocity} and \code{frame\_acceleration}: one fixed
+  frame from cached body motion;
+  \item \code{update\_frame\_velocities} and
+  \code{update\_frame\_accelerations}: all registered frames.
+\end{itemize}
+
+The target-specific query costs one fixed spatial transform. It does not loop
+over unrelated frames. Conversely, an all-frame update necessarily visits
+every registered frame.
+
+\section{Geometric Jacobians}
+\label{sec:jacobians}
+
+\subsection{Definition}
+
+For a target body or frame $T$, the geometric Jacobian maps generalized
+velocity to the target twist:
+\begin{equation}
+  V_T=J_T(q)v.
+  \label{eq:jacobian-definition}
+\end{equation}
+The matrix has six rows and $n_v$ columns. Columns for joints not on the
+target's support path are zero. If joint $j$ has motion-subspace column
+$S_{jk}$, its Jacobian column is that motion subspace transported from the
+joint origin to the target origin and expressed in the requested axes.
+
+\subsection{Local Jacobian columns}
+
+Let $X_{T\leftarrow j}$ map motion from joint body $j$ into target frame $T$.
+Then
+\begin{equation}
+  J_{T,jk}^{\mathrm{local}}=X_{T\leftarrow j}S_{jk}.
+  \label{eq:jacobian-local-column}
+\end{equation}
+Only bodies on the path $T,p(T),p(p(T)),\ldots$ are visited. A direct
+support-path algorithm starts at the target with the identity transform,
+writes columns, then composes one $X_{\mathrm{up}}$ while walking toward the
+root.
+
+\subsection{World-aligned Jacobian columns}
+
+Let $p_j$ be the joint body origin in world coordinates, $p_T$ the target
+origin, and $R_{Wj}$ the joint body rotation. First express the joint column
+in world axes:
+\begin{equation}
+  \omega_W=R_{Wj}\omega_j,
+  \qquad
+  v_{W,j}=R_{Wj}v_j.
+\end{equation}
+Then move its linear component from the joint origin to the target origin:
+\begin{equation}
+  v_{W,T}=v_{W,j}+(p_j-p_T)\times\omega_W.
+  \label{eq:world-jacobian-column}
+\end{equation}
+Thus
+\begin{equation}
+  J_{T,jk}^{\mathrm{world}}=	wist{\omega_W}{v_{W,T}}.
+\end{equation}
+This is Articulus' \code{ReferenceFrame::World}: world axes, target origin.
+
+\subsection{Full-tree cache and target-specific assembly}
+
+After body poses exist, Articulus can cache one world-expressed motion column
+per joint. A later target query does not recompute each joint's world
+rotation. It only applies the target origin shift in equation
+\eqref{eq:world-jacobian-column}, or one local transform for a local result.
+
+If no cache is requested, the query still avoids a full tree traversal: it
+computes only the target support path. A full Jacobian-tree operation has a
+different purpose: it prepares all joint columns and is useful when many
+targets will be queried.
+
+\subsection{Frames}
+
+For a frame attached to body $B$, the support path is the path to $B$, and
+the fixed frame placement is applied at the end:
+\begin{equation}
+  J_F^{\mathrm{local}}=X_{F\leftarrow B}J_B^{\mathrm{body\ coordinates}},
+\end{equation}
+with the translation shift included by the spatial transform. In world mode,
+the final target origin is $p_F$, not $p_B$:
+\begin{equation}
+  v_{W,F}=v_{W,j}+(p_j-p_F)\times\omega_W.
+\end{equation}
+
+\section{RNEA: recursive Newton--Euler inverse dynamics}
+\label{sec:rnea}
+
+\subsection{Problem statement}
+
+RNEA computes the generalized forces $\tau$ needed to realize configuration
+$q$, generalized velocity $v$, and generalized acceleration $a$:
+\begin{equation}
+  \tau=\operatorname{RNEA}(q,v,a;g,f_{\mathrm{ext}}).
+\end{equation}
+The output has $n_v$ entries. External forces are supplied body-by-body and
+are expressed in the corresponding body frame. A positive external force
+helps the body; therefore it is subtracted from the internal force that must
+be generated by the joints.
+
+\subsection{Forward pass}
+
+The forward pass computes local transforms and body motion quantities. For
+each body in parent-before-child order:
+\begin{align}
+  X_i&=X_{\mathrm{tree},i}g_i(q_i),\\
+  V_i&=X_iV_p+S_iv_i,\\
+  c_i&=V_i\times(S_iv_i),\\
+  A_i&=X_iA_p+S_ia_i+c_i.
+  \label{eq:rnea-forward}
+\end{align}
+For the fixed root, $V_0=0$ and $A_0=(0,-g)$. The spatial momentum is
+$h_i=I_iV_i$. The body force is
+\begin{equation}
+  F_i=I_iA_i+V_i\times^*h_i-F_{\mathrm{ext},i}.
+  \label{eq:rnea-body-force}
+\end{equation}
+
+The two terms in $F_i$ have a useful interpretation:
+
+\begin{itemize}
+  \item $I_iA_i$ is the force caused by linear and angular acceleration;
+  \item $V_i\times^*h_i$ is the gyroscopic and centripetal momentum-rate term.
+\end{itemize}
+
+\subsection{Backward pass}
+
+The backward pass visits bodies in reverse topological order. The generalized
+force of body $i$ is the power projection of the body force onto the joint
+motion subspace:
+\begin{equation}
+  \tau_i=S_i\transpose F_i,
+  \qquad
+  \tau_{ik}=S_{ik}\cdot F_i.
+  \label{eq:rnea-torque}
+\end{equation}
+Then the body's force is transmitted to its parent:
+\begin{equation}
+  F_{p(i)}\mathrel{+}=X_i\transpose F_i.
+  \label{eq:rnea-force-accumulation}
+\end{equation}
+The transpose is exactly the force transform in equation
+\eqref{eq:force-transform}; it guarantees that the joint power computed from
+the child force is frame independent.
+
+\subsection{RNEA pseudocode}
+
+\begin{lstlisting}
+compute Xup[i] from q[i]
+for i = root to last body:
+    vJ = S[i] * v[i]
+    aJ = S[i] * a[i]
+    v[i] = Xup[i] * v[parent(i)] + vJ
+    c[i] = v[i] cross vJ
+    a[i] = Xup[i] * a[parent(i)] + aJ + c[i]
+    h[i] = I[i] * v[i]
+    f[i] = I[i] * a[i] + v[i] cross_star h[i] - fext[i]
+
+for i = last body down to root:
+    tau[i] = S[i]^T * f[i]
+    f[parent(i)] += Xup[i]^T * f[i]
+\end{lstlisting}
+
+The implementation deliberately has a dynamics-only kinematics pass. RNEA
+needs $X_{\mathrm{up}}$, velocities, accelerations, and forces; it does not
+need world poses. Skipping world pose composition removes matrix products and
+temporary transformations from the inverse-dynamics hot path.
+
+\subsection{Special cases and external forces}
+
+For a fixed joint, $S_i$ is empty: no generalized force is written, but its
+force is still accumulated to the parent. For a one-DoF revolute joint,
+equation~\eqref{eq:rnea-torque} is one dot product of a six-vector with the
+torque/force pair. There is no reason to construct a $6\times1$ matrix.
+
+If no external-force pointer is supplied, the subtraction is omitted. If it
+is supplied, the root may also carry a wrench. The external-force array is
+body-major in scalar code and robot-fastest in batched code:
+\[
+  F_{\mathrm{ext}}[iB+r],
+\]
+where $i$ is body, $B$ is batch size, and $r$ is robot.
+
+\section{ABA: articulated-body forward dynamics}
+\label{sec:aba}
+
+\subsection{Problem statement}
+
+ABA solves the inverse of inverse dynamics. Given $q$, $v$, generalized force
+$\tau$, gravity, and external forces, it computes generalized acceleration:
+\begin{equation}
+  a=\operatorname{ABA}(q,v,\tau;g,f_{\mathrm{ext}}).
+\end{equation}
+At the whole-robot level the equations have the familiar form
+\begin{equation}
+  M(q)a+h(q,v,g,f_{\mathrm{ext}})=\tau,
+\end{equation}
+but ABA does not form or invert the full $n_v\times n_v$ matrix $M$. It
+eliminates one joint at a time through the tree.
+
+\subsection{Velocity and bias initialization}
+
+The first pass is the velocity part of RNEA:
+\begin{align}
+  X_i&=X_{\mathrm{tree},i}g_i(q_i),\\
+  V_i&=X_iV_p+S_iv_i,\\
+  c_i&=V_i\times(S_iv_i).
+\end{align}
+Initialize each articulated body with the link spatial inertia and the
+velocity-dependent bias force:
+\begin{align}
+  I^A_i&=I_i,\\
+  p^A_i&=V_i\times^*(I_iV_i)-F_{\mathrm{ext},i}.
+  \label{eq:aba-init}
+\end{align}
+
+The superscript $A$ means ``articulated'' rather than acceleration. As child
+bodies are eliminated, $I^A$ and $p^A$ become the inertia and bias seen by the
+remaining parent coordinates.
+
+\subsection{Eliminating a joint}
+
+Let $S_i$ be the $6\times d$ motion-subspace matrix for a joint with
+$d=n_{v,i}$, and let $I^A$ and $p^A$ be its current articulated quantities.
+Define
+\begin{align}
+  U&=I^AS,\\
+  D&=S\transpose U=S\transpose I^AS,\\
+  u&=\tau-S\transpose p^A.
+  \label{eq:aba-joint-quantities}
+\end{align}
+The matrix $D$ is the joint-space inertia after the rest of the tree has been
+folded into the current body. For a valid positive-inertia model, $D$ is
+symmetric positive definite on the active joint subspace.
+
+Eliminating the joint acceleration gives the reduced quantities
+\begin{align}
+  \bar I^A&=I^A-UD^{-1}U\transpose,\\
+  \bar p^A&=p^A+\bar I^Ac+UD^{-1}u.
+  \label{eq:aba-reduction}
+\end{align}
+They are transmitted to the parent by
+\begin{align}
+  I^A_p&\mathrel{+}=X_i\transpose\bar I^A_iX_i,\\
+  p^A_p&\mathrel{+}=X_i\transpose\bar p^A_i.
+  \label{eq:aba-parent-fold}
+\end{align}
+
+The first equation is a congruence transform. It preserves symmetry and
+expresses the child's remaining articulated inertia in parent motion
+coordinates. The second is the corresponding force transformation.
+
+\subsection{One-DoF hot path}
+
+For a scalar joint, $D$ is a scalar:
+\begin{equation}
+  d=S\cdot U,
+  \qquad
+  u=\tau-S\cdot p^A,
+  \qquad
+  d^{-1}=1/d.
+\end{equation}
+The reduction is a rank-one update:
+\begin{equation}
+  \bar I^A=I^A-Ud^{-1}U\transpose,
+  \qquad
+  \bar p^A=p^A+\bar I^Ac+Ud^{-1}u.
+  \label{eq:aba-rank-one}
+\end{equation}
+This is the dominant path for ordinary robot revolute and prismatic joints.
+It avoids a general $6\times6$ factorization and avoids constructing any
+generic joint-space matrix larger than one scalar.
+
+\subsection{Multi-DoF factorization}
+
+For $d>1$, Articulus stores the lower-triangular Cholesky factor
+$D=LL\transpose$. The factorization is
+\begin{equation}
+  L_{rr}=\sqrt{D_{rr}-\sum_{k<r}L_{rk}^2},
+  \qquad
+  L_{rc}=\frac{D_{rc}-\sum_{k<c}L_{rk}L_{ck}}{L_{cc}}.
+\end{equation}
+The right-hand side is solved by forward and backward substitution:
+\begin{align}
+  Ly&=b,\\
+  L\transpose x&=y.
+\end{align}
+The workspace reserves a $6\times6$ block for every joint, but only the
+$d\times d$ leading block is active. This fixed stride keeps scalar, SIMD, and
+CUDA memory layouts simple while allowing $\SE(3)$'s six coordinates, $\SO(3)$'s
+three coordinates, and other multi-DoF joints.
+
+The factorization is not an arbitrary numerical convenience. $D$ is the
+inertia seen by the joint coordinates, so a non-positive pivot indicates a
+physically or numerically invalid articulated system. The implementation
+checks pivots against a scalar-type-dependent tolerance proportional to
+$\epsilon\max(1,\max|D_{ij}|)$ when validation is enabled for the operation.
+
+\subsection{Forward pass}
+
+After all joints have been eliminated, recover accelerations in parent-before-
+child order. First propagate the acceleration that would occur if the joint
+were locked:
+\begin{equation}
+  a_i^{\mathrm{lock}}=X_ia_p+c_i.
+\end{equation}
+Then solve the joint acceleration:
+\begin{equation}
+  a_i^{\mathrm{joint}}=D^{-1}\left(u-U\transpose a_i^{\mathrm{lock}}\right),
+  \label{eq:aba-forward-joint}
+\end{equation}
+and add it to the body acceleration:
+\begin{equation}
+  a_i=a_i^{\mathrm{lock}}+S_i a_i^{\mathrm{joint}}.
+  \label{eq:aba-forward-body}
+\end{equation}
+The result is written into the global acceleration layout at the joint's
+$v$-offset. A fixed joint has $d=0$ and only propagates
+$a_i=X_ia_p+c_i$.
+
+\subsection{ABA pseudocode}
+
+\begin{lstlisting}
+compute Xup[i], v[i], c[i]
+IA[i] = spatial_inertia[i]
+pA[i] = v[i] cross_star (IA[i] * v[i]) - fext[i]
+
+for i = last body down to root:
+    U = IA[i] * S[i]
+    D = S[i]^T * U
+    u = tau[i] - S[i]^T * pA[i]
+    factor D (scalar inverse for one DoF)
+    IAbar = IA[i] - U * D^{-1} * U^T
+    pAbar = pA[i] + IAbar * c[i] + U * D^{-1} * u
+    IA[parent(i)] += Xup[i]^T * IAbar * Xup[i]
+    pA[parent(i)] += Xup[i]^T * pAbar
+
+for i = root to last body:
+    a_lock = Xup[i] * a[parent(i)] + c[i]
+    a_joint = D^{-1} * (u - U^T * a_lock)
+    a[i] = a_lock + S[i] * a_joint
+\end{lstlisting}
+
+The code uses the gravity-offset root acceleration $(0,-g)$ in the forward
+pass, matching RNEA. Thus RNEA followed by ABA is a useful consistency test:
+if $\tau$ is generated by RNEA for $(q,v,a)$, ABA should recover the same $a$
+up to numerical error.
+
+\subsection{Articulated-inertia transform simplification}
+
+A generic computation of $X\transpose AX$ would perform several $6\times6$
+products. Articulus exploits the $3+3$ block structure. Write a symmetric
+articulated inertia as
+\begin{equation}
+  A=\begin{bmatrix}A_{\omega\omega}&A_{v\omega}\transpose\\
+  A_{v\omega}&A_{vv}\end{bmatrix}.
+\end{equation}
+First rotate each block with $E\transpose(\cdot)E$. Let the rotated blocks be
+$B_{\omega\omega}$, $B_{v\omega}$, and $B_{vv}$, and let $C=\skewmat{r}$.
+Then the translated blocks are
+\begin{align}
+  \bar A_{\omega\omega}&=B_{\omega\omega}+CB_{v\omega}
+  +(CB_{v\omega})\transpose-CB_{vv}C,\\
+  \bar A_{\omega v}&=B_{v\omega}\transpose+CB_{vv},\\
+  \bar A_{v\omega}&=B_{v\omega}+CB_{vv},\\
+  \bar A_{vv}&=B_{vv}.
+\end{align}
+This is still mathematically $X\transpose AX$, but it uses $3\times3$
+products and skew-matrix operations, preserves symmetry explicitly, and
+avoids unnecessary zero blocks.
+
+\section{Initialization and manifold-aware utilities}
+\label{sec:configuration}
+
+\subsection{Zero and neutral configurations}
+
+The zero configuration is the identity element of every joint manifold:
+
+\begin{itemize}
+  \item scalar Euclidean joint: zero;
+  \item $\SO(2)$ or continuous rotation: angle zero;
+  \item $\SO(3)$ or $\SE(3)$: unit quaternion $(1,0,0,0)$;
+  \item $\SE(2)$: zero translation and zero angle.
+\end{itemize}
+
+It is valid as a manifold value but is not required to lie inside finite
+position limits. Neutral starts from the same identity representation and
+then handles scalar limits: if both endpoints exist, it uses their midpoint;
+if only one endpoint exists, it uses zero when zero is valid and otherwise the
+finite endpoint; if no endpoint exists, it uses zero. Quaternion and manifold
+identity values are not replaced with an all-zero buffer.
+
+\subsection{Random configurations}
+
+For a bounded scalar coordinate, random initialization samples the finite
+interval. For an unbounded scalar, Articulus samples a user-selected finite
+fallback interval. Principal-angle joints are sampled from the intersection of
+their limits and $[-\pi,\pi]$. A random $\SO(3)$ orientation is generated by
+normalizing a four-dimensional vector of independent normal samples; this
+produces a uniform unit-quaternion distribution.
+
+\subsection{Validity}
+
+Configuration validity checks finite scalar coordinates and limits, principal
+angle ranges, and quaternion normalization. It does not confuse the
+configuration dimension $n_q$ with the tangent dimension $n_v$. In particular,
+the four quaternion coefficients are checked as one unit quaternion while
+the corresponding velocity and acceleration have three entries.
+
+\section{Workspaces, caches, and hot paths}
+\label{sec:hotpaths}
+
+\subsection{The single workspace}
+
+The public single-robot usage order is:
+\[
+  \text{model},\quad\text{workspace},\quad\text{inputs},\quad\text{outputs}.
+\]
+The model owns immutable topology and numerical metadata. The workspace owns
+reusable scratch and cached results. Inputs and outputs remain caller-owned.
+The workspace contains, among other fields:
+
+\begin{itemize}
+  \item $X_{\mathrm{up}}$, body poses, velocities, accelerations, and bias
+  motions;
+  \item body and frame caches;
+  \item cached world joint Jacobian columns;
+  \item RNEA forces;
+  \item ABA articulated inertias, $U$, bias forces, factors, inverses, and
+  joint right-hand sides.
+\end{itemize}
+
+No normal algorithm call allocates. Constructing a workspace may allocate
+vectors; the intended control or simulation loop reuses the workspace.
+
+\subsection{What is intentionally not computed}
+
+Several savings are part of the algorithm design:
+
+\begin{enumerate}[leftmargin=2em]
+  \item RNEA and ABA compute local $X_{\mathrm{up}}$ transforms, not world
+  poses, because their recursions use parent-to-child actions.
+  \item \code{update\_frames} computes only frames, assuming body poses are
+  current.
+  \item A target Jacobian computes only the target support path when the full
+  Jacobian cache is absent.
+  \item A one-frame velocity or acceleration query applies one fixed transform,
+  while an all-frame update loops over all registered frames.
+  \item A cached Jacobian query transforms only the requested columns and
+  applies the target-origin shift; it does not rebuild every joint column.
+\end{enumerate}
+
+\subsection{Scalar hot-path simplifications}
+
+The scalar path is optimized around the common one-DoF case:
+
+\begin{itemize}
+  \item direct revolute/prismatic/screw motion-subspace formulas;
+  \item direct $3\times3$ vector and matrix operations;
+  \item one scalar reciprocal and a rank-one $6\times6$ update in one-DoF
+  ABA;
+  \item no generic dense Jacobian multiplication for a single column;
+  \item no dynamic dispatch through virtual functions;
+  \item validation compiled out by default with
+  \code{ARTICULUS\_ENABLE\_RUNTIME\_VALIDATION=OFF}.
+\end{itemize}
+
+The closed joint variant still supports all currently defined joint families.
+The visitor dispatch selects the concrete joint implementation, while the
+actual spatial operations remain fixed-size and inlineable.
+
+\subsection{SIMD hot path}
+
+SIMD parallelizes independent robots, not coordinates within one robot. A
+packed scalar $P=\operatorname{Pack}(T,W)$ represents one quantity for $W$
+robots. The same body index and same joint type are evaluated in all lanes:
+\begin{equation}
+  \texttt{Vec3<P>}=(x_0,\ldots,x_{W-1})
+\end{equation}
+conceptually stores the same vector component for $W$ environments.
+
+The preferred host batch layout is structure-of-arrays:
+\begin{equation}
+  q[\text{coordinate}\cdot B+\text{robot}].
+  \label{eq:batch-layout}
+\end{equation}
+Loading one coordinate for a SIMD group is therefore contiguous. Full groups
+use one vector load/store; the final short group uses a temporary lane array
+and stores only valid lanes. When there are several packed groups, the SIMD
+workspace can distribute groups over worker threads. Each worker still runs
+the same body recursion within its packed group.
+
+The trigonometric hot path uses a packed \code{sincos} operation so a joint
+rotation computes sine and cosine together. Euclidean joints use packed
+arithmetic directly. Manifold joints use packed matrix/quaternion formulas,
+but the topology and joint variant are uniform over all lanes.
+
+\subsection{CUDA hot path}
+
+CUDA uses one thread per robot environment for the initial backend design:
+\begin{equation}
+  \texttt{env}=\texttt{blockIdx.x}\cdot\texttt{blockDim.x}
+  +\texttt{threadIdx.x}.
+\end{equation}
+Each thread runs the serial body recursion for one robot. Model arrays and
+workspace arrays use robot-fastest storage, so neighboring threads access
+neighboring environments for the same body, coordinate, or joint column.
+The robot model is uploaded once to device memory; each batch owns device
+storage for $q$, $v$, $a$, $\tau$, transforms, motions, forces, and ABA
+scratch.
+
+The CUDA launch block size can be explicit or automatically selected. The
+automatic policy considers the batch size and kernel occupancy rather than
+using one hard-coded block size for every model. Small robot batches may not
+fill the device, while large batches amortize launch and memory costs.
+
+CUDA Jacobian queries follow the same scopes as scalar code. A full cache
+kernel computes one world motion-subspace block per joint and robot. A target
+query may first compute only the target support path, then a target kernel
+assembles columns. The output is still angular-first and robot-fastest.
+
+\section{Numerical policy and edge cases}
+\label{sec:numerics}
+
+\subsection{Scalar-dependent constants}
+
+All numerical thresholds are derived from the scalar type $T$:
+\begin{itemize}
+  \item $\pi_T$ is represented at the precision of $T$;
+  \item $\epsilon_T$ is machine epsilon;
+  \item $\sqrt{\epsilon_T}$ controls small-angle and finite-difference scales;
+  \item near-$\pi$ tests use a multiple of $\epsilon_T$.
+\end{itemize}
+This matters because a threshold chosen for double precision may erase useful
+float information, while a threshold chosen for float may unnecessarily
+discard double precision.
+
+\subsection{Small-angle limits}
+
+The expressions
+\[
+  \frac{\sin\theta}{\theta},\qquad
+  \frac{1-\cos\theta}{\theta^2},\qquad
+  \frac{\theta-\sin\theta}{\theta^3}
+\]
+are mathematically regular at zero but numerically problematic when evaluated
+literally. Taylor expansions replace cancellation-prone quotients. The same
+principle is used for $\SO(3)$ logs and $\SE(3)$ translational logs.
+
+\subsection{Near-$\pi$ rotations}
+
+At $\theta=\pi$, the skew part of a rotation matrix is zero. A matrix log
+implementation based only on $s/\norm{s}$ is therefore singular exactly at a
+valid rotation. Articulus recovers an axis from the largest diagonal element,
+uses symmetric off-diagonal elements for the remaining components, normalizes
+the result, and uses the skew part only to choose the sign below $\pi$.
+
+\subsection{Positive definiteness in ABA}
+
+The joint-space matrix $D=S\transpose I^AS$ should be positive definite for
+every active joint. The scalar path checks the scalar inertia. Multi-DoF paths
+check Cholesky pivots. Almost non-positive-definite cases are not silently
+inverted: the operation reports failure when runtime validation/error handling
+is enabled, and device execution marks invalid outputs according to the CUDA
+error policy.
+
+\subsection{Validation versus algorithmic assumptions}
+
+Runtime buffer, dimension, model-ownership, index, finite-value, and manifold
+checks are optional and disabled by default for the fastest path. Removing
+these checks does not remove mathematical operations required by the
+algorithm: transform application, dot products, rank-one updates, Cholesky
+pivots, and finite-size loop bounds remain. A valid model and correctly sized
+buffers are therefore part of the unchecked API contract.
+
+\section{Mathematical invariants and tests}
+\label{sec:tests}
+
+The most useful tests are properties, not only fixed expected numbers.
+
+\subsection{Manifold properties}
+
+For random tangent vectors away from branch cuts, test
+\begin{align}
+  \log(\Exp(\xi))&\approx\xi,\\
+  \Exp(\log(g))&\approx g,\\
+  g\,g^{-1}&\approx e,\\
+  (g_1g_2)^{-1}&\approx g_2^{-1}g_1^{-1}.
+\end{align}
+Test separately near identity, near $\pi$, and across the $\SO(2)$ branch
+cut. For quaternions, test both $q$ and $-q$ as equivalent rotations.
+
+\subsection{Spatial duality properties}
+
+For random motion $V$ and force $F$, verify that a transform preserves power:
+\begin{equation}
+  (X\transpose F)\cdot V_P\approx F\cdot(XV_P).
+\end{equation}
+Test that applying a pose to a point and applying a spatial transform to a
+motion agree with the expected origin shift. Test that physical inertia is
+symmetric in its $6\times6$ matrix form and maps a motion to the same force as
+the compact $(m,c,I_C)$ action.
+
+\subsection{Kinematics and Jacobians}
+
+For every body or frame:
+\begin{itemize}
+  \item compare the recursive pose with direct composition along its path;
+  \item compare local and world outputs after the expected rotation and origin
+  shift;
+  \item verify $V_T\approx J_Tv$;
+  \item compare a full-tree Jacobian cache with target-only support-path
+  assembly;
+  \item verify that a frame Jacobian equals the body Jacobian transformed by
+  the fixed frame placement.
+\end{itemize}
+
+Finite differences provide an independent check for pose and Jacobian tests:
+\begin{equation}
+  J_{:,k}\approx
+  \frac{\operatorname{difference}(q,\operatorname{integrate}(q,e_k,h))}{h}.
+\end{equation}
+The manifold difference must be used; subtracting quaternion coefficients is
+not a valid general rotation derivative.
+
+\subsection{RNEA and ABA}
+
+The central dynamics identity is round-trip consistency:
+\begin{enumerate}[leftmargin=2em]
+  \item choose valid $q,v,a$;
+  \item compute $\tau=\operatorname{RNEA}(q,v,a)$;
+  \item compute $\hat a=\operatorname{ABA}(q,v,\tau)$;
+  \item compare $\hat a$ with $a$.
+\end{enumerate}
+Also test:
+\begin{itemize}
+  \item zero velocity and zero acceleration under gravity;
+  \item external forces with equal and opposite signs;
+  \item fixed joints and branches;
+  \item one-DoF and multi-DoF joints;
+  \item fixed-base and free-floating roots;
+  \item float and double;
+  \item nearly singular or non-positive joint-space inertias.
+\end{itemize}
+
+\subsection{Backend parity}
+
+For the same model, state, and pose, scalar CPU, SIMD, and CUDA should agree
+within precision-dependent tolerances. The comparison must account for layout:
+scalar arrays are joint-major, SIMD/CUDA arrays are coordinate-major with
+robot-fastest lanes. Compare after unpacking to a common body/frame and
+coordinate order. Pinocchio-style independent implementations are useful as
+an external reference, but internal backend parity should be checked even
+when an external reference is unavailable.
+
+\section{A compact formula reference}
+\label{sec:reference}
+
+For implementation work, the most frequently used equations are:
+
+\begin{align*}
+  p_P&=R_{PC}p_C+t_{PC},\\
+  V_C&=X_{C\leftarrow P}V_P,\\
+  \omega_C&=E\omega_P,\quad v_C=E(v_P-r\times\omega_P),\\
+  F_P&=X\transpose F_C,\\
+  V_i&=X_iV_p+S_iv_i,\\
+  A_i&=X_iA_p+S_ia_i+V_i\times(S_iv_i),\\
+  F_i&=I_iA_i+V_i\times^*(I_iV_i)-F_{\mathrm{ext},i},\\
+  \tau_i&=S_i\transpose F_i,\\
+  U_i&=I_i^AS_i,\quad D_i=S_i\transpose U_i,\quad
+  u_i=\tau_i-S_i\transpose p_i^A,\\
+  \bar I_i^A&=I_i^A-U_iD_i^{-1}U_i\transpose,\\
+  \bar p_i^A&=p_i^A+\bar I_i^Ac_i+U_iD_i^{-1}u_i,\\
+  a_i^{\mathrm{lock}}&=X_ia_p+c_i,\\
+  a_i^{\mathrm{joint}}&=D_i^{-1}(u_i-U_i\transpose a_i^{\mathrm{lock}}),\\
+  a_i&=a_i^{\mathrm{lock}}+S_ia_i^{\mathrm{joint}},\\
+  V_T&=J_Tv,\\
+  J_{T,jk}^{\mathrm{world}}&=
+  \twist{R_{Wj}\omega_{jk}}{R_{Wj}v_{jk}+(p_j-p_T)\times R_{Wj}\omega_{jk}}.
+\end{align*}
+
+These equations are the shared mathematical core. The scalar, SIMD, and CUDA
+implementations differ primarily in storage, scheduling, and how much data is
+materialized, not in the rigid-body equations themselves.
+
+\section{Closing perspective}
+
+Articulus is organized around a small set of composable ideas:
+
+\begin{enumerate}[leftmargin=2em]
+  \item Lie-group operations keep configuration updates valid on rotations and
+  rigid poses.
+  \item Spatial motion/force algebra turns rigid-body mechanics into compact
+  six-component transformations and power projections.
+  \item Tree recursions compute kinematics and dynamics without forming large
+  global matrices.
+  \item Jacobians are support-path propagations with explicit local/world
+  semantics and optional full-tree caches.
+  \item Workspaces make intermediate state explicit, reusable, and backend
+  friendly.
+  \item Backend implementations keep the same equations while mapping
+  independent robots to scalar execution, SIMD lanes, worker threads, or CUDA
+  threads.
+\end{enumerate}
+
+The most important performance lesson is also the simplest: compute only the
+quantity requested, keep model data resident, use the smallest specialized
+operation that expresses the formula, and reuse intermediates when a later
+operation actually needs them.
+
+\end{document}
