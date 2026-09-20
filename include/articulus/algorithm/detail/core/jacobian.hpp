@@ -1,0 +1,85 @@
+#pragma once
+
+#include <articulus/config.hpp>
+#include <articulus/spatial/reference.hpp>
+#include <articulus/spatial/transform.hpp>
+
+namespace articulus::detail::algorithm_core
+{
+
+    template <class Context>
+    ARTICULUS_HD auto world_joint_motion(Context& context, int body, int column) ->
+        typename Context::motion_type
+    {
+        const auto world_from_body = SpatialTransform<typename Context::value_type>::from_pose(
+            context.pose(body).inverse());
+        return world_from_body.apply_motion(context.joint_subspace(body, column));
+    }
+
+    // Compute and cache one world-expressed motion subspace block per joint.
+    // Target Jacobians can then transform only the relevant support path.
+    template <class Context> ARTICULUS_HD void compute_joint_jacobians(Context& context)
+    {
+        using value_type = typename Context::value_type;
+
+        for (int body = 0; body < context.body_count(); ++body) {
+            const auto world_from_body
+                = SpatialTransform<value_type>::from_pose(context.pose(body).inverse());
+            const int dimension = context.joint_dimension(body);
+            for (int column = 0; column < dimension; ++column) {
+                context.joint_jacobian(body, column)
+                    = world_from_body.apply_motion(context.joint_subspace(body, column));
+            }
+        }
+    }
+
+    template <class Context>
+    ARTICULUS_HD void clear_jacobian(Context& context, typename Context::scalar_type* output)
+    {
+        for (int column = 0; column < context.velocity_dimension(); ++column) {
+            context.clear_jacobian_column(output, column);
+        }
+    }
+
+    // Assemble one body or frame Jacobian from either the cached world joint
+    // blocks or the world joint motions computed directly from body poses.
+    // The output reference is local at the target, or world-aligned at the
+    // target origin.
+    template <class Context>
+    ARTICULUS_HD void compute_target_jacobian(Context& context, int target_body, int target_frame,
+        typename Context::scalar_type* output, ReferenceFrame reference)
+    {
+        using value_type = typename Context::value_type;
+
+        clear_jacobian(context, output);
+
+        const int body = target_frame >= 0 ? context.frame_parent(target_frame) : target_body;
+        const auto body_pose = context.pose(body);
+        const auto body_from_world = SpatialTransform<value_type>::from_pose(body_pose);
+        const auto target_from_world = target_frame >= 0
+            ? SpatialTransform<value_type>::compose(
+                  context.frame_transform(target_frame), body_from_world)
+            : body_from_world;
+        const auto target_pose = target_frame >= 0
+            ? body_pose * context.frame_transform(target_frame).to_pose()
+            : body_pose;
+
+        for (int current = body; current >= 0; current = context.parent(current)) {
+            const int velocity_index = context.velocity_index(current);
+            const int dimension = context.joint_dimension(current);
+            for (int column = 0; column < dimension; ++column) {
+                const auto world_value = context.has_jacobians()
+                    ? context.joint_jacobian(current, column)
+                    : world_joint_motion(context, current, column);
+                const auto target_value = target_from_world.apply_motion(world_value);
+                const auto value = reference == ReferenceFrame::World
+                    ? typename Context::motion_type { target_pose.rotation.act(
+                                                          target_value.angular),
+                          target_pose.rotation.act(target_value.linear) }
+                    : target_value;
+                context.store_jacobian(output, velocity_index + column, value);
+            }
+        }
+    }
+
+} // namespace articulus::detail::algorithm_core

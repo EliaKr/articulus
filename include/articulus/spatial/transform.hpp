@@ -30,6 +30,15 @@ namespace articulus
                 Xtree.r + Xtree.E.transpose() * motion.translation };
         }
 
+        // Compose two spatial motion transforms. The result maps motion
+        // vectors from the outer transform's source frame to its target
+        // frame through the inner transform.
+        ARTICULUS_HD ARTICULUS_FORCEINLINE static SpatialTransform compose(
+            const SpatialTransform& outer, const SpatialTransform& inner)
+        {
+            return { outer.E * inner.E, inner.r + inner.E.transpose() * outer.r };
+        }
+
         ARTICULUS_HD ARTICULUS_FORCEINLINE SE3<T> to_pose() const
         {
             return { SO3<T>(E.transpose()), r };

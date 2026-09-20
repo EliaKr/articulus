@@ -51,4 +51,28 @@ namespace articulus::detail::algorithm_core
         context.pose(body) = parent >= 0 ? context.pose(parent) * local : local;
     }
 
+    // Device-friendly support-path traversal. It avoids recursion, which is
+    // not suitable for CUDA device kernels because a deep robot tree can
+    // exhaust the device call stack. The path is short for articulated
+    // robots; recomputing its ancestors keeps this routine allocation-free.
+    template <class Context>
+    ARTICULUS_HD void forward_kinematics_path_iterative(Context& context, int body)
+    {
+        int depth = 0;
+        for (int current = body; current >= 0; current = context.parent(current)) {
+            ++depth;
+        }
+
+        for (int level = depth - 1; level >= 0; --level) {
+            int current = body;
+            for (int ancestor = 0; ancestor < level; ++ancestor) {
+                current = context.parent(current);
+            }
+            context.xup(current) = context.compose_joint_transform(current);
+            const auto local = context.xup(current).to_pose();
+            const int parent = context.parent(current);
+            context.pose(current) = parent >= 0 ? context.pose(parent) * local : local;
+        }
+    }
+
 } // namespace articulus::detail::algorithm_core
