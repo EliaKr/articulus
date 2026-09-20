@@ -1,7 +1,8 @@
 #include <articulus/algorithm/cuda/aba.hpp>
-#include <articulus/algorithm/detail/joint_space.hpp>
 
-#include "detail/dynamics.hpp"
+#include <articulus/algorithm/detail/core/aba.hpp>
+
+#include "detail/dynamics_context.hpp"
 #include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
 
@@ -9,57 +10,6 @@ namespace articulus::cuda
 {
     namespace
     {
-
-        template <class T> __device__ T absolute(T value) { return value < T(0) ? -value : value; }
-
-        struct device_sqrt
-        {
-            template <class T> __device__ T operator()(T value) const { return math::sqrt(value); }
-        };
-
-        template <class T> struct device_positive
-        {
-            T tolerance;
-
-            __device__ bool operator()(T value) const { return value > tolerance; }
-        };
-
-        template <class T>
-        __device__ T motion_force_dot(const SpatialMotion<T>& motion, const SpatialForce<T>& force)
-        {
-            return motion.angular.dot(force.torque) + motion.linear.dot(force.force);
-        }
-
-        template <class T> __device__ T force_component(const SpatialForce<T>& force, int row)
-        {
-            return row < 3 ? force.torque[row] : force.force[row - 3];
-        }
-
-        template <class T>
-        __device__ void add_scaled_force(
-            SpatialForce<T>& target, const SpatialForce<T>& value, T scale)
-        {
-            target.torque += value.torque * scale;
-            target.force += value.force * scale;
-        }
-
-        template <class T>
-        __device__ bool factor_joint_matrix(const T* matrix, int dimension, T* factor)
-        {
-            T scale = T(0);
-            for (int row = 0; row < dimension; ++row) {
-                for (int column = 0; column < dimension; ++column) {
-                    const T magnitude = absolute(matrix[row * 6 + column]);
-                    if (magnitude > scale) {
-                        scale = magnitude;
-                    }
-                }
-            }
-            const T tolerance
-                = math::constants<T>::epsilon * (scale > T(1) ? scale : T(1)) * T(128);
-            return articulus::detail::cholesky_factor(
-                matrix, dimension, factor, device_sqrt { }, device_positive<T> { tolerance });
-        }
 
         template <class T>
         __global__ void aba_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q,
@@ -70,229 +20,14 @@ namespace articulus::cuda
                 return;
             }
 
-            detail::KinematicsContext<T> context { model, workspace, q, env };
-            articulus::detail::algorithm_core::compute_transforms(context);
-            for (int i = 0; i < model.njoints; ++i) {
-                const std::size_t index = static_cast<std::size_t>(i) * workspace.batch_size + env;
-                const int parent = model.parent[i];
+            detail::KinematicsContext<T> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-                T joint_v[6] { };
-                const int vi = model.v_index[i];
-                if (vi >= 0) {
-                    for (int coordinate = 0; coordinate < model.joint_nv[i]; ++coordinate) {
-                        joint_v[coordinate] = v[(vi + coordinate) * workspace.batch_size + env];
-                    }
-                }
-                const SpatialMotion<T> vj = detail::joint_motion(model, i, joint_v);
-                const SpatialMotion<T> parent_v = parent >= 0
-                    ? workspace.v[static_cast<std::size_t>(parent) * workspace.batch_size + env]
-                    : SpatialMotion<T> { };
-                workspace.v[index] = workspace.Xup[index].apply_motion(parent_v) + vj;
-                workspace.c[index] = cross_motion(workspace.v[index], vj);
-
-                workspace.articulated_inertia[index] = model.inertia_matrix[i];
-                workspace.articulated_bias[index] = cross_force(
-                    workspace.v[index], model.inertia[i].momentum(workspace.v[index]));
-                if (external_forces != nullptr) {
-                    workspace.articulated_bias[index].torque -= external_forces[index].torque;
-                    workspace.articulated_bias[index].force -= external_forces[index].force;
-                }
-                const int dimension = model.joint_nv[i];
-                for (int row = 0; row < dimension; ++row) {
-                    for (int column = 0; column < dimension; ++column) {
-                        workspace
-                            .articulated_D_factor[(i * 36 + row * 6 + column) * workspace.batch_size
-                                + env] = T(0);
-                    }
-                }
-                workspace.articulated_D_inverse_scalar[i * workspace.batch_size + env] = T(0);
-                for (int entry = 0; entry < dimension; ++entry) {
-                    workspace.articulated_u[(i * 6 + entry) * workspace.batch_size + env] = T(0);
-                    workspace.articulated_U[(i * 6 + entry) * workspace.batch_size + env]
-                        = SpatialForce<T> { };
-                }
-            }
-
-            for (int i = model.njoints - 1; i >= 0; --i) {
-                const std::size_t index = static_cast<std::size_t>(i) * workspace.batch_size + env;
-                const int vi = model.v_index[i];
-                const int dimension = model.joint_nv[i];
-                const SpatialMotion<T>* subspaces = model.joint_subspaces + i * 6;
-                SpatialMatrix6<T> reduced_inertia = workspace.articulated_inertia[index];
-                T joint_inertia[36] { };
-                T joint_bias[6] { };
-                SpatialForce<T> reduced_bias;
-                if (dimension == 1) {
-                    const SpatialMotion<T> S = subspaces[0];
-                    const SpatialForce<T> U = workspace.articulated_inertia[index].mul(S);
-                    workspace.articulated_U[(i * 6) * workspace.batch_size + env] = U;
-                    const T joint_inertia_scalar = motion_force_dot(S, U);
-                    const T magnitude = absolute(joint_inertia_scalar);
-                    const T tolerance = math::constants<T>::epsilon
-                        * (magnitude > T(1) ? magnitude : T(1)) * T(128);
-                    if (!(joint_inertia_scalar > tolerance)) {
-                        if (vi >= 0) {
-                            a[vi * workspace.batch_size + env] = T(0) / T(0);
-                        }
-                        return;
-                    }
-                    const T inverse = T(1) / joint_inertia_scalar;
-                    workspace.articulated_D_inverse_scalar[i * workspace.batch_size + env]
-                        = inverse;
-                    const T bias = vi >= 0
-                        ? tau[vi * workspace.batch_size + env]
-                            - motion_force_dot(S, workspace.articulated_bias[index])
-                        : -motion_force_dot(S, workspace.articulated_bias[index]);
-                    workspace.articulated_u[(i * 6) * workspace.batch_size + env] = bias;
-                    reduced_inertia.subtract_rank_one(U, inverse);
-                    reduced_bias = workspace.articulated_bias[index]
-                        + reduced_inertia.mul(workspace.c[index]);
-                    add_scaled_force(reduced_bias, U, inverse * bias);
-                    workspace.articulated_inertia[index] = reduced_inertia;
-                    workspace.articulated_bias[index] = reduced_bias;
-                } else if (dimension > 1) {
-                    for (int column = 0; column < dimension; ++column) {
-                        const SpatialMotion<T> S = subspaces[column];
-                        workspace.articulated_U[(i * 6 + column) * workspace.batch_size + env]
-                            = workspace.articulated_inertia[index].mul(S);
-                        for (int row = 0; row < dimension; ++row) {
-                            const SpatialMotion<T> row_S = subspaces[row];
-                            joint_inertia[row * 6 + column] = motion_force_dot(row_S,
-                                workspace
-                                    .articulated_U[(i * 6 + column) * workspace.batch_size + env]);
-                        }
-                    }
-                    T factor[36] { };
-                    if (!factor_joint_matrix(joint_inertia, dimension, factor)) {
-                        for (int column = 0; column < dimension; ++column) {
-                            a[(vi + column) * workspace.batch_size + env] = T(0) / T(0);
-                        }
-                        return;
-                    }
-                    for (int row = 0; row < dimension; ++row) {
-                        for (int column = 0; column < dimension; ++column) {
-                            workspace.articulated_D_factor[(i * 36 + row * 6 + column)
-                                    * workspace.batch_size
-                                + env] = factor[row * 6 + column];
-                        }
-                    }
-
-                    for (int column = 0; column < dimension; ++column) {
-                        const SpatialMotion<T> S = subspaces[column];
-                        joint_bias[column] = vi >= 0
-                            ? tau[(vi + column) * workspace.batch_size + env]
-                                - motion_force_dot(S, workspace.articulated_bias[index])
-                            : -motion_force_dot(S, workspace.articulated_bias[index]);
-                        workspace.articulated_u[(i * 6 + column) * workspace.batch_size + env]
-                            = joint_bias[column];
-                    }
-
-                    T solved_U[6][6] { };
-                    for (int column = 0; column < 6; ++column) {
-                        T rhs[6] { };
-                        T solution[6] { };
-                        for (int alpha = 0; alpha < dimension; ++alpha) {
-                            rhs[alpha] = force_component(
-                                workspace
-                                    .articulated_U[(i * 6 + alpha) * workspace.batch_size + env],
-                                column);
-                        }
-                        articulus::detail::cholesky_solve(factor, dimension, rhs, solution);
-                        for (int alpha = 0; alpha < dimension; ++alpha) {
-                            solved_U[alpha][column] = solution[alpha];
-                        }
-                    }
-                    for (int row = 0; row < 6; ++row) {
-                        for (int column = 0; column < 6; ++column) {
-                            T correction = T(0);
-                            for (int alpha = 0; alpha < dimension; ++alpha) {
-                                correction
-                                    += force_component(
-                                           workspace
-                                               .articulated_U[(i * 6 + alpha) * workspace.batch_size
-                                                   + env],
-                                           row)
-                                    * solved_U[alpha][column];
-                            }
-                            reduced_inertia(row, column) -= correction;
-                        }
-                    }
-                    reduced_bias = workspace.articulated_bias[index]
-                        + reduced_inertia.mul(workspace.c[index]);
-                    T solved_bias[6] { };
-                    articulus::detail::cholesky_solve(factor, dimension, joint_bias, solved_bias);
-                    for (int alpha = 0; alpha < dimension; ++alpha) {
-                        add_scaled_force(reduced_bias,
-                            workspace.articulated_U[(i * 6 + alpha) * workspace.batch_size + env],
-                            solved_bias[alpha]);
-                    }
-                    workspace.articulated_inertia[index] = reduced_inertia;
-                    workspace.articulated_bias[index] = reduced_bias;
-                } else {
-                    reduced_bias = workspace.articulated_bias[index]
-                        + reduced_inertia.mul(workspace.c[index]);
-                    workspace.articulated_inertia[index] = reduced_inertia;
-                    workspace.articulated_bias[index] = reduced_bias;
-                }
-
-                const int parent = model.parent[i];
-                if (parent >= 0) {
-                    const std::size_t parent_index
-                        = static_cast<std::size_t>(parent) * workspace.batch_size + env;
-                    workspace.articulated_inertia[parent_index]
-                        += reduced_inertia.transform_symmetric_to_parent(workspace.Xup[index]);
-                    workspace.articulated_bias[parent_index]
-                        += workspace.Xup[index].apply_force_to_parent(reduced_bias);
-                }
-            }
-
-            for (int i = 0; i < model.njoints; ++i) {
-                const std::size_t index = static_cast<std::size_t>(i) * workspace.batch_size + env;
-                const int parent = model.parent[i];
-                const SpatialMotion<T> parent_a = parent >= 0
-                    ? workspace.a[static_cast<std::size_t>(parent) * workspace.batch_size + env]
-                    : SpatialMotion<T> { Vec3<T> { }, -model.gravity };
-                workspace.a[index]
-                    = workspace.Xup[index].apply_motion(parent_a) + workspace.c[index];
-                const int vi = model.v_index[i];
-                const int dimension = model.joint_nv[i];
-                if (dimension == 0) {
-                    continue;
-                }
-                const SpatialMotion<T>* subspaces = model.joint_subspaces + i * 6;
-                T solved[6] { };
-                if (dimension == 1) {
-                    const T rhs = workspace.articulated_u[(i * 6) * workspace.batch_size + env]
-                        - motion_force_dot(workspace.a[index],
-                            workspace.articulated_U[(i * 6) * workspace.batch_size + env]);
-                    solved[0]
-                        = workspace.articulated_D_inverse_scalar[i * workspace.batch_size + env]
-                        * rhs;
-                } else {
-                    T rhs[6] { };
-                    for (int column = 0; column < dimension; ++column) {
-                        rhs[column]
-                            = workspace.articulated_u[(i * 6 + column) * workspace.batch_size + env]
-                            - motion_force_dot(workspace.a[index],
-                                workspace
-                                    .articulated_U[(i * 6 + column) * workspace.batch_size + env]);
-                    }
-                    T factor[36] { };
-                    for (int row = 0; row < dimension; ++row) {
-                        for (int column = 0; column < dimension; ++column) {
-                            factor[row * 6 + column]
-                                = workspace.articulated_D_factor[(i * 36 + row * 6 + column)
-                                        * workspace.batch_size
-                                    + env];
-                        }
-                    }
-                    articulus::detail::cholesky_solve(factor, dimension, rhs, solved);
-                }
-                for (int column = 0; column < dimension; ++column) {
-                    a[(vi + column) * workspace.batch_size + env] = solved[column];
-                    workspace.a[index] += subspaces[column] * solved[column];
-                }
-            }
+            detail::DynamicsContext<T> dynamics_context { model, workspace, v, nullptr, env,
+                external_forces, nullptr, tau, a };
+            articulus::detail::algorithm_core::forward_velocities(dynamics_context);
+            articulus::detail::algorithm_core::aba(dynamics_context,
+                SpatialMotion<T> { { }, { -model.gravity.x, -model.gravity.y, -model.gravity.z } });
         }
 
     } // namespace
@@ -317,7 +52,7 @@ namespace articulus::cuda
         aba_kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
             batch.q_data(), batch.v_data(), batch.tau_data(), batch.external_forces_device(),
             batch.a_data());
-        detail::check(cudaGetLastError(), "aba kernel launch");
+        detail::check(cudaGetLastError(), "ABA kernel launch");
         batch.invalidate_computed_state();
         batch.mark_generalized_accelerations();
     }

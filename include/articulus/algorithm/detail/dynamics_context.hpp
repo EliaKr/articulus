@@ -1,7 +1,10 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/motion.hpp>
+#include <articulus/algorithm/detail/joint_space.hpp>
 #include <articulus/algorithm/workspace.hpp>
+
+#include <stdexcept>
 
 namespace articulus::detail
 {
@@ -22,6 +25,14 @@ namespace articulus::detail
         SpatialForce<T>* force_data;
         const SpatialForce<T>* external_forces;
         T* tau_output;
+        const T* tau_input;
+        T* acceleration_output;
+        SpatialMatrix6<T>* articulated_inertia_data;
+        SpatialForce<T>* articulated_U_data;
+        SpatialForce<T>* articulated_bias_data;
+        T* articulated_D_factor_data;
+        T* articulated_D_inverse_scalar_data;
+        T* articulated_u_data;
 
         ARTICULUS_HD int body_count() const { return model.njoints; }
         ARTICULUS_HD int frame_count() const { return model.nframes; }
@@ -36,8 +47,136 @@ namespace articulus::detail
 
         ARTICULUS_HD SpatialInertia<T> inertia(int body) const { return model.inertia[body]; }
 
+        ARTICULUS_HD SpatialMatrix6<T> inertia_matrix(int body) const
+        {
+            return model.inertia_matrix[body];
+        }
+
+        ARTICULUS_HD SpatialMatrix6<T>& articulated_inertia(int body)
+        {
+            return articulated_inertia_data[body];
+        }
+
+        ARTICULUS_HD void set_articulated_inertia(int body, const SpatialMatrix6<T>& value)
+        {
+            articulated_inertia_data[body] = value;
+        }
+
+        ARTICULUS_HD SpatialForce<T>& articulated_bias(int body)
+        {
+            return articulated_bias_data[body];
+        }
+
+        ARTICULUS_HD void set_articulated_bias(int body, const SpatialForce<T>& value)
+        {
+            articulated_bias_data[body] = value;
+        }
+
+        ARTICULUS_HD SpatialForce<T>& articulated_U(int body, int column)
+        {
+            return articulated_U_data[body * 6 + column];
+        }
+
+        ARTICULUS_HD void set_articulated_U(int body, int column, const SpatialForce<T>& value)
+        {
+            articulated_U_data[body * 6 + column] = value;
+        }
+
+        ARTICULUS_HD T articulated_u(int body, int column) const
+        {
+            return articulated_u_data[body * 6 + column];
+        }
+
+        ARTICULUS_HD void set_articulated_u(int body, int column, T value)
+        {
+            articulated_u_data[body * 6 + column] = value;
+        }
+
+        ARTICULUS_HD T articulated_D_factor(int body, int row, int column) const
+        {
+            return articulated_D_factor_data[body * 36 + row * 6 + column];
+        }
+
+        ARTICULUS_HD void set_articulated_D_factor(int body, int row, int column, T value)
+        {
+            articulated_D_factor_data[body * 36 + row * 6 + column] = value;
+        }
+
+        ARTICULUS_HD T articulated_D_inverse_scalar(int body) const
+        {
+            return articulated_D_inverse_scalar_data[body];
+        }
+
+        ARTICULUS_HD void set_articulated_D_inverse_scalar(int body, T value)
+        {
+            articulated_D_inverse_scalar_data[body] = value;
+        }
+
         ARTICULUS_HD int joint_dimension(int body) const { return model.joint_nv[body]; }
         ARTICULUS_HD int velocity_index(int body) const { return model.v_index[body]; }
+
+        ARTICULUS_HD T tau(int body, int column) const
+        {
+            const int vi = model.v_index[body];
+            return vi >= 0 ? tau_input[vi + column] : T(0);
+        }
+
+        ARTICULUS_HD void store_acceleration(int body, int column, T value)
+        {
+            const int vi = model.v_index[body];
+            if (vi >= 0) {
+                acceleration_output[vi + column] = value;
+            }
+        }
+
+        ARTICULUS_HD void reset_aba_joint(int body)
+        {
+            for (int row = 0; row < 6; ++row) {
+                for (int column = 0; column < 6; ++column) {
+                    articulated_D_factor_data[body * 36 + row * 6 + column] = T(0);
+                }
+                articulated_U_data[body * 6 + row] = SpatialForce<T> { };
+                articulated_u_data[body * 6 + row] = T(0);
+            }
+            articulated_D_inverse_scalar_data[body] = T(0);
+        }
+
+        ARTICULUS_HD bool valid_joint_inertia(T value) const
+        {
+            const T magnitude = value < T(0) ? -value : value;
+            const T tolerance
+                = math::constants<T>::epsilon * (magnitude > T(1) ? magnitude : T(1)) * T(128);
+            return value > tolerance;
+        }
+
+        ARTICULUS_HD bool factor_joint_matrix(const T* matrix, int dimension, T* factor) const
+        {
+            T scale = T(0);
+            for (int row = 0; row < dimension; ++row) {
+                for (int column = 0; column < dimension; ++column) {
+                    const T magnitude = matrix[row * 6 + column] < T(0) ? -matrix[row * 6 + column]
+                                                                        : matrix[row * 6 + column];
+                    if (magnitude > scale) {
+                        scale = magnitude;
+                    }
+                }
+            }
+            const T tolerance
+                = math::constants<T>::epsilon * (scale > T(1) ? scale : T(1)) * T(128);
+            return articulus::detail::cholesky_factor(
+                matrix, dimension, factor, [](T value) { return math::sqrt(value); },
+                [tolerance](T value) { return value > tolerance; });
+        }
+
+        ARTICULUS_HD void handle_aba_failure(int) const
+        {
+#if defined(__CUDA_ARCH__)
+            // This context is used by host execution.  The device-side branch
+            // only exists so nvcc can parse the shared host/device core.
+#else
+            throw std::domain_error("ABA joint-space inertia is not positive definite");
+#endif
+        }
 
         ARTICULUS_HD SpatialMotion<T> joint_subspace(int body, int column) const
         {

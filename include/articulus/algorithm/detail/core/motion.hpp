@@ -6,6 +6,12 @@
 namespace articulus::detail::algorithm_core
 {
 
+    template <class T>
+    ARTICULUS_HD T motion_force_dot(const SpatialMotion<T>& motion, const SpatialForce<T>& force)
+    {
+        return motion.angular.dot(force.torque) + motion.linear.dot(force.force);
+    }
+
     // The motion context supplies joint motion values and references to the
     // backend's body/frame motion storage. The recursion is identical for
     // scalar, packed, and device execution.

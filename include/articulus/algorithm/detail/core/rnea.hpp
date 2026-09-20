@@ -5,12 +5,6 @@
 namespace articulus::detail::algorithm_core
 {
 
-    template <class T>
-    ARTICULUS_HD T motion_force_dot(const SpatialMotion<T>& motion, const SpatialForce<T>& force)
-    {
-        return motion.angular.dot(force.torque) + motion.linear.dot(force.force);
-    }
-
     template <class Context> ARTICULUS_HD void initialize_rnea_forces(Context& context)
     {
         for (int body = 0; body < context.body_count(); ++body) {

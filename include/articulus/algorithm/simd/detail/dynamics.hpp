@@ -157,27 +157,6 @@ namespace articulus::simd::detail
         }
     }
 
-    template <class T, int Width>
-    Pack<T, Width> motion_force_dot(
-        const SpatialMotion<Pack<T, Width>>& motion, const SpatialForce<Pack<T, Width>>& force)
-    {
-        return motion.angular.dot(force.torque) + motion.linear.dot(force.force);
-    }
-
-    template <class T, int Width>
-    Pack<T, Width> force_component(const SpatialForce<Pack<T, Width>>& force, int row)
-    {
-        return row < 3 ? force.torque[row] : force.force[row - 3];
-    }
-
-    template <class T, int Width>
-    void add_scaled_force(SpatialForce<Pack<T, Width>>& target,
-        const SpatialForce<Pack<T, Width>>& value, Pack<T, Width> scale)
-    {
-        target.torque += value.torque * scale;
-        target.force += value.force * scale;
-    }
-
     template <class T, int Width> Pack<T, Width> packed_abs(Pack<T, Width> value)
     {
         return select(value < Pack<T, Width>(T(0)), -value, value);
@@ -197,7 +176,7 @@ namespace articulus::simd::detail
     // independent robot, so a failed positive-definiteness check rejects the
     // complete packed call consistently with the existing SIMD API.
     template <class T, int Width>
-    void factor_joint_matrix(const Pack<T, Width>* matrix, int dimension, Pack<T, Width>* factor)
+    bool factor_joint_matrix(const Pack<T, Width>* matrix, int dimension, Pack<T, Width>* factor)
     {
         using P = Pack<T, Width>;
         P scale(T(0));
@@ -210,12 +189,9 @@ namespace articulus::simd::detail
 
         const P tolerance
             = P(math::constants<T>::epsilon * T(128)) * select(scale > P(T(1)), scale, P(T(1)));
-        const bool valid = articulus::detail::cholesky_factor(
+        return articulus::detail::cholesky_factor(
             matrix, dimension, factor, [](P value) { return math::sqrt(value); },
             [tolerance](P value) { return !any_mask(!(value > tolerance)); });
-        if (!valid) {
-            throw std::domain_error("ABA joint-space inertia is not positive definite");
-        }
     }
 
 } // namespace articulus::simd::detail

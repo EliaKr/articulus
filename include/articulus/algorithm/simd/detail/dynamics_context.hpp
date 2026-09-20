@@ -18,6 +18,8 @@ namespace articulus::simd::detail
         int packed_robot;
         const SpatialForce<T>* external_forces;
         T* tau_output;
+        const T* tau_input;
+        T* acceleration_output;
 
         int body_count() const { return model.num_bodies(); }
         int frame_count() const { return model.num_frames(); }
@@ -54,8 +56,129 @@ namespace articulus::simd::detail
             return workspace.spatial_inertia_data()[body];
         }
 
+        SpatialMatrix6<value_type> inertia_matrix(int body) const
+        {
+            return workspace.inertia_data()[body];
+        }
+
+        SpatialMatrix6<value_type>& articulated_inertia(int body)
+        {
+            return workspace.articulated_inertia_data()[workspace.body_index(body, packed_robot)];
+        }
+
+        void set_articulated_inertia(int body, const SpatialMatrix6<value_type>& value)
+        {
+            articulated_inertia(body) = value;
+        }
+
+        SpatialForce<value_type>& articulated_bias(int body)
+        {
+            return workspace.articulated_bias_data()[workspace.body_index(body, packed_robot)];
+        }
+
+        void set_articulated_bias(int body, const SpatialForce<value_type>& value)
+        {
+            articulated_bias(body) = value;
+        }
+
+        SpatialForce<value_type>& articulated_U(int body, int column)
+        {
+            return workspace
+                .articulated_U_data()[workspace.body_index(body, packed_robot) * 6 + column];
+        }
+
+        void set_articulated_U(int body, int column, const SpatialForce<value_type>& value)
+        {
+            articulated_U(body, column) = value;
+        }
+
+        value_type articulated_u(int body, int column) const
+        {
+            return workspace
+                .articulated_u_data()[workspace.body_index(body, packed_robot) * 6 + column];
+        }
+
+        void set_articulated_u(int body, int column, value_type value)
+        {
+            workspace.articulated_u_data()[workspace.body_index(body, packed_robot) * 6 + column]
+                = value;
+        }
+
+        value_type articulated_D_factor(int body, int row, int column) const
+        {
+            return workspace
+                .articulated_D_factor_data()[workspace.body_index(body, packed_robot) * 36 + row * 6
+                    + column];
+        }
+
+        void set_articulated_D_factor(int body, int row, int column, value_type value)
+        {
+            workspace.articulated_D_factor_data()[workspace.body_index(body, packed_robot) * 36
+                + row * 6 + column] = value;
+        }
+
+        value_type articulated_D_inverse_scalar(int body) const
+        {
+            return workspace
+                .articulated_D_inverse_scalar_data()[workspace.body_index(body, packed_robot)];
+        }
+
+        void set_articulated_D_inverse_scalar(int body, value_type value)
+        {
+            workspace.articulated_D_inverse_scalar_data()[workspace.body_index(body, packed_robot)]
+                = value;
+        }
+
         int joint_dimension(int body) const { return workspace.joint_nv_data()[body]; }
         int velocity_index(int body) const { return model.v_index()[body]; }
+
+        value_type tau(int body, int column) const
+        {
+            const int vi = model.v_index()[body];
+            return vi >= 0 ? load_coordinate<T, Width>(tau_input, vi + column,
+                                 workspace.batch_size(), packed_robot * Width)
+                           : value_type { };
+        }
+
+        void store_acceleration(int body, int column, value_type value)
+        {
+            const int vi = model.v_index()[body];
+            if (vi >= 0) {
+                store_coordinate<T, Width>(value, acceleration_output, vi + column,
+                    workspace.batch_size(), packed_robot * Width);
+            }
+        }
+
+        void reset_aba_joint(int body)
+        {
+            for (int row = 0; row < 6; ++row) {
+                for (int column = 0; column < 6; ++column) {
+                    set_articulated_D_factor(body, row, column, value_type { });
+                }
+                set_articulated_U(body, row, SpatialForce<value_type> { });
+                set_articulated_u(body, row, value_type { });
+            }
+            set_articulated_D_inverse_scalar(body, value_type { });
+        }
+
+        bool valid_joint_inertia(value_type value) const
+        {
+            const value_type magnitude = packed_abs(value);
+            const value_type tolerance = value_type(math::constants<T>::epsilon * T(128))
+                * select(magnitude > value_type(T(1)), magnitude, value_type(T(1)));
+            return !any_mask(!(value > tolerance));
+        }
+
+        bool factor_joint_matrix(const value_type* matrix, int dimension, value_type* factor) const
+        {
+            return articulus::simd::detail::factor_joint_matrix<T, Width>(
+                matrix, dimension, factor);
+        }
+
+        void handle_aba_failure(int) const
+        {
+            throw std::domain_error("ABA joint-space inertia is not positive definite");
+        }
 
         motion_type joint_subspace(int body, int column) const
         {
