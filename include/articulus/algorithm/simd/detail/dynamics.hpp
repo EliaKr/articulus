@@ -1,7 +1,9 @@
 #pragma once
 
+#include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/joint_space.hpp>
 #include <articulus/algorithm/simd/detail/kinematics.hpp>
+#include <articulus/algorithm/simd/detail/kinematics_context.hpp>
 
 #include <array>
 #include <cstddef>
@@ -11,6 +13,16 @@
 
 namespace articulus::simd::detail
 {
+
+    template <class T, int Width>
+    void compute_dynamics_kinematics(
+        const Model<T>& model, Workspace<T, Width>& workspace, const T* q)
+    {
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+            KinematicsContext<T, Width> context { model, workspace, q, packed_robot };
+            articulus::detail::algorithm_core::compute_transforms(context);
+        });
+    }
 
     template <class T, int Width, class Joint>
     SpatialMotion<Pack<T, Width>> packed_joint_motion(
@@ -68,6 +80,19 @@ namespace articulus::simd::detail
             [&](const auto& value) { return packed_joint_motion<T, Width>(value, velocity); },
             joint.model);
     }
+
+    template <class T, int Width>
+    SpatialMotion<Pack<T, Width>> packed_joint_motion(
+        const SpatialMotion<Pack<T, Width>>* subspaces, const Pack<T, Width>* velocity,
+        int dimension);
+
+    template <class T, int Width>
+    SpatialForce<Pack<T, Width>> load_external_force(
+        const SpatialForce<T>* source, int body, int batch_size, int base);
+
+    template <class T, int Width>
+    void store_coordinate(
+        Pack<T, Width> value, T* destination, int coordinate, int batch_size, int base);
 
     template <class T, int Width>
     SpatialMotion<Pack<T, Width>> packed_joint_subspace(const JointModelView<T>& joint, int column)

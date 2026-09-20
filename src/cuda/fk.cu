@@ -1,5 +1,6 @@
 #include <articulus/algorithm/cuda/kinematics.hpp>
 
+#include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
 
 namespace articulus::cuda
@@ -15,24 +16,8 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            for (int i = 0; i < model.njoints; ++i) {
-                const int qi = model.q_index[i];
-                T joint_q[7] { };
-                if (qi >= 0) {
-                    for (int coordinate = 0; coordinate < model.joint_nq[i]; ++coordinate) {
-                        joint_q[coordinate] = q[(qi + coordinate) * workspace.batch_size + env];
-                    }
-                }
-                const SE3<T> motion = model.joint_models[i].pose(joint_q);
-                const SE3<T> local = model.Xtree[i].to_pose() * motion;
-                const std::size_t index = static_cast<std::size_t>(i) * workspace.batch_size + env;
-                workspace.Xup[index] = SpatialTransform<T>::from_pose(local);
-                const int parent = model.parent[i];
-                workspace.pose[index] = parent >= 0
-                    ? workspace.pose[static_cast<std::size_t>(parent) * workspace.batch_size + env]
-                        * local
-                    : local;
-            }
+            detail::KinematicsContext<T> context { model, workspace, q, env };
+            articulus::detail::algorithm_core::forward_kinematics(context);
         }
 
         template <class T>
@@ -42,15 +27,8 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            for (int i = 0; i < model.nframes; ++i) {
-                const FrameModelView<T>& frame = model.frames[i];
-                const std::size_t frame_index
-                    = static_cast<std::size_t>(i) * workspace.batch_size + env;
-                const std::size_t body_index
-                    = static_cast<std::size_t>(frame.parent_body) * workspace.batch_size + env;
-                workspace.frame_pose[frame_index]
-                    = workspace.pose[body_index] * frame.Xframe.to_pose();
-            }
+            detail::KinematicsContext<T> context { model, workspace, nullptr, env };
+            articulus::detail::algorithm_core::update_frames(context);
         }
 
     } // namespace

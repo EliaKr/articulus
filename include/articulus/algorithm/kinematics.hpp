@@ -1,6 +1,9 @@
 #pragma once
 
-#include <articulus/algorithm/workspace.hpp>
+#include <articulus/algorithm/detail/core/kinematics.hpp>
+#include <articulus/algorithm/detail/core/motion.hpp>
+#include <articulus/algorithm/detail/dynamics_context.hpp>
+#include <articulus/algorithm/detail/kinematics_context.hpp>
 #include <articulus/spatial/reference.hpp>
 
 namespace articulus
@@ -11,18 +14,9 @@ namespace articulus
         template <class T>
         void compute_kinematics(const ModelView<T>& model, const T* q, Workspace<T>& workspace)
         {
-            for (int i = 0; i < model.njoints; ++i) {
-                const int qi = model.q_index[i];
-                const SE3<T> motion
-                    = qi >= 0 ? model.joint_models[i].pose(q + qi) : SE3<T>::identity();
-                // Build Xup directly. This avoids converting Xtree to an
-                // SE3 and then converting the composed pose back to a
-                // SpatialTransform.
-                workspace.Xup[i] = SpatialTransform<T>::compose(model.Xtree[i], motion);
-                const SE3<T> local = workspace.Xup[i].to_pose();
-                const int parent = model.parent[i];
-                workspace.pose[i] = parent >= 0 ? workspace.pose[parent] * local : local;
-            }
+            KinematicsContext<T> context { model, q, workspace.Xup.data(), workspace.pose.data(),
+                workspace.frame_pose.data() };
+            algorithm_core::forward_kinematics(context);
         }
 
         // Compute only the transforms on the support path ending at body.
@@ -32,17 +26,9 @@ namespace articulus
         void compute_kinematics_path(
             const ModelView<T>& model, const T* q, Workspace<T>& workspace, int body)
         {
-            const int parent = model.parent[body];
-            if (parent >= 0) {
-                compute_kinematics_path(model, q, workspace, parent);
-            }
-
-            const int qi = model.q_index[body];
-            const SE3<T> motion
-                = qi >= 0 ? model.joint_models[body].pose(q + qi) : SE3<T>::identity();
-            workspace.Xup[body] = SpatialTransform<T>::compose(model.Xtree[body], motion);
-            const SE3<T> local = workspace.Xup[body].to_pose();
-            workspace.pose[body] = parent >= 0 ? workspace.pose[parent] * local : local;
+            KinematicsContext<T> context { model, q, workspace.Xup.data(), workspace.pose.data(),
+                workspace.frame_pose.data() };
+            algorithm_core::forward_kinematics_path(context, body);
         }
 
         // Dynamics only needs the local Xup transforms.  In particular, the
@@ -52,22 +38,17 @@ namespace articulus
         void compute_dynamics_kinematics(
             const ModelView<T>& model, const T* q, Workspace<T>& workspace)
         {
-            for (int i = 0; i < model.njoints; ++i) {
-                const int qi = model.q_index[i];
-                const SE3<T> motion
-                    = qi >= 0 ? model.joint_models[i].pose(q + qi) : SE3<T>::identity();
-                workspace.Xup[i] = SpatialTransform<T>::compose(model.Xtree[i], motion);
-            }
+            KinematicsContext<T> context { model, q, workspace.Xup.data(), workspace.pose.data(),
+                workspace.frame_pose.data() };
+            algorithm_core::compute_transforms(context);
         }
 
         template <class T>
         void compute_frame_kinematics(const ModelView<T>& model, Workspace<T>& workspace)
         {
-            for (int i = 0; i < model.nframes; ++i) {
-                const FrameModelView<T>& frame = model.frames[i];
-                workspace.frame_pose[i]
-                    = workspace.pose[frame.parent_body] * frame.Xframe.to_pose();
-            }
+            KinematicsContext<T> context { model, nullptr, workspace.Xup.data(),
+                workspace.pose.data(), workspace.frame_pose.data() };
+            algorithm_core::update_frames(context);
         }
 
         template <class T>
@@ -81,47 +62,22 @@ namespace articulus
         }
 
         template <class T>
-        SpatialMotion<T> joint_motion_from_subspace(
-            const ModelView<T>& model, int joint, const T* coordinates)
-        {
-            SpatialMotion<T> result;
-            const int dimension = model.joint_nv[joint];
-            const SpatialMotion<T>* subspaces = model.joint_subspaces + joint * 6;
-            for (int column = 0; column < dimension; ++column) {
-                result += subspaces[column] * coordinates[column];
-            }
-            return result;
-        }
-
-        template <class T>
         void compute_velocities(const ModelView<T>& model, Workspace<T>& workspace, const T* v)
         {
-            for (int i = 0; i < model.njoints; ++i) {
-                const SpatialMotion<T> vj = model.v_index[i] >= 0
-                    ? joint_motion_from_subspace(model, i, v + model.v_index[i])
-                    : SpatialMotion<T> { };
-                const int parent = model.parent[i];
-                const SpatialMotion<T> parent_v
-                    = parent >= 0 ? workspace.v[parent] : SpatialMotion<T> { };
-                workspace.v[i] = workspace.Xup[i].apply_motion(parent_v) + vj;
-                workspace.c[i] = cross_motion(workspace.v[i], vj);
-            }
+            DynamicsContext<T> context { model, v, nullptr, workspace.Xup.data(),
+                workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                workspace.frame_v.data(), workspace.frame_a.data() };
+            algorithm_core::forward_velocities(context);
         }
 
         template <class T>
         void compute_accelerations(const ModelView<T>& model, Workspace<T>& workspace, const T* a,
             const SpatialMotion<T>& root_acceleration = SpatialMotion<T> { })
         {
-            for (int i = 0; i < model.njoints; ++i) {
-                const SpatialMotion<T> a_motion = model.v_index[i] >= 0
-                    ? joint_motion_from_subspace(model, i, a + model.v_index[i])
-                    : SpatialMotion<T> { };
-                const int parent = model.parent[i];
-                const SpatialMotion<T> parent_a
-                    = parent >= 0 ? workspace.a[parent] : root_acceleration;
-                workspace.a[i]
-                    = workspace.Xup[i].apply_motion(parent_a) + a_motion + workspace.c[i];
-            }
+            DynamicsContext<T> context { model, nullptr, a, workspace.Xup.data(),
+                workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                workspace.frame_v.data(), workspace.frame_a.data() };
+            algorithm_core::forward_accelerations(context, root_acceleration);
         }
 
         template <class T>
@@ -156,17 +112,19 @@ namespace articulus
         template <class T>
         void compute_frame_velocities(const ModelView<T>& model, Workspace<T>& workspace)
         {
-            for (int i = 0; i < model.nframes; ++i) {
-                workspace.frame_v[i] = compute_frame_velocity(model, workspace, i);
-            }
+            DynamicsContext<T> context { model, nullptr, nullptr, workspace.Xup.data(),
+                workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                workspace.frame_v.data(), workspace.frame_a.data() };
+            algorithm_core::update_frame_velocities(context);
         }
 
         template <class T>
         void compute_frame_accelerations(const ModelView<T>& model, Workspace<T>& workspace)
         {
-            for (int i = 0; i < model.nframes; ++i) {
-                workspace.frame_a[i] = compute_frame_acceleration(model, workspace, i);
-            }
+            DynamicsContext<T> context { model, nullptr, nullptr, workspace.Xup.data(),
+                workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                workspace.frame_v.data(), workspace.frame_a.data() };
+            algorithm_core::update_frame_accelerations(context);
         }
 
         template <class T>

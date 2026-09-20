@@ -1,6 +1,8 @@
 #include <articulus/algorithm/cuda/kinematics.hpp>
 
 #include "detail/dynamics.hpp"
+#include "detail/dynamics_context.hpp"
+#include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
 
 namespace articulus::cuda
@@ -16,37 +18,10 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            for (int i = 0; i < model.njoints; ++i) {
-                const std::size_t index = static_cast<std::size_t>(i) * workspace.batch_size + env;
-                const int qi = model.q_index[i];
-                T joint_q[7] { };
-                if (qi >= 0) {
-                    for (int coordinate = 0; coordinate < model.joint_nq[i]; ++coordinate) {
-                        joint_q[coordinate] = q[(qi + coordinate) * workspace.batch_size + env];
-                    }
-                }
-                const SE3<T> local = model.Xtree[i].to_pose() * model.joint_models[i].pose(joint_q);
-                workspace.Xup[index] = SpatialTransform<T>::from_pose(local);
-                const int parent = model.parent[i];
-                workspace.pose[index] = parent >= 0
-                    ? workspace.pose[static_cast<std::size_t>(parent) * workspace.batch_size + env]
-                        * local
-                    : local;
-
-                T joint_v[6] { };
-                const int vi = model.v_index[i];
-                if (vi >= 0) {
-                    for (int coordinate = 0; coordinate < model.joint_nv[i]; ++coordinate) {
-                        joint_v[coordinate] = v[(vi + coordinate) * workspace.batch_size + env];
-                    }
-                }
-                const SpatialMotion<T> vj = detail::joint_motion(model, i, joint_v);
-                const SpatialMotion<T> parent_v = parent >= 0
-                    ? workspace.v[static_cast<std::size_t>(parent) * workspace.batch_size + env]
-                    : SpatialMotion<T> { };
-                workspace.v[index] = workspace.Xup[index].apply_motion(parent_v) + vj;
-                workspace.c[index] = cross_motion(workspace.v[index], vj);
-            }
+            detail::KinematicsContext<T> context { model, workspace, q, env };
+            articulus::detail::algorithm_core::forward_kinematics(context);
+            detail::DynamicsContext<T> motion_context { model, workspace, v, nullptr, env };
+            articulus::detail::algorithm_core::forward_velocities(motion_context);
         }
 
         template <class T>
@@ -57,45 +32,11 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            for (int i = 0; i < model.njoints; ++i) {
-                const std::size_t index = static_cast<std::size_t>(i) * workspace.batch_size + env;
-                const int qi = model.q_index[i];
-                T joint_q[7] { };
-                if (qi >= 0) {
-                    for (int coordinate = 0; coordinate < model.joint_nq[i]; ++coordinate) {
-                        joint_q[coordinate] = q[(qi + coordinate) * workspace.batch_size + env];
-                    }
-                }
-                const SE3<T> local = model.Xtree[i].to_pose() * model.joint_models[i].pose(joint_q);
-                workspace.Xup[index] = SpatialTransform<T>::from_pose(local);
-                const int parent = model.parent[i];
-                workspace.pose[index] = parent >= 0
-                    ? workspace.pose[static_cast<std::size_t>(parent) * workspace.batch_size + env]
-                        * local
-                    : local;
-
-                T joint_v[6] { };
-                T joint_a[6] { };
-                const int vi = model.v_index[i];
-                if (vi >= 0) {
-                    for (int coordinate = 0; coordinate < model.joint_nv[i]; ++coordinate) {
-                        joint_v[coordinate] = v[(vi + coordinate) * workspace.batch_size + env];
-                        joint_a[coordinate] = a[(vi + coordinate) * workspace.batch_size + env];
-                    }
-                }
-                const SpatialMotion<T> vj = detail::joint_motion(model, i, joint_v);
-                const SpatialMotion<T> a_motion = detail::joint_motion(model, i, joint_a);
-                const SpatialMotion<T> parent_v = parent >= 0
-                    ? workspace.v[static_cast<std::size_t>(parent) * workspace.batch_size + env]
-                    : SpatialMotion<T> { };
-                const SpatialMotion<T> parent_a = parent >= 0
-                    ? workspace.a[static_cast<std::size_t>(parent) * workspace.batch_size + env]
-                    : SpatialMotion<T> { };
-                workspace.v[index] = workspace.Xup[index].apply_motion(parent_v) + vj;
-                workspace.c[index] = cross_motion(workspace.v[index], vj);
-                workspace.a[index]
-                    = workspace.Xup[index].apply_motion(parent_a) + a_motion + workspace.c[index];
-            }
+            detail::KinematicsContext<T> context { model, workspace, q, env };
+            articulus::detail::algorithm_core::forward_kinematics(context);
+            detail::DynamicsContext<T> motion_context { model, workspace, v, a, env };
+            articulus::detail::algorithm_core::forward_velocities(motion_context);
+            articulus::detail::algorithm_core::forward_accelerations(motion_context);
         }
 
         template <class T>
@@ -106,14 +47,8 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            for (int i = 0; i < model.nframes; ++i) {
-                const FrameModelView<T>& frame = model.frames[i];
-                const std::size_t frame_index
-                    = static_cast<std::size_t>(i) * workspace.batch_size + env;
-                const std::size_t body_index
-                    = static_cast<std::size_t>(frame.parent_body) * workspace.batch_size + env;
-                workspace.frame_v[frame_index] = frame.Xframe.apply_motion(workspace.v[body_index]);
-            }
+            detail::DynamicsContext<T> context { model, workspace, nullptr, nullptr, env };
+            articulus::detail::algorithm_core::update_frame_velocities(context);
         }
 
         template <class T>
@@ -124,14 +59,8 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            for (int i = 0; i < model.nframes; ++i) {
-                const FrameModelView<T>& frame = model.frames[i];
-                const std::size_t frame_index
-                    = static_cast<std::size_t>(i) * workspace.batch_size + env;
-                const std::size_t body_index
-                    = static_cast<std::size_t>(frame.parent_body) * workspace.batch_size + env;
-                workspace.frame_a[frame_index] = frame.Xframe.apply_motion(workspace.a[body_index]);
-            }
+            detail::DynamicsContext<T> context { model, workspace, nullptr, nullptr, env };
+            articulus::detail::algorithm_core::update_frame_accelerations(context);
         }
 
     } // namespace

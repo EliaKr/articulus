@@ -1,5 +1,6 @@
 #include <articulus/algorithm/cuda/configuration.hpp>
 
+#include "detail/configuration_context.hpp"
 #include "detail/launch.hpp"
 
 #include <cmath>
@@ -39,15 +40,6 @@ namespace articulus::cuda
 
         template <class T>
         __device__ void store_configuration(
-            T* destination, int coordinate, int batch_size, int environment, const T* source, int n)
-        {
-            for (int i = 0; i < n; ++i) {
-                destination[(coordinate + i) * batch_size + environment] = source[i];
-            }
-        }
-
-        template <class T>
-        __device__ void store_tangent(
             T* destination, int coordinate, int batch_size, int environment, const T* source, int n)
         {
             for (int i = 0; i < n; ++i) {
@@ -186,21 +178,9 @@ namespace articulus::cuda
             if (environment >= batch_size) {
                 return;
             }
-            for (int i = 0; i < model.njoints; ++i) {
-                const int qi = model.q_index[i];
-                if (qi < 0) {
-                    continue;
-                }
-                const int nq = model.joint_nq[i];
-                T joint_q[7] { };
-                T joint_v[6] { };
-                T joint_q_next[7] { };
-                load_configuration(q, qi, batch_size, environment, joint_q, nq);
-                load_configuration(
-                    v, model.v_index[i], batch_size, environment, joint_v, model.joint_nv[i]);
-                model.joint_models[i].integrate(joint_q, joint_v, dt, joint_q_next);
-                store_configuration(q_next, qi, batch_size, environment, joint_q_next, nq);
-            }
+            detail::ConfigurationContext<T> context { model, batch_size, environment, q, v, nullptr,
+                nullptr, q_next, nullptr };
+            articulus::detail::algorithm_core::integrate_configuration(context, dt);
         }
 
         template <class T>
@@ -211,22 +191,9 @@ namespace articulus::cuda
             if (environment >= batch_size) {
                 return;
             }
-            for (int i = 0; i < model.njoints; ++i) {
-                const int qi = model.q_index[i];
-                if (qi < 0) {
-                    continue;
-                }
-                const int nq = model.joint_nq[i];
-                T from[7] { };
-                T to[7] { };
-                T tangent[6] { };
-                T interpolated[7] { };
-                load_configuration(q_from, qi, batch_size, environment, from, nq);
-                load_configuration(q_to, qi, batch_size, environment, to, nq);
-                model.joint_models[i].difference(from, to, tangent);
-                model.joint_models[i].integrate(from, tangent, alpha, interpolated);
-                store_configuration(q_interpolated, qi, batch_size, environment, interpolated, nq);
-            }
+            detail::ConfigurationContext<T> context { model, batch_size, environment, nullptr,
+                nullptr, q_from, q_to, q_interpolated, nullptr };
+            articulus::detail::algorithm_core::interpolate_configuration(context, alpha);
         }
 
         template <class T>
@@ -237,21 +204,9 @@ namespace articulus::cuda
             if (environment >= batch_size) {
                 return;
             }
-            for (int i = 0; i < model.njoints; ++i) {
-                const int qi = model.q_index[i];
-                if (qi < 0) {
-                    continue;
-                }
-                const int nq = model.joint_nq[i];
-                const int nv = model.joint_nv[i];
-                T from[7] { };
-                T to[7] { };
-                T tangent[6] { };
-                load_configuration(q_from, qi, batch_size, environment, from, nq);
-                load_configuration(q_to, qi, batch_size, environment, to, nq);
-                model.joint_models[i].difference(from, to, tangent);
-                store_tangent(v, model.v_index[i], batch_size, environment, tangent, nv);
-            }
+            detail::ConfigurationContext<T> context { model, batch_size, environment, nullptr,
+                nullptr, q_from, q_to, nullptr, v };
+            articulus::detail::algorithm_core::difference_configuration(context);
         }
 
         template <class T>
@@ -262,25 +217,10 @@ namespace articulus::cuda
             if (environment >= batch_size) {
                 return;
             }
-            T squared_distance { };
-            for (int i = 0; i < model.njoints; ++i) {
-                const int qi = model.q_index[i];
-                if (qi < 0) {
-                    continue;
-                }
-                const int nq = model.joint_nq[i];
-                const int nv = model.joint_nv[i];
-                T from[7] { };
-                T to[7] { };
-                T tangent[6] { };
-                load_configuration(q_from, qi, batch_size, environment, from, nq);
-                load_configuration(q_to, qi, batch_size, environment, to, nq);
-                model.joint_models[i].difference(from, to, tangent);
-                for (int coordinate = 0; coordinate < nv; ++coordinate) {
-                    squared_distance += tangent[coordinate] * tangent[coordinate];
-                }
-            }
-            distance[environment] = math::sqrt(squared_distance);
+            detail::ConfigurationContext<T> context { model, batch_size, environment, nullptr,
+                nullptr, q_from, q_to, nullptr, nullptr };
+            distance[environment]
+                = articulus::detail::algorithm_core::distance_configuration(context);
         }
 
         template <class T> __global__ void zero_kernel(ModelView<T> model, int batch_size, T* q)
@@ -289,16 +229,9 @@ namespace articulus::cuda
             if (environment >= batch_size) {
                 return;
             }
-            for (int i = 0; i < model.njoints; ++i) {
-                const int qi = model.q_index[i];
-                if (qi < 0) {
-                    continue;
-                }
-                const int nq = model.joint_nq[i];
-                T joint_q[7] { };
-                model.joint_models[i].neutral_configuration(joint_q);
-                store_configuration(q, qi, batch_size, environment, joint_q, nq);
-            }
+            detail::ConfigurationContext<T> context { model, batch_size, environment, nullptr,
+                nullptr, nullptr, nullptr, q, nullptr };
+            articulus::detail::algorithm_core::zero_configuration(context);
         }
 
         template <class T> __global__ void neutral_kernel(ModelView<T> model, int batch_size, T* q)
@@ -307,30 +240,9 @@ namespace articulus::cuda
             if (environment >= batch_size) {
                 return;
             }
-            for (int i = 0; i < model.njoints; ++i) {
-                const int qi = model.q_index[i];
-                if (qi < 0) {
-                    continue;
-                }
-                const int nq = model.joint_nq[i];
-                T joint_q[7] { };
-                model.joint_models[i].neutral_configuration(joint_q);
-                if (nq == 1) {
-                    const T unbounded = std::numeric_limits<T>::max();
-                    const T lower = model.lower_q_limits[qi];
-                    const T upper = model.upper_q_limits[qi];
-                    const bool has_lower = lower != -unbounded;
-                    const bool has_upper = upper != unbounded;
-                    if (has_lower && has_upper) {
-                        joint_q[0] = lower * T(0.5) + upper * T(0.5);
-                    } else if ((!has_lower || lower <= T(0)) && (!has_upper || T(0) <= upper)) {
-                        joint_q[0] = T(0);
-                    } else {
-                        joint_q[0] = has_lower ? lower : upper;
-                    }
-                }
-                store_configuration(q, qi, batch_size, environment, joint_q, nq);
-            }
+            detail::ConfigurationContext<T> context { model, batch_size, environment, nullptr,
+                nullptr, nullptr, nullptr, q, nullptr };
+            articulus::detail::algorithm_core::neutral_configuration(context);
         }
 
         template <class T>

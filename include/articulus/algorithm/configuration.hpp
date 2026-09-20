@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/configuration_context.hpp>
 #include <articulus/detail/validation.hpp>
 #include <articulus/math/constants.hpp>
 #include <articulus/model/model.hpp>
@@ -140,12 +141,8 @@ namespace articulus
     template <class T>
     ARTICULUS_HD void integrate(const ModelView<T>& model, const T* q, const T* v, T dt, T* q_next)
     {
-        for (int i = 0; i < model.njoints; ++i) {
-            const int qi = model.q_index[i];
-            if (qi >= 0) {
-                model.joint_models[i].integrate(q + qi, v + model.v_index[i], dt, q_next + qi);
-            }
-        }
+        detail::ConfigurationContext<T> context { model, q, v, nullptr, nullptr, q_next, nullptr };
+        detail::algorithm_core::integrate_configuration(context, dt);
     }
 
     template <class T>
@@ -166,14 +163,9 @@ namespace articulus
     ARTICULUS_HD void interpolate(
         const ModelView<T>& model, const T* q_from, const T* q_to, T alpha, T* q_interpolated)
     {
-        for (int i = 0; i < model.njoints; ++i) {
-            const int qi = model.q_index[i];
-            if (qi >= 0) {
-                T tangent[6] { };
-                model.joint_models[i].difference(q_from + qi, q_to + qi, tangent);
-                model.joint_models[i].integrate(q_from + qi, tangent, alpha, q_interpolated + qi);
-            }
-        }
+        detail::ConfigurationContext<T> context { model, nullptr, nullptr, q_from, q_to,
+            q_interpolated, nullptr };
+        detail::algorithm_core::interpolate_configuration(context, alpha);
     }
 
     template <class T>
@@ -193,12 +185,9 @@ namespace articulus
     template <class T>
     ARTICULUS_HD void difference(const ModelView<T>& model, const T* q_from, const T* q_to, T* v)
     {
-        for (int i = 0; i < model.njoints; ++i) {
-            const int qi = model.q_index[i];
-            if (qi >= 0) {
-                model.joint_models[i].difference(q_from + qi, q_to + qi, v + model.v_index[i]);
-            }
-        }
+        detail::ConfigurationContext<T> context { model, nullptr, nullptr, q_from, q_to, nullptr,
+            v };
+        detail::algorithm_core::difference_configuration(context);
     }
 
     template <class T> void difference(const Model<T>& model, const T* q_from, const T* q_to, T* v)
@@ -215,18 +204,9 @@ namespace articulus
     template <class T>
     ARTICULUS_HD T distance(const ModelView<T>& model, const T* q_from, const T* q_to)
     {
-        T squared_distance { };
-        for (int i = 0; i < model.njoints; ++i) {
-            const int qi = model.q_index[i];
-            if (qi >= 0) {
-                T tangent[6] { };
-                model.joint_models[i].difference(q_from + qi, q_to + qi, tangent);
-                for (int coordinate = 0; coordinate < model.joint_models[i].nv(); ++coordinate) {
-                    squared_distance += tangent[coordinate] * tangent[coordinate];
-                }
-            }
-        }
-        return math::sqrt(squared_distance);
+        detail::ConfigurationContext<T> context { model, nullptr, nullptr, q_from, q_to, nullptr,
+            nullptr };
+        return detail::algorithm_core::distance_configuration(context);
     }
 
     template <class T> T distance(const Model<T>& model, const T* q_from, const T* q_to)
@@ -243,26 +223,9 @@ namespace articulus
     // without position limits use their identity/zero element.
     template <class T> ARTICULUS_HD void neutral(const ModelView<T>& model, T* q)
     {
-        for (int i = 0; i < model.njoints; ++i) {
-            const int qi = model.q_index[i];
-            if (qi >= 0) {
-                model.joint_models[i].neutral_configuration(q + qi);
-                if (model.joint_models[i].nq() == 1) {
-                    const T unbounded = std::numeric_limits<T>::max();
-                    const T lower = model.lower_q_limits[qi];
-                    const T upper = model.upper_q_limits[qi];
-                    const bool has_lower = lower != -unbounded;
-                    const bool has_upper = upper != unbounded;
-                    if (has_lower && has_upper) {
-                        q[qi] = lower * T(0.5) + upper * T(0.5);
-                    } else if ((!has_lower || lower <= T(0)) && (!has_upper || T(0) <= upper)) {
-                        q[qi] = T(0);
-                    } else {
-                        q[qi] = has_lower ? lower : upper;
-                    }
-                }
-            }
-        }
+        detail::ConfigurationContext<T> context { model, nullptr, nullptr, nullptr, nullptr, q,
+            nullptr };
+        detail::algorithm_core::neutral_configuration(context);
     }
 
     template <class T> void neutral(const Model<T>& model, T* q)
@@ -279,12 +242,9 @@ namespace articulus
     // or group coordinate tuple would not be a valid configuration.
     template <class T> ARTICULUS_HD void zero(const ModelView<T>& model, T* q)
     {
-        for (int i = 0; i < model.njoints; ++i) {
-            const int qi = model.q_index[i];
-            if (qi >= 0) {
-                model.joint_models[i].neutral_configuration(q + qi);
-            }
-        }
+        detail::ConfigurationContext<T> context { model, nullptr, nullptr, nullptr, nullptr, q,
+            nullptr };
+        detail::algorithm_core::zero_configuration(context);
     }
 
     template <class T> void zero(const Model<T>& model, T* q)

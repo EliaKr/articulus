@@ -1,6 +1,6 @@
 #pragma once
 
-#include <articulus/algorithm/simd/detail/dynamics.hpp>
+#include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 #include <articulus/spatial/reference.hpp>
 
 namespace articulus::simd
@@ -31,35 +31,10 @@ namespace articulus::simd
         template <class T, int Width>
         void compute_velocities(const Model<T>& model, Workspace<T, Width>& workspace, const T* v)
         {
-            using P = Pack<T, Width>;
-            const int batch_size = workspace.batch_size();
-            const int packed_batch_size = workspace.packed_batch_size();
-            workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
-                const int base = packed_robot * Width;
-                for (int body = 0; body < model.num_bodies(); ++body) {
-                    const std::size_t index = workspace.body_index(body, packed_robot);
-                    P joint_v[6] { };
-                    const int vi = model.v_index()[body];
-                    if (vi >= 0) {
-                        for (int coordinate = 0; coordinate < workspace.joint_nv_data()[body];
-                            ++coordinate) {
-                            joint_v[coordinate]
-                                = load_coordinate<T, Width>(v, vi + coordinate, batch_size, base);
-                        }
-                    }
-                    const SpatialMotion<P> joint_velocity
-                        = packed_joint_motion<T, Width>(workspace.joint_subspace_data(body),
-                            joint_v, workspace.joint_nv_data()[body]);
-                    const int parent = model.parent()[body];
-                    const SpatialMotion<P> parent_velocity = parent >= 0
-                        ? workspace.v_data()[workspace.body_index(parent, packed_robot)]
-                        : SpatialMotion<P> { };
-                    workspace.v_data()[index]
-                        = workspace.Xup_data()[index].apply_motion(parent_velocity)
-                        + joint_velocity;
-                    workspace.c_data()[index]
-                        = cross_motion(workspace.v_data()[index], joint_velocity);
-                }
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+                detail::DynamicsContext<T, Width> context { model, workspace, v, nullptr,
+                    packed_robot };
+                articulus::detail::algorithm_core::forward_velocities(context);
             });
         }
 
@@ -67,71 +42,30 @@ namespace articulus::simd
         void compute_accelerations(
             const Model<T>& model, Workspace<T, Width>& workspace, const T* a)
         {
-            using P = Pack<T, Width>;
-            const int batch_size = workspace.batch_size();
-            const int packed_batch_size = workspace.packed_batch_size();
-            workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
-                const int base = packed_robot * Width;
-                for (int body = 0; body < model.num_bodies(); ++body) {
-                    const std::size_t index = workspace.body_index(body, packed_robot);
-                    P joint_a[6] { };
-                    const int vi = model.v_index()[body];
-                    if (vi >= 0) {
-                        for (int coordinate = 0; coordinate < workspace.joint_nv_data()[body];
-                            ++coordinate) {
-                            joint_a[coordinate]
-                                = load_coordinate<T, Width>(a, vi + coordinate, batch_size, base);
-                        }
-                    }
-                    const SpatialMotion<P> joint_acceleration
-                        = packed_joint_motion<T, Width>(workspace.joint_subspace_data(body),
-                            joint_a, workspace.joint_nv_data()[body]);
-                    const int parent = model.parent()[body];
-                    const SpatialMotion<P> parent_acceleration = parent >= 0
-                        ? workspace.a_data()[workspace.body_index(parent, packed_robot)]
-                        : SpatialMotion<P> { };
-                    workspace.a_data()[index]
-                        = workspace.Xup_data()[index].apply_motion(parent_acceleration)
-                        + joint_acceleration + workspace.c_data()[index];
-                }
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+                detail::DynamicsContext<T, Width> context { model, workspace, nullptr, a,
+                    packed_robot };
+                articulus::detail::algorithm_core::forward_accelerations(context);
             });
         }
 
         template <class T, int Width>
         void compute_frame_velocities(const Model<T>& model, Workspace<T, Width>& workspace)
         {
-            const int packed_batch_size = workspace.packed_batch_size();
-            workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
-                for (int frame = 0; frame < model.num_frames(); ++frame) {
-                    const FrameModelView<T>& descriptor = model.frames()[frame];
-                    const std::size_t frame_index = workspace.frame_index(frame, packed_robot);
-                    const std::size_t body_index
-                        = workspace.body_index(descriptor.parent_body, packed_robot);
-                    const SpatialTransform<Pack<T, Width>> frame_transform
-                        = SpatialTransform<Pack<T, Width>>::from_pose(
-                            workspace.frame_transform_data()[frame]);
-                    workspace.frame_v_data()[frame_index]
-                        = frame_transform.apply_motion(workspace.v_data()[body_index]);
-                }
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+                detail::DynamicsContext<T, Width> context { model, workspace, nullptr, nullptr,
+                    packed_robot };
+                articulus::detail::algorithm_core::update_frame_velocities(context);
             });
         }
 
         template <class T, int Width>
         void compute_frame_accelerations(const Model<T>& model, Workspace<T, Width>& workspace)
         {
-            const int packed_batch_size = workspace.packed_batch_size();
-            workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
-                for (int frame = 0; frame < model.num_frames(); ++frame) {
-                    const FrameModelView<T>& descriptor = model.frames()[frame];
-                    const std::size_t frame_index = workspace.frame_index(frame, packed_robot);
-                    const std::size_t body_index
-                        = workspace.body_index(descriptor.parent_body, packed_robot);
-                    const SpatialTransform<Pack<T, Width>> frame_transform
-                        = SpatialTransform<Pack<T, Width>>::from_pose(
-                            workspace.frame_transform_data()[frame]);
-                    workspace.frame_a_data()[frame_index]
-                        = frame_transform.apply_motion(workspace.a_data()[body_index]);
-                }
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+                detail::DynamicsContext<T, Width> context { model, workspace, nullptr, nullptr,
+                    packed_robot };
+                articulus::detail::algorithm_core::update_frame_accelerations(context);
             });
         }
 
@@ -211,8 +145,9 @@ namespace articulus::simd
         const int packed_batch_size = workspace.packed_batch_size();
         workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
             const int base = packed_robot * Width;
+            detail::KinematicsContext<T, Width> context { model, workspace, q, packed_robot };
+            articulus::detail::algorithm_core::forward_kinematics(context);
             for (int body = 0; body < model.num_bodies(); ++body) {
-                detail::compute_kinematics_body(model, workspace, q, packed_robot, body);
                 const std::size_t index = workspace.body_index(body, packed_robot);
 
                 if (output != nullptr) {
@@ -248,13 +183,10 @@ namespace articulus::simd
         const int packed_batch_size = workspace.packed_batch_size();
         workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
             const int base = packed_robot * Width;
+            detail::KinematicsContext<T, Width> context { model, workspace, nullptr, packed_robot };
+            articulus::detail::algorithm_core::update_frames(context);
             for (int frame = 0; frame < model.num_frames(); ++frame) {
-                const FrameModelView<T>& descriptor = model.frames()[frame];
                 const std::size_t frame_index = workspace.frame_index(frame, packed_robot);
-                const std::size_t body_index
-                    = workspace.body_index(descriptor.parent_body, packed_robot);
-                workspace.frame_pose_data()[frame_index]
-                    = workspace.pose_data()[body_index] * workspace.frame_transform_data()[frame];
                 if (output != nullptr) {
                     for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
                         output[static_cast<std::size_t>(frame) * batch_size + base + lane]
