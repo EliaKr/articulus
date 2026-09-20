@@ -131,8 +131,9 @@ namespace articulus::detail
 
         ARTICULUS_HD void reset_aba_joint(int body)
         {
-            for (int row = 0; row < 6; ++row) {
-                for (int column = 0; column < 6; ++column) {
+            const int dimension = joint_dimension(body);
+            for (int row = 0; row < dimension; ++row) {
+                for (int column = 0; column < dimension; ++column) {
                     articulated_D_factor_data[body * 36 + row * 6 + column] = T(0);
                 }
                 articulated_U_data[body * 6 + row] = SpatialForce<T> { };

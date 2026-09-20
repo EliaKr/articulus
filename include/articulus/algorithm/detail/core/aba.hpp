@@ -7,20 +7,22 @@
 namespace articulus::detail::algorithm_core
 {
 
-    template <class T> ARTICULUS_HD T force_component(const SpatialForce<T>& force, int row)
+    template <class T>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE T force_component(const SpatialForce<T>& force, int row)
     {
         return row < 3 ? force.torque[row] : force.force[row - 3];
     }
 
     template <class T>
-    ARTICULUS_HD void add_scaled_force(
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void add_scaled_force(
         SpatialForce<T>& target, const SpatialForce<T>& value, T scale)
     {
         target.torque += value.torque * scale;
         target.force += value.force * scale;
     }
 
-    template <class Context> ARTICULUS_HD void initialize_aba(Context& context)
+    template <class Context>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void initialize_aba(Context& context)
     {
         for (int body = 0; body < context.body_count(); ++body) {
             const auto velocity = context.velocity(body);
@@ -34,7 +36,7 @@ namespace articulus::detail::algorithm_core
         }
     }
 
-    template <class Context> ARTICULUS_HD bool backward_aba(Context& context)
+    template <class Context> ARTICULUS_HD ARTICULUS_FORCEINLINE bool backward_aba(Context& context)
     {
         using value_type = typename Context::value_type;
 
@@ -143,7 +145,7 @@ namespace articulus::detail::algorithm_core
     }
 
     template <class Context>
-    ARTICULUS_HD void forward_aba(
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void forward_aba(
         Context& context, const SpatialMotion<typename Context::value_type>& root_acceleration)
     {
         using value_type = typename Context::value_type;
@@ -187,7 +189,7 @@ namespace articulus::detail::algorithm_core
     }
 
     template <class Context>
-    ARTICULUS_HD void aba(
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void aba(
         Context& context, const SpatialMotion<typename Context::value_type>& root_acceleration)
     {
         initialize_aba(context);

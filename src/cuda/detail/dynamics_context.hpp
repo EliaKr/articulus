@@ -155,8 +155,9 @@ namespace articulus::cuda::detail
 
         __device__ void reset_aba_joint(int body)
         {
-            for (int row = 0; row < 6; ++row) {
-                for (int column = 0; column < 6; ++column) {
+            const int dimension = joint_dimension(body);
+            for (int row = 0; row < dimension; ++row) {
+                for (int column = 0; column < dimension; ++column) {
                     set_articulated_D_factor(body, row, column, T(0));
                 }
                 set_articulated_U(body, row, SpatialForce<T> { });
