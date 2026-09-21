@@ -91,7 +91,16 @@ Source: [`core/aba_tests.cpp`](core/aba_tests.cpp)
   use, and external-force handling on a mixed joint chain.
 - `test_aba_positive_definite_edge_cases` checks small but valid inertias and
   rejection of negative, indefinite, and numerically near-singular joint-space
-  inertia blocks.
+  inertia blocks. An isolated tiny-mass body is accepted because the tolerance
+  is relative to its own subtree, not to a fixed unit.
+- `test_aba_light_links` (`float` and `double`) checks that revolute joints with
+  joint-space inertia down to 1e-7 are accepted and give `tau / I`; the old
+  absolute floor rejected everything below about 1.5e-5 in float.
+- `test_aba_singular_collinear_joints` (`float` and `double`, several scales)
+  checks that a massless body followed by a collinear joint is rejected at every
+  inertia magnitude.
+- `test_aba_tolerance_is_local_to_subtree` checks that a heavy trunk does not
+  raise the tolerance of a light child branch.
 
 ### Configuration algorithms
 
@@ -209,6 +218,10 @@ Source: [`simd/aba_tests.cpp`](simd/aba_tests.cpp)
   free-floating robots using the quaternion/translation base layout.
 - `test_aba_positive_definite_edge_cases` checks that small valid inertias remain
   finite and that indefinite inertias are rejected consistently by the SIMD path.
+- `test_aba_light_links` checks light links in float and double, including the
+  padded tail lane of a batch that is not a multiple of the lane width.
+- `test_aba_singular_collinear_joints` checks that a singular collinear-joint
+  model rejects the packed call.
 
 ### Batch facade and views
 
@@ -304,6 +317,9 @@ Source: [`cuda/aba_tests.cu`](cuda/aba_tests.cu)
   scalar ABA.
 - `test_cuda_aba_positive_definite_edge_cases` checks finite results for small
   valid inertias and detects invalid/indefinite inertias in both device paths.
+- `test_cuda_aba_scale_aware_tolerance` checks that light links (down to 1e-7)
+  are accepted in float and double and that a singular collinear-joint model
+  produces a non-finite result for the failing joint.
 
 ### Batch-size boundaries
 
@@ -370,7 +386,9 @@ Source: [`assets/algorithm_tests.cpp`](assets/algorithm_tests.cpp)
 - `test_asset` is executed for `a1`, `g1`, `go2`, `panda`, and `talos`. It checks
   that each URDF loads, neutral configurations are valid, FK/RNEA/ABA produce
   finite results, fixed-joint merging preserves DoF dimensions, and the
-  free-floating loading option produces valid finite dynamics results.
+  free-floating loading option produces valid finite dynamics results. Each
+  robot is also cast to `float`; float ABA must succeed and agree with the double
+  result, which guards the scale-aware ABA tolerance on real link inertias.
 
 ## Pinocchio comparison backend
 

@@ -47,6 +47,32 @@ buffer is required whenever its logical count is non-zero.
 Malformed state therefore produces `std::invalid_argument`, rather than a
 partial transfer or an out-of-bounds access.
 
+## ABA positive definiteness
+
+ABA eliminates each joint through its joint-space inertia `D = S^T I^A S`, which
+must be positive. The check is not gated by `ARTICULUS_ENABLE_RUNTIME_VALIDATION`.
+A `D` that is zero, negative, or NaN is rejected, as is a `D` that is too small
+to be distinguished from round-off.
+
+"Too small" is judged against the size of the body's own subtree, not against a
+fixed unit. Eliminating a child leaves round-off of about `eps` times that
+child's unreduced inertia even when the exact `D` is zero (for example a
+massless body followed by a collinear joint), so `Model` stores, for every body,
+a floor of `128 eps` times a bound on the unreduced inertia of everything below
+it along the joint axes. Consequences:
+
+- A light link is valid in every scalar type. A finger with `Izz = 1e-7` works in
+  float, and a heavy trunk does not raise the floor of its light branches.
+- A singular model is rejected at any inertia magnitude, in float and double.
+- Multi-DoF joints are also required to keep every Cholesky pivot above
+  `128 eps` times the largest entry of their own block.
+
+The bound uses the fixed link offsets along the path and ignores translation
+added by prismatic, screw, cylindrical, planar and free joints. That can only
+underestimate the scale, which makes the check more permissive; it never
+rejects a valid model. `Model::joint_inertia_tolerance()` exposes the per-body
+floor.
+
 ## Workspace lifecycle
 
 Each workspace belongs to the model used to construct it. Passing a workspace

@@ -162,18 +162,19 @@ namespace articulus::simd::detail
             set_articulated_D_inverse_scalar(body, value_type { });
         }
 
-        bool valid_joint_inertia(value_type value) const
+        // The tolerance is a per-body, subtree-scaled scalar computed by
+        // Model and shared by every lane. Any lane that is not clearly
+        // positive (including NaN) rejects the packed call.
+        bool valid_joint_inertia(int body, value_type value) const
         {
-            const value_type magnitude = packed_abs(value);
-            const value_type tolerance = value_type(math::constants<T>::epsilon * T(128))
-                * select(magnitude > value_type(T(1)), magnitude, value_type(T(1)));
-            return !any_mask(!(value > tolerance));
+            return !any_mask(!(value > value_type(model.joint_inertia_tolerance()[body])));
         }
 
-        bool factor_joint_matrix(const value_type* matrix, int dimension, value_type* factor) const
+        bool factor_joint_matrix(
+            int body, const value_type* matrix, int dimension, value_type* factor) const
         {
             return articulus::simd::detail::factor_joint_matrix<T, Width>(
-                matrix, dimension, factor);
+                model.joint_inertia_tolerance()[body], matrix, dimension, factor);
         }
 
         void handle_aba_failure(int) const

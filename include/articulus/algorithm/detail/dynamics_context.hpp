@@ -142,15 +142,20 @@ namespace articulus::detail
             articulated_D_inverse_scalar_data[body] = T(0);
         }
 
-        ARTICULUS_HD bool valid_joint_inertia(T value) const
+        // The per-body tolerance is precomputed by Model from the size of the
+        // body's own subtree (see Model::accumulate_joint_inertia_scale), so
+        // it does not assume any particular unit system. A non-finite value
+        // fails the comparison and is rejected.
+        ARTICULUS_HD bool valid_joint_inertia(int body, T value) const
         {
-            const T magnitude = value < T(0) ? -value : value;
-            const T tolerance
-                = math::constants<T>::epsilon * (magnitude > T(1) ? magnitude : T(1)) * T(128);
-            return value > tolerance;
+            return value > model.joint_inertia_tolerance[body];
         }
 
-        ARTICULUS_HD bool factor_joint_matrix(const T* matrix, int dimension, T* factor) const
+        // The block is also judged against its own largest entry, which
+        // catches an ill-conditioned block (a pivot far below its neighbours)
+        // even when the subtree bound is loose.
+        ARTICULUS_HD bool factor_joint_matrix(
+            int body, const T* matrix, int dimension, T* factor) const
         {
             T scale = T(0);
             for (int row = 0; row < dimension; ++row) {
@@ -162,8 +167,9 @@ namespace articulus::detail
                     }
                 }
             }
-            const T tolerance
-                = math::constants<T>::epsilon * (scale > T(1) ? scale : T(1)) * T(128);
+            const T relative = math::constants<T>::epsilon * scale * T(128);
+            const T subtree = model.joint_inertia_tolerance[body];
+            const T tolerance = relative > subtree ? relative : subtree;
             return articulus::detail::cholesky_factor(
                 matrix, dimension, factor, [](T value) { return math::sqrt(value); },
                 [tolerance](T value) { return value > tolerance; });

@@ -166,15 +166,15 @@ namespace articulus::cuda::detail
             set_articulated_D_inverse_scalar(body, T(0));
         }
 
-        __device__ bool valid_joint_inertia(T value) const
+        // See the scalar context: the tolerance is a per-body, subtree-scaled
+        // value computed by Model, so it holds for any unit system.
+        __device__ bool valid_joint_inertia(int body, T value) const
         {
-            const T magnitude = value < T(0) ? -value : value;
-            const T tolerance
-                = math::constants<T>::epsilon * (magnitude > T(1) ? magnitude : T(1)) * T(128);
-            return value > tolerance;
+            return value > model.joint_inertia_tolerance[body];
         }
 
-        __device__ bool factor_joint_matrix(const T* matrix, int dimension, T* factor) const
+        __device__ bool factor_joint_matrix(
+            int body, const T* matrix, int dimension, T* factor) const
         {
             T scale = T(0);
             for (int row = 0; row < dimension; ++row) {
@@ -186,8 +186,9 @@ namespace articulus::cuda::detail
                     }
                 }
             }
-            const T tolerance
-                = math::constants<T>::epsilon * (scale > T(1) ? scale : T(1)) * T(128);
+            const T relative = math::constants<T>::epsilon * scale * T(128);
+            const T subtree = model.joint_inertia_tolerance[body];
+            const T tolerance = relative > subtree ? relative : subtree;
             return articulus::detail::cholesky_factor(
                 matrix, dimension, factor, [](T value) { return math::sqrt(value); },
                 [tolerance](T value) { return value > tolerance; });

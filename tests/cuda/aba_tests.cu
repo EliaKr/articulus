@@ -305,6 +305,68 @@ template <class T> void test_cuda_aba_positive_definite_edge_cases()
     }
 }
 
+template <class T> void test_cuda_aba_scale_aware_tolerance()
+{
+    constexpr int batch_size = 3;
+
+    // Light links stay valid in float: the old absolute floor rejected joint-space
+    // inertias below about 1.5e-5.
+    for (const double inertia_zz : { 1e-3, 1e-5, 1e-6, 1e-7 }) {
+        const T izz = static_cast<T>(inertia_zz);
+        articulus::Model<T> model;
+        model.add_root();
+        model.add_body("light", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+            articulus::SE3<T>::identity(),
+            articulus::SpatialInertia<T>::from_com(T(0.05), { T(0), T(0), T(0) },
+                articulus::Mat3<T>(izz, T(0), T(0), T(0), izz, T(0), T(0), T(0), izz)));
+        articulus::BatchState<T> state(model, batch_size);
+        for (int robot = 0; robot < batch_size; ++robot) {
+            state.tau_at(0)[robot] = T(1e-3);
+        }
+        articulus::cuda::DeviceModel<T> device_model(model);
+        articulus::cuda::Batch<T> device_batch(
+            device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
+        device_batch.upload_state(state);
+        device_batch.upload_tau(state);
+        articulus::cuda::aba(device_model, device_batch);
+        articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA light-link ABA");
+        device_batch.download_accelerations(state);
+        const T expected = T(1e-3) / izz;
+        for (int robot = 0; robot < batch_size; ++robot) {
+            expect_near(state.a_at(0)[robot], expected, std::abs(expected) * T(1e-4),
+                "CUDA light-link ABA acceleration mismatch");
+        }
+    }
+
+    // A massless body followed by a collinear joint is singular and must be
+    // reported as non-finite output for the failing joint.
+    {
+        articulus::Model<T> model;
+        model.add_root();
+        model.add_body("massless", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+            articulus::SE3<T>::identity(), articulus::SpatialInertia<T> { });
+        model.add_body("tip", 1, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+            articulus::SE3<T> {
+                articulus::SO3<T>(articulus::Mat3<T>::rotation_z(T(0.3))), { T(0), T(0), T(0.3) } },
+            articulus::SpatialInertia<T>::from_com(T(1), { T(0.1), T(0), T(0) },
+                articulus::Mat3<T>(T(0.01), T(0), T(0), T(0), T(0.02), T(0), T(0), T(0), T(0.03))));
+        articulus::BatchState<T> state(model, batch_size);
+        articulus::cuda::DeviceModel<T> device_model(model);
+        articulus::cuda::Batch<T> device_batch(
+            device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
+        device_batch.upload_state(state);
+        device_batch.upload_tau(state);
+        articulus::cuda::aba(device_model, device_batch);
+        articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA singular ABA");
+        device_batch.download_accelerations(state);
+        for (int robot = 0; robot < batch_size; ++robot) {
+            if (std::isfinite(state.a_at(0)[robot])) {
+                throw std::runtime_error("CUDA singular collinear-joint model was accepted");
+            }
+        }
+    }
+}
+
 void run_cuda_aba_tests()
 {
     test_cuda_one_dof_aba<float>();
@@ -315,4 +377,6 @@ void run_cuda_aba_tests()
     test_cuda_two_dof_aba<double>();
     test_cuda_aba_positive_definite_edge_cases<float>();
     test_cuda_aba_positive_definite_edge_cases<double>();
+    test_cuda_aba_scale_aware_tolerance<float>();
+    test_cuda_aba_scale_aware_tolerance<double>();
 }

@@ -6,6 +6,7 @@
 #include <articulus/spatial/inertia.hpp>
 #include <articulus/spatial/matrix6.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -94,6 +95,11 @@ namespace articulus
         const std::int32_t* joint_nv { };
         const SpatialMotion<T>* joint_subspaces { };
         const SpatialMatrix6<T>* inertia_matrix { };
+        // Smallest joint-space inertia (per body) that ABA accepts as
+        // positive. It scales with the size of the body's own subtree, not
+        // with a fixed unit, so light links stay valid in float while
+        // round-off-sized results of singular models are still rejected.
+        const T* joint_inertia_tolerance { };
     };
 
     template <class T> class Model
@@ -274,8 +280,13 @@ namespace articulus
                 joint_nv_.data(),
                 joint_subspaces_.data(),
                 inertia_matrix_.data(),
+                joint_inertia_tolerance_.data(),
             };
         }
+
+        // Per-body lower bound for an accepted ABA joint-space inertia. See
+        // ModelView::joint_inertia_tolerance.
+        const std::vector<T>& joint_inertia_tolerance() const { return joint_inertia_tolerance_; }
 
         // Write the zero state in each joint's configuration representation.
         // Group-valued joints use their valid identity representation, such
@@ -422,11 +433,70 @@ namespace articulus
                     effort_limits_.back() = limits.effort;
                 }
             }
+            subtree_angular_scale_.push_back(T(0));
+            subtree_cross_scale_.push_back(T(0));
+            subtree_linear_scale_.push_back(T(0));
+            joint_inertia_tolerance_.push_back(T(0));
+            accumulate_joint_inertia_scale(index);
             names_.push_back(std::move(name));
             name_to_index_[names_.back()] = index;
             nq_ += nq;
             nv_ += nv;
             return index;
+        }
+
+        // ABA rejects a joint-space inertia D = S^T I^A S that is not clearly
+        // positive. Judging "clearly" needs the scale of the terms that were
+        // summed into D: subtracting the children's rank-one eliminations can
+        // leave round-off of about eps times the *unreduced* subtree inertia
+        // even when D is exactly zero (for example a massless body followed by
+        // a collinear joint). A fixed absolute floor cannot serve both a light
+        // finger link and a heavy trunk, so each body gets its own floor from
+        // a bound on the unreduced inertia of everything below it:
+        //
+        //   angular  A = sum  tr(I_com) + m (d + |c|)^2
+        //   cross    G = sum  m (d + |c|)
+        //   linear   L = sum  m
+        //
+        // where d is the sum of the fixed link offsets |Xtree.r| along the path
+        // from the body to that descendant and c is the descendant's center of
+        // mass. Rotational joints cannot exceed this reach, so the bound holds
+        // for every configuration. Translation added by prismatic, screw,
+        // cylindrical, planar and free joints is not included; that can only
+        // underestimate the scale, which makes the check more permissive and
+        // never rejects a valid model. The floor for a joint with subspace
+        // columns (w, v) is 128 eps max_col (|w|^2 A + 2 |w||v| G + |v|^2 L).
+        // The bound is built incrementally because descendants are added after
+        // their ancestors.
+        void accumulate_joint_inertia_scale(int index)
+        {
+            const SpatialInertia<T>& own = inertia_[static_cast<std::size_t>(index)];
+            const T mass = std::abs(own.mass);
+            const T center = own.center.norm();
+            const T rotational = std::abs(own.inertia_com.trace());
+            T distance = T(0);
+            for (int body = index; body >= 0; body = parent_[static_cast<std::size_t>(body)]) {
+                const std::size_t slot = static_cast<std::size_t>(body);
+                const T reach = distance + center;
+                subtree_angular_scale_[slot] += rotational + mass * reach * reach;
+                subtree_cross_scale_[slot] += mass * reach;
+                subtree_linear_scale_[slot] += mass;
+
+                T scale = T(0);
+                for (int column = 0; column < joint_nv_[slot]; ++column) {
+                    const SpatialMotion<T>& subspace
+                        = joint_subspaces_[slot * 6 + static_cast<std::size_t>(column)];
+                    const T angular = subspace.angular.norm();
+                    const T linear = subspace.linear.norm();
+                    const T column_scale = angular * angular * subtree_angular_scale_[slot]
+                        + T(2) * angular * linear * subtree_cross_scale_[slot]
+                        + linear * linear * subtree_linear_scale_[slot];
+                    scale = std::max(scale, column_scale);
+                }
+                joint_inertia_tolerance_[slot]
+                    = joint_inertia_tolerance_factor * math::constants<T>::epsilon * scale;
+                distance += Xtree_[slot].r.norm();
+            }
         }
 
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -472,6 +542,10 @@ namespace articulus
         std::vector<std::int32_t> joint_nv_;
         std::vector<SpatialMotion<T>> joint_subspaces_;
         std::vector<SpatialMatrix6<T>> inertia_matrix_;
+        std::vector<T> subtree_angular_scale_;
+        std::vector<T> subtree_cross_scale_;
+        std::vector<T> subtree_linear_scale_;
+        std::vector<T> joint_inertia_tolerance_;
         std::vector<std::int32_t> q_index_;
         std::vector<std::int32_t> v_index_;
         std::vector<T> lower_q_limits_;
@@ -483,6 +557,7 @@ namespace articulus
         std::unordered_map<std::string, int> name_to_index_;
         std::vector<std::string> frame_names_;
         std::unordered_map<std::string, int> frame_name_to_index_;
+        static constexpr T joint_inertia_tolerance_factor = T(128);
         Vec3<T> gravity_ { T(0), T(0), T(-9.81) };
         int nq_ { };
         int nv_ { };

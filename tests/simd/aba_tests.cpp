@@ -242,6 +242,71 @@ namespace articulus_test::simd_aba
         }
     }
 
+    // Model builders for the scale-aware tolerance tests.
+    template <class T> articulus::Model<T> make_light_link_model(T inertia_zz)
+    {
+        articulus::Model<T> model;
+        model.add_root();
+        model.add_body("light", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+            articulus::SE3<T>::identity(),
+            articulus::SpatialInertia<T>::from_com(T(0.05), { T(0), T(0), T(0) },
+                articulus::Mat3<T>(
+                    inertia_zz, T(0), T(0), T(0), inertia_zz, T(0), T(0), T(0), inertia_zz)));
+        return model;
+    }
+
+    template <class T> articulus::Model<T> make_singular_collinear_model()
+    {
+        articulus::Model<T> model;
+        model.add_root();
+        model.add_body("massless", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+            articulus::SE3<T>::identity(), articulus::SpatialInertia<T> { });
+        model.add_body("tip", 1, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+            articulus::SE3<T> {
+                articulus::SO3<T>(articulus::Mat3<T>::rotation_z(T(0.3))), { T(0), T(0), T(0.3) } },
+            articulus::SpatialInertia<T>::from_com(T(1), { T(0.1), T(0), T(0) },
+                articulus::Mat3<T>(T(0.01), T(0), T(0), T(0), T(0.02), T(0), T(0), T(0), T(0.03))));
+        return model;
+    }
+
+    // Light links must stay valid in float (the old absolute floor rejected
+    // joint-space inertias below about 1.5e-5), including in the padded tail
+    // lanes of a batch that is not a multiple of the lane width.
+    template <class T, int Width> void test_aba_light_links()
+    {
+        const int batch_size = Width + 1;
+        for (const double inertia_zz : { 1e-3, 1e-5, 1e-6, 1e-7 }) {
+            const T izz = static_cast<T>(inertia_zz);
+            const auto model = make_light_link_model<T>(izz);
+            articulus::BatchState<T> state(model, batch_size);
+            for (int robot = 0; robot < batch_size; ++robot) {
+                state.tau_at(0)[robot] = T(1e-3);
+            }
+            articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
+            articulus::simd::aba(
+                model, workspace, state.q.data(), state.v.data(), state.tau.data(), state.a.data());
+            const T expected = T(1e-3) / izz;
+            for (int robot = 0; robot < batch_size; ++robot) {
+                expect_near(state.a_at(0)[robot], expected, std::abs(expected) * T(1e-4),
+                    "SIMD light-link ABA acceleration mismatch");
+            }
+        }
+    }
+
+    template <class T, int Width> void test_aba_singular_collinear_joints()
+    {
+        const int batch_size = Width + 1;
+        const auto model = make_singular_collinear_model<T>();
+        articulus::BatchState<T> state(model, batch_size);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
+        expect_throws(
+            [&] {
+                articulus::simd::aba(model, workspace, state.q.data(), state.v.data(),
+                    state.tau.data(), state.a.data());
+            },
+            "SIMD singular collinear-joint model accepted");
+    }
+
     void run()
     {
         test_free_floating_base_batch<float, articulus::simd::native_width_v<float>>();
@@ -250,6 +315,12 @@ namespace articulus_test::simd_aba
         test_aba_positive_definite_edge_cases<float, 1>();
         test_free_floating_base_batch<double, articulus::simd::native_width_v<double>>();
         test_aba_positive_definite_edge_cases<double, articulus::simd::native_width_v<double>>();
+        test_aba_light_links<float, articulus::simd::native_width_v<float>>();
+        test_aba_light_links<float, 1>();
+        test_aba_light_links<double, articulus::simd::native_width_v<double>>();
+        test_aba_singular_collinear_joints<float, articulus::simd::native_width_v<float>>();
+        test_aba_singular_collinear_joints<float, 1>();
+        test_aba_singular_collinear_joints<double, articulus::simd::native_width_v<double>>();
     }
 
 } // namespace articulus_test::simd_aba

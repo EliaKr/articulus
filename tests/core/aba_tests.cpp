@@ -221,8 +221,9 @@ namespace articulus_test::scalar_aba
             expect_throws([&] { run_aba(model); }, "negative one-DoF inertia accepted");
         }
 
-        // A block below the scale-aware threshold is treated as numerically
-        // singular rather than allowing a huge, meaningless acceleration.
+        // The tolerance is relative to the size of the body's subtree, so an
+        // isolated body with a tiny mass is not singular: it is perfectly
+        // conditioned in every unit system.
         {
             articulus::Model<T> model;
             model.add_root();
@@ -231,14 +232,123 @@ namespace articulus_test::scalar_aba
                 articulus::SE3<T>::identity(),
                 articulus::SpatialInertia<T>::from_com(
                     tiny_mass, { T(0), T(0), T(0) }, articulus::Mat3<T>::identity()));
+            const std::vector<T> acceleration = run_aba(model);
+            for (const T value : acceleration) {
+                expect(std::isfinite(value), "isolated tiny-mass ABA returned non-finite");
+            }
+        }
+
+        // A block whose smallest pivot is below the scale-aware threshold of
+        // its own largest entry is numerically singular, even though every
+        // entry is positive: the result would be a huge, meaningless
+        // acceleration.
+        {
+            articulus::Model<T> model;
+            model.add_root();
+            const T tiny_inertia = articulus::math::constants<T>::epsilon * T(64);
+            model.add_body("near_singular_rotation", 0, articulus::JointModel<T>::so3(),
+                articulus::SE3<T>::identity(),
+                articulus::SpatialInertia<T>::from_com(1.0, { T(0), T(0), T(0) },
+                    articulus::Mat3<T>(
+                        tiny_inertia, T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(2))));
             expect_throws([&] { run_aba(model); }, "near-singular joint inertia accepted");
         }
+    }
+
+    // A light link is valid in every scalar type. The previous absolute floor
+    // of 128 epsilon rejected joint-space inertias below about 1.5e-5 in
+    // float, which includes ordinary small-link inertias.
+    template <class T> void test_aba_light_links()
+    {
+        for (const double inertia_zz : { 1e-3, 1e-5, 1e-6, 1e-7 }) {
+            articulus::Model<T> model;
+            model.add_root();
+            const T izz = static_cast<T>(inertia_zz);
+            model.add_body("light", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+                articulus::SE3<T>::identity(),
+                articulus::SpatialInertia<T>::from_com(T(0.05), { T(0), T(0), T(0) },
+                    articulus::Mat3<T>(izz, T(0), T(0), T(0), izz, T(0), T(0), T(0), izz)));
+            articulus::Workspace<T> workspace(model);
+            const T q[1] = { T(0) };
+            const T v[1] = { T(0) };
+            const T tau[1] = { T(1e-3) };
+            T a[1] = { T(0) };
+            articulus::aba(model, workspace, q, v, tau, a);
+            const T expected = tau[0] / izz;
+            expect_near(a[0], expected, std::abs(expected) * T(1e-4),
+                "light-link ABA acceleration mismatch");
+        }
+    }
+
+    // Two revolute joints with coincident axes (same line, here z) separated
+    // by a massless body have no inertia about the first axis that is
+    // independent of the second joint, so
+    // the first joint-space inertia is exactly zero in exact arithmetic and
+    // round-off-sized in floating point. It must be rejected in every scalar
+    // type, for inertias of any magnitude.
+    template <class T> void test_aba_singular_collinear_joints()
+    {
+        for (const double scale : { 1e-3, 1.0, 1e3 }) {
+            for (int variant = 0; variant < 8; ++variant) {
+                articulus::Model<T> model;
+                model.add_root();
+                model.add_body("massless", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+                    articulus::SE3<T>::identity(), articulus::SpatialInertia<T> { });
+                const T s = static_cast<T>(scale) * (T(1) + T(0.07) * static_cast<T>(variant));
+                model.add_body("tip", 1, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+                    articulus::SE3<T> { articulus::SO3<T>(articulus::Mat3<T>::rotation_z(
+                                            T(0.3) + T(0.01) * static_cast<T>(variant))),
+                        { T(0), T(0), T(0.3) } },
+                    articulus::SpatialInertia<T>::from_com(s, { T(0.1), T(0), T(0) },
+                        articulus::Mat3<T>(s * T(0.01), T(0), T(0), T(0), s * T(0.02), T(0), T(0),
+                            T(0), s * T(0.03))));
+                articulus::Workspace<T> workspace(model);
+                const T q[2] = { T(0.3), T(0.4) };
+                const T v[2] = { T(0.5), T(-0.2) };
+                const T tau[2] = { T(0), T(0) };
+                T a[2] = { T(0), T(0) };
+                expect_throws([&] { articulus::aba(model, workspace, q, v, tau, a); },
+                    "singular collinear-joint model accepted");
+            }
+        }
+    }
+
+    // A heavy trunk must not raise the floor for a light child branch: the
+    // tolerance follows the joint's own subtree.
+    template <class T> void test_aba_tolerance_is_local_to_subtree()
+    {
+        articulus::Model<T> model;
+        model.add_root();
+        const int trunk = model.add_body("trunk", 0,
+            articulus::JointModel<T>::revolute({ 0, 0, 1 }), articulus::SE3<T>::identity(),
+            articulus::SpatialInertia<T>::from_com(T(500), { T(0), T(0), T(0) },
+                articulus::Mat3<T>(T(50), T(0), T(0), T(0), T(50), T(0), T(0), T(0), T(50))));
+        const T izz = T(1e-6);
+        model.add_body("finger", trunk, articulus::JointModel<T>::revolute({ 0, 1, 0 }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.5), T(0), T(0) } },
+            articulus::SpatialInertia<T>::from_com(T(1e-3), { T(0), T(0), T(0) },
+                articulus::Mat3<T>(izz, T(0), T(0), T(0), izz, T(0), T(0), T(0), izz)));
+        articulus::Workspace<T> workspace(model);
+        const T q[2] = { T(0), T(0) };
+        const T v[2] = { T(0), T(0) };
+        const T tau[2] = { T(0), T(1e-6) };
+        T a[2] = { T(0), T(0) };
+        articulus::aba(model, workspace, q, v, tau, a);
+        expect(std::isfinite(a[0]) && std::isfinite(a[1]), "light child of heavy trunk rejected");
+        expect(model.joint_inertia_tolerance()[2] < model.joint_inertia_tolerance()[1],
+            "finger tolerance should be far below the trunk tolerance");
     }
 
     void run()
     {
         test_velocities_accelerations_and_aba();
         test_aba_positive_definite_edge_cases();
+        test_aba_light_links<float>();
+        test_aba_light_links<double>();
+        test_aba_singular_collinear_joints<float>();
+        test_aba_singular_collinear_joints<double>();
+        test_aba_tolerance_is_local_to_subtree<float>();
+        test_aba_tolerance_is_local_to_subtree<double>();
     }
 
 } // namespace articulus_test::scalar_aba

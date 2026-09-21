@@ -50,7 +50,7 @@ namespace articulus::detail::algorithm_core
                 const auto U = context.articulated_inertia(body).mul(subspace);
                 context.set_articulated_U(body, 0, U);
                 const value_type joint_inertia_scalar = motion_force_dot(subspace, U);
-                if (!context.valid_joint_inertia(joint_inertia_scalar)) {
+                if (!context.valid_joint_inertia(body, joint_inertia_scalar)) {
                     context.handle_aba_failure(body);
                     return false;
                 }
@@ -75,7 +75,7 @@ namespace articulus::detail::algorithm_core
                 }
 
                 value_type factor[36] { };
-                if (!context.factor_joint_matrix(joint_inertia, dimension, factor)) {
+                if (!context.factor_joint_matrix(body, joint_inertia, dimension, factor)) {
                     context.handle_aba_failure(body);
                     return false;
                 }

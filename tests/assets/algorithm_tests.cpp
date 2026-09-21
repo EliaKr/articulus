@@ -1,5 +1,6 @@
 #include <articulus/articulus.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -29,6 +30,43 @@ namespace articulus_test::assets_algorithm
     std::string asset_path(const UrdfAsset& asset)
     {
         return std::string(ARTICULUS_ASSET_URDF_DIR) + "/" + asset.relative_path;
+    }
+
+    // Cast a model to float, run ABA on the same configuration and tau, and
+    // compare with the double result. Both must succeed.
+    void expect_float_aba_matches_double(const articulus::Model<double>& model,
+        const std::vector<double>& q, const std::string& name)
+    {
+        const articulus::Model<float> float_model = model.cast<float>();
+        articulus::Workspace<double> workspace(model);
+        articulus::Workspace<float> float_workspace(float_model);
+        std::vector<double> v(static_cast<std::size_t>(model.nv()), 0.0);
+        std::vector<double> tau(static_cast<std::size_t>(model.nv()));
+        for (std::size_t i = 0; i < tau.size(); ++i) {
+            tau[i] = 0.1 * std::sin(static_cast<double>(i) + 1.0);
+        }
+        std::vector<double> reference(static_cast<std::size_t>(model.nv()));
+        articulus::aba(model, workspace, q.data(), v.data(), tau.data(), reference.data());
+
+        const std::vector<float> q_float(q.begin(), q.end());
+        const std::vector<float> v_float(v.begin(), v.end());
+        const std::vector<float> tau_float(tau.begin(), tau.end());
+        std::vector<float> result(static_cast<std::size_t>(model.nv()));
+        try {
+            articulus::aba(float_model, float_workspace, q_float.data(), v_float.data(),
+                tau_float.data(), result.data());
+        } catch (const std::exception& error) {
+            throw std::runtime_error(name + " float ABA rejected a valid model: " + error.what());
+        }
+
+        double largest = 0.0;
+        for (const double value : reference) {
+            largest = std::max(largest, std::abs(value));
+        }
+        for (std::size_t i = 0; i < result.size(); ++i) {
+            expect_near(static_cast<double>(result[i]), reference[i], 1e-3 * (1.0 + largest),
+                name + " float ABA disagrees with double");
+        }
     }
 
     void test_asset(const UrdfAsset& asset)
@@ -67,6 +105,11 @@ namespace articulus_test::assets_algorithm
                     && std::isfinite(pose.translation.z),
                 std::string(asset.name) + " FK returned a non-finite position");
         }
+
+        // Every bundled robot must also be usable in float. Small link
+        // inertias sit well below the absolute floor that ABA once used, so a
+        // float ABA that rejects them (or disagrees with double) is a bug.
+        expect_float_aba_matches_double(model, q, std::string(asset.name));
 
         articulus::urdf::UrdfOptions unmerged_options;
         unmerged_options.merge_fixed_joints = false;

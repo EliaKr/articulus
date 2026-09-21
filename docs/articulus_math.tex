@@ -1318,8 +1318,9 @@ three coordinates, and other multi-DoF joints.
 The factorization is not an arbitrary numerical convenience. $D$ is the
 inertia seen by the joint coordinates, so a non-positive pivot indicates a
 physically or numerically invalid articulated system. The implementation
-checks pivots against a scalar-type-dependent tolerance proportional to
-$\epsilon\max(1,\max|D_{ij}|)$ when validation is enabled for the operation.
+checks pivots against a tolerance that is proportional to $\epsilon$ and to the
+scale of the unreduced inertia below the joint, and to the largest entry of the
+block itself (Section~\ref{sec:aba-positive-definite}).
 
 \subsection{Forward pass}
 
@@ -1662,13 +1663,38 @@ uses symmetric off-diagonal elements for the remaining components, normalizes
 the result, and uses the skew part only to choose the sign below $\pi$.
 
 \subsection{Positive definiteness in ABA}
+\label{sec:aba-positive-definite}
 
 The joint-space matrix $D=S\transpose I^AS$ should be positive definite for
 every active joint. The scalar path checks the scalar inertia. Multi-DoF paths
 check Cholesky pivots. Almost non-positive-definite cases are not silently
-inverted: the operation reports failure when runtime validation/error handling
-is enabled, and device execution marks invalid outputs according to the CUDA
-error policy.
+inverted: the operation reports failure, and device execution marks invalid
+outputs according to the CUDA error policy. The check is part of the algorithm
+and is not controlled by runtime validation.
+
+\paragraph{Tolerance.}
+Eliminating a child subtracts a rank-one term from its articulated inertia, and
+the parent's $D$ inherits round-off of about $\epsilon$ times the child's
+\emph{unreduced} inertia even when the exact $D$ is zero, for instance for a
+massless body followed by a collinear joint. A fixed absolute floor cannot
+separate that noise from a legitimately small $D$ in a light link, so each body
+$i$ has its own floor
+\begin{equation}
+  \tau_i = 128\,\epsilon\,\max_c\bigl(\|w_c\|^2 A_i
+    + 2\|w_c\|\|v_c\|G_i + \|v_c\|^2 L_i\bigr),
+\end{equation}
+where $(w_c,v_c)$ is the $c$-th column of $S_i$ and
+\begin{equation}
+  A_i=\sum_{j\in\text{subtree}(i)}\operatorname{tr}(I_j^{c})+m_j(d_{ij}+\|c_j\|)^2,\quad
+  G_i=\sum_j m_j(d_{ij}+\|c_j\|),\quad
+  L_i=\sum_j m_j .
+\end{equation}
+Here $d_{ij}$ is the sum of the fixed link offsets $\|r\|$ along the path from
+$i$ to $j$. The constants are computed once when the model is built. Rotational
+joints cannot exceed this reach, so the bound holds in every configuration;
+translation contributed by prismatic and free joints is left out, which can only
+make the test more permissive. A pivot of a multi-DoF block must additionally
+exceed $128\,\epsilon$ times the largest entry of that block.
 
 \subsection{Validation versus algorithmic assumptions}
 
