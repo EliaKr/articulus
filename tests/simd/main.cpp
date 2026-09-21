@@ -36,6 +36,10 @@ namespace articulus_test::simd_errors
 {
     void run();
 }
+namespace articulus_test::simd_allocations
+{
+    void run();
+}
 #if defined(ARTICULUS_SIMD_HAS_URDF_ASSETS)
 namespace articulus_test::simd_assets
 {
@@ -56,6 +60,7 @@ int main()
             { "batch facade and views", &articulus_test::simd_batch::run },
             { "batch-size boundaries", &articulus_test::simd_batch_sizes::run },
             { "error and input validation", &articulus_test::simd_errors::run },
+            { "algorithm calls do not allocate", &articulus_test::simd_allocations::run },
 #if defined(ARTICULUS_SIMD_HAS_URDF_ASSETS)
             { "representative URDF assets", &articulus_test::simd_assets::run },
 #endif

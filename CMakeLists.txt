@@ -383,6 +383,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/aba_tests.cpp
             tests/simd/batch_tests.cpp
             tests/simd/batch_size_tests.cpp
+            tests/simd/allocation_tests.cpp
             tests/simd/error_tests.cpp)
         articulus_enable_test_validation(articulus_simd_tests)
         target_link_libraries(articulus_simd_tests PRIVATE articulus)

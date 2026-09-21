@@ -546,6 +546,58 @@ Jacobian rows are the from-`q` rows that include the support-path FK).
 | Frame Jacobian, world (with FK) | 0.77x - 0.89x | 1.59x - 2.14x | 24.77x - 26.33x | 59.22x - 86.75x |
 <!-- bench:end speedup-ranges -->
 
+## SIMD batch-size scaling (single core)
+
+The main report fixes the SIMD batch at 32 robots. This section shows what
+happens away from that point. It is a separate, single-threaded measurement:
+Go2 in the neutral pose, one SIMD workspace with one thread pinned to one core,
+median of 5 repetitions per point, SIMD compute-only time per robot, on the
+same machine as above (Intel Core i7-10700K: 32 KB L1d and 256 KB L2 per core,
+16 MB shared L3). The table is produced by `scripts/benchmarks/batch_sweep.py`
+and is not part of the generated blocks above, so regenerate it separately.
+"vs 32" is the change relative to the 32-robot row.
+
+| Robots | RNEA ns/robot | vs 32 | ABA ns/robot | vs 32 |
+|---:|---:|---:|---:|---:|
+| 8 | 326.4 | +1% | 853.0 | -6% |
+| 32 | 323.2 | +0% | 904.8 | +0% |
+| 128 | 327.0 | +1% | 932.7 | +3% |
+| 512 | 330.2 | +2% | 933.2 | +3% |
+| 1024 | 333.9 | +3% | 927.4 | +2% |
+| 2048 | 335.3 | +4% | 987.5 | +9% |
+| 4096 | 358.8 | +11% | 1114.6 | +23% |
+| 16384 | 437.3 | +35% | 1191.5 | +32% |
+| 65536 | 475.5 | +47% | 1225.4 | +35% |
+
+Time per robot is flat up to about 1,000 robots (within 3% of the 32-robot value for
+both algorithms at 1,024) and then rises: by 4,096 robots RNEA is 11% and ABA 23%
+slower per robot, and by 65,536 robots 47% and 35%. SIMD is therefore best used
+with a few dozen to a few hundred robots per workspace; thousands of robots are what
+CUDA is for.
+
+What this measurement does and does not show:
+
+- **Cause.** The scratch touched per packed group is tens of kilobytes for a 13-body
+  robot, and each group has its own slice, so the total working set outgrows the
+  cache as the batch grows. A throwaway single-threaded prototype (not part of the
+  library) in which every group reused one small scratch slice removed most of the
+  increase up to 16,384 robots (ABA about 950 ns, RNEA about 334 ns per robot, against
+  about 1,296 and 440 ns for the library before the scratch resizing below). That
+  points at scratch traffic rather than at the input and output arrays. Fusing the
+  transform pass into the dynamics pass, on its own, changed nothing.
+- **What is left.** At 65,536 robots the prototype still ended 9% (ABA) and 22%
+  (RNEA) above its 32-robot time. Some of the RNEA remainder depended on the batch
+  size being a power of two (354 ns at 65,636 robots against 426 ns at 65,536),
+  which is consistent with the coordinate-major input arrays being a power-of-two
+  stride apart; the streaming cost of those arrays was not separated from that.
+- **Scratch sizing.** The per-body articulated-body scratch is sized by each
+  joint's degrees of freedom. Before that change ABA measured about 1,300-1,360 ns
+  per robot at 16,384-65,536 robots, roughly 9-11% higher than in the table.
+- **Threads.** Only the single-threaded case was measured; threaded scaling with
+  batch size was not.
+- **Other machines.** The knee depends on the cache sizes and the model. Treat the
+  numbers as one machine's measurement, not as a library constant.
+
 ## Interpretation
 
 The main conclusions from this snapshot are (every range is taken from the
@@ -590,7 +642,8 @@ be trusted):
   scalar reference (Eigen may still vectorize inside one robot, which is not the
   same thing as packing robots across lanes).
 - The SIMD run in this report is intentionally single-threaded at 32 robots, its
-  intended operating point. A separate threaded-SIMD study should vary robot count,
+  intended operating point; "SIMD batch-size scaling (single core)" above shows the
+  cost of moving away from it. A threaded-SIMD study should still vary robot count,
   packed width, and worker count; it should report both throughput and the cost of
   scheduling/thread startup.
 
@@ -615,6 +668,12 @@ stable GPU clocks matter far more than the number of repetitions.
 `make_tables.py` rewrites only the blocks between `<!-- bench:begin ID -->` and
 `<!-- bench:end ID -->` in this document, so the prose is never touched, and it
 refuses to run on fewer than five repetitions (`--min-reps` overrides that).
+
+The batch-size table is produced separately, single-threaded and pinned to one core:
+
+```sh
+scripts/benchmarks/batch_sweep.py --build-dir build --core 2 --reps 5 --csv sweep.csv
+```
 
 To measure the cost and behavior of retaining the original URDF body graph, run the
 executables directly with `--merge-fixed off`; those results should be labeled as an

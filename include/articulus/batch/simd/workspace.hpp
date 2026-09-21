@@ -10,11 +10,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
-#include <functional>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -47,6 +48,9 @@ namespace articulus::simd::detail
 
         int thread_count() const { return thread_count_; }
 
+        // The job is referenced, not copied: parallel_for blocks until every
+        // worker has finished, so `function` outlives all calls through it and
+        // dispatching a job never allocates.
         template <class Function> void parallel_for(int count, Function&& function)
         {
             if (count <= 1 || thread_count_ <= 1) {
@@ -63,7 +67,10 @@ namespace articulus::simd::detail
                     throw std::logic_error("SIMD workspace execution is already in progress");
                 }
 #endif
-                task_ = std::forward<Function>(function);
+                using Callable = std::remove_reference_t<Function>;
+                task_object_
+                    = const_cast<void*>(static_cast<const void*>(std::addressof(function)));
+                task_call_ = [](void* object, int job) { (*static_cast<Callable*>(object))(job); };
                 job_count_ = count;
                 next_job_.store(0, std::memory_order_relaxed);
                 cancelled_.store(false, std::memory_order_relaxed);
@@ -81,7 +88,8 @@ namespace articulus::simd::detail
                 std::unique_lock<std::mutex> lock(mutex_);
                 done_condition_.wait(lock, [this] { return remaining_workers_ == 0; });
                 failure = failure_;
-                task_ = { };
+                task_object_ = nullptr;
+                task_call_ = nullptr;
                 running_ = false;
             }
             if (failure) {
@@ -120,7 +128,7 @@ namespace articulus::simd::detail
                     break;
                 }
                 try {
-                    task_(job);
+                    task_call_(task_object_, job);
                 } catch (...) {
                     std::lock_guard<std::mutex> lock(mutex_);
                     if (!failure_) {
@@ -156,7 +164,8 @@ namespace articulus::simd::detail
         std::mutex mutex_;
         std::condition_variable start_condition_;
         std::condition_variable done_condition_;
-        std::function<void(int)> task_;
+        void* task_object_ { nullptr };
+        void (*task_call_)(void*, int) { nullptr };
         std::atomic<int> next_job_ { 0 };
         std::atomic<bool> cancelled_ { false };
         int job_count_ { };
@@ -191,6 +200,8 @@ namespace articulus::simd
             model_(&model),
             batch_size_(batch_size),
             packed_batch_size_(checked_packed_batch_size(batch_size)),
+            joint_dof_offset_(joint_offsets(model, 1)),
+            joint_matrix_offset_(joint_offsets(model, 2)),
             Xup_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             pose_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             frame_pose_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
@@ -209,13 +220,13 @@ namespace articulus::simd
             c_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             f_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             articulated_inertia_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-            articulated_U_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_ * 6),
+            articulated_U_(static_cast<std::size_t>(joint_dof_offset_.back()) * packed_batch_size_),
             articulated_bias_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             articulated_D_factor_(
-                static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_ * 36),
+                static_cast<std::size_t>(joint_matrix_offset_.back()) * packed_batch_size_),
             articulated_D_inverse_scalar_(
                 static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-            articulated_u_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_ * 6),
+            articulated_u_(static_cast<std::size_t>(joint_dof_offset_.back()) * packed_batch_size_),
             thread_pool_(checked_thread_count(threads, packed_batch_size_))
         {
             const ModelView<T> model_view = model.view();
@@ -332,6 +343,21 @@ namespace articulus::simd
         {
             return (static_cast<std::size_t>(packed_robot) * model_->num_bodies() + body) * 6
                 + column;
+        }
+
+        // ABA joint scratch is packed per robot group: U and u hold `nv` entries
+        // per body, D holds an `nv x nv` factor per body.
+        std::size_t articulated_U_index(int body, int column, int packed_robot) const
+        {
+            return static_cast<std::size_t>(packed_robot) * joint_dof_offset_.back()
+                + joint_dof_offset_[static_cast<std::size_t>(body)] + column;
+        }
+
+        std::size_t articulated_D_index(int body, int row, int column, int packed_robot) const
+        {
+            return static_cast<std::size_t>(packed_robot) * joint_matrix_offset_.back()
+                + joint_matrix_offset_[static_cast<std::size_t>(body)]
+                + row * joint_nv_[static_cast<std::size_t>(body)] + column;
         }
 
         packed_transform_type* Xup_data() { return Xup_.data(); }
@@ -461,6 +487,20 @@ namespace articulus::simd
                 throw std::invalid_argument("SIMD batch size cannot be negative");
             }
             return (batch_size + Width - 1) / Width;
+        }
+
+        // Prefix sums of nv^power over bodies (power 1 or 2), one entry longer
+        // than the body count so the last entry is the per-group total.
+        static std::vector<int> joint_offsets(const Model<T>& model, int power)
+        {
+            const ModelView<T> model_view = model.view();
+            std::vector<int> offsets(static_cast<std::size_t>(model.num_bodies()) + 1, 0);
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                const int nv = model_view.joint_nv[body];
+                offsets[static_cast<std::size_t>(body) + 1]
+                    = offsets[static_cast<std::size_t>(body)] + (power == 1 ? nv : nv * nv);
+            }
+            return offsets;
         }
 
         static int checked_thread_count(int requested, int packed_batch_size)
@@ -604,6 +644,11 @@ namespace articulus::simd
         const Model<T>* model_ { };
         int batch_size_ { };
         int packed_batch_size_ { };
+        // Prefix sums over bodies of nv and nv^2, with the total in the last
+        // entry. ABA joint scratch is sized by these instead of the worst case
+        // of six degrees of freedom per body.
+        std::vector<int> joint_dof_offset_;
+        std::vector<int> joint_matrix_offset_;
         std::vector<packed_transform_type> Xup_;
         std::vector<packed_pose_type> pose_;
         std::vector<packed_pose_type> frame_pose_;

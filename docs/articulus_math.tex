@@ -1467,7 +1467,11 @@ The workspace contains, among other fields:
 \end{itemize}
 
 No normal algorithm call allocates. Constructing a workspace may allocate
-vectors; the intended control or simulation loop reuses the workspace.
+vectors; the intended control or simulation loop reuses the workspace. On the
+SIMD backend this holds for kinematics, dynamics, and Jacobian calls at any
+thread count; the batched configuration helpers still allocate small
+temporaries, for a trailing partial pack of robots and, in the validity
+check, for every robot.
 
 \subsection{What is intentionally not computed}
 

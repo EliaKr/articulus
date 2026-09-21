@@ -270,6 +270,36 @@ the joint/body recursion inside a group remains in model order. A workspace is
 intended for one algorithm call at a time and should be reused by the calling
 thread across the simulation or control loop.
 
+### Allocation, memory, and batch size
+
+A SIMD `Workspace` (and the `Batch` that owns one) allocates all of its scratch
+and starts its worker threads when it is constructed. After that, forward
+kinematics, frame updates, body and frame velocities and accelerations, RNEA,
+ABA, and Jacobians do not allocate, at any thread count;
+`tests/simd/allocation_tests.cpp` counts every heap allocation across those
+calls, starting with the first call after construction.
+
+One exception is documented rather than removed: the batched configuration
+helpers (`integrate`, `difference`, `interpolate`, `distance`, `zero`,
+`neutral`, `random_configuration`) handle a trailing partial pack with a scalar
+fallback that allocates small temporary vectors, and `is_configuration_valid`
+does so for every robot. To keep those calls allocation-free, use a batch size
+that is a multiple of `Width`, and keep `is_configuration_valid` out of hot
+loops.
+
+Scratch memory grows linearly with the batch size. For a 13-body robot such as
+Go2 in double precision on AVX2 it is about 14 KB per robot (56 KB per group of
+four robots, so 65,536 robots need roughly 0.9 GB), plus about 0.8 KB per group
+for each registered frame. It scales with the number of bodies, and the
+per-body articulated-body storage is sized by each joint's degrees of freedom,
+so one-DoF joints do not pay for a six-DoF worst case.
+
+The SIMD backend is meant for small batches: on the benchmark machine the time
+per robot is flat up to about 1,000 robots per workspace and then rises by
+roughly 10-50% between 4,096 and 65,536 robots. See
+[SIMD batch-size scaling](benchmarks.md#simd-batch-size-scaling-single-core).
+For thousands of robots, prefer CUDA.
+
 External forces use the same layout on SIMD and CUDA:
 
 ```cpp

@@ -88,7 +88,7 @@ namespace articulus::simd::detail
         SpatialForce<value_type>& articulated_U(int body, int column)
         {
             return workspace
-                .articulated_U_data()[workspace.body_index(body, packed_robot) * 6 + column];
+                .articulated_U_data()[workspace.articulated_U_index(body, column, packed_robot)];
         }
 
         void set_articulated_U(int body, int column, const SpatialForce<value_type>& value)
@@ -99,26 +99,26 @@ namespace articulus::simd::detail
         value_type articulated_u(int body, int column) const
         {
             return workspace
-                .articulated_u_data()[workspace.body_index(body, packed_robot) * 6 + column];
+                .articulated_u_data()[workspace.articulated_U_index(body, column, packed_robot)];
         }
 
         void set_articulated_u(int body, int column, value_type value)
         {
-            workspace.articulated_u_data()[workspace.body_index(body, packed_robot) * 6 + column]
+            workspace
+                .articulated_u_data()[workspace.articulated_U_index(body, column, packed_robot)]
                 = value;
         }
 
         value_type articulated_D_factor(int body, int row, int column) const
         {
-            return workspace
-                .articulated_D_factor_data()[workspace.body_index(body, packed_robot) * 36 + row * 6
-                    + column];
+            return workspace.articulated_D_factor_data()[workspace.articulated_D_index(
+                body, row, column, packed_robot)];
         }
 
         void set_articulated_D_factor(int body, int row, int column, value_type value)
         {
-            workspace.articulated_D_factor_data()[workspace.body_index(body, packed_robot) * 36
-                + row * 6 + column] = value;
+            workspace.articulated_D_factor_data()[workspace.articulated_D_index(
+                body, row, column, packed_robot)] = value;
         }
 
         value_type articulated_D_inverse_scalar(int body) const
