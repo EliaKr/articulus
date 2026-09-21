@@ -37,7 +37,13 @@ The $O(1)$ entry for a target-frame velocity assumes that the body velocity
 cache is current. If it is not, the implementation must first run the
 required body recursion. This distinction is important in benchmarks:
 measuring a query with a warm cache and measuring a complete algorithm are
-both meaningful, but they answer different questions.
+both meaningful, but they answer different questions. The same holds for
+target Jacobians: computed from \code{q}, the query includes the support-path
+forward kinematics (comparable to Pinocchio's \code{computeJointJacobian(q)}),
+whereas with cached body poses only the Jacobian assembly is timed. Comparing a
+cached-pose time on one backend with a from-\code{q} time on another once
+overstated the SIMD and CUDA advantage by a factor of two to five, so the
+benchmark suite reports the two as separate, labelled rows.
 
 The same scope table applies to all three execution backends because the core
 recursion is context-parametric. A scalar context supplies ordinary values, a
