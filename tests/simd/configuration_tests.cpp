@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/small_rotation_case.hpp"
 
 namespace articulus_test::simd_configuration
 {
@@ -296,6 +297,22 @@ namespace articulus_test::simd_configuration
         }
     }
 
+    // The packed SE(3)/SE(2) logarithms must be as accurate as the scalar ones
+    // (a few eps against a long-double reference), including for a batch that
+    // is not a multiple of the lane width. The packed code once evaluated
+    // 1 - cos(theta), which loses about 200 float eps near 1.7 degrees.
+    template <class T, int Width> void test_small_rotation_difference_accuracy()
+    {
+        const int batch = 2 * Width + 3;
+        const auto model = make_small_rotation_model<T>();
+        const auto reference = make_small_rotation_case<T>(batch);
+        articulus::simd::Workspace<T, Width> workspace(model, batch, 1);
+        std::vector<T> difference(static_cast<std::size_t>(reference.nv) * batch);
+        articulus::simd::difference(
+            model, workspace, reference.q_from.data(), reference.q_to.data(), difference.data());
+        expect_small_rotation_result(difference, reference, "SIMD difference()");
+    }
+
     void run()
     {
         const articulus::Model<float> model = make_test_model<float>();
@@ -303,6 +320,10 @@ namespace articulus_test::simd_configuration
         test_configuration_batch<float, 1>(model);
         const articulus::Model<double> double_model = make_test_model<double>();
         test_configuration_batch<double, articulus::simd::native_width_v<double>>(double_model);
+        test_small_rotation_difference_accuracy<float, articulus::simd::native_width_v<float>>();
+        test_small_rotation_difference_accuracy<float, 1>();
+        test_small_rotation_difference_accuracy<double, articulus::simd::native_width_v<double>>();
+        test_small_rotation_difference_accuracy<double, 1>();
     }
 
 } // namespace articulus_test::simd_configuration

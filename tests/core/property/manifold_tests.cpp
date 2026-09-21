@@ -7,12 +7,14 @@
 #include <cstdlib>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "../../support/assertions.hpp"
+#include "../../support/small_rotation_case.hpp"
 
 namespace articulus_test::property_manifold
 {
@@ -343,6 +345,133 @@ namespace articulus_test::property_manifold
         }
     }
 
+    // SE(3)/SE(2) exponentials, logarithms and the inverse SO(3) Jacobian must be
+    // accurate to a few eps at every angle. The previous code evaluated 1 - cos
+    // (theta), which cancels for small angles: about 200 float eps near 1.7
+    // degrees and up to ~7e4 double eps at 1e-3 rad. The older float test used
+    // an absolute tolerance of 2e-5 (about 170 eps), which hid it.
+    template <class T> void test_small_angle_accuracy()
+    {
+        using LD = long double;
+        const LD epsilon = std::numeric_limits<T>::epsilon();
+        const LD bound = 8.0L * epsilon;
+        Random random(2024);
+
+        const auto lift = [](const articulus::Vec3<T>& v) {
+            return articulus::Vec3<LD> { static_cast<LD>(v.x), static_cast<LD>(v.y),
+                static_cast<LD>(v.z) };
+        };
+        const auto lift_rotation = [](const articulus::Mat3<T>& m) {
+            articulus::Mat3<LD> result;
+            for (int i = 0; i < 9; ++i) {
+                result.v[i] = static_cast<LD>(m.v[i]);
+            }
+            return result;
+        };
+        const auto distance = [](const articulus::Vec3<T>& a, const articulus::Vec3<LD>& b) {
+            const LD dx = static_cast<LD>(a.x) - b.x;
+            const LD dy = static_cast<LD>(a.y) - b.y;
+            const LD dz = static_cast<LD>(a.z) - b.z;
+            return std::sqrt(dx * dx + dy * dy + dz * dz);
+        };
+        const auto scale = [](LD norm) { return LD(1) + norm; };
+
+        for (const double angle :
+            { 1e-5, 1e-4, 1e-3, 3e-3, 1e-2, 0.0186, 0.03, 0.05, 0.1, 0.3, 1.0, 3.0 }) {
+            for (int trial = 0; trial < 60; ++trial) {
+                const articulus::Vec3<double> axis = random.axis();
+                const articulus::Vec3<T> w { static_cast<T>(axis.x * angle),
+                    static_cast<T>(axis.y * angle), static_cast<T>(axis.z * angle) };
+                const articulus::Vec3<T> p { static_cast<T>(random.uniform(-1.0, 1.0)),
+                    static_cast<T>(random.uniform(-1.0, 1.0)),
+                    static_cast<T>(random.uniform(-1.0, 1.0)) };
+                const std::string where = " (angle " + std::to_string(angle) + ")";
+
+                // SE(3) exponential: translation of exp(w, p).
+                const articulus::SE3<T> pose = articulus::SE3<T>::exp({ w, p });
+                const articulus::SE3<LD> pose_reference
+                    = articulus::SE3<LD>::exp({ lift(w), lift(p) });
+                expect(distance(pose.translation, pose_reference.translation)
+                        <= bound * scale(pose_reference.translation.norm()),
+                    "SE(3) exp translation inaccurate" + where);
+
+                // SE(3) logarithm of that same pose, against the long-double
+                // logarithm of the same rounded pose.
+                const articulus::SE3<LD> rounded { articulus::SO3<LD> {
+                                                       lift_rotation(pose.rotation.matrix()) },
+                    lift(pose.translation) };
+                const articulus::Twist6<LD> log_reference = rounded.log();
+                const articulus::Twist6<T> log_value = pose.log();
+                expect(distance(log_value.linear, log_reference.linear)
+                        <= bound * scale(log_reference.linear.norm()),
+                    "SE(3) log linear part inaccurate" + where);
+
+                // Inverse SO(3) Jacobian, entry by entry.
+                const articulus::Mat3<T> inverse = articulus::SO3<T>::left_jacobian_inverse(w);
+                const articulus::Mat3<LD> inverse_reference
+                    = articulus::SO3<LD>::left_jacobian_inverse(lift(w));
+                for (int i = 0; i < 9; ++i) {
+                    expect(
+                        std::fabs(static_cast<LD>(inverse.v[i]) - inverse_reference.v[i]) <= bound,
+                        "SO(3) inverse left Jacobian inaccurate" + where);
+                }
+
+                // SE(2) exponential and logarithm.
+                const T theta = static_cast<T>(angle * (trial % 2 == 0 ? 1.0 : -1.0));
+                const articulus::SE2<T> planar = articulus::SE2<T>::exp({ theta, { p.x, p.y } });
+                const articulus::SE2<LD> planar_reference = articulus::SE2<LD>::exp(
+                    { static_cast<LD>(theta), { static_cast<LD>(p.x), static_cast<LD>(p.y) } });
+                expect(std::hypot(
+                           static_cast<LD>(planar.translation.x) - planar_reference.translation.x,
+                           static_cast<LD>(planar.translation.y) - planar_reference.translation.y)
+                        <= bound
+                            * scale(std::hypot(
+                                planar_reference.translation.x, planar_reference.translation.y)),
+                    "SE(2) exp translation inaccurate" + where);
+                const articulus::SE2<LD> planar_rounded {
+                    articulus::SO2<LD> { static_cast<LD>(planar.rotation.angle) },
+                    { static_cast<LD>(planar.translation.x), static_cast<LD>(planar.translation.y) }
+                };
+                const articulus::Twist3<LD> planar_log_reference = planar_rounded.log();
+                const articulus::Twist3<T> planar_log = planar.log();
+                expect(
+                    std::hypot(static_cast<LD>(planar_log.linear.x) - planar_log_reference.linear.x,
+                        static_cast<LD>(planar_log.linear.y) - planar_log_reference.linear.y)
+                        <= bound
+                            * scale(std::hypot(
+                                planar_log_reference.linear.x, planar_log_reference.linear.y)),
+                    "SE(2) log linear part inaccurate" + where);
+            }
+        }
+    }
+
+    // The same accuracy through the public configuration API, for a free joint
+    // and a planar joint whose relative rotation sweeps 1e-4 .. 0.3 rad.
+    template <class T> void test_small_rotation_difference_accuracy()
+    {
+        const int batch = 27;
+        const auto model = make_small_rotation_model<T>();
+        const auto reference = make_small_rotation_case<T>(batch);
+        std::vector<T> difference(static_cast<std::size_t>(reference.nv) * batch);
+        for (int robot = 0; robot < batch; ++robot) {
+            std::vector<T> from(static_cast<std::size_t>(reference.nq));
+            std::vector<T> to(static_cast<std::size_t>(reference.nq));
+            std::vector<T> value(static_cast<std::size_t>(reference.nv));
+            for (int c = 0; c < reference.nq; ++c) {
+                from[static_cast<std::size_t>(c)]
+                    = reference.q_from[static_cast<std::size_t>(c) * batch + robot];
+                to[static_cast<std::size_t>(c)]
+                    = reference.q_to[static_cast<std::size_t>(c) * batch + robot];
+            }
+            articulus::difference(model, from.data(), to.data(), value.data());
+            for (int c = 0; c < reference.nv; ++c) {
+                difference[static_cast<std::size_t>(c) * batch + robot]
+                    = value[static_cast<std::size_t>(c)];
+            }
+        }
+        expect_small_rotation_result(difference, reference, "scalar difference()");
+    }
+
     void test_spatial_identities()
     {
         using T = double;
@@ -514,6 +643,10 @@ namespace articulus_test::property_manifold
         test_so2_so3_and_quaternion_edges();
         test_se2_and_se3_manifolds();
         test_se3_float_log_edges();
+        test_small_angle_accuracy<float>();
+        test_small_angle_accuracy<double>();
+        test_small_rotation_difference_accuracy<float>();
+        test_small_rotation_difference_accuracy<double>();
         test_spatial_identities();
         test_joint_manifold_properties();
     }

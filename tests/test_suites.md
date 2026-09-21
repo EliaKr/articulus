@@ -144,6 +144,16 @@ Source: [`core/property/manifold_tests.cpp`](core/property/manifold_tests.cpp)
   inverse, sign equivalence, matrix round trips, and Jacobian inverses.
 - `test_se2_and_se3_manifolds` checks SE(2)/SE(3) exp/log reconstruction,
   inverses, near-π behavior, random composition, and adjoint identities.
+- `test_small_angle_accuracy` (`float` and `double`) sweeps rotation angles from
+  1e-5 to 3 rad, including the range where `1 - cos(theta)` used to cancel, and
+  requires `SE3::exp`, `SE3::log`, `SO3::left_jacobian_inverse` and `SE2::exp`/`log`
+  to stay within 8 eps of a long-double reference (the fixed code is within ~3).
+  The older float edge test below used an absolute tolerance of 2e-5, about 170
+  eps, which hid a ~200 eps error.
+- `test_small_rotation_difference_accuracy` (`float` and `double`) checks the same
+  through the public `difference()` API for a free joint and a planar joint whose
+  relative rotation sweeps 1e-4 to 0.3 rad (inputs from
+  `support/small_rotation_case.hpp`, shared with the SIMD and CUDA suites).
 - `test_se3_float_log_edges` specifically checks numerical stability of the SE(3)
   logarithm for `float` at small and near-π rotations.
 - `test_spatial_identities` verifies randomized spatial-transform composition,
@@ -184,6 +194,10 @@ Source: [`simd/configuration_tests.cpp`](simd/configuration_tests.cpp)
   difference, distance, zero, neutral, random configuration, and validity
   operations with scalar references across mixed Euclidean and manifold joints,
   including tail batches and branch-cut rotations.
+- `test_small_rotation_difference_accuracy` checks that the packed SE(3)/SE(2)
+  logarithms are within 8 eps of a long-double reference (the code is within ~3)
+  for relative rotations of 1e-4 to 0.3 rad, at native width and width 1, for
+  `float` and `double`, on a batch that is not a multiple of the lane width.
 
 ### Kinematics
 
@@ -285,6 +299,8 @@ Source: [`cuda/configuration_tests.cu`](cuda/configuration_tests.cu)
 - `test_cuda_configuration_algorithms` compares CUDA integration, interpolation,
   difference, distance, zero, neutral, random configuration, and validity
   operations with scalar references for mixed joint/manifold batches.
+- `test_cuda_small_rotation_difference_accuracy` runs the same accuracy check on
+  the device for a 70-robot batch (more than one block), `float` and `double`.
 
 ### Replicated model metadata
 

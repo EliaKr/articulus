@@ -17,21 +17,43 @@ namespace articulus
 
         ARTICULUS_HD static constexpr SO3 identity() { return SO3 { }; }
 
-        ARTICULUS_HD static SO3 exp(const Vec3<T>& tangent)
+        // Coefficients of the exponential and of the left Jacobian, all from one
+        // half-angle sine/cosine:
+        //
+        //   exp(w)  = I + a K + b K^2            J(w) = I + b K + c K^2
+        //   a = sin(theta) / theta   b = (1 - cos(theta)) / theta^2
+        //   c = (theta - sin(theta)) / theta^3   (K = [w]x, theta = |w|)
+        //
+        // 1 - cos(theta) cancels for small angles (relative error about
+        // eps / theta^2), so it is evaluated as 2 sin^2(theta/2), and
+        // sin(theta) as 2 sin(theta/2) cos(theta/2). Sharing the half-angle
+        // values lets SE3::exp, which needs the exponential and the Jacobian,
+        // call the sine/cosine once. `c` is only computed when requested.
+        struct ExpCoefficients
         {
-            const T theta2 = tangent.squared_norm();
-
             T a;
             T b;
-            if (theta2 < math::constants<T>::small_angle_squared) {
-                a = T(1) - theta2 / T(6);
-                b = T(0.5) - theta2 / T(24);
-            } else {
-                const T theta = math::sqrt(theta2);
-                a = math::sin(theta) / theta;
-                b = (T(1) - math::cos(theta)) / theta2;
-            }
+            T c;
+        };
 
+        template <bool WithJacobianTerm>
+        ARTICULUS_HD static ExpCoefficients exp_coefficients(T theta2)
+        {
+            if (theta2 < math::constants<T>::small_angle_squared) {
+                return { T(1) - theta2 / T(6), T(0.5) - theta2 / T(24),
+                    WithJacobianTerm ? T(1) / T(6) - theta2 / T(120) : T(0) };
+            }
+            const T theta = math::sqrt(theta2);
+            const T half_sine = math::sin(theta * T(0.5));
+            const T half_cosine = math::cos(theta * T(0.5));
+            const T sine = T(2) * half_sine * half_cosine;
+            return { sine / theta, T(2) * half_sine * half_sine / theta2,
+                WithJacobianTerm ? (theta - sine) / (theta2 * theta) : T(0) };
+        }
+
+        // exp(w) from the coefficients a and b of exp_coefficients.
+        ARTICULUS_HD static SO3 exp_from_coefficients(const Vec3<T>& tangent, T theta2, T a, T b)
+        {
             // K^2 = tangent * tangent^T - theta^2 I for K = [tangent]x.
             // Writing the entries directly avoids a general 3x3 matrix
             // multiplication in this very common exponential map.
@@ -49,6 +71,13 @@ namespace articulus
                 a * x + b * y * z,
                 T(1) + b * (z * z - theta2),
             });
+        }
+
+        ARTICULUS_HD static SO3 exp(const Vec3<T>& tangent)
+        {
+            const T theta2 = tangent.squared_norm();
+            const auto coefficients = exp_coefficients<false>(theta2);
+            return exp_from_coefficients(tangent, theta2, coefficients.a, coefficients.b);
         }
 
         // Construct a rotation from an axis that is already normalized. This
@@ -165,22 +194,12 @@ namespace articulus
 
         ARTICULUS_HD static Mat3<T> left_jacobian(const Vec3<T>& tangent)
         {
-            const T theta2 = tangent.squared_norm();
             const Mat3<T> K = Mat3<T>::skew(tangent);
             const Mat3<T> K2 = K * K;
-            T b;
-            T c;
-            if (theta2 < math::constants<T>::small_angle_squared) {
-                b = T(0.5) - theta2 / T(24);
-                c = T(1) / T(6) - theta2 / T(120);
-            } else {
-                const T theta = math::sqrt(theta2);
-                b = (T(1) - math::cos(theta)) / theta2;
-                c = (theta - math::sin(theta)) / (theta2 * theta);
-            }
+            const auto coefficients = exp_coefficients<true>(tangent.squared_norm());
             Mat3<T> result = Mat3<T>::identity();
-            result += K * b;
-            result += K2 * c;
+            result += K * coefficients.b;
+            result += K2 * coefficients.c;
             return result;
         }
 
@@ -189,20 +208,44 @@ namespace articulus
             return left_jacobian(-tangent);
         }
 
+        // Coefficients of the inverse left Jacobian,
+        //
+        //   J^{-1}(w) p = alpha p - 1/2 (w x p) + beta (w . p) w,
+        //
+        // as functions of theta^2 = |w|^2. They are shared by
+        // left_jacobian_inverse and SE3::log so the two cannot drift apart.
+        //
+        //   alpha = (theta/2) cot(theta/2)        beta = (1 - alpha) / theta^2
+        //
+        // The obvious form uses 1 - cos(theta), which cancels: its relative
+        // error grows like eps / theta^2, so float lost about 200 eps near
+        // 1.7 degrees. Writing 1 - cos(theta) = 2 sin^2(theta/2) removes the
+        // cancellation from alpha at every angle in (0, pi]. beta is still a
+        // difference, but it only ever multiplies terms of size theta^2 (w w^T
+        // or K^2), so its absolute error in the result stays about eps.
+        // Below the small-angle cutoff the Taylor series is used instead.
+        struct InverseJacobianCoefficients
+        {
+            T alpha;
+            T beta;
+        };
+
+        ARTICULUS_HD static InverseJacobianCoefficients inverse_jacobian_coefficients(T theta2)
+        {
+            if (theta2 < math::constants<T>::small_angle_squared) {
+                const T theta4 = theta2 * theta2;
+                return { T(1) - theta2 / T(12) - theta4 / T(720), T(1) / T(12) + theta2 / T(720) };
+            }
+            const T half_angle = math::sqrt(theta2) * T(0.5);
+            const T alpha = half_angle * math::cos(half_angle) / math::sin(half_angle);
+            return { alpha, (T(1) - alpha) / theta2 };
+        }
+
         ARTICULUS_HD static Mat3<T> left_jacobian_inverse(const Vec3<T>& tangent)
         {
-            const T theta2 = tangent.squared_norm();
             const Mat3<T> K = Mat3<T>::skew(tangent);
             const Mat3<T> K2 = K * K;
-            T a;
-            if (theta2 < math::constants<T>::small_angle_squared) {
-                a = T(1) / T(12) + theta2 / T(720);
-            } else {
-                const T theta = math::sqrt(theta2);
-                // This form is equivalent to (1 + cos(theta)) / sin(theta),
-                // but avoids cancellation in the numerator near pi.
-                a = T(1) / theta2 - math::sin(theta) / (T(2) * theta * (T(1) - math::cos(theta)));
-            }
+            const T a = inverse_jacobian_coefficients(tangent.squared_norm()).beta;
             Mat3<T> result = Mat3<T>::identity();
             result -= K * T(0.5);
             result += K2 * a;

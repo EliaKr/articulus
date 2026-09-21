@@ -201,11 +201,13 @@ namespace articulus::simd::detail
         const P angle_squared = angle * angle;
         const Mask<T, Width> small = angle_squared < P(math::constants<T>::small_angle_squared);
         const P safe_angle = select(small, P(T(1)), angle);
+        // Same evaluation as SE2::coefficients: 1 - cos(theta) is computed as
+        // 2 sin^2(theta/2) so it does not cancel for small angles.
         P sine;
         P cosine;
-        math::sincos(angle, sine, cosine);
-        const P regular_a = sine / safe_angle;
-        const P regular_b = (P(T(1)) - cosine) / safe_angle;
+        math::sincos(angle * T(0.5), sine, cosine);
+        const P regular_a = P(T(2)) * sine * cosine / safe_angle;
+        const P regular_b = P(T(2)) * sine * sine / safe_angle;
         const P small_a = P(T(1)) - angle_squared / T(6);
         const P small_b = angle / T(2) - angle * angle_squared / T(24);
         return { select(small, small_a, regular_a), select(small, small_b, regular_b) };
@@ -245,10 +247,14 @@ namespace articulus::simd::detail
         const P theta = math::sqrt(theta_squared);
         const P safe_theta = select(small, P(T(1)), theta);
         const P safe_theta_squared = select(small, P(T(1)), theta_squared);
-        P sine;
-        P cosine;
-        math::sincos(theta, sine, cosine);
-        const P regular_b = (P(T(1)) - cosine) / safe_theta_squared;
+        // Same evaluation as SO3::left_jacobian: one half-angle sincos gives
+        // sin(theta) = 2 sin(theta/2) cos(theta/2) and 1 - cos(theta) =
+        // 2 sin^2(theta/2), without the cancellation of 1 - cos(theta).
+        P half_sine;
+        P half_cosine;
+        math::sincos(theta * T(0.5), half_sine, half_cosine);
+        const P sine = P(T(2)) * half_sine * half_cosine;
+        const P regular_b = P(T(2)) * half_sine * half_sine / safe_theta_squared;
         const P regular_c = (theta - sine) / (safe_theta_squared * safe_theta);
         const P small_b = P(T(0.5)) - theta_squared / T(24);
         const P small_c = P(T(1) / T(6)) - theta_squared / T(120);
@@ -268,16 +274,18 @@ namespace articulus::simd::detail
         const P theta_squared = angular.squared_norm();
         const Mask<T, Width> small = theta_squared < P(math::constants<T>::small_angle_squared);
         const P theta = math::sqrt(theta_squared);
+        // Same evaluation as SO3::inverse_jacobian_coefficients:
+        // alpha = (theta/2) cot(theta/2) and beta = (1 - alpha) / theta^2, with
+        // no 1 - cos(theta) cancellation. Small lanes use safe values here and
+        // are replaced by the Taylor series below.
+        const P half_angle = theta * T(0.5);
+        const P safe_half_angle = select(small, P(T(1)), half_angle);
+        const P safe_theta_squared = select(small, P(T(1)), theta_squared);
         P sine;
         P cosine;
-        math::sincos(theta, sine, cosine);
-        const P one_minus_cosine = P(T(1)) - cosine;
-        const P safe_theta = select(small, P(T(1)), theta);
-        const P safe_theta_squared = select(small, P(T(1)), theta_squared);
-        const P safe_one_minus_cosine = select(small, P(T(1)), one_minus_cosine);
-        const P regular_alpha = theta * sine / (P(T(2)) * safe_one_minus_cosine);
-        const P regular_beta
-            = P(T(1)) / safe_theta_squared - sine / (P(T(2)) * safe_theta * safe_one_minus_cosine);
+        math::sincos(safe_half_angle, sine, cosine);
+        const P regular_alpha = safe_half_angle * cosine / sine;
+        const P regular_beta = (P(T(1)) - regular_alpha) / safe_theta_squared;
         const P theta_fourth = theta_squared * theta_squared;
         const P small_alpha = P(T(1)) - theta_squared / T(12) - theta_fourth / T(720);
         const P small_beta = P(T(1) / T(12)) + theta_squared / T(720);

@@ -25,19 +25,37 @@ namespace articulus
 
         ARTICULUS_HD static constexpr SE2 identity() { return SE2 { }; }
 
+        // exp and log share the matrix V(theta) = [[a, -b], [b, a]] with
+        //
+        //   a = sin(theta) / theta        b = (1 - cos(theta)) / theta.
+        //
+        // 1 - cos(theta) cancels for small angles (relative error about
+        // eps / theta^2, which cost float about 14 eps), so it is evaluated as
+        // 2 sin^2(theta/2), giving a = 2 sin(theta/2) cos(theta/2) / theta and
+        // b = 2 sin^2(theta/2) / theta. Below the small-angle cutoff the Taylor
+        // series is used.
+        struct Coefficients
+        {
+            T a;
+            T b;
+        };
+
+        ARTICULUS_HD static Coefficients coefficients(T theta)
+        {
+            const T theta2 = theta * theta;
+            if (theta2 < math::constants<T>::small_angle_squared) {
+                return { T(1) - theta2 / T(6), theta / T(2) - theta * theta2 / T(24) };
+            }
+            const T half_angle = theta * T(0.5);
+            const T sine = math::sin(half_angle);
+            const T cosine = math::cos(half_angle);
+            return { T(2) * sine * cosine / theta, T(2) * sine * sine / theta };
+        }
+
         ARTICULUS_HD static SE2 exp(const Twist3<T>& tangent)
         {
             const T theta = tangent.angular;
-            const T theta2 = theta * theta;
-            T a;
-            T b;
-            if (theta2 < math::constants<T>::small_angle_squared) {
-                a = T(1) - theta2 / T(6);
-                b = theta / T(2) - theta * theta2 / T(24);
-            } else {
-                a = math::sin(theta) / theta;
-                b = (T(1) - math::cos(theta)) / theta;
-            }
+            const auto [a, b] = coefficients(theta);
             return { SO2<T>::exp(theta),
                 { a * tangent.linear.x - b * tangent.linear.y,
                     b * tangent.linear.x + a * tangent.linear.y } };
@@ -46,16 +64,7 @@ namespace articulus
         ARTICULUS_HD Twist3<T> log() const
         {
             const T theta = rotation.log();
-            const T theta2 = theta * theta;
-            T a;
-            T b;
-            if (theta2 < math::constants<T>::small_angle_squared) {
-                a = T(1) - theta2 / T(6);
-                b = theta / T(2) - theta * theta2 / T(24);
-            } else {
-                a = math::sin(theta) / theta;
-                b = (T(1) - math::cos(theta)) / theta;
-            }
+            const auto [a, b] = coefficients(theta);
             const T inverse_determinant = T(1) / (a * a + b * b);
             return { theta,
                 { inverse_determinant * (a * translation.x + b * translation.y),

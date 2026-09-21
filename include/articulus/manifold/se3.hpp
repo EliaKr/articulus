@@ -24,40 +24,30 @@ namespace articulus
 
         ARTICULUS_HD static SE3 exp(const Twist6<T>& tangent)
         {
-            const SO3<T> r = SO3<T>::exp(tangent.angular);
-            return { r, SO3<T>::left_jacobian(tangent.angular) * tangent.linear };
+            // One set of coefficients serves both the rotation and the Jacobian,
+            // and J(w) p = p + b (w x p) + c w x (w x p) is applied directly
+            // instead of building the 3 x 3 matrix.
+            const T theta2 = tangent.angular.squared_norm();
+            const auto k = SO3<T>::template exp_coefficients<true>(theta2);
+            const Vec3<T> first = tangent.angular.cross(tangent.linear);
+            const Vec3<T> second = tangent.angular.cross(first);
+            return { SO3<T>::exp_from_coefficients(tangent.angular, theta2, k.a, k.b),
+                tangent.linear + first * k.b + second * k.c };
         }
 
         ARTICULUS_HD Twist6<T> log() const
         {
             const Vec3<T> angular = rotation.log();
-            const T theta2 = angular.squared_norm();
 
-            // The inverse translational Jacobian is
-            //
-            //   J^{-1}(w) p = alpha p - 1/2 (w x p) + beta (w . p) w.
-            //
-            // Use its Taylor expansion near the identity and the equivalent
-            // 1-cos(theta) form away from it. The latter remains well
+            // The translation of the logarithm is J^{-1}(w) p, whose
+            // coefficients (see SO3::inverse_jacobian_coefficients) are
+            // evaluated without the 1 - cos(theta) cancellation and stay well
             // conditioned as theta approaches pi.
-            T alpha;
-            T beta;
-            // This cutoff also keeps float arithmetic away from the
-            // cancellation in 1-cos(theta) and in the beta difference.
-            if (theta2 < math::constants<T>::small_angle_squared) {
-                const T theta4 = theta2 * theta2;
-                alpha = T(1) - theta2 / T(12) - theta4 / T(720);
-                beta = T(1) / T(12) + theta2 / T(720);
-            } else {
-                const T theta = math::sqrt(theta2);
-                const T sine = math::sin(theta);
-                const T one_minus_cosine = T(1) - math::cos(theta);
-                alpha = theta * sine / (T(2) * one_minus_cosine);
-                beta = T(1) / theta2 - sine / (T(2) * theta * one_minus_cosine);
-            }
+            const auto coefficients = SO3<T>::inverse_jacobian_coefficients(angular.squared_norm());
 
-            const Vec3<T> linear = translation * alpha - angular.cross(translation) * T(0.5)
-                + angular * (angular.dot(translation) * beta);
+            const Vec3<T> linear = translation * coefficients.alpha
+                - angular.cross(translation) * T(0.5)
+                + angular * (angular.dot(translation) * coefficients.beta);
             return { angular, linear };
         }
 

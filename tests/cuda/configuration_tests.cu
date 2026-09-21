@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/small_rotation_case.hpp"
 using articulus_test::expect_near;
 
 namespace
@@ -255,8 +256,42 @@ template <class T> void test_cuda_configuration_algorithms()
     cudaFree(d_valid);
 }
 
+// The device SE(3)/SE(2) logarithms must be as accurate as the host ones (a few
+// eps against a long-double reference). They share the scalar templates, so this
+// also guards against the device math library reintroducing the 1 - cos(theta)
+// cancellation (about 200 float eps near 1.7 degrees).
+template <class T> void test_cuda_small_rotation_difference_accuracy()
+{
+    constexpr int batch = 70; // more than one block, not a multiple of a warp
+    const articulus::Model<T> model = articulus_test::make_small_rotation_model<T>();
+    const auto reference = articulus_test::make_small_rotation_case<T>(batch);
+    const std::size_t q_count = reference.q_from.size();
+    const std::size_t v_count = reference.reference.size();
+
+    articulus::cuda::DeviceModel<T> device_model(model);
+    articulus::cuda::Batch<T> device_batch(
+        device_model, batch, articulus::cuda::LaunchConfig::automatic_config());
+    T* d_q_from = articulus::cuda::detail::allocate<T>(q_count);
+    T* d_q_to = articulus::cuda::detail::allocate<T>(q_count);
+    T* d_difference = articulus::cuda::detail::allocate<T>(v_count);
+    articulus::cuda::detail::copy_to_device(d_q_from, reference.q_from.data(), q_count);
+    articulus::cuda::detail::copy_to_device(d_q_to, reference.q_to.data(), q_count);
+    articulus::cuda::difference(device_model, device_batch, d_q_from, d_q_to, d_difference);
+    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA small-rotation difference");
+    std::vector<T> difference(v_count);
+    articulus::cuda::detail::check(
+        cudaMemcpy(difference.data(), d_difference, v_count * sizeof(T), cudaMemcpyDeviceToHost),
+        "CUDA small-rotation difference D2H");
+    cudaFree(d_q_from);
+    cudaFree(d_q_to);
+    cudaFree(d_difference);
+    articulus_test::expect_small_rotation_result(difference, reference, "CUDA difference()");
+}
+
 void run_cuda_configuration_tests()
 {
     test_cuda_configuration_algorithms<float>();
     test_cuda_configuration_algorithms<double>();
+    test_cuda_small_rotation_difference_accuracy<float>();
+    test_cuda_small_rotation_difference_accuracy<double>();
 }
