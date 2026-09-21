@@ -67,10 +67,84 @@ namespace articulus_test::scalar_spatial
             "Spatial force transform torque");
     }
 
+    // The ABA inertia kernels exploit symmetry. Check them against the general
+    // (unsymmetrized) formulas, and that their results are exactly symmetric.
+    template <class T> void check_symmetric_inertia_kernels(double tolerance)
+    {
+        std::mt19937_64 generator(2718);
+        std::uniform_real_distribution<double> unit(-1.0, 1.0);
+        const auto random_vec = [&](double scale) {
+            return articulus::Vec3<T> { static_cast<T>(scale * unit(generator)),
+                static_cast<T>(scale * unit(generator)), static_cast<T>(scale * unit(generator)) };
+        };
+        const auto expect_symmetric
+            = [](const articulus::SpatialMatrix6<T>& matrix, const char* message) {
+                  for (int row = 0; row < 6; ++row) {
+                      for (int column = row + 1; column < 6; ++column) {
+                          expect(matrix(row, column) == matrix(column, row), message);
+                      }
+                  }
+              };
+        for (int trial = 0; trial < 64; ++trial) {
+            const T scale = static_cast<T>(1.0 + 0.5 * unit(generator));
+            articulus::SpatialMatrix6<T> matrix = articulus::SpatialMatrix6<T>::from_inertia(
+                articulus::SpatialInertia<T>::from_com(scale, random_vec(0.3),
+                    { T(0.7) * scale, T(0.01), T(0.02), T(0.01), T(0.8) * scale, T(0.03), T(0.02),
+                        T(0.03), T(0.9) * scale }));
+            // Start from an exactly symmetric matrix and apply rank-one updates.
+            for (int row = 0; row < 6; ++row) {
+                for (int column = row + 1; column < 6; ++column) {
+                    matrix(column, row) = matrix(row, column);
+                }
+            }
+            for (int update = 0; update < 3; ++update) {
+                const articulus::SpatialForce<T> column { random_vec(1.0), random_vec(1.0) };
+                const T weight = static_cast<T>(-0.2 - 0.1 * std::abs(unit(generator)));
+                articulus::SpatialMatrix6<T> naive = matrix;
+                const T values[6] = { column.torque.x, column.torque.y, column.torque.z,
+                    column.force.x, column.force.y, column.force.z };
+                for (int row = 0; row < 6; ++row) {
+                    for (int index = 0; index < 6; ++index) {
+                        naive(row, index) -= values[row] * weight * values[index];
+                    }
+                }
+                matrix.subtract_rank_one(column, weight);
+                for (int row = 0; row < 6; ++row) {
+                    for (int index = 0; index < 6; ++index) {
+                        expect_near(matrix(row, index), naive(row, index),
+                            tolerance * (1.0 + std::abs(static_cast<double>(naive(row, index)))),
+                            "rank-one update matches the dense formula");
+                    }
+                }
+                expect_symmetric(matrix, "rank-one update keeps the matrix exactly symmetric");
+            }
+
+            const auto rotation = articulus::SO3<T>::exp(random_vec(2.0));
+            const articulus::SpatialTransform<T> transform { rotation.matrix(), random_vec(1.5) };
+            const auto fast = matrix.transform_symmetric_to_parent(transform);
+            const auto reference = matrix.transform_to_parent(transform);
+            for (int row = 0; row < 6; ++row) {
+                for (int index = 0; index < 6; ++index) {
+                    expect_near(fast(row, index), reference(row, index),
+                        tolerance * (1.0 + std::abs(static_cast<double>(reference(row, index)))),
+                        "symmetric transform matches the general X^T A X");
+                }
+            }
+            expect_symmetric(fast, "symmetric transform result is exactly symmetric");
+        }
+    }
+
+    void test_symmetric_inertia_kernels()
+    {
+        check_symmetric_inertia_kernels<double>(1e-12);
+        check_symmetric_inertia_kernels<float>(2e-4);
+    }
+
     void run()
     {
         test_math_constants();
         test_spatial_math();
+        test_symmetric_inertia_kernels();
     }
 
 } // namespace articulus_test::scalar_spatial
