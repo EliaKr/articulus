@@ -1,0 +1,233 @@
+// Structural checks must fire in every build, including the default one where
+// hot-path validation (ARTICULUS_ENABLE_RUNTIME_VALIDATION) is disabled. This
+// target intentionally does not force that macro on: it exercises the shipped
+// configuration. A structural error is one in the model or object being set up
+// (topology, names, limits, sizes), as opposed to a per-call argument.
+#include <articulus/articulus.hpp>
+
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "../support/assertions.hpp"
+#include "../support/test_runner.hpp"
+
+namespace articulus_test::structural_core
+{
+    using articulus::JointModel;
+    using articulus::SE3;
+    using articulus::SpatialInertia;
+
+    articulus::Model<double> make_chain()
+    {
+        articulus::Model<double> model;
+        model.add_root();
+        const int link = model.add_body("link", 0, JointModel<double>::revolute({ 0, 0, 1 }),
+            SE3<double>::identity(),
+            SpatialInertia<double>::from_com(
+                1.0, { 0.1, 0, 0 }, articulus::Mat3<double>(0.01, 0, 0, 0, 0.02, 0, 0, 0, 0.03)));
+        model.add_frame("tool", link);
+        return model;
+    }
+
+    // A rejected mutation must leave the model exactly as it was, so a caller
+    // that catches the error can keep using it.
+    void expect_model_unchanged_and_usable(articulus::Model<double>& model, int bodies, int frames)
+    {
+        expect(model.num_bodies() == bodies, "rejected add changed the body count");
+        expect(model.num_frames() == frames, "rejected add changed the frame count");
+        articulus::Workspace<double> workspace(model);
+        std::vector<double> q(static_cast<std::size_t>(model.nq()), 0.0);
+        std::vector<double> v(static_cast<std::size_t>(model.nv()), 0.0);
+        std::vector<double> a(static_cast<std::size_t>(model.nv()), 0.0);
+        std::vector<double> tau(static_cast<std::size_t>(model.nv()), 0.0);
+        articulus::rnea(model, workspace, q.data(), v.data(), a.data(), tau.data());
+        for (const double value : tau) {
+            expect(std::isfinite(value), "model unusable after a rejected mutation");
+        }
+    }
+
+    void test_unknown_names()
+    {
+        const articulus::Model<double> model = make_chain();
+        expect(model.body_index("link") == 1, "known body lookup");
+        expect(model.frame_index("tool") == 0, "known frame lookup");
+        expect_throws_as<std::out_of_range>(
+            [&] { (void)model.body_index("typo"); }, "unknown body name");
+        expect_throws_as<std::out_of_range>(
+            [&] { (void)model.frame_index("typo"); }, "unknown frame name");
+        // A frame name is not a body name and vice versa.
+        expect_throws_as<std::out_of_range>(
+            [&] { (void)model.body_index("tool"); }, "frame name found as a body");
+        expect_throws_as<std::out_of_range>(
+            [&] { (void)model.frame_index("link"); }, "body name found as a frame");
+    }
+
+    void test_joint_info_index()
+    {
+        const articulus::Model<double> model = make_chain();
+        expect_throws_as<std::out_of_range>(
+            [&] { (void)model.joint_info(-1); }, "negative joint_info index");
+        expect_throws_as<std::out_of_range>(
+            [&] { (void)model.joint_info(model.num_bodies()); }, "joint_info index past the end");
+    }
+
+    void test_invalid_parent()
+    {
+        articulus::Model<double> model = make_chain();
+        const auto revolute = JointModel<double>::revolute({ 0, 0, 1 });
+        expect_throws_as<std::out_of_range>(
+            [&] { model.add_body("far", 7, revolute, SE3<double>::identity()); },
+            "parent past the end");
+        expect_throws_as<std::out_of_range>(
+            [&] { model.add_body("neg", -1, revolute, SE3<double>::identity()); },
+            "negative parent");
+        expect_throws_as<std::out_of_range>(
+            [&] { model.add_body("self", model.num_bodies(), revolute, SE3<double>::identity()); },
+            "parent equal to the new body's own index");
+        // Every overload must check, not only the JointModel one.
+        expect_throws_as<std::out_of_range>(
+            [&] { model.add_body("view", 9, revolute.view(), SE3<double>::identity()); },
+            "view overload accepted an invalid parent");
+        expect_throws_as<std::out_of_range>(
+            [&] {
+                model.add_body(
+                    "typed", 9, articulus::RevoluteJoint<double> { }, SE3<double>::identity());
+            },
+            "typed-joint overload accepted an invalid parent");
+        expect_model_unchanged_and_usable(model, 2, 1);
+
+        articulus::Model<double> empty;
+        expect_throws_as<std::out_of_range>(
+            [&] { empty.add_body("orphan", 0, revolute, SE3<double>::identity()); },
+            "body added to a model without a root");
+    }
+
+    void test_duplicate_and_empty_names()
+    {
+        articulus::Model<double> model = make_chain();
+        const auto revolute = JointModel<double>::revolute({ 0, 0, 1 });
+        expect_throws_as<std::invalid_argument>(
+            [&] { model.add_body("link", 0, revolute, SE3<double>::identity()); },
+            "duplicate body name");
+        expect_throws_as<std::invalid_argument>(
+            [&] { model.add_body("tool", 0, revolute, SE3<double>::identity()); },
+            "body named like an existing frame");
+        expect_throws_as<std::invalid_argument>(
+            [&] { model.add_body("", 0, revolute, SE3<double>::identity()); }, "empty body name");
+        expect_throws_as<std::invalid_argument>(
+            [&] { model.add_frame("tool", 1); }, "duplicate frame name");
+        expect_throws_as<std::invalid_argument>(
+            [&] { model.add_frame("link", 1); }, "frame named like an existing body");
+        expect_throws_as<std::invalid_argument>(
+            [&] { model.add_frame("", 1); }, "empty frame name");
+        expect_throws_as<std::out_of_range>(
+            [&] { model.add_frame("nowhere", 9); }, "frame attached to a missing body");
+        expect_throws_as<std::out_of_range>(
+            [&] { model.add_frame("nowhere", -1); }, "frame attached to a negative body");
+        expect_model_unchanged_and_usable(model, 2, 1);
+        expect(model.body_index("link") == 1, "name lookup damaged by rejected duplicate");
+    }
+
+    void test_single_root()
+    {
+        articulus::Model<double> model = make_chain();
+        expect_throws_as<std::logic_error>([&] { model.add_root("second"); }, "second root");
+        expect_throws_as<std::logic_error>(
+            [&] { model.add_free_floating_base("base"); }, "floating base on a non-empty model");
+        expect_model_unchanged_and_usable(model, 2, 1);
+    }
+
+    void test_joint_limits_and_dynamics()
+    {
+        articulus::Model<double> model = make_chain();
+        const auto revolute = JointModel<double>::revolute({ 0, 0, 1 });
+        const auto add
+            = [&](const articulus::JointInfo<double>& info, const JointModel<double>& joint) {
+                  model.add_body("candidate", 0, joint, SE3<double>::identity(),
+                      SpatialInertia<double> { }, info);
+              };
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+
+        const auto limited = [](double lower, double upper) {
+            articulus::JointInfo<double> info;
+            info.limits.has_position_limits = true;
+            info.limits.position_lower = lower;
+            info.limits.position_upper = upper;
+            return info;
+        };
+        expect_throws_as<std::invalid_argument>(
+            [&] { add(limited(1.0, -1.0), revolute); }, "lower limit above upper limit");
+        expect_throws_as<std::invalid_argument>(
+            [&] { add(limited(nan, 1.0), revolute); }, "NaN lower limit");
+        expect_throws_as<std::invalid_argument>(
+            [&] { add(limited(0.0, inf), revolute); }, "infinite upper limit");
+        expect_throws_as<std::invalid_argument>(
+            [&] { add(limited(-1.0, 1.0), JointModel<double>::so3()); },
+            "position limits on a multi-DoF joint");
+
+        articulus::JointInfo<double> info;
+        info.limits.has_velocity_limit = true;
+        info.limits.velocity = -1.0;
+        expect_throws_as<std::invalid_argument>(
+            [&] { add(info, revolute); }, "negative velocity limit");
+        info = { };
+        info.limits.has_effort_limit = true;
+        info.limits.effort = nan;
+        expect_throws_as<std::invalid_argument>(
+            [&] { add(info, revolute); }, "non-finite effort limit");
+        info = { };
+        info.has_damping = true;
+        info.damping = -0.5;
+        expect_throws_as<std::invalid_argument>([&] { add(info, revolute); }, "negative damping");
+        info = { };
+        info.has_friction = true;
+        info.friction = inf;
+        expect_throws_as<std::invalid_argument>(
+            [&] { add(info, revolute); }, "non-finite friction");
+        expect_model_unchanged_and_usable(model, 2, 1);
+    }
+
+    void test_gravity()
+    {
+        articulus::Model<double> model = make_chain();
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        expect_throws_as<std::invalid_argument>(
+            [&] { model.set_gravity({ 0.0, nan, -9.81 }); }, "NaN gravity");
+        expect_throws_as<std::invalid_argument>(
+            [&] { model.set_gravity({ std::numeric_limits<double>::infinity(), 0.0, 0.0 }); },
+            "infinite gravity");
+        expect(model.gravity().z == -9.81, "rejected gravity was applied");
+    }
+
+    void test_batch_state_size()
+    {
+        const articulus::Model<double> model = make_chain();
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::BatchState<double> state(model, -1); }, "negative batch size");
+    }
+
+    void run()
+    {
+        test_unknown_names();
+        test_joint_info_index();
+        test_invalid_parent();
+        test_duplicate_and_empty_names();
+        test_single_root();
+        test_joint_limits_and_dynamics();
+        test_gravity();
+        test_batch_state_size();
+    }
+
+} // namespace articulus_test::structural_core
+
+int main()
+{
+    std::cout << "runtime validation macro: " << ARTICULUS_ENABLE_RUNTIME_VALIDATION << '\n';
+    return articulus_test::run_tests("articulus structural tests (core)",
+        { { "model and batch-state structure", &articulus_test::structural_core::run } });
+}
