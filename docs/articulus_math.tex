@@ -583,7 +583,14 @@ For $\phi\in\R^3$, quaternion exponential is
   \left(\cos\frac{\theta}{2},\;
   \frac{\sin(\theta/2)}{\theta}\phi\right).
 \end{equation}
-Near zero, the scale is evaluated using a Taylor expansion. For a unit
+Near zero, the components are evaluated with the Taylor series
+$\cos\frac\theta2=1-\frac{\theta^2}{8}+\frac{\theta^4}{384}$ and
+$\frac{\sin(\theta/2)}{\theta}=\frac12-\frac{\theta^2}{48}+\frac{\theta^4}{3840}$;
+normalizing $(1,\phi/2)$ instead is only correct to $O(\theta^2)$ relative, which
+cost up to about $1500$ double $\epsilon$ just below the cutoff. Integration of a
+group-valued joint is the quaternion product $q\,\Exp_q(v\,dt)$, so the stored
+quaternion keeps the sign of its input (it is continuous in $dt$); converting a
+rotation matrix back to a quaternion would choose an arbitrary sign. For a unit
 quaternion $q=(w,r)$, the logarithm uses
 \begin{equation}
   \log_q(q)=2\frac{\operatorname{atan2}(\norm{r},w)}{\norm{r}}r,

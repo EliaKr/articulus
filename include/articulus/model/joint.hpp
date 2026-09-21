@@ -474,19 +474,33 @@ namespace articulus
                               : SpatialMotion<T> { Vec3<T> { }, unit_vector(column - 3) })
                 : SpatialMotion<T> { };
         }
+        // q_next = q * exp(v dt), computed as a quaternion product. The result
+        // stays on the same sheet of the quaternion double cover as q, so it is
+        // continuous in dt and matches SO3Joint::integrate and the SIMD backend;
+        // converting a rotation matrix back to a quaternion would pick an
+        // arbitrary sign (and cost more). The translation is q's translation
+        // plus R(q) J(w) p, with J applied to p without forming a matrix. One
+        // half-angle sine/cosine serves both the quaternion and the Jacobian.
         ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
         {
-            const SE3<T> next = pose(q)
-                * SE3<T>::exp(
-                    { { v[0] * dt, v[1] * dt, v[2] * dt }, { v[3] * dt, v[4] * dt, v[5] * dt } });
-            const Quaternion<T> rotation = next.rotation.quaternion();
-            q_next[0] = rotation.w;
-            q_next[1] = rotation.x;
-            q_next[2] = rotation.y;
-            q_next[3] = rotation.z;
-            q_next[4] = next.translation.x;
-            q_next[5] = next.translation.y;
-            q_next[6] = next.translation.z;
+            const Quaternion<T> current = Quaternion<T> { q[0], q[1], q[2], q[3] }.normalized();
+            const Vec3<T> angular { v[0] * dt, v[1] * dt, v[2] * dt };
+            const Vec3<T> linear { v[3] * dt, v[4] * dt, v[5] * dt };
+            const auto k = SO3<T>::template exp_coefficients<true, true>(angular.squared_norm());
+            const Vec3<T> first = angular.cross(linear);
+            const Vec3<T> second = angular.cross(first);
+            const Vec3<T> translation
+                = current.unit_matrix() * (linear + first * k.b + second * k.c);
+            const Quaternion<T> next = current
+                * Quaternion<T> { k.half_cosine, angular.x * k.half_sine_over_theta,
+                      angular.y * k.half_sine_over_theta, angular.z * k.half_sine_over_theta };
+            q_next[0] = next.w;
+            q_next[1] = next.x;
+            q_next[2] = next.y;
+            q_next[3] = next.z;
+            q_next[4] = q[4] + translation.x;
+            q_next[5] = q[5] + translation.y;
+            q_next[6] = q[6] + translation.z;
         }
         ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
         {

@@ -288,10 +288,42 @@ template <class T> void test_cuda_small_rotation_difference_accuracy()
     articulus_test::expect_small_rotation_result(difference, reference, "CUDA difference()");
 }
 
+// Device integration shares the scalar joint code, so it must give the same
+// quaternion coefficients (including the sign) as the long-double reference.
+template <class T> void test_cuda_integrate_matches_reference()
+{
+    constexpr int batch = 70;
+    const articulus::Model<T> model = articulus_test::make_small_rotation_model<T>();
+    const auto reference = articulus_test::make_integrate_case<T>(batch);
+    const std::size_t q_count = reference.q.size();
+    const std::size_t v_count = reference.v.size();
+
+    articulus::cuda::DeviceModel<T> device_model(model);
+    articulus::cuda::Batch<T> device_batch(
+        device_model, batch, articulus::cuda::LaunchConfig::automatic_config());
+    T* d_q = articulus::cuda::detail::allocate<T>(q_count);
+    T* d_v = articulus::cuda::detail::allocate<T>(v_count);
+    T* d_next = articulus::cuda::detail::allocate<T>(q_count);
+    articulus::cuda::detail::copy_to_device(d_q, reference.q.data(), q_count);
+    articulus::cuda::detail::copy_to_device(d_v, reference.v.data(), v_count);
+    articulus::cuda::integrate(device_model, device_batch, d_q, d_v, reference.dt, d_next);
+    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA integrate reference");
+    std::vector<T> next(q_count);
+    articulus::cuda::detail::check(
+        cudaMemcpy(next.data(), d_next, q_count * sizeof(T), cudaMemcpyDeviceToHost),
+        "CUDA integrate reference D2H");
+    cudaFree(d_q);
+    cudaFree(d_v);
+    cudaFree(d_next);
+    articulus_test::expect_integrate_result(next, reference, "CUDA integrate()");
+}
+
 void run_cuda_configuration_tests()
 {
     test_cuda_configuration_algorithms<float>();
     test_cuda_configuration_algorithms<double>();
     test_cuda_small_rotation_difference_accuracy<float>();
     test_cuda_small_rotation_difference_accuracy<double>();
+    test_cuda_integrate_matches_reference<float>();
+    test_cuda_integrate_matches_reference<double>();
 }

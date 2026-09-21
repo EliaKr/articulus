@@ -74,9 +74,15 @@ namespace articulus::simd::detail
         const P scale = sine / (P(T(2)) * safe_half_angle);
         const PackedQuaternion<T, Width> regular { math::cos(half_angle), tangent.x * scale,
             tangent.y * scale, tangent.z * scale };
-        const PackedQuaternion<T, Width> small_value
-            = packed_quaternion_normalized(PackedQuaternion<T, Width> {
-                P(T(1)), tangent.x * T(0.5), tangent.y * T(0.5), tangent.z * T(0.5) });
+        // Same series as Quaternion::exp: cos(theta/2) = 1 - theta^2/8 +
+        // theta^4/384 and sin(theta/2)/theta = 1/2 - theta^2/48 + theta^4/3840.
+        // Normalizing (1, tangent/2) instead is only right to O(theta^2)
+        // relative, which is up to ~300 double eps just below the cutoff.
+        const P theta_fourth = theta_squared * theta_squared;
+        const P small_scale = P(T(0.5)) - theta_squared / T(48) + theta_fourth / T(3840);
+        const PackedQuaternion<T, Width> small_value { P(T(1)) - theta_squared / T(8)
+                + theta_fourth / T(384),
+            tangent.x * small_scale, tangent.y * small_scale, tangent.z * small_scale };
         return select_quaternion(small, small_value, regular);
     }
 

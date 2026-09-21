@@ -23,11 +23,18 @@ namespace articulus
 
         ARTICULUS_HD static Quaternion exp(const Vec3<T>& tangent)
         {
-            const T half_angle = tangent.norm() * T(0.5);
-            if (half_angle * half_angle < math::constants<T>::small_angle_squared) {
-                return Quaternion(T(1), tangent.x * T(0.5), tangent.y * T(0.5), tangent.z * T(0.5))
-                    .normalized();
+            const T theta2 = tangent.squared_norm();
+            if (theta2 < math::constants<T>::small_angle_squared) {
+                // cos(theta/2) = 1 - theta^2/8 + theta^4/384 and
+                // sin(theta/2)/theta = 1/2 - theta^2/48 + theta^4/3840. (Normalizing
+                // (1, tangent/2) instead is only right to O(theta^2) relative, which
+                // is up to ~1500 double eps just below the cutoff.)
+                const T theta4 = theta2 * theta2;
+                const T scale = T(0.5) - theta2 / T(48) + theta4 / T(3840);
+                return { T(1) - theta2 / T(8) + theta4 / T(384), tangent.x * scale,
+                    tangent.y * scale, tangent.z * scale };
             }
+            const T half_angle = math::sqrt(theta2) * T(0.5);
             const T scale = math::sin(half_angle) / (T(2) * half_angle);
             return { math::cos(half_angle), tangent.x * scale, tangent.y * scale,
                 tangent.z * scale };
@@ -110,9 +117,11 @@ namespace articulus
             return { value.x * scale, value.y * scale, value.z * scale };
         }
 
-        ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3<T> matrix() const
+        // Rotation matrix of a quaternion that is already unit length; skips the
+        // normalization that matrix() performs.
+        ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3<T> unit_matrix() const
         {
-            const Quaternion value = normalized();
+            const Quaternion value = *this;
             const T xx = value.x * value.x;
             const T yy = value.y * value.y;
             const T zz = value.z * value.z;
@@ -133,6 +142,11 @@ namespace articulus
                 T(2) * (yz + wx),
                 T(1) - T(2) * (xx + yy),
             };
+        }
+
+        ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3<T> matrix() const
+        {
+            return normalized().unit_matrix();
         }
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE Quaternion operator*(const Quaternion& other) const

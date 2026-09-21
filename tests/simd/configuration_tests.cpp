@@ -3,12 +3,14 @@
 #include <articulus/algorithm/rnea.hpp>
 #include <articulus/simd.hpp>
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "../support/assertions.hpp"
@@ -313,6 +315,77 @@ namespace articulus_test::simd_configuration
         expect_small_rotation_result(difference, reference, "SIMD difference()");
     }
 
+    // The packed quaternion exponential must be accurate at every angle. Its
+    // small-angle branch once normalized (1, w/2), which is only right to
+    // O(theta^2): up to ~300 double eps just below the cutoff. The reference is an
+    // independent long-double sin/cos evaluation.
+    template <class T, int Width> void test_packed_quaternion_exp_accuracy()
+    {
+        using LD = long double;
+        using P = articulus::simd::Pack<T, Width>;
+        const LD eps = std::numeric_limits<T>::epsilon();
+        std::mt19937_64 generator(41);
+        std::uniform_real_distribution<double> uniform(-1.0, 1.0);
+        for (const double angle : { 1e-6, 1e-5, 3e-5, 6e-5, 1e-4, 1.2e-4, 2e-4, 1e-3, 1e-2, 0.0186,
+                 0.03, 0.05, 0.1, 1.0, 3.0 }) {
+            for (int trial = 0; trial < 50; ++trial) {
+                std::array<T, Width> x { };
+                std::array<T, Width> y { };
+                std::array<T, Width> z { };
+                for (int lane = 0; lane < Width; ++lane) {
+                    articulus::Vec3<double> axis { uniform(generator), uniform(generator),
+                        uniform(generator) };
+                    axis = axis.normalized();
+                    x[static_cast<std::size_t>(lane)] = static_cast<T>(axis.x * angle);
+                    y[static_cast<std::size_t>(lane)] = static_cast<T>(axis.y * angle);
+                    z[static_cast<std::size_t>(lane)] = static_cast<T>(axis.z * angle);
+                }
+                const auto q = articulus::simd::detail::packed_quaternion_exp<T, Width>(
+                    { P::load(x.data()), P::load(y.data()), P::load(z.data()) });
+                std::array<T, Width> w_out { };
+                std::array<T, Width> x_out { };
+                std::array<T, Width> y_out { };
+                std::array<T, Width> z_out { };
+                q.w.store(w_out.data());
+                q.x.store(x_out.data());
+                q.y.store(y_out.data());
+                q.z.store(z_out.data());
+                for (int lane = 0; lane < Width; ++lane) {
+                    const std::size_t i = static_cast<std::size_t>(lane);
+                    const LD wx = x[i];
+                    const LD wy = y[i];
+                    const LD wz = z[i];
+                    const LD theta = std::sqrt(wx * wx + wy * wy + wz * wz);
+                    const LD half = theta / 2;
+                    const LD expected[4] = { std::cos(half), wx * std::sin(half) / theta,
+                        wy * std::sin(half) / theta, wz * std::sin(half) / theta };
+                    const T actual[4] = { w_out[i], x_out[i], y_out[i], z_out[i] };
+                    for (int k = 0; k < 4; ++k) {
+                        expect(std::fabs(static_cast<LD>(actual[k]) - expected[k]) <= LD(8) * eps,
+                            "packed quaternion exp inaccurate (angle " + std::to_string(angle)
+                                + ")");
+                    }
+                }
+            }
+        }
+    }
+
+    // The packed integration must give the same quaternion coefficients as the
+    // long-double scalar reference for both representatives of each rotation and
+    // steps up to 5 rad. The scalar free-joint integrate once disagreed with the
+    // packed one on the sign in about 40% of states.
+    template <class T, int Width> void test_integrate_matches_reference()
+    {
+        const int batch = 2 * Width + 3;
+        const auto model = make_small_rotation_model<T>();
+        const auto reference = make_integrate_case<T>(batch);
+        articulus::simd::Workspace<T, Width> workspace(model, batch, 1);
+        std::vector<T> next(static_cast<std::size_t>(reference.nq) * batch);
+        articulus::simd::integrate(
+            model, workspace, reference.q.data(), reference.v.data(), reference.dt, next.data());
+        expect_integrate_result(next, reference, "SIMD integrate()");
+    }
+
     void run()
     {
         const articulus::Model<float> model = make_test_model<float>();
@@ -324,6 +397,14 @@ namespace articulus_test::simd_configuration
         test_small_rotation_difference_accuracy<float, 1>();
         test_small_rotation_difference_accuracy<double, articulus::simd::native_width_v<double>>();
         test_small_rotation_difference_accuracy<double, 1>();
+        test_packed_quaternion_exp_accuracy<float, articulus::simd::native_width_v<float>>();
+        test_packed_quaternion_exp_accuracy<double, articulus::simd::native_width_v<double>>();
+        test_packed_quaternion_exp_accuracy<float, 1>();
+        test_packed_quaternion_exp_accuracy<double, 1>();
+        test_integrate_matches_reference<float, articulus::simd::native_width_v<float>>();
+        test_integrate_matches_reference<float, 1>();
+        test_integrate_matches_reference<double, articulus::simd::native_width_v<double>>();
+        test_integrate_matches_reference<double, 1>();
     }
 
 } // namespace articulus_test::simd_configuration

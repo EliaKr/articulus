@@ -472,6 +472,166 @@ namespace articulus_test::property_manifold
         expect_small_rotation_result(difference, reference, "scalar difference()");
     }
 
+    // Quaternion::exp must be accurate at every angle. Its small-angle branch
+    // once normalized (1, w/2), which is only correct to O(theta^2): up to ~1500
+    // double eps (and ~20 float eps) just below the cutoff. The reference is an
+    // independent long-double sin/cos evaluation.
+    template <class T> void test_quaternion_exp_accuracy()
+    {
+        using LD = long double;
+        const LD eps = std::numeric_limits<T>::epsilon();
+        Random random(31);
+        for (const double angle : { 1e-6, 1e-5, 3e-5, 6e-5, 1e-4, 1.2e-4, 2e-4, 2.4e-4, 1e-3, 1e-2,
+                 0.0186, 0.03, 0.037, 0.05, 0.1, 1.0, 3.0 }) {
+            for (int trial = 0; trial < 100; ++trial) {
+                const articulus::Vec3<double> axis = random.axis();
+                const articulus::Vec3<T> w { static_cast<T>(axis.x * angle),
+                    static_cast<T>(axis.y * angle), static_cast<T>(axis.z * angle) };
+                const LD wx = w.x;
+                const LD wy = w.y;
+                const LD wz = w.z;
+                const LD theta = std::sqrt(wx * wx + wy * wy + wz * wz);
+                const LD half = theta / 2;
+                const LD expected[4] = { std::cos(half), wx * std::sin(half) / theta,
+                    wy * std::sin(half) / theta, wz * std::sin(half) / theta };
+                const articulus::Quaternion<T> q = articulus::Quaternion<T>::exp(w);
+                const T actual[4] = { q.w, q.x, q.y, q.z };
+                for (int i = 0; i < 4; ++i) {
+                    expect(std::fabs(static_cast<LD>(actual[i]) - expected[i]) <= LD(8) * eps,
+                        "Quaternion::exp inaccurate (angle " + std::to_string(angle) + ")");
+                }
+            }
+        }
+    }
+
+    // Free-joint integration is q * exp(v dt) as a quaternion product. It must
+    //  - stay on q's own sign, so trajectories are continuous (it once went
+    //    through a rotation matrix and back, which picks an arbitrary sign: 9 flips
+    //    in 2000 steps, and -identity came back as +identity),
+    //  - agree with SO3Joint::integrate on the rotation part,
+    //  - represent the same pose as pose(q) * SE3::exp(v dt) for any step size,
+    //  - not let the stored norm drift.
+    template <class T> void test_se3_integrate_convention()
+    {
+        using LD = long double;
+        const T eps = std::numeric_limits<T>::epsilon();
+        articulus::SE3Joint<T> free_joint;
+        articulus::SO3Joint<T> spherical_joint;
+
+        // Continuity along a long trajectory (about 60 rad in total).
+        {
+            T q[7] = { 1, 0, 0, 0, 0, 0, 0 };
+            T next[7];
+            const T v[6] = { 0, 0, 3, T(0.1), 0, 0 };
+            for (int step = 0; step < 2000; ++step) {
+                free_joint.integrate(q, v, T(0.01), next);
+                const T dot = q[0] * next[0] + q[1] * next[1] + q[2] * next[2] + q[3] * next[3];
+                expect(dot > T(0), "free-joint quaternion flipped sign along a trajectory");
+                const T norm
+                    = next[0] * next[0] + next[1] * next[1] + next[2] * next[2] + next[3] * next[3];
+                expect(std::fabs(norm - T(1)) < T(20) * eps, "free-joint quaternion norm drifted");
+                for (int i = 0; i < 7; ++i) {
+                    q[i] = next[i];
+                }
+            }
+        }
+
+        // -identity is the same rotation as identity; a small step must not
+        // change which representative is stored.
+        {
+            const T q[7] = { -1, 0, 0, 0, 0, 0, 0 };
+            const T v[6] = { 0, 0, T(0.01), 0, 0, 0 };
+            T next[7];
+            free_joint.integrate(q, v, T(1), next);
+            expect(
+                next[0] < T(-0.99), "free-joint integrate changed the quaternion representative");
+        }
+
+        Random random(77);
+        for (const double angle :
+            { 1e-6, 3e-5, 1e-4, 2e-4, 1e-3, 0.03, 0.1, 1.0, 3.0, 3.14159, 4.0, 6.0 }) {
+            for (int trial = 0; trial < 100; ++trial) {
+                const double sign = trial % 2 == 0 ? 1.0 : -1.0;
+                const articulus::Quaternion<double> start
+                    = articulus::Quaternion<double>::exp(random.vector(-2.0, 2.0));
+                const articulus::Vec3<double> axis = random.axis();
+                const T q[7] = { static_cast<T>(sign * start.w), static_cast<T>(sign * start.x),
+                    static_cast<T>(sign * start.y), static_cast<T>(sign * start.z),
+                    static_cast<T>(random.uniform(-1, 1)), static_cast<T>(random.uniform(-1, 1)),
+                    static_cast<T>(random.uniform(-1, 1)) };
+                const T v[6] = { static_cast<T>(axis.x * angle), static_cast<T>(axis.y * angle),
+                    static_cast<T>(axis.z * angle), static_cast<T>(random.uniform(-1, 1)),
+                    static_cast<T>(random.uniform(-1, 1)), static_cast<T>(random.uniform(-1, 1)) };
+                T next[7];
+                free_joint.integrate(q, v, T(1), next);
+                const std::string where = " (angle " + std::to_string(angle) + ")";
+
+                // The rotation part is exactly what SO3Joint produces.
+                T spherical_next[4];
+                spherical_joint.integrate(q, v, T(1), spherical_next);
+                for (int i = 0; i < 4; ++i) {
+                    expect(std::fabs(next[i] - spherical_next[i]) <= T(8) * eps,
+                        "free-joint rotation differs from SO3Joint::integrate" + where);
+                }
+
+                // The same pose as pose(q) * exp(v), in long double.
+                LD q_ld[7];
+                for (int i = 0; i < 7; ++i) {
+                    q_ld[i] = static_cast<LD>(q[i]);
+                }
+                const articulus::SE3<LD> reference = articulus::SE3Joint<LD> { }.pose(q_ld)
+                    * articulus::SE3<LD>::exp({ { static_cast<LD>(v[0]), static_cast<LD>(v[1]),
+                                                    static_cast<LD>(v[2]) },
+                        { static_cast<LD>(v[3]), static_cast<LD>(v[4]), static_cast<LD>(v[5]) } });
+                LD next_ld[7];
+                for (int i = 0; i < 7; ++i) {
+                    next_ld[i] = static_cast<LD>(next[i]);
+                }
+                const articulus::SE3<LD> actual = articulus::SE3Joint<LD> { }.pose(next_ld);
+                const LD bound = LD(8) * eps;
+                for (int i = 0; i < 9; ++i) {
+                    expect(
+                        std::fabs(actual.rotation.matrix().v[i] - reference.rotation.matrix().v[i])
+                            <= bound,
+                        "free-joint integrate rotation differs from pose composition" + where);
+                }
+                expect(std::fabs(actual.translation.x - reference.translation.x) <= bound * 4
+                        && std::fabs(actual.translation.y - reference.translation.y) <= bound * 4
+                        && std::fabs(actual.translation.z - reference.translation.z) <= bound * 4,
+                    "free-joint integrate translation differs from pose composition" + where);
+            }
+        }
+    }
+
+    // The same convention through the public configuration API, for a free and a
+    // planar joint, with both quaternion representatives and steps up to 5 rad.
+    template <class T> void test_integrate_matches_long_double()
+    {
+        const int batch = 32;
+        const auto model = make_small_rotation_model<T>();
+        const auto reference = make_integrate_case<T>(batch);
+        std::vector<T> next(static_cast<std::size_t>(reference.nq) * batch);
+        for (int robot = 0; robot < batch; ++robot) {
+            std::vector<T> q(static_cast<std::size_t>(reference.nq));
+            std::vector<T> v(static_cast<std::size_t>(reference.nv));
+            std::vector<T> out(static_cast<std::size_t>(reference.nq));
+            for (int c = 0; c < reference.nq; ++c) {
+                q[static_cast<std::size_t>(c)]
+                    = reference.q[static_cast<std::size_t>(c) * batch + robot];
+            }
+            for (int c = 0; c < reference.nv; ++c) {
+                v[static_cast<std::size_t>(c)]
+                    = reference.v[static_cast<std::size_t>(c) * batch + robot];
+            }
+            articulus::integrate(model, q.data(), v.data(), reference.dt, out.data());
+            for (int c = 0; c < reference.nq; ++c) {
+                next[static_cast<std::size_t>(c) * batch + robot]
+                    = out[static_cast<std::size_t>(c)];
+            }
+        }
+        expect_integrate_result(next, reference, "scalar integrate()");
+    }
+
     void test_spatial_identities()
     {
         using T = double;
@@ -647,6 +807,12 @@ namespace articulus_test::property_manifold
         test_small_angle_accuracy<double>();
         test_small_rotation_difference_accuracy<float>();
         test_small_rotation_difference_accuracy<double>();
+        test_quaternion_exp_accuracy<float>();
+        test_quaternion_exp_accuracy<double>();
+        test_se3_integrate_convention<float>();
+        test_se3_integrate_convention<double>();
+        test_integrate_matches_long_double<float>();
+        test_integrate_matches_long_double<double>();
         test_spatial_identities();
         test_joint_manifold_properties();
     }

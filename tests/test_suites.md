@@ -154,6 +154,21 @@ Source: [`core/property/manifold_tests.cpp`](core/property/manifold_tests.cpp)
   through the public `difference()` API for a free joint and a planar joint whose
   relative rotation sweeps 1e-4 to 0.3 rad (inputs from
   `support/small_rotation_case.hpp`, shared with the SIMD and CUDA suites).
+- `test_quaternion_exp_accuracy` (`float` and `double`) checks `Quaternion::exp`
+  against an independent long-double sin/cos evaluation for angles from 1e-6 to 3
+  rad, including 3e-5 to 2.4e-4 and near the small-angle cutoff. The small-angle
+  branch once normalized `(1, w/2)`, which is only correct to O(theta^2): up to
+  ~1500 double eps.
+- `test_se3_integrate_convention` (`float` and `double`) checks free-joint
+  integration: no quaternion sign flip along a 2000-step, ~60 rad trajectory;
+  `-identity` stays `-identity` after a small step; the rotation part equals
+  `SO3Joint::integrate` coefficient for coefficient; the pose equals
+  `pose(q) * SE3::exp(v dt)` (in long double) for steps from 1e-6 to 6 rad and
+  both quaternion signs; and the stored norm stays within a few eps.
+- `test_integrate_matches_long_double` runs the public `integrate()` on a free,
+  a planar, and a spherical joint (both quaternion representatives, steps up to 5
+  rad) and compares every coefficient, including the quaternion signs, with the
+  same algorithm in long double.
 - `test_se3_float_log_edges` specifically checks numerical stability of the SE(3)
   logarithm for `float` at small and near-π rotations.
 - `test_spatial_identities` verifies randomized spatial-transform composition,
@@ -194,6 +209,12 @@ Source: [`simd/configuration_tests.cpp`](simd/configuration_tests.cpp)
   difference, distance, zero, neutral, random configuration, and validity
   operations with scalar references across mixed Euclidean and manifold joints,
   including tail batches and branch-cut rotations.
+- `test_packed_quaternion_exp_accuracy` checks the packed quaternion exponential
+  against an independent long-double evaluation from 1e-6 to 3 rad (its small-angle
+  branch was off by up to ~300 double eps).
+- `test_integrate_matches_reference` checks packed integration of a free, planar,
+  and spherical joint against the long-double scalar reference, coefficient for
+  coefficient (so a quaternion sign disagreement with the scalar path fails).
 - `test_small_rotation_difference_accuracy` checks that the packed SE(3)/SE(2)
   logarithms are within 8 eps of a long-double reference (the code is within ~3)
   for relative rotations of 1e-4 to 0.3 rad, at native width and width 1, for
@@ -299,6 +320,9 @@ Source: [`cuda/configuration_tests.cu`](cuda/configuration_tests.cu)
 - `test_cuda_configuration_algorithms` compares CUDA integration, interpolation,
   difference, distance, zero, neutral, random configuration, and validity
   operations with scalar references for mixed joint/manifold batches.
+- `test_cuda_integrate_matches_reference` checks device integration of a free,
+  planar, and spherical joint against the long-double reference, quaternion signs
+  included, for a 70-robot batch.
 - `test_cuda_small_rotation_difference_accuracy` runs the same accuracy check on
   the device for a 70-robot batch (more than one block), `float` and `double`.
 

@@ -157,6 +157,18 @@ The tangent is expressed in the joint’s current/body coordinates. `SE(2)` and
 `SE(3)` use their corresponding group exponential and logarithm, including the
 translational Jacobian coupling. Scalar translational joints are additive.
 
+For `SO(3)` and `SE(3)` joints the increment is a quaternion product, so the
+result stays on the same sign of the quaternion as the input: `q_next` tends to
+`q`, not to `-q`, as `dt` goes to zero, a trajectory never flips sign, and a
+configuration stored as `-q` stays stored as `-q`. Scalar, SIMD and CUDA agree on
+this, coefficient for coefficient, so raw `q` values can be compared or logged
+across backends. (`SE3` integration once converted a rotation matrix back to a
+quaternion, which picks an arbitrary sign and disagreed with SIMD on the sign in
+about 40% of random states.) The stored norm does not drift: each call
+normalizes its input, so the result is unit to within a few eps. `SE3`
+integration is `t + R(q) J(w) p` for the translation with `J` applied directly,
+and shares one half-angle sine/cosine with the quaternion increment.
+
 `SO(2)` logarithms and the `ContinuousRotationJoint` scalar configuration are
 principal angles in `[-pi, pi]`. A continuous joint can therefore be integrated
 through any number of turns without an unbounded stored configuration; crossing

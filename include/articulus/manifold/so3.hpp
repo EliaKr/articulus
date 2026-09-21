@@ -29,26 +29,36 @@ namespace articulus
         // sin(theta) as 2 sin(theta/2) cos(theta/2). Sharing the half-angle
         // values lets SE3::exp, which needs the exponential and the Jacobian,
         // call the sine/cosine once. `c` is only computed when requested.
+        //
+        // The same half-angle values give the unit quaternion exp(w) =
+        // (half_cosine, w * half_sine_over_theta), with half_cosine =
+        // cos(theta/2) and half_sine_over_theta = sin(theta/2) / theta; they
+        // are only computed when WithQuaternion is set (SE3Joint::integrate).
         struct ExpCoefficients
         {
             T a;
             T b;
             T c;
+            T half_cosine;
+            T half_sine_over_theta;
         };
 
-        template <bool WithJacobianTerm>
+        template <bool WithJacobianTerm, bool WithQuaternion = false>
         ARTICULUS_HD static ExpCoefficients exp_coefficients(T theta2)
         {
             if (theta2 < math::constants<T>::small_angle_squared) {
                 return { T(1) - theta2 / T(6), T(0.5) - theta2 / T(24),
-                    WithJacobianTerm ? T(1) / T(6) - theta2 / T(120) : T(0) };
+                    WithJacobianTerm ? T(1) / T(6) - theta2 / T(120) : T(0),
+                    WithQuaternion ? T(1) - theta2 / T(8) : T(0),
+                    WithQuaternion ? T(0.5) - theta2 / T(48) : T(0) };
             }
             const T theta = math::sqrt(theta2);
             const T half_sine = math::sin(theta * T(0.5));
             const T half_cosine = math::cos(theta * T(0.5));
             const T sine = T(2) * half_sine * half_cosine;
             return { sine / theta, T(2) * half_sine * half_sine / theta2,
-                WithJacobianTerm ? (theta - sine) / (theta2 * theta) : T(0) };
+                WithJacobianTerm ? (theta - sine) / (theta2 * theta) : T(0),
+                WithQuaternion ? half_cosine : T(0), WithQuaternion ? half_sine / theta : T(0) };
         }
 
         // exp(w) from the coefficients a and b of exp_coefficients.
