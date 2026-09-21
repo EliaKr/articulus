@@ -12,6 +12,8 @@
 namespace articulus::simd::detail
 {
 
+    template <class T, int Width> struct KinematicsContext;
+
     template <class T, int Width> using SimdPack = Pack<T, Width>;
 
     template <class T, int Width> Mat3<SimdPack<T, Width>> pack_matrix(const Mat3<T>& matrix)
@@ -148,49 +150,12 @@ namespace articulus::simd::detail
     }
 
     template <class T, int Width>
-    void compute_kinematics_body(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        int packed_robot, int body)
-    {
-        const int batch_size = workspace.batch_size();
-        const int base = packed_robot * Width;
-        const int qi = model.q_index()[body];
-        Pack<T, Width> joint_q[7] { };
-        if (qi >= 0) {
-            for (int coordinate = 0; coordinate < model.joint_models()[body].nq(); ++coordinate) {
-                joint_q[coordinate]
-                    = load_coordinate<T, Width>(q, qi + coordinate, batch_size, base);
-            }
-        }
-
-        const auto joint_pose = std::visit(
-            [&](const auto& joint) { return packed_joint_pose<T, Width>(joint, joint_q); },
-            model.joint_models()[body].model);
-        const SE3<Pack<T, Width>> local = workspace.Xtree_data()[body] * joint_pose;
-        const std::size_t index = workspace.body_index(body, packed_robot);
-        workspace.Xup_data()[index] = SpatialTransform<Pack<T, Width>>::from_pose(local);
-        const int parent = model.parent()[body];
-        workspace.pose_data()[index] = parent >= 0
-            ? workspace.pose_data()[workspace.body_index(parent, packed_robot)] * local
-            : local;
-    }
-
-    template <class T, int Width>
-    void compute_kinematics_path_body(const Model<T>& model, Workspace<T, Width>& workspace,
-        const T* q, int packed_robot, int body)
-    {
-        const int parent = model.parent()[body];
-        if (parent >= 0) {
-            compute_kinematics_path_body(model, workspace, q, packed_robot, parent);
-        }
-        compute_kinematics_body(model, workspace, q, packed_robot, body);
-    }
-
-    template <class T, int Width>
     void compute_kinematics_path(
         const Model<T>& model, Workspace<T, Width>& workspace, const T* q, int body)
     {
         workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-            compute_kinematics_path_body(model, workspace, q, packed_robot, body);
+            KinematicsContext<T, Width> context { model, workspace, q, packed_robot };
+            articulus::detail::algorithm_core::forward_kinematics_path(context, body);
         });
     }
 
@@ -212,33 +177,5 @@ namespace articulus::simd::detail
             q, static_cast<std::size_t>(model.nq()) * workspace.batch_size(), "q input");
     }
 #endif
-
-    template <class T, int Width>
-    void compute_dynamics_kinematics(
-        const Model<T>& model, Workspace<T, Width>& workspace, const T* q)
-    {
-        const int batch_size = workspace.batch_size();
-        const int packed_batch_size = workspace.packed_batch_size();
-        workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
-            const int base = packed_robot * Width;
-            for (int body = 0; body < model.num_bodies(); ++body) {
-                const int qi = model.q_index()[body];
-                Pack<T, Width> joint_q[7] { };
-                if (qi >= 0) {
-                    for (int coordinate = 0; coordinate < model.joint_models()[body].nq();
-                        ++coordinate) {
-                        joint_q[coordinate]
-                            = load_coordinate<T, Width>(q, qi + coordinate, batch_size, base);
-                    }
-                }
-                const auto joint_pose = std::visit(
-                    [&](const auto& joint) { return packed_joint_pose<T, Width>(joint, joint_q); },
-                    model.joint_models()[body].model);
-                const std::size_t index = workspace.body_index(body, packed_robot);
-                workspace.Xup_data()[index] = SpatialTransform<Pack<T, Width>>::compose(
-                    workspace.Xtree_transform_data()[body], joint_pose);
-            }
-        });
-    }
 
 } // namespace articulus::simd::detail

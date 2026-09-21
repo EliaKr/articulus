@@ -1,0 +1,267 @@
+#pragma once
+
+#include <articulus/algorithm/detail/core/motion.hpp>
+#include <articulus/algorithm/detail/joint_space.hpp>
+#include <articulus/batch/batch.hpp>
+
+namespace articulus::cuda::detail
+{
+
+    template <class T> struct DynamicsContext
+    {
+        using value_type = T;
+
+        ModelView<T> model;
+        BatchWorkspaceView<T> workspace;
+        const T* v_input;
+        const T* a_input;
+        int environment;
+        const SpatialForce<T>* external_forces;
+        T* tau_output;
+        const T* tau_input;
+        T* acceleration_output;
+
+        __device__ int body_count() const { return model.njoints; }
+        __device__ int frame_count() const { return model.nframes; }
+        __device__ int parent(int body) const { return model.parent[body]; }
+        __device__ int frame_parent(int frame) const { return model.frames[frame].parent_body; }
+
+        __device__ SpatialTransform<T>& xup(int body)
+        {
+            return workspace
+                .Xup[static_cast<std::size_t>(body) * workspace.batch_size + environment];
+        }
+
+        __device__ SpatialMotion<T>& velocity(int body)
+        {
+            return workspace.v[static_cast<std::size_t>(body) * workspace.batch_size + environment];
+        }
+
+        __device__ SpatialMotion<T>& acceleration(int body)
+        {
+            return workspace.a[static_cast<std::size_t>(body) * workspace.batch_size + environment];
+        }
+
+        __device__ SpatialMotion<T>& c(int body)
+        {
+            return workspace.c[static_cast<std::size_t>(body) * workspace.batch_size + environment];
+        }
+
+        __device__ SpatialForce<T>& force(int body)
+        {
+            return workspace.f[static_cast<std::size_t>(body) * workspace.batch_size + environment];
+        }
+
+        __device__ SpatialInertia<T> inertia(int body) const { return model.inertia[body]; }
+        __device__ SpatialMatrix6<T> inertia_matrix(int body) const
+        {
+            return model.inertia_matrix[body];
+        }
+
+        __device__ SpatialMatrix6<T>& articulated_inertia(int body)
+        {
+            return workspace
+                .articulated_inertia[static_cast<std::size_t>(body) * workspace.batch_size
+                    + environment];
+        }
+
+        __device__ void set_articulated_inertia(int body, const SpatialMatrix6<T>& value)
+        {
+            articulated_inertia(body) = value;
+        }
+
+        __device__ SpatialForce<T>& articulated_bias(int body)
+        {
+            return workspace.articulated_bias[static_cast<std::size_t>(body) * workspace.batch_size
+                + environment];
+        }
+
+        __device__ void set_articulated_bias(int body, const SpatialForce<T>& value)
+        {
+            articulated_bias(body) = value;
+        }
+
+        __device__ SpatialForce<T>& articulated_U(int body, int column)
+        {
+            return workspace
+                .articulated_U[(static_cast<std::size_t>(body) * 6 + column) * workspace.batch_size
+                    + environment];
+        }
+
+        __device__ void set_articulated_U(int body, int column, const SpatialForce<T>& value)
+        {
+            articulated_U(body, column) = value;
+        }
+
+        __device__ T articulated_u(int body, int column) const
+        {
+            return workspace
+                .articulated_u[(static_cast<std::size_t>(body) * 6 + column) * workspace.batch_size
+                    + environment];
+        }
+
+        __device__ void set_articulated_u(int body, int column, T value)
+        {
+            workspace
+                .articulated_u[(static_cast<std::size_t>(body) * 6 + column) * workspace.batch_size
+                    + environment] = value;
+        }
+
+        __device__ T articulated_D_factor(int body, int row, int column) const
+        {
+            return workspace
+                .articulated_D_factor[(static_cast<std::size_t>(body) * 36 + row * 6 + column)
+                        * workspace.batch_size
+                    + environment];
+        }
+
+        __device__ void set_articulated_D_factor(int body, int row, int column, T value)
+        {
+            workspace.articulated_D_factor[(static_cast<std::size_t>(body) * 36 + row * 6 + column)
+                    * workspace.batch_size
+                + environment] = value;
+        }
+
+        __device__ T articulated_D_inverse_scalar(int body) const
+        {
+            return workspace
+                .articulated_D_inverse_scalar[static_cast<std::size_t>(body) * workspace.batch_size
+                    + environment];
+        }
+
+        __device__ void set_articulated_D_inverse_scalar(int body, T value)
+        {
+            workspace
+                .articulated_D_inverse_scalar[static_cast<std::size_t>(body) * workspace.batch_size
+                    + environment] = value;
+        }
+
+        __device__ int joint_dimension(int body) const { return model.joint_nv[body]; }
+        __device__ int velocity_index(int body) const { return model.v_index[body]; }
+
+        __device__ T tau(int body, int column) const
+        {
+            const int vi = model.v_index[body];
+            return vi >= 0 ? tau_input[(vi + column) * workspace.batch_size + environment] : T(0);
+        }
+
+        __device__ void store_acceleration(int body, int column, T value)
+        {
+            const int vi = model.v_index[body];
+            if (vi >= 0) {
+                acceleration_output[(vi + column) * workspace.batch_size + environment] = value;
+            }
+        }
+
+        __device__ void reset_aba_joint(int body)
+        {
+            const int dimension = joint_dimension(body);
+            for (int row = 0; row < dimension; ++row) {
+                for (int column = 0; column < dimension; ++column) {
+                    set_articulated_D_factor(body, row, column, T(0));
+                }
+                set_articulated_U(body, row, SpatialForce<T> { });
+                set_articulated_u(body, row, T(0));
+            }
+            set_articulated_D_inverse_scalar(body, T(0));
+        }
+
+        __device__ bool valid_joint_inertia(T value) const
+        {
+            const T magnitude = value < T(0) ? -value : value;
+            const T tolerance
+                = math::constants<T>::epsilon * (magnitude > T(1) ? magnitude : T(1)) * T(128);
+            return value > tolerance;
+        }
+
+        __device__ bool factor_joint_matrix(const T* matrix, int dimension, T* factor) const
+        {
+            T scale = T(0);
+            for (int row = 0; row < dimension; ++row) {
+                for (int column = 0; column < dimension; ++column) {
+                    const T magnitude = matrix[row * 6 + column] < T(0) ? -matrix[row * 6 + column]
+                                                                        : matrix[row * 6 + column];
+                    if (magnitude > scale) {
+                        scale = magnitude;
+                    }
+                }
+            }
+            const T tolerance
+                = math::constants<T>::epsilon * (scale > T(1) ? scale : T(1)) * T(128);
+            return articulus::detail::cholesky_factor(
+                matrix, dimension, factor, [](T value) { return math::sqrt(value); },
+                [tolerance](T value) { return value > tolerance; });
+        }
+
+        __device__ void handle_aba_failure(int body) const
+        {
+            const int vi = model.v_index[body];
+            if (vi >= 0) {
+                for (int column = 0; column < model.joint_nv[body]; ++column) {
+                    acceleration_output[(vi + column) * workspace.batch_size + environment]
+                        = T(0) / T(0);
+                }
+            }
+        }
+
+        __device__ SpatialMotion<T> joint_subspace(int body, int column) const
+        {
+            return model.joint_subspaces[body * 6 + column];
+        }
+
+        __device__ SpatialMotion<T> joint_motion(int body, const T* input) const
+        {
+            SpatialMotion<T> result;
+            const int vi = model.v_index[body];
+            if (vi >= 0) {
+                const SpatialMotion<T>* subspaces = model.joint_subspaces + body * 6;
+                for (int column = 0; column < model.joint_nv[body]; ++column) {
+                    result += subspaces[column]
+                        * input[(vi + column) * workspace.batch_size + environment];
+                }
+            }
+            return result;
+        }
+
+        __device__ SpatialMotion<T> joint_velocity(int body) const
+        {
+            return joint_motion(body, v_input);
+        }
+
+        __device__ SpatialMotion<T> joint_acceleration(int body) const
+        {
+            return joint_motion(body, a_input);
+        }
+
+        __device__ SpatialForce<T> external_force(int body) const
+        {
+            return external_forces != nullptr
+                ? external_forces[static_cast<std::size_t>(body) * workspace.batch_size
+                      + environment]
+                : SpatialForce<T> { };
+        }
+
+        __device__ void store_torque(int body, int column, T value)
+        {
+            tau_output[(model.v_index[body] + column) * workspace.batch_size + environment] = value;
+        }
+
+        __device__ SpatialTransform<T> frame_transform(int frame) const
+        {
+            return model.frames[frame].Xframe;
+        }
+
+        __device__ SpatialMotion<T>& frame_velocity(int frame)
+        {
+            return workspace
+                .frame_v[static_cast<std::size_t>(frame) * workspace.batch_size + environment];
+        }
+
+        __device__ SpatialMotion<T>& frame_acceleration(int frame)
+        {
+            return workspace
+                .frame_a[static_cast<std::size_t>(frame) * workspace.batch_size + environment];
+        }
+    };
+
+} // namespace articulus::cuda::detail

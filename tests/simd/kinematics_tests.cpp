@@ -371,6 +371,25 @@ namespace articulus_test::simd_kinematics
                 tolerance, "SIMD split world frame velocity mismatch");
         }
 
+        const int target_frame = model.num_frames() - 1;
+        std::vector<articulus::SpatialMotion<T>> target_frame_velocities(batch_size);
+        articulus::simd::frame_velocity(model, workspace, target_frame,
+            target_frame_velocities.data(), articulus::ReferenceFrame::Local);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            expect_motion_near(target_frame_velocities[environment],
+                expected_frame_velocities_local[static_cast<std::size_t>(target_frame) * batch_size
+                    + environment],
+                tolerance, "SIMD target frame velocity mismatch");
+        }
+        articulus::simd::frame_velocity(model, workspace, target_frame,
+            target_frame_velocities.data(), articulus::ReferenceFrame::World);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            expect_motion_near(target_frame_velocities[environment],
+                expected_frame_velocities_world[static_cast<std::size_t>(target_frame) * batch_size
+                    + environment],
+                tolerance, "SIMD target world frame velocity mismatch");
+        }
+
         articulus::simd::forward_frame_accelerations(model, workspace, q.data(), v.data(), a.data(),
             actual_bodies.data(), actual_frames.data(), articulus::ReferenceFrame::Local);
         for (std::size_t index = 0; index < body_count; ++index) {
@@ -404,6 +423,26 @@ namespace articulus_test::simd_kinematics
         for (std::size_t index = 0; index < frame_count; ++index) {
             expect_motion_near(actual_frames[index], expected_frame_accelerations_world[index],
                 tolerance, "SIMD world frame acceleration mismatch");
+        }
+
+        std::vector<articulus::SpatialMotion<T>> target_frame_accelerations(batch_size);
+        articulus::simd::frame_acceleration(model, workspace, target_frame,
+            target_frame_accelerations.data(), articulus::ReferenceFrame::Local);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            expect_motion_near(target_frame_accelerations[environment],
+                expected_frame_accelerations_local[static_cast<std::size_t>(target_frame)
+                        * batch_size
+                    + environment],
+                tolerance, "SIMD target frame acceleration mismatch");
+        }
+        articulus::simd::frame_acceleration(model, workspace, target_frame,
+            target_frame_accelerations.data(), articulus::ReferenceFrame::World);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            expect_motion_near(target_frame_accelerations[environment],
+                expected_frame_accelerations_world[static_cast<std::size_t>(target_frame)
+                        * batch_size
+                    + environment],
+                tolerance, "SIMD target world frame acceleration mismatch");
         }
 
         articulus::simd::forward_accelerations(model, workspace, q.data(), v.data(), a.data(),
@@ -467,6 +506,15 @@ namespace articulus_test::simd_kinematics
                 tolerance, "SIMD Batch split world frame velocity mismatch");
         }
 
+        articulus::simd::frame_velocity(model, batch, target_frame, target_frame_velocities.data(),
+            articulus::ReferenceFrame::Local);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            expect_motion_near(target_frame_velocities[environment],
+                expected_frame_velocities_local[static_cast<std::size_t>(target_frame) * batch_size
+                    + environment],
+                tolerance, "SIMD Batch target frame velocity mismatch");
+        }
+
         articulus::simd::forward_frame_accelerations(model, batch);
         batch.download_body_accelerations(downloaded_bodies, articulus::ReferenceFrame::World);
         batch.download_frame_accelerations(downloaded_frames, articulus::ReferenceFrame::World);
@@ -503,6 +551,16 @@ namespace articulus_test::simd_kinematics
         for (std::size_t index = 0; index < frame_count; ++index) {
             expect_motion_near(split_batch_frames[index], expected_frame_accelerations_world[index],
                 tolerance, "SIMD Batch split world frame acceleration mismatch");
+        }
+
+        articulus::simd::frame_acceleration(model, batch, target_frame,
+            target_frame_accelerations.data(), articulus::ReferenceFrame::World);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            expect_motion_near(target_frame_accelerations[environment],
+                expected_frame_accelerations_world[static_cast<std::size_t>(target_frame)
+                        * batch_size
+                    + environment],
+                tolerance, "SIMD Batch target world frame acceleration mismatch");
         }
     }
 

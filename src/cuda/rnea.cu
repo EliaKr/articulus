@@ -1,6 +1,10 @@
 #include <articulus/algorithm/cuda/rnea.hpp>
 
+#include <articulus/algorithm/detail/core/rnea.hpp>
+
 #include "detail/dynamics.hpp"
+#include "detail/dynamics_context.hpp"
+#include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
 
 namespace articulus::cuda
@@ -17,67 +21,12 @@ namespace articulus::cuda
                 return;
             }
 
-            for (int i = 0; i < model.njoints; ++i) {
-                const std::size_t index = static_cast<std::size_t>(i) * workspace.batch_size + env;
-                const int qi = model.q_index[i];
-                T joint_q[7] { };
-                if (qi >= 0) {
-                    for (int coordinate = 0; coordinate < model.joint_nq[i]; ++coordinate) {
-                        joint_q[coordinate] = q[(qi + coordinate) * workspace.batch_size + env];
-                    }
-                }
-                const SE3<T> motion = model.joint_models[i].pose(joint_q);
-                workspace.Xup[index] = SpatialTransform<T>::compose(model.Xtree[i], motion);
-                const int parent = model.parent[i];
-
-                const int vi = model.v_index[i];
-                T joint_v[6] { };
-                T joint_a[6] { };
-                if (vi >= 0) {
-                    for (int coordinate = 0; coordinate < model.joint_nv[i]; ++coordinate) {
-                        joint_v[coordinate] = v[(vi + coordinate) * workspace.batch_size + env];
-                        joint_a[coordinate] = a[(vi + coordinate) * workspace.batch_size + env];
-                    }
-                }
-                const SpatialMotion<T> vj = detail::joint_motion(model, i, joint_v);
-                const SpatialMotion<T> a_motion = detail::joint_motion(model, i, joint_a);
-                const SpatialMotion<T> parent_v = parent >= 0
-                    ? workspace.v[static_cast<std::size_t>(parent) * workspace.batch_size + env]
-                    : SpatialMotion<T> { };
-                const SpatialMotion<T> parent_a = parent >= 0
-                    ? workspace.a[static_cast<std::size_t>(parent) * workspace.batch_size + env]
-                    : SpatialMotion<T> { Vec3<T> { }, -model.gravity };
-
-                workspace.v[index] = workspace.Xup[index].apply_motion(parent_v) + vj;
-                workspace.c[index] = cross_motion(workspace.v[index], vj);
-                workspace.a[index]
-                    = workspace.Xup[index].apply_motion(parent_a) + a_motion + workspace.c[index];
-                const SpatialForce<T> momentum = model.inertia[i].momentum(workspace.v[index]);
-                workspace.f[index] = model.inertia[i].mul(workspace.a[index])
-                    + cross_force(workspace.v[index], momentum);
-                if (external_forces != nullptr) {
-                    workspace.f[index].torque -= external_forces[index].torque;
-                    workspace.f[index].force -= external_forces[index].force;
-                }
-            }
-
-            for (int i = model.njoints - 1; i >= 0; --i) {
-                const std::size_t index = static_cast<std::size_t>(i) * workspace.batch_size + env;
-                const int vi = model.v_index[i];
-                if (vi >= 0) {
-                    for (int column = 0; column < model.joint_nv[i]; ++column) {
-                        const SpatialMotion<T> S = model.joint_subspaces[i * 6 + column];
-                        tau[(vi + column) * workspace.batch_size + env]
-                            = S.angular.dot(workspace.f[index].torque)
-                            + S.linear.dot(workspace.f[index].force);
-                    }
-                }
-                const int parent = model.parent[i];
-                if (parent >= 0) {
-                    workspace.f[static_cast<std::size_t>(parent) * workspace.batch_size + env]
-                        += workspace.Xup[index].apply_force_to_parent(workspace.f[index]);
-                }
-            }
+            detail::KinematicsContext<T> context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(context);
+            detail::DynamicsContext<T> motion_context { model, workspace, v, a, env,
+                external_forces, tau };
+            articulus::detail::algorithm_core::rnea(
+                motion_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
         }
 
     } // namespace

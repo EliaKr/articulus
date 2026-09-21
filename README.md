@@ -44,6 +44,12 @@ The detailed implementation contracts, including frame directions, storage
 layouts, manifold conventions, workspace ownership, and current limits, are in
 [docs/core.md](docs/core.md).
 
+The algorithm equations and tree recursions are implemented once in the
+internal `algorithm/detail/core` templates. Scalar, SIMD, and CUDA contexts
+adapt that same implementation to ordinary values, packed robot lanes, or
+device-resident robot environments; backend entry points provide only storage,
+validation, scheduling, and launch details.
+
 The common exception taxonomy and invalid-input rules are in
 [docs/errors.md](docs/errors.md).
 
@@ -309,6 +315,11 @@ both. Jacobians use the `[angular; linear]` ordering and are
 returned as 6 x nv column-major matrices. CPU Jacobians use `Workspace`, which
 also owns the Jacobian propagation scratch memory; CUDA
 batch Jacobian storage is allocated only when a batched Jacobian is requested.
+
+For motion queries, `frame_velocity` and `frame_acceleration` compute one
+registered frame from cached body motion, while `update_frame_velocities` and
+`update_frame_accelerations` populate every registered frame. SIMD and CUDA
+provide the same target-only scope and avoid copying unrelated frame results.
 
 Single-robot algorithm calls consistently place arguments in the order
 `model, workspace, inputs, outputs`. CUDA calls use the analogous

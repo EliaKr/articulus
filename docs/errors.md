@@ -101,7 +101,10 @@ and generalized accelerations have been computed. Downloading an uncomputed
 result throws `std::logic_error`; a download with the wrong host vector size or
 state dimensions throws `std::invalid_argument`. Updating state, generalized
 forces, or external forces invalidates dependent generalized acceleration
-output.
+output. Target-frame velocity and acceleration queries mark only the selected
+frame result as available; an all-frame download still requires the complete
+frame propagation pass. CUDA target downloads accept a one-value-per-robot
+vector and do not require downloading unrelated frame results.
 
 CUDA ABA cannot throw a C++ exception from a device kernel. If a batch lane has
 non-positive-definite joint-space inertia, that lane's generalized acceleration

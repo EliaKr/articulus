@@ -476,8 +476,7 @@ namespace articulus_test::property_manifold
                 = articulus::Quaternion<T>::exp(random.axis() * random.uniform(-pi, pi));
             const T so3_configuration[] = { so3_q.w, so3_q.x, so3_q.y, so3_q.z };
             const T se2_configuration[]
-                = { random.uniform(-pi, pi), random.uniform(-1.0, 1.0),
-                    random.uniform(-1.0, 1.0) };
+                = { random.uniform(-pi, pi), random.uniform(-1.0, 1.0), random.uniform(-1.0, 1.0) };
             const articulus::Quaternion<T> se3_q
                 = articulus::Quaternion<T>::exp(random.axis() * random.uniform(-pi, pi));
             const T se3_configuration[] = { se3_q.w, se3_q.x, se3_q.y, se3_q.z,

@@ -284,6 +284,7 @@ namespace
             static_cast<std::size_t>(model.num_bodies()) * robots);
         std::vector<articulus::SpatialMotion<T>> frame_motions(
             static_cast<std::size_t>(model.num_frames()) * robots);
+        std::vector<articulus::SpatialMotion<T>> target_frame_motion(robots);
         std::vector<T> jacobian(static_cast<std::size_t>(6) * model.nv() * robots);
         const auto body_index = [=](int body) { return static_cast<std::size_t>(body) * robots; };
         const auto frame_index
@@ -361,6 +362,20 @@ namespace
             });
 
         benchmark_host_operation(
+            options, "SIMD", robots, "FrameVelTarget",
+            [&] {
+                articulus::simd::frame_velocity(model, view, targets.frame);
+                return motion_checksum(view.workspace().frame_velocity(targets.frame, 0));
+            },
+            [&] {
+                batch.upload_state(source);
+                articulus::simd::forward_velocities(model, batch);
+                articulus::simd::frame_velocity(
+                    model, batch, targets.frame, target_frame_motion.data());
+                return motion_checksum(target_frame_motion[0]);
+            });
+
+        benchmark_host_operation(
             options, "SIMD", robots, "BodyAcc",
             [&] {
                 articulus::simd::forward_accelerations(model, view);
@@ -385,6 +400,20 @@ namespace
                 articulus::simd::forward_frame_accelerations(model, batch);
                 batch.download_frame_accelerations(frame_motions);
                 return motion_checksum(frame_motions[frame_index(targets.frame)]);
+            });
+
+        benchmark_host_operation(
+            options, "SIMD", robots, "FrameAccTarget",
+            [&] {
+                articulus::simd::frame_acceleration(model, view, targets.frame);
+                return motion_checksum(view.workspace().frame_acceleration(targets.frame, 0));
+            },
+            [&] {
+                batch.upload_state(source);
+                articulus::simd::forward_accelerations(model, batch);
+                articulus::simd::frame_acceleration(
+                    model, batch, targets.frame, target_frame_motion.data());
+                return motion_checksum(target_frame_motion[0]);
             });
 
         const auto benchmark_body_jacobian

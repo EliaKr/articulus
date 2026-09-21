@@ -1,7 +1,9 @@
 #pragma once
 
+#include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/joint_space.hpp>
 #include <articulus/algorithm/simd/detail/kinematics.hpp>
+#include <articulus/algorithm/simd/detail/kinematics_context.hpp>
 
 #include <array>
 #include <cstddef>
@@ -11,6 +13,16 @@
 
 namespace articulus::simd::detail
 {
+
+    template <class T, int Width>
+    void compute_dynamics_kinematics(
+        const Model<T>& model, Workspace<T, Width>& workspace, const T* q)
+    {
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+            KinematicsContext<T, Width> context { model, workspace, q, packed_robot };
+            articulus::detail::algorithm_core::compute_transforms(context);
+        });
+    }
 
     template <class T, int Width, class Joint>
     SpatialMotion<Pack<T, Width>> packed_joint_motion(
@@ -68,6 +80,19 @@ namespace articulus::simd::detail
             [&](const auto& value) { return packed_joint_motion<T, Width>(value, velocity); },
             joint.model);
     }
+
+    template <class T, int Width>
+    SpatialMotion<Pack<T, Width>> packed_joint_motion(
+        const SpatialMotion<Pack<T, Width>>* subspaces, const Pack<T, Width>* velocity,
+        int dimension);
+
+    template <class T, int Width>
+    SpatialForce<Pack<T, Width>> load_external_force(
+        const SpatialForce<T>* source, int body, int batch_size, int base);
+
+    template <class T, int Width>
+    void store_coordinate(
+        Pack<T, Width> value, T* destination, int coordinate, int batch_size, int base);
 
     template <class T, int Width>
     SpatialMotion<Pack<T, Width>> packed_joint_subspace(const JointModelView<T>& joint, int column)
@@ -132,27 +157,6 @@ namespace articulus::simd::detail
         }
     }
 
-    template <class T, int Width>
-    Pack<T, Width> motion_force_dot(
-        const SpatialMotion<Pack<T, Width>>& motion, const SpatialForce<Pack<T, Width>>& force)
-    {
-        return motion.angular.dot(force.torque) + motion.linear.dot(force.force);
-    }
-
-    template <class T, int Width>
-    Pack<T, Width> force_component(const SpatialForce<Pack<T, Width>>& force, int row)
-    {
-        return row < 3 ? force.torque[row] : force.force[row - 3];
-    }
-
-    template <class T, int Width>
-    void add_scaled_force(SpatialForce<Pack<T, Width>>& target,
-        const SpatialForce<Pack<T, Width>>& value, Pack<T, Width> scale)
-    {
-        target.torque += value.torque * scale;
-        target.force += value.force * scale;
-    }
-
     template <class T, int Width> Pack<T, Width> packed_abs(Pack<T, Width> value)
     {
         return select(value < Pack<T, Width>(T(0)), -value, value);
@@ -172,7 +176,7 @@ namespace articulus::simd::detail
     // independent robot, so a failed positive-definiteness check rejects the
     // complete packed call consistently with the existing SIMD API.
     template <class T, int Width>
-    void factor_joint_matrix(const Pack<T, Width>* matrix, int dimension, Pack<T, Width>* factor)
+    bool factor_joint_matrix(const Pack<T, Width>* matrix, int dimension, Pack<T, Width>* factor)
     {
         using P = Pack<T, Width>;
         P scale(T(0));
@@ -185,12 +189,9 @@ namespace articulus::simd::detail
 
         const P tolerance
             = P(math::constants<T>::epsilon * T(128)) * select(scale > P(T(1)), scale, P(T(1)));
-        const bool valid = articulus::detail::cholesky_factor(
+        return articulus::detail::cholesky_factor(
             matrix, dimension, factor, [](P value) { return math::sqrt(value); },
             [tolerance](P value) { return !any_mask(!(value > tolerance)); });
-        if (!valid) {
-            throw std::domain_error("ABA joint-space inertia is not positive definite");
-        }
     }
 
 } // namespace articulus::simd::detail

@@ -36,6 +36,38 @@ additional source of truth: its cached values are valid only for the inputs
 and passes that produced them. This is the implementation form of the
 separation between the mathematical state $(q,v,a)$ and derived quantities.
 
+\subsection{One algorithmic description and backend contexts}
+
+The public functions for scalar CPU, SIMD, and CUDA are separate entry points
+because their storage and synchronization boundaries differ. Their algorithm
+body is shared: the internal \code{algorithm/detail/core} templates express the
+topological recursion once, while context objects provide typed access to model
+and workspace values.
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.25\linewidth}p{0.36\linewidth}p{0.25\linewidth}@{}}
+\toprule
+Context & Accesses supplied to the shared core & Typical backend values\\
+\midrule
+\code{KinematicsContext} & joint transforms, body/frame poses & $T$,
+$\operatorname{Pack}(T,W)$, or device $T$\\
+\code{DynamicsContext} & body motion, force, and articulated-body scratch &
+local scalar, packed lanes, or environment-strided device arrays\\
+\code{JacobianContext} & motion-subspace columns and target-path storage &
+scalar columns, packed columns, or device columns\\
+\code{ConfigurationContext} & joint manifold operations and coordinate maps &
+host or device $q/v$ arrays\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Consequently, a change to a spatial transform or tree recursion is made in the
+core implementation and checked by all backend parity suites. Backend wrappers
+handle validation, packing, memory movement, synchronization, and scheduling;
+they do not provide a second mathematical definition of the algorithm. These
+context types are internal and are not part of the user-facing API.
+
 \subsection{Minimal scalar workflow}
 
 The following is representative C++ for a single robot. Model construction

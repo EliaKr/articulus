@@ -39,6 +39,22 @@ required body recursion. This distinction is important in benchmarks:
 measuring a query with a warm cache and measuring a complete algorithm are
 both meaningful, but they answer different questions.
 
+The same scope table applies to all three execution backends because the core
+recursion is context-parametric. A scalar context supplies ordinary values, a
+SIMD context supplies packed values for independent robots, and a CUDA context
+supplies one environment's view into device-resident arrays. The context
+changes storage and arithmetic type; it does not change the body/frame
+recursion. Backend wrappers add only the surrounding work: input validation,
+state transfer, cache bookkeeping, worker or kernel launch, and output
+unpacking.
+
+Target-frame velocity and acceleration therefore have the same leading-order
+scope everywhere: one fixed transform after the body cache is current. SIMD
+evaluates that transform for every valid lane, while CUDA evaluates it for
+every environment. \code{update\_frame\_velocities} and
+\code{update\_frame\_accelerations} retain the separate all-frame scope and visit all
+$N_f$ registered frames.
+
 \subsection{Operation-level simplifications}
 
 The mathematical notation often suggests a general matrix operation. The
