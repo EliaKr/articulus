@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/core/kinematics.hpp>
 #include <articulus/batch/simd/batch.hpp>
 #include <articulus/simd/manifold.hpp>
 

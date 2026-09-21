@@ -379,6 +379,41 @@ Source: [`urdf/kinematics_tests.cpp`](urdf/kinematics_tests.cpp)
   randomized joint configurations, checking retained link poses, joint metadata,
   RNEA consistency, and fixed-link frame access.
 
+## Structural error tests
+
+Sources: [`structural/core_tests.cpp`](structural/core_tests.cpp),
+[`structural/simd_tests.cpp`](structural/simd_tests.cpp),
+[`structural/cuda_tests.cu`](structural/cuda_tests.cu)
+
+These targets do not define `ARTICULUS_ENABLE_RUNTIME_VALIDATION`, so they run
+against the shipped default (per-call validation off) and prove that structural
+checks are independent of it. Each prints the macro value it was built with.
+
+- Core (`articulus_structural_tests`):
+  - `test_unknown_names` checks that unknown body/frame names throw
+    `out_of_range` and that body and frame namespaces are distinct.
+  - `test_joint_info_index` checks negative and past-the-end indices.
+  - `test_invalid_parent` covers a parent past the end, negative, and equal to the
+    new body's own index, through every `add_body` overload, and a model with no
+    root.
+  - `test_duplicate_and_empty_names` covers duplicate/empty body and frame names,
+    cross-collisions between bodies and frames, and frames on missing bodies.
+  - `test_single_root` checks a second root and a floating base on a non-empty
+    model.
+  - `test_joint_limits_and_dynamics` checks inverted, NaN and infinite limits,
+    limits on multi-DoF joints, and invalid velocity, effort, damping and
+    friction.
+  - `test_gravity` and `test_batch_state_size` check non-finite gravity and a
+    negative batch size.
+  - Every rejected mutation must leave the model unchanged and usable (RNEA still
+    runs).
+- SIMD (`articulus_simd_structural_tests`) checks negative batch sizes and thread
+  counts, every null storage pointer of a `BatchView`, and a workspace or state
+  built for a different model or batch size.
+- CUDA (`articulus_cuda_structural_tests`, links the production backend) checks a
+  negative batch size and a negative or over-limit block size, and that valid
+  fixed and automatic launch configurations still work.
+
 ## URDF asset smoke tests
 
 Source: [`assets/algorithm_tests.cpp`](assets/algorithm_tests.cpp)

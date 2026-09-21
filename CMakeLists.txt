@@ -353,6 +353,15 @@ if(ARTICULUS_BUILD_TESTS)
     add_test(NAME articulus_core_tests COMMAND articulus_core_tests)
     set_tests_properties(articulus_core_tests PROPERTIES LABELS "cpu")
 
+    # Structural errors (topology, names, limits, sizes) must be reported in
+    # every build. Unlike the other test targets, these deliberately do not
+    # force runtime validation on, so they exercise the shipped default.
+    add_executable(articulus_structural_tests tests/structural/core_tests.cpp)
+    articulus_track_public_headers(articulus_structural_tests)
+    target_link_libraries(articulus_structural_tests PRIVATE articulus)
+    add_test(NAME articulus_structural_tests COMMAND articulus_structural_tests)
+    set_tests_properties(articulus_structural_tests PROPERTIES LABELS "cpu;structural")
+
     add_executable(articulus_core_property_tests
         tests/core/property/main.cpp
         tests/core/property/manifold_tests.cpp
@@ -387,6 +396,12 @@ if(ARTICULUS_BUILD_TESTS)
         articulus_track_public_headers(articulus_simd_tests)
         add_test(NAME articulus_simd_tests COMMAND articulus_simd_tests)
         set_tests_properties(articulus_simd_tests PROPERTIES LABELS "simd")
+
+        add_executable(articulus_simd_structural_tests tests/structural/simd_tests.cpp)
+        articulus_track_public_headers(articulus_simd_structural_tests)
+        target_link_libraries(articulus_simd_structural_tests PRIVATE articulus)
+        add_test(NAME articulus_simd_structural_tests COMMAND articulus_simd_structural_tests)
+        set_tests_properties(articulus_simd_structural_tests PROPERTIES LABELS "simd;structural")
     endif()
 
     if(TARGET articulus_cuda)
@@ -430,6 +445,17 @@ if(ARTICULUS_BUILD_TESTS)
         articulus_track_public_headers(articulus_cuda_tests)
         add_test(NAME articulus_cuda_tests COMMAND articulus_cuda_tests)
         set_tests_properties(articulus_cuda_tests PROPERTIES SKIP_RETURN_CODE 77 LABELS "cuda")
+
+        # The production backend (validation off by default), not the checked
+        # test backend: structural checks must hold there.
+        add_executable(articulus_cuda_structural_tests tests/structural/cuda_tests.cu)
+        target_link_libraries(articulus_cuda_structural_tests PRIVATE articulus::cuda)
+        set_target_properties(articulus_cuda_structural_tests PROPERTIES
+            CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+        articulus_track_public_headers(articulus_cuda_structural_tests)
+        add_test(NAME articulus_cuda_structural_tests COMMAND articulus_cuda_structural_tests)
+        set_tests_properties(articulus_cuda_structural_tests PROPERTIES
+            SKIP_RETURN_CODE 77 LABELS "cuda;structural")
     endif()
 
     if(TARGET articulus_urdf)

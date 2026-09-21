@@ -457,21 +457,17 @@ namespace articulus::simd
     private:
         static int checked_packed_batch_size(int batch_size)
         {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (batch_size < 0) {
                 throw std::invalid_argument("SIMD batch size cannot be negative");
             }
-#endif
             return (batch_size + Width - 1) / Width;
         }
 
         static int checked_thread_count(int requested, int packed_batch_size)
         {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (requested < 0) {
                 throw std::invalid_argument("SIMD thread count cannot be negative");
             }
-#endif
             const int hardware_threads = static_cast<int>(std::thread::hardware_concurrency());
             const int automatic_threads = hardware_threads > 0 ? hardware_threads : 1;
             const int selected = requested == 0 ? automatic_threads : requested;

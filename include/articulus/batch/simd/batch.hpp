@@ -106,46 +106,41 @@ namespace articulus::simd
 
         static int checked_batch_size(int value)
         {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (value < 0) {
                 throw std::invalid_argument("SIMD batch size cannot be negative");
             }
-#endif
             return value;
         }
 
+        // The checks below run once, when the view is constructed, and guard
+        // its structure (state shape, workspace pairing, storage pointers).
+        // They are always on; per-call checks live in the algorithms.
         void validate_state(const BatchState<T>& state) const
         {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             state.validate();
             if (state.batch_size != batch_size_ || state.nq != model_->nq()
                 || state.nv != model_->nv()) {
                 throw std::invalid_argument("SIMD batch state dimensions do not match model");
             }
-#else
-            (void)state;
-#endif
         }
 
         void validate_workspace() const
         {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (&workspace_->model() != model_ || workspace_->batch_size() != batch_size_) {
                 throw std::invalid_argument("SIMD batch workspace does not match model or size");
             }
-#endif
         }
 
         void validate_storage() const
         {
             const std::size_t batch_size = static_cast<std::size_t>(batch_size_);
-            articulus::detail::require_buffer(
+            articulus::detail::check_buffer(
                 q_, static_cast<std::size_t>(model_->nq()) * batch_size, "q input");
-            articulus::detail::require_buffer(
+            articulus::detail::check_buffer(
                 v_, static_cast<std::size_t>(model_->nv()) * batch_size, "v input");
-            articulus::detail::require_buffer(
+            articulus::detail::check_buffer(
                 a_, static_cast<std::size_t>(model_->nv()) * batch_size, "a input");
-            articulus::detail::require_buffer(
+            articulus::detail::check_buffer(
                 tau_, static_cast<std::size_t>(model_->nv()) * batch_size, "tau output");
         }
     };

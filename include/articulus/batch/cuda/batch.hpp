@@ -125,9 +125,11 @@ namespace articulus::cuda
                 "cudaMemcpy H2D");
         }
 
+        // Checked once, when a Batch is constructed, and always on: a negative
+        // or oversized block size would produce an invalid grid and a failed
+        // launch on every later call.
         inline LaunchConfig validate_launch_config(LaunchConfig config)
         {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (config.threads_per_block == LaunchConfig::automatic) {
                 return config;
             }
@@ -145,9 +147,6 @@ namespace articulus::cuda
             if (config.threads_per_block > max_threads_per_block) {
                 throw std::invalid_argument("CUDA threads_per_block exceeds the device limit");
             }
-#else
-            (void)config;
-#endif
             return config;
         }
 
@@ -665,11 +664,9 @@ namespace articulus::cuda
 
         static int checked_batch_size(int value)
         {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (value < 0) {
                 throw std::invalid_argument("CUDA batch size cannot be negative");
             }
-#endif
             return value;
         }
 

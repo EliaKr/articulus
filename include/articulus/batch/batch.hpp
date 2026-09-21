@@ -51,9 +51,10 @@ namespace articulus
         const T* a_at(int dof) const { return data_at(a, dof, nv, "a"); }
         const T* tau_at(int dof) const { return data_at(tau, dof, nv, "tau"); }
 
+        // Structural check of the container itself; always on so an explicit
+        // call is never a silent no-op.
         void validate() const
         {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (batch_size < 0 || nq < 0 || nv < 0) {
                 throw std::invalid_argument("BatchState dimensions must not be negative");
             }
@@ -61,7 +62,6 @@ namespace articulus
             validate_vector(v, nv, "v");
             validate_vector(a, nv, "a");
             validate_vector(tau, nv, "tau");
-#endif
         }
 
     private:
@@ -116,11 +116,9 @@ namespace articulus
 
         static int checked_batch_size(int value)
         {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (value < 0) {
                 throw std::invalid_argument("Batch size cannot be negative");
             }
-#endif
             return value;
         }
     };

@@ -1,21 +1,41 @@
 # Invalid input and error behavior
 
-When enabled, Articulus validates public host-side entry points before
-changing outputs or enqueueing CUDA work. The exception type identifies
-whether the problem is in the caller's data, the requested index, the
-operation order, the numerical problem, or the backend runtime.
+Articulus checks its inputs in two tiers. The exception type identifies whether
+the problem is in the caller's data, the requested index, the operation order,
+the numerical problem, or the backend runtime.
 
-Runtime validation is disabled by default for maximum performance. The
-compile-time CMake option `ARTICULUS_ENABLE_RUNTIME_VALIDATION=ON` enables
-public-input and workspace lifecycle validation for development and debugging;
-with validation disabled, the caller is responsible for every documented
-precondition and invalid input can result in undefined behavior. The validity
-predicate `is_configuration_valid` still computes configuration validity when
-called.
+**Structural checks are always on.** They guard the shape of the model or of an
+object being built and run once, at set-up time, so they cost nothing per call:
 
-The CMake test targets enable runtime validation explicitly so that invalid
+- `Model` construction and lookup: a single root, valid parent indices, unique
+  and non-empty body/frame names, valid joint limits, damping, friction and
+  gravity, and `body_index`/`frame_index`/`joint_info` lookups.
+- Object construction: `BatchState`, `simd::Workspace`, `simd::Batch`,
+  `simd::BatchView` and `cuda::Batch` sizes, thread counts and CUDA launch
+  configuration, null storage for a `BatchView`, and a workspace or state that
+  does not belong to the model or batch size.
+- `BatchState::validate()`, when called explicitly.
+- URDF loading, which reports content errors regardless of build options.
+
+A rejected structural call leaves the object unchanged, so a caller that catches
+the error can keep using it. Without these checks a mistake corrupts every later
+call, for example an unknown name would dereference `end()` and an out-of-range
+parent would be read out of bounds by every algorithm.
+
+**Per-call checks are optional.** Buffers, finite arguments, enumerations,
+indices, operation order (`update_frames` before FK), transfer sizes and
+lifecycle state are checked on every algorithm call and data transfer. They sit
+on the hot path, so they are disabled by default for maximum performance. The
+compile-time CMake option `ARTICULUS_ENABLE_RUNTIME_VALIDATION=ON` enables them
+for development and debugging; with validation disabled, the caller is
+responsible for every documented precondition and invalid input can result in
+undefined behavior. The validity predicate `is_configuration_valid` still
+computes configuration validity when called.
+
+The CMake test targets enable per-call validation explicitly so that invalid
 input and operation-order behavior is tested even when the library default is
-used.
+used. The separate `*_structural_tests` targets do not, so they verify the
+structural checks in the shipped default configuration.
 
 | Exception | Meaning | Typical examples |
 | --- | --- | --- |

@@ -1,6 +1,8 @@
 #pragma once
 
+#include <articulus/manifold/se2.hpp>
 #include <articulus/manifold/se3.hpp>
+#include <articulus/math/vec2.hpp>
 #include <articulus/simd/pack.hpp>
 
 namespace articulus::simd::detail
