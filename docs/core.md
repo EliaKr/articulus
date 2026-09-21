@@ -21,6 +21,35 @@ compiled into the static parser archive. Pinocchio is used only by the optional
 comparison tests. The dependency-cache CMake project builds those private test
 and parser dependencies as static local artifacts.
 
+## One algorithmic core, multiple execution contexts
+
+The scalar, SIMD, and CUDA implementations are not three independent copies
+of the kinematics and dynamics algorithms. The equations and topological
+recursions live once in the internal `articulus::detail::algorithm_core`
+headers, including `core/kinematics.hpp`, `core/motion.hpp`,
+`core/jacobian.hpp`, `core/rnea.hpp`, `core/aba.hpp`, and
+`core/configuration.hpp`.
+
+Those core functions are templates over a small context interface. A context
+supplies model data, indexed workspace access, joint operations, and the
+scalar type used for arithmetic:
+
+| Context | Supplies | Used by |
+| --- | --- | --- |
+| `KinematicsContext` | joint transforms, body poses, and frame poses | scalar, SIMD, CUDA |
+| `DynamicsContext` | body spatial velocities, accelerations, forces, and articulated-body scratch | scalar, SIMD, CUDA |
+| `JacobianContext` | motion-subspace columns and Jacobian storage | scalar, SIMD, CUDA |
+| `ConfigurationContext` | manifold joint operations and `q`/`v` indexing | scalar, SIMD, CUDA |
+
+The scalar context stores ordinary values, the SIMD context stores packed
+values for several independent robots, and the CUDA context addresses one
+robot environment in device-resident arrays. Backend entry points are then
+responsible for validation, input/output movement, traversal scheduling, and
+kernel or worker launch. This keeps the mathematical implementation in one
+place while allowing each backend to specialize storage and parallelism. The
+context types are internal implementation contracts; users program against
+`Model`, `Workspace`, `Batch`, and the algorithm functions.
+
 ## Scalar and fixed-size math
 
 All public numerical types are templates over a scalar `T`. The core currently
@@ -330,6 +359,13 @@ from the state `a` buffer. `download_*_velocities()` and
 `ReferenceFrame::World`; world conversion uses the computed body/frame poses
 while retaining each target origin.
 
+For a single registered frame, `cuda::frame_velocity()` or
+`cuda::frame_acceleration()` launches a target-only propagation after the body
+cache is ready. `Batch::download_frame_velocity()` and
+`Batch::download_frame_acceleration()` copy only the selected frame for every
+environment. A world-frame target download additionally copies the selected
+frame's parent-body poses, rather than downloading all body or frame results.
+
 The `Batch` constructor accepts an optional `cuda::LaunchConfig`. Its default
 uses 64 threads per block, while `cuda::LaunchConfig::automatic_config()`
 selects a block size with CUDA's occupancy calculator for each kernel family,
@@ -382,11 +418,16 @@ path, with coordinate-major input arrays and body/frame-major output arrays:
 
 * `simd::forward_velocities(model, workspace, q, v, body_output, reference)`
   computes body velocities and `simd::update_frame_velocities` updates frame
-  velocities from the cached body results.
+  velocities from the cached body results. `simd::frame_velocity` computes one
+  selected frame from the cached body velocities without visiting unrelated
+  frames; it can optionally unpack one result per robot into a caller-owned
+  array.
 * `simd::forward_frame_velocities` combines both passes.
 * `simd::forward_accelerations(model, workspace, q, v, a, body_output,
   reference)` and `simd::update_frame_accelerations` provide the matching
-  acceleration passes; `simd::forward_frame_accelerations` combines them.
+  acceleration passes. `simd::frame_acceleration` is the target-only
+  counterpart, and `simd::forward_frame_accelerations` combines the all-body
+  and all-frame passes.
 * `simd::body_jacobian` and `simd::frame_jacobian` overloads receiving `q` use
   only the target support path. Workspace and batch-resident-q overloads reuse
   full FK results when available, otherwise they compute only the target

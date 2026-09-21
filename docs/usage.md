@@ -311,6 +311,26 @@ run in the same workspace. The `Batch` overloads read resident state and the
 low-level `Workspace` overloads accept explicit coordinate-major `q`, `v`, and
 `a` arrays.
 
+When only one frame is needed, avoid the all-frame propagation and unpack just
+the selected frame:
+
+```cpp
+std::vector<articulus::SpatialMotion<float>> tool_velocity(robots);
+articulus::simd::forward_velocities(model, batch);
+articulus::simd::frame_velocity(
+    model, batch, tool_frame, tool_velocity.data(), articulus::ReferenceFrame::World);
+
+std::vector<articulus::SpatialMotion<float>> tool_acceleration(robots);
+articulus::simd::forward_accelerations(model, batch);
+articulus::simd::frame_acceleration(
+    model, batch, tool_frame, tool_acceleration.data());
+```
+
+The target operation evaluates the selected frame for every robot using SIMD
+packed arithmetic; it does not update unrelated frame entries. The output
+arrays contain one value per robot, unlike all-frame output, which is
+frame-major.
+
 ## Many robots on CUDA
 
 CUDA separates the host model from its device copy. Construct the
@@ -371,6 +391,29 @@ batch.download_body_accelerations(body_accelerations,
 batch.download_frame_accelerations(frame_accelerations,
     articulus::ReferenceFrame::World);
 ```
+
+For a single target frame, the CUDA path provides the same scope without
+copying all frame results:
+
+```cpp
+articulus::cuda::forward_velocities(device_model, batch);
+articulus::cuda::frame_velocity(device_model, batch, tool_frame);
+cudaDeviceSynchronize();
+std::vector<articulus::SpatialMotion<T>> tool_velocity(robots);
+batch.download_frame_velocity(tool_frame, tool_velocity);
+
+articulus::cuda::forward_accelerations(device_model, batch);
+articulus::cuda::frame_acceleration(
+    device_model, batch, tool_frame, articulus::ReferenceFrame::World);
+cudaDeviceSynchronize();
+std::vector<articulus::SpatialMotion<T>> tool_acceleration(robots);
+batch.download_frame_acceleration(
+    tool_frame, tool_acceleration, articulus::ReferenceFrame::World);
+```
+
+Local target downloads copy one frame-major device slice. World target
+downloads additionally copy only the selected frame's parent-body poses for
+axis conversion.
 
 Use `forward_kinematics`, `update_frames`, `forward_velocities`, or
 `update_frame_velocities` when only the corresponding results are needed. The
@@ -528,6 +571,12 @@ the kernel, and device-to-host output download. The printed values include
 nanoseconds per batch and nanoseconds per robot. They are intended for relative
 backend comparisons on the same machine; repeat with several batch sizes and
 report the GPU model, compiler, architecture, and build flags with any result.
+
+The kinematics benchmark distinguishes `FrameVelAll`/`FrameAccAll`, which
+populate every registered frame, from `FrameVelTarget`/`FrameAccTarget`, which
+compute and retrieve only the selected frame. The target rows are the correct
+comparison with Pinocchio's single-frame getters; all-frame rows measure full
+frame-cache production.
 
 ## Testing the backends
 

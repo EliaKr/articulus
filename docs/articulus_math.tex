@@ -316,7 +316,7 @@ The document proceeds from the least specialized ideas to the tree algorithms:
 
 To give the abstract discussion a concrete scale, the following is a
 self-contained compute-only benchmark snapshot. It uses the valid Go2 neutral
-pose from the 18~September~2026 Release build: one scalar CPU robot, 32 robots
+pose from the 21~September~2026 Release build: one scalar CPU robot, 32 robots
 in the SIMD batch, 4096 robots on CUDA, and one scalar Pinocchio reference
 robot. Values are nanoseconds per robot; they are not universal constants and
 will vary with the compiler, processor, GPU, clock state, and build options.
@@ -326,17 +326,20 @@ will vary with the compiler, processor, GPU, clock state, and build options.
 \toprule
 Operation & Articulus CPU & Articulus SIMD & Articulus CUDA & Pinocchio CPU\\
 \midrule
-RNEA & 726.77 & 312.34 & 30.28 & 1154.32\\
-ABA & 1900.81 & 900.13 & 125.54 & 2372.39\\
-Forward kinematics & 328.69 & 174.06 & 14.84 & 315.41\\
+RNEA & 729.32 & 337.27 & 33.58 & 1225.46\\
+ABA & 1853.46 & 986.51 & 96.99 & 2472.88\\
+Forward kinematics & 490.33 & 178.43 & 14.78 & 318.12\\
 \bottomrule
 \end{tabular}
 \end{center}
 
-In this snapshot, the SIMD path is about $2.33\times$ faster than scalar for
-RNEA and the CUDA compute path is about $24.0\times$ faster per robot. For
-ABA the corresponding factors are about $2.11\times$ and $15.1\times$; for
-forward kinematics they are about $1.89\times$ and $22.2\times$. These are
+In this snapshot, the SIMD path is about $2.16\times$ faster than scalar for
+RNEA and the CUDA compute path is about $21.7\times$ faster per robot. For
+ABA the corresponding factors are about $1.88\times$ and $19.1\times$; for
+forward kinematics they are about $2.75\times$ and $33.2\times$. A target
+frame velocity query takes $10.64$~ns on scalar CPU, $2.43$~ns per SIMD batch
+robot, and $0.65$~ns per CUDA robot; target acceleration takes $10.79$~ns,
+$2.43$~ns, and $0.64$~ns, respectively. These are
 compute-only comparisons: end-to-end CUDA timings include transfers, and all
 measurements use the same valid pose and fixed-joint policy for the rows shown.
 
@@ -1476,6 +1479,65 @@ Several savings are part of the algorithm design:
   applies the target-origin shift; it does not rebuild every joint column.
 \end{enumerate}
 
+\subsection{One algorithm, many execution contexts}
+
+The equations above describe one algorithm for one robot, but the library has
+three execution forms: scalar CPU, packed CPU SIMD, and CUDA. These are not
+three separate mathematical implementations. The internal
+\code{algorithm/detail/core} templates contain the tree recursions once. They
+are parameterized by a context, which is a small collection of accessors for
+model data and scratch values rather than a virtual interface.
+
+For example, the body-velocity and frame-velocity operations can be described
+by the following backend-independent pseudocode:
+
+\begin{lstlisting}
+template<class Context>
+void propagate_frame_motion(Context& c, int frame) {
+  const int body = c.frame_parent(frame);
+  c.frame_motion(frame) = c.frame_transform(frame)
+                            .apply_motion(c.body_motion(body));
+}
+\end{lstlisting}
+
+The actual core uses separate typed accessors for velocity and acceleration,
+but the important property is the same: the body index, fixed frame transform,
+and spatial-transform equation are written once. The backend supplies the
+representation underneath those accessors:
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.23\linewidth}p{0.29\linewidth}p{0.35\linewidth}@{}}
+\toprule
+Context family & Value representation & Backend-specific responsibility\\
+\midrule
+\code{KinematicsContext} & poses and joint transforms & body/frame traversal and
+pose-cache access\\
+\code{DynamicsContext} & velocities, accelerations, forces, and ABA scratch &
+storage layout and external-force access\\
+\code{JacobianContext} & motion-subspace columns & target-path or full-tree
+column storage\\
+\code{ConfigurationContext} & manifold values in $q$ and $v$ & coordinate
+offsets and device/packed loads\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The scalar context binds these accessors to ordinary $T$ values. The SIMD
+context binds them to $\operatorname{Pack}(T,W)$ values, so one core operation
+acts on $W$ independent robots. The CUDA context binds them to device arrays
+and one environment index, so one CUDA thread executes the same recursion for
+one robot. The public backend wrappers remain responsible for validation,
+state movement, synchronization, and scheduling; they do not redefine the
+equations.
+
+This organization reduces regression surface: a correction to a spatial
+transform, joint recursion, ABA update, or manifold operation is made in the
+core and then exercised by scalar, SIMD, and CUDA parity tests. It also gives
+future analytical-derivative code a stable place to reuse the same traversal
+and context contracts without introducing automatic differentiation into the
+current algorithms.
+
 \subsection{Scalar hot-path simplifications}
 
 The scalar path is optimized around the common one-DoF case:
@@ -1521,6 +1583,12 @@ rotation computes sine and cosine together. Euclidean joints use packed
 arithmetic directly. Manifold joints use packed matrix/quaternion formulas,
 but the topology and joint variant are uniform over all lanes.
 
+For frame motion, the SIMD target operation first runs the shared core
+propagation for one selected frame in every packed group, then unpacks only
+the valid robot lanes. It does not loop over the other registered frames. The
+all-frame operation retains the loop over $N_f$ when a complete frame cache is
+requested.
+
 \subsection{CUDA hot path}
 
 CUDA uses one thread per robot environment for the initial backend design:
@@ -1534,6 +1602,14 @@ neighboring environments for the same body, coordinate, or joint column.
 The robot model is uploaded once to device memory; each batch owns device
 storage for $q$, $v$, $a$, $\tau$, transforms, motions, forces, and ABA
 scratch.
+
+The target-frame velocity and acceleration kernels use the same core operation
+with a fixed frame index. A kernel thread writes one selected frame value for
+its environment; it does not populate unrelated frame entries. A local target
+download copies one frame-major slice. A world target download additionally
+copies the selected frame's parent-body poses so the cached local motion can
+be rotated into world axes without downloading the complete pose or frame
+arrays.
 
 The CUDA launch block size can be explicit or automatically selected. The
 automatic policy considers the batch size and kernel occupancy rather than

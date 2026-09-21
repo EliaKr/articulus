@@ -7,8 +7,7 @@
 namespace articulus::detail::algorithm_core
 {
 
-    template <class T>
-    ARTICULUS_HD T force_component(const SpatialForce<T>& force, int row)
+    template <class T> ARTICULUS_HD T force_component(const SpatialForce<T>& force, int row)
     {
         return row < 3 ? force.torque[row] : force.force[row - 3];
     }
@@ -21,8 +20,7 @@ namespace articulus::detail::algorithm_core
         target.force += value.force * scale;
     }
 
-    template <class Context>
-    ARTICULUS_HD void initialize_aba(Context& context)
+    template <class Context> ARTICULUS_HD void initialize_aba(Context& context)
     {
         for (int body = 0; body < context.body_count(); ++body) {
             const auto velocity = context.velocity(body);
