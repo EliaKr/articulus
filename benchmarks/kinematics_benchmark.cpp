@@ -39,6 +39,19 @@ namespace
             + motion.linear.x + motion.linear.y + motion.linear.z);
     }
 
+    // A row that reports only the compute time. Used for the "-cached" Jacobian
+    // variants, whose end-to-end time would duplicate the standard row's.
+    template <class Compute>
+    void benchmark_host_compute_only(const BenchmarkOptions& options, const char* backend,
+        int robots, const char* algorithm, Compute compute)
+    {
+        double checksum = 0.0;
+        const double compute_time = articulus::benchmarks::time_host(
+            std::move(compute), options.warmup, options.iterations, checksum);
+        articulus::benchmarks::print_result(
+            backend, robots, "compute", algorithm, compute_time, checksum);
+    }
+
     template <class Compute, class EndToEnd>
     void benchmark_host_operation(const BenchmarkOptions& options, const char* backend, int robots,
         const char* algorithm, Compute compute, EndToEnd end_to_end)
@@ -263,6 +276,21 @@ namespace
         benchmark_body_jacobian("BodyJac-W", articulus::ReferenceFrame::World);
         benchmark_frame_jacobian("FrameJac-L", articulus::ReferenceFrame::Local);
         benchmark_frame_jacobian("FrameJac-W", articulus::ReferenceFrame::World);
+
+        // "-cached": the body poses are already valid, so there is no support-path
+        // FK. The rows above recompute it from q, as Pinocchio's
+        // computeJointJacobian(q) does; compare rows of the same kind only.
+        articulus::forward_kinematics(model, workspace, q.data());
+        benchmark_host_compute_only(options, "CPU", 1, "BodyJac-L-cached", [&] {
+            articulus::body_jacobian(
+                model, workspace, targets.body, jacobian.data(), articulus::ReferenceFrame::Local);
+            return static_cast<double>(jacobian.empty() ? T(0) : jacobian[0]);
+        });
+        benchmark_host_compute_only(options, "CPU", 1, "FrameJac-L-cached", [&] {
+            articulus::frame_jacobian(
+                model, workspace, targets.frame, jacobian.data(), articulus::ReferenceFrame::Local);
+            return static_cast<double>(jacobian.empty() ? T(0) : jacobian[0]);
+        });
     }
 
     template <class T, int Width>
@@ -421,8 +449,10 @@ namespace
                   benchmark_host_operation(
                       options, "SIMD", robots, algorithm,
                       [&] {
-                          articulus::simd::body_jacobian(
-                              model, view, targets.body, jacobian.data(), reference);
+                          // From q, so the support-path FK is included, like the
+                          // scalar and Pinocchio rows.
+                          articulus::simd::body_jacobian(model, workspace, source.q.data(),
+                              targets.body, jacobian.data(), reference);
                           return static_cast<double>(jacobian.empty() ? T(0) : jacobian[0]);
                       },
                       [&] {
@@ -437,8 +467,8 @@ namespace
                   benchmark_host_operation(
                       options, "SIMD", robots, algorithm,
                       [&] {
-                          articulus::simd::frame_jacobian(
-                              model, view, targets.frame, jacobian.data(), reference);
+                          articulus::simd::frame_jacobian(model, workspace, source.q.data(),
+                              targets.frame, jacobian.data(), reference);
                           return static_cast<double>(jacobian.empty() ? T(0) : jacobian[0]);
                       },
                       [&] {
@@ -465,6 +495,19 @@ namespace
         benchmark_body_jacobian("BodyJac-W", articulus::ReferenceFrame::World);
         benchmark_frame_jacobian("FrameJac-L", articulus::ReferenceFrame::Local);
         benchmark_frame_jacobian("FrameJac-W", articulus::ReferenceFrame::World);
+
+        // "-cached": poses already valid, no support-path FK (see the scalar rows).
+        articulus::simd::forward_kinematics(model, view);
+        benchmark_host_compute_only(options, "SIMD", robots, "BodyJac-L-cached", [&] {
+            articulus::simd::body_jacobian(
+                model, view, targets.body, jacobian.data(), articulus::ReferenceFrame::Local);
+            return static_cast<double>(jacobian.empty() ? T(0) : jacobian[0]);
+        });
+        benchmark_host_compute_only(options, "SIMD", robots, "FrameJac-L-cached", [&] {
+            articulus::simd::frame_jacobian(
+                model, view, targets.frame, jacobian.data(), articulus::ReferenceFrame::Local);
+            return static_cast<double>(jacobian.empty() ? T(0) : jacobian[0]);
+        });
     }
 
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)

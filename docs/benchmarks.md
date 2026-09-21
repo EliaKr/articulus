@@ -142,6 +142,26 @@ world-origin `WORLD` convention. These rows do not call Pinocchio's full-tree
 `computeJointJacobians`; that function is retained only for the explicitly
 labeled tree rows.
 
+**Jacobian row definitions (read this before comparing backends).** A target
+Jacobian can be timed two ways, and the two differ by 2-5x:
+
+- `BodyJac-*` / `FrameJac-*`: computed from `q`, so the support-path forward
+  kinematics is **included**. This is what Pinocchio's `computeJointJacobian(q)`
+  does, and every backend's standard row now measures it (scalar and SIMD call the
+  `q` overload; CUDA discards the cached poses with `Batch::invalidate_body_state()`
+  before each call).
+- `BodyJac-L-cached` / `FrameJac-L-cached`: the body poses are already valid, so
+  only the Jacobian assembly is timed. Compare cached rows only with cached rows.
+
+**The Jacobian tables in this snapshot predate that fix.** Their SIMD and CUDA
+"compute" cells are cached-pose numbers, set against scalar and Pinocchio cells that
+include the FK, so they overstate the SIMD and CUDA advantage. Re-measured
+like-for-like (single runs, so treat them as indicative): the scalar-to-SIMD
+body-Jacobian speed-up is about 1.8x on Go2 (it was reported as 4-5x) and about 1.3x
+on Talos, and the CUDA Go2 body Jacobian is about 10 ns/robot with the FK (2 ns
+cached). The tables will be regenerated with repeated runs; until then, use these
+ratios rather than the Jacobian columns.
+
 There is one important granularity distinction for the frame-motion rows.
 `update_frame_velocities` and `update_frame_accelerations` update every
 registered frame, while `frame_velocity` and `frame_acceleration` update only

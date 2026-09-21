@@ -413,6 +413,9 @@ namespace
             benchmark_operation(
                 options, algorithm,
                 [&] {
+                    // Discard cached poses so the support-path FK is included, like
+                    // the scalar and Pinocchio rows (host-side flag flips only).
+                    batch.invalidate_body_state();
                     articulus::cuda::body_jacobian(device_model, batch, targets.body, reference);
                 },
                 [&] {
@@ -430,6 +433,7 @@ namespace
             benchmark_operation(
                 options, algorithm,
                 [&] {
+                    batch.invalidate_body_state();
                     articulus::cuda::frame_jacobian(device_model, batch, targets.frame, reference);
                 },
                 [&] {
@@ -463,6 +467,26 @@ namespace
         benchmark_body_jacobian("BodyJac-W", articulus::ReferenceFrame::World);
         benchmark_frame_jacobian("FrameJac-L", articulus::ReferenceFrame::Local);
         benchmark_frame_jacobian("FrameJac-W", articulus::ReferenceFrame::World);
+
+        // "-cached": body poses already valid, no support-path FK (see the host rows).
+        articulus::cuda::forward_kinematics(device_model, batch);
+        articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA cached-Jacobian priming");
+        print_result(options.robots, "compute", "BodyJac-L-cached",
+            time_cuda(
+                [&] {
+                    articulus::cuda::body_jacobian(
+                        device_model, batch, targets.body, articulus::ReferenceFrame::Local);
+                },
+                options.warmup, options.iterations),
+            0.0);
+        print_result(options.robots, "compute", "FrameJac-L-cached",
+            time_cuda(
+                [&] {
+                    articulus::cuda::frame_jacobian(
+                        device_model, batch, targets.frame, articulus::ReferenceFrame::Local);
+                },
+                options.warmup, options.iterations),
+            0.0);
     }
 
 } // namespace

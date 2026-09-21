@@ -340,6 +340,15 @@ namespace articulus::cuda
             jacobian_valid_ = false;
         }
 
+        // Discard every cached pose, motion and Jacobian so the next query
+        // recomputes what it needs from q (for a target Jacobian, only the
+        // support path). Mirrors Workspace::invalidate_body_state on the CPU.
+        void invalidate_body_state()
+        {
+            invalidate_computed_state();
+            invalidate_jacobians();
+        }
+
         void validate_model(const DeviceModel<T>& model) const
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
