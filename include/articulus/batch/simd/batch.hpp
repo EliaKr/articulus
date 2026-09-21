@@ -156,7 +156,8 @@ namespace articulus::simd
             model_(&model),
             state_(model, batch_size),
             workspace_(model, batch_size, threads),
-            jacobian_(static_cast<std::size_t>(6) * model.nv() * batch_size)
+            jacobian_(static_cast<std::size_t>(6) * model.nv() * batch_size),
+            external_forces_(static_cast<std::size_t>(model.num_bodies()) * batch_size)
         { }
 
         Batch(const Batch&) = delete;
@@ -255,6 +256,7 @@ namespace articulus::simd
                 throw std::invalid_argument("SIMD external-force input has an incorrect size");
             }
 #endif
+            // The buffer was sized at construction, so this copy does not allocate.
             external_forces_ = forces;
             has_external_forces_ = expected != 0;
             generalized_accelerations_valid_ = false;

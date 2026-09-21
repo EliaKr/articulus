@@ -31,8 +31,7 @@ poses, spatial motions, Jacobians, generalized forces, or accelerations\\
 \end{center}
 
 The model and workspace are normally constructed once and reused. A normal
-algorithm call does not allocate (the SIMD configuration helpers are the one
-exception: they use small temporaries for a trailing partial pack and, in the validity check, for every robot). The workspace is deliberately not an
+algorithm call does not allocate. The workspace is deliberately not an
 additional source of truth: its cached values are valid only for the inputs
 and passes that produced them. This is the implementation form of the
 separation between the mathematical state $(q,v,a)$ and derived quantities.

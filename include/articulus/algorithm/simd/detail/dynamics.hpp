@@ -91,10 +91,6 @@ namespace articulus::simd::detail
         const SpatialForce<T>* source, int body, int batch_size, int base);
 
     template <class T, int Width>
-    void store_coordinate(
-        Pack<T, Width> value, T* destination, int coordinate, int batch_size, int base);
-
-    template <class T, int Width>
     SpatialMotion<Pack<T, Width>> packed_joint_subspace(const JointModelView<T>& joint, int column)
     {
         Pack<T, Width> velocity[6] { };
@@ -139,22 +135,6 @@ namespace articulus::simd::detail
         }
         return { { P::load(torque_x.data()), P::load(torque_y.data()), P::load(torque_z.data()) },
             { P::load(force_x.data()), P::load(force_y.data()), P::load(force_z.data()) } };
-    }
-
-    template <class T, int Width>
-    void store_coordinate(
-        Pack<T, Width> value, T* destination, int coordinate, int batch_size, int base)
-    {
-        if (base + Width <= batch_size) {
-            value.store(destination + static_cast<std::size_t>(coordinate) * batch_size + base);
-            return;
-        }
-        std::array<T, Width> values { };
-        value.store(values.data());
-        for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-            destination[static_cast<std::size_t>(coordinate) * batch_size + base + lane]
-                = values[static_cast<std::size_t>(lane)];
-        }
     }
 
     template <class T, int Width> Pack<T, Width> packed_abs(Pack<T, Width> value)

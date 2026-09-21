@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/kinematics.hpp>
+#include <articulus/algorithm/simd/detail/packed_io.hpp>
 #include <articulus/batch/simd/batch.hpp>
 #include <articulus/simd/manifold.hpp>
 
@@ -120,21 +121,6 @@ namespace articulus::simd::detail
         } else {
             static_assert(std::is_same_v<Joint, FixedJoint<T>>, "Unhandled SIMD FK joint");
         }
-    }
-
-    template <class T, int Width>
-    SimdPack<T, Width> load_coordinate(const T* source, int coordinate, int batch_size, int base)
-    {
-        if (base + Width <= batch_size) {
-            return SimdPack<T, Width>::load(
-                source + static_cast<std::size_t>(coordinate) * batch_size + base);
-        }
-        std::array<T, Width> values { };
-        for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-            values[static_cast<std::size_t>(lane)]
-                = source[static_cast<std::size_t>(coordinate) * batch_size + base + lane];
-        }
-        return SimdPack<T, Width>::load(values.data());
     }
 
     template <class T, int Width>

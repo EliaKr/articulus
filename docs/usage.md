@@ -175,7 +175,9 @@ articulus::aba(model, workspace, q, v, tau, external, acceleration);
 ```
 
 The workspace is intended to be constructed once and reused in the control or
-simulation loop. The scalar algorithms do not allocate during normal calls.
+simulation loop. The scalar algorithms do not allocate during normal calls;
+`tests/core/allocation_tests.cpp` counts every heap allocation across them,
+starting with the first call after the workspace is constructed.
 
 When only one registered frame is needed, first compute the corresponding body
 motion and query that frame directly from the workspace:
@@ -273,26 +275,32 @@ thread across the simulation or control loop.
 ### Allocation, memory, and batch size
 
 A SIMD `Workspace` (and the `Batch` that owns one) allocates all of its scratch
-and starts its worker threads when it is constructed. After that, forward
-kinematics, frame updates, body and frame velocities and accelerations, RNEA,
-ABA, and Jacobians do not allocate, at any thread count;
-`tests/simd/allocation_tests.cpp` counts every heap allocation across those
-calls, starting with the first call after construction.
+and starts its worker threads when it is constructed; a `Batch` also sizes its
+Jacobian and external-force buffers then. After that no algorithm call
+allocates, at any thread count and for any batch size: forward kinematics,
+frame updates, body and frame velocities and accelerations, RNEA, ABA,
+Jacobians, and the configuration helpers (`integrate`, `difference`,
+`interpolate`, `distance`, `zero`, `neutral`, `random_configuration`,
+`is_configuration_valid`), including uploading and clearing external forces.
+`tests/simd/allocation_tests.cpp` counts every heap allocation, on every thread,
+across those calls on a batch whose size is not a multiple of the pack width,
+starting with the first call after construction, with 1, 2, and 3 threads, an
+automatic thread count, and more threads than packs. The `download_*` methods only fill the
+vectors you pass, which must already have the required size.
 
-One exception is documented rather than removed: the batched configuration
-helpers (`integrate`, `difference`, `interpolate`, `distance`, `zero`,
-`neutral`, `random_configuration`) handle a trailing partial pack with a scalar
-fallback that allocates small temporary vectors, and `is_configuration_valid`
-does so for every robot. To keep those calls allocation-free, use a batch size
-that is a multiple of `Width`, and keep `is_configuration_valid` out of hot
-loops.
+A trailing partial pack of robots runs through the same packed kernels as the
+others (missing lanes are zero-filled and never written back), so a robot's
+result does not depend on its position in the batch. `random_configuration`
+samples robots serially, in order, from the generator you pass, so a given seed
+reproduces the scalar sampler's configurations exactly.
 
 Scratch memory grows linearly with the batch size. For a 13-body robot such as
 Go2 in double precision on AVX2 it is about 14 KB per robot (56 KB per group of
 four robots, so 65,536 robots need roughly 0.9 GB), plus about 0.8 KB per group
-for each registered frame. It scales with the number of bodies, and the
-per-body articulated-body storage is sized by each joint's degrees of freedom,
-so one-DoF joints do not pay for a six-DoF worst case.
+for each registered frame and, in a `Batch`, 48 B per body per robot for the
+external-force buffer. It scales with the number of bodies, and the per-body
+articulated-body storage is sized by each joint's degrees of freedom, so
+one-DoF joints do not pay for a six-DoF worst case.
 
 The SIMD backend is meant for small batches: on the benchmark machine the time
 per robot is flat up to about 1,000 robots per workspace and then rises by

@@ -14,25 +14,11 @@ namespace articulus::simd
         detail::validate_model_workspace(model, workspace);
         detail::validate_buffers(workspace, q, v, q_next, true);
 #endif
-        const int batch_size = workspace.batch_size();
-        const int first_tail = batch_size - batch_size % Width;
-        workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
             detail::ConfigurationContext<T, Width> context { model, workspace, q, v, nullptr,
                 nullptr, q_next, nullptr, packed_robot };
             articulus::detail::algorithm_core::integrate_configuration(context, Pack<T, Width>(dt));
         });
-        for (int environment = first_tail; environment < batch_size; ++environment) {
-            std::vector<T> q_lane(static_cast<std::size_t>(model.nq()));
-            std::vector<T> v_lane(static_cast<std::size_t>(model.nv()));
-            std::vector<T> next_lane(static_cast<std::size_t>(model.nq()));
-            detail::copy_scalar_configuration(
-                q, batch_size, environment, model.nq(), q_lane.data());
-            detail::copy_scalar_configuration(
-                v, batch_size, environment, model.nv(), v_lane.data());
-            articulus::integrate(model, q_lane.data(), v_lane.data(), dt, next_lane.data());
-            detail::scatter_scalar_configuration(
-                next_lane.data(), batch_size, environment, model.nq(), q_next);
-        }
         workspace.invalidate_body_state();
     }
 
@@ -45,24 +31,11 @@ namespace articulus::simd
         detail::validate_input_buffers(workspace, q_from, q_to, v,
             static_cast<std::size_t>(model.nv()) * workspace.batch_size());
 #endif
-        const int batch_size = workspace.batch_size();
-        const int first_tail = batch_size - batch_size % Width;
-        workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
             detail::ConfigurationContext<T, Width> context { model, workspace, nullptr, nullptr,
                 q_from, q_to, nullptr, v, packed_robot };
             articulus::detail::algorithm_core::difference_configuration(context);
         });
-        for (int environment = first_tail; environment < batch_size; ++environment) {
-            std::vector<T> from(static_cast<std::size_t>(model.nq()));
-            std::vector<T> to(static_cast<std::size_t>(model.nq()));
-            std::vector<T> tangent(static_cast<std::size_t>(model.nv()));
-            detail::copy_scalar_configuration(
-                q_from, batch_size, environment, model.nq(), from.data());
-            detail::copy_scalar_configuration(q_to, batch_size, environment, model.nq(), to.data());
-            articulus::difference(model, from.data(), to.data(), tangent.data());
-            detail::scatter_scalar_configuration(
-                tangent.data(), batch_size, environment, model.nv(), v);
-        }
     }
 
     template <class T, int Width = native_width_v<T>>
@@ -75,25 +48,12 @@ namespace articulus::simd
         detail::validate_input_buffers(workspace, q_from, q_to, q_interpolated,
             static_cast<std::size_t>(model.nq()) * workspace.batch_size());
 #endif
-        const int batch_size = workspace.batch_size();
-        const int first_tail = batch_size - batch_size % Width;
-        workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
             detail::ConfigurationContext<T, Width> context { model, workspace, nullptr, nullptr,
                 q_from, q_to, q_interpolated, nullptr, packed_robot };
             articulus::detail::algorithm_core::interpolate_configuration(
                 context, Pack<T, Width>(alpha));
         });
-        for (int environment = first_tail; environment < batch_size; ++environment) {
-            std::vector<T> from(static_cast<std::size_t>(model.nq()));
-            std::vector<T> to(static_cast<std::size_t>(model.nq()));
-            std::vector<T> output(static_cast<std::size_t>(model.nq()));
-            detail::copy_scalar_configuration(
-                q_from, batch_size, environment, model.nq(), from.data());
-            detail::copy_scalar_configuration(q_to, batch_size, environment, model.nq(), to.data());
-            articulus::interpolate(model, from.data(), to.data(), alpha, output.data());
-            detail::scatter_scalar_configuration(
-                output.data(), batch_size, environment, model.nq(), q_interpolated);
-        }
         workspace.invalidate_body_state();
     }
 
@@ -106,23 +66,14 @@ namespace articulus::simd
         detail::validate_input_buffers(
             workspace, q_from, q_to, output, static_cast<std::size_t>(workspace.batch_size()));
 #endif
-        const int batch_size = workspace.batch_size();
-        const int first_tail = batch_size - batch_size % Width;
-        workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
             detail::ConfigurationContext<T, Width> context { model, workspace, nullptr, nullptr,
                 q_from, q_to, nullptr, nullptr, packed_robot };
             Pack<T, Width> value
                 = articulus::detail::algorithm_core::distance_configuration(context);
-            value.store(output + packed_robot * Width);
+            detail::store_coordinate<T, Width>(
+                value, output, 0, workspace.batch_size(), packed_robot * Width);
         });
-        for (int environment = first_tail; environment < batch_size; ++environment) {
-            std::vector<T> from(static_cast<std::size_t>(model.nq()));
-            std::vector<T> to(static_cast<std::size_t>(model.nq()));
-            detail::copy_scalar_configuration(
-                q_from, batch_size, environment, model.nq(), from.data());
-            detail::copy_scalar_configuration(q_to, batch_size, environment, model.nq(), to.data());
-            output[environment] = articulus::distance(model, from.data(), to.data());
-        }
     }
 
     template <class T, int Width = native_width_v<T>>
@@ -132,19 +83,11 @@ namespace articulus::simd
         detail::validate_model_workspace(model, workspace);
         detail::validate_buffers(workspace, q, static_cast<const T*>(nullptr), q, false);
 #endif
-        const int batch_size = workspace.batch_size();
-        const int first_tail = batch_size - batch_size % Width;
-        workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
             detail::ConfigurationContext<T, Width> context { model, workspace, nullptr, nullptr,
                 nullptr, nullptr, q, nullptr, packed_robot };
             articulus::detail::algorithm_core::zero_configuration(context);
         });
-        for (int environment = first_tail; environment < batch_size; ++environment) {
-            std::vector<T> output(static_cast<std::size_t>(model.nq()));
-            articulus::zero(model, output.data());
-            detail::scatter_scalar_configuration(
-                output.data(), batch_size, environment, model.nq(), q);
-        }
         workspace.invalidate_body_state();
     }
 
@@ -155,19 +98,11 @@ namespace articulus::simd
         detail::validate_model_workspace(model, workspace);
         detail::validate_buffers(workspace, q, static_cast<const T*>(nullptr), q, false);
 #endif
-        const int batch_size = workspace.batch_size();
-        const int first_tail = batch_size - batch_size % Width;
-        workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
             detail::ConfigurationContext<T, Width> context { model, workspace, nullptr, nullptr,
                 nullptr, nullptr, q, nullptr, packed_robot };
             articulus::detail::algorithm_core::neutral_configuration(context);
         });
-        for (int environment = first_tail; environment < batch_size; ++environment) {
-            std::vector<T> output(static_cast<std::size_t>(model.nq()));
-            articulus::neutral(model, output.data());
-            detail::scatter_scalar_configuration(
-                output.data(), batch_size, environment, model.nq(), q);
-        }
         workspace.invalidate_body_state();
     }
 
@@ -181,11 +116,18 @@ namespace articulus::simd
             q, static_cast<std::size_t>(model.nq()) * workspace.batch_size(), "q output");
         articulus::detail::require_finite_positive(unbounded_range, "unbounded random range");
 #endif
-        for (int environment = 0; environment < workspace.batch_size(); ++environment) {
-            std::vector<T> q_lane(static_cast<std::size_t>(model.nq()));
-            articulus::random_configuration(model, generator, q_lane.data(), unbounded_range);
-            detail::scatter_scalar_configuration(
-                q_lane.data(), workspace.batch_size(), environment, model.nq(), q);
+        // The generator is one stateful object, so robots are sampled serially in
+        // order; each joint is sampled into a small stack array and scattered.
+        const int batch_size = workspace.batch_size();
+        const ModelView<T> model_view = model.view();
+        for (int environment = 0; environment < batch_size; ++environment) {
+            articulus::detail::sample_random_configuration(
+                model_view, generator, unbounded_range, [&](int qi, const T* values, int count) {
+                    for (int coordinate = 0; coordinate < count; ++coordinate) {
+                        q[static_cast<std::size_t>(qi + coordinate) * batch_size + environment]
+                            = values[coordinate];
+                    }
+                });
         }
         workspace.invalidate_body_state();
     }
@@ -203,25 +145,19 @@ namespace articulus::simd
         articulus::detail::require_finite_nonnegative(
             tolerance, "configuration validity tolerance");
 #endif
-        const int first_tail = workspace.batch_size() - workspace.batch_size() % Width;
-        workspace.parallel_for(first_tail / Width, [&](int packed_robot) {
+        const int batch_size = workspace.batch_size();
+        const ModelView<T> model_view = model.view();
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
             const int base = packed_robot * Width;
-            for (int lane = 0; lane < Width; ++lane) {
+            for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
                 const int environment = base + lane;
-                std::vector<T> q_lane(static_cast<std::size_t>(model.nq()));
-                detail::copy_scalar_configuration(
-                    q, workspace.batch_size(), environment, model.nq(), q_lane.data());
                 output[environment]
-                    = articulus::is_configuration_valid(model, q_lane.data(), tolerance) ? 1 : 0;
+                    = articulus::detail::is_configuration_valid_strided(model_view, q + environment,
+                          static_cast<std::size_t>(batch_size), tolerance)
+                    ? 1
+                    : 0;
             }
         });
-        for (int environment = first_tail; environment < workspace.batch_size(); ++environment) {
-            std::vector<T> q_lane(static_cast<std::size_t>(model.nq()));
-            detail::copy_scalar_configuration(
-                q, workspace.batch_size(), environment, model.nq(), q_lane.data());
-            output[environment]
-                = articulus::is_configuration_valid(model, q_lane.data(), tolerance) ? 1 : 0;
-        }
     }
 
     template <class T, int Width = native_width_v<T>>

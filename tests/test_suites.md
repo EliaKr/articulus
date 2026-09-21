@@ -130,6 +130,19 @@ Source: [`core/error_tests.cpp`](core/error_tests.cpp)
   validity predicate returning `false` for bad values and exceptions for bad
   arguments, plus validation of frame names, gravity, and joint limits.
 
+### Allocation
+
+Source: [`core/allocation_tests.cpp`](core/allocation_tests.cpp)
+
+- `check_scalar_calls_do_not_allocate` replaces the global allocation functions
+  and counts every heap allocation across the scalar algorithms, starting with
+  the first call after the workspace is constructed (no warm-up), in `float` and
+  `double` on a model mixing bounded revolute, SO(2), SE(2), SO(3), and SE(3)
+  joints with frames. It covers poses, velocities and accelerations in both
+  reference frames, RNEA and ABA with and without external forces, Jacobians from
+  `q` and from cached poses, and every configuration operation. A self-check
+  fails the test if the counter cannot see a known allocation.
+
 ### Randomized and property-style CPU tests
 
 #### Manifolds and spatial identities
@@ -297,6 +310,23 @@ Source: [`simd/error_tests.cpp`](simd/error_tests.cpp)
 - `test_batch_validation_and_download_lifecycle` checks negative thread counts,
   malformed/non-owning batch storage, and rejection of downloads before the
   corresponding computation.
+
+### Allocation
+
+Source: [`simd/allocation_tests.cpp`](simd/allocation_tests.cpp)
+
+- `check_calls_do_not_allocate` counts every heap allocation, on every thread,
+  across the SIMD algorithms from the first call after construction, in `float`
+  and `double`. The matrix runs 1, 2, and 3 threads, an automatic thread count
+  with enough packs to keep every worker busy, and more requested threads than
+  packs (the pool is capped); the multi-threaded cases assert that more than one
+  worker thread exists. The batch size is never a multiple of the pack width, so
+  the trailing partial pack is covered. Calls cover kinematics with outputs and
+  the `download_*` methods, velocities and accelerations in both reference
+  frames, RNEA and ABA through `Batch`, the raw `Workspace` entry points, and
+  `BatchView` (including external forces), Jacobians from `q` and from cached
+  poses, and every configuration helper. The same counter self-check as the scalar
+  test guards against a vacuous pass.
 
 ### Representative URDF assets
 

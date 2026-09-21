@@ -1,153 +1,241 @@
 #include <articulus/simd.hpp>
 
-#include <atomic>
+// Replaces the global allocation functions for this executable; keep this the
+// only translation unit in it that includes the header.
+#include "../support/allocation_counter.hpp"
+#include "../support/mixed_joint_model.hpp"
+
 #include <cstddef>
-#include <cstdlib>
-#include <new>
+#include <cstdint>
+#include <random>
 #include <stdexcept>
 #include <string>
-
-// Counts every global allocation while `counting` is set, on any thread. This
-// translation unit replaces the global allocation functions for the whole test
-// executable, so it must be the only one that does.
-namespace
-{
-    std::atomic<bool> counting { false };
-    std::atomic<std::size_t> allocation_count { 0 };
-
-    void* counted_allocate(std::size_t size, std::size_t alignment)
-    {
-        if (counting.load(std::memory_order_relaxed)) {
-            allocation_count.fetch_add(1, std::memory_order_relaxed);
-        }
-        if (size == 0) {
-            size = 1;
-        }
-        void* pointer = nullptr;
-        if (alignment <= alignof(std::max_align_t)) {
-            pointer = std::malloc(size);
-        } else {
-            const std::size_t rounded = (size + alignment - 1) / alignment * alignment;
-            pointer = std::aligned_alloc(alignment, rounded);
-        }
-        if (pointer == nullptr) {
-            throw std::bad_alloc();
-        }
-        return pointer;
-    }
-} // namespace
-
-void* operator new(std::size_t size) { return counted_allocate(size, alignof(std::max_align_t)); }
-void* operator new[](std::size_t size) { return counted_allocate(size, alignof(std::max_align_t)); }
-void* operator new(std::size_t size, std::align_val_t alignment)
-{
-    return counted_allocate(size, static_cast<std::size_t>(alignment));
-}
-void* operator new[](std::size_t size, std::align_val_t alignment)
-{
-    return counted_allocate(size, static_cast<std::size_t>(alignment));
-}
-void operator delete(void* pointer) noexcept { std::free(pointer); }
-void operator delete[](void* pointer) noexcept { std::free(pointer); }
-void operator delete(void* pointer, std::size_t) noexcept { std::free(pointer); }
-void operator delete[](void* pointer, std::size_t) noexcept { std::free(pointer); }
-void operator delete(void* pointer, std::align_val_t) noexcept { std::free(pointer); }
-void operator delete[](void* pointer, std::align_val_t) noexcept { std::free(pointer); }
-void operator delete(void* pointer, std::size_t, std::align_val_t) noexcept { std::free(pointer); }
-void operator delete[](void* pointer, std::size_t, std::align_val_t) noexcept
-{
-    std::free(pointer);
-}
+#include <vector>
 
 namespace articulus_test::simd_allocations
 {
 
-    template <class T> articulus::SpatialInertia<T> make_inertia(T scale)
-    {
-        return { T(1) * scale, { T(0.03), T(-0.02), T(0.04) },
-            { T(0.2) * scale, T(0), T(0), T(0), T(0.25) * scale, T(0), T(0), T(0),
-                T(0.3) * scale } };
-    }
-
-    // Mixed 1-, 3- and 6-DoF bodies plus a frame, so every scratch buffer that
-    // depends on the joint dimension is exercised.
-    template <class T> articulus::Model<T> make_model()
-    {
-        articulus::Model<T> model;
-        model.add_root();
-        int parent = 0;
-        parent = model.add_body("revolute", parent,
-            articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
-            { articulus::SO3<T>::identity(), { T(0.2), T(0.1), T(-0.05) } }, make_inertia<T>(T(1)));
-        parent = model.add_body("so3", parent, articulus::JointModel<T>::so3(),
-            { articulus::SO3<T>::identity(), { T(-0.1), T(0.3), T(0.15) } },
-            make_inertia<T>(T(0.8)));
-        parent = model.add_body("se3", parent, articulus::JointModel<T>::se3(),
-            { articulus::SO3<T>::identity(), { T(0.15), T(0.05), T(0.25) } },
-            make_inertia<T>(T(1.5)));
-        model.add_frame("tool", parent, { articulus::SO3<T>::identity(), { T(0.1), T(0), T(0) } });
-        return model;
-    }
-
-    template <class T> void check_calls_do_not_allocate(int threads)
+    // Everything a SIMD Workspace, Batch or BatchView needs is allocated when
+    // it is constructed. After that no algorithm call may allocate on any
+    // thread, including the first call and including calls that hand work to the
+    // worker pool. The batch size is deliberately not a multiple of the pack
+    // width so the trailing partial pack is exercised.
+    template <class T> void check_calls_do_not_allocate(int threads, int batch_size)
     {
         constexpr int width = articulus::simd::native_width_v<T>;
-        const articulus::Model<T> model = make_model<T>();
-        const int batch_size = 4 * width + 1;
+        using articulus::ReferenceFrame;
+        using articulus::SE3;
+        using articulus::SpatialForce;
+        using articulus::SpatialMotion;
+
+        const articulus::Model<T> model = make_mixed_joint_model<T>();
+        const std::size_t robots = static_cast<std::size_t>(batch_size);
+        const std::size_t bodies = static_cast<std::size_t>(model.num_bodies());
+        const std::size_t frames = static_cast<std::size_t>(model.num_frames());
+        const int last_body = model.num_bodies() - 1;
+        const int last_frame = model.num_frames() - 1;
+
         articulus::simd::Batch<T, width> batch(model, batch_size, threads);
+        articulus::BatchState<T> state(model, batch_size);
+        articulus::simd::Workspace<T, width> workspace(model, batch_size, threads);
+        articulus::simd::BatchView<T, width> view(model, workspace, state);
+        if (threads >= 2 && batch.workspace().thread_count() < 2) {
+            throw std::runtime_error("the multi-threaded case ran on a single thread");
+        }
+
+        // Every output the calls below write to is allocated up front.
+        const std::size_t q_count = static_cast<std::size_t>(model.nq()) * robots;
+        std::vector<T> q_from(q_count);
+        std::vector<T> q_to(q_count);
+        std::vector<T> q_out(q_count);
+        std::vector<T> tangent(static_cast<std::size_t>(model.nv()) * robots);
+        std::vector<T> distances(robots);
+        std::vector<std::uint8_t> valid(robots);
+        std::vector<T> jacobian(static_cast<std::size_t>(6) * model.nv() * robots);
+        std::vector<SE3<T>> body_poses(bodies * robots);
+        std::vector<SE3<T>> frame_poses(frames * robots);
+        std::vector<SpatialMotion<T>> body_motion(bodies * robots);
+        std::vector<SpatialMotion<T>> frame_motion(frames * robots);
+        std::vector<SpatialMotion<T>> one_frame_motion(robots);
+        const std::vector<SpatialForce<T>> external(bodies * robots);
+
+        std::mt19937_64 generator(7);
+        articulus::simd::random_configuration(model, batch, generator, q_from.data());
+        articulus::simd::random_configuration(model, batch, generator, q_to.data());
         articulus::simd::neutral(model, batch);
+        articulus::simd::neutral(model, view);
 
-        // No warm-up: the first call after construction must not allocate either.
-        std::string offenders;
-        const auto measure = [&](const char* name, auto&& call) {
-            allocation_count.store(0);
-            counting.store(true);
-            call();
-            counting.store(false);
-            if (allocation_count.load() != 0) {
-                offenders += std::string(" ") + name + " ("
-                    + std::to_string(allocation_count.load()) + ")";
+        allocation::Report report;
+        for (int iteration = 0; iteration < 2; ++iteration) {
+            // Poses, with outputs written and read back.
+            report.check("forward_kinematics",
+                [&] { articulus::simd::forward_kinematics(model, batch, body_poses.data()); });
+            report.check("update_frames",
+                [&] { articulus::simd::update_frames(model, batch, frame_poses.data()); });
+            report.check("forward_frame_kinematics", [&] {
+                articulus::simd::forward_frame_kinematics(
+                    model, batch, body_poses.data(), frame_poses.data());
+            });
+            report.check("download_body_poses", [&] { batch.download_body_poses(body_poses); });
+            report.check("download_frame_poses", [&] { batch.download_frame_poses(frame_poses); });
+
+            // Velocities and accelerations, in both reference frames.
+            for (const ReferenceFrame reference :
+                { ReferenceFrame::Local, ReferenceFrame::World }) {
+                report.check("forward_velocities", [&] {
+                    articulus::simd::forward_velocities(
+                        model, batch, body_motion.data(), reference);
+                });
+                report.check("update_frame_velocities", [&] {
+                    articulus::simd::update_frame_velocities(
+                        model, batch, frame_motion.data(), reference);
+                });
+                report.check("forward_frame_velocities", [&] {
+                    articulus::simd::forward_frame_velocities(
+                        model, batch, body_motion.data(), frame_motion.data(), reference);
+                });
+                report.check("frame_velocity", [&] {
+                    articulus::simd::frame_velocity(
+                        model, batch, last_frame, one_frame_motion.data(), reference);
+                });
+                report.check("download_body_velocities",
+                    [&] { batch.download_body_velocities(body_motion, reference); });
+                report.check("download_frame_velocities",
+                    [&] { batch.download_frame_velocities(frame_motion, reference); });
+                report.check("forward_accelerations", [&] {
+                    articulus::simd::forward_accelerations(
+                        model, batch, body_motion.data(), reference);
+                });
+                report.check("update_frame_accelerations", [&] {
+                    articulus::simd::update_frame_accelerations(
+                        model, batch, frame_motion.data(), reference);
+                });
+                report.check("forward_frame_accelerations", [&] {
+                    articulus::simd::forward_frame_accelerations(
+                        model, batch, body_motion.data(), frame_motion.data(), reference);
+                });
+                report.check("frame_acceleration", [&] {
+                    articulus::simd::frame_acceleration(
+                        model, batch, last_frame, one_frame_motion.data(), reference);
+                });
+                report.check("download_body_accelerations",
+                    [&] { batch.download_body_accelerations(body_motion, reference); });
+                report.check("download_frame_accelerations",
+                    [&] { batch.download_frame_accelerations(frame_motion, reference); });
             }
-        };
-        for (int iteration = 0; iteration < 3; ++iteration) {
-            measure(
-                "forward_kinematics", [&] { articulus::simd::forward_kinematics(model, batch); });
-            measure("update_frames", [&] { articulus::simd::update_frames(model, batch); });
-            measure(
-                "forward_velocities", [&] { articulus::simd::forward_velocities(model, batch); });
-            measure("update_frame_velocities",
-                [&] { articulus::simd::update_frame_velocities(model, batch); });
-            measure("forward_accelerations",
-                [&] { articulus::simd::forward_accelerations(model, batch); });
-            measure("update_frame_accelerations",
-                [&] { articulus::simd::update_frame_accelerations(model, batch); });
-            measure("rnea", [&] { articulus::simd::rnea(model, batch); });
-            measure("aba", [&] { articulus::simd::aba(model, batch); });
-            measure("compute_jacobians", [&] { articulus::simd::compute_jacobians(model, batch); });
+
+            // Dynamics through Batch, the raw Workspace entry points and BatchView.
+            report.check("rnea", [&] { articulus::simd::rnea(model, batch); });
+            report.check("aba", [&] { articulus::simd::aba(model, batch); });
+            report.check("download_accelerations", [&] { batch.download_accelerations(state); });
+            report.check("download_tau", [&] { batch.download_tau(state); });
+            report.check("upload_tau", [&] { batch.upload_tau(state); });
+            report.check("upload_state", [&] { batch.upload_state(state); });
+            report.check("download_state", [&] { batch.download_state(state); });
+            report.check("workspace rnea", [&] {
+                articulus::simd::rnea(model, batch.workspace(), batch.q_data(), batch.v_data(),
+                    batch.a_data(), batch.tau_data());
+            });
+            report.check("workspace aba", [&] {
+                articulus::simd::aba(model, batch.workspace(), batch.q_data(), batch.v_data(),
+                    batch.tau_data(), batch.a_data());
+            });
+            report.check("view rnea", [&] { articulus::simd::rnea(model, view); });
+            report.check("view aba", [&] { articulus::simd::aba(model, view); });
+            report.check("upload_external_forces", [&] { batch.upload_external_forces(external); });
+            report.check("aba with external forces", [&] { articulus::simd::aba(model, batch); });
+            report.check("clear_external_forces", [&] { batch.clear_external_forces(); });
+            report.check("view external forces", [&] {
+                view.set_external_forces(external.data());
+                articulus::simd::aba(model, view);
+                view.clear_external_forces();
+            });
+
+            // Jacobians: full, per target into a caller buffer, per target into
+            // the batch's own buffer, from q and from cached poses.
+            report.check(
+                "compute_jacobians", [&] { articulus::simd::compute_jacobians(model, batch); });
+            report.check("workspace compute_jacobians", [&] {
+                articulus::simd::compute_jacobians(model, batch.workspace(), batch.q_data());
+            });
+            report.check(
+                "view compute_jacobians", [&] { articulus::simd::compute_jacobians(model, view); });
+            for (const ReferenceFrame reference :
+                { ReferenceFrame::Local, ReferenceFrame::World }) {
+                report.check("forward_kinematics for cached Jacobians",
+                    [&] { articulus::simd::forward_kinematics(model, batch); });
+                report.check("body_jacobian cached", [&] {
+                    articulus::simd::body_jacobian(
+                        model, batch, last_body, jacobian.data(), reference);
+                });
+                report.check("frame_jacobian cached", [&] {
+                    articulus::simd::frame_jacobian(
+                        model, batch, last_frame, jacobian.data(), reference);
+                });
+                report.check("body_jacobian into batch buffer",
+                    [&] { articulus::simd::body_jacobian(model, batch, last_body, reference); });
+                report.check("frame_jacobian into batch buffer",
+                    [&] { articulus::simd::frame_jacobian(model, batch, last_frame, reference); });
+                report.check("download_jacobian", [&] { batch.download_jacobian(jacobian); });
+                report.check("body_jacobian from q", [&] {
+                    batch.workspace().invalidate_body_state();
+                    articulus::simd::body_jacobian(
+                        model, batch, last_body, jacobian.data(), reference);
+                });
+                report.check("frame_jacobian from q", [&] {
+                    batch.workspace().invalidate_body_state();
+                    articulus::simd::frame_jacobian(
+                        model, batch, last_frame, jacobian.data(), reference);
+                });
+            }
+
+            // Configuration helpers, all with a trailing partial pack.
+            report.check("zero", [&] { articulus::simd::zero(model, batch); });
+            report.check("neutral", [&] { articulus::simd::neutral(model, batch); });
+            report.check("integrate", [&] { articulus::simd::integrate(model, batch, T(0.001)); });
+            report.check(
+                "view integrate", [&] { articulus::simd::integrate(model, view, T(0.001)); });
+            report.check("difference", [&] {
+                articulus::simd::difference(
+                    model, batch, q_from.data(), q_to.data(), tangent.data());
+            });
+            report.check("interpolate", [&] {
+                articulus::simd::interpolate(
+                    model, batch, q_from.data(), q_to.data(), T(0.25), q_out.data());
+            });
+            report.check("distance", [&] {
+                articulus::simd::distance(
+                    model, batch, q_from.data(), q_to.data(), distances.data());
+            });
+            report.check("random_configuration",
+                [&] { articulus::simd::random_configuration(model, batch, generator); });
+            report.check("is_configuration_valid", [&] {
+                articulus::simd::is_configuration_valid(model, batch, batch.q_data(), valid.data());
+            });
         }
 
-        // The configuration helpers process a leftover partial pack with a scalar
-        // fallback that still allocates temporaries, so they are only checked
-        // on a batch that is a whole number of packs.
-        articulus::simd::Batch<T, width> full_batch(model, 4 * width, threads);
-        for (int iteration = 0; iteration < 3; ++iteration) {
-            measure("zero", [&] { articulus::simd::zero(model, full_batch); });
-            measure("neutral", [&] { articulus::simd::neutral(model, full_batch); });
-            measure("integrate", [&] { articulus::simd::integrate(model, full_batch, T(0.001)); });
-        }
+        report.require_none("SIMD algorithm calls with " + std::to_string(threads)
+            + " requested thread(s), " + std::to_string(batch_size) + " robots, "
+            + std::to_string(batch.workspace().thread_count()) + " worker thread(s)");
+    }
 
-        if (!offenders.empty()) {
-            throw std::runtime_error("SIMD algorithm calls allocated with "
-                + std::to_string(threads) + " thread(s):" + offenders);
-        }
+    template <class T> void check_thread_matrix()
+    {
+        constexpr int width = articulus::simd::native_width_v<T>;
+        check_calls_do_not_allocate<T>(1, 4 * width + 1);
+        check_calls_do_not_allocate<T>(2, 4 * width + 1);
+        check_calls_do_not_allocate<T>(3, 4 * width + 1);
+        // Automatic thread count with enough packs to keep every worker busy.
+        check_calls_do_not_allocate<T>(0, 16 * width + 3);
+        // More threads requested than there are packs: the pool is capped.
+        check_calls_do_not_allocate<T>(64, 2 * width + 1);
     }
 
     void run()
     {
-        for (const int threads : { 1, 3 }) {
-            check_calls_do_not_allocate<float>(threads);
-            check_calls_do_not_allocate<double>(threads);
-        }
+        allocation::require_probe_works();
+        check_thread_matrix<float>();
+        check_thread_matrix<double>();
     }
 
 } // namespace articulus_test::simd_allocations

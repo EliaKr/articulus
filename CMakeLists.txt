@@ -346,6 +346,7 @@ if(ARTICULUS_BUILD_TESTS)
         tests/core/jacobian_tests.cpp
         tests/core/aba_tests.cpp
         tests/core/configuration_tests.cpp
+        tests/core/allocation_tests.cpp
         tests/core/error_tests.cpp)
     articulus_enable_test_validation(articulus_core_tests)
     articulus_track_public_headers(articulus_core_tests)

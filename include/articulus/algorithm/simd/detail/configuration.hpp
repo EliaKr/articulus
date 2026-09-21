@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/algorithm/configuration.hpp>
+#include <articulus/algorithm/simd/detail/packed_io.hpp>
 #include <articulus/batch/simd/batch.hpp>
 #include <articulus/simd/manifold.hpp>
 
@@ -60,13 +61,16 @@ namespace articulus::simd
         }
 #endif
 
+        // Joint coordinates are loaded and stored through the partial-pack-safe
+        // helpers, so a trailing partial pack runs through the same packed
+        // kernels without any scalar fallback or allocation.
         template <class T, int Width>
         void load_joint(const T* source, int coordinate, int batch_size, int base,
             Pack<T, Width>* destination, int count)
         {
             for (int i = 0; i < count; ++i) {
-                destination[i] = Pack<T, Width>::load(
-                    source + static_cast<std::size_t>(coordinate + i) * batch_size + base);
+                destination[i]
+                    = load_coordinate<T, Width>(source, coordinate + i, batch_size, base);
             }
         }
 
@@ -75,8 +79,8 @@ namespace articulus::simd
             const Pack<T, Width>* source, int count)
         {
             for (int i = 0; i < count; ++i) {
-                source[i].store(
-                    destination + static_cast<std::size_t>(coordinate + i) * batch_size + base);
+                store_coordinate<T, Width>(
+                    source[i], destination, coordinate + i, batch_size, base);
             }
         }
 
@@ -266,26 +270,6 @@ namespace articulus::simd
                 for (int coordinate = 0; coordinate < joint.nq(); ++coordinate) {
                     output[coordinate] = Pack<T, Width>::load(values[coordinate].data());
                 }
-            }
-        }
-
-        template <class T>
-        void copy_scalar_configuration(
-            const T* source, int batch_size, int environment, int count, T* destination)
-        {
-            for (int coordinate = 0; coordinate < count; ++coordinate) {
-                destination[coordinate]
-                    = source[static_cast<std::size_t>(coordinate) * batch_size + environment];
-            }
-        }
-
-        template <class T>
-        void scatter_scalar_configuration(
-            const T* source, int batch_size, int environment, int count, T* destination)
-        {
-            for (int coordinate = 0; coordinate < count; ++coordinate) {
-                destination[static_cast<std::size_t>(coordinate) * batch_size + environment]
-                    = source[coordinate];
             }
         }
 

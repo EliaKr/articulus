@@ -386,6 +386,42 @@ namespace articulus_test::simd_configuration
         expect_integrate_result(next, reference, "SIMD integrate()");
     }
 
+    // The batched sampler draws robot by robot, joint by joint, so a given seed
+    // must reproduce the scalar sampler's configurations exactly, including in a
+    // trailing partial pack, and the validity check must agree with the scalar one.
+    template <class T, int Width> void test_random_configuration_matches_scalar_sequence()
+    {
+        const articulus::Model<T> model = make_test_model<T>();
+        const int nq = model.nq();
+        for (const int batch_size : { 1, Width, Width + 1, 3 * Width + 2 }) {
+            articulus::simd::Workspace<T, Width> workspace(model, batch_size, 1);
+            std::vector<T> batched(static_cast<std::size_t>(nq) * batch_size);
+            std::mt19937_64 batched_generator(0xC0FFEEULL + batch_size);
+            articulus::simd::random_configuration(
+                model, workspace, batched_generator, batched.data(), T(2));
+
+            std::mt19937_64 scalar_generator(0xC0FFEEULL + batch_size);
+            std::vector<T> scalar(static_cast<std::size_t>(nq));
+            std::vector<std::uint8_t> valid(static_cast<std::size_t>(batch_size));
+            articulus::simd::is_configuration_valid(model, workspace, batched.data(), valid.data());
+            for (int environment = 0; environment < batch_size; ++environment) {
+                articulus::random_configuration(model, scalar_generator, scalar.data(), T(2));
+                for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                    if (batched[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                        != scalar[static_cast<std::size_t>(coordinate)]) {
+                        throw std::runtime_error(
+                            "SIMD random configuration differs from the scalar sequence");
+                    }
+                }
+                const std::uint8_t expected
+                    = articulus::is_configuration_valid(model, scalar.data()) ? 1 : 0;
+                if (valid[static_cast<std::size_t>(environment)] != expected) {
+                    throw std::runtime_error("SIMD validity differs from the scalar check");
+                }
+            }
+        }
+    }
+
     void run()
     {
         const articulus::Model<float> model = make_test_model<float>();
@@ -405,6 +441,12 @@ namespace articulus_test::simd_configuration
         test_integrate_matches_reference<float, 1>();
         test_integrate_matches_reference<double, articulus::simd::native_width_v<double>>();
         test_integrate_matches_reference<double, 1>();
+        test_random_configuration_matches_scalar_sequence<float,
+            articulus::simd::native_width_v<float>>();
+        test_random_configuration_matches_scalar_sequence<float, 1>();
+        test_random_configuration_matches_scalar_sequence<double,
+            articulus::simd::native_width_v<double>>();
+        test_random_configuration_matches_scalar_sequence<double, 1>();
     }
 
 } // namespace articulus_test::simd_configuration

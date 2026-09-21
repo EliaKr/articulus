@@ -110,6 +110,34 @@ namespace articulus
             }
         }
 
+        // Largest number of configuration coordinates in one joint (SE(3)).
+        inline constexpr int max_joint_nq = 7;
+
+        // Sample every joint in model order and pass each joint's coordinates to
+        // `emit(q_index, values, count)`. Drawing joint by joint keeps the
+        // generator's stream identical however the caller stores the result, so
+        // the scalar and batched samplers produce the same configurations.
+        template <class T, class Generator, class Emit>
+        void sample_random_configuration(
+            const ModelView<T>& model, Generator& generator, T unbounded_range, Emit&& emit)
+        {
+            for (int i = 0; i < model.njoints; ++i) {
+                const int qi = model.q_index[i];
+                if (qi >= 0) {
+                    T values[max_joint_nq] { };
+                    const T* lower = model.lower_q_limits + qi;
+                    const T* upper = model.upper_q_limits + qi;
+                    std::visit(
+                        [&](const auto& joint) {
+                            random_joint_configuration(
+                                joint, lower, upper, unbounded_range, values, generator);
+                        },
+                        model.joint_models[i].model);
+                    emit(qi, values, model.joint_models[i].nq());
+                }
+            }
+        }
+
         template <class T, class Joint>
         bool is_joint_configuration_valid(const Joint&, const T* q, T tolerance)
         {
@@ -131,6 +159,47 @@ namespace articulus
             } else {
                 return true;
             }
+        }
+
+        // Validity check for a configuration whose coordinate `c` is stored at
+        // `q[c * stride]`. Stride 1 is an ordinary contiguous configuration; a
+        // batch stored coordinate-major passes its batch size (with `q` offset to
+        // the robot). Each joint is gathered into a small stack array, so no
+        // storage is allocated for either layout.
+        template <class T>
+        bool is_configuration_valid_strided(
+            const ModelView<T>& model, const T* q, std::size_t stride, T tolerance)
+        {
+            if (!(tolerance >= T(0)) || !std::isfinite(tolerance)) {
+                return false;
+            }
+            for (int i = 0; i < model.njoints; ++i) {
+                const int qi = model.q_index[i];
+                if (qi < 0) {
+                    continue;
+                }
+                const int dimension = model.joint_models[i].nq();
+                T joint_q[max_joint_nq] { };
+                for (int coordinate = 0; coordinate < dimension; ++coordinate) {
+                    const T value = q[static_cast<std::size_t>(qi + coordinate) * stride];
+                    if (!std::isfinite(value)) {
+                        return false;
+                    }
+                    if (value < model.lower_q_limits[qi + coordinate] - tolerance
+                        || value > model.upper_q_limits[qi + coordinate] + tolerance) {
+                        return false;
+                    }
+                    joint_q[coordinate] = value;
+                }
+                if (!std::visit(
+                        [&](const auto& joint) {
+                            return is_joint_configuration_valid(joint, joint_q, tolerance);
+                        },
+                        model.joint_models[i].model)) {
+                    return false;
+                }
+            }
+            return true;
         }
 
     } // namespace detail
@@ -273,19 +342,12 @@ namespace articulus
             throw std::invalid_argument("Articulus unbounded random range must be positive");
         }
 #endif
-        for (int i = 0; i < model.njoints; ++i) {
-            const int qi = model.q_index[i];
-            if (qi >= 0) {
-                const T* lower = model.lower_q_limits + qi;
-                const T* upper = model.upper_q_limits + qi;
-                std::visit(
-                    [&](const auto& joint) {
-                        detail::random_joint_configuration(
-                            joint, lower, upper, unbounded_range, q + qi, generator);
-                    },
-                    model.joint_models[i].model);
-            }
-        }
+        detail::sample_random_configuration(
+            model, generator, unbounded_range, [&](int qi, const T* values, int count) {
+                for (int coordinate = 0; coordinate < count; ++coordinate) {
+                    q[qi + coordinate] = values[coordinate];
+                }
+            });
     }
 
     template <class T, class Generator>
@@ -308,34 +370,7 @@ namespace articulus
         if (model.nq > 0 && q == nullptr) {
             return false;
         }
-        if (!(tolerance >= T(0)) || !std::isfinite(tolerance)) {
-            return false;
-        }
-        for (int i = 0; i < model.njoints; ++i) {
-            const int qi = model.q_index[i];
-            if (qi < 0) {
-                continue;
-            }
-            const int dimension = model.joint_models[i].nq();
-            for (int coordinate = 0; coordinate < dimension; ++coordinate) {
-                const T value = q[qi + coordinate];
-                if (!std::isfinite(value)) {
-                    return false;
-                }
-                if (value < model.lower_q_limits[qi + coordinate] - tolerance
-                    || value > model.upper_q_limits[qi + coordinate] + tolerance) {
-                    return false;
-                }
-            }
-            if (!std::visit(
-                    [&](const auto& joint) {
-                        return detail::is_joint_configuration_valid(joint, q + qi, tolerance);
-                    },
-                    model.joint_models[i].model)) {
-                return false;
-            }
-        }
-        return true;
+        return detail::is_configuration_valid_strided(model, q, 1, tolerance);
     }
 
     template <class T>

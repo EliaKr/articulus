@@ -32,6 +32,10 @@ namespace articulus_test::scalar_errors
 {
     void run();
 }
+namespace articulus_test::scalar_allocations
+{
+    void run();
+}
 
 int main()
 {
@@ -45,5 +49,6 @@ int main()
             { "ABA", &articulus_test::scalar_aba::run },
             { "configuration", &articulus_test::scalar_configuration::run },
             { "error and input validation", &articulus_test::scalar_errors::run },
+            { "algorithm calls do not allocate", &articulus_test::scalar_allocations::run },
         });
 }
