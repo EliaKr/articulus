@@ -200,6 +200,31 @@ template <class T> void test_cuda_kinematics_and_rnea()
             "CUDA split and combined world frame velocities differ");
     }
 
+    std::vector<articulus::SpatialMotion<T>> target_frame_velocity(batch_size);
+    std::vector<articulus::SpatialMotion<T>> target_world_frame_velocity(batch_size);
+    articulus::cuda::frame_velocity(device_model, device_batch, tool);
+    const cudaError_t target_velocity_sync_status = cudaDeviceSynchronize();
+    if (target_velocity_sync_status != cudaSuccess) {
+        throw std::runtime_error(cudaGetErrorString(target_velocity_sync_status));
+    }
+    device_batch.download_frame_velocity(tool, target_frame_velocity);
+    articulus::cuda::frame_velocity(
+        device_model, device_batch, tool, articulus::ReferenceFrame::World);
+    const cudaError_t target_world_velocity_sync_status = cudaDeviceSynchronize();
+    if (target_world_velocity_sync_status != cudaSuccess) {
+        throw std::runtime_error(cudaGetErrorString(target_world_velocity_sync_status));
+    }
+    device_batch.download_frame_velocity(
+        tool, target_world_frame_velocity, articulus::ReferenceFrame::World);
+    for (int env = 0; env < batch_size; ++env) {
+        const std::size_t frame_index = static_cast<std::size_t>(tool) * batch_size + env;
+        expect_motion_near(target_frame_velocity[env], device_frame_velocities[frame_index],
+            split_tolerance, "CUDA target frame velocity differs from all-frame result");
+        expect_motion_near(target_world_frame_velocity[env],
+            device_world_frame_velocities[frame_index], split_tolerance,
+            "CUDA target world frame velocity differs from all-frame result");
+    }
+
     articulus::cuda::forward_frame_accelerations(device_model, device_batch);
     const cudaError_t acceleration_sync_status = cudaDeviceSynchronize();
     if (acceleration_sync_status != cudaSuccess) {
@@ -257,6 +282,31 @@ template <class T> void test_cuda_kinematics_and_rnea()
         expect_motion_near(split_world_frame_accelerations[index],
             device_world_frame_accelerations[index], split_tolerance,
             "CUDA split and combined world frame accelerations differ");
+    }
+
+    std::vector<articulus::SpatialMotion<T>> target_frame_acceleration(batch_size);
+    std::vector<articulus::SpatialMotion<T>> target_world_frame_acceleration(batch_size);
+    articulus::cuda::frame_acceleration(device_model, device_batch, tool);
+    const cudaError_t target_acceleration_sync_status = cudaDeviceSynchronize();
+    if (target_acceleration_sync_status != cudaSuccess) {
+        throw std::runtime_error(cudaGetErrorString(target_acceleration_sync_status));
+    }
+    device_batch.download_frame_acceleration(tool, target_frame_acceleration);
+    articulus::cuda::frame_acceleration(
+        device_model, device_batch, tool, articulus::ReferenceFrame::World);
+    const cudaError_t target_world_acceleration_sync_status = cudaDeviceSynchronize();
+    if (target_world_acceleration_sync_status != cudaSuccess) {
+        throw std::runtime_error(cudaGetErrorString(target_world_acceleration_sync_status));
+    }
+    device_batch.download_frame_acceleration(
+        tool, target_world_frame_acceleration, articulus::ReferenceFrame::World);
+    for (int env = 0; env < batch_size; ++env) {
+        const std::size_t frame_index = static_cast<std::size_t>(tool) * batch_size + env;
+        expect_motion_near(target_frame_acceleration[env], device_frame_accelerations[frame_index],
+            split_tolerance, "CUDA target frame acceleration differs from all-frame result");
+        expect_motion_near(target_world_frame_acceleration[env],
+            device_world_frame_accelerations[frame_index], split_tolerance,
+            "CUDA target world frame acceleration differs from all-frame result");
     }
 
     articulus::cuda::frame_jacobian(device_model, device_batch, tool);
@@ -405,6 +455,19 @@ template <class T> void test_cuda_kinematics_and_rnea()
             expect_motion_near(device_world_frame_accelerations[frame_index],
                 expected_world_frame_accelerations[frame], motion_tolerance,
                 "CUDA world frame acceleration differs from CPU");
+            if (frame == tool) {
+                expect_motion_near(target_frame_velocity[env], expected_frame_velocities[frame],
+                    motion_tolerance, "CUDA target frame velocity differs from CPU");
+                expect_motion_near(target_world_frame_velocity[env],
+                    expected_world_frame_velocities[frame], motion_tolerance,
+                    "CUDA target world frame velocity differs from CPU");
+                expect_motion_near(target_frame_acceleration[env],
+                    expected_frame_accelerations[frame], motion_tolerance,
+                    "CUDA target frame acceleration differs from CPU");
+                expect_motion_near(target_world_frame_acceleration[env],
+                    expected_world_frame_accelerations[frame], motion_tolerance,
+                    "CUDA target world frame acceleration differs from CPU");
+            }
         }
         for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
             expect_near(host_state.tau_at(coordinate)[env], expected[coordinate], rnea_tolerance,

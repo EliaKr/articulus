@@ -60,12 +60,34 @@ namespace articulus::simd
         }
 
         template <class T, int Width>
+        void compute_frame_velocity(
+            const Model<T>& model, Workspace<T, Width>& workspace, int frame)
+        {
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+                detail::DynamicsContext<T, Width> context { model, workspace, nullptr, nullptr,
+                    packed_robot };
+                articulus::detail::algorithm_core::update_frame_velocity(context, frame);
+            });
+        }
+
+        template <class T, int Width>
         void compute_frame_accelerations(const Model<T>& model, Workspace<T, Width>& workspace)
         {
             workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
                 detail::DynamicsContext<T, Width> context { model, workspace, nullptr, nullptr,
                     packed_robot };
                 articulus::detail::algorithm_core::update_frame_accelerations(context);
+            });
+        }
+
+        template <class T, int Width>
+        void compute_frame_acceleration(
+            const Model<T>& model, Workspace<T, Width>& workspace, int frame)
+        {
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+                detail::DynamicsContext<T, Width> context { model, workspace, nullptr, nullptr,
+                    packed_robot };
+                articulus::detail::algorithm_core::update_frame_acceleration(context, frame);
             });
         }
 
@@ -122,6 +144,29 @@ namespace articulus::simd
                     output[static_cast<std::size_t>(frame) * workspace.batch_size() + robot]
                         = Workspace<T, Width>::unpack_motion(value, robot % Width);
                 }
+            });
+        }
+
+        template <class T, int Width>
+        void copy_target_frame_motion(const Model<T>& model, const Workspace<T, Width>& workspace,
+            const SpatialMotion<Pack<T, Width>>* motions, int frame, SpatialMotion<T>* output,
+            ReferenceFrame reference)
+        {
+            if (output == nullptr) {
+                return;
+            }
+            workspace.parallel_for(workspace.batch_size(), [&](int robot) {
+                SpatialMotion<Pack<T, Width>> value
+                    = motions[workspace.frame_index(frame, robot / Width)];
+                if (reference == ReferenceFrame::World) {
+                    const int body = model.frames()[frame].parent_body;
+                    const auto& body_pose
+                        = workspace.pose_data()[workspace.body_index(body, robot / Width)];
+                    const SO3<Pack<T, Width>> rotation
+                        = body_pose.rotation * workspace.frame_transform_data()[frame].rotation;
+                    value = express_world_motion<T, Width>(value, rotation);
+                }
+                output[robot] = Workspace<T, Width>::unpack_motion(value, robot % Width);
             });
         }
 
@@ -291,6 +336,32 @@ namespace articulus::simd
         detail::copy_frame_motions(model, workspace, workspace.frame_v_data(), output, reference);
     }
 
+    // Compute one selected frame from the cached body velocities. This does
+    // not touch unrelated frame entries.
+    template <class T, int Width = native_width_v<T>>
+    void frame_velocity(const Model<T>& model, Workspace<T, Width>& workspace, int frame,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_valid_reference_frame(reference);
+        detail::validate_workspace(model, workspace);
+        if (frame < 0 || frame >= model.num_frames()) {
+            throw std::out_of_range("Articulus SIMD frame velocity index is out of range");
+        }
+        if (output != nullptr) {
+            articulus::detail::require_buffer(
+                output, static_cast<std::size_t>(workspace.batch_size()), "frame velocity output");
+        }
+        if (workspace.batch_size() > 0 && !workspace.has_body_velocities()) {
+            throw std::logic_error(
+                "Body velocities must be computed before a target frame velocity");
+        }
+#endif
+        detail::compute_frame_velocity(model, workspace, frame);
+        detail::copy_target_frame_motion(
+            model, workspace, workspace.frame_v_data(), frame, output, reference);
+    }
+
     template <class T, int Width = native_width_v<T>>
     void forward_frame_velocities(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, SpatialMotion<T>* body_output = nullptr,
@@ -342,6 +413,32 @@ namespace articulus::simd
         detail::compute_frame_accelerations(model, workspace);
         workspace.mark_frame_accelerations();
         detail::copy_frame_motions(model, workspace, workspace.frame_a_data(), output, reference);
+    }
+
+    // Compute one selected frame from the cached body accelerations. This does
+    // not touch unrelated frame entries.
+    template <class T, int Width = native_width_v<T>>
+    void frame_acceleration(const Model<T>& model, Workspace<T, Width>& workspace, int frame,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_valid_reference_frame(reference);
+        detail::validate_workspace(model, workspace);
+        if (frame < 0 || frame >= model.num_frames()) {
+            throw std::out_of_range("Articulus SIMD frame acceleration index is out of range");
+        }
+        if (output != nullptr) {
+            articulus::detail::require_buffer(output,
+                static_cast<std::size_t>(workspace.batch_size()), "frame acceleration output");
+        }
+        if (workspace.batch_size() > 0 && !workspace.has_body_accelerations()) {
+            throw std::logic_error(
+                "Body accelerations must be computed before a target frame acceleration");
+        }
+#endif
+        detail::compute_frame_acceleration(model, workspace, frame);
+        detail::copy_target_frame_motion(
+            model, workspace, workspace.frame_a_data(), frame, output, reference);
     }
 
     template <class T, int Width = native_width_v<T>>
@@ -447,6 +544,34 @@ namespace articulus::simd
     {
         forward_frame_accelerations(model, batch.workspace(), batch.q_data(), batch.v_data(),
             batch.a_data(), body_output, frame_output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void frame_velocity(const Model<T>& model, Batch<T, Width>& batch, int frame,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        frame_velocity(model, batch.workspace(), frame, output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void frame_velocity(const Model<T>& model, BatchView<T, Width>& batch, int frame,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        frame_velocity(model, batch.workspace(), frame, output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void frame_acceleration(const Model<T>& model, Batch<T, Width>& batch, int frame,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        frame_acceleration(model, batch.workspace(), frame, output, reference);
+    }
+
+    template <class T, int Width = native_width_v<T>>
+    void frame_acceleration(const Model<T>& model, BatchView<T, Width>& batch, int frame,
+        SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        frame_acceleration(model, batch.workspace(), frame, output, reference);
     }
 
 } // namespace articulus::simd

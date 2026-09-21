@@ -54,12 +54,18 @@ namespace articulus::cuda
     template <class T> void update_frame_velocities(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
     template <class T>
+    void frame_velocity(const DeviceModel<T>&, Batch<T>&, int, ReferenceFrame, cudaStream_t);
+
+    template <class T>
     void forward_frame_velocities(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
     template <class T> void forward_accelerations(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
     template <class T>
     void update_frame_accelerations(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
+    template <class T>
+    void frame_acceleration(const DeviceModel<T>&, Batch<T>&, int, ReferenceFrame, cudaStream_t);
 
     template <class T>
     void forward_frame_accelerations(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
@@ -573,6 +579,24 @@ namespace articulus::cuda
             download_frame_motions(frame_a_, output, reference, "frame accelerations");
         }
 
+        // Host output contains the selected frame for each environment.
+        // Unlike the all-frame download, this copies only one frame from the
+        // device. World-frame conversion additionally copies the poses of the
+        // selected frame's parent body.
+        void download_frame_velocity(int frame, std::vector<SpatialMotion<T>>& output,
+            ReferenceFrame reference = ReferenceFrame::Local) const
+        {
+            download_target_frame_motion(
+                frame_v_, frame, output, reference, "frame velocity", false);
+        }
+
+        void download_frame_acceleration(int frame, std::vector<SpatialMotion<T>>& output,
+            ReferenceFrame reference = ReferenceFrame::Local) const
+        {
+            download_target_frame_motion(
+                frame_a_, frame, output, reference, "frame acceleration", true);
+        }
+
     private:
         ModelView<T> model_ { };
         const DeviceModel<T>* model_owner_ { };
@@ -625,6 +649,10 @@ namespace articulus::cuda
         bool frame_velocities_valid_ { false };
         bool body_accelerations_valid_ { false };
         bool frame_accelerations_valid_ { false };
+        bool frame_velocity_target_valid_ { false };
+        int frame_velocity_target_ { -1 };
+        bool frame_acceleration_target_valid_ { false };
+        int frame_acceleration_target_ { -1 };
         bool generalized_accelerations_valid_ { false };
         bool jacobian_valid_ { false };
         bool jacobians_valid_ { false };
@@ -683,6 +711,10 @@ namespace articulus::cuda
             frame_velocities_valid_ = false;
             body_accelerations_valid_ = false;
             frame_accelerations_valid_ = false;
+            frame_velocity_target_valid_ = false;
+            frame_velocity_target_ = -1;
+            frame_acceleration_target_valid_ = false;
+            frame_acceleration_target_ = -1;
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
             jacobians_valid_ = false;
@@ -727,12 +759,27 @@ namespace articulus::cuda
             frame_velocities_valid_ = false;
             body_accelerations_valid_ = false;
             frame_accelerations_valid_ = false;
+            frame_velocity_target_valid_ = false;
+            frame_velocity_target_ = -1;
+            frame_acceleration_target_valid_ = false;
+            frame_acceleration_target_ = -1;
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
             jacobians_valid_ = false;
         }
 
-        void mark_frame_velocities() { frame_velocities_valid_ = true; }
+        void mark_frame_velocities()
+        {
+            frame_velocities_valid_ = true;
+            frame_velocity_target_valid_ = false;
+            frame_velocity_target_ = -1;
+        }
+
+        void mark_frame_velocity_target(int frame)
+        {
+            frame_velocity_target_valid_ = true;
+            frame_velocity_target_ = frame;
+        }
 
         void mark_body_accelerations()
         {
@@ -742,12 +789,27 @@ namespace articulus::cuda
             frame_poses_valid_ = false;
             frame_velocities_valid_ = false;
             frame_accelerations_valid_ = false;
+            frame_velocity_target_valid_ = false;
+            frame_velocity_target_ = -1;
+            frame_acceleration_target_valid_ = false;
+            frame_acceleration_target_ = -1;
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
             jacobians_valid_ = false;
         }
 
-        void mark_frame_accelerations() { frame_accelerations_valid_ = true; }
+        void mark_frame_accelerations()
+        {
+            frame_accelerations_valid_ = true;
+            frame_acceleration_target_valid_ = false;
+            frame_acceleration_target_ = -1;
+        }
+
+        void mark_frame_acceleration_target(int frame)
+        {
+            frame_acceleration_target_valid_ = true;
+            frame_acceleration_target_ = frame;
+        }
 
         void mark_generalized_accelerations() { generalized_accelerations_valid_ = true; }
 
@@ -763,6 +825,10 @@ namespace articulus::cuda
             frame_velocities_valid_ = false;
             body_accelerations_valid_ = false;
             frame_accelerations_valid_ = false;
+            frame_velocity_target_valid_ = false;
+            frame_velocity_target_ = -1;
+            frame_acceleration_target_valid_ = false;
+            frame_acceleration_target_ = -1;
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
             jacobians_valid_ = false;
@@ -876,6 +942,58 @@ namespace articulus::cuda
             }
         }
 
+        void download_target_frame_motion(const SpatialMotion<T>* source, int frame,
+            std::vector<SpatialMotion<T>>& output, ReferenceFrame reference, const char* label,
+            bool acceleration) const
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            articulus::detail::require_valid_reference_frame(reference);
+            if (frame < 0 || frame >= model_.nframes) {
+                throw std::out_of_range(std::string(label) + " index is out of range");
+            }
+#endif
+            const std::size_t count = static_cast<std::size_t>(batch_size_);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (output.size() != count) {
+                throw std::invalid_argument(std::string(label) + " output has an incorrect size");
+            }
+            const bool all_valid
+                = acceleration ? frame_accelerations_valid_ : frame_velocities_valid_;
+            const bool target_valid = acceleration
+                ? frame_acceleration_target_valid_ && frame_acceleration_target_ == frame
+                : frame_velocity_target_valid_ && frame_velocity_target_ == frame;
+            if (!all_valid && !target_valid) {
+                throw std::logic_error(std::string("No batched ") + label + " has been computed");
+            }
+            if (reference == ReferenceFrame::World && !body_poses_valid_) {
+                throw std::logic_error("Body poses must be computed before world-frame output");
+            }
+#endif
+            if (count == 0) {
+                return;
+            }
+            const std::size_t offset = static_cast<std::size_t>(frame) * batch_size_;
+            detail::check(cudaMemcpy(output.data(), source + offset,
+                              count * sizeof(SpatialMotion<T>), cudaMemcpyDeviceToHost),
+                "cudaMemcpy target frame motion D2H");
+            if (reference == ReferenceFrame::Local) {
+                return;
+            }
+
+            const int parent = frame_descriptors_[frame].parent_body;
+            std::vector<SE3<T>> body_poses(count);
+            const std::size_t body_offset = static_cast<std::size_t>(parent) * batch_size_;
+            detail::check(cudaMemcpy(body_poses.data(), pose_ + body_offset, count * sizeof(SE3<T>),
+                              cudaMemcpyDeviceToHost),
+                "cudaMemcpy target frame body poses D2H");
+            const SE3<T> frame_transform = frame_descriptors_[frame].Xframe.to_pose();
+            for (std::size_t environment = 0; environment < count; ++environment) {
+                const SO3<T> rotation = body_poses[environment].rotation * frame_transform.rotation;
+                output[environment] = { rotation.act(output[environment].angular),
+                    rotation.act(output[environment].linear) };
+            }
+        }
+
         template <class U>
         friend void forward_kinematics(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
@@ -896,11 +1014,17 @@ namespace articulus::cuda
         template <class U>
         friend void update_frame_velocities(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
+        friend void frame_velocity(
+            const DeviceModel<U>&, Batch<U>&, int, ReferenceFrame, cudaStream_t);
+        template <class U>
         friend void forward_frame_velocities(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void forward_accelerations(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void update_frame_accelerations(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U>
+        friend void frame_acceleration(
+            const DeviceModel<U>&, Batch<U>&, int, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void forward_frame_accelerations(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U> friend void aba(const DeviceModel<U>&, Batch<U>&, cudaStream_t);

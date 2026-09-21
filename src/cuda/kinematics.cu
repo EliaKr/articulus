@@ -75,6 +75,18 @@ namespace articulus::cuda
         }
 
         template <class T>
+        __global__ void frame_velocity_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace, int frame)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::DynamicsContext<T> context { model, workspace, nullptr, nullptr, env };
+            articulus::detail::algorithm_core::update_frame_velocity(context, frame);
+        }
+
+        template <class T>
         __global__ void update_frame_accelerations_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace)
         {
@@ -84,6 +96,18 @@ namespace articulus::cuda
             }
             detail::DynamicsContext<T> context { model, workspace, nullptr, nullptr, env };
             articulus::detail::algorithm_core::update_frame_accelerations(context);
+        }
+
+        template <class T>
+        __global__ void frame_acceleration_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace, int frame)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::DynamicsContext<T> context { model, workspace, nullptr, nullptr, env };
+            articulus::detail::algorithm_core::update_frame_acceleration(context, frame);
         }
 
     } // namespace
@@ -200,6 +224,39 @@ namespace articulus::cuda
     }
 
     template <class T>
+    void frame_velocity(const DeviceModel<T>& model, Batch<T>& batch, int frame,
+        ReferenceFrame reference, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+        articulus::detail::require_valid_reference_frame(reference);
+        if (frame < 0 || frame >= model.view().nframes) {
+            throw std::out_of_range("Articulus CUDA frame velocity index is out of range");
+        }
+        batch.require_body_velocities();
+#else
+        (void)reference;
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        int block_size = batch.launch_config().threads_per_block;
+        if (block_size == LaunchConfig::automatic) {
+            if (batch.automatic_update_frame_velocities_threads_ == 0) {
+                batch.automatic_update_frame_velocities_threads_
+                    = detail::automatic_threads_per_block(
+                        frame_velocity_kernel<T>, batch.batch_size());
+            }
+            block_size = batch.automatic_update_frame_velocities_threads_;
+        }
+        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
+        frame_velocity_kernel<<<blocks, block_size, 0, stream>>>(
+            model.view(), batch.workspace_view(), frame);
+        detail::check(cudaGetLastError(), "frame_velocity kernel launch");
+        batch.mark_frame_velocity_target(frame);
+    }
+
+    template <class T>
     void forward_frame_velocities(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
         forward_velocities(model, batch, stream);
@@ -261,6 +318,39 @@ namespace articulus::cuda
     }
 
     template <class T>
+    void frame_acceleration(const DeviceModel<T>& model, Batch<T>& batch, int frame,
+        ReferenceFrame reference, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+        articulus::detail::require_valid_reference_frame(reference);
+        if (frame < 0 || frame >= model.view().nframes) {
+            throw std::out_of_range("Articulus CUDA frame acceleration index is out of range");
+        }
+        batch.require_body_accelerations();
+#else
+        (void)reference;
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        int block_size = batch.launch_config().threads_per_block;
+        if (block_size == LaunchConfig::automatic) {
+            if (batch.automatic_update_frame_accelerations_threads_ == 0) {
+                batch.automatic_update_frame_accelerations_threads_
+                    = detail::automatic_threads_per_block(
+                        frame_acceleration_kernel<T>, batch.batch_size());
+            }
+            block_size = batch.automatic_update_frame_accelerations_threads_;
+        }
+        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
+        frame_acceleration_kernel<<<blocks, block_size, 0, stream>>>(
+            model.view(), batch.workspace_view(), frame);
+        detail::check(cudaGetLastError(), "frame_acceleration kernel launch");
+        batch.mark_frame_acceleration_target(frame);
+    }
+
+    template <class T>
     void forward_frame_accelerations(
         const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
@@ -284,6 +374,10 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void update_frame_velocities<double>(
         const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    template void frame_velocity<float>(
+        const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame, cudaStream_t);
+    template void frame_velocity<double>(
+        const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame, cudaStream_t);
     template void forward_frame_velocities<float>(
         const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void forward_frame_velocities<double>(
@@ -296,6 +390,10 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void update_frame_accelerations<double>(
         const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    template void frame_acceleration<float>(
+        const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame, cudaStream_t);
+    template void frame_acceleration<double>(
+        const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame, cudaStream_t);
     template void forward_frame_accelerations<float>(
         const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void forward_frame_accelerations<double>(

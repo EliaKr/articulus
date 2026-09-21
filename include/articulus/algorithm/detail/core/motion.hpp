@@ -44,21 +44,32 @@ namespace articulus::detail::algorithm_core
         }
     }
 
+    template <class Context> ARTICULUS_HD void update_frame_velocity(Context& context, int frame)
+    {
+        const int parent = context.frame_parent(frame);
+        context.frame_velocity(frame)
+            = context.frame_transform(frame).apply_motion(context.velocity(parent));
+    }
+
     template <class Context> ARTICULUS_HD void update_frame_velocities(Context& context)
     {
         for (int frame = 0; frame < context.frame_count(); ++frame) {
-            const int parent = context.frame_parent(frame);
-            context.frame_velocity(frame)
-                = context.frame_transform(frame).apply_motion(context.velocity(parent));
+            update_frame_velocity(context, frame);
         }
+    }
+
+    template <class Context>
+    ARTICULUS_HD void update_frame_acceleration(Context& context, int frame)
+    {
+        const int parent = context.frame_parent(frame);
+        context.frame_acceleration(frame)
+            = context.frame_transform(frame).apply_motion(context.acceleration(parent));
     }
 
     template <class Context> ARTICULUS_HD void update_frame_accelerations(Context& context)
     {
         for (int frame = 0; frame < context.frame_count(); ++frame) {
-            const int parent = context.frame_parent(frame);
-            context.frame_acceleration(frame)
-                = context.frame_transform(frame).apply_motion(context.acceleration(parent));
+            update_frame_acceleration(context, frame);
         }
     }
 
