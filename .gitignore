@@ -5,6 +5,7 @@ handoff.md
 derivatives-pytorch-jax.md
 /.agents/
 /.codex/
+__pycache__
 
 # LaTeX generated files
 *.aux

@@ -42,7 +42,7 @@ target Jacobians: computed from \code{q}, the query includes the support-path
 forward kinematics (comparable to Pinocchio's \code{computeJointJacobian(q)}),
 whereas with cached body poses only the Jacobian assembly is timed. Comparing a
 cached-pose time on one backend with a from-\code{q} time on another once
-overstated the SIMD and CUDA advantage by a factor of two to five, so the
+overstated the SIMD and CUDA advantage by roughly a factor of two to three, so the
 benchmark suite reports the two as separate, labelled rows.
 
 The same scope table applies to all three execution backends because the core

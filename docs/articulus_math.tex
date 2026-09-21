@@ -316,36 +316,15 @@ The document proceeds from the least specialized ideas to the tree algorithms:
 
 To give the abstract discussion a concrete scale, the following is a
 self-contained compute-only benchmark snapshot. It uses the valid Go2 neutral
-pose from the 21~September~2026 Release build: one scalar CPU robot, 32 robots
-in the SIMD batch, 4096 robots on CUDA, and one scalar Pinocchio reference
-robot. Values are nanoseconds per robot, each the minimum of three host runs or
-four CUDA runs; they are not universal constants and will vary with the compiler,
-processor, GPU, clock state, and build options.
+pose: one scalar CPU robot, 32 robots in the SIMD batch, 4096 robots on CUDA (in
+double and in single precision), and one scalar Pinocchio reference robot. Values
+are nanoseconds per robot; they are not universal constants and will vary with the
+compiler, processor, GPU, clock state, and build options. The table and the
+paragraph after it are generated from the raw benchmark repetitions by
+\code{scripts/benchmarks/make\_tables.py}, so they always agree with the full report
+in \code{docs/benchmarks.md}.
 
-\begin{center}
-\begin{tabular}{@{}lrrrr@{}}
-\toprule
-Operation & Articulus CPU & Articulus SIMD & Articulus CUDA & Pinocchio CPU\\
-\midrule
-RNEA & 745.18 & 327.62 & 33.76 & 1208.90\\
-ABA & 1892.43 & 976.85 & 96.85 & 2499.05\\
-Forward kinematics & 391.01 & 178.33 & 14.24 & 324.74\\
-\bottomrule
-\end{tabular}
-\end{center}
-
-In this snapshot, the SIMD path is about $2.27\times$ faster than scalar for
-RNEA and the CUDA compute path is about $22.1\times$ faster per robot. For
-ABA the corresponding factors are about $1.94\times$ and $19.5\times$; for
-forward kinematics they are about $2.19\times$ and $27.5\times$. Against the
-scalar Pinocchio reference, Articulus is about $1.62\times$ faster for RNEA and
-$1.32\times$ faster for ABA, but $1.20\times$ slower for forward kinematics, so the
-advantage is not uniform. A target
-frame velocity query takes $10.93$~ns on scalar CPU, $2.31$~ns per SIMD batch
-robot, and $0.60$~ns per CUDA robot; target acceleration takes $10.91$~ns,
-$2.29$~ns, and $0.60$~ns, respectively. These are
-compute-only comparisons: end-to-end CUDA timings include transfers, and all
-measurements use the same valid pose and fixed-joint policy for the rows shown.
+\input{algorithms_math/benchmark_teaser.tex}
 
 \part{Pure mathematics}
 

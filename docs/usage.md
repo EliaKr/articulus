@@ -516,6 +516,16 @@ The host Pinocchio rows automatically use a free-flyer when this option is
 enabled. Pinocchio remains a single-robot reference; SIMD and CUDA run the
 Articulus batch path.
 
+The CUDA benchmark runs in double precision by default. `--precision float` runs
+the device kernels in single precision (the model is built in double and cast) and
+`--precision both` runs both, labelling the rows `CUDA-f64` and `CUDA-f32`.
+
+To reproduce the published report rather than a single run, use the scripts in
+`scripts/benchmarks/`: `run_benchmarks.sh` repeats the whole suite (at least five
+repetitions, each benchmark pinned to its own core) and `make_tables.py` turns the
+repetitions into the medians, percentiles and tables of
+[docs/benchmarks.md](benchmarks.md). See that document's "Reproducing" section.
+
 For a build including the Go2 case and the optional single-robot Pinocchio
 reference rows:
 

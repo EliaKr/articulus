@@ -61,7 +61,9 @@ The mathematical derivations and their compact API mapping are in
 [docs/articulus_math.tex](docs/articulus_math.tex).
 
 The latest reproducible performance snapshot and benchmark methodology are in
-[docs/benchmarks.md](docs/benchmarks.md).
+[docs/benchmarks.md](docs/benchmarks.md). The report is generated from repeated runs
+(median and percentiles, CUDA in float and double) by the scripts in
+[scripts/benchmarks](scripts/benchmarks).
 
 The optional `articulus_urdf` target is a static parser library. When the
 TinyXML2 source tree is available, its objects are compiled into that archive

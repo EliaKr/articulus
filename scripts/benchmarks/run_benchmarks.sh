@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# Run the Articulus benchmark suite several times and store the raw output.
+#
+#   scripts/benchmarks/run_benchmarks.sh --build-dir build --out bench-results [--reps 7]
+#
+# For every repetition it runs the RNEA, ABA and kinematics host benchmarks and the
+# CUDA benchmark (float and double), writing bench-results/rep<K>/{rnea,aba,kin,cuda}.txt.
+# scripts/benchmarks/make_tables.py turns that directory into docs/benchmarks.md.
+#
+# Each benchmark process is pinned to its own core with taskset (when available) and the
+# four processes of a repetition run concurrently, so a full repetition takes as long as
+# the slowest one. Use --sequential for the most conservative timing (slower).
+set -euo pipefail
+
+build_dir=""
+out_dir=""
+reps=7
+cores=(1 2 3 4)
+sequential=0
+robots_host=32
+robots_cuda=4096
+host_warmup=2000
+host_iterations=10000
+cuda_warmup=100
+cuda_iterations=300
+
+usage() {
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    echo "options: --build-dir DIR --out DIR [--reps N] [--cores 'A B C D'] [--sequential]"
+    echo "         [--host-robots N] [--cuda-robots N] [--host-iterations N] [--cuda-iterations N]"
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --build-dir) build_dir="$2"; shift 2 ;;
+        --out) out_dir="$2"; shift 2 ;;
+        --reps) reps="$2"; shift 2 ;;
+        --cores) read -r -a cores <<< "$2"; shift 2 ;;
+        --sequential) sequential=1; shift ;;
+        --host-robots) robots_host="$2"; shift 2 ;;
+        --cuda-robots) robots_cuda="$2"; shift 2 ;;
+        --host-iterations) host_iterations="$2"; shift 2 ;;
+        --cuda-iterations) cuda_iterations="$2"; shift 2 ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
+    esac
+done
+[[ -n "$build_dir" && -n "$out_dir" ]] || { usage >&2; exit 2; }
+if (( reps < 5 )); then
+    echo "warning: fewer than 5 repetitions give unreliable medians and percentiles" >&2
+fi
+
+pin() {  # pin CORE COMMAND...
+    local core="$1"; shift
+    if command -v taskset >/dev/null 2>&1; then taskset -c "$core" "$@"; else "$@"; fi
+}
+
+common=(--model all --pose all --merge-fixed on)
+host_args=("${common[@]}" --robots "$robots_host" --threads 1 --warmup "$host_warmup" --iterations "$host_iterations")
+cuda_args=("${common[@]}" --robots "$robots_cuda" --warmup "$cuda_warmup" --iterations "$cuda_iterations" --precision both)
+
+mkdir -p "$out_dir"
+{
+    echo "date: $(date -Is)"
+    echo "git: $(git -C "$(dirname "$0")" rev-parse --short HEAD 2>/dev/null || echo unknown)$(git -C "$(dirname "$0")" diff --quiet 2>/dev/null || echo ' (+ uncommitted changes)')"
+    echo "cpu: $(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | sed 's/.*: //')"
+    echo "kernel: $(uname -sr)"
+    echo "gpu: $(nvidia-smi --query-gpu=name,driver_version,clocks.sm,clocks.mem --format=csv,noheader 2>/dev/null || echo none)"
+    echo "compiler: $(grep -m1 CMAKE_CXX_COMPILER: "$build_dir/CMakeCache.txt" 2>/dev/null | sed 's/.*=//')"
+    echo "repetitions: $reps"
+    echo "host args: ${host_args[*]}"
+    echo "cuda args: ${cuda_args[*]}"
+    echo "cores: ${cores[*]} sequential=$sequential"
+} > "$out_dir/meta.txt"
+
+run_one() {  # run_one NAME CORE OUTFILE ARGS...
+    local name="$1" core="$2" outfile="$3"; shift 3
+    pin "$core" "$build_dir/articulus_${name}_benchmark" "$@" > "$outfile" 2>&1
+}
+
+for rep in $(seq 1 "$reps"); do
+    dir="$out_dir/rep$rep"
+    mkdir -p "$dir"
+    echo "load before rep $rep: $(cut -d' ' -f1-3 /proc/loadavg)" >> "$out_dir/meta.txt"
+    echo "[$(date +%T)] repetition $rep/$reps"
+    if (( sequential )); then
+        run_one rnea "${cores[0]}" "$dir/rnea.txt" "${host_args[@]}"
+        run_one aba "${cores[0]}" "$dir/aba.txt" "${host_args[@]}"
+        run_one kinematics "${cores[0]}" "$dir/kin.txt" "${host_args[@]}"
+        run_one cuda "${cores[0]}" "$dir/cuda.txt" "${cuda_args[@]}"
+    else
+        run_one rnea "${cores[0]}" "$dir/rnea.txt" "${host_args[@]}" &
+        run_one aba "${cores[1]}" "$dir/aba.txt" "${host_args[@]}" &
+        run_one kinematics "${cores[2]}" "$dir/kin.txt" "${host_args[@]}" &
+        run_one cuda "${cores[3]}" "$dir/cuda.txt" "${cuda_args[@]}" &
+        wait
+    fi
+done
+echo "[$(date +%T)] done: $out_dir"

@@ -27,6 +27,8 @@ namespace
         bool merge_fixed_joints { true };
         bool free_floating_base { false };
         int threads_per_block { articulus::cuda::LaunchConfig::automatic };
+        // Scalar type of the device computation: "double", "float", or "both".
+        std::string precision { "double" };
     };
 
     int parse_positive(const char* value, const char* name)
@@ -80,13 +82,20 @@ namespace
                 options.merge_fixed_joints = parse_bool(argv[++index], "--merge-fixed");
             } else if (argument == "--free-floating-base" && index + 1 < argc) {
                 options.free_floating_base = parse_bool(argv[++index], "--free-floating-base");
+            } else if (argument == "--precision" && index + 1 < argc) {
+                options.precision = argv[++index];
+                if (options.precision != "double" && options.precision != "float"
+                    && options.precision != "both") {
+                    throw std::invalid_argument("--precision must be float, double, or both");
+                }
             } else if (argument == "--threads" && index + 1 < argc) {
                 options.threads_per_block = parse_positive(argv[++index], "--threads");
             } else if (argument == "--help") {
                 std::cout << "Options: --model arm|a1|g1|go2|panda|talos|all "
                              "--pose neutral|standing|crouched|all --robots N --warmup N "
                              "--iterations N --merge-fixed on|off "
-                             "--free-floating-base on|off --threads N\n";
+                             "--free-floating-base on|off --threads N "
+                             "--precision float|double|both\n";
                 std::exit(EXIT_SUCCESS);
             } else {
                 throw std::invalid_argument("unknown or incomplete benchmark option");
@@ -133,12 +142,15 @@ namespace
             / iterations;
     }
 
+    // "CUDA-f64" or "CUDA-f32": set by the suite before it runs a precision.
+    std::string backend_label { "CUDA-f64" };
+
     void print_result(
         int robots, const char* mode, const char* algorithm, double ns_per_batch, double checksum)
     {
-        std::cout << std::left << std::setw(8) << "CUDA" << std::right << std::setw(8) << robots
-                  << "  " << std::setw(10) << algorithm << "  " << std::setw(13) << mode << "  "
-                  << std::fixed << std::setprecision(2) << std::setw(14) << ns_per_batch
+        std::cout << std::left << std::setw(9) << backend_label << std::right << std::setw(8)
+                  << robots << "  " << std::setw(10) << algorithm << "  " << std::setw(13) << mode
+                  << "  " << std::fixed << std::setprecision(2) << std::setw(14) << ns_per_batch
                   << " ns/batch  " << std::setw(14) << ns_per_batch / robots
                   << " ns/robot  checksum=" << checksum << '\n';
     }
@@ -155,29 +167,33 @@ namespace
         print_result(options.robots, "end-to-end", algorithm, end_to_end_time, retrieve());
     }
 
+    // Runs every measurement for scalar type T. The model is built in double and
+    // cast, so both precisions use identical inertias and geometry (up to
+    // rounding); body and frame indices are unchanged by the cast.
+    template <class T>
     void benchmark_cuda_model(const Options& options, const char* label,
-        const articulus::Model<double>& host_model, std::string_view pose,
+        const articulus::Model<double>& host_model_double, std::string_view pose,
         const articulus::benchmarks::KinematicsTargets& targets)
     {
-        articulus::cuda::DeviceModel<double> device_model(host_model);
+        const articulus::Model<T> host_model = host_model_double.template cast<T>();
+        articulus::cuda::DeviceModel<T> device_model(host_model);
         const articulus::cuda::LaunchConfig launch_config
             = options.threads_per_block == articulus::cuda::LaunchConfig::automatic
             ? articulus::cuda::LaunchConfig::automatic_config()
             : articulus::cuda::LaunchConfig { options.threads_per_block };
-        articulus::cuda::Batch<double> batch(device_model, options.robots, launch_config);
-        articulus::BatchState<double> source(host_model, options.robots);
-        articulus::BatchState<double> destination(host_model, options.robots);
-        std::vector<articulus::SE3<double>> body_poses(
+        articulus::cuda::Batch<T> batch(device_model, options.robots, launch_config);
+        articulus::BatchState<T> source(host_model, options.robots);
+        articulus::BatchState<T> destination(host_model, options.robots);
+        std::vector<articulus::SE3<T>> body_poses(
             static_cast<std::size_t>(host_model.num_bodies()) * options.robots);
-        std::vector<articulus::SE3<double>> frame_poses(
+        std::vector<articulus::SE3<T>> frame_poses(
             static_cast<std::size_t>(host_model.num_frames()) * options.robots);
-        std::vector<articulus::SpatialMotion<double>> body_motions(
+        std::vector<articulus::SpatialMotion<T>> body_motions(
             static_cast<std::size_t>(host_model.num_bodies()) * options.robots);
-        std::vector<articulus::SpatialMotion<double>> frame_motions(
+        std::vector<articulus::SpatialMotion<T>> frame_motions(
             static_cast<std::size_t>(host_model.num_frames()) * options.robots);
-        std::vector<articulus::SpatialMotion<double>> target_frame_motions(options.robots);
-        std::vector<double> jacobian(
-            static_cast<std::size_t>(6) * host_model.nv() * options.robots);
+        std::vector<articulus::SpatialMotion<T>> target_frame_motions(options.robots);
+        std::vector<T> jacobian(static_cast<std::size_t>(6) * host_model.nv() * options.robots);
         articulus::benchmarks::fill_state(host_model, source, pose);
         batch.upload_state(source);
         batch.upload_tau(source);
@@ -250,7 +266,7 @@ namespace
                       + frame_poses[static_cast<std::size_t>(targets.frame) * options.robots]
                           .rotation.matrix()(0, 0));
         };
-        const auto motion_checksum = [](const articulus::SpatialMotion<double>& motion) {
+        const auto motion_checksum = [](const articulus::SpatialMotion<T>& motion) {
             return motion.angular.x + motion.angular.y + motion.angular.z + motion.linear.x
                 + motion.linear.y + motion.linear.z;
         };
@@ -489,19 +505,33 @@ namespace
             0.0);
     }
 
+    void run_precisions(const Options& options, const char* label,
+        const articulus::Model<double>& host_model, std::string_view pose,
+        const articulus::benchmarks::KinematicsTargets& targets)
+    {
+        if (options.precision == "double" || options.precision == "both") {
+            backend_label = "CUDA-f64";
+            benchmark_cuda_model<double>(options, label, host_model, pose, targets);
+        }
+        if (options.precision == "float" || options.precision == "both") {
+            backend_label = "CUDA-f32";
+            benchmark_cuda_model<float>(options, label, host_model, pose, targets);
+        }
+    }
+
 } // namespace
 
-int main(int argc, char** argv)
+namespace
 {
-    try {
-        const Options options = parse_options(argc, argv);
-        using T = double;
+
+    void run_suite(const Options& options)
+    {
         if (options.model == "arm" || options.model == "chain" || options.model == "all") {
-            auto host_model = articulus::benchmarks::make_arm_model<T>();
+            auto host_model = articulus::benchmarks::make_arm_model<double>();
             const auto targets = articulus::benchmarks::add_benchmark_targets(host_model);
             for (const std::string_view pose :
                 articulus::benchmarks::selected_poses(options.pose, false)) {
-                benchmark_cuda_model(options, "Articulus 7-DoF arm", host_model, pose, targets);
+                run_precisions(options, "Articulus 7-DoF arm", host_model, pose, targets);
             }
         }
 
@@ -516,7 +546,7 @@ int main(int argc, char** argv)
             const std::string label = "Articulus " + std::string(asset.name);
             for (const std::string_view pose :
                 articulus::benchmarks::selected_poses(options.pose, asset.name == "go2")) {
-                benchmark_cuda_model(options, label.c_str(), host_model, pose, targets);
+                run_precisions(options, label.c_str(), host_model, pose, targets);
             }
 #else
             if (options.model == asset.name) {
@@ -525,6 +555,14 @@ int main(int argc, char** argv)
             }
 #endif
         }
+    }
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    try {
+        run_suite(parse_options(argc, argv));
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return EXIT_FAILURE;
