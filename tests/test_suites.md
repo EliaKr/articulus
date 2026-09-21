@@ -99,6 +99,9 @@ Source: [`core/aba_tests.cpp`](core/aba_tests.cpp)
 - `test_aba_singular_collinear_joints` (`float` and `double`, several scales)
   checks that a massless body followed by a collinear joint is rejected at every
   inertia magnitude.
+- `test_aba_failure_poisons_output` (`float` and `double`) checks that when ABA
+  throws, the whole output vector is NaN rather than stale, including when the
+  failing joint is found deep in the tree.
 - `test_aba_tolerance_is_local_to_subtree` checks that a heavy trunk does not
   raise the tolerance of a light child branch.
 
@@ -167,6 +170,9 @@ Source: [`simd/pack_tests.cpp`](simd/pack_tests.cpp)
 
 - `test_pack_arithmetic` verifies lane-wise load/store and packed arithmetic for
   supported scalar types and widths.
+- `test_pack_any_not_greater` checks the lane test behind ABA's validity check:
+  each lane in turn being smaller, equal, negative, or NaN (on either side) is
+  reported, and all-greater is not, for native widths, width 1, and an odd width.
 - `test_pack_transcendental_math` compares packed sine, cosine, combined sine/cosine,
   and `atan2` against scalar references over ordinary, large, and edge-case angles.
 
@@ -221,7 +227,12 @@ Source: [`simd/aba_tests.cpp`](simd/aba_tests.cpp)
 - `test_aba_light_links` checks light links in float and double, including the
   padded tail lane of a batch that is not a multiple of the lane width.
 - `test_aba_singular_collinear_joints` checks that a singular collinear-joint
-  model rejects the packed call.
+  model does not throw and that every robot's whole output vector is NaN.
+- `test_aba_failure_is_per_robot` (`float` and `double`, native width and width
+  1) puts non-finite states in the first lane, the middle of a pack, and the
+  padded tail lane of a batch. It checks that no call throws, every failed robot
+  is entirely NaN, every healthy robot matches scalar ABA, and the result is
+  identical for 1, 2, and 3 threads.
 
 ### Batch facade and views
 
@@ -319,7 +330,12 @@ Source: [`cuda/aba_tests.cu`](cuda/aba_tests.cu)
   valid inertias and detects invalid/indefinite inertias in both device paths.
 - `test_cuda_aba_scale_aware_tolerance` checks that light links (down to 1e-7)
   are accepted in float and double and that a singular collinear-joint model
-  produces a non-finite result for the failing joint.
+  gives an entirely NaN acceleration vector (not only the failing joint) for
+  every robot.
+- `test_cuda_aba_failure_is_per_robot` (`float` and `double`) puts non-finite
+  states in a 70-robot batch (more than one block, across warp boundaries) and
+  checks that every failed robot is entirely NaN and every healthy robot matches
+  scalar ABA.
 
 ### Batch-size boundaries
 

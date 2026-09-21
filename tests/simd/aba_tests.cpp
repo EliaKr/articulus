@@ -3,12 +3,15 @@
 #include <articulus/algorithm/rnea.hpp>
 #include <articulus/simd.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <string>
+#include <type_traits>
 #include <vector>
 
 #include "../support/assertions.hpp"
@@ -233,12 +236,16 @@ namespace articulus_test::simd_aba
             const auto model = make_model(T(-1));
             articulus::BatchState<T> state(model, batch_size);
             articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
-            expect_throws(
-                [&] {
-                    articulus::simd::aba(model, workspace, state.q.data(), state.v.data(),
-                        state.tau.data(), state.a.data());
-                },
-                "SIMD indefinite translation inertia accepted");
+            for (T& value : state.a) {
+                value = T(555);
+            }
+            // A batched ABA does not throw for a numerical failure: every
+            // robot of this (uniformly indefinite) batch is poisoned instead.
+            articulus::simd::aba(
+                model, workspace, state.q.data(), state.v.data(), state.tau.data(), state.a.data());
+            for (const T value : state.a) {
+                expect(std::isnan(value), "SIMD indefinite translation inertia was accepted");
+            }
         }
     }
 
@@ -299,12 +306,109 @@ namespace articulus_test::simd_aba
         const auto model = make_singular_collinear_model<T>();
         articulus::BatchState<T> state(model, batch_size);
         articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
-        expect_throws(
-            [&] {
-                articulus::simd::aba(model, workspace, state.q.data(), state.v.data(),
-                    state.tau.data(), state.a.data());
-            },
-            "SIMD singular collinear-joint model accepted");
+        for (T& value : state.a) {
+            value = T(555);
+        }
+        articulus::simd::aba(
+            model, workspace, state.q.data(), state.v.data(), state.tau.data(), state.a.data());
+        // Every robot fails, and each robot's whole acceleration vector is NaN:
+        // no joint keeps a stale (or plausible-looking) value.
+        for (const T value : state.a) {
+            expect(std::isnan(value), "SIMD singular collinear-joint model was accepted");
+        }
+    }
+
+    template <class T> articulus::Model<T> make_three_link_chain()
+    {
+        articulus::Model<T> model;
+        model.add_root();
+        const articulus::Vec3<T> axes[3]
+            = { { T(0), T(0), T(1) }, { T(0), T(1), T(0) }, { T(1), T(0), T(0) } };
+        int parent = 0;
+        for (int i = 0; i < 3; ++i) {
+            parent = model.add_body("link" + std::to_string(i), parent,
+                articulus::JointModel<T>::revolute(axes[i]),
+                articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.3), T(0), T(0) } },
+                articulus::SpatialInertia<T>::from_com(T(1), { T(0.15), T(0), T(0) },
+                    articulus::Mat3<T>(
+                        T(0.02), T(0), T(0), T(0), T(0.03), T(0), T(0), T(0), T(0.04))));
+        }
+        return model;
+    }
+
+    // One robot with a non-finite state must not disturb any other robot: the
+    // healthy robots match scalar ABA, the failed ones are entirely NaN, no
+    // call throws, and the outcome does not depend on the number of threads or
+    // on where the bad robots sit relative to the packed lanes (first lane,
+    // middle of a pack, and the padded tail).
+    template <class T, int Width> void test_aba_failure_is_per_robot()
+    {
+        const auto model = make_three_link_chain<T>();
+        const int batch = 2 * Width + 3;
+        const std::vector<int> bad = { 0, Width + 1, batch - 1 };
+        const auto is_bad
+            = [&](int robot) { return std::find(bad.begin(), bad.end(), robot) != bad.end(); };
+
+        articulus::BatchState<T> state(model, batch);
+        for (int robot = 0; robot < batch; ++robot) {
+            for (int c = 0; c < model.nq(); ++c) {
+                state.q_at(c)[robot] = T(0.1) * T(c + 1) + T(0.01) * T(robot);
+            }
+            for (int c = 0; c < model.nv(); ++c) {
+                state.v_at(c)[robot] = T(0.05) * T(c + 1);
+                state.tau_at(c)[robot] = T(0.5) - T(0.02) * T(robot);
+                state.a_at(c)[robot] = T(555);
+            }
+        }
+        for (const int robot : bad) {
+            // A NaN in the last joint reaches that robot's joint-space inertia.
+            state.q_at(2)[robot] = std::numeric_limits<T>::quiet_NaN();
+        }
+
+        std::vector<std::vector<T>> reference(static_cast<std::size_t>(batch));
+        articulus::Workspace<T> scalar_workspace(model);
+        for (int robot = 0; robot < batch; ++robot) {
+            if (is_bad(robot)) {
+                continue;
+            }
+            std::vector<T> q(3), v(3), tau(3), a(3);
+            for (int c = 0; c < 3; ++c) {
+                q[c] = state.q_at(c)[robot];
+                v[c] = state.v_at(c)[robot];
+                tau[c] = state.tau_at(c)[robot];
+            }
+            articulus::aba(model, scalar_workspace, q.data(), v.data(), tau.data(), a.data());
+            reference[static_cast<std::size_t>(robot)] = a;
+        }
+
+        const T relative = std::is_same_v<T, float> ? T(1e-4) : T(1e-10);
+        std::vector<T> first_run;
+        for (const int threads : { 1, 2, 3 }) {
+            articulus::BatchState<T> run = state;
+            articulus::simd::Workspace<T, Width> workspace(model, batch, threads);
+            articulus::simd::aba(
+                model, workspace, run.q.data(), run.v.data(), run.tau.data(), run.a.data());
+            for (int robot = 0; robot < batch; ++robot) {
+                for (int c = 0; c < 3; ++c) {
+                    const T value = run.a_at(c)[robot];
+                    if (is_bad(robot)) {
+                        expect(std::isnan(value), "failed robot has a non-NaN acceleration");
+                    } else {
+                        const T expected = reference[static_cast<std::size_t>(robot)][c];
+                        expect_near(value, expected, relative * (T(1) + std::abs(expected)),
+                            "healthy robot disturbed by a failed robot in the batch");
+                    }
+                }
+            }
+            if (first_run.empty()) {
+                first_run = run.a;
+            }
+            for (std::size_t i = 0; i < run.a.size(); ++i) {
+                expect(std::isnan(run.a[i]) == std::isnan(first_run[i])
+                        && (std::isnan(run.a[i]) || run.a[i] == first_run[i]),
+                    "SIMD ABA result depends on the thread count");
+            }
+        }
     }
 
     void run()
@@ -321,6 +425,10 @@ namespace articulus_test::simd_aba
         test_aba_singular_collinear_joints<float, articulus::simd::native_width_v<float>>();
         test_aba_singular_collinear_joints<float, 1>();
         test_aba_singular_collinear_joints<double, articulus::simd::native_width_v<double>>();
+        test_aba_failure_is_per_robot<float, articulus::simd::native_width_v<float>>();
+        test_aba_failure_is_per_robot<float, 1>();
+        test_aba_failure_is_per_robot<double, articulus::simd::native_width_v<double>>();
+        test_aba_failure_is_per_robot<double, 1>();
     }
 
 } // namespace articulus_test::simd_aba

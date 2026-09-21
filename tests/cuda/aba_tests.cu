@@ -8,11 +8,13 @@
 
 #include <cuda_runtime_api.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -351,6 +353,11 @@ template <class T> void test_cuda_aba_scale_aware_tolerance()
             articulus::SpatialInertia<T>::from_com(T(1), { T(0.1), T(0), T(0) },
                 articulus::Mat3<T>(T(0.01), T(0), T(0), T(0), T(0.02), T(0), T(0), T(0), T(0.03))));
         articulus::BatchState<T> state(model, batch_size);
+        for (int c = 0; c < model.nv(); ++c) {
+            for (int robot = 0; robot < batch_size; ++robot) {
+                state.a_at(c)[robot] = T(555);
+            }
+        }
         articulus::cuda::DeviceModel<T> device_model(model);
         articulus::cuda::Batch<T> device_batch(
             device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
@@ -359,10 +366,85 @@ template <class T> void test_cuda_aba_scale_aware_tolerance()
         articulus::cuda::aba(device_model, device_batch);
         articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA singular ABA");
         device_batch.download_accelerations(state);
-        for (int robot = 0; robot < batch_size; ++robot) {
-            if (std::isfinite(state.a_at(0)[robot])) {
-                throw std::runtime_error("CUDA singular collinear-joint model was accepted");
+        // The failing joint is the first, the other joint is healthy on its own:
+        // both must be NaN so no joint keeps a stale or plausible value.
+        for (int c = 0; c < model.nv(); ++c) {
+            for (int robot = 0; robot < batch_size; ++robot) {
+                if (!std::isnan(state.a_at(c)[robot])) {
+                    throw std::runtime_error(
+                        "CUDA singular collinear-joint robot kept a non-NaN acceleration");
+                }
             }
+        }
+    }
+}
+
+// A robot with a non-finite state must not disturb any other robot: the healthy
+// robots match scalar ABA and the failed ones are entirely NaN.
+template <class T> void test_cuda_aba_failure_is_per_robot()
+{
+    articulus::Model<T> model;
+    model.add_root();
+    const articulus::Vec3<T> axes[3]
+        = { { T(0), T(0), T(1) }, { T(0), T(1), T(0) }, { T(1), T(0), T(0) } };
+    int parent = 0;
+    for (int i = 0; i < 3; ++i) {
+        parent = model.add_body("link" + std::to_string(i), parent,
+            articulus::JointModel<T>::revolute(axes[i]),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.3), T(0), T(0) } },
+            articulus::SpatialInertia<T>::from_com(T(1), { T(0.15), T(0), T(0) },
+                articulus::Mat3<T>(T(0.02), T(0), T(0), T(0), T(0.03), T(0), T(0), T(0), T(0.04))));
+    }
+
+    constexpr int batch_size = 70; // more than one block, not a multiple of a warp
+    const std::vector<int> bad = { 0, 31, 32, batch_size - 1 };
+    const auto is_bad
+        = [&](int robot) { return std::find(bad.begin(), bad.end(), robot) != bad.end(); };
+
+    articulus::BatchState<T> state(model, batch_size);
+    for (int robot = 0; robot < batch_size; ++robot) {
+        for (int c = 0; c < 3; ++c) {
+            state.q_at(c)[robot] = T(0.1) * T(c + 1) + T(0.01) * T(robot);
+            state.v_at(c)[robot] = T(0.05) * T(c + 1);
+            state.tau_at(c)[robot] = T(0.5) - T(0.005) * T(robot);
+            state.a_at(c)[robot] = T(555);
+        }
+    }
+    for (const int robot : bad) {
+        state.q_at(2)[robot] = std::numeric_limits<T>::quiet_NaN();
+    }
+
+    articulus::cuda::DeviceModel<T> device_model(model);
+    articulus::cuda::Batch<T> device_batch(
+        device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
+    device_batch.upload_state(state);
+    device_batch.upload_tau(state);
+    articulus::cuda::aba(device_model, device_batch);
+    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA mixed-batch ABA");
+    articulus::BatchState<T> result = state;
+    device_batch.download_accelerations(result);
+
+    articulus::Workspace<T> workspace(model);
+    const T relative = std::is_same_v<T, float> ? T(1e-4) : T(1e-10);
+    for (int robot = 0; robot < batch_size; ++robot) {
+        if (is_bad(robot)) {
+            for (int c = 0; c < 3; ++c) {
+                if (!std::isnan(result.a_at(c)[robot])) {
+                    throw std::runtime_error("CUDA failed robot has a non-NaN acceleration");
+                }
+            }
+            continue;
+        }
+        std::vector<T> q(3), v(3), tau(3), a(3);
+        for (int c = 0; c < 3; ++c) {
+            q[c] = state.q_at(c)[robot];
+            v[c] = state.v_at(c)[robot];
+            tau[c] = state.tau_at(c)[robot];
+        }
+        articulus::aba(model, workspace, q.data(), v.data(), tau.data(), a.data());
+        for (int c = 0; c < 3; ++c) {
+            expect_near(result.a_at(c)[robot], a[c], relative * (T(1) + std::abs(a[c])),
+                "CUDA healthy robot disturbed by a failed robot in the batch");
         }
     }
 }
@@ -379,4 +461,6 @@ void run_cuda_aba_tests()
     test_cuda_aba_positive_definite_edge_cases<double>();
     test_cuda_aba_scale_aware_tolerance<float>();
     test_cuda_aba_scale_aware_tolerance<double>();
+    test_cuda_aba_failure_is_per_robot<float>();
+    test_cuda_aba_failure_is_per_robot<double>();
 }

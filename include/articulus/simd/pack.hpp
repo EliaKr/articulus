@@ -346,6 +346,28 @@ namespace articulus::simd
         return result;
     }
 
+    // True when at least one lane of lhs is not strictly greater than the same
+    // lane of rhs; a NaN in either operand counts as "not greater". On AVX this
+    // is one compare and one movemask, so a validity check that almost always
+    // passes does not pay for building a Mask.
+    template <class T, int Width>
+    bool any_not_greater(const Pack<T, Width>& lhs, const Pack<T, Width>& rhs)
+    {
+#if defined(__AVX2__)
+        if constexpr (Pack<T, Width>::avx_float) {
+            return _mm256_movemask_ps(_mm256_cmp_ps(lhs.value, rhs.value, _CMP_NGT_UQ)) != 0;
+        } else if constexpr (Pack<T, Width>::avx_double) {
+            return _mm256_movemask_pd(_mm256_cmp_pd(lhs.value, rhs.value, _CMP_NGT_UQ)) != 0;
+        }
+#endif
+        for (int lane = 0; lane < Width; ++lane) {
+            if (!(lhs.lane(lane) > rhs.lane(lane))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     template <class T, int Width> Mask<T, Width> operator<(const Pack<T, Width>& lhs, T rhs)
     {
         return lhs < Pack<T, Width>(rhs);

@@ -4,6 +4,7 @@
 #include <articulus/algorithm/detail/joint_space.hpp>
 #include <articulus/algorithm/workspace.hpp>
 
+#include <limits>
 #include <stdexcept>
 
 namespace articulus::detail
@@ -175,15 +176,22 @@ namespace articulus::detail
                 [tolerance](T value) { return value > tolerance; });
         }
 
+        // Host execution only; the device branch exists so nvcc can parse the
+        // shared host/device core. The output is poisoned before throwing so a
+        // caller that catches the error cannot read stale accelerations.
         ARTICULUS_HD void handle_aba_failure(int) const
         {
-#if defined(__CUDA_ARCH__)
-            // This context is used by host execution.  The device-side branch
-            // only exists so nvcc can parse the shared host/device core.
-#else
-            throw std::domain_error("ABA joint-space inertia is not positive definite");
+#if !defined(__CUDA_ARCH__)
+            for (int dof = 0; dof < model.nv; ++dof) {
+                acceleration_output[dof] = std::numeric_limits<T>::quiet_NaN();
+            }
+            throw std::domain_error(
+                "ABA joint-space inertia is not positive definite (or the state is not finite)");
 #endif
         }
+
+        // Nothing to finish: this context stops at the first bad joint.
+        ARTICULUS_HD void finish_aba() const { }
 
         ARTICULUS_HD SpatialMotion<T> joint_subspace(int body, int column) const
         {

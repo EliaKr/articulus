@@ -173,13 +173,14 @@ namespace articulus::simd::detail
     }
 
     // Factor a small SPD joint-space matrix lane-wise. Each SIMD lane is an
-    // independent robot, so a failed positive-definiteness check rejects the
-    // complete packed call consistently with the existing SIMD API. A pivot
-    // must exceed both the model's per-body subtree tolerance and 128 eps
-    // times the largest entry of its own block.
+    // independent robot, so a lane whose pivot is not clearly positive is only
+    // recorded in `failed`; the factorization carries on (the bad lane simply
+    // fills with NaN/inf) so the healthy lanes finish. A pivot must exceed both
+    // the model's per-body subtree tolerance and 128 eps times the largest
+    // entry of its own block.
     template <class T, int Width>
-    bool factor_joint_matrix(
-        T subtree_tolerance, const Pack<T, Width>* matrix, int dimension, Pack<T, Width>* factor)
+    void factor_joint_matrix(T subtree_tolerance, const Pack<T, Width>* matrix, int dimension,
+        Pack<T, Width>* factor, Mask<T, Width>& failed)
     {
         using P = Pack<T, Width>;
         P scale(T(0));
@@ -193,9 +194,14 @@ namespace articulus::simd::detail
         const P relative = P(math::constants<T>::epsilon * T(128)) * scale;
         const P subtree(subtree_tolerance);
         const P tolerance = select(relative > subtree, relative, subtree);
-        return articulus::detail::cholesky_factor(
+        articulus::detail::cholesky_factor(
             matrix, dimension, factor, [](P value) { return math::sqrt(value); },
-            [tolerance](P value) { return !any_mask(!(value > tolerance)); });
+            [tolerance, &failed](P value) {
+                if (any_not_greater(value, tolerance)) {
+                    failed = failed || !(value > tolerance);
+                }
+                return true;
+            });
     }
 
 } // namespace articulus::simd::detail

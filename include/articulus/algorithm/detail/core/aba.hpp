@@ -186,6 +186,17 @@ namespace articulus::detail::algorithm_core
         }
     }
 
+    // Failure contract, shared by every backend: a robot whose joint-space
+    // inertia is not clearly positive (or not finite) ends with its whole
+    // generalized-acceleration vector NaN, never stale or partly written, and
+    // does not affect any other robot in a batch.
+    //
+    // A context reports a bad joint through valid_joint_inertia() and
+    // factor_joint_matrix(). Returning false stops the pass and calls
+    // handle_aba_failure() (one robot per thread: scalar and CUDA). A context
+    // that runs several robots in lock-step (SIMD lanes) instead records the
+    // failure per lane, returns true so the healthy lanes finish, and poisons
+    // the failed lanes in finish_aba().
     template <class Context>
     ARTICULUS_HD void aba(
         Context& context, const SpatialMotion<typename Context::value_type>& root_acceleration)
@@ -194,6 +205,7 @@ namespace articulus::detail::algorithm_core
         if (backward_aba(context)) {
             forward_aba(context, root_acceleration);
         }
+        context.finish_aba();
     }
 
 } // namespace articulus::detail::algorithm_core

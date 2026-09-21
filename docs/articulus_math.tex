@@ -1668,9 +1668,12 @@ the result, and uses the skew part only to choose the sign below $\pi$.
 The joint-space matrix $D=S\transpose I^AS$ should be positive definite for
 every active joint. The scalar path checks the scalar inertia. Multi-DoF paths
 check Cholesky pivots. Almost non-positive-definite cases are not silently
-inverted: the operation reports failure, and device execution marks invalid
-outputs according to the CUDA error policy. The check is part of the algorithm
-and is not controlled by runtime validation.
+inverted. The check is part of the algorithm and is not controlled by runtime
+validation. A robot that fails has its entire generalized-acceleration vector
+set to NaN on every backend, and never affects another robot of a batch: the
+single-robot routine additionally throws, while the SIMD and CUDA batch routines
+do not throw and leave detection to the caller (a SIMD lane is independent
+arithmetic, so the remaining lanes simply finish).
 
 \paragraph{Tolerance.}
 Eliminating a child subtracts a rank-one term from its articulated inertia, and

@@ -116,6 +116,37 @@ namespace articulus_test::simd_pack
         }
     }
 
+    // any_not_greater backs the ABA validity check: it must report a lane that
+    // is smaller, equal, or NaN on either side, and stay false only when every
+    // lane is strictly greater. Each lane is tried as the odd one out.
+    template <class T, int Width> void test_pack_any_not_greater()
+    {
+        using Pack = articulus::simd::Pack<T, Width>;
+        const T nan = std::numeric_limits<T>::quiet_NaN();
+        const auto make = [](T fill, int odd_lane, T odd_value) {
+            std::vector<T> values(static_cast<std::size_t>(Width), fill);
+            if (odd_lane >= 0) {
+                values[static_cast<std::size_t>(odd_lane)] = odd_value;
+            }
+            return Pack::load(values.data());
+        };
+        const Pack threshold(T(1));
+        expect(!articulus::simd::any_not_greater(make(T(2), -1, T(0)), threshold),
+            "all lanes greater must not be reported");
+        for (int lane = 0; lane < Width; ++lane) {
+            expect(articulus::simd::any_not_greater(make(T(2), lane, T(0.5)), threshold),
+                "a smaller lane was not reported");
+            expect(articulus::simd::any_not_greater(make(T(2), lane, T(1)), threshold),
+                "an equal lane was not reported");
+            expect(articulus::simd::any_not_greater(make(T(2), lane, T(-3)), threshold),
+                "a negative lane was not reported");
+            expect(articulus::simd::any_not_greater(make(T(2), lane, nan), threshold),
+                "a NaN lane on the left was not reported");
+            expect(articulus::simd::any_not_greater(make(T(2), -1, T(0)), make(T(1), lane, nan)),
+                "a NaN lane on the right was not reported");
+        }
+    }
+
     template <class T, int Width> void test_pack_transcendental_math()
     {
         const T pi = articulus::math::constants<T>::pi;
@@ -174,6 +205,11 @@ namespace articulus_test::simd_pack
     {
         test_pack_arithmetic<float, articulus::simd::native_width_v<float>>();
         test_pack_arithmetic<double, articulus::simd::native_width_v<double>>();
+        test_pack_any_not_greater<float, articulus::simd::native_width_v<float>>();
+        test_pack_any_not_greater<double, articulus::simd::native_width_v<double>>();
+        test_pack_any_not_greater<float, 1>();
+        test_pack_any_not_greater<double, 1>();
+        test_pack_any_not_greater<float, 3>();
         test_pack_transcendental_math<float, articulus::simd::native_width_v<float>>();
         test_pack_transcendental_math<double, articulus::simd::native_width_v<double>>();
         test_pack_transcendental_math<float, 1>();

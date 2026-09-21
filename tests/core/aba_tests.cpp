@@ -255,6 +255,51 @@ namespace articulus_test::scalar_aba
         }
     }
 
+    // A caller that catches the failure must not be able to read stale
+    // accelerations: the whole output is NaN when ABA throws.
+    template <class T> void test_aba_failure_poisons_output()
+    {
+        const auto expect_poisoned = [](const articulus::Model<T>& model, const char* label) {
+            articulus::Workspace<T> workspace(model);
+            std::vector<T> q(static_cast<std::size_t>(model.nq()), T(0));
+            std::vector<T> v(static_cast<std::size_t>(model.nv()), T(0));
+            std::vector<T> tau(static_cast<std::size_t>(model.nv()), T(0.5));
+            std::vector<T> a(static_cast<std::size_t>(model.nv()), T(555));
+            expect_throws_as<std::domain_error>(
+                [&] { articulus::aba(model, workspace, q.data(), v.data(), tau.data(), a.data()); },
+                std::string(label) + " did not throw");
+            for (const T value : a) {
+                expect(std::isnan(value), std::string(label) + " left a non-NaN acceleration");
+            }
+        };
+
+        {
+            articulus::Model<T> model;
+            model.add_root();
+            model.add_body("negative", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+                articulus::SE3<T>::identity(),
+                articulus::SpatialInertia<T>::from_com(T(1), { T(0), T(0), T(0) },
+                    articulus::Mat3<T>(T(1), T(0), T(0), T(0), T(1), T(0), T(0), T(0), T(-1))));
+            expect_poisoned(model, "negative one-DoF inertia");
+        }
+        {
+            // The failure is found in the leaf, after the pass has already
+            // handled healthier joints; those must not keep plausible values.
+            articulus::Model<T> model;
+            model.add_root();
+            const auto good = articulus::SpatialInertia<T>::from_com(T(1), { T(0.1), T(0), T(0) },
+                articulus::Mat3<T>(T(0.02), T(0), T(0), T(0), T(0.03), T(0), T(0), T(0), T(0.04)));
+            int parent = model.add_body("first", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+                articulus::SE3<T>::identity(), good);
+            parent = model.add_body("massless", parent,
+                articulus::JointModel<T>::revolute({ 0, 1, 0 }), articulus::SE3<T>::identity(),
+                articulus::SpatialInertia<T> { });
+            model.add_body("third", parent, articulus::JointModel<T>::revolute({ 0, 1, 0 }),
+                articulus::SE3<T>::identity(), articulus::SpatialInertia<T> { });
+            expect_poisoned(model, "massless middle joint");
+        }
+    }
+
     // A light link is valid in every scalar type. The previous absolute floor
     // of 128 epsilon rejected joint-space inertias below about 1.5e-5 in
     // float, which includes ordinary small-link inertias.
@@ -343,6 +388,8 @@ namespace articulus_test::scalar_aba
     {
         test_velocities_accelerations_and_aba();
         test_aba_positive_definite_edge_cases();
+        test_aba_failure_poisons_output<float>();
+        test_aba_failure_poisons_output<double>();
         test_aba_light_links<float>();
         test_aba_light_links<double>();
         test_aba_singular_collinear_joints<float>();

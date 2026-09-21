@@ -4,6 +4,9 @@
 #include <articulus/algorithm/detail/joint_space.hpp>
 #include <articulus/batch/batch.hpp>
 
+#include <cstddef>
+#include <limits>
+
 namespace articulus::cuda::detail
 {
 
@@ -194,16 +197,18 @@ namespace articulus::cuda::detail
                 [tolerance](T value) { return value > tolerance; });
         }
 
-        __device__ void handle_aba_failure(int body) const
+        // A kernel cannot throw. Poison this robot's whole acceleration vector
+        // (not only the failing joint, which would leave the other joints
+        // looking valid) and leave every other robot untouched.
+        __device__ void handle_aba_failure(int) const
         {
-            const int vi = model.v_index[body];
-            if (vi >= 0) {
-                for (int column = 0; column < model.joint_nv[body]; ++column) {
-                    acceleration_output[(vi + column) * workspace.batch_size + environment]
-                        = T(0) / T(0);
-                }
+            for (int dof = 0; dof < model.nv; ++dof) {
+                acceleration_output[static_cast<std::size_t>(dof) * workspace.batch_size
+                    + environment] = std::numeric_limits<T>::quiet_NaN();
             }
         }
+
+        __device__ void finish_aba() const { }
 
         __device__ SpatialMotion<T> joint_subspace(int body, int column) const
         {

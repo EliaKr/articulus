@@ -2,6 +2,8 @@
 
 #include <articulus/algorithm/simd/detail/dynamics.hpp>
 
+#include <limits>
+
 namespace articulus::simd::detail
 {
 
@@ -20,6 +22,8 @@ namespace articulus::simd::detail
         T* tau_output;
         const T* tau_input;
         T* acceleration_output;
+        // Lanes whose joint-space inertia was not clearly positive (ABA only).
+        Mask<T, Width> aba_failed { };
 
         int body_count() const { return model.num_bodies(); }
         int frame_count() const { return model.num_frames(); }
@@ -163,23 +167,48 @@ namespace articulus::simd::detail
         }
 
         // The tolerance is a per-body, subtree-scaled scalar computed by
-        // Model and shared by every lane. Any lane that is not clearly
-        // positive (including NaN) rejects the packed call.
-        bool valid_joint_inertia(int body, value_type value) const
+        // Model and shared by every lane. A lane that is not clearly positive
+        // (including NaN) is recorded in aba_failed. Lanes are independent
+        // robots, so the pass keeps going (returns true) and the healthy lanes
+        // finish; finish_aba() then poisons the failed lanes.
+        bool valid_joint_inertia(int body, value_type value)
         {
-            return !any_mask(!(value > value_type(model.joint_inertia_tolerance()[body])));
+            // Failures are rare, so the common case is one compare-and-test and
+            // one predictable branch; the running mask is only built on failure.
+            const value_type tolerance(model.joint_inertia_tolerance()[body]);
+            if (any_not_greater(value, tolerance)) {
+                aba_failed = aba_failed || !(value > tolerance);
+            }
+            return true;
         }
 
         bool factor_joint_matrix(
-            int body, const value_type* matrix, int dimension, value_type* factor) const
+            int body, const value_type* matrix, int dimension, value_type* factor)
         {
-            return articulus::simd::detail::factor_joint_matrix<T, Width>(
-                model.joint_inertia_tolerance()[body], matrix, dimension, factor);
+            articulus::simd::detail::factor_joint_matrix<T, Width>(
+                model.joint_inertia_tolerance()[body], matrix, dimension, factor, aba_failed);
+            return true;
         }
 
-        void handle_aba_failure(int) const
+        // Never reached: the checks above never stop the pass.
+        void handle_aba_failure(int) const { }
+
+        // Overwrite every generalized acceleration of each failed lane with NaN,
+        // so a robot's output is either fully valid or entirely NaN. Only
+        // lanes that failed are changed, and nothing runs when none failed.
+        void finish_aba()
         {
-            throw std::domain_error("ABA joint-space inertia is not positive definite");
+            if (!any_mask(aba_failed)) {
+                return;
+            }
+            const value_type nan(std::numeric_limits<T>::quiet_NaN());
+            const int base = packed_robot * Width;
+            for (int dof = 0; dof < model.nv(); ++dof) {
+                const value_type value = load_coordinate<T, Width>(
+                    acceleration_output, dof, workspace.batch_size(), base);
+                store_coordinate<T, Width>(select(aba_failed, nan, value), acceleration_output, dof,
+                    workspace.batch_size(), base);
+            }
         }
 
         motion_type joint_subspace(int body, int column) const

@@ -42,7 +42,7 @@ structural checks in the shipped default configuration.
 | `std::invalid_argument` | The supplied object, dimensions, buffer, or scalar parameter is not an acceptable input. | null non-empty buffer, mismatched `BatchState`, negative batch size, non-finite `dt`, invalid limits, workspace/model mismatch |
 | `std::out_of_range` | An index or named model element is outside the model. | invalid body/frame index, unknown body/frame name, invalid `BatchState::q_at()` index |
 | `std::logic_error` | The inputs may be well-formed, but the requested operation is not valid for the current workspace state. | `update_frames` before FK, frame motion update before body motion propagation, downloading a result that has not been computed |
-| `std::domain_error` | The requested numerical operation has no valid result for the supplied model. | scalar/SIMD ABA detects a non-positive-definite joint-space inertia |
+| `std::domain_error` | The requested numerical operation has no valid result for the supplied model. | single-robot `aba` detects a non-positive-definite joint-space inertia (batched ABA does not throw; see [ABA failure reporting](#aba-failure-reporting)) |
 | `std::runtime_error` | A backend or external-resource operation failed. | CUDA runtime/launch failure, failure to open a URDF file |
 
 Enumerations are validated as well: an unknown `ReferenceFrame` value is a
@@ -92,6 +92,35 @@ added by prismatic, screw, cylindrical, planar and free joints. That can only
 underestimate the scale, which makes the check more permissive; it never
 rejects a valid model. `Model::joint_inertia_tolerance()` exposes the per-body
 floor.
+
+### ABA failure reporting
+
+Every backend follows one contract when a robot's `D` is rejected (or its state
+is not finite, which shows up as a NaN `D`):
+
+- **That robot's whole generalized-acceleration vector is NaN.** It is never
+  stale and never partly written, so no joint keeps a plausible-looking value.
+- **No other robot is affected.** Robots in a batch are independent: SIMD lanes
+  and CUDA threads carry on, and every healthy robot gets its correct result
+  regardless of thread count or of where the failed robot sits in a pack.
+
+How the failure is signalled depends on whether there is one robot or many:
+
+| API | Signal | Output of the failed robot |
+| --- | --- | --- |
+| `aba` (single robot) | throws `std::domain_error` | all NaN (filled before the throw, so a caught error cannot expose stale values) |
+| `simd::aba` (batch, `Batch`, `BatchView`, `Workspace`) | does not throw | all NaN |
+| `cuda::aba` (batch) | none (a kernel cannot throw) | all NaN after synchronization |
+
+The batched APIs deliberately do not throw for a numerical failure: a single
+diverged environment must not discard the results of the others, and the SIMD
+and CUDA batches are meant to be interchangeable in application code. Detect a
+failed robot by checking its outputs with `std::isnan`/`std::isfinite`.
+
+A NaN in a robot's `q` does not always reach a joint-space inertia (for example
+a NaN in the first joint only reaches the root), in which case ABA does not
+report a failure and the outputs are simply NaN; non-finite inputs are not
+scanned, as described in [Values and predicates](#values-and-predicates).
 
 ## Workspace lifecycle
 
@@ -152,7 +181,8 @@ frame result as available; an all-frame download still requires the complete
 frame propagation pass. CUDA target downloads accept a one-value-per-robot
 vector and do not require downloading unrelated frame results.
 
-CUDA ABA cannot throw a C++ exception from a device kernel. If a batch lane has
-non-positive-definite joint-space inertia, that lane's generalized acceleration
-output is non-finite after synchronization; the scalar and SIMD paths report
-the same condition as `std::domain_error`.
+CUDA ABA cannot throw a C++ exception from a device kernel. A robot with a
+non-positive-definite joint-space inertia has its whole generalized-acceleration
+vector set to NaN, visible after synchronization; the other robots are
+unaffected. The SIMD batch path behaves the same way, and only the single-robot
+`aba` throws `std::domain_error` (see [ABA failure reporting](#aba-failure-reporting)).
