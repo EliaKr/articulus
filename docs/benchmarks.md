@@ -7,7 +7,7 @@ guide because benchmark numbers are machine-, compiler-, and build-dependent.
 ## Snapshot
 
 - Date: 2026-09-22
-- Articulus revision: `481f581`
+- Articulus revision: `e420568`
 - Build directory: an out-of-tree `Release` build (CUDA, benchmarks, and Pinocchio
   enabled)
 - Build type: `Release`
