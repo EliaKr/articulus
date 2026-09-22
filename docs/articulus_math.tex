@@ -76,8 +76,9 @@ This document develops the mathematics implemented by Articulus from basic
 linear algebra upward. It introduces rotations and rigid transformations,
 spatial motion and force vectors, articulated-body inertias, joint manifolds,
 forward kinematics, velocities, accelerations, geometric Jacobians, inverse
-dynamics (the recursive Newton--Euler algorithm, RNEA), and forward dynamics
-(the articulated-body algorithm, ABA). It also explains the exact
+dynamics (the recursive Newton--Euler algorithm, RNEA), forward dynamics
+(the articulated-body algorithm, ABA), and the joint-space mass matrix (the
+composite rigid-body algorithm, CRBA). It also explains the exact
 coordinate conventions and the implementation choices that make the same
 mathematics usable on a scalar CPU, a SIMD CPU batch, and CUDA.
 
@@ -253,6 +254,7 @@ Velocity/acceleration kinematics & $q,v,a$ & body or frame spatial motion\\
 Geometric Jacobian & $q$ and a target body/frame & maps joint velocity to target spatial velocity\\
 Inverse dynamics & $q,v,a$ & $\tau$ required to produce the motion\\
 Forward dynamics & $q,v,\tau$ & $a$ produced by the applied effort\\
+Joint-space mass matrix & $q$ & $M(q)$ such that $\tau=M(q)a+h(q,v,\ldots)$\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -262,7 +264,7 @@ solving for the forces that cause the motion. The last two are dynamics. They
 use mass, inertia, gravity, and external forces in addition to the kinematic
 state.
 
-\subsection{What RNEA and ABA mean}
+\subsection{What RNEA, ABA, and CRBA mean}
 
 \emph{RNEA} is short for the \emph{recursive Newton--Euler algorithm}. It is
 an inverse-dynamics algorithm. Given $q$, $v$, and $a$, it first walks from
@@ -278,6 +280,14 @@ each body's inertia with the inertias of its descendants, removes the
 motion allowed by a joint, and then makes a forward pass to recover the
 accelerations. ABA does not explicitly construct or invert the full joint
 mass matrix.
+
+\emph{CRBA} is short for the \emph{composite rigid-body algorithm}. Unlike
+RNEA and ABA it takes only $q$: it computes the joint-space mass matrix
+$M(q)$ itself, rather than using it implicitly the way ABA does. It combines
+each body's inertia with its descendants' into a composite inertia (a forward
+pass with no elimination), then, for every body, carries that composite
+inertia's action on the joint's own motion directions up to the root one
+joint at a time, writing one row/column pair of $M$ at every step.
 
 The word \emph{recursive} refers to the tree structure, not to a recursive
 function call requirement. A parent value is available before its children
@@ -308,7 +318,7 @@ The document proceeds from the least specialized ideas to the tree algorithms:
   \item define rotations and rigid poses as mathematical manifolds;
   \item introduce spatial motion, force, and inertia representations;
   \item derive FK and Jacobians from the joint tree;
-  \item derive RNEA and ABA from the same spatial quantities;
+  \item derive RNEA, ABA, and CRBA from the same spatial quantities;
   \item explain workspaces, caches, scalar hot paths, SIMD, CUDA, and tests.
 \end{enumerate}
 
@@ -1401,6 +1411,142 @@ This is still mathematically $X\transpose AX$, but it uses $3\times3$
 products and skew-matrix operations, preserves symmetry explicitly, and
 avoids unnecessary zero blocks.
 
+\section{CRBA: the joint-space mass matrix}
+\label{sec:crba}
+
+\subsection{Problem statement}
+
+The rigid-body equations of motion are affine in generalized acceleration:
+\begin{equation}
+  \tau=M(q)a+h(q,v,g,f_{\mathrm{ext}}),
+  \label{eq:crba-equations-of-motion}
+\end{equation}
+where $M(q)$ is the symmetric positive-definite $n_v\times n_v$ joint-space
+mass matrix and $h$ collects gravity, Coriolis, and centrifugal terms. ABA
+(Section~\ref{sec:aba}) solves for $a$ without forming $M$. \emph{CRBA}, the
+\emph{composite rigid-body algorithm}, instead computes $M(q)$ itself, given
+only $q$:
+\begin{equation}
+  M(q)=\operatorname{CRBA}(q).
+\end{equation}
+$M$ does not depend on $v$, $a$, $\tau$, or external forces: it is a purely
+kinematic-and-inertial quantity. A useful identity for testing CRBA
+independently of any new reference implementation is obtained by differencing
+RNEA at fixed $(q,v)$: since RNEA is exactly
+equation~\eqref{eq:crba-equations-of-motion},
+\begin{equation}
+  M(q)e_j=\operatorname{RNEA}(q,v,e_j)-\operatorname{RNEA}(q,v,0)
+  \label{eq:crba-rnea-oracle}
+\end{equation}
+for any $v$ and any tangent basis vector $e_j$, with no discretization error:
+$h(q,v,\ldots)$ does not depend on $a$, so it cancels exactly.
+
+\subsection{Composite inertia accumulation}
+
+Define the composite inertia of body $i$ as the inertia of the entire subtree
+rooted at $i$, expressed about body $i$'s own origin:
+\begin{equation}
+  I_i^c=I_i+\sum_{j\in\mathrm{children}(i)}X_j\transpose I_j^cX_j.
+  \label{eq:crba-composite}
+\end{equation}
+This is the same congruence transform and the same leaves-to-root
+accumulation ABA uses for its articulated inertia
+(equation~\eqref{eq:aba-parent-fold}), with one difference: CRBA never
+eliminates a joint, so nothing is subtracted from $I_i^c$ before it is folded
+into its parent. The implementation reuses ABA's articulated-inertia
+workspace storage for this purpose --- the two algorithms never run at the
+same time, and the composite inertia is simply a different quantity built
+with the same $6\times6$ symmetric-congruence primitive (``Articulated-inertia
+transform simplification'' above).
+
+\subsection{Filling the mass matrix}
+
+For a joint with motion subspace $S_i$ ($d_i$ columns), define
+\begin{equation}
+  F_i=I_i^cS_i.
+  \label{eq:crba-force}
+\end{equation}
+The diagonal block of $M$ is
+\begin{equation}
+  M_{ii}=S_i\transpose F_i.
+  \label{eq:crba-diagonal}
+\end{equation}
+For every ancestor of $i$, carry $F_i$ one joint at a time toward the root
+using the same force transform as RNEA's backward pass
+(equation~\eqref{eq:rnea-force-accumulation}),
+\begin{equation}
+  F_i\leftarrow X_k\transpose F_i,
+  \qquad k=i,\,p(i),\,p(p(i)),\,\ldots,
+  \label{eq:crba-ancestor-transform}
+\end{equation}
+and, immediately after each transform, write the resulting off-diagonal block
+and its symmetric mirror:
+\begin{equation}
+  M_{ji}=S_j\transpose F_i=M_{ij}\transpose,
+  \qquad j=p(k).
+  \label{eq:crba-offdiagonal}
+\end{equation}
+Every $(i,j)$ pair with $j$ an ancestor of $i$ is filled this way; every other
+entry of $M$ is zero.
+
+\subsection{CRBA pseudocode}
+
+\begin{lstlisting}
+Ic[i] = inertia_matrix[i]
+for i = last body down to root:
+    if parent(i) >= 0:
+        Ic[parent(i)] += Xup[i]^T * Ic[i] * Xup[i]
+
+M = 0
+for i = root to last body:
+    F = Ic[i] * S[i]              // one column per local DoF
+    M[i,i] = S[i]^T * F
+    k = i
+    while parent(k) >= 0:
+        F = Xup[k]^T * F
+        j = parent(k)
+        M[j,i] = S[j]^T * F
+        M[i,j] = M[j,i]
+        k = j
+\end{lstlisting}
+
+\subsection{Complexity: why CRBA is not RNEA/ABA-shaped}
+\label{sec:crba-complexity}
+
+RNEA and ABA are each one forward and one backward pass: every body is
+visited a constant number of times, so their leading cost is $O(N_b)$
+regardless of tree shape (Section~\ref{sec:implementation-analysis}). CRBA's
+composite-inertia pass is likewise $O(N_b)$, but the mass-matrix fill is not:
+for every body $i$, equation~\eqref{eq:crba-ancestor-transform} walks all the
+way to the root, so the leading cost is
+\begin{equation}
+  O\Bigl(\sum_i \operatorname{depth}(i)\Bigr)=O(N_b\cdot\bar d),
+  \label{eq:crba-complexity}
+\end{equation}
+where $\bar d$ is the tree's average depth; for a serial chain this is
+$O(N_b^2)$. This is a property of the algorithm, not of a particular
+implementation: the same $O(N_b\cdot\bar d)$ shape holds for any correct CRBA,
+including an external reference such as Pinocchio's. Its practical
+consequence is that any residual per-call cost in the shared spatial-force
+transform is paid $\bar d$ times more often here than in RNEA or ABA, so it
+shows up far more in CRBA's absolute time than in theirs even when the
+underlying operation is the identical code path. \code{docs/crba\_performance\_
+investigation.md} records a concrete profiling-based measurement of this
+effect against an external reference implementation.
+
+\subsection{Motion-subspace sparsity}
+
+Every joint's motion-subspace column is, by construction, purely angular or
+purely linear, never both, for every joint type in this library except the
+screw joint's coupled column (Section~\ref{sec:model}) --- true regardless of
+the axis direction, unlike the coordinate-axis-aligned special case used for
+joint composition (Section~\ref{sec:manifolds}). Both $F_i=I_i^cS_i$ and every
+dot product in equations~\eqref{eq:crba-diagonal}--\eqref{eq:crba-offdiagonal}
+therefore only need half of their generic six-term expressions. The
+implementation classifies each column once, at model-build time, and skips
+the half that is already known to be zero rather than multiplying it out at
+every one of the $O(N_b\cdot\bar d)$ fill steps.
+
 \part{Articulus implementation}
 
 \input{algorithms_math/api_reference.tex}
@@ -1768,7 +1914,7 @@ Finite differences provide an independent check for pose and Jacobian tests:
 The manifold difference must be used; subtracting quaternion coefficients is
 not a valid general rotation derivative.
 
-\subsection{RNEA and ABA}
+\subsection{RNEA, ABA, and CRBA}
 
 The central dynamics identity is round-trip consistency:
 \begin{enumerate}[leftmargin=2em]
@@ -1787,6 +1933,12 @@ Also test:
   \item float and double;
   \item nearly singular or non-positive joint-space inertias.
 \end{itemize}
+
+CRBA has no round-trip partner of its own, so it is tested against RNEA
+instead, using equation~\eqref{eq:crba-rnea-oracle} column by column: this is
+an exact oracle, not a finite-difference approximation, since RNEA is affine
+in $a$. Also test that $M(q)$ is symmetric, and that it does not change when
+only $v$ is changed.
 
 \subsection{Backend parity}
 
@@ -1821,7 +1973,11 @@ For implementation work, the most frequently used equations are:
   a_i&=a_i^{\mathrm{lock}}+S_ia_i^{\mathrm{joint}},\\
   V_T&=J_Tv,\\
   J_{T,jk}^{\mathrm{world}}&=
-  \twist{R_{Wj}\omega_{jk}}{R_{Wj}v_{jk}+(p_j-p_T)\times R_{Wj}\omega_{jk}}.
+  \twist{R_{Wj}\omega_{jk}}{R_{Wj}v_{jk}+(p_j-p_T)\times R_{Wj}\omega_{jk}},\\
+  I_i^c&=I_i+\sum_{j\in\mathrm{children}(i)}X_j\transpose I_j^cX_j,\\
+  F_i&=I_i^cS_i,\quad M_{ii}=S_i\transpose F_i,\\
+  M_{ji}&=S_j\transpose\bigl(X_k\transpose\cdots X_i\transpose F_i\bigr)=M_{ij}\transpose,
+  \quad j\ \text{an ancestor of}\ i.
 \end{align*}
 
 These equations are the shared mathematical core. The scalar, SIMD, and CUDA

@@ -27,7 +27,7 @@ The scalar, SIMD, and CUDA implementations are not three independent copies
 of the kinematics and dynamics algorithms. The equations and topological
 recursions live once in the internal `articulus::detail::algorithm_core`
 headers, including `core/kinematics.hpp`, `core/motion.hpp`,
-`core/jacobian.hpp`, `core/rnea.hpp`, `core/aba.hpp`, and
+`core/jacobian.hpp`, `core/rnea.hpp`, `core/aba.hpp`, `core/crba.hpp`, and
 `core/configuration.hpp`.
 
 Those core functions are templates over a small context interface. A context
@@ -306,6 +306,12 @@ The CPU algorithms are:
   uses the same body-local wrench convention as RNEA. ABA uses a dense small
   joint-space solve, supporting every currently built-in joint with up to six
   velocity coordinates; singular joint-space inertia is reported as an error.
+* `crba(model, workspace, q, M)` computes the dense `nv x nv` joint-space mass
+  matrix (row-major) with the composite rigid-body algorithm. It reads only
+  `q`: `M` does not depend on `v`, `a`, `tau`, or external forces. Unlike
+  RNEA/ABA, which visit every body once, CRBA also walks every body's
+  ancestors, so its cost scales with tree depth as well as body count; see
+  [docs/crba_performance_investigation.md](crba_performance_investigation.md).
 
 The public error and invalid-input contract is documented in
 [docs/errors.md](errors.md). Algorithms overwrite the relevant workspace fields
@@ -355,7 +361,7 @@ tau[coordinate * batch_size + environment]
 
 The CUDA `DeviceModel` contains device copies of the model arrays. CUDA `Batch`
 owns device state and scratch memory, and exposes batched FK, frame propagation,
-body/frame velocities and accelerations, Jacobians, RNEA, and ABA. Body motion
+body/frame velocities and accelerations, Jacobians, RNEA, ABA, and CRBA. Body motion
 storage is body-major and frame motion storage is frame-major, both with
 environment-fastest storage. Batched Jacobian output is column-major with rows
 and environments inside each column:
@@ -381,6 +387,12 @@ from the state `a` buffer. `download_*_velocities()` and
 `download_*_accelerations()` accept `ReferenceFrame::Local` or
 `ReferenceFrame::World`; world conversion uses the computed body/frame poses
 while retaining each target origin.
+
+`cuda::crba(device_model, batch)` reads only the state `q` buffer; unlike
+RNEA/ABA, `Batch` has no dedicated output field for it, so it lazily allocates
+and owns device storage on first use, retrieved with
+`Batch::download_mass_matrix()` (row-major per robot, environment-fastest
+across robots: `M[(row * nv + column) * batch_size + environment]`).
 
 For a single registered frame, `cuda::frame_velocity()` or
 `cuda::frame_acceleration()` launches a target-only propagation after the body
@@ -467,8 +479,8 @@ and `ReferenceFrame` vocabulary as the CUDA batch.
 coordinate-major `q`, `v`, `a`, and `tau` arrays and can reference a caller-owned
 `simd::Workspace`; therefore it performs no state copies or state allocations.
 The view has the same algorithm overloads as `simd::Batch`, including
-configuration, kinematics, RNEA, and ABA. The caller must keep the referenced
-arrays and workspace alive for the view's lifetime.
+configuration, kinematics, RNEA, ABA, and CRBA. The caller must keep the
+referenced arrays and workspace alive for the view's lifetime.
 
 The SIMD workspace also owns a persistent CPU executor. Its optional `threads`
 constructor argument uses `1` for serial execution, a positive value for an
@@ -483,7 +495,11 @@ CPU SIMD RNEA and ABA reuse that same workspace. Generalized `q`, `v`, `a`,
 and `tau` arrays use the degree-of-freedom-major layout above, while external
 forces use `external[body * batch_size + robot]`. RNEA writes batched `tau`,
 and ABA writes batched `a`; both algorithms express external forces in their
-corresponding body frames.
+corresponding body frames. `simd::crba` reuses the same workspace but reads
+only `q` and, unlike RNEA/ABA, has no dedicated `Batch` output field: pass a
+caller-owned buffer sized `model.nv() * model.nv() * batch_size`, row-major
+per robot with an entry-major, batch-fastest dimension across robots
+(`M[(row * nv + column) * batch_size + robot]`).
 
 ## URDF boundary
 
@@ -519,7 +535,7 @@ to preserve one model body per URDF link.
 
 ## Current deliberate limits
 
-The initial core does not yet provide CRBA, constraint/contact dynamics, limit
+The initial core does not yet provide constraint/contact dynamics, limit
 enforcement of mimic relationships, user-defined joint types, or a static/AOT model
 specialization. The CPU `simd::Batch`/`simd::Workspace` and CUDA `Batch` APIs
 are the current production batched paths. They intentionally share

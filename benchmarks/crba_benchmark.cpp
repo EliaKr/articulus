@@ -111,6 +111,20 @@ namespace
             options.warmup, options.iterations, checksum);
         articulus::benchmarks::print_result(
             "SIMD", options.robots, "compute", "CRBA", compute, checksum);
+
+        {
+            articulus::simd::Batch<T, Width> batch(model, options.robots, options.threads);
+            batch.upload_state(source);
+            const double end_to_end = articulus::benchmarks::time_host(
+                [&] {
+                    batch.upload_state(source);
+                    articulus::simd::crba(model, batch, M.data());
+                    return static_cast<double>(M.empty() ? T(0) : M[0]);
+                },
+                options.warmup, options.iterations, checksum);
+            articulus::benchmarks::print_result(
+                "SIMD", options.robots, "end-to-end", "CRBA", end_to_end, checksum);
+        }
     }
 
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)

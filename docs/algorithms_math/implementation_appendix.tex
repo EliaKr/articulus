@@ -28,6 +28,8 @@ Full Jacobian cache & $O(N_b)$ & no frame work unless requested\\
 One target-frame velocity & $O(1)$ after body cache & all other frames\\
 RNEA & $O(N_b)$ & world poses and Jacobians\\
 ABA & $O(N_b)$ plus small joint blocks & full mass matrix and dense inverse\\
+CRBA & $O(N_b\cdot\bar d)$, $\bar d$ = average depth
+(Section~\ref{sec:crba-complexity}) & velocities, accelerations, forces\\
 Batch of $B$ robots & $B$ times scalar work & cross-robot dependencies\\
 \bottomrule
 \end{tabular}
@@ -76,6 +78,8 @@ Force transform & $X\transpose\mathcal F$ & dual rotation plus one origin-shift 
 Joint velocity & $Sv$ & sum of at most six stored six-vectors\\
 Scalar ABA solve & $(S\transpose AS)^{-1}$ & one reciprocal and one rank-one update\\
 Joint torque & $S\transpose F$ & one six-vector dot product per DoF\\
+CRBA force/torque dot products & $I^cS$, $S\transpose F$ & one three-term dot
+product per DoF, using only the nonzero half of $S$ (Section~\ref{sec:crba})\\
 World Jacobian column & $X\,S$ & transform one six-vector along the support path\\
 Frame value & $X_{F\leftarrow B}\,y_B$ & one fixed transform at the requested body/frame\\
 \bottomrule

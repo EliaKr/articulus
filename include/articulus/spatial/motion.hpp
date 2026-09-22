@@ -60,4 +60,33 @@ namespace articulus
         };
     }
 
+    // Every joint's motion_subspace() column is, by construction, either
+    // purely angular or purely linear (never both) for every joint type in
+    // this library except ScrewJoint - this holds regardless of the axis
+    // direction, unlike AxisKind (spatial/transform.hpp), which only
+    // recognizes an axis exactly aligned with X/Y/Z. Classifying it once per
+    // column at model-build time lets algorithms that touch a subspace often
+    // (motion_force_dot, SpatialMatrix6::mul) skip the always-zero half
+    // instead of multiplying it out at every call.
+    enum class SubspaceKind : unsigned char
+    {
+        AngularOnly,
+        LinearOnly,
+        General
+    };
+
+    template <class T>
+    ARTICULUS_HD inline SubspaceKind classify_subspace(const SpatialMotion<T>& subspace)
+    {
+        const bool has_angular = subspace.angular.squared_norm() != T(0);
+        const bool has_linear = subspace.linear.squared_norm() != T(0);
+        if (has_angular && !has_linear) {
+            return SubspaceKind::AngularOnly;
+        }
+        if (!has_angular && has_linear) {
+            return SubspaceKind::LinearOnly;
+        }
+        return SubspaceKind::General;
+    }
+
 } // namespace articulus

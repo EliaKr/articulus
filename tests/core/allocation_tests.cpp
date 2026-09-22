@@ -34,6 +34,7 @@ namespace articulus_test::scalar_allocations
         std::vector<T> tau(static_cast<std::size_t>(nv));
         std::vector<T> tangent(static_cast<std::size_t>(nv));
         std::vector<T> jacobian(static_cast<std::size_t>(6) * nv);
+        std::vector<T> mass_matrix(static_cast<std::size_t>(nv) * nv);
         std::vector<articulus::SE3<T>> body_poses(static_cast<std::size_t>(bodies));
         std::vector<articulus::SE3<T>> frame_poses(static_cast<std::size_t>(frames));
         std::vector<articulus::SpatialMotion<T>> body_motion(static_cast<std::size_t>(bodies));
@@ -116,6 +117,8 @@ namespace articulus_test::scalar_allocations
                 articulus::aba(
                     model, workspace, q.data(), v.data(), tau.data(), external.data(), a.data());
             });
+            report.check(
+                "crba", [&] { articulus::crba(model, workspace, q.data(), mass_matrix.data()); });
 
             // Jacobians, recomputed from q and from cached poses.
             for (const ReferenceFrame reference :

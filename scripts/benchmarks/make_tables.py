@@ -46,7 +46,7 @@ def parse_results(results):
         sys.exit(f"no rep*/ directories in {results}")
     for rep in reps:
         seen = {}
-        for name in ("rnea", "aba", "kin", "cuda"):
+        for name in ("rnea", "aba", "crba", "kin", "cuda"):
             path = os.path.join(rep, f"{name}.txt")
             if not os.path.exists(path):
                 continue
@@ -130,6 +130,7 @@ def build_tables(cells):
 
     T["rnea"] = rnea_like("RNEA")
     T["aba"] = rnea_like("ABA")
+    T["crba"] = rnea_like("CRBA")
 
     def triple(algo, label):
         return ([f"CPU {label}", f"SIMD {label}", f"Pinocchio {label}"],
@@ -168,7 +169,7 @@ def build_tables(cells):
     for prec, label in (("CUDA-f64", "f64"), ("CUDA-f32", "f32")):
         def cu(*algos, prec=prec):
             return [lambda r, a=a: ce(cells, r, prec, a) for a in algos]
-        T[f"cuda-{label}-dynamics"] = (["RNEA", "ABA"], cu("RNEA", "ABA"))
+        T[f"cuda-{label}-dynamics"] = (["RNEA", "ABA", "CRBA"], cu("RNEA", "ABA", "CRBA"))
         T[f"cuda-{label}-fk"] = (["FK", "Frame pose", "FK + frames"], cu("FK", "FramePose", "FK+Frames"))
         T[f"cuda-{label}-motions"] = (
             ["Body velocity", "Frame velocity all", "Frame velocity target", "Body acceleration",
@@ -196,7 +197,8 @@ def build_tables(cells):
         return f
 
     S = "P / S / C64 / C32"
-    T["speedup-dynamics"] = ([f"RNEA {S}", f"ABA {S}"], [psc("RNEA"), psc("ABA")])
+    T["speedup-dynamics"] = ([f"RNEA {S}", f"ABA {S}", f"CRBA {S}"],
+                            [psc("RNEA"), psc("ABA"), psc("CRBA")])
     T["speedup-pose"] = ([f"FK {S}", f"Frame pose {S}", f"FK + frames {S}"],
                          [psc("FK"), psc("FramePose"), psc("FK+Frames")])
     T["speedup-motions"] = (
@@ -216,7 +218,8 @@ def build_tables(cells):
 def speedup_ranges(cells):
     """Min-max of each speed-up over all model/pose rows, so prose can cite generated numbers."""
     v = cells.v
-    ops = [("RNEA", "RNEA", "RNEA"), ("ABA", "ABA", "ABA"), ("Forward kinematics", "FK", "FK"),
+    ops = [("RNEA", "RNEA", "RNEA"), ("ABA", "ABA", "ABA"), ("CRBA", "CRBA", "CRBA"),
+           ("Forward kinematics", "FK", "FK"),
            ("Frame poses", "FramePose", "FramePose"), ("FK + frames", "FK+Frames", "FK+Frames"),
            ("Body velocity", "BodyVel", "BodyVel"), ("Target frame velocity", "FrameVelTarget", "FrameVelTarget"),
            ("Body acceleration", "BodyAcc", "BodyAcc"), ("Target frame acceleration", "FrameAccTarget", "FrameAccTarget"),
@@ -248,7 +251,7 @@ def speedup_ranges(cells):
 def cuda_precision_gain(cells):
     """CUDA double time / CUDA float time per operation (compute and end-to-end), min-max over rows."""
     v = cells.v
-    ops = [("RNEA", "RNEA"), ("ABA", "ABA"), ("Forward kinematics", "FK"), ("Frame poses", "FramePose"),
+    ops = [("RNEA", "RNEA"), ("ABA", "ABA"), ("CRBA", "CRBA"), ("Forward kinematics", "FK"), ("Frame poses", "FramePose"),
            ("Body velocity", "BodyVel"), ("Body acceleration", "BodyAcc"),
            ("Target frame velocity", "FrameVelTarget"), ("Jacobian tree", "JacobianTree"),
            ("Body Jacobian, local (with FK)", "BodyJac-L"), ("Frame Jacobian, local (with FK)", "FrameJac-L")]

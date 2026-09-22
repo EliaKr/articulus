@@ -100,6 +100,16 @@ namespace articulus
         // with a fixed unit, so light links stay valid in float while
         // round-off-sized results of singular models are still rejected.
         const T* joint_inertia_tolerance { };
+        // Per-body copy of the parent's own v_index/dimension, so CRBA's
+        // ancestor walk does not have to re-derive them from the parent body
+        // index (an extra, dependent indirection) at every step. -1 / 0 for
+        // the root, whose parent is -1.
+        const std::int32_t* parent_v_index { };
+        const std::int32_t* parent_dimension { };
+        // Per (body, column) classification of joint_subspaces, so CRBA can
+        // skip the always-zero half of a dot product or an inertia multiply
+        // instead of carrying it through the arithmetic. See SubspaceKind.
+        const SubspaceKind* joint_subspace_kind { };
     };
 
     template <class T> class Model
@@ -231,6 +241,12 @@ namespace articulus
         const std::vector<SpatialInertia<T>>& inertia() const { return inertia_; }
         const std::vector<std::int32_t>& q_index() const { return q_index_; }
         const std::vector<std::int32_t>& v_index() const { return v_index_; }
+        const std::vector<std::int32_t>& parent_v_index() const { return parent_v_index_; }
+        const std::vector<std::int32_t>& parent_dimension() const { return parent_dimension_; }
+        const std::vector<SubspaceKind>& joint_subspace_kind() const
+        {
+            return joint_subspace_kind_;
+        }
         const std::vector<T>& lower_q_limits() const { return lower_q_limits_; }
         const std::vector<T>& upper_q_limits() const { return upper_q_limits_; }
         const std::vector<T>& velocity_limits() const { return velocity_limits_; }
@@ -263,6 +279,9 @@ namespace articulus
                 joint_subspaces_.data(),
                 inertia_matrix_.data(),
                 joint_inertia_tolerance_.data(),
+                parent_v_index_.data(),
+                parent_dimension_.data(),
+                joint_subspace_kind_.data(),
             };
         }
 
@@ -387,11 +406,19 @@ namespace articulus
             joint_nq_.push_back(nq);
             joint_nv_.push_back(nv);
             for (int column = 0; column < 6; ++column) {
-                joint_subspaces_.push_back(joint.motion_subspace(column));
+                const SpatialMotion<T> subspace = joint.motion_subspace(column);
+                joint_subspaces_.push_back(subspace);
+                joint_subspace_kind_.push_back(classify_subspace(subspace));
             }
             inertia_matrix_.push_back(SpatialMatrix6<T>::from_inertia(inertia));
             q_index_.push_back(nq == 0 ? -1 : nq_);
             v_index_.push_back(nv == 0 ? -1 : nv_);
+            // parent is always already added (bodies are appended in
+            // topological order), so its own v_index/dimension are valid here.
+            parent_v_index_.push_back(
+                parent >= 0 ? v_index_[static_cast<std::size_t>(parent)] : -1);
+            parent_dimension_.push_back(
+                parent >= 0 ? joint_nv_[static_cast<std::size_t>(parent)] : 0);
             const T unbounded = std::numeric_limits<T>::max();
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
                 lower_q_limits_.push_back(-unbounded);
@@ -526,6 +553,9 @@ namespace articulus
         std::vector<T> joint_inertia_tolerance_;
         std::vector<std::int32_t> q_index_;
         std::vector<std::int32_t> v_index_;
+        std::vector<std::int32_t> parent_v_index_;
+        std::vector<std::int32_t> parent_dimension_;
+        std::vector<SubspaceKind> joint_subspace_kind_;
         std::vector<T> lower_q_limits_;
         std::vector<T> upper_q_limits_;
         std::vector<T> velocity_limits_;

@@ -52,6 +52,7 @@ namespace articulus_test::simd_allocations
         std::vector<T> distances(robots);
         std::vector<std::uint8_t> valid(robots);
         std::vector<T> jacobian(static_cast<std::size_t>(6) * model.nv() * robots);
+        std::vector<T> mass_matrix(static_cast<std::size_t>(model.nv()) * model.nv() * robots);
         std::vector<SE3<T>> body_poses(bodies * robots);
         std::vector<SE3<T>> frame_poses(frames * robots);
         std::vector<SpatialMotion<T>> body_motion(bodies * robots);
@@ -127,6 +128,7 @@ namespace articulus_test::simd_allocations
             // Dynamics through Batch, the raw Workspace entry points and BatchView.
             report.check("rnea", [&] { articulus::simd::rnea(model, batch); });
             report.check("aba", [&] { articulus::simd::aba(model, batch); });
+            report.check("crba", [&] { articulus::simd::crba(model, batch, mass_matrix.data()); });
             report.check("download_accelerations", [&] { batch.download_accelerations(state); });
             report.check("download_tau", [&] { batch.download_tau(state); });
             report.check("upload_tau", [&] { batch.upload_tau(state); });
@@ -140,8 +142,13 @@ namespace articulus_test::simd_allocations
                 articulus::simd::aba(model, batch.workspace(), batch.q_data(), batch.v_data(),
                     batch.tau_data(), batch.a_data());
             });
+            report.check("workspace crba", [&] {
+                articulus::simd::crba(model, batch.workspace(), batch.q_data(), mass_matrix.data());
+            });
             report.check("view rnea", [&] { articulus::simd::rnea(model, view); });
             report.check("view aba", [&] { articulus::simd::aba(model, view); });
+            report.check(
+                "view crba", [&] { articulus::simd::crba(model, view, mass_matrix.data()); });
             report.check("upload_external_forces", [&] { batch.upload_external_forces(external); });
             report.check("aba with external forces", [&] { articulus::simd::aba(model, batch); });
             report.check("clear_external_forces", [&] { batch.clear_external_forces(); });

@@ -63,7 +63,9 @@ The mathematical derivations and their compact API mapping are in
 The latest reproducible performance snapshot and benchmark methodology are in
 [docs/benchmarks.md](docs/benchmarks.md). The report is generated from repeated runs
 (median and percentiles, CUDA in float and double) by the scripts in
-[scripts/benchmarks](scripts/benchmarks).
+[scripts/benchmarks](scripts/benchmarks). A worked example of profiling and closing
+part of a specific performance gap (CRBA versus Pinocchio) is in
+[docs/crba_performance_investigation.md](docs/crba_performance_investigation.md).
 
 The optional `articulus_urdf` target is a static parser library. When the
 TinyXML2 source tree is available, its objects are compiled into that archive

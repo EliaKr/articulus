@@ -1,9 +1,40 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/motion.hpp>
+#include <articulus/spatial/matrix6.hpp>
 
 namespace articulus::detail::algorithm_core
 {
+
+    // Same value as matrix.mul(subspace), but skips the half of every row's
+    // 6-term sum that `kind` guarantees is zero. Used for CRBA's F = Ic * S
+    // step, where S is a joint's motion subspace (see SubspaceKind).
+    template <class T>
+    ARTICULUS_HD SpatialForce<T> inertia_mul_typed(
+        SubspaceKind kind, const SpatialMatrix6<T>& matrix, const SpatialMotion<T>& subspace)
+    {
+        SpatialForce<T> result;
+        if (kind == SubspaceKind::AngularOnly) {
+            for (int row = 0; row < 3; ++row) {
+                result.torque[row] = matrix(row, 0) * subspace.angular.x
+                    + matrix(row, 1) * subspace.angular.y + matrix(row, 2) * subspace.angular.z;
+                result.force[row] = matrix(row + 3, 0) * subspace.angular.x
+                    + matrix(row + 3, 1) * subspace.angular.y
+                    + matrix(row + 3, 2) * subspace.angular.z;
+            }
+        } else if (kind == SubspaceKind::LinearOnly) {
+            for (int row = 0; row < 3; ++row) {
+                result.torque[row] = matrix(row, 3) * subspace.linear.x
+                    + matrix(row, 4) * subspace.linear.y + matrix(row, 5) * subspace.linear.z;
+                result.force[row] = matrix(row + 3, 3) * subspace.linear.x
+                    + matrix(row + 3, 4) * subspace.linear.y
+                    + matrix(row + 3, 5) * subspace.linear.z;
+            }
+        } else {
+            return matrix.mul(subspace);
+        }
+        return result;
+    }
 
     // Composite rigid-body inertia, accumulated leaves-to-root into the same
     // per-body SpatialMatrix6 storage ABA uses for the articulated-body
@@ -53,13 +84,14 @@ namespace articulus::detail::algorithm_core
             // off-diagonal blocks shared with every ancestor joint.
             SpatialForce<value_type> force[6];
             for (int column = 0; column < dimension; ++column) {
-                force[column]
-                    = context.articulated_inertia(body).mul(context.joint_subspace(body, column));
+                force[column] = inertia_mul_typed(context.subspace_kind(body, column),
+                    context.articulated_inertia(body), context.joint_subspace(body, column));
             }
             for (int row = 0; row < dimension; ++row) {
                 for (int column = 0; column < dimension; ++column) {
                     context.store_mass_matrix_entry(M, body_index + row, body_index + column,
-                        motion_force_dot(context.joint_subspace(body, row), force[column]));
+                        motion_force_dot_typed(context.subspace_kind(body, row),
+                            context.joint_subspace(body, row), force[column]));
                 }
             }
 
@@ -68,15 +100,22 @@ namespace articulus::detail::algorithm_core
                 for (int column = 0; column < dimension; ++column) {
                     force[column] = context.xup(child).apply_force_to_parent(force[column]);
                 }
-                const int parent_dimension = context.joint_dimension(parent);
+                // parent_dimension/parent_index only depend on `child`, which
+                // was already known before this iteration started (unlike
+                // `parent`, just produced by this same iteration's loop
+                // increment), so fetching them this way does not have to
+                // wait on parent(child) the way joint_dimension(parent) /
+                // velocity_index(parent) would.
+                const int parent_dimension = context.parent_dimension(child);
                 if (parent_dimension == 0) {
                     continue;
                 }
-                const int parent_index = context.velocity_index(parent);
+                const int parent_index = context.parent_v_index(child);
                 for (int row = 0; row < parent_dimension; ++row) {
                     for (int column = 0; column < dimension; ++column) {
                         const value_type value
-                            = motion_force_dot(context.joint_subspace(parent, row), force[column]);
+                            = motion_force_dot_typed(context.subspace_kind(parent, row),
+                                context.joint_subspace(parent, row), force[column]);
                         context.store_mass_matrix_entry(
                             M, parent_index + row, body_index + column, value);
                         context.store_mass_matrix_entry(

@@ -138,6 +138,11 @@ namespace articulus::simd::detail
         int joint_dimension(int body) const { return workspace.joint_nv_data()[body]; }
         int velocity_index(int body) const { return model.v_index()[body]; }
 
+        // See the scalar context: the parent's own v_index/dimension,
+        // indexed by the child body, for CRBA's ancestor walk.
+        int parent_v_index(int body) const { return model.parent_v_index()[body]; }
+        int parent_dimension(int body) const { return model.parent_dimension()[body]; }
+
         // CRBA's dense mass-matrix output. Row-major per robot (matching the
         // scalar backend), entry-major with a batch-fastest dimension across
         // robots: M[(row * nv + column) * batch_size + environment].
@@ -243,6 +248,11 @@ namespace articulus::simd::detail
         motion_type joint_subspace(int body, int column) const
         {
             return workspace.joint_subspace_data(body)[column];
+        }
+
+        SubspaceKind subspace_kind(int body, int column) const
+        {
+            return model.joint_subspace_kind()[static_cast<std::size_t>(body) * 6 + column];
         }
 
         motion_type joint_motion(int body, const T* input) const

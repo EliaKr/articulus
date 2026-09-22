@@ -101,6 +101,10 @@ articulus::rnea(model, workspace, q.data(), v.data(), a.data(), tau.data());
 
 // a = ABA(q, v, tau; gravity, external forces)
 articulus::aba(model, workspace, q.data(), v.data(), tau.data(), a.data());
+
+// M(q): tau = M(q) a + h(q, v, ...); M does not depend on v, a, or tau.
+std::vector<double> M(model.nv() * model.nv());
+articulus::crba(model, workspace, q.data(), M.data());
 \end{lstlisting}
 
 The pose pass in the example establishes the caches needed by the
@@ -173,6 +177,9 @@ joint for later target queries\\
 \code{aba} & equations~\eqref{eq:aba-joint-quantities}--
 \eqref{eq:aba-forward-body} & computes generalized acceleration \code{a} from
 \code{q}, \code{v}, and \code{tau}\\
+\code{crba} & equations~\eqref{eq:crba-composite}--
+\eqref{eq:crba-offdiagonal} & computes the dense joint-space mass matrix
+\code{M} from \code{q} alone\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -181,7 +188,9 @@ Both dynamics calls accept an optional array of one body-local
 \code{SpatialForce<T>} per body, including the universe body. With no force
 array, the external-force term is omitted. The sign convention is the one in
 equation~\eqref{eq:rnea-body-force}: a positive applied external wrench
-reduces the internal wrench that the joints must provide.
+reduces the internal wrench that the joints must provide. \code{crba} takes
+no such array: $M(q)$ does not depend on \code{v}, \code{a}, \code{tau}, or
+external forces (Section~\ref{sec:crba}).
 
 \subsection{Configuration-space operations}
 

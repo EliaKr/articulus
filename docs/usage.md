@@ -174,6 +174,20 @@ articulus::rnea(model, workspace, q, v, a, external, tau);
 articulus::aba(model, workspace, q, v, tau, external, acceleration);
 ```
 
+`crba` computes the dense joint-space mass matrix `M(q)` such that
+`tau = M(q) * a + h(q, v, ...)`. Unlike `rnea`/`aba` it only reads `q`; it does
+not need `v`, `a`, `tau`, or external forces:
+
+```cpp
+std::vector<double> M(model.nv() * model.nv());
+articulus::crba(model, workspace, q, M.data());
+```
+
+`M` is row-major with `model.nv()` columns. CRBA visits every ancestor of
+every body (not just every body once, the way `rnea`/`aba` do), so its cost
+scales with tree depth as well as body count; see
+`docs/crba_performance_investigation.md` for a measured breakdown.
+
 The workspace is intended to be constructed once and reused in the control or
 simulation loop. The scalar algorithms do not allocate during normal calls;
 `tests/core/allocation_tests.cpp` counts every heap allocation across them,
@@ -278,10 +292,13 @@ A SIMD `Workspace` (and the `Batch` that owns one) allocates all of its scratch
 and starts its worker threads when it is constructed; a `Batch` also sizes its
 Jacobian and external-force buffers then. After that no algorithm call
 allocates, at any thread count and for any batch size: forward kinematics,
-frame updates, body and frame velocities and accelerations, RNEA, ABA,
+frame updates, body and frame velocities and accelerations, RNEA, ABA, CRBA,
 Jacobians, and the configuration helpers (`integrate`, `difference`,
 `interpolate`, `distance`, `zero`, `neutral`, `random_configuration`,
 `is_configuration_valid`), including uploading and clearing external forces.
+Unlike `rnea`/`aba`, `crba` has no dedicated `Batch` output storage; pass a
+caller-owned buffer, sized `model.nv() * model.nv() * batch_size`, the same
+way `body_jacobian`/`frame_jacobian` take a caller-owned buffer.
 `tests/simd/allocation_tests.cpp` counts every heap allocation, on every thread,
 across those calls on a batch whose size is not a multiple of the pack width,
 starting with the first call after construction, with 1, 2, and 3 threads, an
@@ -404,6 +421,18 @@ cudaDeviceSynchronize();
 batch.download_accelerations(output);
 ```
 
+CRBA only needs `q`, already uploaded above; `Batch` allocates and owns its
+mass-matrix device storage lazily, on first use:
+
+```cpp
+articulus::cuda::crba(device_model, batch);
+cudaDeviceSynchronize();
+std::vector<T> mass_matrix(
+    static_cast<std::size_t>(model.nv()) * model.nv() * robots);
+batch.download_mass_matrix(mass_matrix);   // row-major per robot,
+                                            // environment-fastest across robots
+```
+
 CUDA uses the same high-level operation names as the scalar and SIMD paths;
 the batch owns device-resident inputs and scratch, and results are downloaded
 explicitly:
@@ -491,12 +520,18 @@ cmake --build build-bench
 ```
 
 The benchmark accepts `--model arm|go2|all` (`chain` is also accepted as an
-alias). RNEA and ABA are separate executables:
+alias). RNEA, ABA, and CRBA are separate executables:
 
 ```sh
 ./build-bench/articulus_rnea_benchmark --model arm --robots 32
 ./build-bench/articulus_aba_benchmark --model arm --robots 32
+./build-bench/articulus_crba_benchmark --model arm --robots 32
 ```
+
+Unlike RNEA/ABA, CRBA's cost also depends on tree depth, not only on body
+count; see
+[docs/crba_performance_investigation.md](crba_performance_investigation.md)
+for a profiling-based explanation and what was and was not fixed.
 
 Kinematics and frame propagation are measured by a separate executable:
 

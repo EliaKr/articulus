@@ -12,6 +12,26 @@ namespace articulus::detail::algorithm_core
         return motion.angular.dot(force.torque) + motion.linear.dot(force.force);
     }
 
+    // Same value as motion_force_dot, but skips the half of the dot product
+    // that `kind` (see SubspaceKind) guarantees is zero. Callers that
+    // evaluate this once per (body, ancestor) pair, such as CRBA's ancestor
+    // walk, get real savings from not multiplying out a term that motion's
+    // own zero-initialized Vec3 already made a no-op arithmetically, just
+    // not for free in instruction count.
+    template <class T>
+    ARTICULUS_HD T motion_force_dot_typed(
+        SubspaceKind kind, const SpatialMotion<T>& motion, const SpatialForce<T>& force)
+    {
+        switch (kind) {
+        case SubspaceKind::AngularOnly:
+            return motion.angular.dot(force.torque);
+        case SubspaceKind::LinearOnly:
+            return motion.linear.dot(force.force);
+        default:
+            return motion.angular.dot(force.torque) + motion.linear.dot(force.force);
+        }
+    }
+
     // The motion context supplies joint motion values and references to the
     // backend's body/frame motion storage. The recursion is identical for
     // scalar, packed, and device execution.

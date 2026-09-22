@@ -118,6 +118,15 @@ namespace articulus::detail
         ARTICULUS_HD int joint_dimension(int body) const { return model.joint_nv[body]; }
         ARTICULUS_HD int velocity_index(int body) const { return model.v_index[body]; }
 
+        // The parent's own v_index/dimension, indexed by the CHILD body.
+        // CRBA's ancestor walk uses these instead of parent(child) followed
+        // by a second, dependent lookup into velocity_index/joint_dimension:
+        // both values are already known once `child` is known (from the
+        // previous loop iteration), so they no longer have to wait on this
+        // iteration's own parent(child) result.
+        ARTICULUS_HD int parent_v_index(int body) const { return model.parent_v_index[body]; }
+        ARTICULUS_HD int parent_dimension(int body) const { return model.parent_dimension[body]; }
+
         // CRBA's dense mass-matrix output. Row-major, model.nv columns.
         ARTICULUS_HD void clear_mass_matrix(T* M) const
         {
@@ -212,6 +221,11 @@ namespace articulus::detail
         ARTICULUS_HD SpatialMotion<T> joint_subspace(int body, int column) const
         {
             return model.joint_subspaces[body * 6 + column];
+        }
+
+        ARTICULUS_HD SubspaceKind subspace_kind(int body, int column) const
+        {
+            return model.joint_subspace_kind[body * 6 + column];
         }
 
         ARTICULUS_HD SpatialMotion<T> joint_motion(int body, const T* input) const

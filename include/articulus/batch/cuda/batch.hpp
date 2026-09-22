@@ -173,6 +173,10 @@ namespace articulus::cuda
                 = detail::allocate<SpatialMotion<T>>(static_cast<std::size_t>(njoints_) * 6);
             d_inertia_matrix_ = detail::allocate<SpatialMatrix6<T>>(njoints_);
             d_joint_inertia_tolerance_ = detail::allocate<T>(njoints_);
+            d_parent_v_index_ = detail::allocate<std::int32_t>(njoints_);
+            d_parent_dimension_ = detail::allocate<std::int32_t>(njoints_);
+            d_joint_subspace_kind_
+                = detail::allocate<SubspaceKind>(static_cast<std::size_t>(njoints_) * 6);
             d_joint_info_ = detail::allocate<JointInfoView<T>>(njoints_);
             d_lower_q_limits_ = detail::allocate<T>(host.nq);
             d_upper_q_limits_ = detail::allocate<T>(host.nq);
@@ -192,6 +196,10 @@ namespace articulus::cuda
             detail::copy_to_device(d_inertia_matrix_, host.inertia_matrix, njoints_);
             detail::copy_to_device(
                 d_joint_inertia_tolerance_, host.joint_inertia_tolerance, njoints_);
+            detail::copy_to_device(d_parent_v_index_, host.parent_v_index, njoints_);
+            detail::copy_to_device(d_parent_dimension_, host.parent_dimension, njoints_);
+            detail::copy_to_device(d_joint_subspace_kind_, host.joint_subspace_kind,
+                static_cast<std::size_t>(njoints_) * 6);
             detail::copy_to_device(d_joint_info_, host.joint_info, njoints_);
             detail::copy_to_device(d_lower_q_limits_, host.lower_q_limits, host.nq);
             detail::copy_to_device(d_upper_q_limits_, host.upper_q_limits, host.nq);
@@ -202,7 +210,8 @@ namespace articulus::cuda
                 d_inertia_, d_q_index_, d_v_index_, d_joint_info_, d_lower_q_limits_,
                 d_upper_q_limits_, d_velocity_limits_, d_effort_limits_, host.nframes, d_frames_,
                 host.gravity, d_joint_nq_, d_joint_nv_, d_joint_subspaces_, d_inertia_matrix_,
-                d_joint_inertia_tolerance_ };
+                d_joint_inertia_tolerance_, d_parent_v_index_, d_parent_dimension_,
+                d_joint_subspace_kind_ };
         }
 
         DeviceModel(const DeviceModel&) = delete;
@@ -221,6 +230,9 @@ namespace articulus::cuda
             cudaFree(d_joint_subspaces_);
             cudaFree(d_inertia_matrix_);
             cudaFree(d_joint_inertia_tolerance_);
+            cudaFree(d_parent_v_index_);
+            cudaFree(d_parent_dimension_);
+            cudaFree(d_joint_subspace_kind_);
             cudaFree(d_joint_info_);
             cudaFree(d_lower_q_limits_);
             cudaFree(d_upper_q_limits_);
@@ -247,6 +259,9 @@ namespace articulus::cuda
         SpatialMotion<T>* d_joint_subspaces_ { };
         SpatialMatrix6<T>* d_inertia_matrix_ { };
         T* d_joint_inertia_tolerance_ { };
+        std::int32_t* d_parent_v_index_ { };
+        std::int32_t* d_parent_dimension_ { };
+        SubspaceKind* d_joint_subspace_kind_ { };
         JointInfoView<T>* d_joint_info_ { };
         T* d_lower_q_limits_ { };
         T* d_upper_q_limits_ { };
