@@ -18,6 +18,9 @@ set(ARTICULUS_CUDA_ARCHITECTURES "native" CACHE STRING
     "CUDA architectures to compile for (native, all, all-major, or a semicolon-separated list)")
 option(ARTICULUS_BUILD_BENCHMARKS "Build Articulus CPU/SIMD/CUDA benchmarks" OFF)
 option(ARTICULUS_BUILD_EXAMPLES "Build Articulus usage examples" OFF)
+option(ARTICULUS_BUILD_VIEWER
+    "Build the optional web-based visualizer (WebSocket/HTTP server + Three.js frontend). \
+Requires the URDF loader's TinyXML2 dependency and POSIX sockets (Linux/macOS)." OFF)
 set(ARTICULUS_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets" CACHE PATH
     "Project-local examples, tests, and benchmark assets")
 set(ARTICULUS_URDF_ASSET_DIR "${ARTICULUS_ASSET_DIR}/urdf" CACHE PATH
@@ -222,6 +225,26 @@ if(ARTICULUS_BUILD_URDF OR ARTICULUS_BUILD_PINOCCHIO_TESTS
     endif()
 endif()
 
+if(ARTICULUS_BUILD_VIEWER)
+    if(ARTICULUS_TINYXML2_TARGET)
+        add_library(articulus_viewer STATIC
+            src/viz/geometry.cpp
+            src/viz/net/ws_server.cpp
+            src/viz/viewer.cpp)
+        add_library(articulus::viewer ALIAS articulus_viewer)
+        articulus_track_public_headers(articulus_viewer)
+        target_compile_features(articulus_viewer PUBLIC cxx_std_17)
+        target_link_libraries(articulus_viewer PUBLIC articulus)
+        target_link_libraries(articulus_viewer PRIVATE
+            ${ARTICULUS_TINYXML2_TARGET} Threads::Threads)
+        target_compile_definitions(articulus_viewer PRIVATE
+            ARTICULUS_VIEWER_FRONTEND_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src/viz/frontend")
+    else()
+        message(WARNING
+            "A suitable TinyXML2 target was not found; the optional viewer will not be built")
+    endif()
+endif()
+
 if(ARTICULUS_BUILD_CUDA)
     # Let CMake detect the local GPU by default. An explicit
     # CMAKE_CUDA_ARCHITECTURES value still takes precedence, which is useful
@@ -331,6 +354,17 @@ if(ARTICULUS_BUILD_EXAMPLES)
         target_link_libraries(articulus_cuda_example PRIVATE articulus::cuda)
         set_target_properties(articulus_cuda_example PROPERTIES
             CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+    endif()
+
+    if(TARGET articulus_viewer AND TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
+        add_executable(articulus_viewer_example examples/viewer_demo.cpp)
+        articulus_track_public_headers(articulus_viewer_example)
+        target_include_directories(articulus_viewer_example PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/examples")
+        target_compile_definitions(articulus_viewer_example PRIVATE
+            ARTICULUS_EXAMPLE_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
+        target_link_libraries(articulus_viewer_example PRIVATE
+            articulus::viewer articulus::urdf)
     endif()
 endif()
 

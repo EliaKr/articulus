@@ -544,7 +544,20 @@ namespace articulus::urdf
                     continue;
                 }
 
-                const SE3<double> child_to_parent = link_to_component[parent_link] * joint.origin;
+                // joint.origin places the joint's own XML child link relative
+                // to its parent - but the body this component becomes is
+                // anchored at components[component].anchor_link, which is
+                // only guaranteed to *be* that XML child when it also
+                // happens to win component discovery's link-order tie-break.
+                // A fixed-connected decoration link declared earlier in the
+                // file than the link the incoming joint actually names (as
+                // in at least one real asset) becomes the anchor instead;
+                // link_to_component[child_link] is then not the identity
+                // discover_component() implicitly assumed here, and must be
+                // divided back out.
+                const int incoming_child_link = link_index.at(joint.child);
+                const SE3<double> child_to_parent = link_to_component[parent_link] * joint.origin
+                    * link_to_component[incoming_child_link].inverse();
                 const int body = result.add_body(links[components[component].anchor_link].name,
                     component_body[parent_component], joint_model(joint), child_to_parent,
                     components[component].inertia, joint.info);

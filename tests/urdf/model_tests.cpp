@@ -337,6 +337,73 @@ namespace articulus_test::urdf_model
             "URDF inertial frame option");
     }
 
-    void run() { test_urdf_model_and_metadata(); }
+    // A fixed-joint component's anchor is whichever member wins component
+    // discovery's link-order tie-break, not necessarily the incoming
+    // (non-fixed) joint's own XML child. "decoration" is declared before
+    // "real_link" although "real_link" is hinge's actual child, so
+    // "decoration" becomes the anchor/body and "real_link" is merged into it
+    // as a frame - real_link's own frame pose must still land exactly where
+    // reading the URDF directly implies (base's origin + hinge's origin),
+    // regardless of that internal anchor bookkeeping.
+    const char* anchor_reorder_robot_xml = R"xml(
+<robot name="articulus_anchor_reorder_test">
+  <link name="base"/>
+  <link name="decoration">
+    <inertial><mass value="0.5"/><inertia ixx="0.1" ixy="0" ixz="0" iyy="0.1" iyz="0" izz="0.1"/></inertial>
+  </link>
+  <link name="real_link">
+    <inertial><mass value="1"/><inertia ixx="0.2" ixy="0" ixz="0" iyy="0.2" iyz="0" izz="0.2"/></inertial>
+  </link>
+  <joint name="decoration_mount" type="fixed">
+    <parent link="real_link"/>
+    <child link="decoration"/>
+    <origin xyz="0.3 0 0" rpy="0 0 0"/>
+  </joint>
+  <joint name="hinge" type="revolute">
+    <parent link="base"/>
+    <child link="real_link"/>
+    <origin xyz="1 0 0" rpy="0 0 0"/>
+    <axis xyz="0 0 1"/>
+  </joint>
+</robot>
+)xml";
+
+    void test_fixed_component_anchor_reordering()
+    {
+        const auto model = articulus::urdf::parse(anchor_reorder_robot_xml);
+        expect(model.num_bodies() == 2, "URDF anchor reorder body count");
+        // "decoration" (not "real_link") wins the anchor slot purely because
+        // it is declared first; asserting that directly documents the
+        // internal tie-break this test exists to cover.
+        expect(model.body_index("decoration") == 1, "URDF anchor reorder anchor choice");
+        expect(model.frame_index("real_link") >= 0, "URDF anchor reorder merged-away frame");
+
+        articulus::Workspace<double> workspace(model);
+        const double q[] = { 0.0 };
+        std::vector<articulus::SE3<double>> body_poses(model.num_bodies());
+        std::vector<articulus::SE3<double>> frame_poses(model.num_frames());
+        articulus::forward_frame_kinematics(
+            model, workspace, q, body_poses.data(), frame_poses.data());
+
+        // hinge's own <origin> says real_link sits at world (1, 0, 0)
+        // (base is the root, at the world origin) independent of which
+        // fixed-connected link the merge picked as the body/anchor.
+        const auto& real_link_pose = frame_poses[model.frame_index("real_link")];
+        expect_near(real_link_pose.translation.x, 1.0, 1e-12, "URDF anchor reorder real_link x");
+        expect_near(real_link_pose.translation.y, 0.0, 1e-12, "URDF anchor reorder real_link y");
+        expect_near(real_link_pose.translation.z, 0.0, 1e-12, "URDF anchor reorder real_link z");
+
+        // decoration_mount's <origin> (0.3, 0, 0) then places the anchor
+        // body itself 0.3 further out from real_link, i.e. at (1.3, 0, 0).
+        expect_near(body_poses[1].translation.x, 1.3, 1e-12, "URDF anchor reorder body x");
+        expect_near(body_poses[1].translation.y, 0.0, 1e-12, "URDF anchor reorder body y");
+        expect_near(body_poses[1].translation.z, 0.0, 1e-12, "URDF anchor reorder body z");
+    }
+
+    void run()
+    {
+        test_urdf_model_and_metadata();
+        test_fixed_component_anchor_reordering();
+    }
 
 } // namespace articulus_test::urdf_model

@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Articulus viewer</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #14161a; overflow: hidden; }
+  #status {
+    position: fixed; top: 8px; left: 8px; z-index: 10;
+    font: 12px/1.4 monospace; color: #c8ccd4; background: rgba(0,0,0,0.35);
+    padding: 4px 8px; border-radius: 4px; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div id="status">connecting...</div>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { STLLoader } from "three/addons/loaders/STLLoader.js";
+import { ColladaLoader } from "three/addons/loaders/ColladaLoader.js";
+
+const statusEl = document.getElementById("status");
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x14161a);
+
+// Articulus (like URDF) is Z-up; Three.js's OrbitControls handles a
+// non-default camera "up" vector directly, so the scene graph itself stays
+// in the same Z-up frame the server sends poses in - no extra rotation.
+const camera = new THREE.PerspectiveCamera(
+  50, window.innerWidth / window.innerHeight, 0.01, 100);
+camera.up.set(0, 0, 1);
+camera.position.set(1.6, -1.6, 1.2);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0, 0.3);
+controls.update();
+
+scene.add(new THREE.HemisphereLight(0xffffff, 0x444455, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.2);
+sun.position.set(2, -1, 3);
+scene.add(sun);
+
+const grid = new THREE.GridHelper(4, 40, 0x30343c, 0x22252b);
+grid.rotation.x = Math.PI / 2; // GridHelper defaults to the XZ plane; we want XY
+scene.add(grid);
+
+const gltfLoader = new GLTFLoader();
+const stlLoader = new STLLoader();
+const colladaLoader = new ColladaLoader();
+
+const placeholderMaterial = new THREE.MeshStandardMaterial({ color: 0x7ea6ff, roughness: 0.7 });
+
+function applyOrigin(object3d, origin) {
+  object3d.position.set(origin[0], origin[1], origin[2]);
+  object3d.quaternion.set(origin[3], origin[4], origin[5], origin[6]);
+}
+
+function addPlaceholderAxes(group) {
+  group.add(new THREE.AxesHelper(0.08));
+}
+
+// URDF <material> color, when the shape has one; otherwise the shared flat
+// default. Used for procedural primitives and for mesh formats that carry
+// no material of their own (STL) - never for glTF/Collada, whose own
+// embedded materials are more accurate than a single URDF-level color.
+function materialFor(shape) {
+  if (!shape.color) {
+    return placeholderMaterial;
+  }
+  const [r, g, b, a] = shape.color;
+  return new THREE.MeshStandardMaterial({
+    color: new THREE.Color(r, g, b), roughness: 0.7,
+    transparent: a < 1, opacity: a,
+  });
+}
+
+function addShape(group, shape) {
+  const holder = new THREE.Group();
+  applyOrigin(holder, shape.origin);
+  group.add(holder);
+
+  if (shape.kind === "box") {
+    const geometry = new THREE.BoxGeometry(shape.size[0], shape.size[1], shape.size[2]);
+    holder.add(new THREE.Mesh(geometry, materialFor(shape)));
+    return;
+  }
+  if (shape.kind === "cylinder") {
+    // URDF cylinders are aligned with their own local Z axis; three.js
+    // CylinderGeometry is built along Y, so rotate it into place.
+    const geometry = new THREE.CylinderGeometry(shape.radius, shape.radius, shape.length, 24);
+    const mesh = new THREE.Mesh(geometry, materialFor(shape));
+    mesh.rotation.x = Math.PI / 2;
+    holder.add(mesh);
+    return;
+  }
+  if (shape.kind === "sphere") {
+    const geometry = new THREE.SphereGeometry(shape.radius, 24, 16);
+    holder.add(new THREE.Mesh(geometry, materialFor(shape)));
+    return;
+  }
+  if (shape.kind === "mesh") {
+    const extension = shape.url.split(".").pop().toLowerCase();
+    // Multiply rather than overwrite: URDF's own <mesh scale="..."> is an
+    // extra factor on top of whatever a loader already applied, not a
+    // replacement for it. GLTFLoader/STLLoader hand back objects at scale 1,
+    // so this is a no-op for them; ColladaLoader is the one that matters
+    // here (see below).
+    const onLoaded = (object3d) => {
+      object3d.scale.multiply(new THREE.Vector3(shape.scale[0], shape.scale[1], shape.scale[2]));
+      holder.add(object3d);
+    };
+    const onError = (error) => {
+      console.warn("articulus viewer: could not load mesh", shape.url, error);
+      holder.add(new THREE.AxesHelper(0.05));
+    };
+    if (extension === "glb" || extension === "gltf") {
+      gltfLoader.load(shape.url, (gltf) => onLoaded(gltf.scene), undefined, onError);
+    } else if (extension === "stl") {
+      stlLoader.load(shape.url, (geometry) => {
+        onLoaded(new THREE.Mesh(geometry, materialFor(shape)));
+      }, undefined, onError);
+    } else if (extension === "dae") {
+      colladaLoader.load(shape.url, (collada) => {
+        // ColladaLoader reads <asset><up_axis> and auto-rotates the loaded
+        // scene to Three's Y-up convention when the file declares Z_UP -
+        // extremely common for ROS/URDF-associated exports. URDF's own
+        // <origin> already assumes the mesh's raw vertices sit directly in
+        // the link frame with no such reinterpretation, so that correction
+        // fights the pose we already apply via `holder`. Cancel only the
+        // rotation it injected into the scene root; keep any unit-conversion
+        // scale it applied (e.g. millimeter-authored meshes), since that one
+        // is legitimate and onLoaded's multiply above still layers on top
+        // of it correctly.
+        collada.scene.quaternion.identity();
+        onLoaded(collada.scene);
+      }, undefined, onError);
+    } else {
+      onError(new Error("unsupported mesh extension: " + extension));
+    }
+  }
+}
+
+let bodyGroups = [];
+
+function buildScene(message) {
+  for (const group of bodyGroups) {
+    scene.remove(group);
+  }
+  bodyGroups = message.bodies.map((body) => {
+    const group = new THREE.Group();
+    group.name = body.name;
+    if (body.shapes.length === 0) {
+      addPlaceholderAxes(group);
+    } else {
+      for (const shape of body.shapes) {
+        addShape(group, shape);
+      }
+    }
+    scene.add(group);
+    return group;
+  });
+  statusEl.textContent = `connected - ${bodyGroups.length} bodies`;
+}
+
+function applyFrame(message) {
+  const poses = message.poses;
+  for (let i = 0; i < bodyGroups.length && i < poses.length; ++i) {
+    const p = poses[i];
+    bodyGroups[i].position.set(p[0], p[1], p[2]);
+    bodyGroups[i].quaternion.set(p[3], p[4], p[5], p[6]);
+  }
+}
+
+function connect() {
+  const url = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
+  const socket = new WebSocket(url);
+  socket.onopen = () => { statusEl.textContent = "connected"; };
+  socket.onclose = () => {
+    statusEl.textContent = "disconnected - retrying...";
+    setTimeout(connect, 1000);
+  };
+  socket.onerror = () => socket.close();
+  socket.onmessage = (event) => {
+    const message = JSON.parse(event.data);
+    if (message.type === "scene") {
+      buildScene(message);
+    } else if (message.type === "frame") {
+      applyFrame(message);
+    }
+  };
+}
+connect();
+
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+renderer.setAnimationLoop(() => {
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
