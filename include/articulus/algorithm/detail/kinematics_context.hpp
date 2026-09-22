@@ -21,13 +21,32 @@ namespace articulus::detail
         ARTICULUS_HD int parent(int body) const { return model.parent[body]; }
         ARTICULUS_HD int frame_parent(int frame) const { return model.frames[frame].parent_body; }
 
-        ARTICULUS_HD SpatialTransform<T> compose_joint_transform(int body) const
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialTransform<T> compose_joint_transform(int body) const
         {
             const int qi = model.q_index[body];
             if (qi < 0) {
                 return model.Xtree[body];
             }
-            return model.joint_models[body].compose_transform(model.Xtree[body], q + qi);
+
+            // The model topology is fixed for the lifetime of the context.
+            // Avoid the out-of-line std::visit call for the common URDF joint
+            // cases, but keep the general visitor for less common joints so
+            // their code does not inflate this hot loop's instruction footprint.
+            const auto& joint_model = model.joint_models[body];
+            const T* joint_q = q + qi;
+            if (std::holds_alternative<RevoluteJoint<T>>(joint_model.model)) {
+                return std::get<RevoluteJoint<T>>(joint_model.model).compose(
+                    model.Xtree[body], joint_q);
+            }
+            if (std::holds_alternative<ContinuousRotationJoint<T>>(joint_model.model)) {
+                return std::get<ContinuousRotationJoint<T>>(joint_model.model).compose(
+                    model.Xtree[body], joint_q);
+            }
+            if (std::holds_alternative<PrismaticJoint<T>>(joint_model.model)) {
+                return SpatialTransform<T>::compose(
+                    model.Xtree[body], std::get<PrismaticJoint<T>>(joint_model.model).pose(joint_q));
+            }
+            return joint_model.compose_transform(model.Xtree[body], joint_q);
         }
 
         ARTICULUS_HD SpatialTransform<T>& xup(int body) { return xup_data[body]; }

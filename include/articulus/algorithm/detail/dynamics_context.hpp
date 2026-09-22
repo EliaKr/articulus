@@ -35,6 +35,11 @@ namespace articulus::detail
         T* articulated_D_factor_data;
         T* articulated_D_inverse_scalar_data;
         T* articulated_u_data;
+        SpatialForce<T>* crba_subtree_force_data { nullptr };
+        const int* crba_subtree_column_offset_data { nullptr };
+        const int* crba_subtree_columns_data { nullptr };
+        const int* crba_subtree_local_column_data { nullptr };
+        SpatialInertia<T>* crba_composite_inertia_data { nullptr };
 
         ARTICULUS_HD int body_count() const { return model.njoints; }
         ARTICULUS_HD int frame_count() const { return model.nframes; }
@@ -126,6 +131,53 @@ namespace articulus::detail
         // iteration's own parent(child) result.
         ARTICULUS_HD int parent_v_index(int body) const { return model.parent_v_index[body]; }
         ARTICULUS_HD int parent_dimension(int body) const { return model.parent_dimension[body]; }
+
+        ARTICULUS_HD void clear_crba_subtree_forces()
+        {
+            for (int body = 0; body < model.njoints; ++body) {
+                const int begin = crba_subtree_column_offset_data[body];
+                const int end = crba_subtree_column_offset_data[body + 1];
+                for (int column = begin; column < end; ++column) {
+                    crba_subtree_force_data[column] = SpatialForce<T> { };
+                }
+            }
+        }
+
+        ARTICULUS_HD SpatialForce<T>& crba_subtree_force(int body, int local_column)
+        {
+            return crba_subtree_force_data[crba_subtree_column_offset_data[body] + local_column];
+        }
+
+        ARTICULUS_HD SpatialInertia<T>& crba_composite_inertia(int body)
+        {
+            return crba_composite_inertia_data[body];
+        }
+
+        ARTICULUS_HD void set_crba_composite_inertia(
+            int body, const SpatialInertia<T>& value)
+        {
+            crba_composite_inertia_data[body] = value;
+        }
+
+        ARTICULUS_HD int crba_subtree_column_begin(int body) const
+        {
+            return crba_subtree_column_offset_data[body];
+        }
+
+        ARTICULUS_HD int crba_subtree_column_end(int body) const
+        {
+            return crba_subtree_column_offset_data[body + 1];
+        }
+
+        ARTICULUS_HD int crba_subtree_column(int index) const
+        {
+            return crba_subtree_columns_data[index];
+        }
+
+        ARTICULUS_HD int crba_subtree_local_column(int body, int global_column) const
+        {
+            return crba_subtree_local_column_data[body * model.nv + global_column];
+        }
 
         // CRBA's dense mass-matrix output. Row-major, model.nv columns.
         ARTICULUS_HD void clear_mass_matrix(T* M) const

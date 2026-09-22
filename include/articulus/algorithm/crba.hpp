@@ -4,6 +4,8 @@
 #include <articulus/algorithm/detail/dynamics_context.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 
+#include <cstddef>
+
 namespace articulus
 {
 
@@ -22,7 +24,14 @@ namespace articulus
             DynamicsContext<T> context { model, nullptr, nullptr, workspace.Xup.data(), nullptr,
                 nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
                 workspace.articulated_inertia.data() };
-            algorithm_core::crba(context, M);
+            context.crba_subtree_force_data = workspace.crba_subtree_force_data();
+            context.crba_subtree_column_offset_data
+                = workspace.crba_subtree_column_offset_data();
+            context.crba_subtree_columns_data = workspace.crba_subtree_columns_data();
+            context.crba_subtree_local_column_data
+                = workspace.crba_subtree_local_column_data();
+            context.crba_composite_inertia_data = workspace.crba_composite_inertia_data();
+            algorithm_core::crba_subtree(context, M);
         }
 
     } // namespace detail

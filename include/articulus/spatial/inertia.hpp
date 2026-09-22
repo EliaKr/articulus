@@ -2,6 +2,8 @@
 
 #include <articulus/spatial/transform.hpp>
 
+#include <type_traits>
+
 namespace articulus
 {
 
@@ -42,6 +44,53 @@ namespace articulus
         {
             const Vec3<T> force = (v.linear - center.cross(v.angular)) * mass;
             return { inertia_com * v.angular + center.cross(force), force };
+        }
+
+        // Transform this physical rigid-body inertia through an Xup transform
+        // into the parent frame.  Unlike the general 6x6 operator used by
+        // ABA, a composite CRBA inertia remains a physical inertia, so its
+        // mass, center, and 3x3 COM inertia are sufficient.
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialInertia transform_to_parent(
+            const SpatialTransform<T>& X) const
+        {
+            const Mat3<T> Et = X.E.transpose();
+            return { mass, X.r + Et * center, (Et * inertia_com) * X.E };
+        }
+
+        // Add two physical inertias using their COM representation.  Keeping
+        // CRBA's composite-inertia pass in this compact representation avoids
+        // materializing a dense 6x6 matrix for every body.
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialInertia& operator+=(
+            const SpatialInertia& other)
+        {
+            const T total_mass = mass + other.mass;
+            const Vec3<T> first_moment = mass * center + other.mass * other.center;
+            const Mat3<T> origin_inertia = inertia_origin() + other.inertia_origin();
+
+            if constexpr (std::is_arithmetic_v<T>) {
+                if (total_mass != T(0)) {
+                    center = first_moment / total_mass;
+                    const T x = center.x;
+                    const T y = center.y;
+                    const T z = center.z;
+                    const Mat3<T> com_shift { y * y + z * z, -x * y, -x * z,
+                        -x * y, x * x + z * z, -y * z, -x * z, -y * z, x * x + y * y };
+                    inertia_com = origin_inertia - total_mass * com_shift;
+                } else {
+                    center = { };
+                    inertia_com = origin_inertia;
+                }
+            } else {
+                center = first_moment / total_mass;
+                const T x = center.x;
+                const T y = center.y;
+                const T z = center.z;
+                const Mat3<T> com_shift { y * y + z * z, -x * y, -x * z,
+                    -x * y, x * x + z * z, -y * z, -x * z, -y * z, x * x + y * y };
+                inertia_com = origin_inertia - total_mass * com_shift;
+            }
+            mass = total_mass;
+            return *this;
         }
     };
 
