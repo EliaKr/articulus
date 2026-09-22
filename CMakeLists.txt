@@ -259,6 +259,7 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/batch.cu
         src/cuda/aba.cu
         src/cuda/configuration.cu
+        src/cuda/crba.cu
         src/cuda/jacobian.cu
         src/cuda/kinematics.cu
         src/cuda/rnea.cu
@@ -303,6 +304,8 @@ if(ARTICULUS_BUILD_BENCHMARKS)
         articulus_rnea_benchmark benchmarks/rnea_benchmark.cpp)
     articulus_configure_host_benchmark(
         articulus_aba_benchmark benchmarks/aba_benchmark.cpp)
+    articulus_configure_host_benchmark(
+        articulus_crba_benchmark benchmarks/crba_benchmark.cpp)
     articulus_configure_host_benchmark(
         articulus_kinematics_benchmark benchmarks/kinematics_benchmark.cpp)
 
@@ -379,6 +382,7 @@ if(ARTICULUS_BUILD_TESTS)
         tests/core/kinematics_tests.cpp
         tests/core/jacobian_tests.cpp
         tests/core/aba_tests.cpp
+        tests/core/crba_tests.cpp
         tests/core/configuration_tests.cpp
         tests/core/allocation_tests.cpp
         tests/core/error_tests.cpp)
@@ -417,6 +421,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/jacobian_tests.cpp
             tests/simd/rnea_tests.cpp
             tests/simd/aba_tests.cpp
+            tests/simd/crba_tests.cpp
             tests/simd/batch_tests.cpp
             tests/simd/batch_size_tests.cpp
             tests/simd/allocation_tests.cpp
@@ -464,6 +469,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/cuda/main.cu
             tests/cuda/configuration_tests.cu
             tests/cuda/aba_tests.cu
+            tests/cuda/crba_tests.cu
             tests/cuda/model_tests.cu
             tests/cuda/kinematics_tests.cu
             tests/cuda/axis_specialization_tests.cu

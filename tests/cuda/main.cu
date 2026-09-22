@@ -6,6 +6,7 @@
 
 void run_cuda_configuration_tests();
 void run_cuda_aba_tests();
+void run_cuda_crba_tests();
 void run_cuda_model_tests();
 void run_cuda_kinematics_tests();
 void run_cuda_axis_specialization_tests();
@@ -29,6 +30,7 @@ int main()
         {
             { "configuration algorithms", &run_cuda_configuration_tests },
             { "ABA", &run_cuda_aba_tests },
+            { "CRBA", &run_cuda_crba_tests },
             { "model metadata replication", &run_cuda_model_tests },
             { "kinematics", &run_cuda_kinematics_tests },
             { "axis specialization", &run_cuda_axis_specialization_tests },

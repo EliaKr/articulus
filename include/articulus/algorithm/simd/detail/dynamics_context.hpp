@@ -10,6 +10,7 @@ namespace articulus::simd::detail
     template <class T, int Width> struct DynamicsContext
     {
         using value_type = Pack<T, Width>;
+        using scalar_type = T;
         using motion_type = SpatialMotion<value_type>;
         using transform_type = SpatialTransform<value_type>;
 
@@ -27,6 +28,7 @@ namespace articulus::simd::detail
 
         int body_count() const { return model.num_bodies(); }
         int frame_count() const { return model.num_frames(); }
+        int velocity_dimension() const { return model.nv(); }
         int parent(int body) const { return model.parent()[body]; }
         int frame_parent(int frame) const { return model.frames()[frame].parent_body; }
 
@@ -135,6 +137,33 @@ namespace articulus::simd::detail
 
         int joint_dimension(int body) const { return workspace.joint_nv_data()[body]; }
         int velocity_index(int body) const { return model.v_index()[body]; }
+
+        // CRBA's dense mass-matrix output. Row-major per robot (matching the
+        // scalar backend), entry-major with a batch-fastest dimension across
+        // robots: M[(row * nv + column) * batch_size + environment].
+        void clear_mass_matrix(T* M) const
+        {
+            const int batch_size = workspace.batch_size();
+            const int base = packed_robot * Width;
+            const int nv = model.nv();
+            for (int entry = 0; entry < nv * nv; ++entry) {
+                for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                    M[static_cast<std::size_t>(entry) * batch_size + base + lane] = T(0);
+                }
+            }
+        }
+
+        void store_mass_matrix_entry(T* M, int row, int column, value_type value) const
+        {
+            const int batch_size = workspace.batch_size();
+            const int base = packed_robot * Width;
+            const int nv = model.nv();
+            const std::size_t index
+                = static_cast<std::size_t>(row * nv + column) * batch_size + base;
+            for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                M[index + lane] = value.lane(lane);
+            }
+        }
 
         value_type tau(int body, int column) const
         {

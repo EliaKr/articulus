@@ -13,6 +13,7 @@ namespace articulus::cuda::detail
     template <class T> struct DynamicsContext
     {
         using value_type = T;
+        using scalar_type = T;
 
         ModelView<T> model;
         BatchWorkspaceView<T> workspace;
@@ -141,6 +142,24 @@ namespace articulus::cuda::detail
 
         __device__ int joint_dimension(int body) const { return model.joint_nv[body]; }
         __device__ int velocity_index(int body) const { return model.v_index[body]; }
+
+        // CRBA's dense mass-matrix output. Row-major per robot (matching the
+        // scalar backend), entry-major with an environment-fastest dimension
+        // across robots: M[(row * nv + column) * batch_size + environment].
+        __device__ void clear_mass_matrix(T* M) const
+        {
+            const int nv = model.nv;
+            for (int entry = 0; entry < nv * nv; ++entry) {
+                M[static_cast<std::size_t>(entry) * workspace.batch_size + environment] = T(0);
+            }
+        }
+
+        __device__ void store_mass_matrix_entry(T* M, int row, int column, T value) const
+        {
+            const int nv = model.nv;
+            M[(static_cast<std::size_t>(row) * nv + column) * workspace.batch_size + environment]
+                = value;
+        }
 
         __device__ T tau(int body, int column) const
         {

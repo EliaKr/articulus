@@ -24,6 +24,10 @@ namespace articulus_test::scalar_aba
 {
     void run();
 }
+namespace articulus_test::scalar_crba
+{
+    void run();
+}
 namespace articulus_test::scalar_configuration
 {
     void run();
@@ -47,6 +51,7 @@ int main()
             { "kinematics", &articulus_test::scalar_kinematics::run },
             { "Jacobians", &articulus_test::scalar_jacobian::run },
             { "ABA", &articulus_test::scalar_aba::run },
+            { "CRBA", &articulus_test::scalar_crba::run },
             { "configuration", &articulus_test::scalar_configuration::run },
             { "error and input validation", &articulus_test::scalar_errors::run },
             { "algorithm calls do not allocate", &articulus_test::scalar_allocations::run },

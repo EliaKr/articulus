@@ -194,6 +194,8 @@ namespace
             static_cast<std::size_t>(host_model.num_frames()) * options.robots);
         std::vector<articulus::SpatialMotion<T>> target_frame_motions(options.robots);
         std::vector<T> jacobian(static_cast<std::size_t>(6) * host_model.nv() * options.robots);
+        std::vector<T> mass_matrix(
+            static_cast<std::size_t>(host_model.nv()) * host_model.nv() * options.robots);
         articulus::benchmarks::fill_state(host_model, source, pose);
         batch.upload_state(source);
         batch.upload_tau(source);
@@ -239,6 +241,24 @@ namespace
             options.warmup, options.iterations);
         checksum = destination.a.empty() ? 0.0 : destination.a[0];
         print_result(options.robots, "end-to-end", "ABA", aba_end_to_end, checksum);
+
+        // Position-only, unlike RNEA/ABA: no state to re-upload for
+        // end-to-end, since CRBA never reads v/a/tau.
+        const double crba_compute = time_cuda([&] { articulus::cuda::crba(device_model, batch); },
+            options.warmup, options.iterations);
+        batch.download_mass_matrix(mass_matrix);
+        checksum = mass_matrix.empty() ? 0.0 : mass_matrix[0];
+        print_result(options.robots, "compute", "CRBA", crba_compute, checksum);
+
+        const double crba_end_to_end = time_end_to_end(
+            [&] {
+                batch.upload_state(source);
+                articulus::cuda::crba(device_model, batch);
+                batch.download_mass_matrix(mass_matrix);
+            },
+            options.warmup, options.iterations);
+        checksum = mass_matrix.empty() ? 0.0 : mass_matrix[0];
+        print_result(options.robots, "end-to-end", "CRBA", crba_end_to_end, checksum);
 
         const auto body_pose_checksum = [&] {
             return body_poses.empty()

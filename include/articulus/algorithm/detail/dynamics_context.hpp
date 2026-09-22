@@ -13,6 +13,7 @@ namespace articulus::detail
     template <class T> struct DynamicsContext
     {
         using value_type = T;
+        using scalar_type = T;
 
         ModelView<T> model;
         const T* v_input;
@@ -37,6 +38,7 @@ namespace articulus::detail
 
         ARTICULUS_HD int body_count() const { return model.njoints; }
         ARTICULUS_HD int frame_count() const { return model.nframes; }
+        ARTICULUS_HD int velocity_dimension() const { return model.nv; }
         ARTICULUS_HD int parent(int body) const { return model.parent[body]; }
         ARTICULUS_HD int frame_parent(int frame) const { return model.frames[frame].parent_body; }
 
@@ -115,6 +117,20 @@ namespace articulus::detail
 
         ARTICULUS_HD int joint_dimension(int body) const { return model.joint_nv[body]; }
         ARTICULUS_HD int velocity_index(int body) const { return model.v_index[body]; }
+
+        // CRBA's dense mass-matrix output. Row-major, model.nv columns.
+        ARTICULUS_HD void clear_mass_matrix(T* M) const
+        {
+            const int nv = model.nv;
+            for (int i = 0; i < nv * nv; ++i) {
+                M[i] = T(0);
+            }
+        }
+
+        ARTICULUS_HD void store_mass_matrix_entry(T* M, int row, int column, T value) const
+        {
+            M[row * model.nv + column] = value;
+        }
 
         ARTICULUS_HD T tau(int body, int column) const
         {

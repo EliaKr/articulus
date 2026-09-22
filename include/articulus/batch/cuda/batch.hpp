@@ -72,6 +72,8 @@ namespace articulus::cuda
 
     template <class T> void aba(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
+    template <class T> void crba(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
     template <class T>
     void integrate(const DeviceModel<T>&, Batch<T>&, const T*, const T*, T, T*, cudaStream_t);
 
@@ -323,6 +325,7 @@ namespace articulus::cuda
             cudaFree(frame_pose_);
             cudaFree(joint_jacobian_);
             cudaFree(jacobian_);
+            cudaFree(mass_matrix_);
         }
 
         int batch_size() const { return batch_size_; }
@@ -333,6 +336,7 @@ namespace articulus::cuda
         const LaunchConfig& launch_config() const { return launch_config_; }
         bool has_body_poses() const { return body_poses_valid_; }
         bool has_jacobians() const { return jacobians_valid_; }
+        bool has_mass_matrix() const { return mass_matrix_valid_; }
 
         void invalidate_jacobians()
         {
@@ -372,6 +376,7 @@ namespace articulus::cuda
             automatic_forward_accelerations_threads_ = 0;
             automatic_update_frame_accelerations_threads_ = 0;
             automatic_aba_threads_ = 0;
+            automatic_crba_threads_ = 0;
             automatic_configuration_integrate_threads_ = 0;
             automatic_configuration_interpolate_threads_ = 0;
             automatic_configuration_difference_threads_ = 0;
@@ -431,6 +436,12 @@ namespace articulus::cuda
         {
             ensure_jacobian_storage();
             return jacobian_;
+        }
+
+        T* mass_matrix_device()
+        {
+            ensure_mass_matrix_storage();
+            return mass_matrix_;
         }
 
         ModelView<T> model_view() const { return model_; }
@@ -500,6 +511,30 @@ namespace articulus::cuda
             detail::check(
                 cudaMemcpy(output.data(), jacobian_, count * sizeof(T), cudaMemcpyDeviceToHost),
                 "cudaMemcpy Jacobian D2H");
+        }
+
+        // Host output is row-major per robot with an environment-fastest
+        // dimension across robots: output[(row * nv + column) * batch_size +
+        // environment].
+        void download_mass_matrix(std::vector<T>& output) const
+        {
+            const std::size_t count = static_cast<std::size_t>(model_.nv) * model_.nv * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (output.size() != count) {
+                throw std::invalid_argument("Mass matrix output has an incorrect size");
+            }
+#endif
+            if (count == 0) {
+                return;
+            }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (!mass_matrix_valid_) {
+                throw std::logic_error("No batched mass matrix has been computed");
+            }
+#endif
+            detail::check(
+                cudaMemcpy(output.data(), mass_matrix_, count * sizeof(T), cudaMemcpyDeviceToHost),
+                "cudaMemcpy mass matrix D2H");
         }
 
         void upload_state(const articulus::BatchState<T>& state)
@@ -626,6 +661,7 @@ namespace articulus::cuda
         int automatic_forward_accelerations_threads_ { };
         int automatic_update_frame_accelerations_threads_ { };
         int automatic_aba_threads_ { };
+        int automatic_crba_threads_ { };
         int automatic_configuration_integrate_threads_ { };
         int automatic_configuration_interpolate_threads_ { };
         int automatic_configuration_difference_threads_ { };
@@ -657,6 +693,8 @@ namespace articulus::cuda
         SE3<T>* frame_pose_ { };
         SpatialMotion<T>* joint_jacobian_ { };
         T* jacobian_ { };
+        T* mass_matrix_ { };
+        bool mass_matrix_valid_ { false };
         bool body_poses_valid_ { false };
         bool frame_poses_valid_ { false };
         bool body_velocities_valid_ { false };
@@ -730,6 +768,7 @@ namespace articulus::cuda
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
             jacobians_valid_ = false;
+            mass_matrix_valid_ = false;
         }
 
         void require_body_poses() const
@@ -778,6 +817,7 @@ namespace articulus::cuda
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
             jacobians_valid_ = false;
+            mass_matrix_valid_ = false;
         }
 
         void mark_frame_velocities()
@@ -808,6 +848,7 @@ namespace articulus::cuda
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
             jacobians_valid_ = false;
+            mass_matrix_valid_ = false;
         }
 
         void mark_frame_accelerations()
@@ -844,6 +885,17 @@ namespace articulus::cuda
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
             jacobians_valid_ = false;
+            mass_matrix_valid_ = false;
+        }
+
+        void mark_mass_matrix() { mass_matrix_valid_ = true; }
+
+        void ensure_mass_matrix_storage()
+        {
+            if (mass_matrix_ == nullptr) {
+                mass_matrix_ = detail::allocate<T>(
+                    static_cast<std::size_t>(model_.nv) * model_.nv * batch_size_);
+            }
         }
 
         void ensure_jacobian_storage()
@@ -1040,6 +1092,7 @@ namespace articulus::cuda
         template <class U>
         friend void forward_frame_accelerations(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U> friend void aba(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U> friend void crba(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void integrate(
             const DeviceModel<U>&, Batch<U>&, const U*, const U*, U, U*, cudaStream_t);

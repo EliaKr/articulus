@@ -5,6 +5,7 @@
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
 #include <Eigen/Core>
 #include <pinocchio/algorithm/aba.hpp>
+#include <pinocchio/algorithm/crba.hpp>
 #include <pinocchio/algorithm/rnea.hpp>
 #include <pinocchio/multibody.hpp>
 #include <pinocchio/parsers/urdf.hpp>
