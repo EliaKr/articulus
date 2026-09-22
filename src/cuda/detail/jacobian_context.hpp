@@ -36,8 +36,7 @@ namespace articulus::cuda::detail
                     joint_q[coordinate] = q[(qi + coordinate) * workspace.batch_size + environment];
                 }
             }
-            return SpatialTransform<T>::compose(
-                model.Xtree[body], model.joint_models[body].pose(joint_q));
+            return model.joint_models[body].compose_transform(model.Xtree[body], joint_q);
         }
 
         __device__ SpatialTransform<T>& xup(int body)

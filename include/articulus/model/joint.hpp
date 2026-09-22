@@ -5,12 +5,42 @@
 #include <articulus/manifold/se3.hpp>
 #include <articulus/math/mat3.hpp>
 #include <articulus/spatial/motion.hpp>
+#include <articulus/spatial/transform.hpp>
 
+#include <type_traits>
 #include <utility>
 #include <variant>
 
 namespace articulus
 {
+
+    namespace detail
+    {
+
+        // Xtree composed with a one-DoF rotation about `axis`. Axes that lie
+        // exactly along X, Y, or Z (recorded in `kind` when the joint is built)
+        // take the specialised path; every other axis uses the general one.
+        template <class T>
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialTransform<T> compose_axis_rotation_joint(
+            const Vec3<T>& axis, AxisKind kind, const SpatialTransform<T>& Xtree, const T* q)
+        {
+            switch (kind) {
+            case AxisKind::X:
+                return SpatialTransform<T>::template compose_axis_rotation<AxisKind::X>(
+                    Xtree, axis.x * math::sin(q[0]), math::cos(q[0]));
+            case AxisKind::Y:
+                return SpatialTransform<T>::template compose_axis_rotation<AxisKind::Y>(
+                    Xtree, axis.y * math::sin(q[0]), math::cos(q[0]));
+            case AxisKind::Z:
+                return SpatialTransform<T>::template compose_axis_rotation<AxisKind::Z>(
+                    Xtree, axis.z * math::sin(q[0]), math::cos(q[0]));
+            default:
+                return SpatialTransform<T>::compose(
+                    Xtree, SE3<T> { SO3<T>::from_unit_axis_angle(axis, q[0]), Vec3<T> { } });
+            }
+        }
+
+    } // namespace detail
 
     template <class T> struct FixedJoint
     {
@@ -31,9 +61,20 @@ namespace articulus
     template <class T> struct RevoluteJoint
     {
         Vec3<T> axis { T(1), T(0), T(0) };
+        // Set from `axis` when the joint is constructed; keep them consistent
+        // if a joint is built by hand.
+        AxisKind axis_kind { AxisKind::X };
 
         ARTICULUS_HD RevoluteJoint() = default;
-        ARTICULUS_HD explicit RevoluteJoint(const Vec3<T>& axis_) : axis(axis_.normalized()) { }
+        ARTICULUS_HD explicit RevoluteJoint(const Vec3<T>& axis_) :
+            axis(axis_.normalized()), axis_kind(classify_axis(axis))
+        { }
+
+        // Xtree composed with this joint's rotation (the body's Xup).
+        ARTICULUS_HD SpatialTransform<T> compose(const SpatialTransform<T>& Xtree, const T* q) const
+        {
+            return detail::compose_axis_rotation_joint(axis, axis_kind, Xtree, q);
+        }
 
         ARTICULUS_HD int nq() const { return 1; }
         ARTICULUS_HD int nv() const { return 1; }
@@ -69,11 +110,17 @@ namespace articulus
     template <class T> struct ContinuousRotationJoint
     {
         Vec3<T> axis { T(1), T(0), T(0) };
+        AxisKind axis_kind { AxisKind::X };
 
         ARTICULUS_HD ContinuousRotationJoint() = default;
         ARTICULUS_HD explicit ContinuousRotationJoint(const Vec3<T>& axis_) :
-            axis(axis_.normalized())
+            axis(axis_.normalized()), axis_kind(classify_axis(axis))
         { }
+
+        ARTICULUS_HD SpatialTransform<T> compose(const SpatialTransform<T>& Xtree, const T* q) const
+        {
+            return detail::compose_axis_rotation_joint(axis, axis_kind, Xtree, q);
+        }
 
         // The scalar configuration is a principal SO(2) angle. Integration
         // and difference wrap it through the SO(2) group operation.
@@ -571,6 +618,23 @@ namespace articulus
             }
         };
 
+        template <class T> struct JointComposeVisitor
+        {
+            const SpatialTransform<T>* Xtree;
+            const T* q;
+
+            template <class Joint>
+            ARTICULUS_HD SpatialTransform<T> operator()(const Joint& joint) const
+            {
+                if constexpr (std::is_same_v<Joint, RevoluteJoint<T>>
+                    || std::is_same_v<Joint, ContinuousRotationJoint<T>>) {
+                    return joint.compose(*Xtree, q);
+                } else {
+                    return SpatialTransform<T>::compose(*Xtree, joint.pose(q));
+                }
+            }
+        };
+
         template <class T> struct JointMotionVisitor
         {
             const T* v;
@@ -659,6 +723,13 @@ namespace articulus
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
             return std::visit(detail::JointPoseVisitor<T> { q }, model);
+        }
+        // Xtree composed with this joint's pose (the body's Xup). Rotations about
+        // an exact coordinate axis use a specialised path; see AxisKind.
+        ARTICULUS_HD SpatialTransform<T> compose_transform(
+            const SpatialTransform<T>& Xtree, const T* q) const
+        {
+            return std::visit(detail::JointComposeVisitor<T> { &Xtree, q }, model);
         }
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {

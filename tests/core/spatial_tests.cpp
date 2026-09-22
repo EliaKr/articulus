@@ -9,6 +9,7 @@
 #include <stdexcept>
 
 #include "../support/assertions.hpp"
+#include "../support/principal_axis_model.hpp"
 
 namespace articulus_test::scalar_spatial
 {
@@ -140,11 +141,163 @@ namespace articulus_test::scalar_spatial
         check_symmetric_inertia_kernels<float>(2e-4);
     }
 
+    // Rotations about an exact coordinate axis (or its negation) take a
+    // specialised kinematics path selected by a tag set when the joint is built.
+    void test_axis_kind_classification()
+    {
+        using articulus::AxisKind;
+        using articulus::Vec3;
+        expect(articulus::RevoluteJoint<double> { }.axis_kind == AxisKind::X,
+            "default revolute joint is about +X");
+        const struct
+        {
+            Vec3<double> axis;
+            AxisKind kind;
+        } cases[] = {
+            { { 1.0, 0.0, 0.0 }, AxisKind::X },
+            { { -1.0, 0.0, 0.0 }, AxisKind::X },
+            { { 0.0, 1.0, 0.0 }, AxisKind::Y },
+            { { 0.0, -1.0, 0.0 }, AxisKind::Y },
+            { { 0.0, 0.0, 1.0 }, AxisKind::Z },
+            { { 0.0, 0.0, -1.0 }, AxisKind::Z },
+            { { 2.0, 0.0, 0.0 }, AxisKind::X },
+            { { 0.0, 0.0, -0.5 }, AxisKind::Z },
+            { { 1.0, 1e-12, 0.0 }, AxisKind::Generic },
+            { { 1.0, 1.0, 0.0 }, AxisKind::Generic },
+            { { 0.3, -0.5, 0.8 }, AxisKind::Generic },
+        };
+        for (const auto& item : cases) {
+            expect(articulus::RevoluteJoint<double>(item.axis).axis_kind == item.kind,
+                "revolute axis classification");
+            expect(articulus::ContinuousRotationJoint<double>(item.axis).axis_kind == item.kind,
+                "continuous rotation axis classification");
+            expect(articulus::RevoluteJoint<double>(item.axis).cast<float>().axis_kind == item.kind
+                    || item.kind == AxisKind::Generic,
+                "axis classification survives a precision cast");
+        }
+    }
+
+    // The specialised composition must equal the general one (Xtree composed
+    // with the axis-angle pose) for every axis sign and a range of angles, and
+    // must also agree with the same joint forced onto the general path.
+    template <class T> void check_axis_compose_matches_general(double tolerance)
+    {
+        std::mt19937_64 generator(31415);
+        std::uniform_real_distribution<double> unit(-1.0, 1.0);
+        const auto random_vec = [&](double scale) {
+            return articulus::Vec3<T> { static_cast<T>(scale * unit(generator)),
+                static_cast<T>(scale * unit(generator)), static_cast<T>(scale * unit(generator)) };
+        };
+        const articulus::Vec3<T> axes[6]
+            = { { T(1), T(0), T(0) }, { T(-1), T(0), T(0) }, { T(0), T(1), T(0) },
+                  { T(0), T(-1), T(0) }, { T(0), T(0), T(1) }, { T(0), T(0), T(-1) } };
+        const T angles[] = { T(-3.0), T(-0.4), T(0), T(0.7), T(2.9) };
+        for (const auto& axis : axes) {
+            for (const T angle : angles) {
+                const articulus::SpatialTransform<T> Xtree {
+                    articulus::SO3<T>::exp(random_vec(2.0)).matrix(), random_vec(1.0)
+                };
+                const articulus::RevoluteJoint<T> joint(axis);
+                articulus::RevoluteJoint<T> forced_general = joint;
+                forced_general.axis_kind = articulus::AxisKind::Generic;
+                const auto fast = joint.compose(Xtree, &angle);
+                const auto general
+                    = articulus::SpatialTransform<T>::compose(Xtree, joint.pose(&angle));
+                const auto forced = forced_general.compose(Xtree, &angle);
+                for (int entry = 0; entry < 9; ++entry) {
+                    expect_near(fast.E.v[entry], general.E.v[entry], tolerance,
+                        "axis-aligned Xup matches the general composition");
+                    expect_near(fast.E.v[entry], forced.E.v[entry], tolerance,
+                        "axis-aligned Xup matches the forced general path");
+                }
+                expect_near(fast.r.x, general.r.x, tolerance, "axis-aligned Xup translation x");
+                expect_near(fast.r.y, general.r.y, tolerance, "axis-aligned Xup translation y");
+                expect_near(fast.r.z, general.r.z, tolerance, "axis-aligned Xup translation z");
+            }
+        }
+    }
+
+    // End to end: a chain with exactly axis-aligned joints (specialised path) and
+    // the same chain with every axis tilted by a tiny amount (general path) must
+    // give the same poses, dynamics, and Jacobians up to the size of the tilt.
+    template <class T> void check_axis_aligned_model_matches_tilted(double tolerance)
+    {
+        const T tilt = std::is_same_v<T, float> ? T(1e-6) : T(1e-9);
+        const articulus::Model<T> aligned = articulus_test::make_principal_axis_model<T>();
+        const articulus::Model<T> general = articulus_test::make_principal_axis_model<T>(tilt);
+        articulus::Workspace<T> aligned_workspace(aligned);
+        articulus::Workspace<T> general_workspace(general);
+        const int nq = aligned.nq();
+        const int nv = aligned.nv();
+        const int bodies = aligned.num_bodies();
+        std::mt19937_64 generator(2024);
+        std::uniform_real_distribution<double> unit(-1.0, 1.0);
+        for (int trial = 0; trial < 8; ++trial) {
+            std::vector<T> q(static_cast<std::size_t>(nq));
+            std::vector<T> v(static_cast<std::size_t>(nv));
+            std::vector<T> a(static_cast<std::size_t>(nv));
+            std::vector<T> tau(static_cast<std::size_t>(nv));
+            for (auto* values : { &q, &v, &a, &tau }) {
+                for (auto& value : *values) {
+                    value = static_cast<T>(2.5 * unit(generator));
+                }
+            }
+            std::vector<articulus::SE3<T>> poses_a(static_cast<std::size_t>(bodies));
+            std::vector<articulus::SE3<T>> poses_g(static_cast<std::size_t>(bodies));
+            articulus::forward_kinematics(aligned, aligned_workspace, q.data(), poses_a.data());
+            articulus::forward_kinematics(general, general_workspace, q.data(), poses_g.data());
+            for (int body = 0; body < bodies; ++body) {
+                expect_pose_near(poses_a[static_cast<std::size_t>(body)],
+                    poses_g[static_cast<std::size_t>(body)], static_cast<T>(tolerance),
+                    "axis-aligned FK matches the general path");
+            }
+
+            std::vector<T> tau_a(static_cast<std::size_t>(nv));
+            std::vector<T> tau_g(static_cast<std::size_t>(nv));
+            articulus::rnea(aligned, aligned_workspace, q.data(), v.data(), a.data(), tau_a.data());
+            articulus::rnea(general, general_workspace, q.data(), v.data(), a.data(), tau_g.data());
+            std::vector<T> acc_a(static_cast<std::size_t>(nv));
+            std::vector<T> acc_g(static_cast<std::size_t>(nv));
+            articulus::aba(
+                aligned, aligned_workspace, q.data(), v.data(), tau.data(), acc_a.data());
+            articulus::aba(
+                general, general_workspace, q.data(), v.data(), tau.data(), acc_g.data());
+            std::vector<T> jac_a(static_cast<std::size_t>(6) * nv);
+            std::vector<T> jac_g(static_cast<std::size_t>(6) * nv);
+            articulus::body_jacobian(aligned, aligned_workspace, q.data(), bodies - 1, jac_a.data(),
+                articulus::ReferenceFrame::World);
+            articulus::body_jacobian(general, general_workspace, q.data(), bodies - 1, jac_g.data(),
+                articulus::ReferenceFrame::World);
+            for (int index = 0; index < nv; ++index) {
+                const double scale_tau = 1.0 + std::abs(static_cast<double>(tau_g[index]));
+                const double scale_acc = 1.0 + std::abs(static_cast<double>(acc_g[index]));
+                expect_near(tau_a[index], tau_g[index], tolerance * scale_tau,
+                    "axis-aligned RNEA matches the general path");
+                expect_near(acc_a[index], acc_g[index], tolerance * scale_acc,
+                    "axis-aligned ABA matches the general path");
+            }
+            for (int index = 0; index < 6 * nv; ++index) {
+                expect_near(jac_a[index], jac_g[index], tolerance,
+                    "axis-aligned Jacobian matches the general path");
+            }
+        }
+    }
+
+    void test_axis_specialization()
+    {
+        test_axis_kind_classification();
+        check_axis_compose_matches_general<double>(1e-13);
+        check_axis_compose_matches_general<float>(5e-6);
+        check_axis_aligned_model_matches_tilted<double>(1e-6);
+        check_axis_aligned_model_matches_tilted<float>(2e-3);
+    }
+
     void run()
     {
         test_math_constants();
         test_spatial_math();
         test_symmetric_inertia_kernels();
+        test_axis_specialization();
     }
 
 } // namespace articulus_test::scalar_spatial

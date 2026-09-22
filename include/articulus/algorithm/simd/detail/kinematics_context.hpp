@@ -34,11 +34,12 @@ namespace articulus::simd::detail
                 }
             }
 
-            const auto joint_pose = std::visit(
-                [&](const auto& joint) { return packed_joint_pose<T, Width>(joint, joint_q); },
+            return std::visit(
+                [&](const auto& joint) {
+                    return packed_joint_xup<T, Width>(
+                        joint, workspace.Xtree_transform_data()[body], joint_q);
+                },
                 model.joint_models()[body].model);
-            return SpatialTransform<Pack<T, Width>>::compose(
-                workspace.Xtree_transform_data()[body], joint_pose);
         }
 
         SpatialTransform<Pack<T, Width>>& xup(int body)

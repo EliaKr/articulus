@@ -123,6 +123,37 @@ namespace articulus::simd::detail
         }
     }
 
+    // Xtree composed with the joint's pose (the body's Xup). Rotations about an
+    // exact coordinate axis skip the general axis-angle rotation and most of the
+    // 3x3 product; see AxisKind. All lanes share the model, so the choice of path
+    // is uniform across lanes.
+    template <class T, int Width, class Joint>
+    SpatialTransform<SimdPack<T, Width>> packed_joint_xup(const Joint& joint,
+        const SpatialTransform<SimdPack<T, Width>>& Xtree, const SimdPack<T, Width>* q)
+    {
+        using P = SimdPack<T, Width>;
+        if constexpr (std::is_same_v<Joint, RevoluteJoint<T>>
+            || std::is_same_v<Joint, ContinuousRotationJoint<T>>) {
+            if (joint.axis_kind != AxisKind::Generic) {
+                P sine;
+                P cosine;
+                math::sincos(q[0], sine, cosine);
+                switch (joint.axis_kind) {
+                case AxisKind::X:
+                    return SpatialTransform<P>::template compose_axis_rotation<AxisKind::X>(
+                        Xtree, P(joint.axis.x) * sine, cosine);
+                case AxisKind::Y:
+                    return SpatialTransform<P>::template compose_axis_rotation<AxisKind::Y>(
+                        Xtree, P(joint.axis.y) * sine, cosine);
+                default:
+                    return SpatialTransform<P>::template compose_axis_rotation<AxisKind::Z>(
+                        Xtree, P(joint.axis.z) * sine, cosine);
+                }
+            }
+        }
+        return SpatialTransform<P>::compose(Xtree, packed_joint_pose<T, Width>(joint, q));
+    }
+
     template <class T, int Width>
     SE3<T> unpack_pose(const SE3<SimdPack<T, Width>>& packed, int lane)
     {

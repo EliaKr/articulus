@@ -379,6 +379,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/pack_tests.cpp
             tests/simd/configuration_tests.cpp
             tests/simd/kinematics_tests.cpp
+            tests/simd/axis_specialization_tests.cpp
             tests/simd/jacobian_tests.cpp
             tests/simd/rnea_tests.cpp
             tests/simd/aba_tests.cpp
@@ -431,6 +432,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/cuda/aba_tests.cu
             tests/cuda/model_tests.cu
             tests/cuda/kinematics_tests.cu
+            tests/cuda/axis_specialization_tests.cu
             tests/cuda/rnea_tests.cu
             tests/cuda/batch_size_tests.cu
             tests/cuda/error_tests.cu)

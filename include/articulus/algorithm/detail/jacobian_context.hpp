@@ -31,9 +31,10 @@ namespace articulus::detail
         ARTICULUS_HD SpatialTransform<T> compose_joint_transform(int body) const
         {
             const int qi = model.q_index[body];
-            const SE3<T> motion
-                = qi >= 0 ? model.joint_models[body].pose(q + qi) : SE3<T>::identity();
-            return SpatialTransform<T>::compose(model.Xtree[body], motion);
+            if (qi < 0) {
+                return model.Xtree[body];
+            }
+            return model.joint_models[body].compose_transform(model.Xtree[body], q + qi);
         }
 
         ARTICULUS_HD SpatialTransform<T>& xup(int body) { return xup_data[body]; }
