@@ -24,7 +24,8 @@ guide because benchmark numbers are machine-, compiler-, and build-dependent.
 The benchmark suite was run over the synthetic 7-DoF arm and the repository
 URDF assets A1, G1, Go2, Panda, and Talos. The Go2 benchmark used the valid
 `neutral`, `standing`, and `crouched` poses. The other assets use their valid
-neutral pose.
+neutral pose. The multi-step simulation benchmark used 100 semi-implicit Euler
+steps at `dt=0.001 s` per timed rollout.
 
 Everything in this report is produced by two scripts (see "Reproducing" at the end):
 
@@ -165,6 +166,74 @@ post-change sweep.
 | Panda / neutral | 1350.16 / 1365.15 | 1354.52 | 650.23 / 685.57 | 2005.35 |
 | Talos / neutral | 6827.22 / 6730.57 | 6765.44 | 3356.49 / 3460.59 | 10245.61 |
 <!-- bench:end aba -->
+
+## Multi-step simulation
+
+This benchmark measures a resident scalar rollout and reports the average cost
+per simulation step. Each step runs forward dynamics with ABA, updates velocity
+with `v_next = v + dt * a`, and integrates the configuration with `v_next`.
+The initial state is reset before each timed rollout; reset time is excluded.
+Fixed links are merged (`--merge-fixed on`).
+
+The three scenarios are:
+
+- `fixed-gravity-comp`: zero-velocity RNEA gravity compensation followed by ABA;
+- `fixed-pid-sine`: a 0.5 Hz, 0.01 rad joint-space sinusoid with conservative
+  PID correction and gravity feedforward;
+- `floating-gravity-comp`: static contact balance, solved from the model's
+  six-dimensional base gravity wrench, plus joint gravity compensation. A1 and
+  Go2 use all four foot frames; G1 and Talos use both leg frames; Panda uses
+  `panda_link7`. Legged contacts use force-only solutions when possible and
+  fall back to full frame wrenches when needed for exact six-dimensional
+  balance.
+
+The ratio column is Pinocchio time divided by Articulus time, so values above 1
+mean Articulus is faster.
+
+All control rollouts in this sweep produced matching Articulus/Pinocchio
+checksums; the floating balance cases also remain at near-zero acceleration.
+
+### Fixed-base gravity compensation
+
+<!-- bench:begin simulation-fixed-gravity-comp -->
+| Model / pose | Articulus ns/step | Pinocchio ns/step | Pinocchio / Articulus |
+|---|---:|---:|---:|
+| A1 / neutral | 3986.93 | 5361.55 | 1.34x |
+| G1 / neutral | 7461.06 | 11309.85 | 1.52x |
+| Go2 / neutral | 4027.83 | 5474.42 | 1.36x |
+| Go2 / standing | 4060.09 | 5546.19 | 1.37x |
+| Go2 / crouched | 3947.56 | 5399.69 | 1.37x |
+| Panda / neutral | 2958.36 | 4380.54 | 1.48x |
+| Talos / neutral | 14334.45 | 22423.14 | 1.56x |
+<!-- bench:end simulation-fixed-gravity-comp -->
+
+### Fixed-base sinusoidal PID
+
+<!-- bench:begin simulation-fixed-pid-sine -->
+| Model / pose | Articulus ns/step | Pinocchio ns/step | Pinocchio / Articulus |
+|---|---:|---:|---:|
+| A1 / neutral | 4203.73 | 5748.72 | 1.37x |
+| G1 / neutral | 8072.14 | 11934.59 | 1.48x |
+| Go2 / neutral | 4324.38 | 5711.90 | 1.32x |
+| Go2 / standing | 4324.32 | 5765.80 | 1.33x |
+| Go2 / crouched | 4257.83 | 5741.63 | 1.35x |
+| Panda / neutral | 3252.36 | 4517.14 | 1.39x |
+| Talos / neutral | 15062.34 | 23607.99 | 1.57x |
+<!-- bench:end simulation-fixed-pid-sine -->
+
+### Floating-base gravity compensation with balanced contacts
+
+<!-- bench:begin simulation-floating-gravity-comp -->
+| Model / pose | Articulus ns/step | Pinocchio ns/step | Pinocchio / Articulus |
+|---|---:|---:|---:|
+| A1 / neutral | 5618.08 | 6710.53 | 1.19x |
+| G1 / neutral | 9619.28 | 13115.86 | 1.36x |
+| Go2 / neutral | 5621.49 | 6885.59 | 1.22x |
+| Go2 / standing | 5706.31 | 6794.36 | 1.19x |
+| Go2 / crouched | 5577.25 | 6696.30 | 1.20x |
+| Panda / neutral | 4614.72 | 5070.66 | 1.10x |
+| Talos / neutral | 15659.49 | 23646.07 | 1.51x |
+<!-- bench:end simulation-floating-gravity-comp -->
 
 ## CRBA
 
@@ -707,6 +776,21 @@ stable GPU clocks matter far more than the number of repetitions.
 `make_tables.py` rewrites only the blocks between `<!-- bench:begin ID -->` and
 `<!-- bench:end ID -->` in this document, so the prose is never touched, and it
 refuses to run on fewer than five repetitions (`--min-reps` overrides that).
+
+The simulation-only benchmark can be repeated independently when CUDA is not
+available:
+
+```sh
+for rep in $(seq 1 7); do
+  mkdir -p bench-results/rep$rep
+  ./build-simulation/articulus_simulation_benchmark --model all --pose all \
+    --merge-fixed on --simulation-scenario all --steps 100 --warmup 100 --iterations 2000 \
+    > bench-results/rep$rep/simulation.txt
+done
+scripts/benchmarks/make_tables.py --results bench-results \
+  --doc docs/benchmarks.md --simulation-only \
+  --csv docs/benchmarks_simulation_data.csv
+```
 
 The batch-size table is produced separately, single-threaded and pinned to one core:
 

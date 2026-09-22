@@ -21,8 +21,10 @@ namespace articulus::benchmarks
         int robots { 32 };
         int warmup { 100 };
         int iterations { 2000 };
+        int steps { 100 };
         std::string model { "all" };
         std::string pose { "standing" };
+        std::string simulation_scenario { "all" };
         bool merge_fixed_joints { true };
         bool free_floating_base { false };
         int threads { 1 };
@@ -89,6 +91,8 @@ namespace articulus::benchmarks
                 options.warmup = parse_positive(argv[++index], "--warmup");
             } else if (argument == "--iterations" && index + 1 < argc) {
                 options.iterations = parse_positive(argv[++index], "--iterations");
+            } else if (argument == "--steps" && index + 1 < argc) {
+                options.steps = parse_positive(argv[++index], "--steps");
             } else if (argument == "--model" && index + 1 < argc) {
                 options.model = argv[++index];
                 if (options.model != "arm" && options.model != "chain" && options.model != "go2"
@@ -104,6 +108,16 @@ namespace articulus::benchmarks
                     throw std::invalid_argument(
                         "--pose must be neutral, standing, crouched, or all");
                 }
+            } else if (argument == "--simulation-scenario" && index + 1 < argc) {
+                options.simulation_scenario = argv[++index];
+                if (options.simulation_scenario != "all"
+                    && options.simulation_scenario != "fixed-gravity-comp"
+                    && options.simulation_scenario != "fixed-pid-sine"
+                    && options.simulation_scenario != "floating-gravity-comp") {
+                    throw std::invalid_argument(
+                        "--simulation-scenario must be all, fixed-gravity-comp, fixed-pid-sine, "
+                        "or floating-gravity-comp");
+                }
             } else if (argument == "--merge-fixed" && index + 1 < argc) {
                 options.merge_fixed_joints = parse_bool(argv[++index], "--merge-fixed");
             } else if (argument == "--free-floating-base" && index + 1 < argc) {
@@ -113,7 +127,9 @@ namespace articulus::benchmarks
             } else if (argument == "--help") {
                 std::cout << "Options: --model arm|a1|g1|go2|panda|talos|all "
                              "--pose neutral|standing|crouched|all --robots N --warmup N "
-                             "--iterations N --merge-fixed on|off "
+                             "--iterations N --steps N --simulation-scenario all|"
+                             "fixed-gravity-comp|fixed-pid-sine|floating-gravity-comp "
+                             "--merge-fixed on|off "
                              "--free-floating-base on|off --threads N (0=automatic)\n";
                 std::exit(EXIT_SUCCESS);
             } else {

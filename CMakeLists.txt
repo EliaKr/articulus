@@ -6,7 +6,7 @@ option(ARTICULUS_BUILD_TESTS "Build Articulus tests" ON)
 option(ARTICULUS_BUILD_URDF "Build the optional TinyXML2 URDF loader" ON)
 option(ARTICULUS_BUILD_PINOCCHIO_TESTS "Build optional Pinocchio comparison tests" OFF)
 option(ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS
-    "Add optional single-robot Pinocchio rows to the host benchmark executables" OFF)
+    "Add optional single-robot Pinocchio rows and simulation comparison benchmark" OFF)
 option(ARTICULUS_BUILD_CUDA "Build the native CUDA backend" OFF)
 option(ARTICULUS_BUILD_SIMD_TESTS "Build CPU SIMD batch tests" ON)
 option(ARTICULUS_ENABLE_SLEEF
@@ -308,6 +308,11 @@ if(ARTICULUS_BUILD_BENCHMARKS)
         articulus_crba_benchmark benchmarks/crba_benchmark.cpp)
     articulus_configure_host_benchmark(
         articulus_kinematics_benchmark benchmarks/kinematics_benchmark.cpp)
+
+    if(ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS AND ARTICULUS_PINOCCHIO_TARGET)
+        articulus_configure_host_benchmark(
+            articulus_simulation_benchmark benchmarks/simulation_benchmark.cpp)
+    endif()
 
     if(TARGET articulus_cuda)
         add_executable(articulus_cuda_benchmark benchmarks/cuda_benchmark.cu)

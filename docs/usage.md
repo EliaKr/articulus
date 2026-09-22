@@ -613,6 +613,8 @@ cmake -S . -B build-bench-go2 \
 cmake --build build-bench-go2
 ./build-bench-go2/articulus_rnea_benchmark --model all --pose all
 ./build-bench-go2/articulus_aba_benchmark --model all --pose all
+./build-bench-go2/articulus_simulation_benchmark --model all --pose all \
+  --merge-fixed on --simulation-scenario all --steps 100
 ```
 
 The host benchmarks report one scalar CPU robot and a SIMD batch for each
@@ -627,6 +629,19 @@ For SIMD, `compute` uses a non-owning `BatchView` over the benchmark state,
 whereas `end-to-end` uses the copying, state-owning `Batch` façade. This keeps
 the two measurements explicit about whether host-to-host state movement is
 part of the path.
+
+The simulation benchmark runs a multi-step rollout for every supported URDF
+asset and compares Articulus with Pinocchio. Each step performs the selected
+control computation, ABA, and semi-implicit Euler integration. `--steps N`
+controls the rollout length; the initial state is reset before each timed
+rollout, and reset time is excluded from the result. The reported time is the
+average cost per simulation step. By default, `--simulation-scenario all` runs
+zero-velocity gravity compensation for fixed bases, conservative sinusoidal
+joint-space PID tracking for fixed bases, and floating-base gravity
+compensation with model-solved balanced contact forces. The scenarios are
+`fixed-gravity-comp`, `fixed-pid-sine`, and `floating-gravity-comp`. Fixed links
+are merged and contact wrenches are transformed through their selected frames
+before they are accumulated and passed to ABA.
 
 CUDA adds the GPU counterpart:
 

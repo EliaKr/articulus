@@ -26,14 +26,18 @@ import re
 import statistics
 import sys
 
-BACKENDS = ("CPU", "CPU-loop", "SIMD", "Pinocchio", "CUDA-f64", "CUDA-f32")
+BACKENDS = ("CPU", "CPU-loop", "SIMD", "Pinocchio", "Articulus", "CUDA-f64", "CUDA-f32")
 LINE = re.compile(
-    r"^(CPU-loop|CPU|SIMD|Pinocchio|CUDA-f64|CUDA-f32|CUDA)\s+(\d+)\s+(\S+)\s+(compute|end-to-end)"
+    r"^(CPU-loop|CPU|SIMD|Pinocchio|Articulus|CUDA-f64|CUDA-f32|CUDA)\s+(\d+)\s+(\S+)\s+(compute|end-to-end|rollout)"
     r"\s+([\d.]+) ns/batch\s+([\d.]+) ns/robot")
-HEAD = re.compile(r"^(?:Pinocchio )?(?:Articulus )?(.+?) \[pose=(\w+)\]")
+HEAD = re.compile(r"^(?:(?:Simulation|Pinocchio|Articulus) )?(.+?) \[pose=(\w+)\]")
 NAMES = {"7-DoF arm": "Arm", "a1": "A1", "g1": "G1", "go2": "Go2", "panda": "Panda", "talos": "Talos"}
 ROWS = [("Arm", "neutral"), ("A1", "neutral"), ("G1", "neutral"), ("Go2", "neutral"),
         ("Go2", "standing"), ("Go2", "crouched"), ("Panda", "neutral"), ("Talos", "neutral")]
+SIMULATION_ROWS = [("A1", "neutral"), ("G1", "neutral"), ("Go2", "neutral"),
+                   ("Go2", "standing"), ("Go2", "crouched"), ("Panda", "neutral"),
+                   ("Talos", "neutral")]
+SIMULATION_SCENARIOS = ("fixed-gravity-comp", "fixed-pid-sine", "floating-gravity-comp")
 
 
 # ---------------------------------------------------------------------------- parsing
@@ -46,7 +50,7 @@ def parse_results(results):
         sys.exit(f"no rep*/ directories in {results}")
     for rep in reps:
         seen = {}
-        for name in ("rnea", "aba", "crba", "kin", "cuda"):
+        for name in ("rnea", "aba", "crba", "kin", "cuda", "simulation"):
             path = os.path.join(rep, f"{name}.txt")
             if not os.path.exists(path):
                 continue
@@ -109,19 +113,40 @@ def x(a, b):
     return f"{a / b:.2f}x"
 
 
-def table(header, columns, cells):
+def table(header, columns, cells, rows=ROWS):
     """columns: list of functions row -> str. Returns markdown lines."""
     lines = ["| Model / pose | " + " | ".join(header) + " |",
              "|---|" + "---:|" * len(header)]
-    for model, pose in ROWS:
+    for model, pose in rows:
         row = (model, pose)
         lines.append(f"| {model} / {pose} | " + " | ".join(col(row) for col in columns) + " |")
     return lines
 
 
-def build_tables(cells):
+def simulation_table(cells, scenario):
+    v = cells.v
+    algorithm = f"SE-Euler-{scenario}"
+
+    def simulation_value(row, backend):
+        return f"{v(row, backend, algorithm, 'rollout'):.2f}"
+
+    def simulation_ratio(row):
+        return x(v(row, "Pinocchio", algorithm, "rollout"),
+                 v(row, "Articulus", algorithm, "rollout"))
+
+    return (
+        ["Articulus ns/step", "Pinocchio ns/step", "Pinocchio / Articulus"],
+        [lambda r: simulation_value(r, "Articulus"),
+         lambda r: simulation_value(r, "Pinocchio"), simulation_ratio])
+
+
+def build_tables(cells, simulation_only=False):
     v = cells.v
     T = {}
+
+    if simulation_only:
+        return {f"simulation-{scenario}": simulation_table(cells, scenario)
+                for scenario in SIMULATION_SCENARIOS}
 
     def rnea_like(algo):
         return (["CPU C / E", "CPU loop (32)", "SIMD C / E", "Pinocchio C"],
@@ -178,6 +203,11 @@ def build_tables(cells):
         T[f"cuda-{label}-jacobians"] = (
             ["Tree", "Body J-L", "Body J-W", "Frame J-L", "Frame J-W"],
             cu("JacobianTree", "BodyJac-L", "BodyJac-W", "FrameJac-L", "FrameJac-W"))
+
+    for scenario in SIMULATION_SCENARIOS:
+        algorithm = f"SE-Euler-{scenario}"
+        if any(key[2:] == ("Articulus", algorithm, "rollout") for key in cells.stats):
+            T[f"simulation-{scenario}"] = simulation_table(cells, scenario)
 
     # speed-ups: P = Pinocchio / CPU, S = CPU / SIMD, C64 / C32 = CPU (double) / CUDA
     def psc(algo, pin_algo=None, cpu_algo=None):
@@ -293,12 +323,12 @@ def variability(cells, reps):
              "| Backend | Mode | Cells | Median spread | p90 of spread | Worst spread |",
              "|---|---|---:|---:|---:|---:|"]
     for backend in BACKENDS:
-        for mode in ("compute", "end-to-end"):
+        for mode in ("compute", "end-to-end", "rollout"):
             xs = groups.get((backend, mode))
             if xs:
                 lines.append(f"| {backend} | {mode} | {len(xs)} | {statistics.median(xs) * 100:.1f}% | "
                              f"{percentile(xs, 90) * 100:.1f}% | {max(xs) * 100:.1f}% |")
-    lines += ["", "Noisiest cells (compute and end-to-end):", "",
+    lines += ["", "Noisiest cells:", "",
               "| Cell | Median (ns/robot) | p10 | p90 | Spread |", "|---|---:|---:|---:|---:|"]
     for spread, key in sorted(cell_spread, reverse=True)[:10]:
         s = cells.stats[key]
@@ -375,6 +405,8 @@ def main():
     parser.add_argument("--doc", help="markdown document with bench:begin/bench:end blocks")
     parser.add_argument("--csv", help="write per-cell statistics here")
     parser.add_argument("--tex", help="write the LaTeX benchmark teaser here")
+    parser.add_argument("--simulation-only", action="store_true",
+                        help="rewrite only the multi-step simulation table")
     parser.add_argument("--min-reps", type=int, default=5, help="refuse fewer repetitions (default 5)")
     args = parser.parse_args()
 
@@ -383,12 +415,19 @@ def main():
         sys.exit(f"only {reps} repetitions found; medians and percentiles need at least {args.min_reps} "
                  f"(use --min-reps to override)")
     cells = Cells(data)
-    tables = build_tables(cells)
-    blocks = {tid: table(header, columns, cells) for tid, (header, columns) in tables.items()}
-    blocks["variability"] = variability(cells, reps)
-    blocks["speedup-ranges"] = speedup_ranges(cells)
-    blocks["jacobian-cached"] = cached_jacobians(cells)
-    blocks["cuda-precision-gain"] = cuda_precision_gain(cells)
+    tables = build_tables(cells, args.simulation_only)
+    if args.simulation_only:
+        if not any(key[2] == "Articulus" and key[3].startswith("SE-Euler-")
+                   and key[4] == "rollout" for key in data):
+            sys.exit("no simulation measurements found")
+    blocks = {tid: table(header, columns, cells,
+                         SIMULATION_ROWS if tid.startswith("simulation-") else ROWS)
+              for tid, (header, columns) in tables.items()}
+    if not args.simulation_only:
+        blocks["variability"] = variability(cells, reps)
+        blocks["speedup-ranges"] = speedup_ranges(cells)
+        blocks["jacobian-cached"] = cached_jacobians(cells)
+        blocks["cuda-precision-gain"] = cuda_precision_gain(cells)
     if cells.missing:
         sys.exit(f"missing measurements ({len(cells.missing)}), e.g. {sorted(cells.missing)[:3]}")
 
