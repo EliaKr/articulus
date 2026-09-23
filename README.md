@@ -142,6 +142,16 @@ frames. Use `--merge-fixed off` only to study the unmerged Articulus topology.
 For floating-root benchmarks, add `--free-floating-base on`; the host
 Pinocchio row then uses a free-flyer too.
 
+The multi-step simulation benchmark (`articulus_simulation_benchmark`, built
+when Pinocchio comparison benchmarks are enabled) runs three fixed/floating-
+base control scenarios and reports a CPU scalar, CPU-loop, SIMD, and
+Pinocchio row per scenario, the same backend set as RNEA/ABA/CRBA/kinematics;
+`articulus_cuda_benchmark` adds the matching CUDA-f64/CUDA-f32 rows (no
+Pinocchio dependency, like its other rows). See the "Multi-step simulation"
+section of [docs/benchmarks.md](docs/benchmarks.md) for the scenario
+descriptions, including the floating-base contact-balance solve's modeling
+limits.
+
 Release builds use `-O3` (or `/O2` with MSVC) and, by default, host-native
 CPU instructions (`-march=native` with GCC/Clang-family compilers). This is
 enabled for Articulus and for the private dependency-cache builds, including

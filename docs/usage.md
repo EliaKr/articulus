@@ -631,17 +631,34 @@ the two measurements explicit about whether host-to-host state movement is
 part of the path.
 
 The simulation benchmark runs a multi-step rollout for every supported URDF
-asset and compares Articulus with Pinocchio. Each step performs the selected
-control computation, ABA, and semi-implicit Euler integration. `--steps N`
-controls the rollout length; the initial state is reset before each timed
-rollout, and reset time is excluded from the result. The reported time is the
-average cost per simulation step. By default, `--simulation-scenario all` runs
-zero-velocity gravity compensation for fixed bases, conservative sinusoidal
-joint-space PID tracking for fixed bases, and floating-base gravity
-compensation with model-solved balanced contact forces. The scenarios are
-`fixed-gravity-comp`, `fixed-pid-sine`, and `floating-gravity-comp`. Fixed links
-are merged and contact wrenches are transformed through their selected frames
-before they are accumulated and passed to ABA.
+asset and reports Articulus scalar CPU, CPU-loop, and SIMD rows alongside
+Pinocchio, the same backend set as RNEA/ABA/CRBA/kinematics. Each step
+performs the selected control computation, ABA, and semi-implicit Euler
+integration. `--steps N` controls the rollout length; the initial state is
+reset before each timed rollout, and reset time is excluded from the result.
+The reported time is the average cost per simulation step. By default,
+`--simulation-scenario all` runs zero-velocity gravity compensation for fixed
+bases, conservative sinusoidal joint-space PID tracking for fixed bases, and
+floating-base gravity compensation with model-solved balanced contact forces.
+The scenarios are `fixed-gravity-comp`, `fixed-pid-sine`, and
+`floating-gravity-comp`. Fixed links are merged and contact wrenches are
+transformed through their selected frames before they are accumulated and
+passed to ABA. The floating-base contact wrench is solved once, at the
+rollout's initial configuration, and held fixed for the whole rollout (see
+[docs/benchmarks.md](benchmarks.md)'s "Multi-step simulation" section for that
+modeling limit and the dependency-free contact solver in
+`benchmarks/benchmark_contact.hpp` that computes it). Each rollout's
+checksum is the sum of the final acceleration, velocity, and tau over every
+degree of freedom of one robot, and Articulus's own scalar row is
+cross-checked against both Pinocchio and its own SIMD row with an explicit
+match/mismatch line, rather than leaving two printed numbers to compare by
+eye.
+
+`articulus_cuda_benchmark`, when built with `ARTICULUS_BUILD_URDF=ON`, adds the
+matching CUDA-f64/CUDA-f32 rows for the same three scenarios; it accepts the
+same `--simulation-scenario` selector plus `--simulation-steps N`. It has no
+Pinocchio dependency (see below), so its floating-base rows use the same
+dependency-free contact solver as the host's Articulus rows.
 
 CUDA adds the GPU counterpart:
 

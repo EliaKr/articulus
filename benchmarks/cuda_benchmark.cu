@@ -1,11 +1,14 @@
 #include "benchmark_assets.hpp"
 #include "benchmark_common.hpp"
+#include "benchmark_contact.hpp"
+#include "benchmark_simulation.hpp"
 
 #include <articulus/cuda.hpp>
 
 #include <cuda_runtime_api.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
@@ -29,6 +32,8 @@ namespace
         int threads_per_block { articulus::cuda::LaunchConfig::automatic };
         // Scalar type of the device computation: "double", "float", or "both".
         std::string precision { "double" };
+        std::string simulation_scenario { "all" };
+        int simulation_steps { 100 };
     };
 
     int parse_positive(const char* value, const char* name)
@@ -90,12 +95,26 @@ namespace
                 }
             } else if (argument == "--threads" && index + 1 < argc) {
                 options.threads_per_block = parse_positive(argv[++index], "--threads");
+            } else if (argument == "--simulation-scenario" && index + 1 < argc) {
+                options.simulation_scenario = argv[++index];
+                if (options.simulation_scenario != "all"
+                    && options.simulation_scenario != "fixed-gravity-comp"
+                    && options.simulation_scenario != "fixed-pid-sine"
+                    && options.simulation_scenario != "floating-gravity-comp") {
+                    throw std::invalid_argument(
+                        "--simulation-scenario must be all, fixed-gravity-comp, fixed-pid-sine, "
+                        "or floating-gravity-comp");
+                }
+            } else if (argument == "--simulation-steps" && index + 1 < argc) {
+                options.simulation_steps = parse_positive(argv[++index], "--simulation-steps");
             } else if (argument == "--help") {
                 std::cout << "Options: --model arm|a1|g1|go2|panda|talos|all "
                              "--pose neutral|standing|crouched|all --robots N --warmup N "
                              "--iterations N --merge-fixed on|off "
                              "--free-floating-base on|off --threads N "
-                             "--precision float|double|both\n";
+                             "--precision float|double|both "
+                             "--simulation-scenario all|fixed-gravity-comp|fixed-pid-sine|"
+                             "floating-gravity-comp --simulation-steps N\n";
                 std::exit(EXIT_SUCCESS);
             } else {
                 throw std::invalid_argument("unknown or incomplete benchmark option");
@@ -539,6 +558,284 @@ namespace
         }
     }
 
+    // --- Multi-step simulation rollout -------------------------------------
+    //
+    // cuda::rnea/cuda::aba only operate on a Batch's own resident v/a buffers
+    // (there is no raw-pointer overload like the scalar/SIMD backends have),
+    // so the zero-velocity/zero-acceleration RNEA call used for gravity
+    // compensation (see benchmark_simulation.hpp) has to zero the batch's
+    // real v/a, call cuda::rnea, then restore the real v before cuda::aba.
+    // Both kernels below are elementwise over the flat, DOF-major,
+    // environment-fastest nv*batch_size arrays (BatchState's own layout), so
+    // one thread per element is enough; no per-robot tree traversal is
+    // needed for either.
+
+    template <class T>
+    __global__ void simulation_euler_velocity_kernel(int count, T dt, const T* a, T* v)
+    {
+        const int index = blockIdx.x * blockDim.x + threadIdx.x;
+        if (index < count) {
+            v[index] += dt * a[index];
+        }
+    }
+
+    // Only valid when nq == nv per coordinate (see benchmark_simulation.hpp):
+    // `initial_q`, `q`, `v`, `tau` all share the same nv*batch_size layout.
+    template <class T>
+    __global__ void simulation_pid_sine_kernel(int count, T amplitude, T omega, T time, T kp, T kd,
+        T limit, const T* initial_q, const T* q, const T* v, T* tau)
+    {
+        const int index = blockIdx.x * blockDim.x + threadIdx.x;
+        if (index >= count) {
+            return;
+        }
+        const T desired_q = initial_q[index] + amplitude * sin(omega * time);
+        const T desired_v = amplitude * omega * cos(omega * time);
+        T correction = kp * (desired_q - q[index]) + kd * (desired_v - v[index]);
+        correction = correction < -limit ? -limit : (correction > limit ? limit : correction);
+        tau[index] += correction;
+    }
+
+    constexpr int simulation_block_size = 128;
+
+    int simulation_blocks_for(int count, int block_size)
+    {
+        return (count + block_size - 1) / block_size;
+    }
+
+    template <class T> articulus::SpatialForce<T> cast_force(const articulus::SpatialForce<double>& f)
+    {
+        return { { T(f.torque.x), T(f.torque.y), T(f.torque.z) },
+            { T(f.force.x), T(f.force.y), T(f.force.z) } };
+    }
+
+    template <class T>
+    void run_cuda_simulation_model(const Options& options,
+        const articulus::benchmarks::SimulationScenario& scenario, const char* label,
+        const articulus::Model<double>& host_model_double, std::string_view pose,
+        const std::vector<double>& initial_q,
+        const std::vector<articulus::SpatialForce<double>>& external_forces)
+    {
+        const articulus::Model<T> host_model = host_model_double.template cast<T>();
+        articulus::cuda::DeviceModel<T> device_model(host_model);
+        const articulus::cuda::LaunchConfig launch_config
+            = options.threads_per_block == articulus::cuda::LaunchConfig::automatic
+            ? articulus::cuda::LaunchConfig::automatic_config()
+            : articulus::cuda::LaunchConfig { options.threads_per_block };
+        articulus::cuda::Batch<T> batch(device_model, options.robots, launch_config);
+
+        const std::size_t nq = static_cast<std::size_t>(host_model.nq());
+        const std::size_t nv = static_cast<std::size_t>(host_model.nv());
+        const std::size_t stride = static_cast<std::size_t>(options.robots);
+
+        articulus::BatchState<T> source(host_model, options.robots);
+        for (int robot = 0; robot < options.robots; ++robot) {
+            for (std::size_t c = 0; c < nq; ++c) {
+                source.q_at(static_cast<int>(c))[robot] = static_cast<T>(initial_q[c]);
+            }
+            for (std::size_t c = 0; c < nv; ++c) {
+                source.v_at(static_cast<int>(c))[robot] = T(0);
+            }
+        }
+        batch.upload_state(source);
+
+        if (!external_forces.empty()) {
+            std::vector<articulus::SpatialForce<T>> replicated(
+                static_cast<std::size_t>(host_model.num_bodies()) * stride);
+            for (int robot = 0; robot < options.robots; ++robot) {
+                for (int body = 0; body < host_model.num_bodies(); ++body) {
+                    replicated[static_cast<std::size_t>(body) * stride
+                        + static_cast<std::size_t>(robot)]
+                        = cast_force<T>(external_forces[static_cast<std::size_t>(body)]);
+                }
+            }
+            batch.upload_external_forces(replicated);
+        }
+
+        // Device-resident copies of the initial state and reference
+        // configuration, so a "compute" reset never leaves the device (an
+        // "end-to-end" reset instead re-uploads from the host every time,
+        // like the other rows in this file).
+        std::vector<T> initial_q_flat(nq * stride);
+        for (int robot = 0; robot < options.robots; ++robot) {
+            for (std::size_t c = 0; c < nq; ++c) {
+                initial_q_flat[c * stride + static_cast<std::size_t>(robot)]
+                    = static_cast<T>(initial_q[c]);
+            }
+        }
+        T* initial_q_device = articulus::cuda::detail::allocate<T>(nq * stride);
+        articulus::cuda::detail::copy_to_device(initial_q_device, initial_q_flat.data(), nq * stride);
+        T* initial_state_q_device = articulus::cuda::detail::allocate<T>(nq * stride);
+        T* initial_state_v_device = articulus::cuda::detail::allocate<T>(nv * stride);
+        articulus::cuda::detail::check(cudaMemcpy(initial_state_q_device, batch.q_data(),
+                                            nq * stride * sizeof(T), cudaMemcpyDeviceToDevice),
+            "simulation initial q snapshot");
+        articulus::cuda::detail::check(cudaMemcpy(initial_state_v_device, batch.v_data(),
+                                            nv * stride * sizeof(T), cudaMemcpyDeviceToDevice),
+            "simulation initial v snapshot");
+        T* saved_v_device = articulus::cuda::detail::allocate<T>(nv * stride);
+
+        const int nv_count = static_cast<int>(nv * stride);
+        const int blocks = simulation_blocks_for(nv_count, simulation_block_size);
+        const T amplitude = T(articulus::benchmarks::pid_amplitude);
+        const T omega = T(2.0 * articulus::benchmarks::simulation_pi
+            * articulus::benchmarks::pid_frequency);
+        const T kp = T(articulus::benchmarks::pid_kp);
+        const T kd = T(articulus::benchmarks::pid_kd);
+        const T limit = T(articulus::benchmarks::pid_correction_limit);
+        const T dt = T(articulus::benchmarks::simulation_timestep);
+        double time_value = 0.0;
+
+        // Every device call here (including the memcpy/memset) is issued on
+        // the default stream, so they execute in issue order without an
+        // explicit host-side sync between them -- using the blocking
+        // cudaMemcpy/cudaMemset instead of their Async counterparts would
+        // force a CPU/GPU synchronization point on *every* step of every
+        // rollout and turn this into a host-launch-overhead benchmark
+        // instead of a device-throughput one.
+        const auto step_once = [&] {
+            articulus::cuda::detail::check(
+                cudaMemcpyAsync(saved_v_device, batch.v_data(), nv * stride * sizeof(T),
+                    cudaMemcpyDeviceToDevice, nullptr),
+                "simulation save v");
+            articulus::cuda::detail::check(
+                cudaMemsetAsync(batch.v_data(), 0, nv * stride * sizeof(T), nullptr),
+                "simulation zero v");
+            articulus::cuda::detail::check(
+                cudaMemsetAsync(batch.a_data(), 0, nv * stride * sizeof(T), nullptr),
+                "simulation zero a");
+            batch.invalidate_body_state();
+            articulus::cuda::rnea(device_model, batch);
+            if (scenario.control == articulus::benchmarks::SimulationControl::FixedPidSine) {
+                simulation_pid_sine_kernel<T><<<blocks, simulation_block_size>>>(nv_count, amplitude,
+                    omega, T(time_value), kp, kd, limit, initial_q_device, batch.q_data(),
+                    saved_v_device, batch.tau_data());
+            }
+            articulus::cuda::detail::check(
+                cudaMemcpyAsync(batch.v_data(), saved_v_device, nv * stride * sizeof(T),
+                    cudaMemcpyDeviceToDevice, nullptr),
+                "simulation restore v");
+            batch.invalidate_body_state();
+            articulus::cuda::aba(device_model, batch);
+            simulation_euler_velocity_kernel<T><<<blocks, simulation_block_size>>>(
+                nv_count, dt, batch.a_data(), batch.v_data());
+            articulus::cuda::integrate(device_model, batch, dt);
+            time_value += articulus::benchmarks::simulation_timestep;
+        };
+
+        const auto reset_compute = [&] {
+            articulus::cuda::detail::check(
+                cudaMemcpyAsync(batch.q_data(), initial_state_q_device, nq * stride * sizeof(T),
+                    cudaMemcpyDeviceToDevice, nullptr),
+                "simulation reset q (device)");
+            articulus::cuda::detail::check(
+                cudaMemcpyAsync(batch.v_data(), initial_state_v_device, nv * stride * sizeof(T),
+                    cudaMemcpyDeviceToDevice, nullptr),
+                "simulation reset v (device)");
+            batch.invalidate_body_state();
+            time_value = 0.0;
+        };
+        const auto reset_end_to_end = [&] {
+            batch.upload_state(source);
+            time_value = 0.0;
+        };
+        const auto rollout = [&] {
+            for (int step = 0; step < options.simulation_steps; ++step) {
+                step_once();
+            }
+        };
+
+        const std::string algorithm = "SE-Euler-" + std::string(scenario.name);
+        articulus::BatchState<T> destination(host_model, options.robots);
+        const auto checksum_now = [&] {
+            batch.download_state(destination);
+            return articulus::benchmarks::checksum_all_dof(
+                destination.a, destination.v, destination.tau, options.robots);
+        };
+        const auto print_rollout = [&](const char* mode, double ns_per_rollout, double checksum) {
+            print_result(options.robots, mode, algorithm.c_str(),
+                ns_per_rollout / options.simulation_steps, checksum);
+        };
+
+        const double compute_ns
+            = time_cuda([&] { reset_compute(); rollout(); }, options.warmup, options.iterations);
+        print_rollout("compute", compute_ns, checksum_now());
+
+        const double end_to_end_ns = time_end_to_end(
+            [&] { reset_end_to_end(); rollout(); }, options.warmup, options.iterations);
+        print_rollout("end-to-end", end_to_end_ns, checksum_now());
+
+        cudaFree(initial_q_device);
+        cudaFree(initial_state_q_device);
+        cudaFree(initial_state_v_device);
+        cudaFree(saved_v_device);
+    }
+
+    void run_cuda_simulation(const Options& options, const articulus::benchmarks::UrdfAsset& asset)
+    {
+#if defined(ARTICULUS_BENCHMARK_HAS_URDF)
+        for (const auto& scenario :
+            articulus::benchmarks::selected_scenarios(options.simulation_scenario)) {
+            auto host_model = articulus::benchmarks::load_urdf_asset(
+                asset, options.merge_fixed_joints, scenario.free_floating_base);
+            const auto force_links = articulus::benchmarks::external_force_frames(asset.name);
+            std::vector<std::string_view> active_force_links;
+            std::vector<std::string> force_frames;
+            if (articulus::benchmarks::uses_floating_balance(scenario)) {
+                active_force_links = force_links;
+                force_frames.reserve(force_links.size());
+                for (const std::string_view force_link : force_links) {
+                    force_frames.push_back(articulus::benchmarks::ensure_articulus_force_frame(
+                        host_model, asset.name, force_link));
+                }
+            }
+            const std::string label = "Simulation " + std::string(asset.name);
+            for (const std::string_view pose :
+                articulus::benchmarks::selected_poses(options.pose, asset.name == "go2")) {
+                articulus::BatchState<double> source(host_model, 1);
+                articulus::benchmarks::fill_state(host_model, source, pose);
+                std::vector<double> initial_q(static_cast<std::size_t>(host_model.nq()));
+                for (int c = 0; c < host_model.nq(); ++c) {
+                    initial_q[static_cast<std::size_t>(c)] = source.q_at(c)[0];
+                }
+                std::vector<articulus::SpatialForce<double>> external_forces;
+                if (articulus::benchmarks::uses_floating_balance(scenario)) {
+                    // Panda has a single contact frame: a force-only (3-DoF)
+                    // contact can never balance a full 6-DoF wrench with it,
+                    // so start directly at the full-wrench fallback (same
+                    // heuristic as simulation_benchmark.cpp).
+                    const auto wrenches = articulus::benchmarks::solve_static_contact_wrenches(
+                        host_model, initial_q.data(), force_frames, asset.name == "panda");
+                    external_forces = articulus::benchmarks::combine_frame_external_forces(
+                        host_model, force_frames, wrenches);
+                }
+
+                std::cout << "\n"
+                          << label << " [pose=" << pose << ", scenario=" << scenario.name << "] ("
+                          << host_model.nv() << " DoF, " << host_model.num_bodies() << " bodies)\n"
+                          << "semi-implicit Euler: " << options.simulation_steps << " steps, dt="
+                          << std::defaultfloat << std::setprecision(6)
+                          << articulus::benchmarks::simulation_timestep << " s\n"
+                          << "backend   robots    algorithm           mode       time\n";
+
+                if (options.precision == "double" || options.precision == "both") {
+                    backend_label = "CUDA-f64";
+                    run_cuda_simulation_model<double>(
+                        options, scenario, label.c_str(), host_model, pose, initial_q, external_forces);
+                }
+                if (options.precision == "float" || options.precision == "both") {
+                    backend_label = "CUDA-f32";
+                    run_cuda_simulation_model<float>(
+                        options, scenario, label.c_str(), host_model, pose, initial_q, external_forces);
+                }
+            }
+        }
+#else
+        (void)options;
+        (void)asset;
+#endif
+    }
+
 } // namespace
 
 namespace
@@ -568,6 +865,7 @@ namespace
                 articulus::benchmarks::selected_poses(options.pose, asset.name == "go2")) {
                 run_precisions(options, label.c_str(), host_model, pose, targets);
             }
+            run_cuda_simulation(options, asset);
 #else
             if (options.model == asset.name) {
                 throw std::runtime_error(
