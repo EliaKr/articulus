@@ -25,7 +25,15 @@ namespace articulus::cuda
 
             detail::DynamicsContext<T> dynamics_context { model, workspace, nullptr, nullptr, env,
                 nullptr, nullptr, nullptr, nullptr };
-            articulus::detail::algorithm_core::crba(dynamics_context, M);
+            // Same ancestor-walk-with-compact-composite-inertia entry point
+            // as SIMD (see algorithm/simd/crba.hpp): one thread per robot
+            // here plays the same role as one packed lane there, so the same
+            // "already batched across robots, keep the per-body force columns
+            // local instead of adding a second per-body force matrix" choice
+            // applies. crba() (the original dense-SpatialMatrix6 ancestor
+            // walk) and crba_subtree() (the scalar CPU backend's choice) are
+            // still available for comparison; see docs/crba_performance_investigation.md.
+            articulus::detail::algorithm_core::crba_rigid(dynamics_context, M);
         }
 
     } // namespace

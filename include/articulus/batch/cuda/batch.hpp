@@ -310,7 +310,9 @@ namespace articulus::cuda
             articulated_D_inverse_scalar_(
                 detail::allocate<T>(static_cast<std::size_t>(model_.njoints) * batch_size_)),
             articulated_u_(
-                detail::allocate<T>(static_cast<std::size_t>(model_.njoints) * 6 * batch_size_))
+                detail::allocate<T>(static_cast<std::size_t>(model_.njoints) * 6 * batch_size_)),
+            crba_composite_inertia_(detail::allocate<SpatialInertia<T>>(
+                static_cast<std::size_t>(model_.njoints) * batch_size_))
         { }
 
         Batch(const Batch&) = delete;
@@ -336,6 +338,7 @@ namespace articulus::cuda
             cudaFree(articulated_D_factor_);
             cudaFree(articulated_D_inverse_scalar_);
             cudaFree(articulated_u_);
+            cudaFree(crba_composite_inertia_);
             cudaFree(external_forces_);
             cudaFree(frame_pose_);
             cudaFree(joint_jacobian_);
@@ -407,7 +410,7 @@ namespace articulus::cuda
             return { batch_size_, model_.njoints, model_.nframes, Xup_, v_, a_, c_, f_, pose_,
                 frame_pose_, joint_jacobian_, frame_v_, frame_a_, articulated_inertia_,
                 articulated_U_, articulated_bias_, articulated_D_factor_,
-                articulated_D_inverse_scalar_, articulated_u_ };
+                articulated_D_inverse_scalar_, articulated_u_, crba_composite_inertia_ };
         }
         T* q_data() { return q_; }
         const T* q_data() const { return q_; }
@@ -703,6 +706,7 @@ namespace articulus::cuda
         T* articulated_D_factor_ { };
         T* articulated_D_inverse_scalar_ { };
         T* articulated_u_ { };
+        SpatialInertia<T>* crba_composite_inertia_ { };
         SpatialForce<T>* external_forces_ { };
         bool has_external_forces_ { false };
         SE3<T>* frame_pose_ { };

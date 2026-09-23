@@ -74,6 +74,18 @@ namespace articulus::cuda::detail
             articulated_inertia(body) = value;
         }
 
+        __device__ SpatialInertia<T>& crba_composite_inertia(int body)
+        {
+            return workspace.crba_composite_inertia[static_cast<std::size_t>(body)
+                    * workspace.batch_size
+                + environment];
+        }
+
+        __device__ void set_crba_composite_inertia(int body, const SpatialInertia<T>& value)
+        {
+            crba_composite_inertia(body) = value;
+        }
+
         __device__ SpatialForce<T>& articulated_bias(int body)
         {
             return workspace.articulated_bias[static_cast<std::size_t>(body) * workspace.batch_size

@@ -6,23 +6,23 @@
 \toprule
 Operation (ns/robot) & CPU & SIMD & CUDA f64 & CUDA f32 & Pinocchio\\
 \midrule
-RNEA & 668.20 & 289.57 & 32.98 & 12.23 & 1210.55\\
-ABA & 1802.19 & 887.45 & 93.52 & 70.43 & 2487.09\\
-Forward kinematics & 325.76 & 130.04 & 13.97 & 4.45 & 323.97\\
+RNEA & 596.35 & 282.39 & 77.04 & 31.60 & 1204.63\\
+ABA & 1771.32 & 840.04 & 212.26 & 104.02 & 2485.47\\
+Forward kinematics & 259.87 & 125.58 & 31.93 & 14.32 & 321.98\\
 \bottomrule
 \end{tabular}
 \end{center}
 
-In this snapshot, the SIMD path is about $2.31\times$ faster than scalar for RNEA and the
-CUDA compute path is about $20.3\times$ faster per robot in double precision and
-$54.6\times$ in single precision (the f32 column uses single precision while every other
+In this snapshot, the SIMD path is about $2.11\times$ faster than scalar for RNEA and the
+CUDA compute path is about $7.7\times$ faster per robot in double precision and
+$18.9\times$ in single precision (the f32 column uses single precision while every other
 column uses double, so it is a different-precision comparison). For ABA the corresponding factors
-are about $2.03\times$, $19.3\times$ and $25.6\times$; for forward kinematics they are
-about $2.51\times$, $23.3\times$ and $73.2\times$. Against the scalar Pinocchio
-reference, Articulus is about $1.81\times$ faster for RNEA and $1.38\times$ faster for ABA, but
-$1.01\times$ slower for forward kinematics, so the advantage is not uniform. A target
-frame velocity query takes $11.27$~ns on scalar CPU, $2.36$~ns per SIMD batch robot,
-and $0.62$~ns per CUDA (f64) robot; target acceleration takes $11.24$~ns, $2.36$~ns,
-and $0.62$~ns, respectively. These are compute-only comparisons: end-to-end CUDA timings
+are about $2.11\times$, $8.3\times$ and $17.0\times$; for forward kinematics they are
+about $2.07\times$, $8.1\times$ and $18.1\times$. Against the scalar Pinocchio
+reference, Articulus is about $2.02\times$ faster for RNEA and $1.40\times$ faster for ABA, but
+$0.81\times$ slower for forward kinematics, so the advantage is not uniform. A target
+frame velocity query takes $12.39$~ns on scalar CPU, $2.72$~ns per SIMD batch robot,
+and $2.29$~ns per CUDA (f64) robot; target acceleration takes $13.03$~ns, $2.55$~ns,
+and $2.27$~ns, respectively. These are compute-only comparisons: end-to-end CUDA timings
 include transfers, and all measurements use the same valid pose and fixed-joint policy for the
-rows shown. Every value is the median of 7 repetitions.
+rows shown. Every value is the median of 5 repetitions.

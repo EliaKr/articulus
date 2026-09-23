@@ -675,8 +675,19 @@ namespace
         if (pinocchio_model != nullptr) {
             const PinocchioTargets pin_targets
                 = add_pinocchio_targets(model, *pinocchio_model, targets);
-            benchmark_pinocchio_kinematics(options, (std::string("Pinocchio ") + label).c_str(),
-                model, *pinocchio_model, pin_targets, pose);
+            // `label` is always "Articulus <name>" (see the call sites below);
+            // strip that prefix instead of prepending "Pinocchio " onto it
+            // directly, which would otherwise produce "Pinocchio Articulus
+            // <name>" -- a header make_tables.py's parser cannot attribute to
+            // any model, silently dropping every Pinocchio kinematics row.
+            constexpr std::string_view articulus_prefix = "Articulus ";
+            std::string_view model_name = label;
+            if (model_name.starts_with(articulus_prefix)) {
+                model_name.remove_prefix(articulus_prefix.size());
+            }
+            const std::string pinocchio_label = "Pinocchio " + std::string(model_name);
+            benchmark_pinocchio_kinematics(
+                options, pinocchio_label.c_str(), model, *pinocchio_model, pin_targets, pose);
         }
 #else
         (void)label;

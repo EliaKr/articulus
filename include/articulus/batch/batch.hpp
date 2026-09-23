@@ -145,6 +145,7 @@ namespace articulus
         T* articulated_D_factor { };
         T* articulated_D_inverse_scalar { };
         T* articulated_u { };
+        SpatialInertia<T>* crba_composite_inertia { };
     };
 
     template <class T> struct BatchWorkspace

@@ -45,8 +45,10 @@ SIMULATION_SCENARIOS = ("fixed-gravity-comp", "fixed-pid-sine", "floating-gravit
 
 # ---------------------------------------------------------------------------- parsing
 def parse_results(results):
-    """-> {(model, pose, backend, algo, mode): [ns per robot, one per repetition]}"""
+    """-> ({(model, pose, backend, algo, mode): [ns per robot, one per repetition]},
+           num_reps, {backend: robot count used for that backend's rows})"""
     data = collections.defaultdict(list)
+    robot_counts = {}
     reps = sorted(glob.glob(os.path.join(results, "rep*")),
                   key=lambda p: int(re.sub(r"\D", "", os.path.basename(p)) or 0))
     if not reps:
@@ -76,10 +78,11 @@ def parse_results(results):
                     m = LINE.match(line)
                     if m and current:
                         backend = "CUDA-f64" if m.group(1) == "CUDA" else m.group(1)
+                        robot_counts.setdefault(backend, int(m.group(2)))
                         seen[current + (backend, m.group(3), m.group(4))] = float(m.group(6))
         for key, value in seen.items():
             data[key].append(value)
-    return data, len(reps)
+    return data, len(reps), robot_counts
 
 
 def percentile(values, p):
@@ -164,7 +167,7 @@ def simulation_table(cells, scenario):
          lambda r: simulation_value(r, "Pinocchio"), simulation_ratio])
 
 
-def build_tables(cells, simulation_only=False):
+def build_tables(cells, robot_counts, simulation_only=False):
     v = cells.v
     T = {}
 
@@ -173,13 +176,18 @@ def build_tables(cells, simulation_only=False):
                 for scenario in SIMULATION_SCENARIOS}
 
     def rnea_like(algo):
-        return (["CPU C / E", "CPU loop (32)", "SIMD C / E", "Pinocchio C"],
+        loop_n = robot_counts.get("CPU-loop", 32)
+        return (["CPU C / E", f"CPU loop ({loop_n})", "SIMD C / E", "Pinocchio C"],
                 [lambda r: ce(cells, r, "CPU", algo), lambda r: c(cells, r, "CPU-loop", algo),
                  lambda r: ce(cells, r, "SIMD", algo), lambda r: c(cells, r, "Pinocchio", algo)])
 
     T["rnea"] = rnea_like("RNEA")
     T["aba"] = rnea_like("ABA")
-    T["crba"] = rnea_like("CRBA")
+    # crba_benchmark.cpp has no CPU-loop row (see docs/crba_performance_investigation.md):
+    # the CRBA-optimization work simplified it down to CPU/SIMD/Pinocchio only.
+    T["crba"] = (["CPU C / E", "SIMD C / E", "Pinocchio C"],
+                 [lambda r: ce(cells, r, "CPU", "CRBA"), lambda r: ce(cells, r, "SIMD", "CRBA"),
+                  lambda r: c(cells, r, "Pinocchio", "CRBA")])
 
     def triple(algo, label):
         return ([f"CPU {label}", f"SIMD {label}", f"Pinocchio {label}"],
@@ -434,12 +442,12 @@ def main():
     parser.add_argument("--min-reps", type=int, default=5, help="refuse fewer repetitions (default 5)")
     args = parser.parse_args()
 
-    data, reps = parse_results(args.results)
+    data, reps, robot_counts = parse_results(args.results)
     if reps < args.min_reps:
         sys.exit(f"only {reps} repetitions found; medians and percentiles need at least {args.min_reps} "
                  f"(use --min-reps to override)")
     cells = Cells(data)
-    tables = build_tables(cells, args.simulation_only)
+    tables = build_tables(cells, robot_counts, args.simulation_only)
     if args.simulation_only:
         if not any(key[2] == "Articulus" and key[3].startswith("SE-Euler-")
                    and key[4] == "rollout" for key in data):
