@@ -71,7 +71,8 @@ namespace articulus
         { }
 
         // Xtree composed with this joint's rotation (the body's Xup).
-        ARTICULUS_HD SpatialTransform<T> compose(const SpatialTransform<T>& Xtree, const T* q) const
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialTransform<T> compose(
+            const SpatialTransform<T>& Xtree, const T* q) const
         {
             return detail::compose_axis_rotation_joint(axis, axis_kind, Xtree, q);
         }
@@ -117,7 +118,8 @@ namespace articulus
             axis(axis_.normalized()), axis_kind(classify_axis(axis))
         { }
 
-        ARTICULUS_HD SpatialTransform<T> compose(const SpatialTransform<T>& Xtree, const T* q) const
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialTransform<T> compose(
+            const SpatialTransform<T>& Xtree, const T* q) const
         {
             return detail::compose_axis_rotation_joint(axis, axis_kind, Xtree, q);
         }
@@ -624,7 +626,8 @@ namespace articulus
             const T* q;
 
             template <class Joint>
-            ARTICULUS_HD SpatialTransform<T> operator()(const Joint& joint) const
+            ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialTransform<T> operator()(
+                const Joint& joint) const
             {
                 if constexpr (std::is_same_v<Joint, RevoluteJoint<T>>
                     || std::is_same_v<Joint, ContinuousRotationJoint<T>>) {
@@ -726,7 +729,7 @@ namespace articulus
         }
         // Xtree composed with this joint's pose (the body's Xup). Rotations about
         // an exact coordinate axis use a specialised path; see AxisKind.
-        ARTICULUS_HD SpatialTransform<T> compose_transform(
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialTransform<T> compose_transform(
             const SpatialTransform<T>& Xtree, const T* q) const
         {
             return std::visit(detail::JointComposeVisitor<T> { &Xtree, q }, model);

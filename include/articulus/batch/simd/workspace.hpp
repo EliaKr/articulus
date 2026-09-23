@@ -220,6 +220,8 @@ namespace articulus::simd
             c_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             f_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             articulated_inertia_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            crba_composite_inertia_(
+                static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             articulated_U_(static_cast<std::size_t>(joint_dof_offset_.back()) * packed_batch_size_),
             articulated_bias_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             articulated_D_factor_(
@@ -452,6 +454,15 @@ namespace articulus::simd
         {
             return articulated_inertia_.data();
         }
+        SpatialInertia<pack_type>& crba_composite_inertia(int body, int packed_robot)
+        {
+            return crba_composite_inertia_[body_index(body, packed_robot)];
+        }
+        const SpatialInertia<pack_type>& crba_composite_inertia(
+            int body, int packed_robot) const
+        {
+            return crba_composite_inertia_[body_index(body, packed_robot)];
+        }
         SpatialForce<pack_type>* articulated_U_data() { return articulated_U_.data(); }
         const SpatialForce<pack_type>* articulated_U_data() const { return articulated_U_.data(); }
         SpatialForce<pack_type>* articulated_bias_data() { return articulated_bias_.data(); }
@@ -667,6 +678,7 @@ namespace articulus::simd
         std::vector<SpatialMotion<pack_type>> c_;
         std::vector<SpatialForce<pack_type>> f_;
         std::vector<SpatialMatrix6<pack_type>> articulated_inertia_;
+        std::vector<SpatialInertia<pack_type>> crba_composite_inertia_;
         std::vector<SpatialForce<pack_type>> articulated_U_;
         std::vector<SpatialForce<pack_type>> articulated_bias_;
         std::vector<pack_type> articulated_D_factor_;

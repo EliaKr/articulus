@@ -3,7 +3,6 @@
 #include <articulus/model/model.hpp>
 #include <articulus/spatial/matrix6.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <stdexcept>
 #include <vector>
@@ -47,6 +46,17 @@ namespace articulus
         std::vector<T> articulated_D_inverse_scalar;
         std::vector<T> articulated_u;
 
+        // CRBA subtree-force storage.  The force for a global velocity column
+        // is kept at every body while the reverse pass walks the tree.  This
+        // is the scalar equivalent of Pinocchio's Fcrb matrix: descendants
+        // are transformed into their parent once, instead of each descendant
+        // walking all the way to every ancestor independently.
+        std::vector<SpatialForce<T>> crba_subtree_force;
+        std::vector<SpatialInertia<T>> crba_composite_inertia;
+        std::vector<int> crba_subtree_column_offset;
+        std::vector<int> crba_subtree_columns;
+        std::vector<int> crba_subtree_local_column;
+
         explicit Workspace(const Model<T>& model) :
             njoints(model.num_bodies()),
             nv(model.nv()),
@@ -66,10 +76,29 @@ namespace articulus
             articulated_D_factor(static_cast<std::size_t>(njoints) * 36),
             articulated_D_inverse_scalar(static_cast<std::size_t>(njoints)),
             articulated_u(static_cast<std::size_t>(njoints) * 6),
+            crba_composite_inertia(static_cast<std::size_t>(njoints)),
             model_(&model)
-        { }
+        {
+            initialize_crba_subtree_storage(model);
+        }
 
         const Model<T>& model() const { return *model_; }
+
+        SpatialForce<T>* crba_subtree_force_data() { return crba_subtree_force.data(); }
+        const SpatialForce<T>* crba_subtree_force_data() const
+        {
+            return crba_subtree_force.data();
+        }
+        const int* crba_subtree_column_offset_data() const
+        {
+            return crba_subtree_column_offset.data();
+        }
+        const int* crba_subtree_columns_data() const { return crba_subtree_columns.data(); }
+        const int* crba_subtree_local_column_data() const
+        {
+            return crba_subtree_local_column.data();
+        }
+        SpatialInertia<T>* crba_composite_inertia_data() { return crba_composite_inertia.data(); }
 
         bool has_body_poses() const { return body_poses_valid_; }
         bool has_body_velocities() const { return body_velocities_valid_; }
@@ -166,6 +195,57 @@ namespace articulus
         Workspace& operator=(const Workspace&) = delete;
 
     private:
+        void initialize_crba_subtree_storage(const Model<T>& model)
+        {
+            const int body_count = model.num_bodies();
+            const ModelView<T> model_view = model.view();
+            std::vector<std::vector<int>> children(static_cast<std::size_t>(body_count));
+            for (int body = 1; body < body_count; ++body) {
+                children[static_cast<std::size_t>(model.parent()[body])].push_back(body);
+            }
+
+            std::vector<std::vector<int>> subtree_columns(static_cast<std::size_t>(body_count));
+            for (int body = body_count - 1; body >= 0; --body) {
+                const int velocity_index = model.v_index()[body];
+                const int dimension = model_view.joint_nv[body];
+                if (velocity_index >= 0) {
+                    auto& columns = subtree_columns[static_cast<std::size_t>(body)];
+                    for (int column = 0; column < dimension; ++column) {
+                        columns.push_back(velocity_index + column);
+                    }
+                }
+                for (const int child : children[static_cast<std::size_t>(body)]) {
+                    const auto& child_columns = subtree_columns[static_cast<std::size_t>(child)];
+                    auto& columns = subtree_columns[static_cast<std::size_t>(body)];
+                    columns.insert(columns.end(), child_columns.begin(), child_columns.end());
+                }
+            }
+
+            crba_subtree_column_offset.assign(static_cast<std::size_t>(body_count) + 1, 0);
+            for (int body = 0; body < body_count; ++body) {
+                crba_subtree_column_offset[static_cast<std::size_t>(body) + 1]
+                    = crba_subtree_column_offset[static_cast<std::size_t>(body)]
+                    + static_cast<int>(subtree_columns[static_cast<std::size_t>(body)].size());
+            }
+            crba_subtree_columns.reserve(static_cast<std::size_t>(
+                crba_subtree_column_offset.back()));
+            for (const auto& columns : subtree_columns) {
+                crba_subtree_columns.insert(crba_subtree_columns.end(), columns.begin(), columns.end());
+            }
+            crba_subtree_local_column.assign(
+                static_cast<std::size_t>(body_count) * static_cast<std::size_t>(model.nv()), -1);
+            for (int body = 0; body < body_count; ++body) {
+                const int begin = crba_subtree_column_offset[static_cast<std::size_t>(body)];
+                const int end = crba_subtree_column_offset[static_cast<std::size_t>(body) + 1];
+                for (int local = begin; local < end; ++local) {
+                    const int global = crba_subtree_columns[static_cast<std::size_t>(local)];
+                    crba_subtree_local_column[static_cast<std::size_t>(body) * model.nv() + global]
+                        = local - begin;
+                }
+            }
+            crba_subtree_force.resize(static_cast<std::size_t>(crba_subtree_column_offset.back()));
+        }
+
         const Model<T>* model_ { };
         bool body_poses_valid_ { false };
         bool body_velocities_valid_ { false };

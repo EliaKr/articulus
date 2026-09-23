@@ -31,7 +31,7 @@ namespace articulus::simd
             workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
                 detail::DynamicsContext<T, Width> context { model, workspace, nullptr, nullptr,
                     packed_robot, nullptr, nullptr, nullptr, nullptr };
-                articulus::detail::algorithm_core::crba(context, M);
+                articulus::detail::algorithm_core::crba_rigid(context, M);
             });
         }
 

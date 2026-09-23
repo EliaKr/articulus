@@ -19,7 +19,7 @@ namespace articulus::detail::algorithm_core
     // own zero-initialized Vec3 already made a no-op arithmetically, just
     // not for free in instruction count.
     template <class T>
-    ARTICULUS_HD T motion_force_dot_typed(
+    ARTICULUS_HD ARTICULUS_FORCEINLINE T motion_force_dot_typed(
         SubspaceKind kind, const SpatialMotion<T>& motion, const SpatialForce<T>& force)
     {
         switch (kind) {

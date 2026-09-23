@@ -77,6 +77,16 @@ namespace articulus::simd::detail
             articulated_inertia(body) = value;
         }
 
+        SpatialInertia<value_type>& crba_composite_inertia(int body)
+        {
+            return workspace.crba_composite_inertia(body, packed_robot);
+        }
+
+        void set_crba_composite_inertia(int body, const SpatialInertia<value_type>& value)
+        {
+            crba_composite_inertia(body) = value;
+        }
+
         SpatialForce<value_type>& articulated_bias(int body)
         {
             return workspace.articulated_bias_data()[workspace.body_index(body, packed_robot)];

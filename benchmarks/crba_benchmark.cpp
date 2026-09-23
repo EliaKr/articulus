@@ -17,9 +17,9 @@ namespace
     using articulus::benchmarks::BenchmarkOptions;
 
     // CRBA is position-only (q, not v/a/tau), and its output is the dense
-    // nv x nv mass matrix rather than an nv vector; everything else mirrors
-    // rnea_benchmark.cpp/aba_benchmark.cpp exactly (same CPU/CPU-loop/SIMD
-    // rows, same compute-vs-end-to-end split, same checksum convention).
+    // nv x nv mass matrix rather than an nv vector. The CPU measurement is the
+    // optimized scalar single-robot implementation; the separate SIMD
+    // measurement is the batched multi-robot backend.
     template <class T>
     void benchmark_cpu_crba(
         const BenchmarkOptions& options, const articulus::Model<T>& model, std::string_view pose)
@@ -53,43 +53,6 @@ namespace
             },
             options.warmup, options.iterations, checksum);
         articulus::benchmarks::print_result("CPU", 1, "end-to-end", "CRBA", end_to_end, checksum);
-    }
-
-    template <class T>
-    void benchmark_cpu_batch_crba(
-        const BenchmarkOptions& options, const articulus::Model<T>& model, std::string_view pose)
-    {
-        articulus::BatchState<T> source(model, options.robots);
-        articulus::benchmarks::fill_state(model, source, pose);
-        articulus::Workspace<T> workspace(model);
-        const std::size_t nq = static_cast<std::size_t>(model.nq());
-        const std::size_t nv = static_cast<std::size_t>(model.nv());
-        std::vector<T> q(nq * options.robots);
-        std::vector<T> M(nv * nv * options.robots);
-        for (int robot = 0; robot < options.robots; ++robot) {
-            for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
-                q[static_cast<std::size_t>(robot) * nq + coordinate]
-                    = source.q_at(coordinate)[robot];
-            }
-        }
-
-        double checksum = 0.0;
-        const double compute = articulus::benchmarks::time_host(
-            [&] {
-                double result = 0.0;
-                for (int robot = 0; robot < options.robots; ++robot) {
-                    const std::size_t q_offset = static_cast<std::size_t>(robot) * nq;
-                    const std::size_t M_offset = static_cast<std::size_t>(robot) * nv * nv;
-                    articulus::crba(model, workspace, q.data() + q_offset, M.data() + M_offset);
-                    if (model.nv() > 0) {
-                        result += M[M_offset];
-                    }
-                }
-                return result;
-            },
-            options.warmup, options.iterations, checksum);
-        articulus::benchmarks::print_result(
-            "CPU-loop", options.robots, "compute", "CRBA", compute, checksum);
     }
 
     template <class T, int Width>
@@ -172,7 +135,6 @@ namespace
         for (const std::string_view pose : articulus::benchmarks::selected_poses(options, false)) {
             articulus::benchmarks::print_model_header("Articulus 7-DoF arm", model, pose);
             benchmark_cpu_crba(options, model, pose);
-            benchmark_cpu_batch_crba(options, model, pose);
             benchmark_simd_crba<double, articulus::simd::native_width_v<double>>(
                 options, model, pose);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
@@ -194,7 +156,6 @@ namespace
             articulus::benchmarks::selected_poses(options, asset.name == "go2")) {
             articulus::benchmarks::print_model_header(label.c_str(), model, pose);
             benchmark_cpu_crba(options, model, pose);
-            benchmark_cpu_batch_crba(options, model, pose);
             benchmark_simd_crba<double, articulus::simd::native_width_v<double>>(
                 options, model, pose);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
