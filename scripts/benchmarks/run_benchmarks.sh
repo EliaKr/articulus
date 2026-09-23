@@ -5,12 +5,17 @@
 #
 # For every repetition it runs the RNEA, ABA, CRBA and kinematics host benchmarks and the
 # CUDA benchmark (float and double; it times CRBA too), writing
-# bench-results/rep<K>/{rnea,aba,crba,kin,cuda}.txt.
+# bench-results/rep<K>/{rnea,aba,crba,kin,cuda}.txt, then the multi-step simulation
+# benchmark (CPU/CPU-loop/SIMD/Pinocchio rows; the CUDA simulation rows land in the same
+# cuda.txt as the other CUDA rows), writing bench-results/rep<K>/simulation.txt.
 # scripts/benchmarks/make_tables.py turns that directory into docs/benchmarks.md.
 #
 # Each benchmark process is pinned to its own core with taskset (when available) and the
-# five processes of a repetition run concurrently, so a full repetition takes as long as
-# the slowest one. Use --sequential for the most conservative timing (slower).
+# five host+CUDA processes of a repetition run concurrently, so a full repetition takes as
+# long as the slowest one; the simulation benchmark runs afterwards on the first core,
+# since a rollout is ~10x more expensive per call than a single RNEA/ABA call and
+# competing with the other four processes for that core would only add noise to it. Use
+# --sequential for the most conservative timing (slower).
 set -euo pipefail
 
 build_dir=""
@@ -24,6 +29,9 @@ host_warmup=2000
 host_iterations=10000
 cuda_warmup=100
 cuda_iterations=300
+sim_warmup=100
+sim_iterations=2000
+sim_steps=100
 
 usage() {
     sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
@@ -42,6 +50,8 @@ while [[ $# -gt 0 ]]; do
         --cuda-robots) robots_cuda="$2"; shift 2 ;;
         --host-iterations) host_iterations="$2"; shift 2 ;;
         --cuda-iterations) cuda_iterations="$2"; shift 2 ;;
+        --sim-iterations) sim_iterations="$2"; shift 2 ;;
+        --sim-steps) sim_steps="$2"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -58,7 +68,13 @@ pin() {  # pin CORE COMMAND...
 
 common=(--model all --pose all --merge-fixed on)
 host_args=("${common[@]}" --robots "$robots_host" --threads 1 --warmup "$host_warmup" --iterations "$host_iterations")
+# articulus_cuda_benchmark's Simulation rows (see cuda_benchmark.cu's
+# run_cuda_simulation) reuse this same --warmup/--iterations pair and default
+# to --simulation-steps 100 and every scenario, so one CUDA process already
+# produces them alongside RNEA/ABA/CRBA/FK/Jacobians; no second CUDA process
+# is needed.
 cuda_args=("${common[@]}" --robots "$robots_cuda" --warmup "$cuda_warmup" --iterations "$cuda_iterations" --precision both)
+sim_args=("${common[@]}" --robots "$robots_host" --warmup "$sim_warmup" --iterations "$sim_iterations" --steps "$sim_steps")
 
 mkdir -p "$out_dir"
 {
@@ -71,6 +87,7 @@ mkdir -p "$out_dir"
     echo "repetitions: $reps"
     echo "host args: ${host_args[*]}"
     echo "cuda args: ${cuda_args[*]}"
+    echo "sim args: ${sim_args[*]}"
     echo "cores: ${cores[*]} sequential=$sequential"
 } > "$out_dir/meta.txt"
 
@@ -98,5 +115,9 @@ for rep in $(seq 1 "$reps"); do
         run_one cuda "${cores[4]}" "$dir/cuda.txt" "${cuda_args[@]}" &
         wait
     fi
+    # Runs after the parallel group finishes, on its own on core[0]: a
+    # rollout is ~10x more expensive per call than one RNEA/ABA call, and it
+    # links Pinocchio like rnea/aba/crba do.
+    run_one simulation "${cores[0]}" "$dir/simulation.txt" "${sim_args[@]}"
 done
 echo "[$(date +%T)] done: $out_dir"

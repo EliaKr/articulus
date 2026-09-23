@@ -30,7 +30,10 @@ BACKENDS = ("CPU", "CPU-loop", "SIMD", "Pinocchio", "Articulus", "CUDA-f64", "CU
 LINE = re.compile(
     r"^(CPU-loop|CPU|SIMD|Pinocchio|Articulus|CUDA-f64|CUDA-f32|CUDA)\s+(\d+)\s+(\S+)\s+(compute|end-to-end|rollout)"
     r"\s+([\d.]+) ns/batch\s+([\d.]+) ns/robot")
-HEAD = re.compile(r"^(?:(?:Simulation|Pinocchio|Articulus) )?(.+?) \[pose=(\w+)\]")
+# The trailing (?:,[^]]*)? tolerates cuda_benchmark.cu's Simulation section
+# header, "... [pose=neutral, scenario=fixed-gravity-comp] (...)", alongside
+# every other benchmark's plain "... [pose=neutral] (...)".
+HEAD = re.compile(r"^(?:(?:Simulation|Pinocchio|Articulus) )?(.+?) \[pose=(\w+)(?:,[^]]*)?\]")
 NAMES = {"7-DoF arm": "Arm", "a1": "A1", "g1": "G1", "go2": "Go2", "panda": "Panda", "talos": "Talos"}
 ROWS = [("Arm", "neutral"), ("A1", "neutral"), ("G1", "neutral"), ("Go2", "neutral"),
         ("Go2", "standing"), ("Go2", "crouched"), ("Panda", "neutral"), ("Talos", "neutral")]
@@ -59,7 +62,16 @@ def parse_results(results):
                 for line in handle:
                     m = HEAD.match(line)
                     if m and not LINE.match(line):
-                        current = (NAMES[m.group(1)], m.group(2))
+                        # A header whose model name isn't in NAMES (e.g. a
+                        # mislabeled row from an unrelated benchmark, such as
+                        # kinematics_benchmark.cpp's "Pinocchio " + label
+                        # double-prefixing an already-"Articulus "-prefixed
+                        # label into "Pinocchio Articulus a1") is skipped
+                        # rather than treated as a parse error: its data
+                        # rows are simply not attributed to any model/pose
+                        # until current is set by a later, recognized header.
+                        name = NAMES.get(m.group(1))
+                        current = (name, m.group(2)) if name else None
                         continue
                     m = LINE.match(line)
                     if m and current:
@@ -134,9 +146,21 @@ def simulation_table(cells, scenario):
         return x(v(row, "Pinocchio", algorithm, "rollout"),
                  v(row, "Articulus", algorithm, "rollout"))
 
+    # Host rows (Articulus/CPU-loop/SIMD/Pinocchio) report one number: they
+    # always reset the whole rollout state on the host between rollouts, so
+    # there is no separate transfer-only cost to split out. CUDA rows keep
+    # the compute/end-to-end split used everywhere else in this report,
+    # since a device-resident reset (compute) vs. a host re-upload
+    # (end-to-end) is exactly the kind of transfer-cost difference that
+    # split exists to show.
     return (
-        ["Articulus ns/step", "Pinocchio ns/step", "Pinocchio / Articulus"],
+        ["Articulus ns/step", "CPU loop ns/step", "SIMD ns/step", "CUDA-f64 C / E",
+         "CUDA-f32 C / E", "Pinocchio ns/step", "Pinocchio / Articulus"],
         [lambda r: simulation_value(r, "Articulus"),
+         lambda r: simulation_value(r, "CPU-loop"),
+         lambda r: simulation_value(r, "SIMD"),
+         lambda r: ce(cells, r, "CUDA-f64", algorithm),
+         lambda r: ce(cells, r, "CUDA-f32", algorithm),
          lambda r: simulation_value(r, "Pinocchio"), simulation_ratio])
 
 
