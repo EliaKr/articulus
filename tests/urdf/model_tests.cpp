@@ -337,14 +337,13 @@ namespace articulus_test::urdf_model
             "URDF inertial frame option");
     }
 
-    // A fixed-joint component's anchor is whichever member wins component
-    // discovery's link-order tie-break, not necessarily the incoming
-    // (non-fixed) joint's own XML child. "decoration" is declared before
-    // "real_link" although "real_link" is hinge's actual child, so
-    // "decoration" becomes the anchor/body and "real_link" is merged into it
-    // as a frame - real_link's own frame pose must still land exactly where
-    // reading the URDF directly implies (base's origin + hinge's origin),
-    // regardless of that internal anchor bookkeeping.
+    // A fixed-joint component's body frame must be the frame of the link its
+    // incoming (non-fixed) joint names as child, whatever order the links are
+    // declared in: the joint rotates about that frame's origin. "decoration"
+    // is declared before "real_link" although "real_link" is hinge's actual
+    // child, and hangs 0.3 m off real_link along x. The body must still be
+    // real_link, the merged inertia must be expressed in real_link's frame, and
+    // rotating the hinge must swing the decoration around real_link's origin.
     const char* anchor_reorder_robot_xml = R"xml(
 <robot name="articulus_anchor_reorder_test">
   <link name="base"/>
@@ -372,32 +371,44 @@ namespace articulus_test::urdf_model
     {
         const auto model = articulus::urdf::parse(anchor_reorder_robot_xml);
         expect(model.num_bodies() == 2, "URDF anchor reorder body count");
-        // "decoration" (not "real_link") wins the anchor slot purely because
-        // it is declared first; asserting that directly documents the
-        // internal tie-break this test exists to cover.
-        expect(model.body_index("decoration") == 1, "URDF anchor reorder anchor choice");
-        expect(model.frame_index("real_link") >= 0, "URDF anchor reorder merged-away frame");
+        expect(model.body_index("real_link") == 1, "URDF anchor reorder body is the joint child");
+        expect(model.frame_index("decoration") >= 0, "URDF anchor reorder merged-away frame");
+
+        // Merged inertia in real_link's frame: mass 1.5, centre of mass at
+        // (0.5 * 0.3) / 1.5 = 0.1 along x.
+        const auto& inertia = model.inertia()[1];
+        expect_near(inertia.mass, 1.5, 1e-12, "URDF anchor reorder merged mass");
+        expect_near(inertia.center.x, 0.1, 1e-12, "URDF anchor reorder merged com x");
+        expect_near(inertia.center.y, 0.0, 1e-12, "URDF anchor reorder merged com y");
+        expect_near(inertia.center.z, 0.0, 1e-12, "URDF anchor reorder merged com z");
 
         articulus::Workspace<double> workspace(model);
-        const double q[] = { 0.0 };
         std::vector<articulus::SE3<double>> body_poses(model.num_bodies());
         std::vector<articulus::SE3<double>> frame_poses(model.num_frames());
+
+        // At q = 0: real_link (the body) sits at hinge's origin (1, 0, 0) and
+        // the decoration frame 0.3 further out.
+        const double q_zero[] = { 0.0 };
         articulus::forward_frame_kinematics(
-            model, workspace, q, body_poses.data(), frame_poses.data());
-
-        // hinge's own <origin> says real_link sits at world (1, 0, 0)
-        // (base is the root, at the world origin) independent of which
-        // fixed-connected link the merge picked as the body/anchor.
-        const auto& real_link_pose = frame_poses[model.frame_index("real_link")];
-        expect_near(real_link_pose.translation.x, 1.0, 1e-12, "URDF anchor reorder real_link x");
-        expect_near(real_link_pose.translation.y, 0.0, 1e-12, "URDF anchor reorder real_link y");
-        expect_near(real_link_pose.translation.z, 0.0, 1e-12, "URDF anchor reorder real_link z");
-
-        // decoration_mount's <origin> (0.3, 0, 0) then places the anchor
-        // body itself 0.3 further out from real_link, i.e. at (1.3, 0, 0).
-        expect_near(body_poses[1].translation.x, 1.3, 1e-12, "URDF anchor reorder body x");
+            model, workspace, q_zero, body_poses.data(), frame_poses.data());
+        expect_near(body_poses[1].translation.x, 1.0, 1e-12, "URDF anchor reorder body x");
         expect_near(body_poses[1].translation.y, 0.0, 1e-12, "URDF anchor reorder body y");
-        expect_near(body_poses[1].translation.z, 0.0, 1e-12, "URDF anchor reorder body z");
+        const auto& decoration = frame_poses[model.frame_index("decoration")];
+        expect_near(decoration.translation.x, 1.3, 1e-12, "URDF anchor reorder frame x at zero");
+        expect_near(decoration.translation.y, 0.0, 1e-12, "URDF anchor reorder frame y at zero");
+
+        // At q = pi/2 about z through real_link's origin (1, 0, 0): the body
+        // stays put and the decoration swings to (1, 0.3, 0). Rotating about
+        // the decoration's own origin instead (the old behaviour) would leave
+        // the decoration at (1.3, 0, 0) and move the body.
+        const double q_quarter[] = { 1.5707963267948966 };
+        articulus::forward_frame_kinematics(
+            model, workspace, q_quarter, body_poses.data(), frame_poses.data());
+        expect_near(body_poses[1].translation.x, 1.0, 1e-12, "URDF anchor reorder body x rotated");
+        expect_near(body_poses[1].translation.y, 0.0, 1e-12, "URDF anchor reorder body y rotated");
+        const auto& swung = frame_poses[model.frame_index("decoration")];
+        expect_near(swung.translation.x, 1.0, 1e-12, "URDF anchor reorder frame x rotated");
+        expect_near(swung.translation.y, 0.3, 1e-12, "URDF anchor reorder frame y rotated");
     }
 
     void run()

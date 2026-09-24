@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <map>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -69,6 +71,75 @@ namespace articulus_test::assets_algorithm
         }
     }
 
+    // Merging fixed joints only folds massless-frame links into their parent
+    // body; it must not change the dynamics. Compare the merged and unmerged
+    // models' mass matrix and RNEA torques at random states (DoFs matched by
+    // joint name, since the two models order their bodies differently). This
+    // catches a merged body whose frame or inertia is wrong - e.g. a
+    // fixed-connected group anchored at the wrong link.
+    void expect_merged_matches_unmerged(const articulus::Model<double>& merged,
+        const articulus::Model<double>& unmerged, const std::string& name)
+    {
+        std::map<std::string, int> unmerged_dof;
+        for (int body = 1; body < unmerged.num_bodies(); ++body) {
+            if (unmerged.v_index()[body] >= 0) {
+                unmerged_dof[unmerged.joint_info()[body].name] = unmerged.v_index()[body];
+            }
+        }
+        const int nv = merged.nv();
+        std::vector<int> mapped(static_cast<std::size_t>(nv), -1);
+        for (int body = 1; body < merged.num_bodies(); ++body) {
+            if (merged.v_index()[body] < 0) {
+                continue;
+            }
+            const auto found = unmerged_dof.find(merged.joint_info()[body].name);
+            expect(found != unmerged_dof.end(), name + " merged joint missing from unmerged model");
+            mapped[static_cast<std::size_t>(merged.v_index()[body])] = found->second;
+        }
+
+        articulus::Workspace<double> merged_workspace(merged);
+        articulus::Workspace<double> unmerged_workspace(unmerged);
+        std::mt19937_64 generator(0x51ed270bULL);
+        std::uniform_real_distribution<double> value_distribution(-2.0, 2.0);
+        std::vector<double> q(static_cast<std::size_t>(merged.nq()));
+        std::vector<double> unmerged_q(static_cast<std::size_t>(unmerged.nq()));
+        std::vector<double> v(static_cast<std::size_t>(nv)), unmerged_v(v.size());
+        std::vector<double> a(static_cast<std::size_t>(nv)), unmerged_a(v.size());
+        std::vector<double> tau(v.size()), unmerged_tau(v.size());
+        std::vector<double> M(static_cast<std::size_t>(nv) * nv), unmerged_M(M.size());
+        for (int iteration = 0; iteration < 4; ++iteration) {
+            articulus::random_configuration(merged, generator, q.data(), 0.75);
+            for (int dof = 0; dof < nv; ++dof) {
+                v[static_cast<std::size_t>(dof)] = value_distribution(generator);
+                a[static_cast<std::size_t>(dof)] = value_distribution(generator);
+            }
+            // Scalar joints only (asserted by the caller): q and v share an index.
+            for (int dof = 0; dof < nv; ++dof) {
+                const auto target = static_cast<std::size_t>(mapped[static_cast<std::size_t>(dof)]);
+                unmerged_q[target] = q[static_cast<std::size_t>(dof)];
+                unmerged_v[target] = v[static_cast<std::size_t>(dof)];
+                unmerged_a[target] = a[static_cast<std::size_t>(dof)];
+            }
+            articulus::rnea(merged, merged_workspace, q.data(), v.data(), a.data(), tau.data());
+            articulus::rnea(unmerged, unmerged_workspace, unmerged_q.data(), unmerged_v.data(),
+                unmerged_a.data(), unmerged_tau.data());
+            articulus::crba(merged, merged_workspace, q.data(), M.data());
+            articulus::crba(unmerged, unmerged_workspace, unmerged_q.data(), unmerged_M.data());
+            for (int row = 0; row < nv; ++row) {
+                const int mapped_row = mapped[static_cast<std::size_t>(row)];
+                expect_near(tau[static_cast<std::size_t>(row)],
+                    unmerged_tau[static_cast<std::size_t>(mapped_row)], 1e-8,
+                    name + " merged RNEA differs from unmerged");
+                for (int column = 0; column < nv; ++column) {
+                    expect_near(M[static_cast<std::size_t>(row) * nv + column],
+                        unmerged_M[static_cast<std::size_t>(mapped_row) * nv
+                            + mapped[static_cast<std::size_t>(column)]],
+                        1e-9, name + " merged mass matrix differs from unmerged");
+                }
+            }
+        }
+    }
+
     void test_asset(const UrdfAsset& asset)
     {
         articulus::urdf::UrdfOptions options;
@@ -122,6 +193,7 @@ namespace articulus_test::assets_algorithm
             std::string(asset.name) + " fixed-joint merge changed DoF dimensions");
         expect(unmerged_model.num_bodies() >= model.num_bodies(),
             std::string(asset.name) + " fixed-joint merge increased body count");
+        expect_merged_matches_unmerged(model, unmerged_model, std::string(asset.name));
 
         articulus::urdf::UrdfOptions floating_options;
         floating_options.allow_mimic_joints = true;

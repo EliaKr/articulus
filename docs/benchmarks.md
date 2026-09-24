@@ -129,11 +129,13 @@ practice: on Talos, RNEA, ABA, CRBA and the three derivatives (scalar and SIMD) 
 and `fixed` mode agree within run-to-run noise (a few percent). `run_benchmarks.sh` forwards
 `--state` and `--seed`.
 
-**Checksums of the derivative rows** are the diagonal entry of the last DoF
-(`dtau/dq`, `Minv`, `da/dq`), which is invariant to how the other DoFs are ordered
-(Talos's joints are numbered differently in the two libraries); they agree between
-Articulus CPU, SIMD and Pinocchio in both state modes (G1 differs in the fifth digit
-because the two libraries' G1 mass matrices differ slightly).
+**Checksums** are taken over the whole output of each algorithm (RNEA torques, ABA
+accelerations, CRBA/`Minv` matrices, the derivative matrices), as the sum of `x + x^2` over
+every entry, computed once after the timed loop. A plain sum over all entries does not depend
+on how the DoFs are ordered (Talos's joints are numbered differently in the two libraries), so
+Articulus CPU, SIMD and Pinocchio checksums agree to about 13 digits on every model in
+`--state random` mode (in the default fixed mode Pinocchio's single-robot batch has a
+different `v`/`a`/`tau` phase than robot 0 of a batch, so compare checksums in random mode).
 
 These are each backend's intended regime, not a scaling study: SIMD is meant for a
 handful to a few hundred packed robots and CUDA for thousands (see "SIMD batch-size

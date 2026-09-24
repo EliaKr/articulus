@@ -504,6 +504,44 @@ namespace articulus::urdf
             incoming_joint[child_component] = i;
         }
 
+        // A component's body frame must be the frame of the link its incoming
+        // joint names as child: the joint's axis and rotation centre live in
+        // that frame. Discovery anchors a component at whichever member comes
+        // first in the XML, which for a fixed decoration link declared before
+        // the joint's own child would move the rotation axis to the wrong
+        // point (and shift the merged inertia's frame with it). Re-anchor such
+        // components at the incoming joint's child.
+        for (int component = 0; component < static_cast<int>(components.size()); ++component) {
+            if (incoming_joint[component] < 0) {
+                continue;
+            }
+            const int child_link = link_index.at(joints[incoming_joint[component]].child);
+            if (components[component].anchor_link == child_link) {
+                continue;
+            }
+            components[component].anchor_link = child_link;
+            components[component].inertia = { };
+            std::vector<int> pending { child_link };
+            std::vector<bool> visited(links.size(), false);
+            visited[child_link] = true;
+            link_to_component[child_link] = SE3<double>::identity();
+            while (!pending.empty()) {
+                const int link = pending.back();
+                pending.pop_back();
+                components[component].inertia = combine_inertia(components[component].inertia,
+                    transform_inertia(links[link].inertia, link_to_component[link]));
+                for (const FixedNeighbor& neighbor : fixed_neighbors[link]) {
+                    if (visited[neighbor.link] || component_of[neighbor.link] != component) {
+                        continue;
+                    }
+                    visited[neighbor.link] = true;
+                    link_to_component[neighbor.link]
+                        = link_to_component[link] * neighbor.neighbor_to_current;
+                    pending.push_back(neighbor.link);
+                }
+            }
+        }
+
         Model<double> result;
         std::vector<int> component_body(components.size(), -1);
         int root_body = -1;
@@ -544,17 +582,10 @@ namespace articulus::urdf
                     continue;
                 }
 
-                // joint.origin places the joint's own XML child link relative
-                // to its parent - but the body this component becomes is
-                // anchored at components[component].anchor_link, which is
-                // only guaranteed to *be* that XML child when it also
-                // happens to win component discovery's link-order tie-break.
-                // A fixed-connected decoration link declared earlier in the
-                // file than the link the incoming joint actually names (as
-                // in at least one real asset) becomes the anchor instead;
-                // link_to_component[child_link] is then not the identity
-                // discover_component() implicitly assumed here, and must be
-                // divided back out.
+                // joint.origin places the joint's XML child link relative to its
+                // parent link. The body is anchored at that child link (see the
+                // re-anchoring above), so link_to_component[child] is the
+                // identity; the general form stays correct regardless.
                 const int incoming_child_link = link_index.at(joint.child);
                 const SE3<double> child_to_parent = link_to_component[parent_link] * joint.origin
                     * link_to_component[incoming_child_link].inverse();
