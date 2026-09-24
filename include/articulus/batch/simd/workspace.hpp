@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/subtree_columns.hpp>
 #include <articulus/model/model.hpp>
 #include <articulus/simd/pack.hpp>
 #include <articulus/spatial/reference.hpp>
@@ -33,7 +34,7 @@ namespace articulus::simd::detail
             try {
                 workers_.reserve(static_cast<std::size_t>(thread_count_ - 1));
                 for (int worker = 1; worker < thread_count_; ++worker) {
-                    workers_.emplace_back([this] { worker_loop(); });
+                    workers_.emplace_back([this, worker] { worker_loop(worker); });
                 }
             } catch (...) {
                 shutdown();
@@ -51,11 +52,16 @@ namespace articulus::simd::detail
         // The job is referenced, not copied: parallel_for blocks until every
         // worker has finished, so `function` outlives all calls through it and
         // dispatching a job never allocates.
+        // `function` is called as function(job) or function(job, worker),
+        // where worker in [0, thread_count()) identifies the executing thread
+        // (no two concurrent jobs share a worker), so per-thread scratch can
+        // be indexed by it.
         template <class Function> void parallel_for(int count, Function&& function)
         {
+            using Callable = std::remove_reference_t<Function>;
             if (count <= 1 || thread_count_ <= 1) {
                 for (int job = 0; job < count; ++job) {
-                    function(job);
+                    call(function, job, 0);
                 }
                 return;
             }
@@ -67,10 +73,11 @@ namespace articulus::simd::detail
                     throw std::logic_error("SIMD workspace execution is already in progress");
                 }
 #endif
-                using Callable = std::remove_reference_t<Function>;
                 task_object_
                     = const_cast<void*>(static_cast<const void*>(std::addressof(function)));
-                task_call_ = [](void* object, int job) { (*static_cast<Callable*>(object))(job); };
+                task_call_ = [](void* object, int job, int worker) {
+                    call(*static_cast<Callable*>(object), job, worker);
+                };
                 job_count_ = count;
                 next_job_.store(0, std::memory_order_relaxed);
                 cancelled_.store(false, std::memory_order_relaxed);
@@ -81,7 +88,7 @@ namespace articulus::simd::detail
             }
             start_condition_.notify_all();
 
-            run_jobs();
+            run_jobs(0);
 
             std::exception_ptr failure;
             {
@@ -98,7 +105,17 @@ namespace articulus::simd::detail
         }
 
     private:
-        void worker_loop()
+        template <class Callable> static void call(Callable& function, int job, int worker)
+        {
+            if constexpr (std::is_invocable_v<Callable&, int, int>) {
+                function(job, worker);
+            } else {
+                (void)worker;
+                function(job);
+            }
+        }
+
+        void worker_loop(int worker)
         {
             std::uint64_t observed_generation = 0;
             for (;;) {
@@ -113,11 +130,11 @@ namespace articulus::simd::detail
                     observed_generation = generation_;
                 }
 
-                run_jobs();
+                run_jobs(worker);
             }
         }
 
-        void run_jobs()
+        void run_jobs(int worker)
         {
             for (;;) {
                 if (cancelled_.load(std::memory_order_relaxed)) {
@@ -128,7 +145,7 @@ namespace articulus::simd::detail
                     break;
                 }
                 try {
-                    task_call_(task_object_, job);
+                    task_call_(task_object_, job, worker);
                 } catch (...) {
                     std::lock_guard<std::mutex> lock(mutex_);
                     if (!failure_) {
@@ -165,7 +182,7 @@ namespace articulus::simd::detail
         std::condition_variable start_condition_;
         std::condition_variable done_condition_;
         void* task_object_ { nullptr };
-        void (*task_call_)(void*, int) { nullptr };
+        void (*task_call_)(void*, int, int) { nullptr };
         std::atomic<int> next_job_ { 0 };
         std::atomic<bool> cancelled_ { false };
         int job_count_ { };
@@ -192,6 +209,81 @@ namespace articulus::simd
         using pack_type = Pack<T, Width>;
         using packed_pose_type = SE3<pack_type>;
         using packed_transform_type = SpatialTransform<pack_type>;
+
+        // Scratch for Minv and the analytical derivatives, allocated on the
+        // first call that needs it (plain rnea/aba/crba never pay for it).
+        // Everything is indexed per worker thread (one slot each): jobs run
+        // one at a time per thread and always write scratch before reading it.
+        struct DerivativeStorage
+        {
+            // Subtree column lists (see articulus::detail::SubtreeColumns).
+            articulus::detail::SubtreeColumns subtree;
+            // sum over bodies of subtree column counts (one packed block each).
+            int subtree_total { };
+            std::vector<SpatialForce<pack_type>> subtree_force;
+            // Minv pass 3: njoints x nv per packed robot.
+            std::vector<SpatialForce<pack_type>> minv_fcrb;
+            std::vector<SpatialForce<pack_type>> minv_u;
+            std::vector<SpatialForce<pack_type>> minv_udinv;
+            // Minv working matrix, nv x nv per packed robot (row-major).
+            std::vector<pack_type> minv;
+
+            // Derivative-only scratch (allocated by ensure_derivatives()).
+            std::vector<SpatialMotion<pack_type>> world_v;
+            std::vector<SpatialMotion<pack_type>> world_a;
+            std::vector<SpatialMatrix6<pack_type>> inertia6;
+            std::vector<SpatialMatrix6<pack_type>> coriolis6;
+            std::vector<SpatialMotion<pack_type>> coord_c0;
+            std::vector<SpatialMotion<pack_type>> coord_dv;
+            std::vector<SpatialMotion<pack_type>> coord_e;
+            // dtau/dq and dtau/dv, nv x nv per packed robot (row-major).
+            std::vector<pack_type> dtau_dq;
+            std::vector<pack_type> dtau_dv;
+            // Used when a caller does not want the primal acceleration.
+            std::vector<T> acceleration;
+            bool derivatives_ready { false };
+        };
+
+        // Not thread-safe: call before parallel_for.
+        DerivativeStorage& minv_storage()
+        {
+            if (derivative_storage_.subtree.offset.empty()) {
+                const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
+                const std::size_t nv = static_cast<std::size_t>(model_->nv());
+                const std::size_t packed = static_cast<std::size_t>(thread_pool_.thread_count());
+                derivative_storage_.subtree = articulus::detail::build_subtree_columns(*model_);
+                derivative_storage_.subtree_total = derivative_storage_.subtree.offset.back();
+                derivative_storage_.subtree_force.resize(
+                    static_cast<std::size_t>(derivative_storage_.subtree_total) * packed);
+                derivative_storage_.minv_fcrb.resize(bodies * nv * packed);
+                derivative_storage_.minv_u.resize(nv * packed);
+                derivative_storage_.minv_udinv.resize(nv * packed);
+                derivative_storage_.minv.resize(nv * nv * packed);
+            }
+            return derivative_storage_;
+        }
+
+        DerivativeStorage& derivative_storage()
+        {
+            DerivativeStorage& storage = minv_storage();
+            if (!storage.derivatives_ready) {
+                const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
+                const std::size_t nv = static_cast<std::size_t>(model_->nv());
+                const std::size_t packed = static_cast<std::size_t>(thread_pool_.thread_count());
+                storage.world_v.resize(bodies * packed);
+                storage.world_a.resize(bodies * packed);
+                storage.inertia6.resize(bodies * packed);
+                storage.coriolis6.resize(bodies * packed);
+                storage.coord_c0.resize(nv * packed);
+                storage.coord_dv.resize(nv * packed);
+                storage.coord_e.resize(nv * packed);
+                storage.dtau_dq.resize(nv * nv * packed);
+                storage.dtau_dv.resize(nv * nv * packed);
+                storage.acceleration.resize(nv * static_cast<std::size_t>(batch_size_));
+                storage.derivatives_ready = true;
+            }
+            return storage;
+        }
 
         // `threads == 1` keeps execution serial. `threads == 0` selects the
         // available hardware concurrency, capped by the number of packed
@@ -710,6 +802,7 @@ namespace articulus::simd
         std::vector<SpatialMatrix6<pack_type>> articulated_inertia_;
         std::vector<SpatialInertia<pack_type>> crba_composite_inertia_;
         std::vector<packed_transform_type> world_transform_;
+        DerivativeStorage derivative_storage_;
         std::vector<SpatialMotion<pack_type>> world_subspace_;
         std::vector<SpatialForce<pack_type>> articulated_U_;
         std::vector<SpatialForce<pack_type>> articulated_bias_;

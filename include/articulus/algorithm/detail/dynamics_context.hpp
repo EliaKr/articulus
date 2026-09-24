@@ -232,6 +232,18 @@ namespace articulus::detail
             M[row * model.nv + column] = value;
         }
 
+        // Minv's working access (see mass_matrix_inverse.hpp): the scalar
+        // backend works directly in the output; batched backends keep a
+        // packed scratch and write the output once in minv_finish().
+        ARTICULUS_HD void minv_clear(T* Minv) const { clear_mass_matrix(Minv); }
+
+        ARTICULUS_HD T& minv_entry(T* Minv, int row, int column) const
+        {
+            return Minv[row * model.nv + column];
+        }
+
+        ARTICULUS_HD void minv_finish(T*) const { }
+
         // rnea_derivatives() scratch accessors. `k` is a global velocity
         // coordinate index (0..nv-1), independent of `body`'s own dimension.
         ARTICULUS_HD SpatialMotion<T>& world_v(int body) { return world_v_data[body]; }

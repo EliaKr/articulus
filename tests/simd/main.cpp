@@ -32,6 +32,10 @@ namespace articulus_test::simd_crba
 {
     void run();
 }
+namespace articulus_test::simd_derivatives
+{
+    void run();
+}
 namespace articulus_test::simd_batch
 {
     void run();
@@ -67,6 +71,7 @@ int main()
             { "RNEA", &articulus_test::simd_rnea::run },
             { "ABA", &articulus_test::simd_aba::run },
             { "CRBA", &articulus_test::simd_crba::run },
+            { "derivatives", &articulus_test::simd_derivatives::run },
             { "batch facade and views", &articulus_test::simd_batch::run },
             { "batch-size boundaries", &articulus_test::simd_batch_sizes::run },
             { "error and input validation", &articulus_test::simd_errors::run },

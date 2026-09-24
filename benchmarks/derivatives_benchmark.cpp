@@ -10,6 +10,10 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/mass_matrix_inverse.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
+#include <articulus/algorithm/simd/aba_derivatives.hpp>
+#include <articulus/algorithm/simd/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/simd/rnea_derivatives.hpp>
+#include <articulus/simd.hpp>
 
 #include <iostream>
 #include <stdexcept>
@@ -21,11 +25,9 @@ namespace
 
     // Analytical derivatives: dtau/dq, dtau/dv (rnea_derivatives), Minv
     // (mass_matrix_inverse), and da/dq, da/dv, da/dtau (aba_derivatives,
-    // fused - see include/articulus/algorithm/aba_derivatives.hpp). Compute-only:
-    // these are CPU-scalar algorithms with no SIMD/CUDA backend yet (see
-    // docs/ - explicitly out of scope for the initial analytical-derivatives
-    // phase), so there is no CPU-loop or end-to-end row to add here, unlike
-    // rnea_benchmark.cpp/aba_benchmark.cpp/crba_benchmark.cpp.
+    // fused - see include/articulus/algorithm/aba_derivatives.hpp). Compute-only
+    // rows for the scalar CPU and the SIMD batch backend (there is no CUDA
+    // backend for these yet).
     template <class T>
     void benchmark_cpu_derivatives(
         const BenchmarkOptions& options, const articulus::Model<T>& model, std::string_view pose)
@@ -84,6 +86,50 @@ namespace
         articulus::benchmarks::print_result("CPU", 1, "compute", "ABA-deriv", aba_deriv, checksum);
     }
 
+    template <class T, int Width>
+    void benchmark_simd_derivatives(
+        const BenchmarkOptions& options, const articulus::Model<T>& model, std::string_view pose)
+    {
+        articulus::BatchState<T> source(model, options.robots);
+        articulus::benchmarks::fill_state(model, source, pose);
+        articulus::simd::Workspace<T, Width> workspace(model, options.robots, options.threads);
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        const std::size_t count = nv * nv * static_cast<std::size_t>(options.robots);
+        std::vector<T> dtau_dq(count), dtau_dv(count), Minv(count), ddq_dq(count), ddq_dv(count),
+            ddq_dtau(count);
+
+        double checksum = 0.0;
+        const double rnea_deriv = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::rnea_derivatives(model, workspace, source.q.data(),
+                    source.v.data(), source.a.data(), dtau_dq.data(), dtau_dv.data());
+                return static_cast<double>(dtau_dq.empty() ? T(0) : dtau_dq[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        articulus::benchmarks::print_result(
+            "SIMD", options.robots, "compute", "RNEA-deriv", rnea_deriv, checksum);
+
+        const double minv = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::mass_matrix_inverse(
+                    model, workspace, source.q.data(), Minv.data());
+                return static_cast<double>(Minv.empty() ? T(0) : Minv[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        articulus::benchmarks::print_result(
+            "SIMD", options.robots, "compute", "Minv", minv, checksum);
+
+        const double aba_deriv = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::aba_derivatives(model, workspace, source.q.data(), source.v.data(),
+                    source.tau.data(), ddq_dq.data(), ddq_dv.data(), ddq_dtau.data());
+                return static_cast<double>(ddq_dq.empty() ? T(0) : ddq_dq[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        articulus::benchmarks::print_result(
+            "SIMD", options.robots, "compute", "ABA-deriv", aba_deriv, checksum);
+    }
+
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
     void benchmark_pinocchio_derivatives(const BenchmarkOptions& options, const char* label,
         const articulus::Model<double>& articulus_model, const pinocchio::Model& pinocchio_model,
@@ -136,6 +182,8 @@ namespace
         for (const std::string_view pose : articulus::benchmarks::selected_poses(options, false)) {
             articulus::benchmarks::print_model_header("Articulus 7-DoF arm", model, pose);
             benchmark_cpu_derivatives(options, model, pose);
+            benchmark_simd_derivatives<double, articulus::simd::native_width_v<double>>(
+                options, model, pose);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
             static const pinocchio::Model pinocchio_model
                 = articulus::benchmarks::make_pinocchio_arm_model();
@@ -156,6 +204,8 @@ namespace
             articulus::benchmarks::selected_poses(options, asset.name == "go2")) {
             articulus::benchmarks::print_model_header(label.c_str(), model, pose);
             benchmark_cpu_derivatives(options, model, pose);
+            benchmark_simd_derivatives<double, articulus::simd::native_width_v<double>>(
+                options, model, pose);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
             const auto pinocchio_model = articulus::benchmarks::make_pinocchio_urdf_model(
                 articulus::benchmarks::urdf_asset_path(asset), options.free_floating_base);

@@ -1,10 +1,12 @@
 #pragma once
 
+#include <articulus/algorithm/detail/subtree_columns.hpp>
 #include <articulus/model/model.hpp>
 #include <articulus/spatial/matrix6.hpp>
 
 #include <cstddef>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace articulus
@@ -244,45 +246,10 @@ namespace articulus
     private:
         void initialize_crba_subtree_storage(const Model<T>& model)
         {
-            const int body_count = model.num_bodies();
-            const ModelView<T> model_view = model.view();
-            std::vector<std::vector<int>> children(static_cast<std::size_t>(body_count));
-            for (int body = 1; body < body_count; ++body) {
-                children[static_cast<std::size_t>(model.parent()[body])].push_back(body);
-            }
-
-            std::vector<std::vector<int>> subtree_columns(static_cast<std::size_t>(body_count));
-            crba_subtree_child_offset.assign(static_cast<std::size_t>(body_count), -1);
-            for (int body = body_count - 1; body >= 0; --body) {
-                const int velocity_index = model.v_index()[body];
-                const int dimension = model_view.joint_nv[body];
-                if (velocity_index >= 0) {
-                    auto& columns = subtree_columns[static_cast<std::size_t>(body)];
-                    for (int column = 0; column < dimension; ++column) {
-                        columns.push_back(velocity_index + column);
-                    }
-                }
-                for (const int child : children[static_cast<std::size_t>(body)]) {
-                    const auto& child_columns = subtree_columns[static_cast<std::size_t>(child)];
-                    auto& columns = subtree_columns[static_cast<std::size_t>(body)];
-                    crba_subtree_child_offset[static_cast<std::size_t>(child)]
-                        = static_cast<int>(columns.size());
-                    columns.insert(columns.end(), child_columns.begin(), child_columns.end());
-                }
-            }
-
-            crba_subtree_column_offset.assign(static_cast<std::size_t>(body_count) + 1, 0);
-            for (int body = 0; body < body_count; ++body) {
-                crba_subtree_column_offset[static_cast<std::size_t>(body) + 1]
-                    = crba_subtree_column_offset[static_cast<std::size_t>(body)]
-                    + static_cast<int>(subtree_columns[static_cast<std::size_t>(body)].size());
-            }
-            crba_subtree_columns.reserve(
-                static_cast<std::size_t>(crba_subtree_column_offset.back()));
-            for (const auto& columns : subtree_columns) {
-                crba_subtree_columns.insert(
-                    crba_subtree_columns.end(), columns.begin(), columns.end());
-            }
+            detail::SubtreeColumns lists = detail::build_subtree_columns(model);
+            crba_subtree_child_offset = std::move(lists.child_offset);
+            crba_subtree_column_offset = std::move(lists.offset);
+            crba_subtree_columns = std::move(lists.columns);
             crba_subtree_force.resize(static_cast<std::size_t>(crba_subtree_column_offset.back()));
         }
 

@@ -25,6 +25,11 @@ namespace articulus::simd::detail
         T* acceleration_output;
         // Lanes whose joint-space inertia was not clearly positive (ABA only).
         Mask<T, Width> aba_failed { };
+        // Minv / derivative scratch (Workspace::minv_storage() or
+        // derivative_storage()); only set by the algorithms that need it.
+        typename Workspace<T, Width>::DerivativeStorage* storage { nullptr };
+        // Which of the storage's per-worker scratch slots this job uses.
+        int slot { 0 };
 
         int body_count() const { return model.num_bodies(); }
         int frame_count() const { return model.num_frames(); }
@@ -165,6 +170,166 @@ namespace articulus::simd::detail
         motion_type& world_subspace(int velocity_index)
         {
             return workspace.world_subspace(velocity_index, packed_robot);
+        }
+
+        // --- Minv / analytical-derivative scratch (all per packed robot) ---
+        int subtree_total() const { return storage->subtree_total; }
+        int crba_subtree_column_begin(int body) const { return storage->subtree.offset[body]; }
+        int crba_subtree_column_end(int body) const { return storage->subtree.offset[body + 1]; }
+        int crba_subtree_column(int index) const { return storage->subtree.columns[index]; }
+
+        int crba_subtree_child_offset(int body) const
+        {
+            return storage->subtree.child_offset[body];
+        }
+
+        SpatialForce<value_type>& crba_subtree_force(int body, int local_column)
+        {
+            return storage->subtree_force[static_cast<std::size_t>(slot) * subtree_total()
+                + storage->subtree.offset[body] + local_column];
+        }
+
+        void clear_crba_subtree_forces()
+        {
+            SpatialForce<value_type>* begin
+                = &storage->subtree_force[0] + static_cast<std::size_t>(slot) * subtree_total();
+            for (int index = 0; index < subtree_total(); ++index) {
+                begin[index] = SpatialForce<value_type> { };
+            }
+        }
+
+        SpatialForce<value_type>& minv_world_u(int velocity_index)
+        {
+            return storage->minv_u[static_cast<std::size_t>(slot) * model.nv() + velocity_index];
+        }
+
+        SpatialForce<value_type>& minv_world_udinv(int velocity_index)
+        {
+            return storage
+                ->minv_udinv[static_cast<std::size_t>(slot) * model.nv() + velocity_index];
+        }
+
+        SpatialForce<value_type>* mass_matrix_inverse_fcrb_row(int body)
+        {
+            return &storage->minv_fcrb[(static_cast<std::size_t>(slot) * model.num_bodies() + body)
+                * model.nv()];
+        }
+
+        void minv_clear(T*)
+        {
+            const std::size_t count = static_cast<std::size_t>(model.nv()) * model.nv();
+            value_type* block = &storage->minv[0] + static_cast<std::size_t>(slot) * count;
+            for (std::size_t index = 0; index < count; ++index) {
+                block[index] = value_type { };
+            }
+        }
+
+        value_type& minv_entry(T*, int row, int column)
+        {
+            return storage->minv[static_cast<std::size_t>(slot) * model.nv() * model.nv()
+                + static_cast<std::size_t>(row) * model.nv() + column];
+        }
+
+        // Write a packed nv x nv block out in the batch layout.
+        void write_matrix(T* output, const value_type* block) const
+        {
+            const int nv = model.nv();
+            for (int row = 0; row < nv; ++row) {
+                for (int column = 0; column < nv; ++column) {
+                    store_mass_matrix_entry(output, row, column, block[row * nv + column]);
+                }
+            }
+        }
+
+        void minv_finish(T* Minv)
+        {
+            write_matrix(
+                Minv, &storage->minv[0] + static_cast<std::size_t>(slot) * model.nv() * model.nv());
+        }
+
+        // Overwrite the lanes whose joint-space inertia failed with NaN in a
+        // dense nv x nv batch-layout output (same rule as finish_aba()).
+        void poison_matrix(T* output) const
+        {
+            if (!any_mask(aba_failed)) {
+                return;
+            }
+            const int batch_size = workspace.batch_size();
+            const int base = packed_robot * Width;
+            const T nan = std::numeric_limits<T>::quiet_NaN();
+            for (std::size_t entry = 0; entry < static_cast<std::size_t>(model.nv()) * model.nv();
+                ++entry) {
+                for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                    if (aba_failed[lane]) {
+                        output[entry * batch_size + base + lane] = nan;
+                    }
+                }
+            }
+        }
+
+        motion_type& world_v(int body)
+        {
+            return storage->world_v[static_cast<std::size_t>(slot) * model.num_bodies() + body];
+        }
+
+        motion_type& world_a(int body)
+        {
+            return storage->world_a[static_cast<std::size_t>(slot) * model.num_bodies() + body];
+        }
+
+        SpatialMatrix6<value_type>& inertia6(int body)
+        {
+            return storage->inertia6[static_cast<std::size_t>(slot) * model.num_bodies() + body];
+        }
+
+        SpatialMatrix6<value_type>& coriolis6(int body)
+        {
+            return storage->coriolis6[static_cast<std::size_t>(slot) * model.num_bodies() + body];
+        }
+
+        motion_type& coord_c0(int k)
+        {
+            return storage->coord_c0[static_cast<std::size_t>(slot) * model.nv() + k];
+        }
+
+        motion_type& coord_dv(int k)
+        {
+            return storage->coord_dv[static_cast<std::size_t>(slot) * model.nv() + k];
+        }
+
+        motion_type& coord_e(int k)
+        {
+            return storage->coord_e[static_cast<std::size_t>(slot) * model.nv() + k];
+        }
+
+        value_type* dtau_dq_block()
+        {
+            return &storage->dtau_dq[0] + static_cast<std::size_t>(slot) * model.nv() * model.nv();
+        }
+
+        value_type* dtau_dv_block()
+        {
+            return &storage->dtau_dv[0] + static_cast<std::size_t>(slot) * model.nv() * model.nv();
+        }
+
+        void store_dtau_dq_entry(int row, int k, value_type value)
+        {
+            dtau_dq_block()[static_cast<std::size_t>(row) * model.nv() + k] = value;
+        }
+
+        void store_dtau_dv_entry(int row, int k, value_type value)
+        {
+            dtau_dv_block()[static_cast<std::size_t>(row) * model.nv() + k] = value;
+        }
+
+        void store_dtau_dq(int body, int column, int k, value_type value)
+        {
+            store_dtau_dq_entry(model.v_index()[body] + column, k, value);
+        }
+
+        void store_dtau_dv(int body, int column, int k, value_type value)
+        {
+            store_dtau_dv_entry(model.v_index()[body] + column, k, value);
         }
 
         // CRBA's dense mass-matrix output. Row-major per robot (matching the

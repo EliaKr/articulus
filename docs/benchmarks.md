@@ -364,8 +364,9 @@ column below), and bringing the world-frame formulation to those backends is ope
 `rnea_derivatives` (`d tau / d q`, `d tau / d v`), `mass_matrix_inverse` (`Minv`) and
 `aba_derivatives` (`d a / d q`, `d a / d v`, `d a / d tau`; fused, so it includes its
 own `Minv`) are compared with Pinocchio's `computeRNEADerivatives`, `computeMinverse`
-and `computeABADerivatives`. These are scalar-CPU algorithms with no SIMD or CUDA
-backend yet, so the only columns are Articulus CPU and Pinocchio, both compute-only.
+and `computeABADerivatives`. There is no CUDA backend yet; the SIMD batch backend
+exists (`benchmarks/derivatives_benchmark.cpp` prints SIMD rows) but the tables below
+still show Articulus CPU and Pinocchio, both compute-only, until the next full run.
 Every cell is the median compute-only time in nanoseconds per robot (`CPU` is Articulus);
 the ratios are in the "Derivatives speed-ups" table and the range table below. The
 checksums of the two libraries' outputs agree in every row of the raw benchmark output.

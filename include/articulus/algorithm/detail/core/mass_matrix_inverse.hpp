@@ -223,8 +223,7 @@ namespace articulus::detail::algorithm_core
 
                 for (int row = 0; row < dimension; ++row) {
                     for (int column = 0; column < dimension; ++column) {
-                        context.store_mass_matrix_entry(
-                            Minv, vi + row, vi + column, Dinv[row][column]);
+                        context.minv_entry(Minv, vi + row, vi + column) = Dinv[row][column];
                     }
                 }
 
@@ -257,7 +256,7 @@ namespace articulus::detail::algorithm_core
                     SpatialForce<T> update { };
                     for (int row = 0; row < dimension; ++row) {
                         const T value = -motion_force_dot(sdinv[row], fcrb_from_children);
-                        context.store_mass_matrix_entry(Minv, vi + row, global_column, value);
+                        context.minv_entry(Minv, vi + row, global_column) = value;
                         add_scaled_force(update, context.minv_world_u(vi + row), value);
                     }
                     context.crba_subtree_force(body, local) += update;
@@ -330,13 +329,14 @@ namespace articulus::detail::algorithm_core
                     carried = parent_fcrb[global_column];
                     const SpatialMotion<T> parent_motion { carried.torque, carried.force };
                     for (int row = 0; row < dimension; ++row) {
-                        Minv[(vi + row) * nv + global_column]
+                        context.minv_entry(Minv, vi + row, global_column)
                             -= motion_force_dot(parent_motion, udinv_world[row]);
                     }
                 }
                 SpatialMotion<T> value { carried.torque, carried.force };
                 for (int row = 0; row < dimension; ++row) {
-                    value += subspace_world[row] * Minv[(vi + row) * nv + global_column];
+                    value
+                        += subspace_world[row] * context.minv_entry(Minv, vi + row, global_column);
                 }
                 fcrb[global_column] = SpatialForce<T> { value.angular, value.linear };
             }
@@ -347,7 +347,7 @@ namespace articulus::detail::algorithm_core
     ARTICULUS_HD void fill_mass_matrix_inverse(
         Context& context, typename Context::scalar_type* Minv, bool world_frame_ready = false)
     {
-        context.clear_mass_matrix(Minv);
+        context.minv_clear(Minv);
         context.clear_crba_subtree_forces();
         if (!world_frame_ready) {
             compute_world_frame(context);
@@ -358,9 +358,10 @@ namespace articulus::detail::algorithm_core
         const int nv = context.velocity_dimension();
         for (int row = 0; row < nv; ++row) {
             for (int column = row + 1; column < nv; ++column) {
-                Minv[column * nv + row] = Minv[row * nv + column];
+                context.minv_entry(Minv, column, row) = context.minv_entry(Minv, row, column);
             }
         }
+        context.minv_finish(Minv);
     }
 
     template <class Context>

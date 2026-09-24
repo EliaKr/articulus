@@ -228,8 +228,19 @@ articulus::mass_matrix_inverse(model, workspace, q, Minv.data());
   the same optional body-frame `external_forces` array as `rnea`/`aba`; the
   forces are treated as constant in their body frames.
 * `DerivativeWorkspace` is a per-model scratch object like `Workspace` (it is
-  not allocated per call). These algorithms are scalar-CPU only: there is no
-  SIMD or CUDA backend for them yet.
+  not allocated per call). The scalar algorithms above are CPU-only; there is no
+  CUDA backend for them yet.
+* SIMD batch versions live in `articulus/simd` (headers
+  `algorithm/simd/rnea_derivatives.hpp`, `mass_matrix_inverse.hpp` and
+  `aba_derivatives.hpp`): `simd::rnea_derivatives(model, workspace, q, v, a[,
+  external_forces], dtau_dq, dtau_dv)`, `simd::mass_matrix_inverse(model, workspace,
+  q, Minv)` and `simd::aba_derivatives(model, workspace, q, v, tau[,
+  external_forces], ddq_dq, ddq_dv, ddq_dtau[, a])`, plus `Batch`/`BatchView`
+  overloads that take only the output pointers. Outputs use the same dense
+  `nv x nv` batch layout as `simd::crba` (`out[(row * nv + column) * batch_size +
+  environment]`). They need no `DerivativeWorkspace`: the `simd::Workspace`
+  allocates its Minv/derivative scratch on the first call that needs it (so that
+  first call allocates; later calls do not).
 
 The workspace is intended to be constructed once and reused in the control or
 simulation loop. The scalar algorithms do not allocate during normal calls;
