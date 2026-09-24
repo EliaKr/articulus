@@ -162,7 +162,7 @@ The core algorithms are templates over small context interfaces:
 The context is intentionally more primitive than the public API. It supplies
 indexed values and storage; it does not decide whether a launch is a CUDA
 kernel, a packed SIMD job, or a scalar loop. That keeps equations such as
-\(a_i = X_{up,i} a_{p(i)} + S_i (dq_i/dt) + c_i\) in one place.
+$a_i = X_{up,i} a_{p(i)} + S_i (dq_i/dt) + c_i$ in one place.
 
 The scalar adapter uses ordinary `T` values. The SIMD adapter uses
 `Pack<T, Width>` values, so one core invocation evaluates `Width` independent
@@ -200,15 +200,15 @@ every body-aligned array, frame parent, and external-force convention.
 
 ### 4.2 `q`, `v`, `a`, and `tau`
 
-Each joint contributes a configuration dimension \(n_q\) and a tangent
-dimension \(n_v\). The model concatenates those dimensions in body insertion
+Each joint contributes a configuration dimension $n_q$ and a tangent
+dimension $n_v$. The model concatenates those dimensions in body insertion
 order. The configuration offset is `q_index[body]`; the tangent offset is
 `v_index[body]`. Fixed joints have offset `-1`. Acceleration uses exactly the
-tangent layout, and generalized force/torque uses the same \(n_v\) ordering.
+tangent layout, and generalized force/torque uses the same $n_v$ ordering.
 
 The built-in layouts are:
 
-| Joint | \(q\) | \(v\) / \(a\) | \((n_q, n_v)\) |
+| Joint | $q$ | $v$ / $a$ | $(n_q, n_v)$ |
 | --- | --- | --- | --- |
 | fixed | — | — | `(0, 0)` |
 | revolute / hinge | unwrapped angle | angular rate | `(1, 1)` |
@@ -221,9 +221,9 @@ The built-in layouts are:
 | SE(2) / planar | angle, `x,y` | angular-z, linear `x,y` | `(3, 3)` |
 | SE(3) / free | quaternion, translation | angular, linear | `(7, 6)` |
 
-\(n_q \ne n_v\) is intentional. A quaternion is a four-scalar representation
+$n_q \ne n_v$ is intentional. A quaternion is a four-scalar representation
 of a three-dimensional tangent, not four independent coordinates. New code
-must use the model's offsets rather than assuming \(q\) and \(v\) have matching
+must use the model's offsets rather than assuming $q$ and $v$ have matching
 indices.
 
 ### 4.3 Frames are not bodies
@@ -249,18 +249,18 @@ silently changing RNEA or ABA.
 
 `SE3` maps a point from a child frame to its parent frame:
 
-\[
+$$
 {}^{p}\!p = {}^{p}\!R_c\,{}^{c}\!p + {}^{p}\!t_c .
-\]
+$$
 
 Body poses in the workspace use the world/universe as the parent of body zero.
-`SpatialTransform` stores the corresponding motion transform as \(E=R^T\) and
-\(r=t\). It maps a parent-expressed spatial motion to child coordinates:
+`SpatialTransform` stores the corresponding motion transform as $E=R^T$ and
+$r=t$. It maps a parent-expressed spatial motion to child coordinates:
 
-\[
+$$
 \omega_c = E\,\omega_p, \qquad
 v_c = E\left(v_p - r \times \omega_p\right).
-\]
+$$
 
 The inverse operation and the dual force mapping are implemented alongside the
 transform. Do not replace one with an intuitively similar point-transform
@@ -269,14 +269,14 @@ terms.
 
 All spatial vectors are angular-first:
 
-\[
+$$
 \mathcal{V}=\begin{bmatrix}\omega\\v\end{bmatrix}, \qquad
 \mathcal{F}=\begin{bmatrix}n\\f\end{bmatrix}.
-\]
+$$
 
 The same ordering is used by twists and Jacobian rows. A body or frame
-Jacobian is \(6\times n_v\), column-major: rows 0--2 are angular and rows
-3--5 are linear. Dense mass and derivative matrices are \(n_v\times n_v\),
+Jacobian is $6\times n_v$, column-major: rows 0--2 are angular and rows
+3--5 are linear. Dense mass and derivative matrices are $n_v\times n_v$,
 row-major.
 
 `ReferenceFrame::Local` means axes and components are expressed in the target
@@ -289,21 +289,21 @@ linear velocity or acceleration to the world origin.
 Group composition is ordinary left-to-right composition. The difference from
 `q_from` to `q_to` is:
 
-\[
+$$
 \Delta = q_{from}^{-1}q_{to},
 \qquad
 v = \log(\Delta).
-\]
+$$
 
 and the logarithm of `delta` is returned in the joint tangent layout.
 
 Integration uses a right/body-local increment for group-valued joints:
 
-\[
+$$
 q_{next} = q\,\exp(v\,dt).
-\]
+$$
 
-This convention is not interchangeable with \(\exp(v\,dt)q\); it determines the
+This convention is not interchangeable with $\exp(v\,dt)q$; it determines the
 coordinate frame of derivatives and the meaning of an angular tangent. New
 manifold code must preserve this convention in scalar, SIMD, and CUDA paths.
 
@@ -315,23 +315,23 @@ representative so a trajectory does not flip signs merely because it crossed a
 conversion boundary.
 
 For SE(2) and SE(3), translation is coupled to rotation by the group Jacobian.
-Do not integrate the translation as an ordinary \(p \mathrel{+}= v_{linear}dt\) unless the
+Do not integrate the translation as an ordinary $p \mathrel{+}= v_{linear}dt$ unless the
 joint is explicitly Euclidean. The half-angle formulas and Taylor branches in
-the manifold implementation avoid cancellation in \(1-\cos(\theta)\) near the
+the manifold implementation avoid cancellation in $1-\cos(\theta)$ near the
 identity and are required for float, SIMD, and CUDA agreement.
 
 ### 5.3 Kinematics recursion
 
-For body \(i\), the fixed transform and joint pose produce:
+For body $i$, the fixed transform and joint pose produce:
 
-\[
+$$
 X_{up,i}=X_{tree,i}X_{J,i}(q_i),
-\]
-\[
+$$
+$$
 v_i=X_{up,i}v_{p(i)}+S_i(dq_i/dt),
 \qquad
 a_i=X_{up,i}a_{p(i)}+S_i(d^2q_i/dt^2)+c_i.
-\]
+$$
 
 The root acceleration is chosen so that gravity appears as the usual inertial
 acceleration term; in the implementation it is the spatial motion with zero
@@ -340,13 +340,13 @@ RNEA/ABA tests and should not be changed locally in only one algorithm.
 
 RNEA then computes, in a forward and reverse sweep:
 
-\[
+$$
 f_i=I_i a_i+v_i\times^*(I_i v_i)-f_i^{ext},
 \qquad
 \tau_i=S_i^T f_i,
 \qquad
 f_{p(i)}\mathrel{+}=X_{up,i}^T f_i.
-\]
+$$
 
 ABA computes the inverse relation without forming a dense mass matrix. It
 reduces each body's articulated inertia, forms the joint-space block `D`, and
@@ -364,17 +364,17 @@ faster and preserves the articulated-body structure.
 RNEA derivatives are closed-form analytical derivatives, not finite differences
 or automatic differentiation. The derivative with respect to configuration is
 taken along the same local tangent directions used by `v`. Consequently the
-outputs are \(n_v\times n_v\), even for quaternion or SE(3) joints with
-\(n_q\ne n_v\).
+outputs are $n_v\times n_v$, even for quaternion or SE(3) joints with
+$n_q\ne n_v$.
 
 ABA derivatives use the identity:
 
-\[
+$$
 \frac{\partial a}{\partial \tau}=M^{-1},\qquad
 \frac{\partial a}{\partial q}=-M^{-1}\frac{\partial\tau}{\partial q},
 \qquad
 \frac{\partial a}{\partial v}=-M^{-1}\frac{\partial\tau}{\partial v}.
-\]
+$$
 
 but evaluate the RNEA derivatives at the acceleration produced by the given
 `(q, v, tau)`. The implementation fuses the primal ABA, derivative quantities,
@@ -416,7 +416,7 @@ every request, or recompute all bodies for a target-frame query.
 accelerations, and joint Jacobian columns. Target-specific Jacobian and frame
 queries can compute only a support path. `compute_jacobians` stores one compact
 world-expressed subspace block per joint and assembles a target column path on
-demand. This avoids a full \(n_{bodies}\times 6\times n_v\) cache when an application only
+demand. This avoids a full $n_{bodies}\times 6\times n_v$ cache when an application only
 needs a few targets.
 
 The cache is deliberately explicit. A function that consumes a previous result
@@ -451,7 +451,7 @@ for ABA every step.
 
 **Articulus choice:** articulated-body elimination keeps the solve local to
 each joint. The largest built-in joint has six tangent coordinates, so a fixed
-small block and a Cholesky factor are enough. This removes an \(n_v\times n_v\) matrix
+small block and a Cholesky factor are enough. This removes an $n_v\times n_v$ matrix
 allocation and turns a global solve into a tree recursion. It also gives the
 inverse mass matrix a direct structured recursion.
 
@@ -463,10 +463,10 @@ row-major because callers commonly use them as ordinary `M[row * nv + column]`
 arrays and the derivative kernels write dense rows. Batched state is
 coordinate-major with environment-fastest storage:
 
-\[
+$$
 \operatorname{state}[cB+e],
 \qquad 0\le c<n,\quad 0\le e<B.
-\]
+$$
 
 That makes one coordinate contiguous across SIMD lanes and CUDA threads. Batch
 workspace values use the same environment-fastest principle, while host
@@ -497,8 +497,8 @@ Write down:
 * pose `XJ(q)`;
 * motion `S(q) v` or constant subspace columns;
 * neutral/identity representation;
-* integration convention \(q\,\exp(v\,dt)\) for group joints;
-* difference convention \(\log(q_{from}^{-1}q_{to})\);
+* integration convention $q\,\exp(v\,dt)$ for group joints;
+* difference convention $\log(q_{from}^{-1}q_{to})$;
 * validity rules and any branch cuts; and
 * whether joint limits are Euclidean metadata or manifold-aware.
 
@@ -765,12 +765,12 @@ private `detail` headers are excluded from the navigation. Doxygen is the
 lowest-friction generator for this C++17, template-heavy header API because it
 can consume comments without requiring a separate binding layer.
 
-Math has two deliberately different delimiters. This Markdown guide uses
-MathJax-style LaTeX: `\(...\)` for inline expressions and `\[...\]` for
-display equations. Doxygen comments use Doxygen's LaTeX form: `\f$...\f$`
-inline and `\f[...\f]` for display equations. Keeping the delimiters in this
-form lets the same mathematical conventions survive both the source review and
-the generated API reference.
+Math has two deliberately different delimiter conventions. GitHub-compatible
+Markdown uses `$...$` for inline expressions and `$$...$$` for display
+equations (or fenced `math` blocks). Doxygen comments use Doxygen's LaTeX
+form: `\f$...\f$` inline and `\f[...\f]` for display equations. Keeping the
+delimiters appropriate to each renderer lets the same mathematical conventions
+survive both source review and the generated API reference.
 
 Alternatives are useful in different situations:
 
