@@ -75,6 +75,7 @@ MARKDOWN_ID_STYLE      = GITHUB
 USE_MATHJAX            = YES
 MATHJAX_VERSION        = MathJax_3
 MATHJAX_FORMAT         = chtml
+MATHJAX_EXTENSIONS     = ams boldsymbol
 FORMULA_MACROFILE      = docs/doxygen/formula_macros.tex
 HAVE_DOT               = YES
 DOT_IMAGE_FORMAT       = svg
