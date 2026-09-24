@@ -86,11 +86,12 @@ Talos 3441 -> 2452. The pipeline numbers are in the table below.
 | Talos / neutral | 2331.29 | 3434.27 | 190.16 | 2911.71 | 1.25x |
 
 Scalar CPU CRBA is ahead of Pinocchio on Arm, G1, Panda and Talos (up to 1.25x on
-Talos) and level (within 1%) on A1 and Go2. **Open:** SIMD and CUDA still use the
-local-frame ancestor walk (`crba_rigid`), so on the deepest trees the SIMD column is
-no longer faster than the scalar CPU (Talos 3434 vs 2331 ns per robot, G1 about
-equal); a batched world-frame CRBA for those backends would need the ancestor column
-lists and world transforms in their contexts and is not done. (The larger CUDA
+Talos) and level (within 1%) on A1 and Go2. SIMD now uses the same world-frame CRBA (`crba_world`, with the ancestor column lists
+now stored in `Model`): about 15-20% faster than the old ancestor walk on Talos and
+Panda (Talos 115k to 92k ns per batch of 32, noisy machine, best-of-5). CUDA was tried
+and kept on the ancestor walk (`crba_rigid`): the per-thread world transforms and
+subspaces live in global memory and made it 5-40% slower (Talos f32 355k to 446k ns,
+G1 f32 140k to 195k ns per 4096 robots). (The larger CUDA
 speed-up versus older snapshots is mostly the larger 4096-robot batch.)
 
 *The sections below are the original investigation. They describe the previous
@@ -297,14 +298,9 @@ actually been isolated and measured, not just estimated.
 
 ## What remains open
 
-- **Batched world-frame CRBA (SIMD/CUDA).** The scalar backend's world-frame
-  formulation should transfer (it needs each body's ancestor column list and the
-  world transform in the packed/device contexts), and the current SIMD/CUDA
-  ancestor-walk algorithm is now the slower design on deep trees (SIMD is slower
-  than scalar CPU on Talos). A measured trade-off from the older investigation still
-  stands for what was tried on SIMD: `crba_subtree` was better on 5 of 6 models and
-  worse on the hardest, which is one more reason to try a design that removes the
-  per-column transform instead of reorganizing it.
+- **World-frame CRBA on CUDA.** Done for SIMD; on CUDA the world-frame version lost
+  to the ancestor walk because of global-memory traffic for per-thread world
+  transforms. A shared-memory or register-resident variant is untried.
 - **The older per-depth-step instruction gap.** A star-vs-chain `perf`
   experiment measured 8.56x more instructions per depth-step for Articulus's
   local-frame ancestor walk than for Pinocchio's (160 vs 19; IPC 3.3 vs 2.9). That

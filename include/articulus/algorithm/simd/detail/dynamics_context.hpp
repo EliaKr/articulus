@@ -153,6 +153,20 @@ namespace articulus::simd::detail
         int parent_v_index(int body) const { return model.parent_v_index()[body]; }
         int parent_dimension(int body) const { return model.parent_dimension()[body]; }
 
+        int ancestor_column_begin(int body) const { return model.ancestor_column_offset()[body]; }
+        int ancestor_column_end(int body) const { return model.ancestor_column_offset()[body + 1]; }
+        int ancestor_column(int index) const { return model.ancestor_columns()[index]; }
+
+        transform_type& minv_world_transform(int body)
+        {
+            return workspace.world_transform(body, packed_robot);
+        }
+
+        motion_type& world_subspace(int velocity_index)
+        {
+            return workspace.world_subspace(velocity_index, packed_robot);
+        }
+
         // CRBA's dense mass-matrix output. Row-major per robot (matching the
         // scalar backend), entry-major with a batch-fastest dimension across
         // robots: M[(row * nv + column) * batch_size + environment].

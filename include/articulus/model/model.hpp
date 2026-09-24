@@ -110,6 +110,13 @@ namespace articulus
         // skip the always-zero half of a dot product or an inertia multiply
         // instead of carrying it through the arithmetic. See SubspaceKind.
         const SubspaceKind* joint_subspace_kind { };
+        // Per body, the velocity coordinates of every joint on the path from
+        // the root to the body (own coordinates last), CSR-style:
+        // ancestor_columns[ancestor_column_offset[body] ..
+        // ancestor_column_offset[body + 1]). Used by the world-frame
+        // algorithms (see algorithm/detail/core/crba.hpp).
+        const std::int32_t* ancestor_column_offset { };
+        const std::int32_t* ancestor_columns { };
     };
 
     template <class T> class Model
@@ -243,6 +250,11 @@ namespace articulus
         const std::vector<std::int32_t>& v_index() const { return v_index_; }
         const std::vector<std::int32_t>& parent_v_index() const { return parent_v_index_; }
         const std::vector<std::int32_t>& parent_dimension() const { return parent_dimension_; }
+        const std::vector<std::int32_t>& ancestor_column_offset() const
+        {
+            return ancestor_column_offset_;
+        }
+        const std::vector<std::int32_t>& ancestor_columns() const { return ancestor_columns_; }
         const std::vector<SubspaceKind>& joint_subspace_kind() const
         {
             return joint_subspace_kind_;
@@ -282,6 +294,8 @@ namespace articulus
                 parent_v_index_.data(),
                 parent_dimension_.data(),
                 joint_subspace_kind_.data(),
+                ancestor_column_offset_.data(),
+                ancestor_columns_.data(),
             };
         }
 
@@ -419,6 +433,19 @@ namespace articulus
                 parent >= 0 ? v_index_[static_cast<std::size_t>(parent)] : -1);
             parent_dimension_.push_back(
                 parent >= 0 ? joint_nv_[static_cast<std::size_t>(parent)] : 0);
+            if (ancestor_column_offset_.empty()) {
+                ancestor_column_offset_.push_back(0);
+            }
+            if (parent >= 0) {
+                const std::vector<std::int32_t> path(
+                    ancestor_columns_.begin() + ancestor_column_offset_[parent],
+                    ancestor_columns_.begin() + ancestor_column_offset_[parent + 1]);
+                ancestor_columns_.insert(ancestor_columns_.end(), path.begin(), path.end());
+            }
+            for (int column = 0; column < nv; ++column) {
+                ancestor_columns_.push_back(nv_ + column);
+            }
+            ancestor_column_offset_.push_back(static_cast<std::int32_t>(ancestor_columns_.size()));
             const T unbounded = std::numeric_limits<T>::max();
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
                 lower_q_limits_.push_back(-unbounded);
@@ -555,6 +582,8 @@ namespace articulus
         std::vector<std::int32_t> v_index_;
         std::vector<std::int32_t> parent_v_index_;
         std::vector<std::int32_t> parent_dimension_;
+        std::vector<std::int32_t> ancestor_column_offset_;
+        std::vector<std::int32_t> ancestor_columns_;
         std::vector<SubspaceKind> joint_subspace_kind_;
         std::vector<T> lower_q_limits_;
         std::vector<T> upper_q_limits_;
