@@ -90,36 +90,42 @@ defining their own copies.
 ## Frames and transforms
 
 An `SE3` value is a pose that maps a point from a child frame into its parent
-frame:
+frame. We write this pose as $ {}^{P}\!T_C$, with the superscript naming the
+target/expression frame and the subscript naming the source frame:
 
 $$
-\mathbf{x}_{P}=R_{P\leftarrow C}\mathbf{x}_{C}+\mathbf{t}_{P\leftarrow C}.
+{}^{P}\!\mathbf{x}
+  ={}^{P}\!R_C\,{}^{C}\!\mathbf{x}+{}^{P}\!\mathbf{t}_C.
 $$
 
-Here $P$ and $C$ denote parent and child frames. The direction $P\leftarrow C$
-means that child-frame coordinates are mapped into parent-frame coordinates;
-the subscript on a vector identifies its expression frame.
+Here $P$ and $C$ denote parent and child frames. The superscript on a vector
+identifies its expression frame. Thus a rotation mapping parent-expressed
+components into child-expressed components is written
+$ {}^{C}\!R_P$, as in
+$ {}^{C}\!\boldsymbol{\omega}={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega}$.
 
 The same convention is used for body poses in `Workspace::pose` and registered
 frame poses in `Workspace::frame_pose`. Body zero is the fixed root.
 
 `SpatialTransform<T>` is the Featherstone-style motion transform associated with
-that pose. For $X_{P\leftarrow C}=(R_{P\leftarrow C},t_{P\leftarrow C})$, it stores:
+that pose. For $ {}^{P}\!T_C=({}^{P}\!R_C,{}^{P}\!t_C)$, it stores:
 
 $$
-E_{C\leftarrow P}=R_{P\leftarrow C}^{T},
-\qquad r_{P\leftarrow C}=t_{P\leftarrow C}.
+{}^{C}\!R_P=({}^{P}\!R_C)^{T},
+\qquad {}^{P}\!r_C={}^{P}\!t_C.
 $$
 
 `apply_motion` maps a spatial motion represented in parent coordinates into the
 child coordinates:
 
 $$
-\boldsymbol{\omega}_{C}=E_{C\leftarrow P}\boldsymbol{\omega}_{P},
+{}^{C}\!\boldsymbol{\omega}
+  ={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega},
 \qquad
-\boldsymbol{v}_{C}=E_{C\leftarrow P}
-\left(\boldsymbol{v}_{P}-\boldsymbol{r}_{P\leftarrow C}\times
-\boldsymbol{\omega}_{P}\right).
+{}^{C}\!\mathbf{v}
+  ={}^{C}\!R_P
+\left({}^{P}\!\mathbf{v}-{}^{P}\!r_C\times
+{}^{P}\!\boldsymbol{\omega}\right).
 $$
 
 `apply_force_to_parent` performs the dual child-force to parent-force mapping.
@@ -127,9 +133,9 @@ This is why a separate spatial transform type is useful even though `SE3` is
 the user-facing pose type: dynamics propagation needs the motion and force
 actions, not only point-pose composition.
 
-`FrameModelView` stores a fixed frame attached to a body. Its `Xframe` maps
-spatial quantities from body coordinates into frame coordinates, and its
-associated pose is the frame-to-body transform. Adding frames does not add
+`FrameModelView` stores a fixed frame attached to a body. Its `Xframe` is
+$ {}^{F}\!X_B$, mapping spatial quantities from body coordinates into frame
+coordinates; its associated pose is $ {}^{B}\!T_F$. Adding frames does not add
 configuration or tangent coordinates.
 
 Spatial vectors use angular-first ordering everywhere:
@@ -265,7 +271,7 @@ length `nq()`, while `velocity_limits()` and `effort_limits()` have length
 configuration and `max()` for velocity/effort. `Workspace<T>` owns reusable
 scratch and results for one model:
 `Xup[i]` (the implementation storage for mathematical
-$X_{i\leftarrow p(i)}$), spatial velocities, accelerations, bias motions, forces, body poses,
+$ {}^{i}\!X_{p(i)}$), spatial velocities, accelerations, bias motions, forces, body poses,
 frame poses, frame-local velocities/accelerations, compact per-joint Jacobian
 columns, and articulated-body scratch. Construct it once and reuse it across
 configurations and time steps.

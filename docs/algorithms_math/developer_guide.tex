@@ -1,0 +1,1325 @@
+% Source-oriented implementation notebook.
+
+\section{How to use this notebook}
+\label{sec:developer-notebook}
+
+The reference chapters explain what the equations mean. This notebook explains
+how to preserve those meanings while changing the implementation. It is written
+for the moment when a new algorithm, joint type, backend, or optimization is
+being added. Start with the mathematical contract, identify the smallest set
+of state that can satisfy it, and only then choose storage and traversal.
+
+Every algorithm below uses the same template:
+
+\begin{enumerate}[leftmargin=2em]
+  \item semantic contract and frame convention;
+  \item reference or naive computation;
+  \item tree equations and invariants;
+  \item exact Articulus call dependency;
+  \item simplifications and hot path;
+  \item workspace ownership and output layout;
+  \item failure modes and verification tests.
+\end{enumerate}
+
+The notation in this notebook is deliberately unambiguous about frame
+expression. A superscript before a vector names the frame in which its
+components are written. A rotation with superscript $ {}^{C}$ and subscript
+$P$ maps components from $P$ to $C$:
+\begin{equation}
+  {}^{C}\!\boldsymbol{\omega}
+    ={}^{C}\!R_{P}\,{}^{P}\!\boldsymbol{\omega}.
+  \label{eq:guide-rotation-convention}
+\end{equation}
+The pose $ {}^{P}\!T_C$ maps points from child frame $C$ into parent frame $P$:
+\begin{equation}
+  {}^{P}\!\mathbf{x}
+    ={}^{P}\!R_C\,{}^{C}\!\mathbf{x}+{}^{P}\!\mathbf{t}_C.
+  \label{eq:guide-pose-convention}
+\end{equation}
+The spatial motion transform $ {}^{C}\!X_P$ maps parent-expressed motion to
+child-expressed motion. Thus a pose and its motion transform have opposite
+mapping directions in their names, because the former maps points while the
+latter maps the coordinates of a spatial motion.
+
+\subsection{The source map}
+
+The public headers are intentionally thin. They establish preconditions,
+invalidate or allocate the appropriate caches, and translate user-facing
+arrays into a context. The mathematical recursion lives below that boundary:
+
+\begin{center}
+\begin{tikzpicture}[
+  >=Latex,
+  box/.style={draw,rounded corners,align=center,minimum width=42mm,
+              minimum height=10mm,fill=blue!7},
+  arrow/.style={->,thick,blue!65!black},
+  every node/.style={font=\small}]
+  \node[box] (api) at (0,0) {public API wrapper\\validation and invalidation};
+  \node[box] (prep) at (0,-1.8) {kinematic preparation\\local transforms or poses};
+  \node[box] (ctx) at (0,-3.6) {typed context\\model + workspace views};
+  \node[box] (core) at (0,-5.4) {algorithm\_core recursion\\topological loops};
+  \node[box] (store) at (0,-7.2) {caller output and reusable cache};
+  \draw[arrow] (api)--(prep);
+  \draw[arrow] (prep)--(ctx);
+  \draw[arrow] (ctx)--(core);
+  \draw[arrow] (core)--(store);
+  \node[box] (simd) at (7,-3.6) {SIMD context\\packed independent lanes};
+  \node[box] (cuda) at (7,-5.4) {CUDA context\\environment-strided storage};
+  \draw[arrow,dashed] (ctx)--node[above]{same equations}(simd);
+  \draw[arrow,dashed] (ctx)--node[above]{same equations}(cuda);
+\end{tikzpicture}
+\end{center}
+
+The most important design rule is that a backend-specific optimization must not
+change the meaning of a quantity. If a CUDA kernel needs a different layout,
+the CUDA context supplies that layout. It must still expose the same parent,
+child, joint, transform, motion, force, and output semantics to the core.
+
+\subsection{Dimensions and index spaces}
+
+Let $N_b$ be the number of bodies including the fixed universe, $N_f$ the
+number of registered frames, $n_q$ the configuration dimension, and $n_v$ the
+total tangent dimension. For body $i$, let $n_{q,i}$ and $d_i=n_{v,i}$ be its
+configuration and tangent dimensions, with offsets $q_i$ and $v_i$. A fixed
+joint has $d_i=0$ and contributes no column to a Jacobian or mass matrix.
+
+There are four index spaces that are easy to confuse:
+
+\begin{center}
+\begin{tabular}{@{}p{0.22\linewidth}p{0.29\linewidth}p{0.37\linewidth}@{}}
+\toprule
+Index & Owner & Meaning\\
+\midrule
+body index $i$ & model & body-aligned arrays, topological order, parent lookup\\
+configuration index & $q$ & stored manifold coordinates; may differ from $n_v$\\
+tangent index $k$ & $v,a,\tau$ & generalized velocity, acceleration, force, and matrix columns\\
+frame index $f$ & model & fixed coordinate systems attached to bodies\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The model precomputes the offsets and the parent tangent offset. This is not
+just a convenience. In a hot loop, recovering a parent block by walking or
+recomputing a variable-length prefix would add branches and loads to every
+body. A body loop should be able to read
+\code{velocity\_index(body)}, \code{joint\_dimension(body)},
+\code{parent\_v\_index(body)}, and \code{parent\_dimension(body)} directly.
+
+\section{Model construction and static preprocessing}
+\label{sec:guide-model}
+
+\subsection{What belongs in the model}
+
+The model is immutable algorithm metadata. It contains the rooted tree,
+joint models, fixed zero-configuration placements, body inertias, gravity,
+frame descriptors, coordinate offsets, and numerical tolerances. The model is
+the right place for values that are independent of $q$, $v$, $a$, and $\tau$.
+The workspace is the right place for values that change during a call.
+
+For a body $i$ with parent $p(i)$, the fixed placement is the pose
+$ {}^{p(i)}\!T_i^{\mathrm{tree}}$. A joint configuration produces a pose
+$ {}^{i,\mathrm{joint}}\!T_i(q_i)$ in the joint convention. The implementation
+composes these into the current spatial motion transform:
+\begin{equation}
+  {}^{i}\!X_{p(i)}(q_i)
+    ={}^{i}\!X_{p(i)}^{\mathrm{tree}}
+      {}^{i}\!X_{p(i)}^{J}(q_i).
+  \label{eq:guide-xup-composition}
+\end{equation}
+The exact order is determined by the mapping direction, not by the visual
+order of names. A pose composition that maps $i$ into $p(i)$ is the dual
+geometric description of the same placement; it must not be substituted for a
+motion transform without the appropriate action.
+
+\subsection{Topology invariants}
+
+Model construction establishes the invariants on which every core loop relies:
+
+\begin{enumerate}[leftmargin=2em]
+  \item body zero is the fixed universe and has no parent;
+  \item every other parent index is smaller than its child index;
+  \item body-aligned arrays all have exactly $N_b$ entries;
+  \item joint and frame indices are stable after construction;
+  \item configuration and tangent offsets are contiguous in body insertion order;
+  \item children and descendants can be enumerated without rebuilding topology;
+  \item ancestor columns and subtree columns are precomputed when their
+    sparsity is used by an algorithm.
+\end{enumerate}
+
+The parent-before-child rule makes every forward recursion a simple increasing
+loop. The reverse loop is then a simple decreasing loop. This is preferable to
+an adjacency traversal in the hot path: the topological order is compact,
+deterministic, and friendly to scalar branch prediction, SIMD lane lockstep,
+and CUDA launch geometry.
+
+\subsection{Precomputed structural sparsity}
+
+Two lists are especially important. For body $i$, the ancestor-column list
+contains the generalized coordinates on the root-to-$i$ path. The subtree
+column list contains all columns belonging to the subtree rooted at $i$.
+They are represented by offset arrays, so the range for body $i$ is a half-open
+interval $[o_i,o_{i+1})$ into one flat integer array.
+
+These lists turn a structural statement into a memory operation. Instead of
+testing whether every one of $n_v$ columns is an ancestor of every body, an
+algorithm iterates the exact nonzero range. For a chain this does not remove
+the depth dependence; for a branched model it prevents sibling columns from
+entering each other's derivative, Jacobian, and composite-inertia work.
+
+\subsection{Why the model stores joint kind}
+
+Most joint subspaces are sparse in the six-dimensional spatial vector. A
+revolute joint has an angular component and zero linear component; a prismatic
+joint has a linear component and zero angular component; a fixed joint has no
+columns. The model records a \code{SubspaceKind} so a generic dot or inertia
+application can select a smaller exact formula:
+\begin{align}
+  S=\twist{s_\omega}{0}
+  &\quad\Longrightarrow\quad
+  S\cdot F=s_\omega\cdot n,\\
+  S=\twist{0}{s_v}
+  &\quad\Longrightarrow\quad
+  S\cdot F=s_v\cdot f,\\
+  S=\twist{s_\omega}{s_v}
+  &\quad\Longrightarrow\quad
+  S\cdot F=s_\omega\cdot n+s_v\cdot f.
+\end{align}
+This is an exact specialization. The generic six-term expression is the
+reference identity, while the typed expression is the hot path selected by
+static model metadata.
+
+\section{Forward kinematics and frames}
+\label{sec:guide-fk}
+
+\subsection{Pose recursion}
+
+Let $ {}^{p(i)}\!T_i(q_i)$ be the current parent-to-child pose mapping child
+coordinates into parent coordinates. World poses obey
+\begin{equation}
+  {}^{W}\!T_i
+    ={}^{W}\!T_{p(i)}\,{}^{p(i)}\!T_i(q_i),
+  \qquad {}^{W}\!T_0=\mathrm{identity}.
+  \label{eq:guide-fk}
+\end{equation}
+For a registered frame $F$ fixed to body $B$,
+\begin{equation}
+  {}^{W}\!T_F={}^{W}\!T_B\,{}^{B}\!T_F.
+  \label{eq:guide-frame-pose}
+\end{equation}
+
+The naive answer to every pose request is to compute all body poses and all
+frame poses. The API separates three scopes:
+
+\begin{enumerate}[leftmargin=2em]
+  \item body FK: all bodies, no registered frames;
+  \item frame update: all frames from already-current body poses;
+  \item combined FK: the two passes in sequence.
+\end{enumerate}
+
+This lets a controller that needs only a target body avoid loading every frame
+descriptor. It also lets a visualization path update frames without repeating
+joint composition.
+
+\subsection{Call dependency and code translation}
+
+The scalar call is conceptually:
+
+\begin{lstlisting}
+forward_kinematics(model, workspace, q, output)
+  invalidate_pose_dependents(workspace)
+  for body = 0 .. body_count - 1:
+    Xup[body] = compose_joint_transform(body, q)
+    if parent(body) >= 0:
+      pose[body] = pose[parent(body)] * joint_pose(body, q)
+    else:
+      pose[body] = joint_pose(body, q)
+  write_body_poses(output)
+\end{lstlisting}
+
+The actual core uses the transform representation for the dynamics-only pass
+and the pose representation for a pose request. This is a deliberate split:
+pose composition stores a rotation and origin useful to users, while dynamics
+composition stores $ {}^{C}\!R_P$ and a displacement useful to spatial motion
+and force actions.
+
+The target frame operation is one fixed composition:
+\begin{equation}
+  {}^{W}\!T_F={}^{W}\!T_B\,{}^{B}\!T_F,
+\end{equation}
+or, for motion at the frame origin,
+\begin{equation}
+  {}^{F}\!V_F={}^{F}\!X_B\,{}^{B}\!V_B.
+\end{equation}
+It does not update the all-frame cache unless the caller explicitly asks for
+the all-frame pass.
+
+\subsection{FK hot path}
+
+The hot path is one increasing body loop. The important simplifications are:
+
+\begin{itemize}[leftmargin=2em]
+  \item body order eliminates a queue or recursive function call;
+  \item fixed joints contribute a transform but no generalized block;
+  \item joint-specific constructors avoid a generic $4\times4$ matrix product;
+  \item output writing is separated from internal cache construction;
+  \item CUDA uses an iterative support-path helper for target FK so device code
+    never depends on host recursion.
+\end{itemize}
+
+The common bug here is a reversed translation. In $ {}^{P}\!T_C$, the vector
+$ {}^{P}\!\mathbf{t}_C$ is the child origin expressed in $P$. It is not the
+parent origin expressed in $C$. A test with a pure translation and identity
+rotation catches this before a full robot test does.
+
+\section{Spatial motion, velocity, and acceleration propagation}
+\label{sec:guide-motion}
+
+\subsection{Motion transform from the requested convention}
+
+Write the parent-to-child pose as
+\begin{equation}
+  {}^{P}\!T_C=({}^{P}\!R_C,{}^{P}\!\mathbf{t}_C),
+  \qquad
+  {}^{C}\!R_P=({}^{P}\!R_C)\transpose,
+  \qquad
+  {}^{P}\!\mathbf{r}_C={}^P\!\mathbf{t}_C.
+\end{equation}
+The motion transform is
+\begin{align}
+  {}^{C}\!\boldsymbol{\omega}
+    &={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega},\\
+  {}^{C}\!\mathbf{v}
+    &={}^{C}\!R_P\left({}^{P}\!\mathbf{v}
+      -{}^{P}\!\mathbf{r}_C\times{}^{P}\!\boldsymbol{\omega}\right),\\
+  {}^{C}\!V&={}^{C}\!X_P\,{}^{P}\!V.
+  \label{eq:guide-motion-transform}
+\end{align}
+In block form,
+\begin{equation}
+  {}^{C}\!X_P=
+  \begin{bmatrix}
+    {}^{C}\!R_P&0\\
+    -{}^{C}\!R_P[{}^{P}\!\mathbf{r}_C]_{\times}&{}^{C}\!R_P
+  \end{bmatrix}.
+\end{equation}
+
+Force transforms are dual to motion transforms under power invariance. If
+$F\cdot V$ is power, then
+\begin{equation}
+  {}^{P}\!F=({}^{C}\!X_P)\transpose{}^{C}\!F,
+  \qquad
+  {}^{P}\!F\cdot{}^{P}\!V
+  ={}^{C}\!F\cdot{}^{C}\!V.
+  \label{eq:guide-force-dual}
+\end{equation}
+This identity is a better test oracle than comparing individual signs: a wrong
+cross-product sign usually violates power immediately.
+
+\subsection{Velocity recursion}
+
+Let $S_i$ be the joint motion subspace in body $i$ coordinates and $v_i$ the
+generalized velocity block. The joint motion is
+\begin{equation}
+  {}^{i}\!V_{J_i}=S_i v_i.
+\end{equation}
+The body recursion is
+\begin{equation}
+  {}^{i}\!V_i={}^{i}\!X_{p(i)}\,{}^{p(i)}\!V_{p(i)}
+    +{}^{i}\!V_{J_i},
+  \qquad {}^{0}\!V_0=0.
+  \label{eq:guide-velocity}
+\end{equation}
+The bias acceleration is
+\begin{equation}
+  {}^{i}\!c_i={}^{i}\!V_i\times{}^{i}\!V_{J_i}.
+\end{equation}
+Acceleration then follows from
+\begin{equation}
+  {}^{i}\!A_i={}^{i}\!X_{p(i)}\,{}^{p(i)}\!A_{p(i)}+S_i a_i+{}^{i}\!c_i.
+  \label{eq:guide-acceleration}
+\end{equation}
+
+The code translation preserves the equation order: compose the parent motion,
+add the joint motion, compute $c$, and only then compute the acceleration.
+Computing $c$ from the parent velocity instead of the complete body velocity
+is a common but subtle error for multi-DoF or offset joints.
+
+\begin{lstlisting}
+for (int body = 0; body < context.body_count(); ++body) {
+    const int parent = context.parent(body);
+    const Motion parent_v = parent >= 0 ? context.velocity(parent) : Motion{};
+    const Motion joint_v = context.joint_motion(body);
+    context.velocity(body) = context.xup(body).apply_motion(parent_v) + joint_v;
+    context.c(body) = cross_motion(context.velocity(body), joint_v);
+}
+
+for (int body = 0; body < context.body_count(); ++body) {
+    const int parent = context.parent(body);
+    const Motion parent_a = parent >= 0 ? context.acceleration(parent) : root_a;
+    context.acceleration(body) = context.xup(body).apply_motion(parent_a)
+        + context.joint_motion_acceleration(body) + context.c(body);
+}
+\end{lstlisting}
+
+For a world-output request, Articulus rotates the angular and linear blocks to
+world axes but retains the target origin. That is not the same as translating
+the motion to the world origin; doing the latter would introduce an additional
+lever-arm term.
+
+\section{Jacobians}
+\label{sec:guide-jacobian}
+
+\subsection{Definition}
+
+For a target body or frame $T$, the geometric Jacobian satisfies
+\begin{equation}
+  {}^{T}\!V_T=J_T(q)v.
+  \label{eq:guide-jacobian-definition}
+\end{equation}
+Column $k$ is nonzero exactly when joint coordinate $k$ lies on the target's
+support path. For joint $j$ and coordinate column $k$,
+\begin{equation}
+  {}^{T}\!J_{T,k}={}^{T}\!X_j\,{}^{j}\!S_{j,k},
+  \qquad j=b(k).
+  \label{eq:guide-jacobian-column}
+\end{equation}
+
+\subsection{Naive full-tree construction}
+
+A mathematically obvious implementation would build every body pose, build a
+$6\times n_v$ Jacobian for every body, and then transform the selected body to
+the selected target. That is useful as a reference oracle but wastes both
+memory and work when a caller wants one end-effector. It also encourages an
+incorrect assumption that every body needs every column.
+
+The target implementation computes only the support path. It first composes
+the target body pose or local transforms, then walks from target toward the
+root while carrying a spatial motion column. The full Jacobian cache follows a
+different contract: it stores one world-expressed subspace block per body and
+joint column, so later target queries transform only the requested support path.
+
+\subsection{Call dependency}
+
+The workspace-only path requires current body poses because it uses them to
+form $ {}^{T}\!X_j$. The overload receiving $q$ computes a target support path
+and does not promise a complete body-pose cache. Conceptually:
+
+\begin{lstlisting}
+body_jacobian(model, workspace, target, output, reference)
+  require body poses (or use the q overload)
+  clear 6 * nv output entries
+  target_from_world = inverse(world_pose(target))
+  for body = target; body >= 0; body = parent(body):
+    for column in joint columns(body):
+      J_column = transform_to_target(target_from_world, world_joint_column(body,column))
+      if reference == World:
+        rotate_axes_only(J_column, world_rotation(target))
+      output[6 * global_column + row] = J_column[row]
+\end{lstlisting}
+
+The loop writes zeros for unrelated branches. This is a semantic requirement,
+not just a cosmetic output choice: callers may reuse an output buffer.
+
+\subsection{Reference-frame conversion}
+
+Local output uses target axes and target origin. World output uses world axes
+and the same target origin. If $ {}^{W}\!R_T$ is the target rotation, then
+\begin{equation}
+  {}^{W}\!J_{T,k}=
+  \twist{{}^{W}\!R_T\,{}^{T}\!\omega_k}
+        {{}^{W}\!R_T\,{}^{T}\!v_k}.
+  \label{eq:guide-world-jacobian}
+\end{equation}
+The absence of a world-origin shift is intentional and matches the velocity
+API. A test that compares $Jv$ with a body velocity must use the same origin
+and axes on both sides.
+
+\subsection{Jacobian hot paths}
+
+The hot paths are determined by query scope:
+
+\begin{itemize}[leftmargin=2em]
+  \item one target: one support path, one transform per ancestor column;
+  \item all bodies: one compact world column per joint, then target-path
+    transforms as requested;
+  \item one frame: body Jacobian plus one fixed frame transform;
+  \item SIMD/CUDA: the same support-path loop evaluated for independent lanes.
+\end{itemize}
+
+Do not replace the compact cache with a full $6N_b\times n_v$ dense array
+without measuring the model class. That array is easy to reason about, but it
+stores zeros for branches and consumes bandwidth that target queries do not
+use.
+
+\section{RNEA: inverse dynamics}
+\label{sec:guide-rnea}
+
+\subsection{Contract and reference mechanics}
+
+RNEA computes generalized force from $(q,v,a)$:
+\begin{equation}
+  \tau=\tau(q,v,a;g,F_{\mathrm{ext}}).
+\end{equation}
+For body $i$, with spatial inertia $ {}^{i}\!I_i$,
+\begin{align}
+  {}^{i}\!h_i&={}^{i}\!I_i\,{}^{i}\!V_i,\\
+  {}^{i}\!F_i&={}^{i}\!I_i\,{}^{i}\!A_i
+    +{}^{i}\!V_i\times^*{}^{i}\!h_i-{}^{i}\!F_{\mathrm{ext},i},\\
+  \tau_i&=S_i\transpose{}^{i}\!F_i.
+  \label{eq:guide-rnea-body}
+\end{align}
+The reverse accumulation is
+\begin{equation}
+  {}^{p(i)}\!F_{p(i)}\mathrel{+}={}^{p(i)}\!X_i^*\,{}^{i}\!F_i,
+  \qquad {}^{p(i)}\!X_i^*=({}^{i}\!X_{p(i)})\transpose.
+  \label{eq:guide-rnea-propagation}
+\end{equation}
+
+The root acceleration is chosen so gravity appears as an inertial acceleration.
+For a fixed root with world gravity $g$, the conventional choice is
+$ {}^{0}\!A_0=\twist{0}{-g}$. This lets the same body equations handle gravity
+without adding a special force term to every body.
+
+\subsection{Call dependency and code path}
+
+The scalar wrapper performs the following sequence:
+
+\begin{enumerate}[leftmargin=2em]
+  \item invalidate body-derived outputs;
+  \item compute local joint transforms from $q$;
+  \item construct a \code{DynamicsContext};
+  \item run \code{forward\_velocities};
+  \item run \code{forward\_accelerations};
+  \item run \code{initialize\_rnea\_forces};
+  \item run the reverse force/torque loop;
+  \item write the generalized $\tau$ array.
+\end{enumerate}
+
+The dynamics-only preparation is crucial. RNEA needs local spatial transforms,
+not world poses. Computing all poses first would be correct but adds rotation,
+translation, and cache writes that never enter the force recursion.
+
+\begin{lstlisting}
+forward_velocities(context);
+forward_accelerations(context, root_acceleration);
+initialize_rnea_forces(context);  // I*A + V x* (I*V) - F_external
+
+for (int body = context.body_count() - 1; body >= 0; --body) {
+    const Force force = context.force(body);
+    store_joint_torque(body, dot_joint_subspace_force(body, force));
+    const int parent = context.parent(body);
+    if (parent >= 0)
+        context.force(parent) += context.xup(body).apply_force_to_parent(force);
+}
+\end{lstlisting}
+
+\subsection{Why the spatial form is fast}
+
+A naive inverse dynamics implementation could assemble a global constrained
+system, differentiate a potential energy, and solve for all body reactions.
+That formulation exposes general constraints, but for a tree it repeatedly
+reconstructs information the recursive Newton--Euler equations already carry.
+Articulus instead uses fixed-size six-vectors and a single reverse body pass.
+
+The hot path relies on four exact reductions:
+
+\begin{enumerate}[leftmargin=2em]
+  \item joint velocity and acceleration are small subspace products, not
+    global matrix products;
+  \item inertia application is a compact spatial operation;
+  \item external forces are transformed only once into the recursion direction;
+  \item joint torque is a typed six-dimensional dot product.
+\end{enumerate}
+
+External wrenches are stored and accepted in each body's own coordinates. A
+positive applied wrench reduces the internal wrench required from the joint.
+Transforming user forces at the API boundary would be wrong because the body
+orientation is a $q$-dependent quantity and the core must transform the force
+with the same $ {}^{p(i)}\!X_i^*$ used for internal accumulation.
+
+\subsection{RNEA verification}
+
+Use four independent checks:
+
+\begin{itemize}[leftmargin=2em]
+  \item one-joint analytic systems for gravity, inertia, and sign;
+  \item power duality for every motion/force transform;
+  \item finite differences of kinetic energy for the mass contribution;
+  \item parity among scalar, SIMD, CUDA, and a trusted reference library.
+\end{itemize}
+
+The most valuable regression is a branched robot with a nonzero wrench on a
+deep child. It catches reversed force transforms and accidental sibling
+accumulation that a chain-only test can miss.
+
+\section{ABA: forward dynamics}
+\label{sec:guide-aba}
+
+\subsection{The elimination problem}
+
+RNEA can be viewed as an affine function of joint accelerations:
+\begin{equation}
+  \tau=M(q)a+h(q,v,g,F_{\mathrm{ext}}).
+  \label{eq:guide-dynamics-affine}
+\end{equation}
+A naive forward dynamics algorithm would construct $M$, construct $h$, and
+solve the dense $n_v\times n_v$ system. The cost is cubic in the number of
+coordinates and ignores the tree factorization hidden in the mechanics.
+
+ABA performs the elimination on the tree. The articulated inertia $I_i^A$ and
+bias force $p_i^A$ summarize the entire subtree below body $i$. Initially,
+\begin{align}
+  I_i^A&=I_i,\\
+  p_i^A&={}^{i}\!V_i\times^*(I_i{}^{i}\!V_i)-{}^{i}\!F_{\mathrm{ext},i}.
+\end{align}
+
+For a joint with subspace $S$, define
+\begin{align}
+  U&=I^A S, & D&=S\transpose U=S\transpose I^A S,\\
+  u&=\tau-S\transpose p^A.
+  \label{eq:guide-aba-joint}
+\end{align}
+The eliminated quantities are
+\begin{align}
+  \bar I^A&=I^A-U D^{-1}U\transpose,\\
+  \bar p^A&=p^A+\bar I^A c+U D^{-1}u.
+  \label{eq:guide-aba-reduction}
+\end{align}
+They are transformed and accumulated into the parent.
+
+\subsection{Scalar, multi-DoF, and fixed-joint paths}
+
+For $d=1$, $D$ is a scalar. The implementation computes one reciprocal and a
+rank-one reduction. For $d>1$, $D$ is a small joint-space matrix, at most the
+dimension supported by the joint model, and the implementation factors it with
+Cholesky. A fixed joint has $d=0$ and simply folds its articulated quantities
+to the parent. These are three semantic cases, not three algorithms:
+\begin{equation}
+  D^{-1}u=\begin{cases}
+    u/D,&d=1,\\
+    \operatorname{chol\_solve}(D,u),&d>1,\\
+    0,&d=0\text{ (no joint solve)}.
+  \end{cases}
+\end{equation}
+
+The scalar path matters disproportionately. Most ordinary robot joints are
+one-DoF, so replacing it with a general dynamic matrix object adds loops,
+temporary storage, and factorization overhead to nearly every body. The small
+matrix path remains available for spherical and free joints.
+
+\subsection{Backward and forward passes}
+
+The backward pass is a leaf-to-root elimination. The forward pass recovers
+accelerations from root to leaves:
+\begin{align}
+  {}^{i}\!A_i^{\mathrm{lock}}&={}^{i}\!X_{p(i)}{}^{p(i)}\!A_{p(i)}+{}^{i}\!c_i,\\
+  a_i&=D_i^{-1}\left(u_i-U_i\transpose{}^{i}\!A_i^{\mathrm{lock}}\right),\\
+  {}^{i}\!A_i&={}^{i}\!A_i^{\mathrm{lock}}+S_i a_i.
+  \label{eq:guide-aba-forward}
+\end{align}
+
+\begin{lstlisting}
+forward_velocities(context);
+initialize_aba(context);
+for (int body = last; body >= 0; --body) {
+    factor_joint_space_inertia(body);       // D and D^{-1} action
+    reduce_articulated_inertia(body);       // rank-one or small Cholesky block
+    fold_reduced_child_to_parent(body);
+}
+for (int body = 0; body < context.body_count(); ++body) {
+    const Motion locked = xup(body).apply_motion(parent_acceleration) + c(body);
+    const JointAcceleration aj = solve_joint(body, tau(body), locked);
+    acceleration(body) = locked + subspace(body) * aj;
+}
+\end{lstlisting}
+
+The forward pass must use the factors saved by the backward pass. Refactoring
+$D$ during the forward pass is mathematically harmless but defeats one of the
+main benefits of ABA. The fused derivative algorithm depends on this same
+fact: it consumes articulated inertias and factors already produced by ABA.
+
+\subsection{Failure semantics}
+
+The joint-space inertia must be positive definite for a physically valid
+articulated body. A nonfinite or nonpositive scalar $D$ and a failed Cholesky
+factorization are explicit failures. Scalar APIs fill the acceleration with
+NaNs before reporting the error; SIMD marks only failed lanes as invalid; CUDA
+follows the device failure policy and the wrapper reports the operation as
+failed. This prevents a caller from accidentally consuming stale workspace
+values after an ill-conditioned model or invalid configuration.
+
+\section{CRBA: the joint-space mass matrix}
+\label{sec:guide-crba}
+
+\subsection{Definition and two derivations}
+
+The mass matrix is the coefficient of acceleration in inverse dynamics:
+\begin{equation}
+  \tau=M(q)a+h(q,v,g,F_{\mathrm{ext}}).
+\end{equation}
+It is symmetric positive definite for a valid independent model. A naive
+implementation evaluates RNEA once per coordinate with unit acceleration. That
+costs roughly $n_v$ complete tree traversals and creates unnecessary velocity,
+force, and bias work.
+
+The classical CRBA instead forms composite rigid-body inertias:
+\begin{equation}
+  {}^{i}\!I_i^c={}^{i}\!I_i
+   +\sum_{j\in\mathrm{children}(i)}
+     ({}^{j}\!X_i)\transpose{}^{j}\!I_j^c{}^{j}\!X_i.
+  \label{eq:guide-composite}
+\end{equation}
+For the joint subspace $S_i$, let $F_i=I_i^cS_i$. Then
+\begin{equation}
+  M_{ii}=S_i\transpose F_i.
+\end{equation}
+For an ancestor joint $j$ of $i$, carry $F_i$ from body $i$ toward $j$ with
+dual force transforms and project:
+\begin{equation}
+  M_{ji}=S_j\transpose F_i,
+  \qquad M_{ij}=M_{ji}.
+  \label{eq:guide-crba-entry}
+\end{equation}
+
+\subsection{Current world-frame implementation}
+
+The current selected scalar CRBA path uses world-frame quantities and a compact
+physical inertia representation. First compute world poses and transform each
+body inertia to the world frame. Represent an inertia at the world origin by
+mass $m$, first moment $h=m c$, and origin inertia $I_o$. For a world spatial
+motion $V=(\omega,v)$,
+\begin{equation}
+  I^c_W V=\twist{I_o\omega+h\times v}{m v-h\times\omega}.
+  \label{eq:guide-rigid-inertia}
+\end{equation}
+The composite merge is then an addition of physical quantities, with the
+parallel-axis shift applied when a child is expressed at the parent origin.
+This avoids repeatedly multiplying dense $6\times6$ matrices.
+
+The implementation computes one world joint column $S_{W,k}$ per joint,
+applies each composite inertia to the own joint columns, and uses the explicit
+ancestor-column list to write symmetric entries. The exact operation is a
+six-dimensional power product:
+\begin{equation}
+  M_{jk}=S_{W,j}\cdot(I_W^cS_{W,k}),
+  \qquad j\in\operatorname{ancestors}(k)\cup\{k\}.
+  \label{eq:guide-world-crba}
+\end{equation}
+
+This is a deliberate convention inside the implementation, not a change to
+the matrix. World expressions allow contributions from different bodies to be
+added without inserting a frame transform at each pair. The ancestor list
+preserves the tree sparsity. The compact inertia preserves the physical
+structure. Together they reduce both memory traffic and arithmetic while
+retaining the same $M$.
+
+\subsection{Hot path and storage}
+
+The CRBA hot path has three phases:
+
+\begin{enumerate}[leftmargin=2em]
+  \item forward world pose and world subspace preparation;
+  \item leaves-to-root composite inertia merge;
+  \item ancestor-restricted force projection and symmetric matrix writes.
+\end{enumerate}
+
+The matrix is row-major. The composite inertia and per-column force buffers
+are workspace-owned and reused. No temporary vector of vectors is created per
+body. Subspace kinds specialize the inertia action: a revolute column needs
+the torque and force terms associated with its angular block, while a
+prismatic column can skip the angular contribution.
+
+The complexity is depth-dependent. A chain performs a long ancestor walk for
+many columns; a branched tree stops each walk at its branch point. This is why
+CRBA should be benchmarked separately from RNEA and ABA even though all three
+are linear-time-looking tree algorithms in informal descriptions.
+
+\subsection{Checks}
+
+The indispensable checks are
+\begin{align}
+  M&\approx M\transpose,\\
+  x\transpose Mx&>0\quad\text{for nonzero test vectors }x,\\
+  \operatorname{rnea}(q,0,a)-\operatorname{rnea}(q,0,0)&\approx Ma.
+\end{align}
+The last identity is especially useful because it tests the mass matrix against
+the actual force recursion without requiring a second implementation of
+inertia placement.
+
+\section{Direct inverse mass matrix}
+\label{sec:guide-minv}
+
+\subsection{Why not invert CRBA's dense matrix}
+
+The public \code{mass\_matrix\_inverse} operation returns the dense matrix
+$M^{-1}$, but it does not first call CRBA and a generic dense inverse. That
+would perform the expensive depth-dependent matrix construction and then pay a
+second dense factorization. Instead, it reuses the elimination structure of
+ABA while removing all terms that do not belong to the position-only mass map.
+
+Set velocity, bias, and external-force terms aside. The backward pass needs
+only articulated inertias, $U$, and the joint-space factors $D^{-1}$. The
+resulting operation is a factorized application of $M^{-1}$ to every unit
+coordinate vector, organized so the tree work is shared.
+
+\subsection{Three passes}
+
+The implementation has three conceptual passes:
+
+\begin{enumerate}[leftmargin=2em]
+  \item position-only ABA preparation and backward elimination;
+  \item leaf-to-root propagation of world force columns;
+  \item root-to-leaf correction for ancestor and sibling coupling.
+\end{enumerate}
+
+The first pass is the same $D$ factorization as ABA but omits $c$, $p^A$,
+$u$, and all velocity-dependent work. In the second pass, each joint's own
+block uses its stored $D^{-1}$. Descendant columns are propagated through the
+already-computed $U D^{-1}$ factors. The third pass accounts for the fact
+that $M^{-1}$ is dense across sibling subtrees.
+
+That final fact explains the otherwise surprising dense scratch array. The
+mass matrix itself has ancestor structure during the force walk, but its
+inverse has fill-in between branches. Trying to store only ancestor entries in
+the Minv workspace would either lose sibling corrections or require an
+additional indirect reconstruction. A dense $N_j\times n_v$ scratch with
+explicit row-major indexing is the predictable choice.
+
+\subsection{Verification}
+
+Check both products:
+\begin{equation}
+  MM^{-1}\approx I,
+  \qquad M^{-1}M\approx I,
+\end{equation}
+and compare the acceleration from ABA with
+\begin{equation}
+  a=M^{-1}(\tau-h).
+\end{equation}
+Use a branched model for the sibling-fill test. A chain can pass while an
+incorrectly sparse inverse silently drops cross-branch terms.
+
+\section{Analytical derivatives}
+\label{sec:guide-derivatives}
+
+\subsection{RNEA derivative contract}
+
+The derivative API returns dense row-major matrices
+\begin{equation}
+  \frac{\partial\tau}{\partial q},
+  \qquad
+  \frac{\partial\tau}{\partial v},
+  \qquad
+  \frac{\partial\tau}{\partial a}=M.
+\end{equation}
+The last equality is a structural identity, so the derivative implementation
+does not recompute it through a second sensitivity recursion. The configuration
+perturbation uses the same right/body-local tangent convention as manifold
+integration and the motion subspaces are configuration-independent in the
+joint model.
+
+\subsection{World-frame derivation}
+
+The derivative recursion is evaluated in the world frame. Let $s_k$ be the
+world joint column for coordinate $k$, $b(k)$ its body, and $p_k$ that body's
+parent. For a body $i$ below coordinate $k$'s body, the source derivation uses
+\begin{align}
+  \frac{\partial s_j}{\partial q_k}&=s_k\times s_j,\\
+  \frac{\partial v_i}{\partial q_k}
+    &=s_k\times(v_i-v_{p_k}),\\
+  \frac{\partial a_i}{\partial q_k}
+    &=s_k\times(a_i-a_{p_k})
+      -(s_k\times v_{p_k})\times(v_i-v_{p_k}),\\
+  \frac{\partial v_i}{\partial v_k}&=s_k,\\
+  \frac{\partial a_i}{\partial v_k}
+    &=s_k\times(v_i-v_{p_k}-v_{b(k)}).
+\end{align}
+
+Rigidly rotating terms cancel between the derivative of the joint subspace and
+the derivative of the force projection. What remains can be written with
+per-body matrices and per-coordinate vectors. Define
+\begin{equation}
+  C_i=B_i-I_i[v_i\times],
+\end{equation}
+where $B_i$ is the velocity-dependent spatial operator. Subtree accumulation
+then yields for a coordinate $k$ at or above body $j$:
+\begin{align}
+  \frac{\partial\tau_j}{\partial q_k}
+    &=F_j\cdot c_{0,k}+G_j\cdot\delta v_k,\\
+  \frac{\partial\tau_j}{\partial v_k}
+    &=G_j\cdot s_k-F_j\cdot e_k.
+  \label{eq:guide-rnea-derivative-entry}
+\end{align}
+The implementation stores transposed six-by-six matrices so the required
+operation is a cache-friendly fixed-size multiply rather than a generic matrix
+transpose at every entry.
+
+For $k$ below $j$, only the subtree rooted at $b(k)$ contributes. This is why
+the ancestor list and subtree accumulation are essential: a full $n_v$ by
+$N_b$ sensitivity table would contain mostly structural zeros.
+
+\subsection{Fused ABA derivatives}
+
+The acceleration derivatives follow the chain rule
+\begin{align}
+  \frac{\partial a}{\partial\tau}&=M^{-1},\\
+  \frac{\partial a}{\partial q}
+    &=-M^{-1}\frac{\partial\tau}{\partial q},\\
+  \frac{\partial a}{\partial v}
+    &=-M^{-1}\frac{\partial\tau}{\partial v}.
+\end{align}
+Calling ABA, RNEA derivatives, and Minv independently is correct but repeats
+forward traversals and the articulated backward factorization. The fused path
+therefore:
+
+\begin{enumerate}[leftmargin=2em]
+  \item runs velocity propagation and ABA initialization;
+  \item runs ABA backward and keeps $I^A,U,D$ factors;
+  \item runs ABA forward and keeps the resulting $v,a$;
+  \item initializes RNEA forces and runs only the world derivative passes;
+  \item fills Minv from the already-produced articulated quantities;
+  \item applies the derivative chain rule using ancestor-restricted rows.
+\end{enumerate}
+
+The fusion is a real dependency optimization, not a numerical approximation.
+The quantities reused are exactly those with identical definitions in the
+separate algorithms.
+
+\section{Call graphs and ownership rules}
+\label{sec:guide-call-graphs}
+
+\subsection{Public-to-core dependency table}
+
+\begin{center}
+\small
+\begin{longtable}{@{}p{0.23\linewidth}p{0.31\linewidth}p{0.31\linewidth}@{}}
+\toprule
+Public operation & Preparation & Core passes\\
+\midrule
+\endhead
+\code{forward\_kinematics} & q validation and pose invalidation & body pose recursion\\
+\code{update\_frames} & require body poses & fixed frame pose pass\\
+\code{forward\_velocities} & local transforms from $q$ & forward velocity recursion\\
+\code{forward\_accelerations} & local transforms and velocities & forward acceleration recursion\\
+\code{body\_jacobian} & poses or target support path & clear, path transform, reference conversion\\
+\code{rnea} & local transforms and context & forward $V$, forward $A$, force init, reverse forces\\
+\code{aba} & local transforms and context & forward $V$, ABA backward, ABA forward\\
+\code{crba} & world pose and world subspaces & compact composite merge, ancestor projection\\
+\code{mass\_matrix\_inverse} & local transforms and position-only context & ABA position-only, three Minv passes\\
+\code{rnea\_derivatives} & RNEA primal quantities and world conversion & derivative forward and reverse passes\\
+\code{aba\_derivatives} & fused ABA quantities & derivative passes plus Minv and chain rule\\
+\bottomrule
+\end{longtable}
+\end{center}
+
+\section{Workspace architecture and cache contracts}
+\label{sec:guide-workspace}
+
+\subsection{One workspace, many algorithms}
+
+The workspace is reusable scratch, not a second model and not a persistent
+simulation state. It owns arrays such as
+\begin{center}
+\begin{tabular}{@{}p{0.28\linewidth}p{0.29\linewidth}p{0.31\linewidth}@{}}
+\toprule
+Family & Representative fields & Used by\\
+\midrule
+kinematics & \code{Xup}, \code{pose}, \code{frame\_pose} & FK, frames, Jacobians\\
+motion & \code{v}, \code{a}, \code{c} & kinematics, RNEA, ABA\\
+force & \code{f} & RNEA, derivative passes\\
+Jacobian & \code{joint\_jacobian} & full-tree and target Jacobians\\
+ABA & articulated inertia, $U$, bias, factors, $u$ & ABA and fused derivatives\\
+CRBA & composite inertia, subtree forces, column lists & CRBA\\
+Minv & world transforms, $U D^{-1}$, dense scratch & inverse mass matrix\\
+derivatives & world matrices and per-coordinate vectors & $\partial\tau/\partial q$, $\partial\tau/\partial v$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The single workspace reduces allocation and enables fused algorithms. It also
+means that APIs must document what they invalidate. A dynamics call may reuse
+the local transforms and overwrite the motion/force scratch. A target frame
+query may write only one output and deliberately leave unrelated frame-cache
+entries unavailable.
+
+\subsection{Validity rules}
+
+The useful mental model is a dependency graph, not a collection of booleans:
+
+\begin{center}
+\begin{tikzpicture}[
+  >=Latex,
+  box/.style={draw,rounded corners=2pt,align=center,minimum width=28mm,
+              minimum height=10mm,inner sep=2pt,fill=white},
+  input/.style={box,fill=blue!7},
+  cache/.style={box,fill=green!10},
+  output/.style={box,fill=orange!12},
+  group/.style={draw,rounded corners=5pt,thick,inner sep=0pt},
+  group label/.style={font=\scriptsize\bfseries,anchor=west},
+  flow/.style={->,very thick,blue!65!black},
+  shared/.style={->,thick,dashed,gray!70!black},
+  label/.style={font=\scriptsize,fill=white,inner sep=1pt,text=blue!55!black},
+  every node/.style={font=\small}]
+  % The three regions separate inputs, reusable cache state, and query scratch.
+  % They are drawn first so that the node boxes remain visually prominent.
+  \draw[group,fill=blue!3] (-1.60,2.15) rectangle (1.60,-2.05);
+  \draw[group,fill=green!3] (2.25,2.15) rectangle (8.95,-2.05);
+  \draw[group,fill=orange!3] (9.55,2.15) rectangle (12.55,-2.05);
+  \node[group label,text=blue!55!black] at (-1.40,1.95) {inputs};
+  \node[group label,text=green!45!black] at (2.45,1.95) {reusable geometry and kinematics};
+  \node[group label,text=orange!65!black] at (9.75,1.95) {derived workspaces};
+
+  \node[input] (model) at (0,1.25) {static model\\topology and\\joint data};
+  \node[input] (q) at (0,0.05) {$q$\\configuration};
+  \node[input] (va) at (0,-1.35) {$v,\ a$\\motion inputs};
+
+  \node[cache] (x) at (4.0,0.05) {local motion\\transforms\\$ {}^{i}\!X_{p(i)}$};
+  \node[cache] (pose) at (7.45,0.05) {body poses\\$ {}^{W}\!T_i$};
+  \node[cache] (motion) at (4.0,-1.35) {body motion\\$ {}^{i}\!V_i$};
+  \node[cache] (accel) at (7.45,-1.35) {body acceleration\\$ {}^{i}\!A_i$};
+
+  \node[output] (jac) at (11.05,0.05) {target\\Jacobian\\$ {}^{T}\!J$};
+  \node[output] (dyn) at (11.05,-1.35) {dynamics\\workspace\\forces, ABA,\\CRBA};
+
+  \draw[flow] (q) -- (x);
+  \draw[flow] (x) -- (pose);
+  \draw[flow] (x) -- (motion);
+  \draw[flow] (va) -- (motion);
+  \draw[flow] (motion) -- (accel);
+  \draw[flow] (pose) -- (jac);
+  \draw[flow] (motion) -- (dyn);
+  \draw[flow] (accel) -- (dyn);
+
+  % Static metadata is shared by every workspace, while a direct q-to-query
+  % edge denotes a support-path query that need not materialize every cache.
+  \draw[shared] (model.east) to[bend left=18] (x.north west);
+  \draw[shared] (q) to[bend left=22] node[label,above] {support path} (jac);
+\end{tikzpicture}
+\end{center}
+
+Changing $q$ invalidates transforms, poses, motions, accelerations, Jacobians,
+and dynamics values. Changing $v$ leaves poses valid but invalidates velocity,
+acceleration, bias, force, and derivative values. Changing $a$ invalidates
+RNEA force and torque results but not geometry. Changing a requested output
+reference frame changes only the representation of the result, not the
+underlying local cache.
+
+The wrapper should establish the minimum prerequisite rather than always
+calling full FK. Dynamics calls use \code{compute\_dynamics\_kinematics} to
+produce local transforms without materializing world body poses. A world pose
+query uses \code{forward\_kinematics}; a target Jacobian can use a support-path
+pass. This separation is the difference between a minimal algorithm and a
+convenience composition that happens to be correct.
+
+\subsection{Storage layout}
+
+Scalar storage is body-major and contiguous. A six-vector is angular-first:
+\begin{equation}
+  V=\twist{\omega}{v},\qquad F=\twist{n}{f}.
+\end{equation}
+Jacobian outputs are $6\times n_v$ column-major because each joint column is
+a spatial motion. Dense matrices such as $M$, $M^{-1}$, and derivative outputs
+are row-major because row access is used by callers and by the matrix products
+in the derivative chain rule.
+
+For a SIMD batch, a lane represents one independent robot. Coordinates are
+usually coordinate-major with robot/environment fastest, while unpacked body
+and frame outputs are body/frame-major with robot fastest:
+\begin{equation}
+  \code{value}[\text{body}\cdot B+\text{robot}].
+\end{equation}
+The layout is chosen so one core loop reads the same body quantity for many
+robots. It is not chosen to make one robot's six coordinates adjacent.
+
+\section{Configuration and manifold algorithms}
+\label{sec:guide-configuration}
+
+\subsection{Contract}
+
+Configuration operations are stateless with respect to the workspace. They
+operate on a product manifold and map between configuration and tangent
+coordinates. The central operations are
+\begin{align}
+  q_+&=\operatorname{integrate}(q,\delta),\\
+  \Delta&=\operatorname{difference}(q_1,q_2),\\
+  q(\alpha)&=\operatorname{interpolate}(q_1,q_2,\alpha).
+\end{align}
+For Euclidean joints these reduce to addition, subtraction, and affine
+interpolation. For rotations and free poses they use the corresponding group
+exponential and logarithm.
+
+\subsection{Naive implementation and chosen implementation}
+
+A naive implementation would flatten every joint into a large ambient vector,
+apply a generic matrix exponential, normalize every possible representation,
+and use one finite-difference step to define every tangent operation. This is
+slow and, more importantly, wrong for quaternion or $\SE(3)$ coordinates:
+ambient subtraction is not the local group difference and quaternion storage
+has one redundant direction.
+
+The actual implementation dispatches per joint model. Each joint supplies
+\code{integrate\_joint}, \code{difference\_joint},
+\code{interpolate\_joint}, and related operations. The outer loop only copies
+the resulting block to the model's global offset. No workspace is needed,
+because there is no reusable tree intermediate.
+
+For a rotation, the local convention is a right/body perturbation. If $R$ is
+the current orientation and $\delta$ is a tangent vector,
+\begin{equation}
+  R_+=R\,\Exp([\delta]_{\times}),
+  \qquad
+  \delta=\log(R_1^{-1}R_2).
+  \label{eq:guide-right-rotation}
+\end{equation}
+This convention is shared by configuration differences and analytical
+derivatives. Changing it in only one operation would silently rotate the
+meaning of Jacobian and derivative columns.
+
+\subsection{Numerical hot paths}
+
+The small-angle branch uses series expansions because direct expressions such
+as $(1-\cos\theta)/\theta^2$ lose digits through cancellation. The near-$\pi$
+branch chooses a stable axis from the largest diagonal or antisymmetric
+component. SIMD uses lane-wise masks so a small-angle lane can take its series
+branch while another lane uses the regular formula. A branchless blend is
+preferred where it does not evaluate a dangerous expression before selection.
+
+For a new manifold joint, add the scalar implementation first, then the SIMD
+counterpart, and test the operations against group identities:
+\begin{align}
+  \operatorname{integrate}(q,0)&\approx q,\\
+  \operatorname{difference}(q,q)&\approx0,\\
+  \operatorname{integrate}(q,\operatorname{difference}(q,q'))&\approx q',\\
+  \operatorname{distance}(q,q')&=\operatorname{distance}(q',q)
+  \quad\text{when the chosen metric is symmetric.}
+\end{align}
+
+\section{Ownership, backends, and extension}
+\label{sec:guide-ownership-backends}
+
+\subsection{Ownership and aliasing}
+
+Inputs such as $q,v,a,\tau$ are caller-owned and read-only during a normal
+algorithm call. Outputs are caller-owned and written according to the API's
+layout. The workspace is library-owned scratch and may be overwritten by a
+later operation. A workspace must not be used concurrently by overlapping
+calls unless the caller provides external synchronization and an independent
+workspace per concurrent operation.
+
+This rule is particularly important for batch backends. A \code{Batch} owns
+device or packed state, but a target query can invalidate or overwrite the
+selected cache entry. Downloading a result does not make a later algorithm
+call safe to overlap with the original call; synchronization belongs at the
+backend boundary.
+
+\section{Backend translation: scalar, SIMD, and CUDA}
+\label{sec:guide-backends}
+
+\subsection{One core, three value types}
+
+The internal context abstraction lets the same algorithm operate on a scalar
+type $T$, a packed type $\operatorname{Pack}(T,W)$, or a device-resident value
+type. Spatial operations are written in terms of addition, multiplication,
+cross products, transforms, and small solves. The backend supplies those
+operations and the storage accessors.
+
+The semantic parallelism is independent robots, never independent tree edges:
+parents must be available before children and child contributions must be
+available before parents. SIMD and CUDA therefore parallelize across robots
+while retaining the model's body order inside one logical robot.
+
+\subsection{SIMD lane behavior}
+
+SIMD uses masks for invalid lanes, small-angle branches, and ABA failures. A
+failed robot must not poison neighboring robots. Reductions and Cholesky
+checks are performed lane-wise. Output unpacking is a representation boundary;
+it must not alter the arithmetic convention.
+
+\subsection{CUDA hot paths}
+
+CUDA kernels avoid recursion and host-owned allocation. The iterative FK path
+counts the target depth, then walks the support path with explicit indices. A
+target frame download copies only the selected frame and, for a world result,
+the selected parent-body pose data needed for conversion. An all-frame
+download is intentionally a different operation with a different bandwidth
+contract.
+
+\subsection{Parity testing}
+
+Every backend should be checked at three levels:
+
+\begin{enumerate}[leftmargin=2em]
+  \item exact structural outputs: zeros, dimensions, symmetry, and cache scope;
+  \item numerical parity against scalar double precision and finite differences;
+  \item performance with equal preparation, output, and transfer scopes.
+\end{enumerate}
+
+Do not call a cached target query on one backend and a from-$q$ full-tree query
+on another and label the result \text{algorithm speed}. The benchmark suite
+must state whether pose preparation, output packing, host/device transfer, and
+frame propagation are included.
+
+\section{Adding a new algorithm}
+\label{sec:guide-new-algorithm}
+
+\subsection{Step 1: write the contract first}
+
+Before editing a header, write down:
+
+\begin{itemize}[leftmargin=2em]
+  \item input and output dimensions;
+  \item frame and origin of every vector;
+  \item whether the operation needs $q$, $v$, $a$, $\tau$, or external forces;
+  \item whether it is full-tree, support-path, all-frame, or target-only;
+  \item output layout and symmetry/zero guarantees;
+  \item failure behavior and numerical assumptions.
+\end{itemize}
+
+If these cannot be stated independently of storage, the algorithm is not yet
+specified clearly enough to optimize.
+
+\subsection{Step 2: choose the smallest reference equation}
+
+Derive a version that could be implemented with generic six-vectors and dense
+small matrices. This version is the oracle for tests and for unusual joint
+dimensions. Then identify exact specializations:
+
+\begin{center}
+\begin{tabular}{@{}p{0.34\linewidth}p{0.46\linewidth}@{}}
+\toprule
+Question & Optimization opportunity\\
+\midrule
+Which entries are structurally zero? & ancestor/subtree lists or support paths\\
+Which blocks are at most $6\times6$? & fixed-size stack/register operations\\
+Which joint dimensions are usually one? & scalar reciprocal and rank-one update\\
+Which expressions repeat across algorithms? & workspace cache or fused pass\\
+Which quantities are model-constant? & model preprocessing\\
+Which outputs are optional? & target-only or lazy allocation\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Step 3: place code in the correct layer}
+
+Use a public wrapper for validation, invalidation, and output conventions; a
+detail context for typed access; and an \code{algorithm/detail/core} function
+for the recursion. Do not put a scalar-only shortcut in the shared core if it
+changes the semantics for SIMD or CUDA. Do not put model preprocessing in a
+per-call loop.
+
+\subsection{Step 4: add adversarial tests}
+
+At minimum use a one-joint chain, a fixed-joint chain, a multi-DoF joint, a
+branched tree, a free-floating base, nonzero external forces, and a target
+frame with a nonzero offset. Test identity transforms, pure rotations, pure
+translations, zero velocities, and near-singular joint-space factors.
+
+\subsection{Step 5: benchmark the hot path separately}
+
+Report compute-only and end-to-end measurements. For a target operation,
+report both warm-cache and from-$q$ cases. For CUDA, report kernel time and
+transfer-inclusive time. For SIMD, state the width and tail policy. Record the
+model topology because CRBA and target-path algorithms depend on depth and
+branching.
+
+\section{Review checklist and common traps}
+\label{sec:guide-checklist}
+
+\subsection{Frame and transform traps}
+
+\begin{enumerate}[leftmargin=2em]
+  \item Never infer transform direction from a variable name alone. Expand the
+    mapping: $ {}^{C}\!X_P$ maps a motion from $P$ to $C$.
+  \item Keep point poses, motion transforms, and force duals distinct.
+  \item A world-axis output may retain a target origin. Do not add a lever arm
+    unless the API explicitly requests relocation to the world origin.
+  \item Apply a force transform in the dual direction required by power
+    preservation.
+\end{enumerate}
+
+\subsection{Tree and cache traps}
+
+\begin{enumerate}[leftmargin=2em]
+  \item A fixed joint still carries a placement; it simply has no tangent
+    columns.
+  \item A target query must clear unrelated output columns when the API
+    promises a complete matrix.
+  \item Do not read a frame cache after a target-only query unless the selected
+    entry is the only one promised current.
+  \item Do not assume Minv has the same sparsity as M; sibling fill-in is real.
+\end{enumerate}
+
+\subsection{Numerical traps}
+
+\begin{enumerate}[leftmargin=2em]
+  \item Test $D$ before reciprocal or Cholesky solve.
+  \item Use the type-specific constants for small angles and tolerances.
+  \item Keep quaternion sign canonicalization consistent in scalar and SIMD.
+  \item Compare identities with scale-aware tolerances, especially when a
+    model contains very small masses or long lever arms.
+\end{enumerate}
+
+\section{A complete end-to-end example}
+\label{sec:guide-example}
+
+For a controller that needs end-effector pose, velocity, Jacobian, inverse
+dynamics, and forward dynamics in one cycle, a sensible sequence is:
+
+\begin{lstlisting}
+// q, v, a, tau are caller-owned generalized arrays.
+forward_kinematics(model, workspace, q, body_pose);
+frame_pose(model, workspace, tool_frame, tool_pose); // target-only if available
+
+forward_velocities(model, workspace, q, v, nullptr, Local);
+frame_velocity(model, workspace, tool_frame, tool_v, Local);
+
+body_jacobian(model, workspace, tool_body, J, Local);
+// Check: tool_v == J * v after applying the frame fixed transform.
+
+rnea(model, workspace, q, v, a, external, tau_required);
+aba(model, workspace, q, v, tau_command, a_result);
+\end{lstlisting}
+
+This sequence intentionally repeats no pose computation inside RNEA or ABA;
+those calls construct their own local transform cache as needed and overwrite
+dynamics scratch. If the cycle needs only dynamics and no user-visible pose,
+omit the first two lines and use the dynamics APIs directly. If it needs all
+frames for visualization, use the combined frame pass once rather than issuing
+one target query per frame.
+
+The final correctness check is not that every workspace field remains filled.
+It is that each requested result satisfies its contract in the stated frame,
+with the stated origin, dimensions, and failure behavior. Workspace contents
+that are not part of that contract are disposable implementation details.
+
+\section{Summary of the design philosophy}
+\label{sec:guide-summary}
+
+Articulus is fast because it makes the mechanical structure explicit before
+optimizing arithmetic:
+
+\begin{enumerate}[leftmargin=2em]
+  \item a rooted tree replaces a general constraint graph for the supported
+    articulated model;
+  \item body order turns recursion into predictable loops;
+  \item spatial vectors reduce rigid-body mechanics to fixed-size operations;
+  \item joint subspaces reduce global coordinates to small local blocks;
+  \item model preprocessing converts topology into direct offsets and sparse
+    ancestor/subtree ranges;
+  \item workspaces remove per-call allocation and make reuse explicit;
+  \item target queries avoid unrelated branches and frames;
+  \item ABA, CRBA, Minv, and derivative fusion reuse the same physical
+    quantities instead of reconstructing dense systems;
+  \item scalar, SIMD, and CUDA share equations and differ primarily in value
+    type, storage, and synchronization.
+\end{enumerate}
+
+The guiding test for a proposed optimization is therefore:
+\begin{quote}
+Does this remove work that is mathematically redundant for the requested
+output, or does it merely hide required work behind a different representation?
+\end{quote}
+If it removes redundant work while preserving the frame equations, power
+duality, tree dependencies, numerical failure policy, and public cache contract,
+it belongs in the implementation. If it changes one of those semantics, it is
+a new algorithm and must be documented and tested as such.

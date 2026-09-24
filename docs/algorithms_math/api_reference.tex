@@ -19,7 +19,7 @@ API object & Mathematical role & Typical contents\\
 parent indices, joint maps $g_i(q_i)$, inertias, fixed placements, frames,
 coordinate offsets, gravity, and metadata\\
 \code{Workspace<T>} & reusable intermediate values in the recursions &
-local transforms $X_{i\leftarrow p(i)}$, poses, spatial motions, forces,
+local motion transforms $ {}^{i}\!X_{p(i)}$, poses, spatial motions, forces,
 Jacobian cache, and ABA
 articulated-inertia scratch\\
 \code{q}, \code{v}, \code{a}, \code{tau} & generalized state vectors &
@@ -84,7 +84,7 @@ std::vector<double> tau(model.nv());
 std::vector<articulus::SE3<double>> body_pose(model.num_bodies());
 std::vector<articulus::SE3<double>> frame_pose(model.num_frames());
 
-// g_W_from_i = g_W_from_parent(i) g_parent(i)_from_i
+// pose_W_from_i = pose_W_from_parent(i) pose_parent(i)_from_i
 articulus::forward_kinematics(model, workspace, q.data(), body_pose.data());
 articulus::update_frames(model, workspace, frame_pose.data());
 

@@ -163,7 +163,7 @@ The context is intentionally more primitive than the public API. It supplies
 indexed values and storage; it does not decide whether a launch is a CUDA
 kernel, a packed SIMD job, or a scalar loop. That keeps equations such as
 $$
-a_i = X_{i\leftarrow p(i)}a_{p(i)}
+{}^{i}\!A_i = {}^{i}\!X_{p(i)}\,{}^{p(i)}\!A_{p(i)}
   + S_i(dq_i/dt) + c_i.
 $$
 in one place.
@@ -176,7 +176,7 @@ are responsible for copying state, selecting work, checking launch choices,
 and marking caches valid.
 
 In implementation-facing names, `Xup[i]` is simply the workspace slot for the
-mathematical local transform $X_{i\leftarrow p(i)}$; it is not a separate frame
+mathematical local transform $ {}^{i}\!X_{p(i)}$; it is not a separate frame
 convention.
 
 ### 3.3 Host API versus optional dependencies
@@ -255,31 +255,32 @@ silently changing RNEA or ABA.
 
 ### 5.1 Poses and frames
 
-`SE3` maps a point from a child frame to its parent frame:
+`SE3` stores the pose $ {}^{P}\!T_C$ mapping a point from child frame $C$ to
+parent frame $P$:
 
 $$
-\mathbf{x}_{P} = R_{P\leftarrow C}\,\mathbf{x}_{C}
-  + \mathbf{t}_{P\leftarrow C}.
+{}^{P}\!\mathbf{x} = {}^{P}\!R_C\,{}^{C}\!\mathbf{x}
+  + {}^{P}\!\mathbf{t}_C.
 $$
 
 Here $P$ and $C$ are explicit parent and child frame labels. A vector
-subscript identifies the frame in which it is expressed. The transform labels
-$P\leftarrow C$ mean that child-frame coordinates are mapped into
-parent-frame coordinates.
+superscript identifies the frame in which it is expressed. Thus
+$ {}^{C}\!\boldsymbol{\omega}={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega}$ maps
+parent-expressed angular velocity components into child components.
 
 Body poses in the workspace use the world/universe as the parent of body zero.
-`SpatialTransform` stores the corresponding motion transform as
-$E_{C\leftarrow P}=R_{P\leftarrow C}^{T}$ and the displacement as
-$r_{P\leftarrow C}=t_{P\leftarrow C}$. It maps a parent-expressed spatial
+`SpatialTransform` stores the corresponding motion transform
+$ {}^{C}\!X_P$, with $ {}^{C}\!R_P=({}^{P}\!R_C)^T$ and
+$ {}^{P}\!r_C={}^{P}\!t_C$. It maps a parent-expressed spatial
 motion to child coordinates:
 
 $$
-\boldsymbol{\omega}_{C}
-  = E_{C\leftarrow P}\,\boldsymbol{\omega}_{P}, \qquad
-\boldsymbol{v}_{C}
-  = E_{C\leftarrow P}
-    \left(\boldsymbol{v}_{P}
-      - \boldsymbol{r}_{P\leftarrow C}\times\boldsymbol{\omega}_{P}\right).
+{}^{C}\!\boldsymbol{\omega}
+  = {}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega}, \qquad
+{}^{C}\!\mathbf{v}
+  = {}^{C}\!R_P
+    \left({}^{P}\!\mathbf{v}
+      - {}^{P}\!r_C\times{}^{P}\!\boldsymbol{\omega}\right).
 $$
 
 The inverse operation and the dual force mapping are implemented alongside the
@@ -342,19 +343,20 @@ identity and are required for float, SIMD, and CUDA agreement.
 
 ### 5.3 Kinematics recursion
 
-For body $i$, let $p(i)$ denote its parent body. A transform subscript
-$i\leftarrow p(i)$ means that parent-body coordinates are mapped into
-child-body coordinates. The fixed transform and joint pose produce:
+For body $i$, let $p(i)$ denote its parent body. The motion transform
+$ {}^{i}\!X_{p(i)}$ maps parent-body motion components into child-body
+components. The fixed transform and joint pose produce:
 
 $$
-X_{i\leftarrow p(i)}
-  = X^{tree}_{i\leftarrow p(i)}X^{J}_{i}(q_i),
+{}^{i}\!X_{p(i)}
+  = {}^{i}\!X_{p(i)}^{tree}\,{}^{i}\!X_{p(i)}^{J}(q_i),
 $$
 $$
-v_i=X_{i\leftarrow p(i)}v_{p(i)}+S_i(dq_i/dt),
+{}^{i}\!V_i={}^{i}\!X_{p(i)}\,{}^{p(i)}\!V_{p(i)}
+  +S_i\,\dot q_i,
 \qquad
-a_i=X_{i\leftarrow p(i)}a_{p(i)}
-  +S_i(d^2q_i/dt^2)+c_i.
+{}^{i}\!A_i={}^{i}\!X_{p(i)}\,{}^{p(i)}\!A_{p(i)}
+  +S_i\,\ddot q_i+{}^{i}\!c_i.
 $$
 
 The root acceleration is chosen so that gravity appears as the usual inertial
@@ -365,11 +367,14 @@ RNEA/ABA tests and should not be changed locally in only one algorithm.
 RNEA then computes, in a forward and reverse sweep:
 
 $$
-f_i=I_i a_i+v_i\times^*(I_i v_i)-f_i^{ext},
+{}^{i}\!F_i={}^{i}\!I_i\,{}^{i}\!A_i
+  +{}^{i}\!V_i\times^*({}^{i}\!I_i\,{}^{i}\!V_i)
+  -{}^{i}\!F_i^{ext},
 \qquad
-\tau_i=S_i^T f_i,
+\tau_i=S_i^T{}^{i}\!F_i,
 \qquad
-f_{p(i)}\mathrel{+}=X_{i\leftarrow p(i)}^T f_i.
+{}^{p(i)}\!F_{p(i)}\mathrel{+}
+  =({}^{i}\!X_{p(i)})^T{}^{i}\!F_i.
 $$
 
 ABA computes the inverse relation without forming a dense mass matrix. It

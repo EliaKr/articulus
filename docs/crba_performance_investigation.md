@@ -61,7 +61,8 @@ gained about 5% and is still what the SIMD/CUDA path uses.
 (`algorithm/detail/core/crba.hpp`) never transforms a force per (body, column)
 pair:
 
-- world-frame transforms $X_{i\leftarrow W}$ and subspace columns $S_W$ are computed once
+- world-frame motion transforms $ {}^{i}\!X_W$ and subspace columns $ {}^{W}\!S_i$
+  are computed once
   (`compute_world_frame`, `algorithm/detail/core/world_frame.hpp`);
 - the composite inertia is accumulated in origin-referenced form (mass, first
   moment `h = m c`, inertia about the origin), which is purely additive - summing a

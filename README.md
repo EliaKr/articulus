@@ -307,20 +307,22 @@ cmake -S . -B build-pinocchio -DARTICULUS_BUILD_PINOCCHIO_TESTS=ON
 
 ## Conventions
 
-`SE3` poses map coordinates from the child frame into the parent frame:
+`SE3` poses map coordinates from child frame $C$ into parent frame $P$.
+We write the pose as $ {}^{P}\!T_C$:
 
 $$
-\mathbf{x}_{P}=R_{P\leftarrow C}\mathbf{x}_{C}+\mathbf{t}_{P\leftarrow C}.
+{}^{P}\!\mathbf{x}
+  ={}^{P}\!R_C\,{}^{C}\!\mathbf{x}+{}^{P}\!\mathbf{t}_C.
 $$
 
-The subscript $P\leftarrow C$ means “coordinates in $C$ mapped into $P$”;
-the subscript on a vector identifies the frame in which that vector is
-expressed.
+The superscript on a vector identifies its expression frame. For example,
+$ {}^{C}\!\boldsymbol{\omega}={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega}$
+maps parent-expressed angular velocity components into child components.
 
-`SpatialTransform` stores the equivalent Featherstone-style transform from
-parent-frame motion coordinates to child-frame motion coordinates. Its
-rotation maps parent vectors to child vectors, and its translation is the
-child origin expressed in the parent frame.
+`SpatialTransform` stores the equivalent Featherstone-style motion transform
+$ {}^{C}\!X_P$ from parent-frame motion coordinates to child-frame motion
+coordinates. Its rotation is $ {}^{C}\!R_P$ and its displacement is
+$ {}^{P}\!r_C={}^{P}\!t_C$, the child origin expressed in the parent frame.
 
 The runtime model stores one body/joint record per dynamic link component, with
 body zero as the fixed root. Parent indices precede child indices. Joint axes
