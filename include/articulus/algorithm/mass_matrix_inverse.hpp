@@ -8,6 +8,9 @@
 #include <articulus/algorithm/detail/core/mass_matrix_inverse.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 
+#include <algorithm>
+#include <limits>
+
 namespace articulus
 {
 
@@ -46,8 +49,16 @@ namespace articulus
             context.world_subspace_data = workspace.world_subspace_data();
             context.minv_world_u_data = workspace.minv_world_u_data();
             context.minv_world_udinv_data = workspace.minv_world_udinv_data();
-            if (!algorithm_core::mass_matrix_inverse(context, Minv)) {
-                context.handle_aba_failure(0);
+            try {
+                if (!algorithm_core::mass_matrix_inverse(context, Minv)) {
+                    context.handle_aba_failure(0);
+                }
+            } catch (...) {
+                // Same policy as ABA: a failed call never leaves a partly written or
+                // stale result. (The failure handler throws from inside the core.)
+                std::fill(Minv, Minv + static_cast<std::size_t>(model.nv) * model.nv,
+                    std::numeric_limits<T>::quiet_NaN());
+                throw;
             }
         }
 

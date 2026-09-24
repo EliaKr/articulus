@@ -338,9 +338,20 @@ namespace articulus::detail
         // body's own subtree (see Model::accumulate_joint_inertia_scale), so
         // it does not assume any particular unit system. A non-finite value
         // fails the comparison and is rejected.
+        //
+        // Like every per-call check this is gated by
+        // ARTICULUS_ENABLE_RUNTIME_VALIDATION: with validation off, a
+        // non-positive-definite model is the caller's responsibility and the
+        // result is unspecified (typically inf/NaN).
         ARTICULUS_HD bool valid_joint_inertia(int body, T value) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             return value > model.joint_inertia_tolerance[body];
+#else
+            (void)body;
+            (void)value;
+            return true;
+#endif
         }
 
         // The block is also judged against its own largest entry, which
@@ -349,6 +360,12 @@ namespace articulus::detail
         ARTICULUS_HD bool factor_joint_matrix(
             int body, const T* matrix, int dimension, T* factor) const
         {
+#if !ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            (void)body;
+            return articulus::detail::cholesky_factor(
+                matrix, dimension, factor, [](T value) { return math::sqrt(value); },
+                [](T) { return true; });
+#else
             T scale = T(0);
             for (int row = 0; row < dimension; ++row) {
                 for (int column = 0; column < dimension; ++column) {
@@ -365,6 +382,7 @@ namespace articulus::detail
             return articulus::detail::cholesky_factor(
                 matrix, dimension, factor, [](T value) { return math::sqrt(value); },
                 [tolerance](T value) { return value > tolerance; });
+#endif
         }
 
         // Host execution only; the device branch exists so nvcc can parse the
@@ -373,8 +391,12 @@ namespace articulus::detail
         ARTICULUS_HD void handle_aba_failure(int) const
         {
 #if !defined(__CUDA_ARCH__)
-            for (int dof = 0; dof < model.nv; ++dof) {
-                acceleration_output[dof] = std::numeric_limits<T>::quiet_NaN();
+            // Minv has no acceleration output: its wrapper poisons its own
+            // matrix before calling this.
+            if (acceleration_output != nullptr) {
+                for (int dof = 0; dof < model.nv; ++dof) {
+                    acceleration_output[dof] = std::numeric_limits<T>::quiet_NaN();
+                }
             }
             throw std::domain_error(
                 "ABA joint-space inertia is not positive definite (or the state is not finite)");

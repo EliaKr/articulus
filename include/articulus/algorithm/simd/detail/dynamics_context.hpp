@@ -395,22 +395,36 @@ namespace articulus::simd::detail
         // (including NaN) is recorded in aba_failed. Lanes are independent
         // robots, so the pass keeps going (returns true) and the healthy lanes
         // finish; finish_aba() then poisons the failed lanes.
+        // Gated by ARTICULUS_ENABLE_RUNTIME_VALIDATION like the other backends:
+        // with validation off nothing is checked and aba_failed stays empty.
         bool valid_joint_inertia(int body, value_type value)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             // Failures are rare, so the common case is one compare-and-test and
             // one predictable branch; the running mask is only built on failure.
             const value_type tolerance(model.joint_inertia_tolerance()[body]);
             if (any_not_greater(value, tolerance)) {
                 aba_failed = aba_failed || !(value > tolerance);
             }
+#else
+            (void)body;
+            (void)value;
+#endif
             return true;
         }
 
         bool factor_joint_matrix(
             int body, const value_type* matrix, int dimension, value_type* factor)
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             articulus::simd::detail::factor_joint_matrix<T, Width>(
                 model.joint_inertia_tolerance()[body], matrix, dimension, factor, aba_failed);
+#else
+            (void)body;
+            articulus::detail::cholesky_factor(
+                matrix, dimension, factor, [](value_type value) { return math::sqrt(value); },
+                [](value_type) { return true; });
+#endif
             return true;
         }
 

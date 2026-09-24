@@ -681,6 +681,30 @@ namespace articulus_test::property_algorithm
             }
         }
 
+        // Euler's theorem: the bias force is quadratic in v, so (dtau/dv) v equals
+        // 2 (RNEA(q,v,a) - RNEA(q,0,a)) exactly, with no finite-difference step.
+        {
+            std::vector<T> zero_velocity(static_cast<std::size_t>(branch_nv), T(0));
+            std::vector<T> tau_full(static_cast<std::size_t>(branch_nv));
+            std::vector<T> tau_static(static_cast<std::size_t>(branch_nv));
+            articulus::rnea(branch, branch_workspace, branch_q.data(), branch_v.data(),
+                branch_a.data(), tau_full.data());
+            articulus::rnea(branch, branch_workspace, branch_q.data(), zero_velocity.data(),
+                branch_a.data(), tau_static.data());
+            for (int row = 0; row < branch_nv; ++row) {
+                T product { };
+                for (int column = 0; column < branch_nv; ++column) {
+                    product += branch_dtau_dv[static_cast<std::size_t>(row) * branch_nv + column]
+                        * branch_v[static_cast<std::size_t>(column)];
+                }
+                expect_near(product,
+                    T(2)
+                        * (tau_full[static_cast<std::size_t>(row)]
+                            - tau_static[static_cast<std::size_t>(row)]),
+                    1e-10, "rnea_derivatives dtau_dv homogeneity identity");
+            }
+        }
+
         // External forces are constant in each body's own frame; the analytical
         // derivatives must match finite differences of rnea() with them applied.
         {
@@ -857,10 +881,46 @@ namespace articulus_test::property_algorithm
         }
     }
 
+    // A joint-space inertia that is not positive (a massless body on a revolute
+    // joint) must be reported like ABA does: the call throws and every output is
+    // NaN, never stale or partly written. mass_matrix_inverse() has no
+    // acceleration output, so the failure handler must not touch one.
+    void test_inverse_failure_policy()
+    {
+        using T = double;
+        articulus::Model<T> model;
+        model.add_root();
+        model.add_body("massless", 0, articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.1), T(0), T(0) } },
+            articulus::SpatialInertia<T> { });
+        articulus::Workspace<T> workspace(model);
+        articulus::DerivativeWorkspace<T> derivatives(model);
+        const T q[] = { T(0.3) };
+        const T v[] = { T(0) };
+        const T tau[] = { T(0) };
+
+        T minv[] = { T(7) };
+        expect_throws([&] { articulus::mass_matrix_inverse(model, workspace, q, minv); },
+            "Minv accepted a non-positive joint-space inertia");
+        expect(std::isnan(minv[0]), "Minv left a stale value after failing");
+
+        T ddq_dq[] = { T(7) }, ddq_dv[] = { T(7) }, ddq_dtau[] = { T(7) }, a[] = { T(7) };
+        expect_throws(
+            [&] {
+                articulus::aba_derivatives(
+                    model, workspace, derivatives, q, v, tau, ddq_dq, ddq_dv, ddq_dtau, a);
+            },
+            "ABA derivatives accepted a non-positive joint-space inertia");
+        expect(std::isnan(ddq_dq[0]) && std::isnan(ddq_dv[0]) && std::isnan(ddq_dtau[0])
+                && std::isnan(a[0]),
+            "ABA derivatives left a stale value after failing");
+    }
+
     void run()
     {
         test_model_algorithms_and_edges();
         test_analytical_derivatives();
+        test_inverse_failure_policy();
     }
 
 } // namespace articulus_test::property_algorithm

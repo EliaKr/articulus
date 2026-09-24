@@ -30,6 +30,11 @@ RNEA & $O(N_b)$ & world poses and Jacobians\\
 ABA & $O(N_b)$ plus small joint blocks & full mass matrix and dense inverse\\
 CRBA & $O(N_b\cdot\bar d)$, $\bar d$ = average depth
 (Section~\ref{sec:crba-complexity}) & velocities, accelerations, forces\\
+Inverse mass matrix & $O(N_bn_v)$ (the size of its own output) & dense solve, CRBA\\
+$\partial\tau/\partial(q,v)$ & $O(N_b)$ plus one dot product per structural nonzero
+(Section~\ref{sec:guide-derivatives}) & finite differences, per-pair force derivatives\\
+$\partial a/\partial(q,v)$ & the two rows above plus a sparse chain rule & a second ABA
+backward pass\\
 Batch of $B$ robots & $B$ times scalar work & cross-robot dependencies\\
 \bottomrule
 \end{tabular}

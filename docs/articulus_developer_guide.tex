@@ -1,7 +1,9 @@
 \documentclass[11pt,a4paper]{article}
 
 \usepackage[a4paper,margin=25mm]{geometry}
-\usepackage{amsmath,amssymb,mathtools}
+\usepackage{amsmath,amssymb,mathtools,amsthm}
+\newtheorem{lemma}{Lemma}
+\setlength{\emergencystretch}{3em}
 \usepackage{booktabs,longtable,array}
 \usepackage{xcolor}
 \usepackage{graphicx}
@@ -82,8 +84,10 @@ It introduces rotations and rigid transformations, spatial motion and force
 vectors, articulated-body inertias, joint manifolds, forward kinematics,
 velocities, accelerations, geometric Jacobians, inverse dynamics (the
 recursive Newton--Euler algorithm, RNEA), forward dynamics (the
-articulated-body algorithm, ABA), and the joint-space mass matrix (the
-composite rigid-body algorithm, CRBA). It also explains the exact coordinate
+articulated-body algorithm, ABA), the joint-space mass matrix (the
+composite rigid-body algorithm, CRBA), its inverse computed without a dense
+solve, and the analytical derivatives of inverse and forward dynamics. It also
+explains the exact coordinate
 conventions, storage and workspace contracts, call dependencies, and the
 implementation choices that make the same mathematics usable on a scalar
 CPU, a SIMD CPU batch, and CUDA.
@@ -261,6 +265,8 @@ Geometric Jacobian & $q$ and a target body/frame & maps joint velocity to target
 Inverse dynamics & $q,v,a$ & $\tau$ required to produce the motion\\
 Forward dynamics & $q,v,\tau$ & $a$ produced by the applied effort\\
 Joint-space mass matrix & $q$ & $M(q)$ such that $\tau=M(q)a+h(q,v,\ldots)$\\
+Inverse mass matrix & $q$ & $M(q)^{-1}$, without a dense solve\\
+Analytical derivatives & $q,v,a$ (or $\tau$) & $\partial\tau/\partial q,\ \partial\tau/\partial v$ (or $\partial a/\partial q,\ \partial a/\partial v$)\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -290,7 +296,7 @@ mass matrix.
 \emph{CRBA} is short for the \emph{composite rigid-body algorithm}. Unlike
 RNEA and ABA it takes only $q$: it computes the joint-space mass matrix
 $M(q)$ itself, rather than using it implicitly the way ABA does. It combines
-each body's inertia with its descendants' into a composite inertia (a forward
+each body's inertia with its descendants' into a composite inertia (a leaves-to-root
 pass with no elimination), then, for every body, carries that composite
 inertia's action on the joint's own motion directions up to the root one
 joint at a time, writing one row/column pair of $M$ at every step.
@@ -653,6 +659,93 @@ $\theta^2$ ($K^2$ or $ww\transpose$), so its absolute error in the result stays
 of order $\epsilon$. Measured against a long-double reference, these functions
 stay within about $3\epsilon$ for every angle in $(0,\pi]$.
 
+\subsection{Derivation of the $\SO(3)$ exponential and its Jacobians}
+\label{sec:so3-derivation}
+
+\paragraph{Rodrigues' formula.} With $K=\skewmat{\phi}$ and $\theta=\norm{\phi}$,
+$K^2=\phi\phi\transpose-\theta^2I$ and hence $K^3=-\theta^2K$. So the odd and even powers
+are $K^{2m+1}=(-\theta^2)^mK$ and $K^{2m+2}=(-\theta^2)^mK^2$, and the exponential series
+regroups into two scalar series,
+\begin{equation}
+  \Exp(\phi)=\sum_{n\ge0}\frac{K^n}{n!}
+  =I+\Bigl[\sum_{m\ge0}\frac{(-1)^m\theta^{2m}}{(2m+1)!}\Bigr]K
+    +\Bigl[\sum_{m\ge0}\frac{(-1)^m\theta^{2m}}{(2m+2)!}\Bigr]K^2
+  =I+\frac{\sin\theta}{\theta}K+\frac{1-\cos\theta}{\theta^2}K^2,
+\end{equation}
+which is equation~\eqref{eq:so3-exp}.
+
+\paragraph{What a Jacobian is.} $\Exp$ is not additive, $\Exp(\phi+\delta)\ne\Exp(\phi)\Exp(\delta)$.
+To first order in a small $\delta$ the discrepancy is again a rotation, and it can be
+attached on either side:
+\begin{equation}
+  \Exp(\phi+\delta)\approx\Exp\bigl(J_l(\phi)\delta\bigr)\Exp(\phi)
+  \approx\Exp(\phi)\Exp\bigl(J_r(\phi)\delta\bigr).
+  \label{eq:so3-jacobian-definition}
+\end{equation}
+$J_l$ expresses the change as a rotation applied in the \emph{world} (left) frame and
+$J_r$ as one applied in the \emph{body} (right) frame; the library's right trivialization
+(equation~\eqref{eq:right-integration}) is the second form.
+
+\paragraph{Derivation.} Differentiate the matrix exponential (Duhamel's formula)
+\begin{equation}
+  \left.\frac{d}{d\varepsilon}\right|_{0}e^{X+\varepsilon Y}
+  =\int_0^1e^{sX}\,Y\,e^{(1-s)X}\,ds
+\end{equation}
+with $X=\skewmat{\phi}$, $Y=\skewmat{\delta}$. Multiplying on the right by
+$\Exp(\phi)\transpose=e^{-X}$ turns the integrand into $e^{sX}Ye^{-sX}=\skewmat{\Exp(s\phi)\delta}$,
+because $R\skewmat{\delta}R\transpose=\skewmat{R\delta}$ for every rotation $R$. Hence
+$\Exp(\phi+\delta)\Exp(\phi)\transpose\approx I+\skewmat{J_l\delta}$ with
+\begin{equation}
+  J_l(\phi)=\int_0^1\Exp(s\phi)\,ds ,
+\end{equation}
+the \emph{average rotation along the path} from $0$ to $\phi$. For the right Jacobian,
+$\skewmat{J_l\delta}\Exp(\phi)=\Exp(\phi)\skewmat{\Exp(\phi)\transpose J_l\delta}$ gives
+$J_r=\Exp(\phi)\transpose J_l=\int_0^1\Exp(-s\phi)\,ds=J_l(-\phi)=J_l(\phi)\transpose$.
+
+\paragraph{Closed form.} Insert Rodrigues' formula with angle $s\theta$ and integrate the
+two scalar coefficients:
+\begin{equation}
+  \int_0^1\frac{\sin s\theta}{\theta}\,ds=\frac{1-\cos\theta}{\theta^2}=B(\theta),
+  \qquad
+  \int_0^1\frac{1-\cos s\theta}{\theta^2}\,ds=\frac{\theta-\sin\theta}{\theta^3}=C(\theta),
+\end{equation}
+so $J_l=I+BK+CK^2$ (equation~\eqref{eq:so3-jacobian}).
+
+\paragraph{Inverse.} Try $J_l^{-1}=I+\alpha K+\beta K^2$ and use $K^3=-\theta^2K$,
+$K^4=-\theta^2K^2$. The product $(I+BK+CK^2)(I+\alpha K+\beta K^2)=I$ requires the
+coefficients of $K$ and $K^2$ to vanish:
+\begin{equation}
+  B+\alpha-\theta^2(C\alpha+B\beta)=0,
+  \qquad
+  C+\beta+B\alpha-\theta^2C\beta=0 .
+\end{equation}
+With $\alpha=-\tfrac12$ and $\beta=D(\theta)=\bigl(1-\tfrac\theta2\cot\tfrac\theta2\bigr)/\theta^2$
+both hold. To verify, write $s=\sin\frac\theta2$, $c=\cos\frac\theta2$, so that
+$B=2s^2/\theta^2$, $C=(\theta-2sc)/\theta^3$, and $\theta^2D=1-\frac\theta2\frac cs$. The first
+equation becomes
+\begin{equation}
+  \underbrace{\tfrac{2s^2}{\theta^2}}_{B}-\tfrac12+\underbrace{\Bigl(\tfrac12-\tfrac{sc}{\theta}\Bigr)}_{\theta^2C/2}
+  -\underbrace{\Bigl(\tfrac{2s^2}{\theta^2}-\tfrac{sc}{\theta}\Bigr)}_{\theta^2BD}=0,
+\end{equation}
+and the second reduces to
+\begin{equation}
+  \frac{1-\frac\theta2\frac cs-s^2+\frac\theta2\frac cs-c^2}{\theta^2}=\frac{1-s^2-c^2}{\theta^2}=0 .
+\end{equation}
+The $-\frac12K$ term is the first-order term of the
+Baker--Campbell--Hausdorff expansion, $J_l^{-1}(\phi)=I-\tfrac12\skewmat\phi+\dots$
+
+\paragraph{Series near zero.} Expanding the trigonometric functions,
+\begin{align}
+  B&=\tfrac12-\tfrac{\theta^2}{24}+\tfrac{\theta^4}{720}-\tfrac{\theta^6}{40320}+\cdots,\\
+  C&=\tfrac16-\tfrac{\theta^2}{120}+\tfrac{\theta^4}{5040}-\tfrac{\theta^6}{362880}+\cdots,\\
+  D&=\tfrac1{12}+\tfrac{\theta^2}{720}+\tfrac{\theta^4}{30240}+\tfrac{\theta^6}{1209600}+\cdots,
+\end{align}
+which extend the leading terms of equation~\eqref{eq:so3-jacobian} and give the accuracy
+budget of the small-angle branch: truncating after $\theta^4$ leaves a relative error of
+$O(\theta^6)$ (below $10^{-18}$ for $B$ at $\theta\le10^{-3}$).
+The planar analogue is the $\SE(2)$ block $J(\theta)=\int_0^1R(s\theta)\,ds=aI+bK_2$ with the
+same two integrals, which is why $a=\sin\theta/\theta$ and $b=(1-\cos\theta)/\theta$.
+
 \subsection{$\SE(2)$}
 
 A planar pose consists of a planar rotation and a two-dimensional translation:
@@ -729,6 +822,55 @@ near zero, and away from zero the stable equivalent form is
   \beta&=\frac1{\theta^2}-\frac{\sin\theta}{2\theta(1-\cos\theta)}.
 \end{align}
 
+\subsection{Derivation of the $\SE(3)$ exponential and its Jacobians}
+\label{sec:se3-derivation}
+
+\paragraph{Exponential.} Represent the twist $\xi=(\phi,\rho)$ by the $4\times4$ matrix
+$\hat\xi=\bigl[\begin{smallmatrix}K&\rho\\0&0\end{smallmatrix}\bigr]$, $K=\skewmat\phi$.
+Its powers are $\hat\xi^{\,n}=\bigl[\begin{smallmatrix}K^n&K^{n-1}\rho\\0&0\end{smallmatrix}\bigr]$
+($n\ge1$), so
+\begin{equation}
+  e^{\hat\xi}=\begin{bmatrix}\sum_{n\ge0}K^n/n!&\Bigl(\sum_{m\ge0}K^m/(m+1)!\Bigr)\rho\\0&1\end{bmatrix},
+  \qquad
+  \sum_{m\ge0}\frac{K^m}{(m+1)!}=\int_0^1e^{sK}\,ds=J_l(\phi),
+\end{equation}
+which is equation~\eqref{eq:se3-exp}: the translation is $J_l(\phi)\rho$, the average
+rotation of the body-fixed translation $\rho$ along the motion. Inverting it gives the
+logarithm~\eqref{eq:se3-log}: $\phi=\log R$ and $\rho=J_l(\phi)^{-1}p$.
+
+\paragraph{The $6\times6$ Jacobians.} For any matrix Lie group, the Duhamel argument above
+gives $\Exp(\xi+\delta)\Exp(\xi)^{-1}\approx1+\widehat{J_l(\xi)\delta}$ with
+$J_l(\xi)=\int_0^1\operatorname{Ad}_{\Exp(s\xi)}\,ds$ and $J_r(\xi)=J_l(-\xi)
+=\operatorname{Ad}_{\Exp(\xi)}^{-1}J_l(\xi)$. For $\SE(3)$, with the adjoint of
+equation~\eqref{eq:adjoint} and the translation $p(s)=J_l(s\phi)\,s\rho$ of $\Exp(s\xi)$,
+\begin{align}
+  J_l^{\SE(3)}(\xi)&=\int_0^1\begin{bmatrix}\Exp(s\phi)&0\\[2pt]
+     \skewmat{p(s)}\Exp(s\phi)&\Exp(s\phi)\end{bmatrix}ds
+  =\begin{bmatrix}J_l(\phi)&0\\Q(\phi,\rho)&J_l(\phi)\end{bmatrix},\\
+  Q&=\int_0^1\skewmat{J_l(s\phi)\,s\rho}\,\Exp(s\phi)\,ds ,
+\end{align}
+block lower-triangular, so
+$J_l^{-1}=\bigl[\begin{smallmatrix}J_l(\phi)^{-1}&0\\-J_l(\phi)^{-1}QJ_l(\phi)^{-1}&J_l(\phi)^{-1}\end{smallmatrix}\bigr]$.
+Carrying out the integral term by term with $\Phi=\skewmat\phi$ and $P=\skewmat\rho$ gives
+\begin{multline}
+  Q=\tfrac12P+\frac{\theta-\sin\theta}{\theta^3}\bigl(\Phi P+P\Phi+\Phi P\Phi\bigr)
+   +\frac{\theta^2+2\cos\theta-2}{2\theta^4}\bigl(\Phi^2P+P\Phi^2-3\Phi P\Phi\bigr)\\
+   +\frac{2\theta-3\sin\theta+\theta\cos\theta}{2\theta^5}\bigl(\Phi P\Phi^2+\Phi^2P\Phi\bigr),
+  \label{eq:se3-Q}
+\end{multline}
+whose coefficients tend to $\frac16,\ \frac1{24},\ \frac1{120}$ as $\theta\to0$ (next terms
+$-\frac{\theta^2}{120},\ -\frac{\theta^2}{720},\ -\frac{\theta^2}{2520}$), so
+$Q\to\tfrac12P$ and $J_l^{\SE(3)}\to\bigl[\begin{smallmatrix}I&0\\\frac12P&I\end{smallmatrix}\bigr]$,
+the first-order BCH term. Equation~\eqref{eq:se3-Q} and the block structure agree with
+numerical quadrature of the defining integral to machine precision.
+
+\paragraph{Where they are used.} The library's operations only need the $3\times3$
+$J_l(\phi)$ and $J_l(\phi)^{-1}$ (in $\Exp_{\SE(3)}$ and $\log_{\SE(3)}$); the $6\times6$
+Jacobian above is the exact linearization of $\Exp$ and is what one needs to differentiate
+manifold operations (composition, difference, interpolation) with respect to their
+arguments, for instance to verify them by finite differences on the manifold
+(Section~\ref{sec:guide-derivative-tests}) or to build optimizers on $\SE(3)$.
+
 \subsection{Trivialization and configuration operations}
 
 Articulus uses a right increment for group-valued joint integration:
@@ -793,11 +935,22 @@ Write a spatial force as $F=(n,f)$. Its dual cross product, implemented as
 \end{equation}
 It is defined by the power identity
 \begin{equation}
-  (V\times W)\cdot F=W\cdot(V\times^*F).
+  (V\times W)\cdot F=-\,W\cdot(V\times^*F),
+  \qquad\text{i.e.}\qquad
+  V\times^*=-(V\times)\transpose
+  \label{eq:cross-duality}
 \end{equation}
+(the minus sign is easy to lose: $V\times^*$ is the \emph{negative} transpose
+of the matrix of $V\times$). To verify it, expand
+$(V\times W)\cdot F=(\omega_V\times\omega_W)\cdot n+(\omega_V\times v_W)\cdot f
++(v_V\times\omega_W)\cdot f$ and use $(a\times b)\cdot c=b\cdot(c\times a)$ to
+collect the coefficient of $\omega_W$, namely $n\times\omega_V+f\times v_V
+=-(\omega_V\times n+v_V\times f)$, and of $v_W$, namely $f\times\omega_V
+=-(\omega_V\times f)$; these are the two blocks of $-V\times^*F$.
 The distinction between $\times$ and $\times^*$ matters in RNEA and ABA:
 accelerations use $V\times W$, while momentum-rate bias forces use
-$V\times^*F$.
+$V\times^*F$. Equation~\eqref{eq:cross-duality} is also what makes the
+analytical derivatives collapse (Section~\ref{sec:guide-derivatives}).
 
 \subsection{Spatial transforms}
 
@@ -846,24 +999,33 @@ or explicitly,
 The separate \code{SpatialTransform} type is useful because dynamics needs
 these two actions, not merely point-pose composition.
 
-If $ {}^{i}\!X^{\mathrm{tree}}_{p(i)}$ is the fixed parent-to-child
-motion transform at zero joint configuration and $ {}^{i}\!X^J_{p(i)}(q_i)$ is
-the joint motion transform, the local transform is
+Let $i'$ denote the body frame at zero joint configuration (the frame reached
+from the parent by the fixed placement alone). If
+$ {}^{i'}\!X^{\mathrm{tree}}_{p(i)}$ is the fixed parent-to-$i'$ motion
+transform and $ {}^{i}\!X^J_{i'}(q_i)$ is the joint's motion transform from the
+zero frame $i'$ to the moved body frame $i$, the local transform is
 \begin{equation}
   {}^{i}\!X_{p(i)}
-    ={}^{i}\!X^{\mathrm{tree}}_{p(i)}{}^{i}\!X^J_{p(i)}(q_i).
+    ={}^{i}\!X^J_{i'}(q_i)\;{}^{i'}\!X^{\mathrm{tree}}_{p(i)}.
+  \label{eq:xup-order}
 \end{equation}
+The joint factor stands on the \emph{left}: motion is first carried into the
+zero frame and only then moved by the joint. (In pose form the order is the
+natural one, ${}^{p}\!T_i={}^{p}\!T_i^{\mathrm{tree}}\,g_i(q_i)$; the motion
+transform is built from the inverse poses, so the factors swap.)
 The hot path constructs its motion transform directly:
 \begin{equation}
   {}^{i}\!R_{p(i)}
-    =R_i(q_i)\transpose{}^{i}\!R^{\mathrm{tree}}_{p(i)},
+    =R_i(q_i)\transpose{}^{i'}\!R^{\mathrm{tree}}_{p(i)},
   \qquad
   {}^{p(i)}\!r_i
     ={}^{p(i)}\!r^{\mathrm{tree}}_i
-      +\bigl({}^{i}\!R^{\mathrm{tree}}_{p(i)}\bigr)\transpose{}^{i}\!t^J_{p(i)}(q_i).
+      +\bigl({}^{i'}\!R^{\mathrm{tree}}_{p(i)}\bigr)\transpose{}^{i'}\!t^J_i(q_i),
   \label{eq:xup-compose}
 \end{equation}
-This avoids converting $ {}^{i}\!X^{\mathrm{tree}}_{p(i)}$ to an $\SE(3)$ value and then
+where $R_i(q_i)$ and ${}^{i'}\!t^J_i(q_i)$ are the rotation and translation of the
+joint pose $g_i(q_i)$ (the translation is expressed in the zero frame $i'$).
+This avoids converting ${}^{i'}\!X^{\mathrm{tree}}_{p(i)}$ to an $\SE(3)$ value and then
 converting the product back to a spatial transform.
 
 \subsection{Spatial inertia}
@@ -977,10 +1139,11 @@ copyable model data.
 For body $i$, let $p(i)$ be its parent. Define
 \begin{equation}
   {}^{i}\!X_{p(i)}
-    ={}^{i}\!X^{\mathrm{tree}}_{p(i)}{}^{i}\!X^J_{p(i)}(q_i),
+    ={}^{i}\!X^J_{i'}(q_i)\,{}^{i'}\!X^{\mathrm{tree}}_{p(i)},
 \end{equation}
 where the product is interpreted directly as the parent-motion-to-child
-spatial transform. In pose form,
+spatial transform (the joint factor acts after the fixed placement; see
+equation~\eqref{eq:xup-order}). In pose form,
 \begin{equation}
   {}^{W}\!T_i
     ={}^{W}\!T_{p(i)}{}^{p(i)}\!T_i(q_i).
@@ -1187,8 +1350,8 @@ be generated by the joints.
 The forward pass computes local transforms and body motion quantities. For
 each body in parent-before-child order:
 \begin{align}
-  {}^{i}\!X_{p(i)}&={}^{i}\!X^{\mathrm{tree}}_{p(i)}
-    {}^{i}\!X^J_{p(i)}(q_i),\\
+  {}^{i}\!X_{p(i)}&={}^{i}\!X^J_{i'}(q_i)\,
+    {}^{i'}\!X^{\mathrm{tree}}_{p(i)},\\
   {}^{i}\!V_i&={}^{i}\!X_{p(i)}{}^{p(i)}\!V_{p(i)}+{}^{i}\!S_i v_i,\\
   {}^{i}\!c_i&={}^{i}\!V_i\times({}^{i}\!S_i v_i),\\
   {}^{i}\!A_i&={}^{i}\!X_{p(i)}{}^{p(i)}\!A_{p(i)}
@@ -1291,8 +1454,8 @@ eliminates one joint at a time through the tree.
 
 The first pass is the velocity part of RNEA:
 \begin{align}
-  {}^{i}\!X_{p(i)}&={}^{i}\!X^{\mathrm{tree}}_{p(i)}
-    {}^{i}\!X^J_{p(i)}(q_i),\\
+  {}^{i}\!X_{p(i)}&={}^{i}\!X^J_{i'}(q_i)\,
+    {}^{i'}\!X^{\mathrm{tree}}_{p(i)},\\
   {}^{i}\!V_i&={}^{i}\!X_{p(i)}{}^{p(i)}\!V_{p(i)}+{}^{i}\!S_i v_i,\\
   {}^{i}\!c_i&={}^{i}\!V_i\times({}^{i}\!S_i v_i).
 \end{align}
@@ -1459,10 +1622,14 @@ Then the translated blocks are
   \bar A_{\omega\omega}&=B_{\omega\omega}+CB_{v\omega}
   +(CB_{v\omega})\transpose-CB_{vv}C,\\
   \bar A_{\omega v}&=B_{v\omega}\transpose+CB_{vv},\\
-  \bar A_{v\omega}&=B_{v\omega}+CB_{vv},\\
+  \bar A_{v\omega}&=B_{v\omega}-B_{vv}C
+  =\bar A_{\omega v}\transpose,\\
   \bar A_{vv}&=B_{vv}.
 \end{align}
-This is still mathematically
+(These follow by multiplying out $X\transpose AX$ with
+$X=\bigl[\begin{smallmatrix}R&0\\-RC&R\end{smallmatrix}\bigr]$; the
+lower-left block is the transpose of the upper-right one, and
+$C\transpose=-C$.) This is still mathematically
 $({}^{C}\!X_P)\transpose{}^{C}\!A\,{}^{C}\!X_P$, but it uses $3\times3$
 products and skew-matrix operations, preserves symmetry explicitly, and
 avoids unnecessary zero blocks.
@@ -1667,12 +1834,20 @@ The workspace contains, among other fields:
   \item cached world joint Jacobian columns;
   \item RNEA forces;
   \item ABA articulated inertias, $U$, bias forces, factors, inverses, and
-  joint right-hand sides.
+  joint right-hand sides;
+  \item world-frame scratch shared by CRBA, the inverse mass matrix, and the
+  derivatives (world transforms, world joint columns);
+  \item a separate derivative workspace on the scalar CPU (world matrices and
+  per-coordinate vectors), lazily allocated storage inside the SIMD workspace
+  and CUDA batch.
 \end{itemize}
 
 No normal algorithm call allocates. Constructing a workspace may allocate
 vectors; the intended control or simulation loop reuses the workspace. The
-same holds on the SIMD backend, at any thread count and batch size.
+same holds on the SIMD backend, at any thread count and batch size, with one
+deliberate exception: the SIMD workspace and the CUDA batch allocate the
+(large) scratch for the inverse mass matrix and the derivatives on the first
+call that needs it, so plain RNEA/ABA/CRBA users never pay for it.
 
 \subsection{What is intentionally not computed}
 
@@ -1745,10 +1920,10 @@ equations.
 
 This organization reduces regression surface: a correction to a spatial
 transform, joint recursion, ABA update, or manifold operation is made in the
-core and then exercised by scalar, SIMD, and CUDA parity tests. It also gives
-future analytical-derivative code a stable place to reuse the same traversal
-and context contracts without introducing automatic differentiation into the
-current algorithms.
+core and then exercised by scalar, SIMD, and CUDA parity tests. The inverse
+mass matrix and the analytical derivatives (Part~\ref{part:notebook}) are
+built exactly this way: they reuse the same traversal and context contracts,
+with closed-form derivative recursions instead of automatic differentiation.
 
 \subsection{Scalar hot-path simplifications}
 
@@ -1837,9 +2012,11 @@ assembles columns. The output is still angular-first and robot-fastest.
 
 \clearpage
 \part{Algorithm implementation notebook}
+\label{part:notebook}
 \input{algorithms_math/developer_guide.tex}
 
 \part{Verification and reference}
+\label{part:verification}
 
 \section{Numerical policy and edge cases}
 \label{sec:numerics}
@@ -1886,12 +2063,19 @@ the result, and uses the skew part only to choose the sign below $\pi$.
 The joint-space matrix $D=S\transpose I^AS$ should be positive definite for
 every active joint. The scalar path checks the scalar inertia. Multi-DoF paths
 check Cholesky pivots. Almost non-positive-definite cases are not silently
-inverted. The check is part of the algorithm and is not controlled by runtime
-validation. A robot that fails has its entire generalized-acceleration vector
-set to NaN on every backend, and never affects another robot of a batch: the
+inverted \emph{when per-call validation is enabled}: the check costs a comparison or
+pivot test per joint on every call, so like every other per-call check it is gated by
+\code{ARTICULUS\_ENABLE\_RUNTIME\_VALIDATION} and compiled out by default. With validation
+off a non-positive-definite model is a violated precondition and the result is
+unspecified (typically $\pm\infty$ or NaN); the model is not rejected at construction,
+because the condition depends on the state. With validation on, a robot that fails has its entire output
+set to NaN on every backend (the generalized-acceleration vector for ABA; the
+matrix for the inverse mass matrix; the primal acceleration and all three matrices
+for the ABA derivatives), and never affects another robot of a batch: the
 single-robot routine additionally throws, while the SIMD and CUDA batch routines
 do not throw and leave detection to the caller (a SIMD lane is independent
-arithmetic, so the remaining lanes simply finish).
+arithmetic, so the remaining lanes simply finish). The failure handler is shared
+host/device code and must not assume that a particular output exists.
 
 \paragraph{Tolerance.}
 Eliminating a child subtracts a rank-one term from its articulated inertia, and
@@ -2003,6 +2187,25 @@ an exact oracle, not a finite-difference approximation, since RNEA is affine
 in $a$. Also test that $M(q)$ is symmetric, and that it does not change when
 only $v$ is changed.
 
+\subsection{Inverse mass matrix and analytical derivatives}
+
+The oracles for these operations are listed with their derivations in
+Sections~\ref{sec:guide-minv} and~\ref{sec:guide-derivative-tests}. In brief:
+$MM^{-1}\approx I$ on branched models with fixed links mid-chain; central finite
+differences on the manifold (step $\approx\epsilon^{1/3}$); the exact homogeneity
+identity $(\partial\tau/\partial v)\,v=2(\operatorname{RNEA}(q,v,a)-\operatorname{RNEA}(q,0,a))$;
+exact zeros outside the structural pattern with dirty output buffers; and parity of
+whole-output, order-invariant checksums against an external reference.
+
+\subsection{Representation-changing transformations}
+
+Model transformations that must not change the physics --- merging fixed joints, casting
+to another scalar type, adding or removing a floating base --- are tested by
+\emph{invariance}: the transformed and untransformed models must give the same $M$ and
+the same RNEA torques at random, nonzero configurations, with DoFs matched by name. A
+check at $q=0$ is not sufficient: a wrongly placed joint pivot is invisible there
+(Section~\ref{sec:guide-merge}).
+
 \subsection{Backend parity}
 
 For the same model, state, and pose, scalar CPU, SIMD, and CUDA should agree
@@ -2057,7 +2260,16 @@ For implementation work, the most frequently used equations are:
   M_{ji}&={}^{j}\!S_j\transpose\bigl(
     ({}^{k}\!X_{p(k)})\transpose\cdots
     ({}^{i}\!X_{p(i)})\transpose{}^{i}\!F_i\bigr)=M_{ij}\transpose,
-  \quad j\ \text{an ancestor of}\ i.
+  \quad j\ \text{an ancestor of}\ i,\\
+  M_{kl}&=s_k\transpose I^c_{b(l)}s_l,\quad b(k)\ \text{an ancestor of or equal to}\ b(l)
+    \quad(\text{world frame}),\\
+  (M^{-1})_{ic}&=-D_i^{-1}S_i\transpose G_i^{(c)}-D_i^{-1}(U^W_i)\transpose P_{p(i)}^{(c)},\\
+  \frac{\partial\tau_j}{\partial q_k}&=I^c_js_j\cdot c_{0,k}+(C^c_j)\transpose s_j\cdot\delta v_k,
+  \quad
+  \frac{\partial\tau_j}{\partial v_k}=(C^c_j)\transpose s_j\cdot s_k-I^c_js_j\cdot e_k
+  \quad(k\preceq j),\\
+  \frac{\partial a}{\partial x}&=-M^{-1}\frac{\partial\tau}{\partial x}\Big|_{a=a^*},\quad x\in\{q,v\},
+  \qquad \frac{\partial a}{\partial\tau}=M^{-1}.
 \end{align*}
 }
 

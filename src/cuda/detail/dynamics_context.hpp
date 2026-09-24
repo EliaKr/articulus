@@ -344,14 +344,27 @@ namespace articulus::cuda::detail
 
         // See the scalar context: the tolerance is a per-body, subtree-scaled
         // value computed by Model, so it holds for any unit system.
+        // Gated by ARTICULUS_ENABLE_RUNTIME_VALIDATION like the host backends.
         __device__ bool valid_joint_inertia(int body, T value) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             return value > model.joint_inertia_tolerance[body];
+#else
+            (void)body;
+            (void)value;
+            return true;
+#endif
         }
 
         __device__ bool factor_joint_matrix(
             int body, const T* matrix, int dimension, T* factor) const
         {
+#if !ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            (void)body;
+            return articulus::detail::cholesky_factor(
+                matrix, dimension, factor, [](T value) { return math::sqrt(value); },
+                [](T) { return true; });
+#else
             T scale = T(0);
             for (int row = 0; row < dimension; ++row) {
                 for (int column = 0; column < dimension; ++column) {
@@ -368,6 +381,7 @@ namespace articulus::cuda::detail
             return articulus::detail::cholesky_factor(
                 matrix, dimension, factor, [](T value) { return math::sqrt(value); },
                 [tolerance](T value) { return value > tolerance; });
+#endif
         }
 
         // A kernel cannot throw. Poison this robot's whole acceleration vector

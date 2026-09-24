@@ -117,19 +117,27 @@ the right place for values that are independent of $q$, $v$, $a$, and $\tau$.
 The workspace is the right place for values that change during a call.
 
 For a body $i$ with parent $p(i)$, the fixed placement is the pose
-$ {}^{p(i)}\!T_i^{\mathrm{tree}}$. A joint configuration produces a pose
-$ {}^{i,\mathrm{joint}}\!T_i(q_i)$ in the joint convention. The implementation
-composes these into the current spatial motion transform:
+$ {}^{p(i)}\!T_i^{\mathrm{tree}}$ of the body frame at zero configuration, which
+we call $i'$. A joint configuration produces a pose $g_i(q_i)$ of the moved body
+frame $i$ relative to $i'$. In pose form the two compose in the natural order,
+${}^{p(i)}\!T_i(q_i)={}^{p(i)}\!T_i^{\mathrm{tree}}\,g_i(q_i)$. The implementation
+composes the corresponding \emph{motion} transforms:
 \begin{equation}
   {}^{i}\!X_{p(i)}(q_i)
-    ={}^{i}\!X_{p(i)}^{\mathrm{tree}}
-      {}^{i}\!X_{p(i)}^{J}(q_i).
+    ={}^{i}\!X^{J}_{i'}(q_i)\;{}^{i'}\!X_{p(i)}^{\mathrm{tree}},
+  \qquad
+  {}^{i}\!E_{p(i)}=R_i(q_i)\transpose\,{}^{i'}\!E^{\mathrm{tree}}_{p(i)},
+  \quad
+  {}^{p(i)}\!r_i={}^{p(i)}\!r^{\mathrm{tree}}_i
+    +\bigl({}^{i'}\!E^{\mathrm{tree}}_{p(i)}\bigr)\transpose t_i(q_i).
   \label{eq:guide-xup-composition}
 \end{equation}
-The exact order is determined by the mapping direction, not by the visual
-order of names. A pose composition that maps $i$ into $p(i)$ is the dual
-geometric description of the same placement; it must not be substituted for a
-motion transform without the appropriate action.
+Note the order: the joint factor stands on the \emph{left}. Motion transforms are
+built from the \emph{inverse} poses (a motion is carried \emph{into} the frame), so
+the factors swap relative to pose composition, and the joint's own translation
+$t_i(q_i)$ (nonzero for prismatic, screw, and free joints) is expressed in the zero
+frame $i'$, which is why it is rotated by the tree rotation. The exact order is
+determined by the mapping direction, not by the visual order of names.
 
 \subsection{Topology invariants}
 
@@ -152,13 +160,65 @@ an adjacency traversal in the hot path: the topological order is compact,
 deterministic, and friendly to scalar branch prediction, SIMD lane lockstep,
 and CUDA launch geometry.
 
+\subsection{Body frames and fixed-joint merging}
+\label{sec:guide-merge}
+
+\paragraph{The body frame is the joint frame.} A body's frame is, by definition, the
+frame in which its joint is described: the axis and pivot of the motion subspace
+$S_i$, the fixed placement $ {}^{i'}\!X^{\mathrm{tree}}_{p(i)}$, and the link inertia
+$(m,c,I_C)$ are all expressed in \emph{that} frame. The rotation centre of a
+revolute joint is the \emph{origin} of the body frame, so choosing the wrong frame as
+``the body'' does not merely misplace the inertia; it moves the rotation axis.
+
+\paragraph{Merging.} With \code{merge\_fixed\_joints} enabled, links connected by
+fixed joints form a rigid \emph{component}; its links are folded into a single body
+and the merged-away links survive as frames. The merged inertia is the sum of the
+members' inertias expressed in the body frame. For members $\ell$ with placement
+$(R_\ell,p_\ell)$ in the body frame, mass $m_\ell$, COM $c_\ell$, and rotational
+inertia $I_\ell$ about the COM (member frame),
+\begin{align}
+  m&=\sum_\ell m_\ell,
+  &c&=\frac1m\sum_\ell m_\ell(R_\ell c_\ell+p_\ell),\\
+  I_C&=\sum_\ell\Bigl[R_\ell I_\ell R_\ell\transpose
+     +m_\ell\bigl(\norm{d_\ell}^2\mathbf 1-d_\ell d_\ell\transpose\bigr)\Bigr],
+  &d_\ell&=R_\ell c_\ell+p_\ell-c,
+\end{align}
+the parallel-axis theorem.
+
+\paragraph{The invariant.} The body frame of a component must be the frame of the link
+that its \emph{incoming joint} names as child. It must not depend on the order in
+which links are declared in the file: URDF generators sometimes declare a fixed
+decoration link before the link its joint actually attaches to. An earlier revision
+anchored each component at whichever member came first in the file; for the Unitree G1
+the fixed link \code{waist\_yaw\_fixed\_link} precedes \code{torso\_link}, so the waist
+body was anchored one joint-origin away from where its axis is. The result was a
+waist COM off by exactly that origin ($5.4$\,cm) and, more seriously, a waist yaw
+that rotated about the wrong point. The correct merged COM,
+$(0.003431,\,0.000255,\,0.174478)$\,m in the waist frame, can be checked by hand from
+the URDF with the formulas above.
+
+\paragraph{Why it escaped.} The comparison against Pinocchio loaded the unmerged model
+(fixed-joint merging turned off), which cannot exhibit the bug, and the only merge
+test checked poses at $q=0$, where the compensating placement hides the wrong pivot.
+The regression tests now compare, for every bundled asset, the \emph{merged} and
+\emph{unmerged} models' RNEA torques and mass matrix at random states (they must be
+identical: merging is a change of representation, not of physics), and the synthetic
+test rotates the joint and checks that the merged decoration swings about the joint
+origin. The general lesson is that a representation-changing transformation must be
+tested by \emph{invariance of the physics under that transformation} at nonzero
+configuration, not by pose checks at zero.
+
 \subsection{Precomputed structural sparsity}
 
 Two lists are especially important. For body $i$, the ancestor-column list
 contains the generalized coordinates on the root-to-$i$ path. The subtree
 column list contains all columns belonging to the subtree rooted at $i$.
 They are represented by offset arrays, so the range for body $i$ is a half-open
-interval $[o_i,o_{i+1})$ into one flat integer array.
+interval $[o_i,o_{i+1})$ into one flat integer array. The ancestor lists are model
+data (built incrementally as bodies are added: a body's list is its parent's list
+followed by its own columns); the subtree lists, which also record where each child's
+block starts inside its parent's list, are built once per workspace (scalar and SIMD)
+or once per device model (CUDA).
 
 These lists turn a structural statement into a memory operation. Instead of
 testing whether every one of $n_v$ columns is an ancestor of every body, an
@@ -348,7 +408,7 @@ is a common but subtle error for multi-DoF or offset joints.
 for (int body = 0; body < context.body_count(); ++body) {
     const int parent = context.parent(body);
     const Motion parent_v = parent >= 0 ? context.velocity(parent) : Motion{};
-    const Motion joint_v = context.joint_motion(body);
+    const Motion joint_v = context.joint_velocity(body);
     context.velocity(body) = context.xup(body).apply_motion(parent_v) + joint_v;
     context.c(body) = cross_motion(context.velocity(body), joint_v);
 }
@@ -357,9 +417,18 @@ for (int body = 0; body < context.body_count(); ++body) {
     const int parent = context.parent(body);
     const Motion parent_a = parent >= 0 ? context.acceleration(parent) : root_a;
     context.acceleration(body) = context.xup(body).apply_motion(parent_a)
-        + context.joint_motion_acceleration(body) + context.c(body);
+        + context.joint_acceleration(body) + context.c(body);
 }
 \end{lstlisting}
+
+\paragraph{Spatial versus classical acceleration.} The vector $A$ produced by
+equation~\eqref{eq:guide-acceleration} is the time derivative of the spatial velocity
+\emph{in the moving body frame}. Its linear part is therefore not the classical
+acceleration of the body-fixed point at the frame origin: by the transport theorem the
+classical acceleration is $a_{\mathrm{lin}}+\omega\times v_{\mathrm{lin}}$, with $\omega$
+and $v_{\mathrm{lin}}$ the angular and linear parts of $V$. The library reports (and RNEA
+consumes) the spatial form; a caller who wants the classical acceleration of a frame
+origin must add the $\omega\times v$ term.
 
 For a world-output request, Articulus rotates the angular and linear blocks to
 world axes but retains the target origin. That is not the same as translating
@@ -480,6 +549,32 @@ For a fixed root with world gravity $g$, the conventional choice is
 $ {}^{0}\!A_0=\twist{0}{-g}$. This lets the same body equations handle gravity
 without adding a special force term to every body.
 
+\subsection{Why the force equation has this form}
+
+Let $h=IV$ be the spatial momentum of a body, expressed in the body's own frame. Newton's
+law says the net force is the rate of change of momentum in the \emph{inertial} frame.
+The time derivative of a force-type vector that is expressed in a frame moving with spatial
+velocity $V$ is $\dot h+V\times^*h$ (the coordinates of $h$ change because the frame turns
+and translates; the dual bracket $\times^*$ is the one that acts on force-type vectors, by
+equation~\eqref{eq:cross-duality}). Since $I$ is constant in the body frame,
+$\dot h=I\dot V=IA$ with $A$ the spatial acceleration, so the net force on body $i$ is
+\begin{equation}
+  {}^{i}\!F_i=I_iA_i+V_i\times^*(I_iV_i)-F_{\mathrm{ext},i}
+\end{equation}
+exactly as in equation~\eqref{eq:guide-rnea-body}. The joint of body $i$ must transmit
+the force that accelerates body $i$ \emph{and everything below it}, so the wrench across
+the joint is
+\begin{equation}
+  F^{\mathrm{tot}}_i=F_i+\sum_{c\in\operatorname{children}(i)}({}^{c}\!X_i)\transpose F^{\mathrm{tot}}_c,
+\end{equation}
+which is what the reverse loop accumulates (the parent's slot receives each child's total,
+transformed by the dual). A joint can only supply forces that do work along its motion
+directions (the constraint forces do no work), so the generalized force is the projection
+$\tau_i=S_i\transpose F^{\mathrm{tot}}_i$. The gravity trick is equally short: a uniform
+field $g$ acts on every body like an inertial acceleration $-g$ of the whole world, so
+giving the fixed root the acceleration $(0,-g)$ propagates it to every body through the
+same recursion, with no per-body gravity term.
+
 \subsection{Call dependency and code path}
 
 The scalar wrapper performs the following sequence:
@@ -587,6 +682,44 @@ The eliminated quantities are
 \end{align}
 They are transformed and accumulated into the parent.
 
+\subsection{Derivation: block elimination of one joint}
+
+The articulated inertia and bias are exactly what remains of a subtree after its internal
+joint accelerations have been eliminated, and the derivation is a Schur complement. Suppose
+the subtree below body $i$ has already been folded into $(I^A_i,p^A_i)$, meaning that the
+force that must be transmitted through body $i$'s joint to move the whole subtree is
+linear in $i$'s acceleration,
+\begin{equation}
+  F_i=I^A_iA_i+p^A_i,
+\end{equation}
+where $p^A_i$ contains the velocity-dependent, gravity-free, and external terms. Split the
+body acceleration into the part it would have if the joint were locked and the joint's
+contribution, $A_i=A_i^{\mathrm{lock}}+S_ia_i$, with
+$A_i^{\mathrm{lock}}={}^{i}\!X_{p(i)}A_{p(i)}+c_i$. The joint balance $S_i\transpose F_i=\tau_i$
+then reads
+\begin{equation}
+  S_i\transpose\bigl(I^A_i(A_i^{\mathrm{lock}}+S_ia_i)+p^A_i\bigr)=\tau_i
+  \;\Longrightarrow\;
+  D_ia_i=u_i-U_i\transpose A_i^{\mathrm{lock}},
+\end{equation}
+which is equation~\eqref{eq:guide-aba-forward}. Substituting $a_i=D^{-1}(u-U\transpose
+A^{\mathrm{lock}})$ back into $F_i$ removes the unknown:
+\begin{equation}
+  F_i=\underbrace{\bigl(I^A_i-U_iD_i^{-1}U_i\transpose\bigr)}_{\bar I^A_i}\,
+       A_i^{\mathrm{lock}}+p^A_i+U_iD_i^{-1}u_i
+     =\bar I^A_i\,{}^{i}\!X_{p(i)}A_{p(i)}+\underbrace{p^A_i+\bar I^A_ic_i+U_iD_i^{-1}u_i}_{\bar p^A_i}.
+\end{equation}
+This is again a force linear in the parent's acceleration, so the parent sees body $i$ as an
+articulated body with inertia $\bar I^A$ and bias $\bar p^A$, transformed by the dual and
+congruence maps of equation~\eqref{eq:guide-aba-reduction}. Three facts follow. First,
+$\bar I^A$ is the Schur complement of $D$ in $I^A$, so it stays positive semidefinite
+whenever $I^A$ is and $D>0$: elimination cannot create negative inertia, and a
+pivot $D\le0$ is a genuine model defect, which is why it is checked. Second, the pivots
+$D_i$ and vectors $U_i$ are the pivots of a sparse factorization of $M$ with the tree's
+sparsity, which the inverse mass matrix reuses (Section~\ref{sec:guide-minv}). Third, the
+whole backward pass is independent of $\tau$ and $v$ except through $p^A$ and $c$, which is
+why the position-only inverse can skip them.
+
 \subsection{Scalar, multi-DoF, and fixed-joint paths}
 
 For $d=1$, $D$ is a scalar. The implementation computes one reciprocal and a
@@ -641,98 +774,225 @@ fact: it consumes articulated inertias and factors already produced by ABA.
 \subsection{Failure semantics}
 
 The joint-space inertia must be positive definite for a physically valid
-articulated body. A nonfinite or nonpositive scalar $D$ and a failed Cholesky
-factorization are explicit failures. Scalar APIs fill the acceleration with
-NaNs before reporting the error; SIMD marks only failed lanes as invalid; CUDA
-follows the device failure policy and the wrapper reports the operation as
-failed. This prevents a caller from accidentally consuming stale workspace
-values after an ill-conditioned model or invalid configuration.
+articulated body. With per-call validation enabled
+(\code{ARTICULUS\_ENABLE\_RUNTIME\_VALIDATION}) a nonfinite or nonpositive scalar $D$ and a
+failed Cholesky factorization are explicit failures; the check is a per-joint comparison
+on every call, so it is compiled out by default like every other per-call check (with it
+off, the result for a non-positive-definite model is unspecified). When enabled the policy
+is the same on every backend:
+\emph{a failed robot's whole output is NaN, never stale or partly written, and it
+never affects another robot of a batch}. The mechanism differs because the backends
+differ in what they can do:
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.14\linewidth}p{0.36\linewidth}p{0.36\linewidth}@{}}
+\toprule
+Backend & Mechanism & Caller sees\\
+\midrule
+scalar & the shared core stops at the first bad joint, poisons the output, and the
+wrapper \emph{throws} & an exception; NaN in the outputs\\
+SIMD & lanes are independent arithmetic, so the pass keeps going and records failed
+lanes in a mask; the failed lanes are overwritten with NaN at the end & no exception;
+NaN in the failed lanes only\\
+CUDA & a kernel cannot throw; the thread poisons its own robot's outputs and returns &
+no exception (the host does not detect it); NaN for that robot\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+``The outputs'' means every output of the call: the acceleration for \code{aba}; the
+matrix for \code{mass\_matrix\_inverse}; the primal acceleration and all three
+matrices for \code{aba\_derivatives}. The shared failure handler is
+\emph{host-only code that the device compiler must still parse}, and it must not
+assume an acceleration output exists (\code{mass\_matrix\_inverse} has none): an
+earlier revision dereferenced a null pointer there, so a non-positive inertia crashed
+the scalar inverse instead of throwing. The policy is covered by a regression test.
+This prevents a caller from accidentally consuming stale workspace values after an
+ill-conditioned model or invalid configuration.
 
 \section{CRBA: the joint-space mass matrix}
 \label{sec:guide-crba}
 
-\subsection{Definition and two derivations}
+\subsection{Contract and reference}
 
 The mass matrix is the coefficient of acceleration in inverse dynamics:
 \begin{equation}
   \tau=M(q)a+h(q,v,g,F_{\mathrm{ext}}).
 \end{equation}
-It is symmetric positive definite for a valid independent model. A naive
-implementation evaluates RNEA once per coordinate with unit acceleration. That
-costs roughly $n_v$ complete tree traversals and creates unnecessary velocity,
-force, and bias work.
+It is symmetric positive definite for a valid independent model and does not
+depend on $v$, $a$, $\tau$, or external forces. A naive implementation evaluates
+RNEA once per coordinate with unit acceleration,
+$M e_j=\operatorname{RNEA}(q,v,e_j)-\operatorname{RNEA}(q,v,0)$, which costs
+$n_v$ complete tree traversals and recomputes velocity, force, and bias work
+that cancels in the difference. That column-by-column form is kept as the test
+oracle (equation~\eqref{eq:crba-rnea-oracle}); the production algorithm is
+derived from the kinetic energy instead.
 
-The classical CRBA instead forms composite rigid-body inertias:
+\subsection{Local-frame reference form}
+
+The classical algorithm works in each body's own frame. Define the composite inertia
+of body $i$ as the inertia of its whole subtree about body $i$'s origin,
 \begin{equation}
-  {}^{i}\!I_i^c={}^{i}\!I_i
-   +\sum_{j\in\mathrm{children}(i)}
-     ({}^{j}\!X_i)\transpose{}^{j}\!I_j^c{}^{j}\!X_i.
+  {}^{i}\!I_i^c={}^{i}\!I_i+\sum_{j\in\mathrm{children}(i)}
+    ({}^{j}\!X_i)\transpose{}^{j}\!I_j^c{}^{j}\!X_i,
   \label{eq:guide-composite}
 \end{equation}
-For the joint subspace $S_i$, let $F_i=I_i^cS_i$. Then
+the same congruence transform and leaves-to-root accumulation ABA uses for its
+articulated inertia, but with nothing subtracted (CRBA never eliminates a joint). For
+each coordinate of body $i$, $F_i={}^{i}\!I^c_i\,S_i$ is carried toward the root with the
+dual transform of RNEA's backward pass, and contracted with each ancestor's subspace:
 \begin{equation}
-  M_{ii}=S_i\transpose F_i.
-\end{equation}
-For an ancestor joint $j$ of $i$, carry $F_i$ from body $i$ toward $j$ with
-dual force transforms and project:
-\begin{equation}
-  M_{ji}=S_j\transpose F_i,
-  \qquad M_{ij}=M_{ji}.
+  M_{ii}=S_i\transpose F_i,
+  \qquad
+  M_{ji}=M_{ij}\transpose=S_j\transpose F_i^{(j)},
+  \quad F_i^{(p(k))}=({}^{k}\!X_{p(k)})\transpose F_i^{(k)},\ \ j=p(k).
   \label{eq:guide-crba-entry}
 \end{equation}
+This is the form used on CUDA and the oracle for the world-frame form below.
 
-\subsection{Current world-frame implementation}
+\subsection{Derivation from the kinetic energy}
 
-The current selected scalar CRBA path uses world-frame quantities and a compact
-physical inertia representation. First compute world poses and transform each
-body inertia to the world frame. Represent an inertia at the world origin by
-mass $m$, first moment $h=m c$, and origin inertia $I_o$. For a world spatial
-motion $V=(\omega,v)$,
+Work in the world frame: every spatial vector below is expressed in world axes
+at the world origin, and $I_i$ denotes the $6\times6$ spatial inertia of body
+$i$ in those coordinates. Let $s_k$ be the world-frame motion-subspace column of
+coordinate $k$ ($k$ belongs to body $b(k)$; a body with $d_i$ coordinates owns
+$d_i$ columns), so that
 \begin{equation}
-  I^c_W V=\twist{I_o\omega+h\times v}{m v-h\times\omega}.
+  v_i=\sum_{k\in\operatorname{path}(i)}s_k\dot q_k,
+  \qquad
+  \operatorname{path}(i)=\{k:\ b(k)\ \text{is an ancestor of, or equal to, } i\}.
+  \label{eq:guide-world-velocity}
+\end{equation}
+The kinetic energy is
+\begin{equation}
+  T=\tfrac12\sum_i v_i\transpose I_iv_i
+   =\tfrac12\sum_{k,l}\dot q_k\dot q_l
+     \sum_{\substack{i:\ k,l\in\operatorname{path}(i)}}s_k\transpose I_is_l,
+\end{equation}
+and $M_{kl}=\partial^2T/\partial\dot q_k\partial\dot q_l$. The bodies $i$ with
+both $k,l\in\operatorname{path}(i)$ are exactly $\operatorname{sub}(b(k))\cap
+\operatorname{sub}(b(l))$. In a tree two subtrees are either disjoint or nested,
+so this set is empty unless $b(k)$ and $b(l)$ lie on a common root path
+(ancestor--descendant, or the same body), and then equals the subtree of the
+deeper one. Defining the \emph{composite inertia}
+$I^c_i=\sum_{i'\in\operatorname{sub}(i)}I_{i'}$,
+\begin{equation}
+  M_{kl}=\begin{cases}
+    s_k\transpose\,I^c_{b(l)}\,s_l,& b(k)\ \text{an ancestor of or equal to}\ b(l),\\
+    s_l\transpose\,I^c_{b(k)}\,s_k,& b(l)\ \text{an ancestor of}\ b(k),\\
+    0,&\text{otherwise.}
+  \end{cases}
+  \label{eq:guide-world-crba-derived}
+\end{equation}
+Two facts are worth noting. First, the composite inertia that appears is always
+that of the \emph{deeper} (descendant) body, applied to the descendant's own
+column: $I^c_{b(l)}s_l$ is computed once per coordinate and dotted against every
+ancestor column. Second, this is the same result as the local-frame algorithm
+of equations~\eqref{eq:guide-composite}--\eqref{eq:guide-crba-entry}: carrying
+a force $F$ from body $l$ to an ancestor with the dual transforms
+${}^{p}\!X_c^{*}=({}^{c}\!X_p)\transpose$ and contracting with the ancestor's
+local $S_k$ equals contracting the world-frame force with $s_k$, because the
+contraction is power, which is frame independent
+(equation~\eqref{eq:guide-force-dual}).
+
+\subsection{Origin-referenced rigid inertia}
+
+The world-frame form pays off because a rigid body's inertia, referred to the
+world \emph{origin}, is additive over bodies with no transformation at all. For
+a body with mass $m$, center of mass $c_W$ (world coordinates), and rotational
+inertia $I_C^W=R\,I_C\,R\transpose$ about its center (rotated into world axes)
+define
+\begin{equation}
+  h=m\,c_W,
+  \qquad
+  I_o=I_C^W+m\bigl(\norm{c_W}^2\mathbf 1-c_Wc_W\transpose\bigr)
+     =I_C^W-m\skewmat{c_W}^2 .
+  \label{eq:guide-origin-inertia}
+\end{equation}
+The triple $(m,h,I_o)$ is a complete description, and the composite inertia
+of a subtree is the \emph{sum} of its members' triples: $m$ adds ($1$ number),
+$h$ adds ($3$), and $I_o$ adds ($9$ entries) --- $13$ additions per body
+instead of a $6\times6$ congruence transform. Its action on a world motion
+$V=(\omega,v)$ is
+\begin{equation}
+  I^c V=\twist{I_o\,\omega+h\times v}{m\,v-h\times\omega}.
   \label{eq:guide-rigid-inertia}
 \end{equation}
-The composite merge is then an addition of physical quantities, with the
-parallel-axis shift applied when a child is expressed at the parent origin.
-This avoids repeatedly multiplying dense $6\times6$ matrices.
+This is the momentum of the composite: the linear momentum of a body whose
+center moves with velocity $v+\omega\times c$ is $m(v-c\times\omega)=m v-h\times
+\omega$, and its angular momentum about the origin is $I_C\omega+c\times
+p=I_o\omega+h\times v$ (the cross term of $p$ with $\omega$ is absorbed in
+$I_o$). Equivalently it is the dense matrix
+$\bigl[\begin{smallmatrix}I_o&\skewmat{h}\\-\skewmat{h}&m\mathbf 1\end{smallmatrix}\bigr]$,
+which is exactly the spatial-inertia matrix of
+equation~\eqref{eq:spatial-inertia-matrix} with $m c$ replaced by $h$.
 
-The implementation computes one world joint column $S_{W,k}$ per joint,
-applies each composite inertia to the own joint columns, and uses the explicit
-ancestor-column list to write symmetric entries. The exact operation is a
-six-dimensional power product:
-\begin{equation}
-  M_{jk}=S_{W,j}\cdot(I_W^cS_{W,k}),
-  \qquad j\in\operatorname{ancestors}(k)\cup\{k\}.
-  \label{eq:guide-world-crba}
-\end{equation}
-
-This is a deliberate convention inside the implementation, not a change to
-the matrix. World expressions allow contributions from different bodies to be
-added without inserting a frame transform at each pair. The ancestor list
-preserves the tree sparsity. The compact inertia preserves the physical
-structure. Together they reduce both memory traffic and arithmetic while
-retaining the same $M$.
-
-\subsection{Hot path and storage}
-
-The CRBA hot path has three phases:
+\subsection{Algorithm}
 
 \begin{enumerate}[leftmargin=2em]
-  \item forward world pose and world subspace preparation;
-  \item leaves-to-root composite inertia merge;
-  \item ancestor-restricted force projection and symmetric matrix writes.
+  \item \textbf{World frame.} Compose the world$\to$body motion transforms,
+    ${}^{i}\!X_W={}^{i}\!X_{p(i)}\,{}^{p(i)}\!X_W$, and map each joint column
+    to the world, $s_k=({}^{b(k)}\!X_W)^{-1}\,{}^{b(k)}\!S_k$ (the inverse motion
+    transform is \code{apply\_motion\_to\_parent}).
+  \item \textbf{World inertia.} Convert each body inertia to its world-origin
+    triple $(m,h,I_o)$ by equation~\eqref{eq:guide-origin-inertia}.
+  \item \textbf{Leaves to root.} For $i=N_b-1,\dots,0$: body $i$'s composite is
+    already final at this point (every descendant has a larger index and was
+    processed earlier), so add its triple into its parent's, and for each of
+    its own coordinates $l$ compute the composite force
+    $F_l=I^c_{i}s_l$ (equation~\eqref{eq:guide-rigid-inertia}, about $30$
+    multiply-adds) and write $M_{kl}=s_k\cdot F_l$ and its mirror for every
+    ancestor-or-self column $k$ in the precomputed ancestor list.
 \end{enumerate}
+The decreasing loop is what makes one pass enough: a body's composite is complete
+when the loop reaches it, so its matrix entries are written in the same pass that
+merges it upward.
+The cost is $O(N_b)$ for steps~1--2 and the additions, plus
+\begin{equation}
+  \sum_{l}\bigl|\operatorname{anc}(l)\bigr|
+  \quad\text{six-term dot products}
+  \label{eq:guide-crba-cost}
+\end{equation}
+for the entries, i.e.\ $O(N_b\bar d)$ with $\bar d$ the average number of
+ancestor coordinates, but with no per-pair frame transform. A subspace-kind
+specialization (Section~\ref{sec:guide-model}) turns each dot product into a
+three-term one only in the local-frame path; in the world frame both blocks of
+$s_k$ are generally nonzero (a revolute axis rotated into world axes is still
+purely angular, but the \emph{linear} block of a world column carries the
+lever arm), so the world path always uses the full six terms.
 
-The matrix is row-major. The composite inertia and per-column force buffers
-are workspace-owned and reused. No temporary vector of vectors is created per
-body. Subspace kinds specialize the inertia action: a revolute column needs
-the torque and force terms associated with its angular block, while a
-prismatic column can skip the angular contribution.
+\subsection{Storage}
 
-The complexity is depth-dependent. A chain performs a long ancestor walk for
-many columns; a branched tree stops each walk at its branch point. This is why
-CRBA should be benchmarked separately from RNEA and ABA even though all three
-are linear-time-looking tree algorithms in informal descriptions.
+The scalar path stores $(m,h,I_o)$ in the same per-body slot as the physical
+inertia, reusing the workspace's composite-inertia array, and writes $M$
+row-major. There is no per-column force buffer: $F_l$ is a local value consumed
+immediately. Only the ancestor list is model data.
+
+\subsection{Where the world-frame form is (not) used}
+
+The two formulations compute the same matrix, but their costs move differently
+with the hardware:
+
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{Scalar CPU}: world frame. Per body it pays one world transform and
+    one inertia rotation, and saves a force transform for every ancestor of every
+    coordinate; it is ahead of Pinocchio's CRBA on the humanoids and the arm, and
+    within about $3\%$ of it on the quadrupeds (\code{docs/benchmarks.md}).
+  \item \textbf{SIMD}: world frame, one robot per lane. The lane arithmetic is
+    identical; the gain is smaller than on the scalar path because the scalar
+    path's hand-vectorized $6\times6$ kernels are hard to beat by packing
+    robots on the deepest trees.
+  \item \textbf{CUDA}: the local-frame ancestor walk. The world-frame form needs
+    each thread to keep its world transforms and world joint columns
+    (roughly $12\,N_b+6\,n_v$ extra scalars per thread) in global memory, and measured $5$--$40\%$
+    \emph{slower} than the walk, which keeps its state in registers. A
+    world-frame variant that stages these in shared memory is an open
+    experiment.
+\end{itemize}
+
+This is the general lesson of this notebook: equal mathematics does not imply
+equal cost, and a formulation must be chosen per backend by measurement.
 
 \subsection{Checks}
 
@@ -740,11 +1000,12 @@ The indispensable checks are
 \begin{align}
   M&\approx M\transpose,\\
   x\transpose Mx&>0\quad\text{for nonzero test vectors }x,\\
-  \operatorname{rnea}(q,0,a)-\operatorname{rnea}(q,0,0)&\approx Ma.
+  \operatorname{rnea}(q,0,a)-\operatorname{rnea}(q,0,0)&\approx Ma,\\
+  M_{kl}&=0\quad\text{exactly, when }b(k),b(l)\text{ are not on a common path.}
 \end{align}
-The last identity is especially useful because it tests the mass matrix against
-the actual force recursion without requiring a second implementation of
-inertia placement.
+The third identity tests the mass matrix against the actual force recursion
+without a second implementation of inertia placement; the fourth checks the
+structural sparsity with exact zeros rather than a tolerance.
 
 \section{Direct inverse mass matrix}
 \label{sec:guide-minv}
@@ -752,138 +1013,626 @@ inertia placement.
 \subsection{Why not invert CRBA's dense matrix}
 
 The public \code{mass\_matrix\_inverse} operation returns the dense matrix
-$M^{-1}$, but it does not first call CRBA and a generic dense inverse. That
-would perform the expensive depth-dependent matrix construction and then pay a
-second dense factorization. Instead, it reuses the elimination structure of
-ABA while removing all terms that do not belong to the position-only mass map.
+$M^{-1}$, but it does not first call CRBA and then a dense $n_v^3$
+factorization. ABA already performs a tree-structured elimination of $M$: its
+backward pass produces, per body, the joint-space pivot $D_i=S_i\transpose I^A_iS_i$
+and the vector $U_i=I^A_iS_i$, which together are a sparse factorization of $M$
+with the tree's sparsity (the classical observation that ABA is a sparse
+$LDL\transpose$-type factorization of the joint-space inertia). Applying
+$M^{-1}$ to a unit coordinate vector is one ABA run with all velocity, gravity
+and external terms set to zero. The inverse-mass-matrix algorithm evaluates that
+for all $n_v$ unit vectors at once, organized so the tree work is shared across
+columns.
 
-Set velocity, bias, and external-force terms aside. The backward pass needs
-only articulated inertias, $U$, and the joint-space factors $D^{-1}$. The
-resulting operation is a factorized application of $M^{-1}$ to every unit
-coordinate vector, organized so the tree work is shared.
+\subsection{Derivation}
 
-\subsection{Three passes}
+Fix a column $c$ (a coordinate of body $b(c)$) and set $\tau=e_c$, $v=0$,
+$g=0$, $F_{\mathrm{ext}}=0$. Then $c_i=0$ for every body, and the ABA equations
+reduce to a backward pass on the articulated bias force and a forward pass on
+the spatial accelerations. Write $G_i$ for the bias force $p^A_i$ of body $i$
+\emph{before} its joint is eliminated (it is $0$ for bodies that have no
+descendant carrying coordinate $c$ and are not $b(c)$ itself) and $A_i$ for its
+spatial acceleration. Equations~\eqref{eq:guide-aba-joint},
+\eqref{eq:guide-aba-reduction} and~\eqref{eq:guide-aba-forward} give
 
-The implementation has three conceptual passes:
+\begin{align}
+  u_i&=\delta_{c\in i}\,e_c-S_i\transpose G_i,
+  & \bar p_i&=G_i+U_iD_i^{-1}u_i,\\
+  G_{p(i)}&=\sum_{j\in\operatorname{children}(p(i))}({}^{j}\!X_{p(i)})\transpose\bar p_j,
+  & (M^{-1})_{ic}&=D_i^{-1}u_i-D_i^{-1}U_i\transpose\,{}^{i}\!X_{p(i)}A_{p(i)},
+\end{align}
+with $A_i={}^{i}\!X_{p(i)}A_{p(i)}+S_i(M^{-1})_{ic}$ and $A_0=0$. Here
+$(M^{-1})_{ic}$ is the block of joint accelerations of body $i$ produced by the
+unit torque $e_c$, i.e.\ a block of the inverse. Two observations organize the
+computation.
+
+\paragraph{The backward part.}
+The term $D_i^{-1}u_i$ is nonzero for body $i$ only when $c$ belongs to $i$ or
+to its subtree (otherwise $G_i=0$ and $c\notin i$). For $c\in\operatorname{sub}(i)$
+strictly below $i$,
+\begin{equation}
+  (M^{-1})^{\downarrow}_{ic}=-D_i^{-1}S_i\transpose G_i^{(c)},
+  \label{eq:guide-minv-back}
+\end{equation}
+and for $c$ a coordinate of $i$ itself $G_i^{(c)}=0$ so
+$(M^{-1})^{\downarrow}_{ic}=D_i^{-1}e_c$, the corresponding column of $D_i^{-1}$.
+Then body $i$ hands $\bar p_i=G_i+U_i(M^{-1})^{\downarrow}_{ic}$ to its parent.
+All of this is a leaves-to-root pass whose per-column state is one force per
+(subtree body, column): $O\bigl(\sum_i|\operatorname{sub}(i)|\bigr)$ six-vectors.
+
+\paragraph{The forward correction.}
+The remaining term
+$-D_i^{-1}U_i\transpose\,{}^{i}\!X_{p(i)}A_{p(i)}^{(c)}$ is the effect of the
+\emph{ancestors'} motion on body $i$ and is nonzero for every column $c$ that
+moves any ancestor --- including columns of a completely different branch. This
+is the source of the fill-in discussed below. It needs only the parent's
+acceleration $A^{(c)}_{p(i)}$ for each column, which is again a root-to-leaf
+recursion $A_i=X A_p+S(M^{-1})_{ic}$.
+
+\subsection{World-frame form and the three passes}
+
+As in CRBA the recursion runs in world axes, where $X$ becomes the identity
+and only dot products and additions remain. Let $U^W_i=({}^{i}\!X_W)\transpose U_i$
+be the world-frame force column (the world force transform is the transpose of the
+world$\to$body motion transform), and keep $s_k$, $U^W$ and $U^WD^{-1}$ per
+coordinate. Then, using power invariance
+$U_i\transpose({}^{i}\!X_{p(i)}A_{p(i)})=(U^W_i)\transpose A_{p(i)}^W$:
 
 \begin{enumerate}[leftmargin=2em]
-  \item position-only ABA preparation and backward elimination;
-  \item leaf-to-root propagation of world force columns;
-  \item root-to-leaf correction for ancestor and sibling coupling.
+  \item \textbf{Preparation} (forward sweep): world transforms, $s_k$, $U^W$,
+    $U^WD^{-1}$; the ABA-style backward pass (position-only) supplies
+    $U_i$, $D_i$ and its factor.
+  \item \textbf{Pass 2, leaves to root}: for each body and each column in its
+    subtree list, form $(M^{-1})^{\downarrow}_{ic}$ by
+    equation~\eqref{eq:guide-minv-back}, add $U^W(M^{-1})^{\downarrow}_{ic}$ to the
+    accumulated force $F_i^{(c)}$, and add the child's whole subtree block into
+    its parent's block \emph{contiguously} (the child's columns occupy a
+    contiguous run of the parent's subtree list). No transform is needed.
+  \item \textbf{Pass 3, root to leaves}: with $P_i^{(c)}$ the world
+    acceleration of body $i$ due to $e_c$,
+    \begin{equation}
+      (M^{-1})_{ic}=(M^{-1})^{\downarrow}_{ic}-D_i^{-1}(U_i^W)\transpose P_{p(i)}^{(c)},
+      \qquad
+      P_i^{(c)}=P_{p(i)}^{(c)}+\sum_{k\in i}s_k\,(M^{-1})_{kc}.
+      \label{eq:guide-minv-fwd}
+    \end{equation}
 \end{enumerate}
+The result is symmetric, so only the upper triangle is computed: every unordered
+pair is handled from the lower-numbered body (its columns start at $v_i$, so pass~3
+sweeps columns $v_i,\dots,n_v-1$), and the lower triangle is mirrored at the end.
+Bodies with no joint above them ($p(i)=$ universe) start with $P=0$; zero-DoF
+bodies (fixed links kept as bodies) simply pass their parent's state $P$ through
+unchanged, which matters because their children read it.
 
-The first pass is the same $D$ factorization as ABA but omits $c$, $p^A$,
-$u$, and all velocity-dependent work. In the second pass, each joint's own
-block uses its stored $D^{-1}$. Descendant columns are propagated through the
-already-computed $U D^{-1}$ factors. The third pass accounts for the fact
-that $M^{-1}$ is dense across sibling subtrees.
+\subsection{Structure, fill-in, and cost}
 
-That final fact explains the otherwise surprising dense scratch array. The
-mass matrix itself has ancestor structure during the force walk, but its
-inverse has fill-in between branches. Trying to store only ancestor entries in
-the Minv workspace would either lose sibling corrections or require an
-additional indirect reconstruction. A dense $N_j\times n_v$ scratch with
-explicit row-major indexing is the predictable choice.
+Unlike $M$, whose nonzeros are the ancestor--descendant pairs
+(equation~\eqref{eq:guide-world-crba-derived}), $M^{-1}$ has \emph{fill-in}: the
+forward correction couples every pair of bodies that share a common ancestor
+\emph{joint}. Two sibling subtrees hanging off an actuated body are coupled
+through that body's motion even though $M$ is exactly zero between them. Only
+bodies in different subtrees of the (fixed) universe are exactly decoupled. This
+is why the workspace scratch $P^{(c)}_i$ is a dense
+$N_b\times n_v$ array of six-vectors rather than a sparse structure: storing only
+ancestor pairs would silently drop the sibling corrections.
+
+The cost is $O\bigl(\sum_i|\operatorname{sub}(i)|\bigr)$ for pass~2 and
+$O\bigl(\sum_i d_i(n_v-v_i)\bigr)\le O(N_bn_v)$ six-term dot products for pass~3
+--- the same order as \emph{writing} the $n_v^2$ output, so no dense factorization
+or solve appears anywhere. Pinocchio's \code{computeMinverse} implements the same recursion; the standalone
+scalar inverse is the one operation of this family where Pinocchio is faster
+(by about $1.2$--$1.35\times$ on the bundled robots), see
+Section~\ref{sec:guide-derivative-perf}.
 
 \subsection{Verification}
 
-Check both products:
+Check both products,
 \begin{equation}
-  MM^{-1}\approx I,
-  \qquad M^{-1}M\approx I,
+  MM^{-1}\approx I,\qquad M^{-1}M\approx I,
 \end{equation}
-and compare the acceleration from ABA with
+symmetry of the result (exactly, since the lower triangle is a mirror), and the
+acceleration
 \begin{equation}
-  a=M^{-1}(\tau-h).
+  a=M^{-1}(\tau-h)
 \end{equation}
-Use a branched model for the sibling-fill test. A chain can pass while an
-incorrectly sparse inverse silently drops cross-branch terms.
+against ABA. Use a \emph{branched} model for the fill-in test, together with a
+zero-DoF (fixed) body in the middle of a chain and a fixed body directly under the
+universe carrying a child joint: a chain passes even if sibling coupling is
+dropped, and a pass-through bug in a zero-DoF body is invisible without one. The
+residual $\|MM^{-1}-I\|_\infty$ scales like $\kappa(M)\,\epsilon$, and $\kappa(M)$ is
+strongly model dependent: at random configurations of the bundled robots it is about
+$10$ (A1, Go2), $10^{3}$ (Panda, G1) and $10^{6}$ (Talos, whose finger joints carry
+almost no inertia). In double precision $M^{-1}M-I$ is at the $10^{-13}$ level on
+every one of them. In single precision the \emph{max-norm} error of $M^{-1}$
+measured against double is $1$--$4\,\epsilon_{\mathrm{float}}$
+($\approx1$--$2\cdot10^{-7}$) on all five robots, even for Talos, because
+$\|M^{-1}\|_\infty$ is dominated by the light modes and the error is measured
+relative to it; entries belonging to the heavy directions are much smaller and
+have correspondingly larger \emph{relative} error. Tolerances in float parity
+tests must therefore be normwise (relative to the matrix scale), not entrywise.
+
+\subsection{Failure semantics}
+
+Minv uses ABA's position-only backward pass, so it fails under the same
+condition (a joint-space pivot $D$ below its floor, Part~\ref{part:verification}).
+The scalar call throws after writing NaN to the entire output; SIMD poisons only
+the failed lanes' outputs; CUDA poisons the failed robot's outputs and cannot throw.
+The scalar call must not touch an acceleration output (Minv has none): an earlier
+revision dereferenced a null one in the failure handler, which the regression test
+for the failure policy now covers.
 
 \section{Analytical derivatives}
 \label{sec:guide-derivatives}
 
-\subsection{RNEA derivative contract}
+\subsection{Contract}
 
-The derivative API returns dense row-major matrices
+The derivative API returns dense row-major $n_v\times n_v$ matrices
 \begin{equation}
   \frac{\partial\tau}{\partial q},
   \qquad
   \frac{\partial\tau}{\partial v},
   \qquad
-  \frac{\partial\tau}{\partial a}=M.
+  \frac{\partial\tau}{\partial a}=M,
 \end{equation}
-The last equality is a structural identity, so the derivative implementation
-does not recompute it through a second sensitivity recursion. The configuration
-perturbation uses the same right/body-local tangent convention as manifold
-integration and the motion subspaces are configuration-independent in the
-joint model.
+for $\tau=\operatorname{RNEA}(q,v,a;g,F_{\mathrm{ext}})$, and their forward-dynamics
+counterparts $\partial a/\partial q$, $\partial a/\partial v$,
+$\partial a/\partial\tau=M^{-1}$. The last equality of the first line is
+structural (RNEA is affine in $a$ with slope $M$; equation~\eqref{eq:guide-dynamics-affine}),
+so it is not recomputed through a second sensitivity recursion.
 
-\subsection{World-frame derivation}
-
-The derivative recursion is evaluated in the world frame. Let $s_k$ be the
-world joint column for coordinate $k$, $b(k)$ its body, and $p_k$ that body's
-parent. For a body $i$ below coordinate $k$'s body, the source derivation uses
-\begin{align}
-  \frac{\partial s_j}{\partial q_k}&=s_k\times s_j,\\
-  \frac{\partial v_i}{\partial q_k}
-    &=s_k\times(v_i-v_{p_k}),\\
-  \frac{\partial a_i}{\partial q_k}
-    &=s_k\times(a_i-a_{p_k})
-      -(s_k\times v_{p_k})\times(v_i-v_{p_k}),\\
-  \frac{\partial v_i}{\partial v_k}&=s_k,\\
-  \frac{\partial a_i}{\partial v_k}
-    &=s_k\times(v_i-v_{p_k}-v_{b(k)}).
-\end{align}
-
-Rigidly rotating terms cancel between the derivative of the joint subspace and
-the derivative of the force projection. What remains can be written with
-per-body matrices and per-coordinate vectors. Define
+\paragraph{What ``$\partial/\partial q$'' means.}
+$q$ lives on a manifold, so the derivative is taken with respect to the tangent
+coordinate. Articulus uses the right (body-local) trivialization
+(equation~\eqref{eq:right-integration}): column $k$ of $\partial\tau/\partial q$ is
 \begin{equation}
-  C_i=B_i-I_i[v_i\times],
+  \left.\frac{d}{d\varepsilon}\right|_{0}\operatorname{RNEA}\bigl(q\oplus\varepsilon e_k,v,a\bigr),
+  \qquad q\oplus\delta=q\,\Exp(\delta),
 \end{equation}
-where $B_i$ is the velocity-dependent spatial operator. Subtree accumulation
-then yields for a coordinate $k$ at or above body $j$:
-\begin{align}
-  \frac{\partial\tau_j}{\partial q_k}
-    &=F_j\cdot c_{0,k}+G_j\cdot\delta v_k,\\
-  \frac{\partial\tau_j}{\partial v_k}
-    &=G_j\cdot s_k-F_j\cdot e_k.
-  \label{eq:guide-rnea-derivative-entry}
-\end{align}
-The implementation stores transposed six-by-six matrices so the required
-operation is a cache-friendly fixed-size multiply rather than a generic matrix
-transpose at every entry.
+so the matrix is $n_v\times n_v$ even when $n_q>n_v$ (quaternion joints), and
+for a floating base it is the derivative with respect to a body-frame twist
+perturbation, not with respect to the quaternion coefficients. Two standing
+assumptions of the model make the derivation short: (i) every joint's motion
+subspace $S$ is \emph{constant} in the frame of the body it moves (true by
+construction: the model stores $S$ once, independent of $q$, for every supported
+joint type), and (ii) external forces are
+constant in the frame of the body they act on. Contact forces that depend on the
+state are outside this contract.
 
-For $k$ below $j$, only the subtree rooted at $b(k)$ contributes. This is why
-the ancestor list and subtree accumulation are essential: a full $n_v$ by
-$N_b$ sensitivity table would contain mostly structural zeros.
+\subsection{Notation}
+
+Unless a left superscript is shown, every quantity in this section is expressed
+in \emph{world} axes at the world origin. Let $v_i,a_i$ be the spatial velocity
+and acceleration of body $i$ (with the gravity-offset root acceleration
+$a_0=(0,-g)$), $I_i$ its world spatial inertia, and
+$f_i=I_ia_i+v_i\times^*(I_iv_i)-f^{\mathrm{ext}}_i$ its Newton--Euler force. For
+a coordinate $k$: $b(k)$ is its body, $p_k=p(b(k))$ that body's parent, and
+$s_k$ its world motion-subspace column. Write $k\preceq j$ when $b(k)$ is an
+ancestor of or equal to $b(j)$ ($k$ is ``at or above'' $j$), and $k\succ j$ when
+$b(k)$ is a strict descendant of $b(j)$. Then
+\begin{equation}
+  v_i=\sum_{k\in\operatorname{path}(i)}s_k\dot q_k,
+  \qquad
+  a_i=a_0+\sum_{k\in\operatorname{path}(i)}\Bigl[s_k\ddot q_k+\bigl(v_{b(k)}\times s_k\bigr)\dot q_k\Bigr],
+  \qquad
+  \tau_j=s_j\cdot F_j,\quad F_j=\sum_{i\in\operatorname{sub}(b(j))}f_i,
+\end{equation}
+which is the world-frame form of the RNEA recursions
+(equations~\eqref{eq:guide-velocity}, \eqref{eq:guide-acceleration},
+\eqref{eq:guide-rnea-body}); the second formula is the acceleration recursion with
+the bias term $c=v_i\times v_J$ unrolled, and the third says that the joint effort
+is the subtree force projected on the joint's column (the world-frame version of
+the backward pass).
+
+\subsection{Step 1: rigid perturbations}
+
+\begin{lemma}[Lie derivatives under a joint perturbation]
+Perturb $q_k\to q_k+\varepsilon$. Everything attached rigidly to the subtree
+$\operatorname{sub}(b(k))$ is displaced by the joint motion, which in world axes
+is the rigid motion with twist $s_k$. To first order a motion vector $m$, a force
+vector $f$ and an inertia $I$ that are \emph{constant in the body frame} of a body
+in that subtree change by
+\begin{equation}
+  \frac{\partial m}{\partial q_k}=s_k\times m,
+  \qquad
+  \frac{\partial f}{\partial q_k}=s_k\times^*f,
+  \qquad
+  \frac{\partial I}{\partial q_k}=s_k\times^*I-I\,(s_k\times).
+  \label{eq:guide-lie-derivatives}
+\end{equation}
+\end{lemma}
+\begin{proof}
+The perturbation multiplies the world motion transform of the subtree by
+$\Phi_\varepsilon=\exp(\varepsilon\,s_k\times)=\mathbf 1+\varepsilon\,s_k\times+O(\varepsilon^2)$,
+where $s_k\times$ denotes the $6\times6$ matrix of the cross product. A motion
+vector transforms with $\Phi_\varepsilon$, giving the first formula. A force
+transforms with the dual $\Phi_\varepsilon^{-\mathsf T}$, and by
+equation~\eqref{eq:cross-duality}, $-(s_k\times)\transpose=s_k\times^*$, so
+$\Phi_\varepsilon^{-\mathsf T}=\mathbf 1+\varepsilon\,s_k\times^*+O(\varepsilon^2)$.
+An inertia is a bilinear form and transforms with
+$\Phi_\varepsilon^{-\mathsf T}I\,\Phi_\varepsilon^{-1}$, giving the third.
+\end{proof}
+In particular the world columns of the joints below $b(k)$ satisfy
+$\partial s_j/\partial q_k=s_k\times s_j$ for $j\succeq k$ (including the same
+body), while the columns of joints above $b(k)$, and $v_{p_k}$, $a_{p_k}$, do not
+depend on $q_k$ at all. Two Jacobi identities are used repeatedly (both are the
+statement that $\times$ and $\times^*$ are the adjoint action of a Lie algebra):
+\begin{equation}
+  x\times(y\times z)=(x\times y)\times z+y\times(x\times z),
+  \qquad
+  x\times^*(y\times^*h)=(x\times y)\times^*h+y\times^*(x\times^*h).
+  \label{eq:guide-jacobi}
+\end{equation}
+
+\subsection{Step 2: derivatives of velocity and acceleration}
+
+\paragraph{Velocity.} Only the columns $j$ with $b(j)$ at or below $b(k)$ (including
+the other columns of $b(k)$ itself) rotate, so for $i\in\operatorname{sub}(b(k))$, with
+$v_i-v_{p_k}=\sum_{j\in\operatorname{path}(i),\,b(j)\succeq b(k)}s_j\dot q_j$,
+\begin{equation}
+  \frac{\partial v_i}{\partial q_k}=\sum_{j}(s_k\times s_j)\dot q_j=s_k\times(v_i-v_{p_k}),
+  \qquad
+  \frac{\partial v_i}{\partial\dot q_k}=s_k .
+\end{equation}
+
+\paragraph{Acceleration.}
+Split $a_i-a_{p_k}=\sum_{j}\bigl[s_j\ddot q_j+(v_{b(j)}\times s_j)\dot q_j\bigr]$ over
+the columns $j$ on the path with $b(j)$ at or below $b(k)$, and write $v_{b(j)}=v_{p_k}+\Delta_j$ with
+$\Delta_j=v_{b(j)}-v_{p_k}$ the part contributed by the joints at or below $b(k)$. Under
+$q_k$: $s_j\mapsto s_k\times s_j$, $\Delta_j\mapsto s_k\times\Delta_j$, while
+$v_{p_k}$ is unchanged. Therefore
+\begin{equation}
+  \frac{\partial(a_i-a_{p_k})}{\partial q_k}
+  =\sum_j\Bigl[(s_k\times s_j)\ddot q_j
+     +\bigl((s_k\times\Delta_j)\times s_j+\Delta_j\times(s_k\times s_j)
+       +v_{p_k}\times(s_k\times s_j)\bigr)\dot q_j\Bigr].
+\end{equation}
+The Jacobi identity for $x=s_k$, $y=\Delta_j+v_{p_k}$, $z=s_j$ gives
+$s_k\times((\Delta_j+v_{p_k})\times s_j)=(s_k\times\Delta_j)\times s_j
++\Delta_j\times(s_k\times s_j)+(s_k\times v_{p_k})\times s_j+v_{p_k}\times(s_k\times s_j)$,
+so the bracket equals $s_k\times(\cdot)$ of the undifferentiated bracket minus the
+$(s_k\times v_{p_k})\times s_j$ term. Summing over $j$,
+\begin{equation}
+  \boxed{\;
+  \frac{\partial a_i}{\partial q_k}
+  =s_k\times(a_i-a_{p_k})-(s_k\times v_{p_k})\times(v_i-v_{p_k}).\;}
+  \label{eq:guide-da-dq}
+\end{equation}
+For the velocity derivative, $a_i$ depends on $\dot q_k$ through the explicit factor of the
+term $(v_{b(k)}\times s_k)\dot q_k$, and through $v_{b(j)}$ in every term whose body
+$b(j)$ is at or below $b(k)$ (where $\partial v_{b(j)}/\partial\dot q_k=s_k$):
+\begin{equation}
+  \frac{\partial a_i}{\partial\dot q_k}
+  =v_{b(k)}\times s_k+s_k\times\!\!\sum_{j:\,b(j)\succeq b(k)}\!\!s_j\dot q_j
+  =v_{b(k)}\times s_k+s_k\times(v_i-v_{p_k})
+  =s_k\times(v_i-v_{p_k}-v_{b(k)}),
+  \label{eq:guide-da-dv}
+\end{equation}
+using $v_{b(k)}\times s_k=-s_k\times v_{b(k)}$. (For a one-DoF body
+$s_k\times v_{b(k)}=s_k\times v_{p_k}$, but the derivation above does not need it
+and is valid for multi-DoF joints.)
+
+\subsection{Step 3: derivative of the body force}
+
+For $i\in\operatorname{sub}(b(k))$, write the derivatives as the rigid Lie
+derivative plus a \emph{defect} that does not depend on $i$:
+\begin{align}
+  \frac{\partial v_i}{\partial q_k}&=s_k\times v_i+\delta v_k,
+  &\delta v_k&=-\,s_k\times v_{p_k};\\
+  \frac{\partial a_i}{\partial q_k}&=s_k\times a_i+c_{0,k}+\delta v_k\times v_i,
+  &c_{0,k}&=-\,s_k\times a_{p_k}-\delta v_k\times v_{p_k}.
+  \label{eq:guide-defects}
+\end{align}
+(The second follows from~\eqref{eq:guide-da-dq} by substituting $\delta v_k$;
+$c_{0,k}$ and $\delta v_k$ depend only on the coordinate $k$ and its parent's
+state --- this independence of $i$ is what makes the whole derivation cheap.)
+Now differentiate $f_i=I_ia_i+v_i\times^*(I_iv_i)-f^{\mathrm{ext}}_i$ with the
+product rule, using~\eqref{eq:guide-lie-derivatives} for $I_i$ and $f^{\mathrm{ext}}_i$
+and~\eqref{eq:guide-defects} for $v_i,a_i$. The terms that carry the rigid Lie
+derivative are
+\begin{equation}
+  s_k\times^*(I_ia_i)-I_i(s_k\times a_i)+I_i(s_k\times a_i)
+  \;=\;s_k\times^*(I_ia_i),
+\end{equation}
+and, by the second Jacobi identity in~\eqref{eq:guide-jacobi} with $h=I_iv_i$,
+\begin{equation}
+  (s_k\times v_i)\times^*(I_iv_i)+v_i\times^*\bigl(s_k\times^*(I_iv_i)\bigr)
+  =s_k\times^*\bigl(v_i\times^*(I_iv_i)\bigr),
+\end{equation}
+and $\partial f^{\mathrm{ext}}_i=s_k\times^*f^{\mathrm{ext}}_i$. So all rigid terms
+recombine into $s_k\times^*f_i$: Newton--Euler is \emph{equivariant} under rigid
+motions, and only the defects remain:
+\begin{equation}
+  \frac{\partial f_i}{\partial q_k}=s_k\times^*f_i+h_{i,k},
+  \qquad
+  h_{i,k}=I_i\bigl(c_{0,k}+\delta v_k\times v_i\bigr)
+        +\delta v_k\times^*(I_iv_i)+v_i\times^*(I_i\,\delta v_k).
+  \label{eq:guide-df-dq}
+\end{equation}
+Define the linear operator $B_i:x\mapsto x\times^*(I_iv_i)+v_i\times^*(I_ix)$ and
+$C_i=B_i-I_i\,(v_i\times)$. Since $I_i(\delta v_k\times v_i)=-I_i(v_i\times)\delta v_k$,
+\begin{equation}
+  h_{i,k}=I_ic_{0,k}+C_i\,\delta v_k .
+\end{equation}
+The velocity derivative has no rigid part (the defects are $\partial v_i=s_k$,
+$\partial a_i=s_k\times v_i-e_k$ with $e_k=s_k\times(v_{p_k}+v_{b(k)})$, from
+equation~\eqref{eq:guide-da-dv}), and expanding the same product rule gives
+\begin{equation}
+  \frac{\partial f_i}{\partial\dot q_k}
+  =I_i(s_k\times v_i-e_k)+s_k\times^*(I_iv_i)+v_i\times^*(I_is_k)
+  =C_i\,s_k-I_i\,e_k ,
+  \label{eq:guide-df-dv}
+\end{equation}
+because $I_i(s_k\times v_i)=-I_i(v_i\times)s_k$. The matrices $I_i$ and $C_i$ are
+per-\emph{body}; $c_{0,k},\delta v_k,e_k,s_k$ are per-\emph{coordinate}. The force
+derivative of every (body, coordinate) pair is therefore a bilinear expression in
+one precomputed matrix and one precomputed vector.
+
+\subsection{Step 4: the cancellation and the entries}
+
+Let $k\preceq j$ (coordinate $k$ at or above $j$). Then every body of
+$\operatorname{sub}(b(j))$ is in $\operatorname{sub}(b(k))$ and $s_j$ itself moves
+($\partial s_j/\partial q_k=s_k\times s_j$):
+\begin{equation}
+  \frac{\partial\tau_j}{\partial q_k}
+  =(s_k\times s_j)\cdot F_j+s_j\cdot\sum_{i\in\operatorname{sub}(b(j))}
+     \bigl(s_k\times^*f_i+h_{i,k}\bigr)
+  =\underbrace{(s_k\times s_j)\cdot F_j+s_j\cdot(s_k\times^*F_j)}_{=\,0}
+   +s_j\cdot H_{j,k},
+\end{equation}
+where the underbraced terms cancel exactly by the duality
+$(x\times y)\cdot F=-y\cdot(x\times^*F)$ of equation~\eqref{eq:cross-duality}
+(with $x=s_k$, $y=s_j$), and
+$H_{j,k}=\sum_{i\in\operatorname{sub}(b(j))}h_{i,k}$. Because $h_{i,k}$ is linear in
+the per-body matrices, the subtree sum is a sum of \emph{matrices}: with the
+\emph{composite} matrices $I^c_j=\sum_{i\in\operatorname{sub}(b(j))}I_i$ and
+$C^c_j=\sum_{i\in\operatorname{sub}(b(j))}C_i$,
+\begin{equation}
+  \boxed{\;
+  \frac{\partial\tau_j}{\partial q_k}=F^{I}_j\cdot c_{0,k}+G_j\cdot\delta v_k,
+  \qquad
+  \frac{\partial\tau_j}{\partial v_k}=G_j\cdot s_k-F^{I}_j\cdot e_k,
+  \qquad k\preceq j,\;}
+  \label{eq:guide-rnea-derivative-entry}
+\end{equation}
+with $F^{I}_j=I^c_js_j$ and $G_j=(C^c_j)\transpose s_j$ (two $6\times6$
+matrix--vector products per \emph{coordinate} $j$, shared by all $k\preceq j$, then
+$4$ six-term dot products per entry pair). Note that this is exactly where the
+symmetric $I^c$ and the non-symmetric $C^c$ enter: $s_j\transpose I^c c_{0}=
+(I^cs_j)\cdot c_0$ but $s_j\transpose C^c\delta v=((C^c)\transpose s_j)\cdot\delta v$.
+The stored matrix is $(C^c)\transpose$ so that the product above is a plain
+matrix--vector multiply.
+
+\paragraph{Coordinates below.}
+For $k\succ j$ ($b(k)$ a strict descendant of $b(j)$), $s_j$ does not depend on
+$q_k$, and only $\operatorname{sub}(b(k))$ changes:
+\begin{equation}
+  \frac{\partial\tau_j}{\partial q_k}=s_j\cdot\bigl(I^c_{b(k)}c_{0,k}+C^c_{b(k)}\delta v_k
+     +s_k\times^*F_{b(k)}\bigr),
+  \qquad
+  \frac{\partial\tau_j}{\partial v_k}=s_j\cdot\bigl(C^c_{b(k)}s_k-I^c_{b(k)}e_k\bigr).
+  \label{eq:guide-rnea-derivative-below}
+\end{equation}
+The two vectors in parentheses depend only on $k$ (two matrix--vector products each,
+plus one cross product), and are dotted with $s_j$ for every ancestor $j$ of $b(k)$: one
+six-term dot product per entry. There is no rigid cancellation here, so the
+$s_k\times^*F_{b(k)}$ term survives, which is why the subtree \emph{force} sum
+$F_{b(k)}$ is also accumulated in the backward pass.
+
+\paragraph{External forces.}
+Assumption (ii) puts them inside $f_i$ and therefore inside $F_j$: they add nothing to
+the coefficients except through $s_k\times^*F_{b(k)}$ (the ``below'' case). They
+require no separate code path.
+
+\paragraph{Structural zeros and sparsity.}
+$\partial\tau_j/\partial q_k=0$ unless $b(k)$ and $b(j)$ lie on a common root
+path (the two cases above); in a branched robot most of the matrix is exactly zero.
+Measured on the bundled robots the structurally nonzero fraction is $25\%$ (fixed-base
+quadrupeds), $27\%$ (fixed-base G1 and Talos), $43$--$67\%$ with a floating base (the
+base is an ancestor of every body), and $\approx100\%$ for a serial chain such as the
+Panda arm. This fraction also bounds the arithmetic saved in the chain rule below.
+Only those entries are written; the public wrapper zero-fills the rest (the
+output contract is a dense matrix), while the fused ABA path skips the fill because
+its chain rule reads structural entries only.
+
+\subsection{The algorithm}
+
+Two sweeps, both in the world frame and both after the ordinary velocity and
+acceleration recursions:
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{Forward} (parents before children): rotate $v_i,a_i,f_i$ to the world,
+    build $I_i$ (the same congruence transform ABA uses) and $C_i^{\mathsf T}$
+    column by column, and for each own coordinate $k$ compute
+    $\delta v_k,\;c_{0,k},\;e_k$ from the parent's world state.
+  \item \textbf{Backward} (children before parents): for each body, using the
+    \emph{already summed} composites of its subtree, form $F^I_j,G_j$ for its own
+    coordinates and write the entries~\eqref{eq:guide-rnea-derivative-entry}
+    for the ancestor-or-self coordinate list, then the
+    entries~\eqref{eq:guide-rnea-derivative-below} for its own $k$ against the
+    parent's ancestor list; finally add $I_i$, $C_i^{\mathsf T}$ and $f_i$ into the
+    parent.
+\end{enumerate}
+The work is $O(N_b)$ for the sweeps plus one six-term dot product per structural
+nonzero of $\partial\tau/\partial q$ and $\partial\tau/\partial v$ (four for the
+``at or above'' entries, two for the ``below'' entries). Composite \emph{matrices}
+replace what a naive implementation does per (body, coordinate) pair:
+differentiating each $f_i$ for each $k$ costs $O(N_b\,n_v)$ six-vector
+operations before projection, and would also pay the cancelling
+$s_k\times^*F_j$ terms numerically (a catastrophic cancellation of large
+terms) instead of removing them symbolically, as done here.
 
 \subsection{Fused ABA derivatives}
 
-The acceleration derivatives follow the chain rule
-\begin{align}
-  \frac{\partial a}{\partial\tau}&=M^{-1},\\
-  \frac{\partial a}{\partial q}
-    &=-M^{-1}\frac{\partial\tau}{\partial q},\\
-  \frac{\partial a}{\partial v}
-    &=-M^{-1}\frac{\partial\tau}{\partial v}.
-\end{align}
-Calling ABA, RNEA derivatives, and Minv independently is correct but repeats
-forward traversals and the articulated backward factorization. The fused path
-therefore:
+Forward dynamics defines $a(q,v,\tau)$ implicitly by $\operatorname{RNEA}(q,v,a)=\tau$.
+Differentiate this identity (the implicit function theorem; $M$ is invertible):
+\begin{equation}
+  \frac{\partial\operatorname{RNEA}}{\partial q}+M\frac{\partial a}{\partial q}=0,
+  \quad
+  \frac{\partial\operatorname{RNEA}}{\partial v}+M\frac{\partial a}{\partial v}=0,
+  \quad
+  M\frac{\partial a}{\partial\tau}=\mathbf 1,
+\end{equation}
+so
+\begin{equation}
+  \frac{\partial a}{\partial\tau}=M^{-1},\qquad
+  \frac{\partial a}{\partial q}=-M^{-1}\,\frac{\partial\tau}{\partial q}\Big|_{a=a^*},\qquad
+  \frac{\partial a}{\partial v}=-M^{-1}\,\frac{\partial\tau}{\partial v}\Big|_{a=a^*}.
+  \label{eq:guide-aba-chain}
+\end{equation}
+The evaluation point matters: $\partial\tau/\partial q$ depends on $a$
+(through $c_{0,k}$), so it must be evaluated at the \emph{ABA-consistent}
+acceleration $a^*$ for the given $(q,v,\tau)$, not at an arbitrary $a$. That is
+why the fused algorithm runs ABA first and \emph{keeps} the body velocities and
+accelerations it produces.
+
+Calling ABA, RNEA derivatives and the inverse mass matrix separately is correct but
+repeats the forward kinematics and, above all, the articulated-inertia backward pass
+(with its per-joint factorization), which is the most expensive of the three. The
+fused path (\code{aba\_derivatives}) therefore runs
 
 \begin{enumerate}[leftmargin=2em]
-  \item runs velocity propagation and ABA initialization;
-  \item runs ABA backward and keeps $I^A,U,D$ factors;
-  \item runs ABA forward and keeps the resulting $v,a$;
-  \item initializes RNEA forces and runs only the world derivative passes;
-  \item fills Minv from the already-produced articulated quantities;
-  \item applies the derivative chain rule using ancestor-restricted rows.
+  \item velocity propagation and ABA initialization;
+  \item the ABA backward pass, \emph{keeping} $I^A,U,D$ and the factor;
+  \item the ABA forward pass, keeping $v_i,a_i$ (this is $a^*$);
+  \item RNEA force initialization and the world-frame derivative sweeps above (no
+    second velocity/acceleration recursion);
+  \item the Minv passes, \emph{consuming} the kept $U,D$ (no second backward pass);
+  \item the chain rule~\eqref{eq:guide-aba-chain}.
 \end{enumerate}
+Fusion changes only \emph{which quantities are recomputed}, never their values; every
+reused quantity has an identical definition in the separate algorithms.
 
-The fusion is a real dependency optimization, not a numerical approximation.
-The quantities reused are exactly those with identical definitions in the
-separate algorithms.
+\paragraph{The chain-rule product.}
+$-M^{-1}\,\partial\tau/\partial x$ is a dense-looking $n_v^3$ product, but both factors
+are structured: column $c$ of $\partial\tau/\partial x$ is nonzero only on the rows of
+the ancestor and subtree coordinates of the body owning $c$ (a quarter of the rows for
+fixed-base quadrupeds and humanoids, nearly all of them for a serial chain), and
+$M^{-1}$ is symmetric, so its column $k$ is its (contiguous)
+row $k$. Output column $c$ is therefore
+\begin{equation}
+  \Bigl(\frac{\partial a}{\partial x}\Bigr)_{:,c}
+  =-\sum_{k\in\operatorname{anc}(c)\cup\operatorname{sub}(c)}
+     \Bigl(\frac{\partial\tau}{\partial x}\Bigr)_{k,c}\,(M^{-1})_{k,:},
+\end{equation}
+a sum of a few scaled contiguous rows. Both outputs ($x=q,v$) share the loads of the
+rows of $M^{-1}$. The kernel keeps a block of $6$--$16$ output rows for both matrices
+in vector registers across the $k$ loop and stores each once. A structure-blind
+matrix product does about $4\times$ more arithmetic on the fixed-base humanoids and,
+without a tuned GEMM, loses to this kernel; on a serial chain there is almost nothing to
+skip and the kernel reduces to a dense product.
+
+\subsection{Verification}
+\label{sec:guide-derivative-tests}
+
+Four independent oracles, in increasing strength:
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{Central finite differences on the manifold.}
+    $D_k\approx[\operatorname{RNEA}(q\oplus he_k,\dots)-\operatorname{RNEA}(q\oplus(-h)e_k,\dots)]/2h$
+    with $\oplus$ the group increment (never coefficient subtraction). Truncation
+    error is $O(h^2)$ and round-off $O(\epsilon/h)$, so the best step is
+    $h\approx\epsilon^{1/3}\approx6\cdot10^{-6}$ in double, with an attainable
+    accuracy of roughly $\epsilon^{2/3}\approx4\cdot10^{-11}$ relative to the
+    derivative scale; in float $h\approx5\cdot10^{-3}$ and the accuracy is only a few
+    $10^{-5}$, so float derivatives are tested against a double reference, not
+    against float finite differences.
+  \item \textbf{An exact homogeneity identity.} $h(q,v)-h(q,0)$ is quadratic in
+    $v$, so Euler's theorem gives, with no discretization error,
+    \begin{equation}
+      \Bigl(\frac{\partial\tau}{\partial v}\Bigr)v
+      =2\bigl(\operatorname{RNEA}(q,v,a)-\operatorname{RNEA}(q,0,a)\bigr)
+      \quad\text{for every }a,
+    \end{equation}
+    because external forces and $M a$ do not depend on $v$. It holds to about
+    $10^{-14}$ relative on all bundled robots, fixed-base and floating-base, and is an
+    independent check of $\partial\tau/\partial v$ that needs no finite-difference step.
+  \item \textbf{Exact zeros.} Every entry outside the structural pattern is exactly
+    zero in the dense API output; test with dirty output buffers ($\pm10^{30}$) so a
+    missing zero-fill is caught.
+  \item \textbf{Chain-rule consistency and an external reference.}
+    $\partial a/\partial\tau\cdot M=\mathbf 1$; $\partial a/\partial q$ against finite
+    differences of ABA; and parity with Pinocchio's \code{computeRNEADerivatives} and
+    \code{computeABADerivatives}, compared through \emph{permutation-invariant}
+    whole-output checksums (a sum over every entry of each output does not depend
+    on how the two libraries number the DoFs, which differ for some models such as
+    Talos; a single-entry checksum silently compared different joints there).
+\end{enumerate}
+Structure tests must include a branched robot, a multi-DoF joint (SO(3)/SE(3)) whose
+columns are in the same body ($j,k$ in one body: $k\preceq j$), nonzero external
+forces on a deep child, a dirty second call reusing the derivative workspace, and a
+fixed link in the middle of a chain.
+
+\subsection{Performance analysis}
+\label{sec:guide-derivative-perf}
+
+Per-call work in units of six-term dot products or $6\times6$ products (leading
+order; $\mathrm{nnz}=\sum_j d_j(|\operatorname{anc}(j)|+|\operatorname{subcols}(j)|)$
+is the number of structurally nonzero entries of $\partial\tau/\partial q$):
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.24\linewidth}p{0.36\linewidth}p{0.28\linewidth}@{}}
+\toprule
+Algorithm & Work & Dominant term on a deep chain\\
+\midrule
+RNEA, ABA & $O(N_b)$ ($6\times6$ transform per body) & linear\\
+CRBA (world) & $O(N_b)+\sum_l|\operatorname{anc}(l)|$ dots & $N_b^2/2$ dots\\
+$M^{-1}$ & $\sum_i|\operatorname{subcols}(i)|$ adds $+\sum_id_i(n_v-v_i)$ dots & $\sim N_bn_v$\\
+$\partial\tau/\partial(q,v)$ & $O(N_b)$ sweeps $+\,4\cdot\mathrm{nnz}$ dots & $O(N_bn_v)$\\
+$\partial a/\partial(q,v)$ & the two rows above $+$ chain rule
+  $n_v\sum_c(|\operatorname{anc}|+|\operatorname{sub}|)$ FMAs & $O(N_bn_v^2)$ (structure-limited)\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Two consequences. First, on a serial chain everything but RNEA/ABA is quadratic (or
+worse for the chain rule), so the constant factors --- composite matrices instead
+of per-pair work, no frame transform, register-blocked products --- decide the
+comparison, not the asymptotics. Second, the chain rule is the largest single
+piece of the ABA-derivative call on the deepest robots, and it is arithmetic-bound
+(a few flops per loaded byte once the accumulators are in registers), so the only
+lever left is to reduce work by structure, as above.
+
+The measured picture (\code{docs/benchmarks.md}, scalar CPU against Pinocchio's
+single-robot code): RNEA derivatives are $1.27$--$1.31\times$ faster and the fused ABA
+derivatives $1.00$--$1.11\times$ faster; the standalone inverse is $1.16$--$1.35\times$
+\emph{slower}. Profiles attribute the remaining gap of the standalone inverse to the
+position-only articulated-inertia backward pass and the kinematics that precede the
+three inverse passes, not to the passes themselves; in the fused ABA path that backward
+pass is shared with the ABA solve and paid once.
+
+\subsection{Backends}
+
+\paragraph{SIMD.} The core recursions run unchanged with one robot per lane
+($\operatorname{Pack}(T,W)$ values). The per-robot scratch is large (the Minv
+pass-3 state alone is $N_bn_v$ six-vectors, hundreds of KB per pack for a humanoid),
+so it is indexed by \emph{worker thread}, not by packed robot: a job runs one at a
+time per worker and always writes its scratch before reading it, so one slot per
+worker suffices. This was measured at up to about $1.4\times$ (ABA derivatives, $128$ Talos robots;
+about $1.2\times$ for RNEA derivatives) because a batch of many packs otherwise
+streams megabytes of scratch through the caches.
+The thread pool therefore passes a worker index to the job. The scratch is
+allocated lazily on the first call (a plain \code{rnea}/\code{aba}/\code{crba}
+user never pays for it). The chain-rule kernel is the register-blocked form above,
+with the accumulators as packed vectors.
+
+\paragraph{CUDA.} One thread per robot, with environment-fastest element-major
+scratch (index $\text{element}\cdot B+\text{env}$) as everywhere else, zero-initialized at
+allocation because a few pass-3 rows are read before any write (rows of a zero-DoF
+body directly under the universe). The footprint is about $150$--$250$\,KB per robot
+on a humanoid (roughly $1\,$GB for $4096$ Talos robots in double), which is why it is
+allocated on demand. The Minv/derivative kernels use the world-frame recursions
+unchanged; unlike CRBA there is no cheaper local-frame alternative here, so the
+per-thread global-memory footprint is simply the price, and the kernels still run
+about $8$--$13\times$ (double) and $16$--$22\times$ (float) faster than the scalar CPU
+per robot.
+
+\paragraph{Failure semantics.} Same condition and the same all-NaN policy as ABA
+(Section~\ref{sec:aba-positive-definite}): the scalar functions throw after poisoning
+\emph{every} output (for \code{aba\_derivatives}, the primal acceleration and all three
+matrices; for \code{mass\_matrix\_inverse}, the matrix), SIMD poisons only the failed
+lanes of all outputs, and CUDA poisons all outputs of the failed robot and cannot
+throw.
 
 \section{Call graphs and ownership rules}
 \label{sec:guide-call-graphs}
@@ -929,9 +1678,10 @@ motion & \code{v}, \code{a}, \code{c} & kinematics, RNEA, ABA\\
 force & \code{f} & RNEA, derivative passes\\
 Jacobian & \code{joint\_jacobian} & full-tree and target Jacobians\\
 ABA & articulated inertia, $U$, bias, factors, $u$ & ABA and fused derivatives\\
-CRBA & composite inertia, subtree forces, column lists & CRBA\\
-Minv & world transforms, $U D^{-1}$, dense scratch & inverse mass matrix\\
-derivatives & world matrices and per-coordinate vectors & $\partial\tau/\partial q$, $\partial\tau/\partial v$\\
+world frame & world$\to$body transforms, world joint columns & CRBA, Minv, derivatives\\
+CRBA & origin-referenced composite inertia $(m,h,I_o)$, ancestor lists & CRBA\\
+Minv & subtree column lists and force blocks, $U^W$, $U^WD^{-1}$, dense $N_b\times n_v$ scratch & inverse mass matrix, fused derivatives\\
+derivatives & world $v,a,I,C^{\mathsf T}$ per body; $c_0,\delta v,e$ per coordinate; $\partial\tau$ outputs & $\partial\tau/\partial q$, $\partial\tau/\partial v$\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -1029,7 +1779,12 @@ and frame outputs are body/frame-major with robot fastest:
   \code{value}[\text{body}\cdot B+\text{robot}].
 \end{equation}
 The layout is chosen so one core loop reads the same body quantity for many
-robots. It is not chosen to make one robot's six coordinates adjacent.
+robots. It is not chosen to make one robot's six coordinates adjacent. The dense
+matrix outputs ($M$, $M^{-1}$, $\partial\tau/\partial q$, $\partial\tau/\partial v$,
+$\partial a/\partial q$, $\partial a/\partial v$) follow the same rule with the
+matrix entry as the slow index,
+$\code{out}[(\text{row}\cdot n_v+\text{column})\cdot B+\text{robot}]$, on both SIMD and
+CUDA; the CUDA batch keeps them on the device until they are explicitly downloaded.
 
 \section{Configuration and manifold algorithms}
 \label{sec:guide-configuration}

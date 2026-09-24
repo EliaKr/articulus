@@ -11,6 +11,7 @@
 #include <articulus/algorithm/rnea_derivatives.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <type_traits>
 #include <vector>
 
@@ -191,10 +192,21 @@ namespace articulus
             context.dtau_dq_output = dtau_dq;
             context.dtau_dv_output = dtau_dv;
 
-            if (!algorithm_core::aba_derivatives(
-                    context, SpatialMotion<T> { Vec3<T> { }, -model.gravity }, ddq_dtau)) {
-                context.handle_aba_failure(0);
-                return false;
+            try {
+                if (!algorithm_core::aba_derivatives(
+                        context, SpatialMotion<T> { Vec3<T> { }, -model.gravity }, ddq_dtau)) {
+                    context.handle_aba_failure(0);
+                    return false;
+                }
+            } catch (...) {
+                // Same policy as ABA: a failed call never leaves a partly written or
+                // stale result. (The failure handler throws from inside the core.)
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                const std::size_t nv2 = static_cast<std::size_t>(nv) * nv;
+                std::fill(ddq_dq, ddq_dq + nv2, nan);
+                std::fill(ddq_dv, ddq_dv + nv2, nan);
+                std::fill(ddq_dtau, ddq_dtau + nv2, nan);
+                throw;
             }
 
             negated_sparse_products(model, workspace, ddq_dtau, dtau_dq, dtau_dv, ddq_dq, ddq_dv);
@@ -204,11 +216,12 @@ namespace articulus
     } // namespace detail
 
     /**
-     * @brief Compute analytical \f$\partial a/\partial q\f$, \f$\partial a/\partial v\f$, and \f$\partial a/\partial \tau\f$.
+     * @brief Compute analytical \f$\partial a/\partial q\f$, \f$\partial a/\partial v\f$, and
+     * \f$\partial a/\partial \tau\f$.
      *
-     * Outputs are dense row-major \f$n_v\times n_v\f$ matrices and \f$\partial a/\partial \tau=M^{-1}\f$.
-     * If `a` is non-null it receives the same acceleration
-     * as ABA, from the same fused traversal.
+     * Outputs are dense row-major \f$n_v\times n_v\f$ matrices and \f$\partial a/\partial
+     * \tau=M^{-1}\f$. If `a` is non-null it receives the same acceleration as ABA, from the same
+     * fused traversal.
      */
     template <class T>
     void aba_derivatives(const ModelView<T>& model, Workspace<T>& workspace,

@@ -179,8 +179,17 @@ joint for later target queries\\
 \eqref{eq:aba-forward-body} & computes generalized acceleration \code{a} from
 \code{q}, \code{v}, and \code{tau}\\
 \code{crba} & equations~\eqref{eq:crba-composite}--
-\eqref{eq:crba-offdiagonal} & computes the dense joint-space mass matrix
+\eqref{eq:crba-offdiagonal} and, in the world frame,
+\eqref{eq:guide-world-crba-derived} & computes the dense joint-space mass matrix
 \code{M} from \code{q} alone\\
+\code{mass\_matrix\_inverse} & equations~\eqref{eq:guide-minv-back},
+\eqref{eq:guide-minv-fwd} & the dense $M^{-1}$ from \code{q}, without a dense
+solve\\
+\code{rnea\_derivatives} & equations~\eqref{eq:guide-rnea-derivative-entry},
+\eqref{eq:guide-rnea-derivative-below} & $\partial\tau/\partial q$ and
+$\partial\tau/\partial v$ (dense $n_v\times n_v$; $\partial\tau/\partial a=M$)\\
+\code{aba\_derivatives} & equation~\eqref{eq:guide-aba-chain} & $\partial a/\partial q$,
+$\partial a/\partial v$, $\partial a/\partial\tau=M^{-1}$, in one fused pass\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -235,6 +244,7 @@ robots in packed lanes; a CUDA \code{Batch<T>} evaluates independent robots
 in device threads. Their state arrays use the degree-of-freedom-major layout
 \code{coordinate * batch\_size + robot}, while body/frame outputs use
 body/frame-major, robot-fastest storage. Thus a scalar call and a batch call
-have the same $q$, $v$, $a$, Jacobian, RNEA, and ABA meaning; only execution
+have the same $q$, $v$, $a$, Jacobian, RNEA, ABA, CRBA, inverse-mass-matrix, and
+derivative meaning; only execution
 parallelism and storage location differ. The detailed batch mapping is given
 in Section~\ref{sec:hotpaths}.
