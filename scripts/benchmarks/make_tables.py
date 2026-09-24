@@ -190,13 +190,13 @@ def build_tables(cells, robot_counts, simulation_only=False):
                  [lambda r: ce(cells, r, "CPU", "CRBA"), lambda r: ce(cells, r, "SIMD", "CRBA"),
                   lambda r: c(cells, r, "Pinocchio", "CRBA")])
 
-    # Analytical derivatives are scalar-CPU only (no SIMD/CUDA backend): plain timings,
-    # Articulus CPU next to Pinocchio for each algorithm (ratios are in the speed-up table).
-    T["derivatives"] = (
-        ["RNEA-deriv CPU", "RNEA-deriv Pinocchio", "Minv CPU", "Minv Pinocchio",
-         "ABA-deriv CPU", "ABA-deriv Pinocchio"],
-        [lambda r, b=b, a=a: c(cells, r, b, a)
-         for a in ("RNEA-deriv", "Minv", "ABA-deriv") for b in ("CPU", "Pinocchio")])
+    # Analytical derivatives: compute-only timings (ns per robot) for every backend, one table
+    # per algorithm (ratios are in the speed-up table).
+    for key, algo in (("rnea", "RNEA-deriv"), ("minv", "Minv"), ("aba", "ABA-deriv")):
+        T[f"derivatives-{key}"] = (
+            ["CPU", "SIMD", "CUDA f64", "CUDA f32", "Pinocchio"],
+            [lambda r, b=b, a=algo: c(cells, r, b, a)
+             for b in ("CPU", "SIMD", "CUDA-f64", "CUDA-f32", "Pinocchio")])
 
     def triple(algo, label):
         return ([f"CPU {label}", f"SIMD {label}", f"Pinocchio {label}"],
@@ -270,11 +270,9 @@ def build_tables(cells, robot_counts, simulation_only=False):
     S = "P / S / C64 / C32"
     T["speedup-dynamics"] = ([f"RNEA {S}", f"ABA {S}", f"CRBA {S}"],
                             [psc("RNEA"), psc("ABA"), psc("CRBA")])
-    # Derivatives have no SIMD/CUDA backend, so only P (Pinocchio time / Articulus time).
     T["speedup-derivatives"] = (
-        ["RNEA-deriv P", "Minv P", "ABA-deriv P"],
-        [lambda r, a=a: x(v(r, "Pinocchio", a), v(r, "CPU", a))
-         for a in ("RNEA-deriv", "Minv", "ABA-deriv")])
+        [f"RNEA-deriv {S}", f"Minv {S}", f"ABA-deriv {S}"],
+        [psc("RNEA-deriv"), psc("Minv"), psc("ABA-deriv")])
     T["speedup-pose"] = ([f"FK {S}", f"Frame pose {S}", f"FK + frames {S}"],
                          [psc("FK"), psc("FramePose"), psc("FK+Frames")])
     T["speedup-motions"] = (
@@ -320,11 +318,17 @@ def speedup_ranges(cells):
             columns[2].append(cpu / v(r, "CUDA-f64", algo))
             columns[3].append(cpu / v(r, "CUDA-f32", algo))
         lines.append(f"| {label} | " + " | ".join(span(c_) for c_ in columns) + " |")
-    # Scalar-CPU-only algorithms: P only (no SIMD / CUDA backend).
     for label, algo in (("RNEA derivatives", "RNEA-deriv"), ("Mass-matrix inverse", "Minv"),
                         ("ABA derivatives", "ABA-deriv")):
-        ratios = [v((m, p), "Pinocchio", algo) / v((m, p), "CPU", algo) for m, p in ROWS]
-        lines.append(f"| {label} | {span(ratios)} | n/a | n/a | n/a |")
+        columns = [[], [], [], []]
+        for model, pose in ROWS:
+            r = (model, pose)
+            cpu = v(r, "CPU", algo)
+            columns[0].append(v(r, "Pinocchio", algo) / cpu)
+            columns[1].append(cpu / v(r, "SIMD", algo))
+            columns[2].append(cpu / v(r, "CUDA-f64", algo))
+            columns[3].append(cpu / v(r, "CUDA-f32", algo))
+        lines.append(f"| {label} | " + " | ".join(span(c_) for c_ in columns) + " |")
     return lines
 
 
