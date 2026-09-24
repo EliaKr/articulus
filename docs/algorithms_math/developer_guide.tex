@@ -1712,24 +1712,24 @@ The useful mental model is a dependency graph, not a collection of booleans:
   every node/.style={font=\small}]
   % The three regions separate inputs, reusable cache state, and query scratch.
   % They are drawn first so that the node boxes remain visually prominent.
-  \draw[group,fill=blue!3] (-1.60,2.15) rectangle (1.60,-2.05);
-  \draw[group,fill=green!3] (2.25,2.15) rectangle (8.95,-2.05);
-  \draw[group,fill=orange!3] (9.55,2.15) rectangle (12.55,-2.05);
-  \node[group label,text=blue!55!black] at (-1.40,1.95) {inputs};
-  \node[group label,text=green!45!black] at (2.45,1.95) {reusable geometry and kinematics};
-  \node[group label,text=orange!65!black] at (9.75,1.95) {derived workspaces};
+  \draw[group,fill=blue!3] (-1.60,2.3) rectangle (1.60,-2.05);
+  \draw[group,fill=green!3] (2.25,2.3) rectangle (8.95,-2.05);
+  \draw[group,fill=orange!3] (9.55,2.3) rectangle (13,-2.05);
+  \node[group label,text=blue!55!black] at (-1.40,2.05) {inputs};
+  \node[group label,text=green!45!black] at (2.45,2.05) {reusable geometry and kinematics};
+  \node[group label,text=orange!65!black] at (9.75,2.05) {derived workspaces};
 
   \node[input] (model) at (0,1.25) {static model\\topology and\\joint data};
   \node[input] (q) at (0,0.05) {$q$\\configuration};
   \node[input] (va) at (0,-1.35) {$v,\ a$\\motion inputs};
 
-  \node[cache] (x) at (4.0,0.05) {local motion\\transforms\\$ {}^{i}\!X_{p(i)}$};
-  \node[cache] (pose) at (7.45,0.05) {body poses\\$ {}^{W}\!T_i$};
+  \node[cache] (x) at (4.0,0.5) {local motion\\transforms\\$ {}^{i}\!X_{p(i)}$};
+  \node[cache] (pose) at (7.45,0.5) {body poses\\$ {}^{W}\!T_i$};
   \node[cache] (motion) at (4.0,-1.35) {body motion\\$ {}^{i}\!V_i$};
   \node[cache] (accel) at (7.45,-1.35) {body acceleration\\$ {}^{i}\!A_i$};
 
-  \node[output] (jac) at (11.05,0.05) {target\\Jacobian\\$ {}^{T}\!J$};
-  \node[output] (dyn) at (11.05,-1.35) {dynamics\\workspace\\forces, ABA,\\CRBA};
+  \node[output] (jac) at (11.4,0.5) {target\\Jacobian\\$ {}^{T}\!J$};
+  \node[output] (dyn) at (11.4,-1.1) {dynamics\\workspace\\forces, ABA,\\CRBA};
 
   \draw[flow] (q) -- (x);
   \draw[flow] (x) -- (pose);
@@ -1737,13 +1737,14 @@ The useful mental model is a dependency graph, not a collection of booleans:
   \draw[flow] (va) -- (motion);
   \draw[flow] (motion) -- (accel);
   \draw[flow] (pose) -- (jac);
-  \draw[flow] (motion) -- (dyn);
+  % \draw[flow] (motion) -- (dyn);
   \draw[flow] (accel) -- (dyn);
 
   % Static metadata is shared by every workspace, while a direct q-to-query
   % edge denotes a support-path query that need not materialize every cache.
   \draw[shared] (model.east) to[bend left=18] (x.north west);
-  \draw[shared] (q) to[bend left=22] node[label,above] {support path} (jac);
+  \draw[shared] (q) to[bend left=22] node[label,below,yshift=-2] {support path} (jac);
+  \draw[flow] (motion) to[bend right=22] (dyn);
 \end{tikzpicture}
 \end{center}
 
