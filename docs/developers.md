@@ -11,7 +11,7 @@ It is intentionally complementary to the other documents:
 * [core.md](core.md) is the compact contract for layouts, frames, workspaces,
   and current limits.
 * [errors.md](errors.md) defines invalid-input and exception behavior.
-* [articulus_developer_guide.pdf](articulus_developer_guide.pdf) gives the longer mathematical
+* [articulus_guide.pdf](articulus_guide.pdf) gives the longer mathematical
   derivations and notation.
 * [benchmarks.md](benchmarks.md) records performance methodology and measured
   tradeoffs.
@@ -86,7 +86,7 @@ docs/
   core.md                 public implementation contract
   developers.md           this guide
   errors.md               invalid-input contract
-  articulus_developer_guide.tex  editable developer guide and mathematical notes
+  articulus_guide.tex  editable Articulus Guide and mathematical notes
 ```
 
 The `detail` namespace is not a second public API. It is where the public
@@ -809,7 +809,7 @@ sections. Use them in this order after the `@brief`/`@param` block:
 | `@hint` | Practical advice: preconditions, when to prefer another routine. |
 | `@layout` | Array shapes and strides (e.g. coordinate-major/environment-fastest). |
 | `@failure` | What happens on singular input; note what is gated by `ARTICULUS_ENABLE_RUNTIME_VALIDATION`. |
-| `@guide{anchor}` | Link to the matching section of the developer guide PDF. |
+| `@guide{anchor}` | Link to the matching section of the Articulus Guide PDF. |
 
 Backend overloads (SIMD/CUDA) should carry the layout and failure notes and
 point to the scalar routine with `@see` for the derivation instead of

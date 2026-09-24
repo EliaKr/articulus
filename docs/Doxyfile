@@ -19,7 +19,7 @@ INPUT                 = include/articulus \
                         docs/crba_performance_investigation.md
 EXAMPLE_PATH          = examples
 IMAGE_PATH            = docs/assets
-HTML_EXTRA_FILES      = docs/articulus_developer_guide.pdf
+HTML_EXTRA_FILES      = docs/articulus_guide.pdf
 FILE_PATTERNS         = *.hpp *.md
 RECURSIVE             = YES
 EXCLUDE               = include/articulus/algorithm/detail
@@ -104,7 +104,7 @@ ALIASES               += "math=\par Mathematical definition^^" \
                          "hint=\par Hints^^" \
                          "layout=\par Memory layout^^" \
                          "failure=\par Failure behaviour^^" \
-                         "guide{1}=\par Reference^^ Developer guide, \1 (<a href=\"articulus_developer_guide.pdf\">PDF</a>)^^"
+                         "guide{1}=\par Reference^^ Articulus Guide, \1 (<a href=\"articulus_guide.pdf\">PDF</a>)^^"
 
 EXCLUDE_SYMBOLS        = articulus::detail articulus::detail::* articulus::simd::detail \
                          articulus::simd::detail::* articulus::cuda::detail articulus::cuda::detail::*
