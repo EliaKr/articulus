@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/subtree_columns.hpp>
 #include <articulus/batch/batch.hpp>
 #include <articulus/spatial/reference.hpp>
 
@@ -71,6 +72,9 @@ namespace articulus::cuda
     void forward_frame_accelerations(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
     template <class T> void aba(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void rnea_derivatives(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void mass_matrix_inverse(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void aba_derivatives(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
     template <class T> void crba(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
@@ -115,6 +119,15 @@ namespace articulus::cuda
             }
             T* result = nullptr;
             check(cudaMalloc(reinterpret_cast<void**>(&result), count * sizeof(T)), "cudaMalloc");
+            return result;
+        }
+
+        template <class T> T* allocate_zeroed(std::size_t count)
+        {
+            T* result = allocate<T>(count);
+            if (result != nullptr) {
+                check(cudaMemset(result, 0, count * sizeof(T)), "cudaMemset");
+            }
             return result;
         }
 
@@ -178,6 +191,24 @@ namespace articulus::cuda
             d_joint_subspace_kind_
                 = detail::allocate<SubspaceKind>(static_cast<std::size_t>(njoints_) * 6);
             d_joint_info_ = detail::allocate<JointInfoView<T>>(njoints_);
+            const articulus::detail::SubtreeColumns subtree
+                = articulus::detail::build_subtree_columns(model);
+            const std::size_t ancestor_total
+                = static_cast<std::size_t>(host.ancestor_column_offset[njoints_]);
+            d_ancestor_column_offset_ = detail::allocate<std::int32_t>(njoints_ + 1);
+            d_ancestor_columns_ = detail::allocate<std::int32_t>(ancestor_total);
+            d_subtree_column_offset_ = detail::allocate<std::int32_t>(njoints_ + 1);
+            d_subtree_columns_ = detail::allocate<std::int32_t>(subtree.columns.size());
+            d_subtree_child_offset_ = detail::allocate<std::int32_t>(njoints_);
+            detail::copy_to_device(d_ancestor_column_offset_, host.ancestor_column_offset,
+                static_cast<std::size_t>(njoints_) + 1);
+            detail::copy_to_device(d_ancestor_columns_, host.ancestor_columns, ancestor_total);
+            detail::copy_to_device(d_subtree_column_offset_, subtree.offset.data(),
+                static_cast<std::size_t>(njoints_) + 1);
+            detail::copy_to_device(
+                d_subtree_columns_, subtree.columns.data(), subtree.columns.size());
+            detail::copy_to_device(d_subtree_child_offset_, subtree.child_offset.data(),
+                static_cast<std::size_t>(njoints_));
             d_lower_q_limits_ = detail::allocate<T>(host.nq);
             d_upper_q_limits_ = detail::allocate<T>(host.nq);
             d_velocity_limits_ = detail::allocate<T>(host.nv);
@@ -211,7 +242,8 @@ namespace articulus::cuda
                 d_upper_q_limits_, d_velocity_limits_, d_effort_limits_, host.nframes, d_frames_,
                 host.gravity, d_joint_nq_, d_joint_nv_, d_joint_subspaces_, d_inertia_matrix_,
                 d_joint_inertia_tolerance_, d_parent_v_index_, d_parent_dimension_,
-                d_joint_subspace_kind_ };
+                d_joint_subspace_kind_, d_ancestor_column_offset_, d_ancestor_columns_,
+                d_subtree_column_offset_, d_subtree_columns_, d_subtree_child_offset_ };
         }
 
         DeviceModel(const DeviceModel&) = delete;
@@ -233,6 +265,11 @@ namespace articulus::cuda
             cudaFree(d_parent_v_index_);
             cudaFree(d_parent_dimension_);
             cudaFree(d_joint_subspace_kind_);
+            cudaFree(d_ancestor_column_offset_);
+            cudaFree(d_ancestor_columns_);
+            cudaFree(d_subtree_column_offset_);
+            cudaFree(d_subtree_columns_);
+            cudaFree(d_subtree_child_offset_);
             cudaFree(d_joint_info_);
             cudaFree(d_lower_q_limits_);
             cudaFree(d_upper_q_limits_);
@@ -262,6 +299,11 @@ namespace articulus::cuda
         std::int32_t* d_parent_v_index_ { };
         std::int32_t* d_parent_dimension_ { };
         SubspaceKind* d_joint_subspace_kind_ { };
+        std::int32_t* d_ancestor_column_offset_ { };
+        std::int32_t* d_ancestor_columns_ { };
+        std::int32_t* d_subtree_column_offset_ { };
+        std::int32_t* d_subtree_columns_ { };
+        std::int32_t* d_subtree_child_offset_ { };
         JointInfoView<T>* d_joint_info_ { };
         T* d_lower_q_limits_ { };
         T* d_upper_q_limits_ { };
@@ -344,6 +386,24 @@ namespace articulus::cuda
             cudaFree(joint_jacobian_);
             cudaFree(jacobian_);
             cudaFree(mass_matrix_);
+            cudaFree(world_transform_);
+            cudaFree(world_subspace_);
+            cudaFree(subtree_force_);
+            cudaFree(minv_fcrb_);
+            cudaFree(minv_u_);
+            cudaFree(minv_udinv_);
+            cudaFree(world_v_);
+            cudaFree(world_a_);
+            cudaFree(inertia6_);
+            cudaFree(coriolis6_);
+            cudaFree(coord_c0_);
+            cudaFree(coord_dv_);
+            cudaFree(coord_e_);
+            cudaFree(minv_);
+            cudaFree(dtau_dq_);
+            cudaFree(dtau_dv_);
+            cudaFree(ddq_dq_);
+            cudaFree(ddq_dv_);
         }
 
         int batch_size() const { return batch_size_; }
@@ -395,6 +455,9 @@ namespace articulus::cuda
             automatic_update_frame_accelerations_threads_ = 0;
             automatic_aba_threads_ = 0;
             automatic_crba_threads_ = 0;
+            automatic_rnea_derivatives_threads_ = 0;
+            automatic_mass_matrix_inverse_threads_ = 0;
+            automatic_aba_derivatives_threads_ = 0;
             automatic_configuration_integrate_threads_ = 0;
             automatic_configuration_interpolate_threads_ = 0;
             automatic_configuration_difference_threads_ = 0;
@@ -410,7 +473,9 @@ namespace articulus::cuda
             return { batch_size_, model_.njoints, model_.nframes, Xup_, v_, a_, c_, f_, pose_,
                 frame_pose_, joint_jacobian_, frame_v_, frame_a_, articulated_inertia_,
                 articulated_U_, articulated_bias_, articulated_D_factor_,
-                articulated_D_inverse_scalar_, articulated_u_, crba_composite_inertia_ };
+                articulated_D_inverse_scalar_, articulated_u_, crba_composite_inertia_,
+                world_transform_, world_subspace_, subtree_force_, minv_fcrb_, minv_u_, minv_udinv_,
+                world_v_, world_a_, inertia6_, coriolis6_, coord_c0_, coord_dv_, coord_e_ };
         }
 
         T* q_data() { return q_; }
@@ -461,6 +526,63 @@ namespace articulus::cuda
         {
             ensure_mass_matrix_storage();
             return mass_matrix_;
+        }
+
+        // Dense nv x nv outputs, row-major per robot with an
+        // environment-fastest dimension: out[(row * nv + column) * batch_size
+        // + environment]. Allocated on first use.
+        T* dtau_dq_device()
+        {
+            ensure_derivative_storage();
+            return dtau_dq_;
+        }
+
+        T* dtau_dv_device()
+        {
+            ensure_derivative_storage();
+            return dtau_dv_;
+        }
+
+        T* mass_matrix_inverse_device()
+        {
+            ensure_minv_storage();
+            return minv_;
+        }
+
+        T* ddq_dq_device()
+        {
+            ensure_derivative_storage();
+            return ddq_dq_;
+        }
+
+        T* ddq_dv_device()
+        {
+            ensure_derivative_storage();
+            return ddq_dv_;
+        }
+
+        bool has_rnea_derivatives() const { return rnea_derivatives_valid_; }
+        bool has_mass_matrix_inverse() const { return minv_valid_; }
+        bool has_aba_derivatives() const { return aba_derivatives_valid_; }
+
+        void download_rnea_derivatives(std::vector<T>& dtau_dq, std::vector<T>& dtau_dv) const
+        {
+            download_matrix(dtau_dq, dtau_dq_, rnea_derivatives_valid_, "dtau/dq");
+            download_matrix(dtau_dv, dtau_dv_, rnea_derivatives_valid_, "dtau/dv");
+        }
+
+        void download_mass_matrix_inverse(std::vector<T>& output) const
+        {
+            download_matrix(output, minv_, minv_valid_, "mass matrix inverse");
+        }
+
+        // da/dtau is the mass-matrix inverse.
+        void download_aba_derivatives(
+            std::vector<T>& ddq_dq, std::vector<T>& ddq_dv, std::vector<T>& ddq_dtau) const
+        {
+            download_matrix(ddq_dq, ddq_dq_, aba_derivatives_valid_, "da/dq");
+            download_matrix(ddq_dv, ddq_dv_, aba_derivatives_valid_, "da/dv");
+            download_matrix(ddq_dtau, minv_, aba_derivatives_valid_, "da/dtau");
         }
 
         ModelView<T> model_view() const { return model_; }
@@ -554,6 +676,29 @@ namespace articulus::cuda
             detail::check(
                 cudaMemcpy(output.data(), mass_matrix_, count * sizeof(T), cudaMemcpyDeviceToHost),
                 "cudaMemcpy mass matrix D2H");
+        }
+
+        void download_matrix(
+            std::vector<T>& output, const T* source, bool valid, const char* label) const
+        {
+            const std::size_t count = matrix_count();
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (output.size() != count) {
+                throw std::invalid_argument(std::string(label) + " output has an incorrect size");
+            }
+            if (count != 0 && !valid) {
+                throw std::logic_error(std::string("No batched ") + label + " has been computed");
+            }
+#else
+            (void)valid;
+            (void)label;
+#endif
+            if (count == 0) {
+                return;
+            }
+            detail::check(
+                cudaMemcpy(output.data(), source, count * sizeof(T), cudaMemcpyDeviceToHost),
+                "cudaMemcpy derivative D2H");
         }
 
         void upload_state(const articulus::BatchState<T>& state)
@@ -714,6 +859,31 @@ namespace articulus::cuda
         SpatialMotion<T>* joint_jacobian_ { };
         T* jacobian_ { };
         T* mass_matrix_ { };
+        // Analytical-derivative scratch and outputs (allocated on first use).
+        SpatialTransform<T>* world_transform_ { };
+        SpatialMotion<T>* world_subspace_ { };
+        SpatialForce<T>* subtree_force_ { };
+        SpatialForce<T>* minv_fcrb_ { };
+        SpatialForce<T>* minv_u_ { };
+        SpatialForce<T>* minv_udinv_ { };
+        SpatialMotion<T>* world_v_ { };
+        SpatialMotion<T>* world_a_ { };
+        SpatialMatrix6<T>* inertia6_ { };
+        SpatialMatrix6<T>* coriolis6_ { };
+        SpatialMotion<T>* coord_c0_ { };
+        SpatialMotion<T>* coord_dv_ { };
+        SpatialMotion<T>* coord_e_ { };
+        T* minv_ { };
+        T* dtau_dq_ { };
+        T* dtau_dv_ { };
+        T* ddq_dq_ { };
+        T* ddq_dv_ { };
+        bool minv_valid_ { false };
+        bool rnea_derivatives_valid_ { false };
+        bool aba_derivatives_valid_ { false };
+        int automatic_rnea_derivatives_threads_ { };
+        int automatic_mass_matrix_inverse_threads_ { };
+        int automatic_aba_derivatives_threads_ { };
         bool mass_matrix_valid_ { false };
         bool body_poses_valid_ { false };
         bool frame_poses_valid_ { false };
@@ -789,6 +959,9 @@ namespace articulus::cuda
             jacobian_valid_ = false;
             jacobians_valid_ = false;
             mass_matrix_valid_ = false;
+            minv_valid_ = false;
+            rnea_derivatives_valid_ = false;
+            aba_derivatives_valid_ = false;
         }
 
         void require_body_poses() const
@@ -838,6 +1011,9 @@ namespace articulus::cuda
             jacobian_valid_ = false;
             jacobians_valid_ = false;
             mass_matrix_valid_ = false;
+            minv_valid_ = false;
+            rnea_derivatives_valid_ = false;
+            aba_derivatives_valid_ = false;
         }
 
         void mark_frame_velocities()
@@ -869,6 +1045,9 @@ namespace articulus::cuda
             jacobian_valid_ = false;
             jacobians_valid_ = false;
             mass_matrix_valid_ = false;
+            minv_valid_ = false;
+            rnea_derivatives_valid_ = false;
+            aba_derivatives_valid_ = false;
         }
 
         void mark_frame_accelerations()
@@ -906,9 +1085,66 @@ namespace articulus::cuda
             jacobian_valid_ = false;
             jacobians_valid_ = false;
             mass_matrix_valid_ = false;
+            minv_valid_ = false;
+            rnea_derivatives_valid_ = false;
+            aba_derivatives_valid_ = false;
         }
 
         void mark_mass_matrix() { mass_matrix_valid_ = true; }
+        void mark_mass_matrix_inverse() { minv_valid_ = true; }
+        void mark_rnea_derivatives() { rnea_derivatives_valid_ = true; }
+        void mark_aba_derivatives() { aba_derivatives_valid_ = true; }
+
+        std::size_t matrix_count() const
+        {
+            return static_cast<std::size_t>(model_.nv) * model_.nv * batch_size_;
+        }
+
+        // World frame, Minv passes and the Minv output.
+        void ensure_minv_storage()
+        {
+            if (minv_ != nullptr || model_.nv == 0) {
+                return;
+            }
+            const std::size_t batch = static_cast<std::size_t>(batch_size_);
+            const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
+            const std::size_t nv = static_cast<std::size_t>(model_.nv);
+            std::int32_t subtree_total = 0;
+            detail::check(cudaMemcpy(&subtree_total, model_.subtree_column_offset + model_.njoints,
+                              sizeof(std::int32_t), cudaMemcpyDeviceToHost),
+                "cudaMemcpy subtree size D2H");
+            world_transform_ = detail::allocate_zeroed<SpatialTransform<T>>(bodies * batch);
+            world_subspace_ = detail::allocate_zeroed<SpatialMotion<T>>(nv * batch);
+            subtree_force_ = detail::allocate_zeroed<SpatialForce<T>>(
+                static_cast<std::size_t>(subtree_total) * batch);
+            minv_fcrb_ = detail::allocate_zeroed<SpatialForce<T>>(bodies * nv * batch);
+            minv_u_ = detail::allocate_zeroed<SpatialForce<T>>(nv * batch);
+            minv_udinv_ = detail::allocate_zeroed<SpatialForce<T>>(nv * batch);
+            minv_ = detail::allocate_zeroed<T>(matrix_count());
+        }
+
+        // Everything above plus the RNEA-derivative scratch and outputs.
+        void ensure_derivative_storage()
+        {
+            ensure_minv_storage();
+            if (dtau_dq_ != nullptr || model_.nv == 0) {
+                return;
+            }
+            const std::size_t batch = static_cast<std::size_t>(batch_size_);
+            const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
+            const std::size_t nv = static_cast<std::size_t>(model_.nv);
+            world_v_ = detail::allocate_zeroed<SpatialMotion<T>>(bodies * batch);
+            world_a_ = detail::allocate_zeroed<SpatialMotion<T>>(bodies * batch);
+            inertia6_ = detail::allocate_zeroed<SpatialMatrix6<T>>(bodies * batch);
+            coriolis6_ = detail::allocate_zeroed<SpatialMatrix6<T>>(bodies * batch);
+            coord_c0_ = detail::allocate_zeroed<SpatialMotion<T>>(nv * batch);
+            coord_dv_ = detail::allocate_zeroed<SpatialMotion<T>>(nv * batch);
+            coord_e_ = detail::allocate_zeroed<SpatialMotion<T>>(nv * batch);
+            dtau_dq_ = detail::allocate_zeroed<T>(matrix_count());
+            dtau_dv_ = detail::allocate_zeroed<T>(matrix_count());
+            ddq_dq_ = detail::allocate_zeroed<T>(matrix_count());
+            ddq_dv_ = detail::allocate_zeroed<T>(matrix_count());
+        }
 
         void ensure_mass_matrix_storage()
         {
@@ -1113,6 +1349,12 @@ namespace articulus::cuda
         friend void forward_frame_accelerations(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U> friend void aba(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U> friend void crba(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U>
+        friend void rnea_derivatives(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U>
+        friend void mass_matrix_inverse(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U>
+        friend void aba_derivatives(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void integrate(
             const DeviceModel<U>&, Batch<U>&, const U*, const U*, U, U*, cudaStream_t);

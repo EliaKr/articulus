@@ -290,6 +290,31 @@ namespace
         checksum = mass_matrix.empty() ? 0.0 : mass_matrix[0];
         print_result(options.robots, "end-to-end", "CRBA", crba_end_to_end, checksum);
 
+        // Analytical derivatives (compute-only; their outputs are several
+        // dense nv x nv matrices per robot, so they stay on the device).
+        std::vector<T> derivative_a(mass_matrix.size()), derivative_b(mass_matrix.size());
+        const double rnea_deriv_compute
+            = time_cuda([&] { articulus::cuda::rnea_derivatives(device_model, batch); },
+                options.warmup, options.iterations);
+        batch.download_rnea_derivatives(derivative_a, derivative_b);
+        checksum = derivative_a.empty() ? 0.0 : derivative_a[0];
+        print_result(options.robots, "compute", "RNEA-deriv", rnea_deriv_compute, checksum);
+
+        const double minv_compute
+            = time_cuda([&] { articulus::cuda::mass_matrix_inverse(device_model, batch); },
+                options.warmup, options.iterations);
+        batch.download_mass_matrix_inverse(derivative_a);
+        checksum = derivative_a.empty() ? 0.0 : derivative_a[0];
+        print_result(options.robots, "compute", "Minv", minv_compute, checksum);
+
+        std::vector<T> derivative_c(mass_matrix.size());
+        const double aba_deriv_compute
+            = time_cuda([&] { articulus::cuda::aba_derivatives(device_model, batch); },
+                options.warmup, options.iterations);
+        batch.download_aba_derivatives(derivative_a, derivative_b, derivative_c);
+        checksum = derivative_a.empty() ? 0.0 : derivative_a[0];
+        print_result(options.robots, "compute", "ABA-deriv", aba_deriv_compute, checksum);
+
         const auto body_pose_checksum = [&] {
             return body_poses.empty()
                 ? 0.0

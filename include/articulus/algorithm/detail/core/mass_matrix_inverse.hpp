@@ -269,11 +269,10 @@ namespace articulus::detail::algorithm_core
             if (parent >= 0) {
                 const int count = context.crba_subtree_column_end(body)
                     - context.crba_subtree_column_begin(body);
-                const SpatialForce<T>* source = &context.crba_subtree_force(body, 0);
-                SpatialForce<T>* target
-                    = &context.crba_subtree_force(parent, context.crba_subtree_child_offset(body));
+                const int target_offset = context.crba_subtree_child_offset(body);
                 for (int local = 0; local < count; ++local) {
-                    target[local] += source[local];
+                    context.crba_subtree_force(parent, target_offset + local)
+                        += context.crba_subtree_force(body, local);
                 }
             }
         }
@@ -300,10 +299,7 @@ namespace articulus::detail::algorithm_core
         for (int body = 0; body < context.body_count(); ++body) {
             const int parent = context.parent(body);
             const int dimension = context.joint_dimension(body);
-            SpatialForce<T>* fcrb = context.mass_matrix_inverse_fcrb_row(body);
             const bool has_ancestor = parent > 0;
-            const SpatialForce<T>* parent_fcrb
-                = has_ancestor ? context.mass_matrix_inverse_fcrb_row(parent) : nullptr;
 
             if (dimension == 0) {
                 // A zero-DoF body adds nothing of its own: its descendants see
@@ -311,34 +307,33 @@ namespace articulus::detail::algorithm_core
                 // with no joint ancestor keep their (never written) zeros.
                 if (has_ancestor) {
                     for (int column = 0; column < nv; ++column) {
-                        fcrb[column] = parent_fcrb[column];
+                        context.minv_fcrb(body, column) = context.minv_fcrb(parent, column);
                     }
                 }
                 continue;
             }
 
             const int vi = context.velocity_index(body);
-            const SpatialForce<T>* udinv_world = &context.minv_world_udinv(vi);
-            const SpatialMotion<T>* subspace_world = &context.world_subspace(vi);
 
             // F is a MOTION-type combination (world S * Minv row), stored in
             // the same {3,3}-layout SpatialForce scratch as everything else.
             for (int global_column = vi; global_column < nv; ++global_column) {
                 SpatialForce<T> carried { };
                 if (has_ancestor) {
-                    carried = parent_fcrb[global_column];
+                    carried = context.minv_fcrb(parent, global_column);
                     const SpatialMotion<T> parent_motion { carried.torque, carried.force };
                     for (int row = 0; row < dimension; ++row) {
                         context.minv_entry(Minv, vi + row, global_column)
-                            -= motion_force_dot(parent_motion, udinv_world[row]);
+                            -= motion_force_dot(parent_motion, context.minv_world_udinv(vi + row));
                     }
                 }
                 SpatialMotion<T> value { carried.torque, carried.force };
                 for (int row = 0; row < dimension; ++row) {
-                    value
-                        += subspace_world[row] * context.minv_entry(Minv, vi + row, global_column);
+                    value += context.world_subspace(vi + row)
+                        * context.minv_entry(Minv, vi + row, global_column);
                 }
-                fcrb[global_column] = SpatialForce<T> { value.angular, value.linear };
+                context.minv_fcrb(body, global_column)
+                    = SpatialForce<T> { value.angular, value.linear };
             }
         }
     }

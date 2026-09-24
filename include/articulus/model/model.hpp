@@ -117,6 +117,12 @@ namespace articulus
         // algorithms (see algorithm/detail/core/crba.hpp).
         const std::int32_t* ancestor_column_offset { };
         const std::int32_t* ancestor_columns { };
+        // Per-body subtree column lists (see algorithm/detail/subtree_columns.hpp).
+        // Only device models fill these; host algorithms keep their own
+        // copies in their workspaces.
+        const std::int32_t* subtree_column_offset { };
+        const std::int32_t* subtree_columns { };
+        const std::int32_t* subtree_child_offset { };
     };
 
     template <class T> class Model

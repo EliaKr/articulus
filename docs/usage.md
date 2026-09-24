@@ -228,8 +228,7 @@ articulus::mass_matrix_inverse(model, workspace, q, Minv.data());
   the same optional body-frame `external_forces` array as `rnea`/`aba`; the
   forces are treated as constant in their body frames.
 * `DerivativeWorkspace` is a per-model scratch object like `Workspace` (it is
-  not allocated per call). The scalar algorithms above are CPU-only; there is no
-  CUDA backend for them yet.
+  not allocated per call). The scalar algorithms above are CPU-only.
 * SIMD batch versions live in `articulus/simd` (headers
   `algorithm/simd/rnea_derivatives.hpp`, `mass_matrix_inverse.hpp` and
   `aba_derivatives.hpp`): `simd::rnea_derivatives(model, workspace, q, v, a[,
@@ -241,6 +240,18 @@ articulus::mass_matrix_inverse(model, workspace, q, Minv.data());
   environment]`). They need no `DerivativeWorkspace`: the `simd::Workspace`
   allocates its Minv/derivative scratch on the first call that needs it (so that
   first call allocates; later calls do not).
+* CUDA versions live in `articulus::cuda` (headers `algorithm/cuda/rnea_derivatives.hpp`,
+  `mass_matrix_inverse.hpp`, `aba_derivatives.hpp`): `cuda::rnea_derivatives(model,
+  batch)`, `cuda::mass_matrix_inverse(model, batch)` and `cuda::aba_derivatives(model,
+  batch)` work on the batch's own `q`, `v`, `a`/`tau` and external forces, like
+  `cuda::rnea`/`aba`/`crba`. Results stay on the device and are read with
+  `Batch::download_rnea_derivatives`, `download_mass_matrix_inverse` and
+  `download_aba_derivatives` (or the `dtau_dq_device()`, `dtau_dv_device()`,
+  `mass_matrix_inverse_device()`, `ddq_dq_device()`, `ddq_dv_device()` pointers), in the
+  same `nv x nv` entry-major, environment-fastest layout as `download_mass_matrix`.
+  The device scratch (about 150-250 KB per robot on a humanoid) is allocated on the
+  first call that needs it. `aba_derivatives` also writes the primal accelerations and
+  overwrites the `dtau/dq`, `dtau/dv` buffers (used as scratch).
 
 The workspace is intended to be constructed once and reused in the control or
 simulation loop. The scalar algorithms do not allocate during normal calls;

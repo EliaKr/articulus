@@ -146,6 +146,21 @@ namespace articulus
         T* articulated_D_inverse_scalar { };
         T* articulated_u { };
         SpatialInertia<T>* crba_composite_inertia { };
+        // World-frame and derivative scratch (see Batch::ensure_*_storage),
+        // all element-major with an environment-fastest dimension.
+        SpatialTransform<T>* world_transform { };
+        SpatialMotion<T>* world_subspace { };
+        SpatialForce<T>* subtree_force { };
+        SpatialForce<T>* minv_fcrb { };
+        SpatialForce<T>* minv_u { };
+        SpatialForce<T>* minv_udinv { };
+        SpatialMotion<T>* world_v { };
+        SpatialMotion<T>* world_a { };
+        SpatialMatrix6<T>* inertia6 { };
+        SpatialMatrix6<T>* coriolis6 { };
+        SpatialMotion<T>* coord_c0 { };
+        SpatialMotion<T>* coord_dv { };
+        SpatialMotion<T>* coord_e { };
     };
 
     template <class T> struct BatchWorkspace

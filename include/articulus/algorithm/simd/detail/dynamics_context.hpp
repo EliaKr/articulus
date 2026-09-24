@@ -209,10 +209,11 @@ namespace articulus::simd::detail
                 ->minv_udinv[static_cast<std::size_t>(slot) * model.nv() + velocity_index];
         }
 
-        SpatialForce<value_type>* mass_matrix_inverse_fcrb_row(int body)
+        SpatialForce<value_type>& minv_fcrb(int body, int column)
         {
-            return &storage->minv_fcrb[(static_cast<std::size_t>(slot) * model.num_bodies() + body)
-                * model.nv()];
+            return storage->minv_fcrb[(static_cast<std::size_t>(slot) * model.num_bodies() + body)
+                    * model.nv()
+                + column];
         }
 
         void minv_clear(T*)

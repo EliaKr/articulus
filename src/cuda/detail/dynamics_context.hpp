@@ -24,9 +24,14 @@ namespace articulus::cuda::detail
         T* tau_output;
         const T* tau_input;
         T* acceleration_output;
+        // Derivative outputs (see Batch::dtau_dq_device and friends); each is
+        // an nv x nv matrix in the usual entry-major, environment-fastest layout.
+        T* dtau_dq_output { nullptr };
+        T* dtau_dv_output { nullptr };
 
         __device__ int body_count() const { return model.njoints; }
         __device__ int frame_count() const { return model.nframes; }
+        __device__ int velocity_dimension() const { return model.nv; }
         __device__ int parent(int body) const { return model.parent[body]; }
         __device__ int frame_parent(int frame) const { return model.frames[frame].parent_body; }
 
@@ -161,6 +166,137 @@ namespace articulus::cuda::detail
         __device__ int parent_v_index(int body) const { return model.parent_v_index[body]; }
         __device__ int parent_dimension(int body) const { return model.parent_dimension[body]; }
 
+        // --- Minv / analytical-derivative scratch ---
+        template <class U> __device__ U& element(U* base, std::size_t index) const
+        {
+            return base[index * workspace.batch_size + environment];
+        }
+
+        __device__ int ancestor_column_begin(int body) const
+        {
+            return model.ancestor_column_offset[body];
+        }
+
+        __device__ int ancestor_column_end(int body) const
+        {
+            return model.ancestor_column_offset[body + 1];
+        }
+
+        __device__ int ancestor_column(int index) const { return model.ancestor_columns[index]; }
+
+        __device__ int crba_subtree_column_begin(int body) const
+        {
+            return model.subtree_column_offset[body];
+        }
+
+        __device__ int crba_subtree_column_end(int body) const
+        {
+            return model.subtree_column_offset[body + 1];
+        }
+
+        __device__ int crba_subtree_column(int index) const { return model.subtree_columns[index]; }
+
+        __device__ int crba_subtree_child_offset(int body) const
+        {
+            return model.subtree_child_offset[body];
+        }
+
+        __device__ SpatialTransform<T>& minv_world_transform(int body)
+        {
+            return element(workspace.world_transform, body);
+        }
+
+        __device__ SpatialMotion<T>& world_subspace(int velocity_index)
+        {
+            return element(workspace.world_subspace, velocity_index);
+        }
+
+        __device__ SpatialForce<T>& crba_subtree_force(int body, int local_column)
+        {
+            return element(workspace.subtree_force,
+                static_cast<std::size_t>(model.subtree_column_offset[body]) + local_column);
+        }
+
+        __device__ void clear_crba_subtree_forces()
+        {
+            const int total = model.subtree_column_offset[model.njoints];
+            for (int index = 0; index < total; ++index) {
+                element(workspace.subtree_force, index) = SpatialForce<T> { };
+            }
+        }
+
+        __device__ SpatialForce<T>& minv_world_u(int velocity_index)
+        {
+            return element(workspace.minv_u, velocity_index);
+        }
+
+        __device__ SpatialForce<T>& minv_world_udinv(int velocity_index)
+        {
+            return element(workspace.minv_udinv, velocity_index);
+        }
+
+        __device__ SpatialForce<T>& minv_fcrb(int body, int column)
+        {
+            return element(workspace.minv_fcrb, static_cast<std::size_t>(body) * model.nv + column);
+        }
+
+        // Minv works directly in its output.
+        __device__ void minv_clear(T* Minv) const { clear_mass_matrix(Minv); }
+
+        __device__ T& minv_entry(T* Minv, int row, int column) const
+        {
+            return element(Minv, static_cast<std::size_t>(row) * model.nv + column);
+        }
+
+        __device__ void minv_finish(T*) const { }
+
+        __device__ SpatialMotion<T>& world_v(int body) { return element(workspace.world_v, body); }
+        __device__ SpatialMotion<T>& world_a(int body) { return element(workspace.world_a, body); }
+
+        __device__ SpatialMatrix6<T>& inertia6(int body)
+        {
+            return element(workspace.inertia6, body);
+        }
+
+        __device__ SpatialMatrix6<T>& coriolis6(int body)
+        {
+            return element(workspace.coriolis6, body);
+        }
+
+        __device__ SpatialMotion<T>& coord_c0(int k) { return element(workspace.coord_c0, k); }
+        __device__ SpatialMotion<T>& coord_dv(int k) { return element(workspace.coord_dv, k); }
+        __device__ SpatialMotion<T>& coord_e(int k) { return element(workspace.coord_e, k); }
+
+        __device__ void store_dtau_dq_entry(int row, int k, T value)
+        {
+            element(dtau_dq_output, static_cast<std::size_t>(row) * model.nv + k) = value;
+        }
+
+        __device__ void store_dtau_dv_entry(int row, int k, T value)
+        {
+            element(dtau_dv_output, static_cast<std::size_t>(row) * model.nv + k) = value;
+        }
+
+        __device__ void store_dtau_dq(int body, int column, int k, T value)
+        {
+            store_dtau_dq_entry(model.v_index[body] + column, k, value);
+        }
+
+        __device__ void store_dtau_dv(int body, int column, int k, T value)
+        {
+            store_dtau_dv_entry(model.v_index[body] + column, k, value);
+        }
+
+        // A kernel cannot throw: fill this robot's entries of a dense output
+        // with NaN.
+        __device__ void poison_matrix(T* output) const
+        {
+            const T nan = std::numeric_limits<T>::quiet_NaN();
+            for (int entry = 0; entry < model.nv * model.nv; ++entry) {
+                element(output, entry) = nan;
+            }
+        }
+
         // CRBA's dense mass-matrix output. Row-major per robot (matching the
         // scalar backend), entry-major with an environment-fastest dimension
         // across robots: M[(row * nv + column) * batch_size + environment].
@@ -239,6 +375,9 @@ namespace articulus::cuda::detail
         // looking valid) and leave every other robot untouched.
         __device__ void handle_aba_failure(int) const
         {
+            if (acceleration_output == nullptr) {
+                return;
+            }
             for (int dof = 0; dof < model.nv; ++dof) {
                 acceleration_output[static_cast<std::size_t>(dof) * workspace.batch_size
                     + environment] = std::numeric_limits<T>::quiet_NaN();

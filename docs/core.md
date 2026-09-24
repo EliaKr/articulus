@@ -330,8 +330,8 @@ The CPU algorithms are:
   `DerivativeWorkspace<T>` (header `algorithm/derivative_workspace.hpp`) that,
   like `Workspace<T>`, is created once per model. The recursions run in the world
   frame - see `algorithm/detail/core/rnea_derivatives.hpp` for the derivation.
-  SIMD batch versions exist in `articulus::simd` (see `docs/usage.md`); there is no
-  CUDA backend for them yet.
+  SIMD batch versions exist in `articulus::simd` and CUDA versions in
+  `articulus::cuda` (see `docs/usage.md`).
 
 The public error and invalid-input contract is documented in
 [docs/errors.md](errors.md). Algorithms overwrite the relevant workspace fields

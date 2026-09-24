@@ -61,7 +61,7 @@ The mathematical derivations and their compact API mapping are in
 [docs/articulus_math.tex](docs/articulus_math.tex).
 
 Analytical (closed-form) derivatives of RNEA and ABA and the mass-matrix inverse are
-available on the scalar CPU path and, as batches, on the SIMD backend; see "Analytical derivatives" in
+available on the scalar CPU path and, as batches, on the SIMD and CUDA backends; see "Analytical derivatives" in
 [docs/usage.md](docs/usage.md).
 
 The latest reproducible performance snapshot and benchmark methodology are in

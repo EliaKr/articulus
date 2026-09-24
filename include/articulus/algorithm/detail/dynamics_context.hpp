@@ -274,10 +274,11 @@ namespace articulus::detail
             return minv_world_transform_data[body];
         }
 
-        // Body's per-column scratch row (nv entries), see minv_pass3.
-        ARTICULUS_HD SpatialForce<T>* mass_matrix_inverse_fcrb_row(int body)
+        // Minv pass-3 scratch entry for (body, global column).
+        ARTICULUS_HD SpatialForce<T>& minv_fcrb(int body, int column)
         {
-            return mass_matrix_inverse_fcrb_data + static_cast<std::size_t>(body) * model.nv;
+            return mass_matrix_inverse_fcrb_data[static_cast<std::size_t>(body) * model.nv
+                + column];
         }
 
         ARTICULUS_HD void store_dtau_dq_entry(int row, int k, T value)
