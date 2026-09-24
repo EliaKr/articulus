@@ -270,8 +270,8 @@ terms.
 All spatial vectors are angular-first:
 
 $$
-\mathcal{V}=\begin{bmatrix}\omega\\v\end{bmatrix}, \qquad
-\mathcal{F}=\begin{bmatrix}n\\f\end{bmatrix}.
+\mathcal{V}=\begin{bmatrix}\omega \\\\ v\end{bmatrix}, \qquad
+\mathcal{F}=\begin{bmatrix}n \\\\ f\end{bmatrix}.
 $$
 
 The same ordering is used by twists and Jacobian rows. A body or frame
@@ -771,6 +771,10 @@ equations (or fenced `math` blocks). Doxygen comments use Doxygen's LaTeX
 form: `\f$...\f$` inline and `\f[...\f]` for display equations. Keeping the
 delimiters appropriate to each renderer lets the same mathematical conventions
 survive both source review and the generated API reference.
+
+When a GitHub equation contains a matrix, write a row break as four
+backslashes in the Markdown source. GitHub's Markdown pass consumes one level
+of escaping before MathJax receives the expression.
 
 Alternatives are useful in different situations:
 
