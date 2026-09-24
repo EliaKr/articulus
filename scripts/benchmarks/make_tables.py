@@ -5,7 +5,8 @@
         --doc docs/benchmarks.md --csv docs/benchmarks_data.csv \\
         --tex docs/algorithms_math/benchmark_teaser.tex
 
-`--results` is the directory written by run_benchmarks.sh (rep1/, rep2/, ...). Every table
+`--results` is the directory written by run_benchmarks.sh (rep1/, rep2/, ...; rnea, aba,
+crba, derivatives, kin, cuda and simulation outputs). Every table
 cell is the MEDIAN over the repetitions, in nanoseconds per robot. Tables in the document
 live between marker comments, and only what is between them is rewritten:
 
@@ -55,7 +56,7 @@ def parse_results(results):
         sys.exit(f"no rep*/ directories in {results}")
     for rep in reps:
         seen = {}
-        for name in ("rnea", "aba", "crba", "kin", "cuda", "simulation"):
+        for name in ("rnea", "aba", "crba", "derivatives", "kin", "cuda", "simulation"):
             path = os.path.join(rep, f"{name}.txt")
             if not os.path.exists(path):
                 continue
@@ -189,6 +190,14 @@ def build_tables(cells, robot_counts, simulation_only=False):
                  [lambda r: ce(cells, r, "CPU", "CRBA"), lambda r: ce(cells, r, "SIMD", "CRBA"),
                   lambda r: c(cells, r, "Pinocchio", "CRBA")])
 
+    # Analytical derivatives are scalar-CPU only (no SIMD/CUDA backend): plain timings,
+    # Articulus CPU next to Pinocchio for each algorithm (ratios are in the speed-up table).
+    T["derivatives"] = (
+        ["RNEA-deriv CPU", "RNEA-deriv Pinocchio", "Minv CPU", "Minv Pinocchio",
+         "ABA-deriv CPU", "ABA-deriv Pinocchio"],
+        [lambda r, b=b, a=a: c(cells, r, b, a)
+         for a in ("RNEA-deriv", "Minv", "ABA-deriv") for b in ("CPU", "Pinocchio")])
+
     def triple(algo, label):
         return ([f"CPU {label}", f"SIMD {label}", f"Pinocchio {label}"],
                 [lambda r: ce(cells, r, "CPU", algo), lambda r: ce(cells, r, "SIMD", algo),
@@ -261,6 +270,11 @@ def build_tables(cells, robot_counts, simulation_only=False):
     S = "P / S / C64 / C32"
     T["speedup-dynamics"] = ([f"RNEA {S}", f"ABA {S}", f"CRBA {S}"],
                             [psc("RNEA"), psc("ABA"), psc("CRBA")])
+    # Derivatives have no SIMD/CUDA backend, so only P (Pinocchio time / Articulus time).
+    T["speedup-derivatives"] = (
+        ["RNEA-deriv P", "Minv P", "ABA-deriv P"],
+        [lambda r, a=a: x(v(r, "Pinocchio", a), v(r, "CPU", a))
+         for a in ("RNEA-deriv", "Minv", "ABA-deriv")])
     T["speedup-pose"] = ([f"FK {S}", f"Frame pose {S}", f"FK + frames {S}"],
                          [psc("FK"), psc("FramePose"), psc("FK+Frames")])
     T["speedup-motions"] = (
@@ -306,6 +320,23 @@ def speedup_ranges(cells):
             columns[2].append(cpu / v(r, "CUDA-f64", algo))
             columns[3].append(cpu / v(r, "CUDA-f32", algo))
         lines.append(f"| {label} | " + " | ".join(span(c_) for c_ in columns) + " |")
+    # Scalar-CPU-only algorithms: P only (no SIMD / CUDA backend).
+    for label, algo in (("RNEA derivatives", "RNEA-deriv"), ("Mass-matrix inverse", "Minv"),
+                        ("ABA derivatives", "ABA-deriv")):
+        ratios = [v((m, p), "Pinocchio", algo) / v((m, p), "CPU", algo) for m, p in ROWS]
+        lines.append(f"| {label} | {span(ratios)} | n/a | n/a | n/a |")
+    return lines
+
+
+# ---------------------------------------------------------------------------- derivatives ranges
+def derivative_ranges(cells):
+    """Articulus time / Pinocchio time (below 1 = Articulus faster), min-max over all rows."""
+    v = cells.v
+    lines = ["| Algorithm | Articulus time / Pinocchio time |", "|---|---:|"]
+    for label, algo in (("RNEA derivatives", "RNEA-deriv"), ("Mass-matrix inverse", "Minv"),
+                        ("ABA derivatives", "ABA-deriv")):
+        ratios = [v(r, "CPU", algo) / v(r, "Pinocchio", algo) for r in ROWS]
+        lines.append(f"| {label} | {min(ratios):.2f}x - {max(ratios):.2f}x |")
     return lines
 
 
@@ -460,6 +491,7 @@ def main():
         blocks["speedup-ranges"] = speedup_ranges(cells)
         blocks["jacobian-cached"] = cached_jacobians(cells)
         blocks["cuda-precision-gain"] = cuda_precision_gain(cells)
+        blocks["derivatives-ranges"] = derivative_ranges(cells)
     if cells.missing:
         sys.exit(f"missing measurements ({len(cells.missing)}), e.g. {sorted(cells.missing)[:3]}")
 

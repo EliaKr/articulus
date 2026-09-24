@@ -121,7 +121,18 @@ namespace
         double checksum = 0.0;
         const double compute = articulus::benchmarks::time_host(
             [&] {
-                pinocchio::crba(pinocchio_model, data, q, pinocchio::Convention::WORLD);
+                // Default (LOCAL) convention: WORLD also computes the
+                // centroidal momentum matrix and a world-frame Jacobian as a
+                // byproduct (Pinocchio's own crba.hpp doc), ~1.8x more
+                // expensive for Pinocchio alone on a 12-DoF model - neither
+                // Articulus's crba() nor this benchmark's own M(i,i)
+                // checksum need those, so comparing against WORLD understated
+                // Pinocchio's real cost for the one thing being measured
+                // here. rnea_benchmark.cpp/aba_benchmark.cpp already compare
+                // on equal footing (pinocchio::rnea has no Convention
+                // parameter at all; pinocchio::aba is called without one,
+                // i.e. its own LOCAL default) - this brings CRBA in line.
+                pinocchio::crba(pinocchio_model, data, q);
                 return pinocchio_model.nv > 0 ? data.M(first_velocity, first_velocity) : 0.0;
             },
             options.warmup, options.iterations, checksum);

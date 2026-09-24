@@ -25,6 +25,11 @@ namespace
         int robots { 4096 };
         int warmup { 100 };
         int iterations { 1000 };
+        // The multi-step simulation rows time a whole rollout per iteration
+        // (~simulation_steps times the cost of one algorithm call), so they
+        // have their own, much smaller warmup/iteration counts.
+        int simulation_warmup { 3 };
+        int simulation_iterations { 10 };
         std::string model { "all" };
         std::string pose { "standing" };
         bool merge_fixed_joints { true };
@@ -107,6 +112,11 @@ namespace
                 }
             } else if (argument == "--simulation-steps" && index + 1 < argc) {
                 options.simulation_steps = parse_positive(argv[++index], "--simulation-steps");
+            } else if (argument == "--simulation-warmup" && index + 1 < argc) {
+                options.simulation_warmup = parse_positive(argv[++index], "--simulation-warmup");
+            } else if (argument == "--simulation-iterations" && index + 1 < argc) {
+                options.simulation_iterations
+                    = parse_positive(argv[++index], "--simulation-iterations");
             } else if (argument == "--help") {
                 std::cout << "Options: --model arm|a1|g1|go2|panda|talos|all "
                              "--pose neutral|standing|crouched|all --robots N --warmup N "
@@ -114,7 +124,8 @@ namespace
                              "--free-floating-base on|off --threads N "
                              "--precision float|double|both "
                              "--simulation-scenario all|fixed-gravity-comp|fixed-pid-sine|"
-                             "floating-gravity-comp --simulation-steps N\n";
+                             "floating-gravity-comp --simulation-steps N --simulation-warmup N "
+                             "--simulation-iterations N\n";
                 std::exit(EXIT_SUCCESS);
             } else {
                 throw std::invalid_argument("unknown or incomplete benchmark option");
@@ -758,11 +769,13 @@ namespace
         };
 
         const double compute_ns
-            = time_cuda([&] { reset_compute(); rollout(); }, options.warmup, options.iterations);
+            = time_cuda([&] { reset_compute(); rollout(); }, options.simulation_warmup,
+                options.simulation_iterations);
         print_rollout("compute", compute_ns, checksum_now());
 
         const double end_to_end_ns = time_end_to_end(
-            [&] { reset_end_to_end(); rollout(); }, options.warmup, options.iterations);
+            [&] { reset_end_to_end(); rollout(); }, options.simulation_warmup,
+            options.simulation_iterations);
         print_rollout("end-to-end", end_to_end_ns, checksum_now());
 
         cudaFree(initial_q_device);

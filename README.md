@@ -60,6 +60,10 @@ The mathematical derivations and their compact API mapping are in
 [docs/articulus_math.pdf](docs/articulus_math.pdf); the editable LaTeX source is
 [docs/articulus_math.tex](docs/articulus_math.tex).
 
+Analytical (closed-form) derivatives of RNEA and ABA and the mass-matrix inverse are
+available on the scalar CPU path; see "Analytical derivatives" in
+[docs/usage.md](docs/usage.md).
+
 The latest reproducible performance snapshot and benchmark methodology are in
 [docs/benchmarks.md](docs/benchmarks.md). The report is generated from repeated runs
 (median and percentiles, CUDA in float and double) by the scripts in

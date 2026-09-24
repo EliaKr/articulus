@@ -188,6 +188,49 @@ every body (not just every body once, the way `rnea`/`aba` do), so its cost
 scales with tree depth as well as body count; see
 `docs/crba_performance_investigation.md` for a measured breakdown.
 
+### Analytical derivatives
+
+Closed-form (not finite-difference, not autodiff) derivatives of the dynamics live
+in three headers that are not pulled in by `articulus.hpp`:
+
+```cpp
+#include <articulus/algorithm/rnea_derivatives.hpp>
+#include <articulus/algorithm/aba_derivatives.hpp>
+#include <articulus/algorithm/mass_matrix_inverse.hpp>
+
+articulus::DerivativeWorkspace<double> derivatives(model);   // scratch, reused like Workspace
+const int nv = model.nv();
+std::vector<double> dtau_dq(nv * nv), dtau_dv(nv * nv);
+articulus::rnea_derivatives(model, workspace, derivatives, q, v, a,
+                            dtau_dq.data(), dtau_dv.data());
+
+std::vector<double> ddq_dq(nv * nv), ddq_dv(nv * nv), ddq_dtau(nv * nv);
+articulus::aba_derivatives(model, workspace, derivatives, q, v, tau,
+                           ddq_dq.data(), ddq_dv.data(), ddq_dtau.data());
+
+std::vector<double> Minv(nv * nv);
+articulus::mass_matrix_inverse(model, workspace, q, Minv.data());
+```
+
+* `rnea_derivatives` returns `d tau / d q` and `d tau / d v` at the given
+  `(q, v, a)`. (`d tau / d a` is the mass matrix `M(q)` from `crba`.)
+* `mass_matrix_inverse` returns `M(q)^-1` directly from the articulated-body
+  quantities (Featherstone's efficient recursion); it never factorizes or
+  solves against a dense `M`.
+* `aba_derivatives` returns `d a / d q`, `d a / d v` and `d a / d tau`
+  (`= M^-1`) for the acceleration `aba` would produce, in one fused traversal;
+  pass an optional trailing `double* a` to also receive that acceleration.
+* All matrices are dense, row-major, `nv x nv`. The derivative with respect to
+  `q` is taken along the same local tangent directions `v` lives in (every
+  joint's motion subspace is configuration-independent and manifold joints use
+  the body-local perturbation `q * exp(dq)`), so it is `nv x nv` even for
+  joints with `nq != nv`. Both `rnea_derivatives` and `aba_derivatives` accept
+  the same optional body-frame `external_forces` array as `rnea`/`aba`; the
+  forces are treated as constant in their body frames.
+* `DerivativeWorkspace` is a per-model scratch object like `Workspace` (it is
+  not allocated per call). These algorithms are scalar-CPU only: there is no
+  SIMD or CUDA backend for them yet.
+
 The workspace is intended to be constructed once and reused in the control or
 simulation loop. The scalar algorithms do not allocate during normal calls;
 `tests/core/allocation_tests.cpp` counts every heap allocation across them,

@@ -115,6 +115,15 @@ namespace articulus
             };
         }
 
+        // Inverse of apply_motion(): child-frame motion expressed in the parent frame.
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialMotion<T> apply_motion_to_parent(
+            const SpatialMotion<T>& child_motion) const
+        {
+            const Mat3<T> Et = E.transpose();
+            const Vec3<T> angular = Et * child_motion.angular;
+            return { angular, Et * child_motion.linear + r.cross(angular) };
+        }
+
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> apply_force_to_parent(
             const SpatialForce<T>& child_force) const
         {

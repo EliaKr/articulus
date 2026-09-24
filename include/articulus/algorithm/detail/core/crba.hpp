@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/motion.hpp>
+#include <articulus/algorithm/detail/core/world_frame.hpp>
 #include <articulus/spatial/matrix6.hpp>
 
 namespace articulus::detail::algorithm_core
@@ -81,9 +82,8 @@ namespace articulus::detail::algorithm_core
         for (int body = context.body_count() - 1; body >= 0; --body) {
             const int parent = context.parent(body);
             if (parent >= 0) {
-                context.crba_composite_inertia(parent)
-                    += context.crba_composite_inertia(body).transform_to_parent(
-                        context.xup(body));
+                context.crba_composite_inertia(parent).add_transformed_child(
+                    context.crba_composite_inertia(body), context.xup(body));
             }
         }
     }
@@ -157,67 +157,6 @@ namespace articulus::detail::algorithm_core
         }
     }
 
-    // CRBA's matrix fill in subtree form.  The force columns are accumulated
-    // once from each body into its parent, just like Pinocchio's Fcrb storage.
-    // This removes the per-body walk from every descendant back to the root;
-    // the context owns the preallocated force matrix and subtree column lists.
-    template <class Context>
-    ARTICULUS_HD void fill_mass_matrix_subtree(Context& context,
-        typename Context::scalar_type* M)
-    {
-        using value_type = typename Context::value_type;
-
-        context.clear_crba_subtree_forces();
-        for (int body = context.body_count() - 1; body >= 0; --body) {
-            const int dimension = context.joint_dimension(body);
-            const int body_index = context.velocity_index(body);
-
-            if (dimension > 0) {
-                for (int column = 0; column < dimension; ++column) {
-                    const int global_column = body_index + column;
-                    context.crba_subtree_force(body, column)
-                        = rigid_inertia_mul_typed(context.subspace_kind(body, column),
-                            context.crba_composite_inertia(body),
-                            context.joint_subspace(body, column));
-                }
-
-                const int column_begin = context.crba_subtree_column_begin(body);
-                const int column_end = context.crba_subtree_column_end(body);
-                for (int row = 0; row < dimension; ++row) {
-                    const auto subspace = context.joint_subspace(body, row);
-                    const SubspaceKind kind = context.subspace_kind(body, row);
-                    for (int column_index = column_begin; column_index < column_end;
-                        ++column_index) {
-                        const int global_column = context.crba_subtree_column(column_index);
-                        const value_type value = motion_force_dot_typed(
-                            kind, subspace,
-                            context.crba_subtree_force(
-                                body, column_index - context.crba_subtree_column_begin(body)));
-                        context.store_mass_matrix_entry(
-                            M, body_index + row, global_column, value);
-                        context.store_mass_matrix_entry(
-                            M, global_column, body_index + row, value);
-                    }
-                }
-            }
-
-            const int parent = context.parent(body);
-            if (parent >= 0) {
-                const int column_begin = context.crba_subtree_column_begin(body);
-                const int column_end = context.crba_subtree_column_end(body);
-                for (int column_index = column_begin; column_index < column_end;
-                    ++column_index) {
-                    const int global_column = context.crba_subtree_column(column_index);
-                    context.crba_subtree_force(
-                        parent, context.crba_subtree_local_column(parent, global_column))
-                        += context.xup(body).apply_force_to_parent(
-                            context.crba_subtree_force(
-                                body, column_index - context.crba_subtree_column_begin(body)));
-                }
-            }
-        }
-    }
-
     // The original ancestor-walk traversal, but with the compact physical
     // composite inertia.  This is useful for robot-batched SIMD, where force
     // columns are already vectorized across robots and keeping them local on
@@ -272,20 +211,80 @@ namespace articulus::detail::algorithm_core
         }
     }
 
+    // World-frame CRBA. Every quantity is expressed in the world frame, so
+    // nothing is transformed per (body, column) pair (unlike the local-frame
+    // subtree-force propagation above):
+    //   - composite inertia is accumulated in origin-referenced form
+    //     (mass, first moment h = m c, inertia about the origin), which is
+    //     purely additive, so summing children into parents is 13 adds;
+    //   - M[i, j] = < S_w(i), Ic_w(j) S_w(j) > for i an ancestor of j, one
+    //     6-term dot product per pair.
+    // Per body it pays one world transform and one inertia rotation instead.
+    // (crba_composite_inertia storage is reused: mass, center := h, and
+    // inertia_com := origin inertia.)
+    template <class Context>
+    ARTICULUS_HD void crba_world(Context& context, typename Context::scalar_type* M)
+    {
+        using value_type = typename Context::value_type;
+        context.clear_mass_matrix(M);
+
+        compute_world_frame(context);
+
+        for (int body = 0; body < context.body_count(); ++body) {
+            const auto& world = context.minv_world_transform(body);
+            const SpatialInertia<value_type> in_world
+                = context.inertia(body).transform_to_parent(world);
+            context.crba_composite_inertia(body) = SpatialInertia<value_type> { in_world.mass,
+                in_world.center * in_world.mass, in_world.inertia_origin() };
+        }
+
+        for (int body = context.body_count() - 1; body >= 0; --body) {
+            const int parent = context.parent(body);
+            if (parent >= 0) {
+                auto& target = context.crba_composite_inertia(parent);
+                const auto& source = context.crba_composite_inertia(body);
+                target.mass += source.mass;
+                target.center += source.center;
+                for (int index = 0; index < 9; ++index) {
+                    target.inertia_com.v[index] += source.inertia_com.v[index];
+                }
+            }
+
+            const int dimension = context.joint_dimension(body);
+            if (dimension == 0) {
+                continue;
+            }
+            const int velocity_index = context.velocity_index(body);
+            const auto& composite = context.crba_composite_inertia(body);
+            const int column_begin = context.ancestor_column_begin(body);
+            const int column_end = context.ancestor_column_end(body);
+
+            for (int row = 0; row < dimension; ++row) {
+                // F_j = Ic_w(j) * S_w(j): force = m lin - h x w,
+                // torque = I_o w + h x lin. M[i, j] = <S_w(i), F_j> for every
+                // ancestor-or-self column i.
+                const SpatialMotion<value_type>& s = context.world_subspace(velocity_index + row);
+                const Vec3<value_type> force
+                    = s.linear * composite.mass - composite.center.cross(s.angular);
+                const Vec3<value_type> torque
+                    = composite.inertia_com * s.angular + composite.center.cross(s.linear);
+                for (int index = column_begin; index < column_end; ++index) {
+                    const int global_column = context.ancestor_column(index);
+                    const SpatialMotion<value_type>& t = context.world_subspace(global_column);
+                    const value_type value = t.angular.dot(torque) + t.linear.dot(force);
+                    context.store_mass_matrix_entry(M, velocity_index + row, global_column, value);
+                    context.store_mass_matrix_entry(M, global_column, velocity_index + row, value);
+                }
+            }
+        }
+    }
+
     template <class Context>
     ARTICULUS_HD void crba_rigid(Context& context, typename Context::scalar_type* M)
     {
         context.clear_mass_matrix(M);
         accumulate_composite_rigid_body_inertia(context);
         fill_mass_matrix_rigid(context, M);
-    }
-
-    template <class Context>
-    ARTICULUS_HD void crba_subtree(Context& context, typename Context::scalar_type* M)
-    {
-        context.clear_mass_matrix(M);
-        accumulate_composite_rigid_body_inertia(context);
-        fill_mass_matrix_subtree(context, M);
     }
 
     template <class Context>

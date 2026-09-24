@@ -38,8 +38,34 @@ namespace articulus::detail
         SpatialForce<T>* crba_subtree_force_data { nullptr };
         const int* crba_subtree_column_offset_data { nullptr };
         const int* crba_subtree_columns_data { nullptr };
-        const int* crba_subtree_local_column_data { nullptr };
+        const int* crba_subtree_child_offset_data { nullptr };
         SpatialInertia<T>* crba_composite_inertia_data { nullptr };
+        // mass_matrix_inverse() pass-3 scratch: dense njoints x nv (see
+        // Workspace::mass_matrix_inverse_fcrb).
+        SpatialForce<T>* mass_matrix_inverse_fcrb_data { nullptr };
+        SpatialTransform<T>* minv_world_transform_data { nullptr };
+        SpatialMotion<T>* world_subspace_data { nullptr };
+        // Per velocity coordinate, world frame: U and U * Dinv (Minv only).
+        SpatialForce<T>* minv_world_u_data { nullptr };
+        SpatialForce<T>* minv_world_udinv_data { nullptr };
+        // rnea_derivatives()'s ancestor-chain column lists (see
+        // Workspace::ancestor_column_offset / ancestor_columns).
+        const int* ancestor_column_offset_data { nullptr };
+        const int* ancestor_columns_data { nullptr };
+
+        // rnea_derivatives() scratch (DerivativeWorkspace). Dense njoints x nv
+        // per array; see DerivativeWorkspace for why dense storage is used.
+        SpatialMotion<T>* world_v_data { nullptr };
+        SpatialMotion<T>* world_a_data { nullptr };
+        SpatialMatrix6<T>* inertia6_data { nullptr };
+        SpatialMatrix6<T>* coriolis6_data { nullptr };
+        SpatialMotion<T>* coord_c0_data { nullptr };
+        SpatialMotion<T>* coord_dv_data { nullptr };
+        SpatialMotion<T>* coord_e_data { nullptr };
+        // Row-major, model.nv columns: d(tau_row)/d(q_col or v_col), same
+        // layout convention as the CRBA mass-matrix output.
+        T* dtau_dq_output { nullptr };
+        T* dtau_dv_output { nullptr };
 
         ARTICULUS_HD int body_count() const { return model.njoints; }
         ARTICULUS_HD int frame_count() const { return model.nframes; }
@@ -174,9 +200,23 @@ namespace articulus::detail
             return crba_subtree_columns_data[index];
         }
 
-        ARTICULUS_HD int crba_subtree_local_column(int body, int global_column) const
+        ARTICULUS_HD int ancestor_column_begin(int body) const
         {
-            return crba_subtree_local_column_data[body * model.nv + global_column];
+            return ancestor_column_offset_data[body];
+        }
+
+        ARTICULUS_HD int ancestor_column_end(int body) const
+        {
+            return ancestor_column_offset_data[body + 1];
+        }
+
+        ARTICULUS_HD int ancestor_column(int index) const { return ancestor_columns_data[index]; }
+
+        // Where body's subtree block starts inside its parent's subtree
+        // column list / force storage.
+        ARTICULUS_HD int crba_subtree_child_offset(int body) const
+        {
+            return crba_subtree_child_offset_data[body];
         }
 
         // CRBA's dense mass-matrix output. Row-major, model.nv columns.
@@ -193,10 +233,70 @@ namespace articulus::detail
             M[row * model.nv + column] = value;
         }
 
+        // rnea_derivatives() scratch accessors. `k` is a global velocity
+        // coordinate index (0..nv-1), independent of `body`'s own dimension.
+        ARTICULUS_HD SpatialMotion<T>& world_v(int body) { return world_v_data[body]; }
+        ARTICULUS_HD SpatialMotion<T>& world_a(int body) { return world_a_data[body]; }
+        ARTICULUS_HD SpatialMatrix6<T>& inertia6(int body) { return inertia6_data[body]; }
+        ARTICULUS_HD SpatialMatrix6<T>& coriolis6(int body) { return coriolis6_data[body]; }
+        ARTICULUS_HD SpatialMotion<T>& coord_c0(int k) { return coord_c0_data[k]; }
+        ARTICULUS_HD SpatialMotion<T>& coord_dv(int k) { return coord_dv_data[k]; }
+        ARTICULUS_HD SpatialMotion<T>& coord_e(int k) { return coord_e_data[k]; }
+        ARTICULUS_HD SpatialForce<T>& minv_world_u(int velocity_index)
+        {
+            return minv_world_u_data[velocity_index];
+        }
+
+        ARTICULUS_HD SpatialForce<T>& minv_world_udinv(int velocity_index)
+        {
+            return minv_world_udinv_data[velocity_index];
+        }
+
+        ARTICULUS_HD SpatialMotion<T>& world_subspace(int velocity_index)
+        {
+            return world_subspace_data[velocity_index];
+        }
+
+        ARTICULUS_HD SpatialTransform<T>& minv_world_transform(int body)
+        {
+            return minv_world_transform_data[body];
+        }
+
+        // Body's per-column scratch row (nv entries), see minv_pass3.
+        ARTICULUS_HD SpatialForce<T>* mass_matrix_inverse_fcrb_row(int body)
+        {
+            return mass_matrix_inverse_fcrb_data + static_cast<std::size_t>(body) * model.nv;
+        }
+        ARTICULUS_HD void store_dtau_dq_entry(int row, int k, T value)
+        {
+            dtau_dq_output[row * model.nv + k] = value;
+        }
+
+        ARTICULUS_HD void store_dtau_dv_entry(int row, int k, T value)
+        {
+            dtau_dv_output[row * model.nv + k] = value;
+        }
+
+        ARTICULUS_HD void store_dtau_dq(int body, int column, int k, T value)
+        {
+            dtau_dq_output[(model.v_index[body] + column) * model.nv + k] = value;
+        }
+
+        ARTICULUS_HD void store_dtau_dv(int body, int column, int k, T value)
+        {
+            dtau_dv_output[(model.v_index[body] + column) * model.nv + k] = value;
+        }
+
+        // nullptr tau_input reads as zero everywhere (same convention as
+        // external_force() below) - mass_matrix_inverse() relies on this to
+        // avoid allocating a throwaway zero-filled buffer on every call: it
+        // does not need tau at all (only the geometric D/U pieces
+        // backward_aba() also produces), but backward_aba() itself always
+        // dereferences tau() unconditionally.
         ARTICULUS_HD T tau(int body, int column) const
         {
             const int vi = model.v_index[body];
-            return vi >= 0 ? tau_input[vi + column] : T(0);
+            return (vi >= 0 && tau_input != nullptr) ? tau_input[vi + column] : T(0);
         }
 
         ARTICULUS_HD void store_acceleration(int body, int column, T value)

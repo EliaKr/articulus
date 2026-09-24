@@ -1,0 +1,277 @@
+#pragma once
+
+#include <articulus/algorithm/aba.hpp>
+#include <articulus/algorithm/detail/core/aba_derivatives.hpp>
+#include <articulus/algorithm/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/rnea_derivatives.hpp>
+
+#include <algorithm>
+#include <type_traits>
+#include <vector>
+
+#if defined(__AVX2__) && defined(__FMA__)
+#include <immintrin.h>
+#endif
+
+namespace articulus
+{
+
+    namespace detail
+    {
+
+        // out_q = -Minv * dtau_q and out_v = -Minv * dtau_v, exploiting two
+        // structural facts: column c of dtau is nonzero only on the rows of
+        // the ancestor and subtree coordinates of the body owning c (~27% of
+        // entries on the humanoids), and Minv is symmetric, so its column k is
+        // its (contiguous) row k. Each output column c is
+        //   -sum_k dtau[k][c] * Minv[k][:]
+        // over those rows k.
+        template <class T>
+        void negated_sparse_products(const ModelView<T>& model, const Workspace<T>& workspace,
+            const T* Minv, const T* dtau_q, const T* dtau_v, T* out_q, T* out_v)
+        {
+            const int nv = model.nv;
+            const int* ancestor_offset = workspace.ancestor_column_offset_data();
+            const int* ancestor_columns = workspace.ancestor_columns_data();
+            const int* subtree_offset = workspace.crba_subtree_column_offset_data();
+            const int* subtree_columns = workspace.crba_subtree_columns_data();
+            for (int body = 0; body < model.njoints; ++body) {
+                const int dimension = model.joint_nv[body];
+                const int ancestor_begin = ancestor_offset[body];
+                const int ancestor_end = ancestor_offset[body + 1];
+                const int subtree_begin = subtree_offset[body] + dimension;
+                const int subtree_end = subtree_offset[body + 1];
+                for (int c = 0; c < dimension; ++c) {
+                    const int column = model.v_index[body] + c;
+#if defined(__AVX2__) && defined(__FMA__)
+                    if constexpr (std::is_same_v<T, double>) {
+                        // 16 result rows at a time, held in 4 vector
+                        // accumulators per matrix: each Minv row chunk is
+                        // loaded once for both outputs, results stay in
+                        // registers over the whole k loop and are stored once.
+                        for (int start = 0; start < nv; start += 16) {
+                            __m256i mask[4];
+                            for (int i = 0; i < 4; ++i) {
+                                const int valid = nv - (start + 4 * i);
+                                const int lanes = valid < 0 ? 0 : (valid > 4 ? 4 : valid);
+                                mask[i] = _mm256_setr_epi64x(lanes > 0 ? -1 : 0,
+                                    lanes > 1 ? -1 : 0, lanes > 2 ? -1 : 0, lanes > 3 ? -1 : 0);
+                            }
+                            __m256d acc_q[4] = { _mm256_setzero_pd(), _mm256_setzero_pd(),
+                                _mm256_setzero_pd(), _mm256_setzero_pd() };
+                            __m256d acc_v[4] = { _mm256_setzero_pd(), _mm256_setzero_pd(),
+                                _mm256_setzero_pd(), _mm256_setzero_pd() };
+                            const auto accumulate = [&](int k) {
+                                const __m256d value_q = _mm256_broadcast_sd(dtau_q + k * nv + column);
+                                const __m256d value_v = _mm256_broadcast_sd(dtau_v + k * nv + column);
+                                const double* row = Minv + k * nv + start;
+                                for (int i = 0; i < 4; ++i) {
+                                    const __m256d m = _mm256_maskload_pd(row + 4 * i, mask[i]);
+                                    acc_q[i] = _mm256_fmadd_pd(value_q, m, acc_q[i]);
+                                    acc_v[i] = _mm256_fmadd_pd(value_v, m, acc_v[i]);
+                                }
+                            };
+                            for (int idx = ancestor_begin; idx < ancestor_end; ++idx) {
+                                accumulate(ancestor_columns[idx]);
+                            }
+                            for (int idx = subtree_begin; idx < subtree_end; ++idx) {
+                                accumulate(subtree_columns[idx]);
+                            }
+                            alignas(32) double result_q[16];
+                            alignas(32) double result_v[16];
+                            for (int i = 0; i < 4; ++i) {
+                                _mm256_store_pd(result_q + 4 * i, acc_q[i]);
+                                _mm256_store_pd(result_v + 4 * i, acc_v[i]);
+                            }
+                            const int count = nv - start < 16 ? nv - start : 16;
+                            for (int w = 0; w < count; ++w) {
+                                out_q[(start + w) * nv + column] = -result_q[w];
+                                out_v[(start + w) * nv + column] = -result_v[w];
+                            }
+                        }
+                        continue;
+                    }
+#endif
+                    for (int r = 0; r < nv; ++r) {
+                        out_q[r * nv + column] = T(0);
+                        out_v[r * nv + column] = T(0);
+                    }
+                    const auto accumulate = [&](int k) {
+                        const T value_q = dtau_q[k * nv + column];
+                        const T value_v = dtau_v[k * nv + column];
+                        const T* row = Minv + k * nv;
+                        for (int r = 0; r < nv; ++r) {
+                            out_q[r * nv + column] -= value_q * row[r];
+                            out_v[r * nv + column] -= value_v * row[r];
+                        }
+                    };
+                    for (int idx = ancestor_begin; idx < ancestor_end; ++idx) {
+                        accumulate(ancestor_columns[idx]);
+                    }
+                    for (int idx = subtree_begin; idx < subtree_end; ++idx) {
+                        accumulate(subtree_columns[idx]);
+                    }
+                }
+            }
+        }
+
+        // ABA derivatives are not a separate closed-form recursion: they
+        // reuse RNEA's derivatives plus Minv (Carpentier & Mansard, RSS
+        // 2018 - the same relationship Pinocchio's own computeABADerivatives
+        // implements). Since a = Minv * (tau - h(q,v)) and dtau/da = M by
+        // RNEA's own linearity in a:
+        //
+        //   da/dtau = Minv
+        //   da/dq   = -Minv * dtau/dq   (dtau/dq evaluated at this a)
+        //   da/dv   = -Minv * dtau/dv   (same a)
+        //
+        // "this a" matters: dtau/dq and dtau/dv must be evaluated at the
+        // ABA-consistent acceleration for the given (q, v, tau), not at an
+        // arbitrary a, or the implicit-function-theorem step above is wrong.
+        //
+        // The traversal itself is fused (algorithm_core::aba_derivatives,
+        // detail/core/aba_derivatives.hpp): one kinematics/velocity pass, one
+        // articulated-inertia backward pass, one forward-acceleration solve,
+        // one RNEA-derivative pass, one Minv pass - not aba() followed by two
+        // more independent algorithms that would otherwise redo the same
+        // kinematics and (most expensively) the same articulated-inertia
+        // backward pass a second time.
+        template <class T>
+        bool aba_derivatives_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
+            DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau,
+            const SpatialForce<T>* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a_output)
+        {
+            const int nv = model.nv;
+            workspace.invalidate_body_state();
+            detail::compute_dynamics_kinematics(model, q, workspace);
+
+            DynamicsContext<T> context { model, v, nullptr, workspace.Xup.data(),
+                workspace.v.data(), workspace.a.data(), workspace.c.data(), workspace.frame_v.data(),
+                workspace.frame_a.data(), workspace.f.data(), external_forces, nullptr };
+            context.tau_input = tau;
+            context.acceleration_output = a_output;
+            context.articulated_inertia_data = workspace.articulated_inertia.data();
+            context.articulated_U_data = workspace.articulated_U.data();
+            context.articulated_bias_data = workspace.articulated_bias.data();
+            context.articulated_D_factor_data = workspace.articulated_D_factor.data();
+            context.articulated_D_inverse_scalar_data = workspace.articulated_D_inverse_scalar.data();
+            context.articulated_u_data = workspace.articulated_u.data();
+            context.crba_subtree_force_data = workspace.crba_subtree_force_data();
+            context.crba_subtree_column_offset_data = workspace.crba_subtree_column_offset_data();
+            context.crba_subtree_columns_data = workspace.crba_subtree_columns_data();
+            context.crba_subtree_child_offset_data = workspace.crba_subtree_child_offset_data();
+            context.mass_matrix_inverse_fcrb_data = workspace.mass_matrix_inverse_fcrb_data();
+            context.minv_world_transform_data = workspace.minv_world_transform_data();
+            context.world_subspace_data = workspace.world_subspace_data();
+            context.minv_world_u_data = workspace.minv_world_u_data();
+            context.minv_world_udinv_data = workspace.minv_world_udinv_data();
+            context.world_v_data = derivatives.world_v_data();
+            context.world_a_data = derivatives.world_a_data();
+            context.inertia6_data = derivatives.inertia6_data();
+            context.coriolis6_data = derivatives.coriolis6_data();
+            context.coord_c0_data = derivatives.coord_c0_data();
+            context.coord_dv_data = derivatives.coord_dv_data();
+            context.coord_e_data = derivatives.coord_e_data();
+            context.ancestor_column_offset_data = workspace.ancestor_column_offset_data();
+            context.ancestor_columns_data = workspace.ancestor_columns_data();
+            // rnea_derivatives_backward writes every structurally nonzero
+            // (ancestor/descendant) dtau entry, and the sparse products below
+            // read only those, so the scratch needs no clearing.
+            T* dtau_dq = derivatives.dtau_dq_scratch.data();
+            T* dtau_dv = derivatives.dtau_dv_scratch.data();
+            context.dtau_dq_output = dtau_dq;
+            context.dtau_dv_output = dtau_dv;
+
+            if (!algorithm_core::aba_derivatives(
+                    context, SpatialMotion<T> { Vec3<T> { }, -model.gravity }, ddq_dtau)) {
+                context.handle_aba_failure(0);
+                return false;
+            }
+
+            negated_sparse_products(model, workspace, ddq_dtau, dtau_dq, dtau_dv, ddq_dq, ddq_dv);
+            return true;
+        }
+
+    } // namespace detail
+
+    // Analytical derivatives of ABA: da/dq, da/dv, da/dtau (the latter
+    // exactly Minv - see detail::aba_derivatives_unchecked above for the
+    // chain-rule derivation). Dense, row-major, model.nv() rows and columns,
+    // same layout convention as crba()'s M / rnea_derivatives()'s outputs.
+    // `a`, if non-null, receives the same generalized accelerations a plain
+    // aba() call would - callers that need both the primal result and its
+    // derivatives get them from one fused traversal instead of a separate
+    // aba() call plus this one recomputing the same kinematics/velocities.
+    template <class T>
+    void aba_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
+        DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau,
+        const SpatialForce<T>* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a = nullptr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_derivative_workspace(model, derivatives);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+        detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
+        const std::size_t nv2
+            = static_cast<std::size_t>(model.nv) * static_cast<std::size_t>(model.nv);
+        detail::require_buffer(ddq_dq, nv2, "ddq_dq output");
+        detail::require_buffer(ddq_dv, nv2, "ddq_dv output");
+        detail::require_buffer(ddq_dtau, nv2, "ddq_dtau output");
+#endif
+        if (a != nullptr) {
+            detail::aba_derivatives_unchecked(
+                model, workspace, derivatives, q, v, tau, external_forces, ddq_dq, ddq_dv, ddq_dtau, a);
+        } else {
+            std::vector<T> discard(static_cast<std::size_t>(model.nv));
+            detail::aba_derivatives_unchecked(model, workspace, derivatives, q, v, tau,
+                external_forces, ddq_dq, ddq_dv, ddq_dtau, discard.data());
+        }
+    }
+
+    template <class T>
+    void aba_derivatives(const Model<T>& model, Workspace<T>& workspace,
+        DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau,
+        const SpatialForce<T>* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a = nullptr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_derivative_workspace(model, derivatives);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv()), "v input");
+        detail::require_buffer(tau, static_cast<std::size_t>(model.nv()), "tau input");
+        const std::size_t nv2
+            = static_cast<std::size_t>(model.nv()) * static_cast<std::size_t>(model.nv());
+        detail::require_buffer(ddq_dq, nv2, "ddq_dq output");
+        detail::require_buffer(ddq_dv, nv2, "ddq_dv output");
+        detail::require_buffer(ddq_dtau, nv2, "ddq_dtau output");
+#endif
+        if (a != nullptr) {
+            detail::aba_derivatives_unchecked(model.view(), workspace, derivatives, q, v, tau,
+                external_forces, ddq_dq, ddq_dv, ddq_dtau, a);
+        } else {
+            std::vector<T> discard(static_cast<std::size_t>(model.nv()));
+            detail::aba_derivatives_unchecked(model.view(), workspace, derivatives, q, v, tau,
+                external_forces, ddq_dq, ddq_dv, ddq_dtau, discard.data());
+        }
+    }
+
+    template <class T>
+    void aba_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
+        DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau, T* ddq_dq,
+        T* ddq_dv, T* ddq_dtau, T* a = nullptr)
+    {
+        aba_derivatives(model, workspace, derivatives, q, v, tau,
+            static_cast<const SpatialForce<T>*>(nullptr), ddq_dq, ddq_dv, ddq_dtau, a);
+    }
+
+    template <class T>
+    void aba_derivatives(const Model<T>& model, Workspace<T>& workspace,
+        DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau, T* ddq_dq,
+        T* ddq_dv, T* ddq_dtau, T* a = nullptr)
+    {
+        aba_derivatives(model, workspace, derivatives, q, v, tau,
+            static_cast<const SpatialForce<T>*>(nullptr), ddq_dq, ddq_dv, ddq_dtau, a);
+    }
+
+} // namespace articulus

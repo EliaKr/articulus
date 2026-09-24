@@ -313,6 +313,25 @@ The CPU algorithms are:
   ancestors, so its cost scales with tree depth as well as body count; see
   [docs/crba_performance_investigation.md](crba_performance_investigation.md).
 
+* `mass_matrix_inverse(model, workspace, q, Minv)` computes `M(q)^-1` (dense,
+  row-major, `nv x nv`) from ABA's articulated-body quantities with Featherstone's
+  efficient recursion; it is position-only like `crba`.
+* `rnea_derivatives(model, workspace, derivatives, q, v, a[, external_forces],
+  dtau_dq, dtau_dv)` computes the analytical `d tau / d q` and `d tau / d v`
+  (dense, row-major, `nv x nv`; `d tau / d a` is `M`). The `q` derivative is
+  taken along the local tangent directions `v` uses: every joint's motion subspace
+  is configuration-independent and manifold joints use right/body-local
+  trivialization, so no extra manifold Jacobian is needed. External forces are
+  constant in their body frames. `aba_derivatives(model, workspace, derivatives,
+  q, v, tau[, external_forces], ddq_dq, ddq_dv, ddq_dtau[, a])` returns
+  `d a / d q`, `d a / d v` and `d a / d tau = M^-1` for the acceleration `aba`
+  produces, computed in one fused traversal (the chain rule `d a / d x = -M^-1
+  d tau / d x` evaluated at that acceleration). Both use a
+  `DerivativeWorkspace<T>` (header `algorithm/derivative_workspace.hpp`) that,
+  like `Workspace<T>`, is created once per model. The recursions run in the world
+  frame - see `algorithm/detail/core/rnea_derivatives.hpp` for the derivation -
+  and are scalar-CPU only.
+
 The public error and invalid-input contract is documented in
 [docs/errors.md](errors.md). Algorithms overwrite the relevant workspace fields
 each call after validating their structural inputs. Empty models are valid;

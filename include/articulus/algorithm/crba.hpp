@@ -24,14 +24,12 @@ namespace articulus
             DynamicsContext<T> context { model, nullptr, nullptr, workspace.Xup.data(), nullptr,
                 nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
                 workspace.articulated_inertia.data() };
-            context.crba_subtree_force_data = workspace.crba_subtree_force_data();
-            context.crba_subtree_column_offset_data
-                = workspace.crba_subtree_column_offset_data();
-            context.crba_subtree_columns_data = workspace.crba_subtree_columns_data();
-            context.crba_subtree_local_column_data
-                = workspace.crba_subtree_local_column_data();
             context.crba_composite_inertia_data = workspace.crba_composite_inertia_data();
-            algorithm_core::crba_subtree(context, M);
+            context.minv_world_transform_data = workspace.minv_world_transform_data();
+            context.world_subspace_data = workspace.world_subspace_data();
+            context.ancestor_column_offset_data = workspace.ancestor_column_offset_data();
+            context.ancestor_columns_data = workspace.ancestor_columns_data();
+            algorithm_core::crba_world(context, M);
         }
 
     } // namespace detail

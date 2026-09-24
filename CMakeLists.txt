@@ -308,6 +308,8 @@ if(ARTICULUS_BUILD_BENCHMARKS)
         articulus_crba_benchmark benchmarks/crba_benchmark.cpp)
     articulus_configure_host_benchmark(
         articulus_kinematics_benchmark benchmarks/kinematics_benchmark.cpp)
+    articulus_configure_host_benchmark(
+        articulus_derivatives_benchmark benchmarks/derivatives_benchmark.cpp)
 
     if(ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS AND ARTICULUS_PINOCCHIO_TARGET)
         articulus_configure_host_benchmark(

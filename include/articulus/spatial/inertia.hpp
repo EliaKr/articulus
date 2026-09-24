@@ -57,6 +57,70 @@ namespace articulus
             return { mass, X.r + Et * center, (Et * inertia_com) * X.E };
         }
 
+        // *this += child.transform_to_parent(X), fused: the child's COM
+        // inertia is rotated once (exploiting its symmetry) and merged with
+        // the parallel-axis theorem directly in COM form, instead of
+        // materializing the transformed child and then converting both
+        // operands to origin-referenced inertias and back.
+        ARTICULUS_HD ARTICULUS_FORCEINLINE void add_transformed_child(
+            const SpatialInertia& child, const SpatialTransform<T>& X)
+        {
+            const T total_mass = mass + child.mass;
+            if constexpr (std::is_arithmetic_v<T>) {
+                if (total_mass == T(0)) {
+                    *this += child.transform_to_parent(X);
+                    return;
+                }
+            }
+            const T* E = X.E.v;
+            const T* I = child.inertia_com.v;
+
+            // A = E^T * I_child, then Ir = A * E (symmetric: 6 unique entries).
+            T A[9];
+            for (int i = 0; i < 3; ++i) {
+                for (int k = 0; k < 3; ++k) {
+                    A[i * 3 + k]
+                        = E[0 * 3 + i] * I[0 * 3 + k] + E[1 * 3 + i] * I[1 * 3 + k]
+                        + E[2 * 3 + i] * I[2 * 3 + k];
+                }
+            }
+            T Ir[9];
+            for (int i = 0; i < 3; ++i) {
+                for (int j = i; j < 3; ++j) {
+                    Ir[i * 3 + j] = A[i * 3 + 0] * E[0 * 3 + j] + A[i * 3 + 1] * E[1 * 3 + j]
+                        + A[i * 3 + 2] * E[2 * 3 + j];
+                }
+            }
+
+            const Vec3<T> child_center
+                = { X.r.x + E[0] * child.center.x + E[3] * child.center.y + E[6] * child.center.z,
+                      X.r.y + E[1] * child.center.x + E[4] * child.center.y + E[7] * child.center.z,
+                      X.r.z + E[2] * child.center.x + E[5] * child.center.y + E[8] * child.center.z };
+
+            const T inverse_mass = T(1) / total_mass;
+            const T reduced_mass = mass * child.mass * inverse_mass;
+            const T dx = center.x - child_center.x;
+            const T dy = center.y - child_center.y;
+            const T dz = center.z - child_center.z;
+            const T d2 = dx * dx + dy * dy + dz * dz;
+
+            T* P = inertia_com.v;
+            P[0] += Ir[0] + reduced_mass * (d2 - dx * dx);
+            P[4] += Ir[4] + reduced_mass * (d2 - dy * dy);
+            P[8] += Ir[8] + reduced_mass * (d2 - dz * dz);
+            P[1] += Ir[1] - reduced_mass * dx * dy;
+            P[2] += Ir[2] - reduced_mass * dx * dz;
+            P[5] += Ir[5] - reduced_mass * dy * dz;
+            P[3] = P[1];
+            P[6] = P[2];
+            P[7] = P[5];
+
+            center = { (mass * center.x + child.mass * child_center.x) * inverse_mass,
+                (mass * center.y + child.mass * child_center.y) * inverse_mass,
+                (mass * center.z + child.mass * child_center.z) * inverse_mass };
+            mass = total_mass;
+        }
+
         // Add two physical inertias using their COM representation.  Keeping
         // CRBA's composite-inertia pass in this compact representation avoids
         // materializing a dense 6x6 matrix for every body.
