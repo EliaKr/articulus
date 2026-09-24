@@ -15,6 +15,27 @@
 namespace articulus::benchmarks
 {
 
+    // Same checksum as checksum_entries() for a Pinocchio result. Pinocchio's M and Minv are
+    // only valid in the upper triangle, so symmetric_checksum mirrors it first.
+    inline double checksum_entries(const Eigen::MatrixXd& matrix)
+    {
+        double sum = 0.0;
+        for (Eigen::Index column = 0; column < matrix.cols(); ++column) {
+            for (Eigen::Index row = 0; row < matrix.rows(); ++row) {
+                const double x = matrix(row, column);
+                sum += x + x * x;
+            }
+        }
+        return sum;
+    }
+
+    inline double symmetric_checksum(const Eigen::MatrixXd& upper)
+    {
+        Eigen::MatrixXd full = upper;
+        full.triangularView<Eigen::StrictlyLower>() = upper.transpose();
+        return checksum_entries(full);
+    }
+
     inline pinocchio::Model make_pinocchio_arm_model()
     {
         pinocchio::Model model;

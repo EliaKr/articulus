@@ -33,9 +33,14 @@ namespace articulus
         return AxisKind::Generic;
     }
 
-    // X maps a spatial motion expressed in a parent body frame into the child
-    // body frame. E maps parent-frame vectors to child-frame vectors, while r
-    // is the child origin expressed in the parent frame.
+    /**
+     * @brief Featherstone spatial motion transform from parent coordinates to child coordinates.
+     *
+     * `E` maps parent-frame vectors to child-frame vectors and `r` is the child
+     * origin expressed in the parent frame. The dual force operation maps a
+     * child wrench back to the parent. This is distinct from a point-only
+     * `SE3` transform because motion and force translation terms differ.
+     */
     template <class T> struct SpatialTransform
     {
         Mat3<T> E = Mat3<T>::identity();

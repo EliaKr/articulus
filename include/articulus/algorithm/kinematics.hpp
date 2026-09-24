@@ -1,5 +1,14 @@
 #pragma once
 
+/**
+ * @file kinematics.hpp
+ * @brief Scalar forward kinematics, body/frame motion, and pose APIs.
+ *
+ * Body and frame values are cached in the supplied `Workspace`. The cache
+ * stores local quantities; `ReferenceFrame::World` changes only the returned
+ * axes and preserves the target origin.
+ */
+
 #include <articulus/algorithm/detail/core/kinematics.hpp>
 #include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/dynamics_context.hpp>
@@ -179,6 +188,17 @@ namespace articulus
 
     } // namespace detail
 
+    /**
+     * @brief Compute every body pose from a flat configuration.
+     *
+     * @param model Articulated model and coordinate layout.
+     * @param workspace Reusable scratch paired with `model`.
+     * @param q Configuration array of length `model.nq()`.
+     * @param output Optional body-aligned pose output of length `num_bodies()`.
+     *
+     * The result is also cached in `workspace.pose`, making it available to
+     * `update_frames`, target-specific velocity queries, and Jacobians.
+     */
     template <class T>
     void forward_kinematics(
         const ModelView<T>& model, Workspace<T>& workspace, const T* q, SE3<T>* output = nullptr)
@@ -206,9 +226,12 @@ namespace articulus
         forward_kinematics(model.view(), workspace, q, output);
     }
 
-    // Update only the poses of registered frames from the body poses already
-    // present in workspace.  Call forward_kinematics first when the body poses
-    // correspond to a new configuration.
+    /**
+     * @brief Update registered frame poses from cached body poses.
+     *
+     * Call `forward_kinematics` first for a new configuration. This operation
+     * does not recompute body poses and adds no articulated recursion nodes.
+     */
     template <class T>
     void update_frames(const ModelView<T>& model, Workspace<T>& workspace, SE3<T>* output = nullptr)
     {
@@ -233,7 +256,7 @@ namespace articulus
         update_frames(model.view(), workspace, output);
     }
 
-    // Compute body poses and then update all registered frame poses.
+    /** @brief Compute body poses and then all registered frame poses. */
     template <class T>
     void forward_frame_kinematics(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         SE3<T>* body_output = nullptr, SE3<T>* frame_output = nullptr)
@@ -252,10 +275,13 @@ namespace articulus
         forward_frame_kinematics(model.view(), workspace, q, body_output, frame_output);
     }
 
-    // Compute all body spatial velocities.  q determines the body transforms
-    // and v uses the model's global nv layout.  Workspace values remain
-    // body-local; a World output only changes the coordinate axes and keeps
-    // the linear component at the corresponding body origin.
+    /**
+     * @brief Compute all body spatial velocities for `(q, v)`.
+     *
+     * The tangent array uses the global `nv` layout. Cached values remain
+     * body-local; a world-reference output rotates components to world axes
+     * without moving the linear component to the world origin.
+     */
     template <class T>
     void forward_velocities(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, SpatialMotion<T>* output = nullptr,
@@ -283,8 +309,11 @@ namespace articulus
         forward_velocities(model.view(), workspace, q, v, output, reference);
     }
 
-    // Update frame velocities after body velocities and body poses have been
-    // computed.  The cached frame values are local to each frame.
+    /**
+     * @brief Propagate cached body velocities to all registered frames.
+     *
+     * Body poses and velocities must already correspond to the current state.
+     */
     template <class T>
     void update_frame_velocities(const ModelView<T>& model, Workspace<T>& workspace,
         SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
@@ -308,10 +337,12 @@ namespace articulus
         update_frame_velocities(model.view(), workspace, output, reference);
     }
 
-    // Read one frame velocity from the cached body velocity.  This is the
-    // target-specific counterpart to update_frame_velocities: it does not
-    // update the all-frame cache and therefore costs only one fixed-frame
-    // transform.
+    /**
+     * @brief Read one frame velocity without populating the all-frame cache.
+     *
+     * This target-specific query uses the cached parent-body velocity and one
+     * fixed-frame transform.
+     */
     template <class T>
     SpatialMotion<T> frame_velocity(const ModelView<T>& model, const Workspace<T>& workspace,
         int frame, ReferenceFrame reference = ReferenceFrame::Local)
@@ -360,10 +391,12 @@ namespace articulus
             model.view(), workspace, q, v, body_output, frame_output, reference);
     }
 
-    // Compute all body spatial accelerations for the prescribed generalized
-    // acceleration a.  This is kinematics, so the fixed root has zero
-    // acceleration.  RNEA and ABA use their own gravity-offset root
-    // acceleration internally for dynamics.
+    /**
+     * @brief Compute all body spatial accelerations for prescribed `(q, v, a)`.
+     *
+     * This is a kinematics operation: the fixed root has zero acceleration.
+     * RNEA and ABA use their own gravity-offset root acceleration internally.
+     */
     template <class T>
     void forward_accelerations(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, const T* a, SpatialMotion<T>* output = nullptr,
@@ -394,9 +427,12 @@ namespace articulus
         forward_accelerations(model.view(), workspace, q, v, a, output, reference);
     }
 
-    // Update frame accelerations after body accelerations have been computed.
-    // The fixed frame transform includes the acceleration shift from the body
-    // origin to the frame origin.
+    /**
+     * @brief Propagate cached body accelerations to all registered frames.
+     *
+     * The fixed frame transform includes the shift from body origin to frame
+     * origin.
+     */
     template <class T>
     void update_frame_accelerations(const ModelView<T>& model, Workspace<T>& workspace,
         SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
@@ -420,9 +456,9 @@ namespace articulus
         update_frame_accelerations(model.view(), workspace, output, reference);
     }
 
-    // Read one frame acceleration from the cached body acceleration.  This is
-    // the target-specific counterpart to update_frame_accelerations and does
-    // not update the all-frame cache.
+    /**
+     * @brief Read one frame acceleration without populating the all-frame cache.
+     */
     template <class T>
     SpatialMotion<T> frame_acceleration(const ModelView<T>& model, const Workspace<T>& workspace,
         int frame, ReferenceFrame reference = ReferenceFrame::Local)

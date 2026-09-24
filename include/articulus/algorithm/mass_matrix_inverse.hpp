@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file mass_matrix_inverse.hpp
+ * @brief Direct articulated-body computation of \f$M(q)^{-1}\f$.
+ */
+
 #include <articulus/algorithm/detail/core/mass_matrix_inverse.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 
@@ -48,9 +53,13 @@ namespace articulus
 
     } // namespace detail
 
-    // The joint-space mass matrix's inverse, dense and row-major with
-    // model.nv() rows and columns (same layout as crba()'s M). Computed via
-    // Featherstone's Table 6.5 recursion - see detail/core/mass_matrix_inverse.hpp.
+    /**
+     * @brief Compute the dense row-major inverse mass matrix \f$M(q)^{-1}\f$.
+     *
+     * The result has `model.nv()` rows and columns and uses a dedicated
+     * articulated-body recursion rather than factoring a separately formed
+     * CRBA matrix.
+     */
     template <class T>
     void mass_matrix_inverse(
         const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* Minv)

@@ -12,13 +12,13 @@
 namespace articulus
 {
 
-    // Scratch storage for analytical RNEA/ABA derivatives, kept separate from
-    // Workspace<T> so that plain rnea()/aba()/crba() calls do not pay for it.
-    //
-    // The recursion runs in the world frame (see
-    // detail/core/rnea_derivatives.hpp): per-body world velocity/acceleration,
-    // world inertia and Coriolis-type matrix (accumulated to subtree sums),
-    // and per-coordinate constants.
+    /**
+     * @brief Reusable scratch for analytical RNEA and ABA derivatives.
+     *
+     * Kept separate from `Workspace<T>` so ordinary RNEA, ABA, and CRBA calls
+     * do not pay for derivative-only storage. Construct once per model and
+     * reuse; derivative outputs are dense row-major matrices.
+     */
     template <class T> struct DerivativeWorkspace
     {
         int njoints { };

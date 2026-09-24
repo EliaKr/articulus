@@ -5,6 +5,12 @@
 namespace articulus
 {
 
+    /**
+     * @brief Six-dimensional spatial force/wrench in angular-first dual order.
+     *
+     * `torque` is the moment component and `force` is the linear component;
+     * both are expressed in the same frame and about the same origin.
+     */
     template <class T> struct SpatialForce
     {
         Vec3<T> torque { };

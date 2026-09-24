@@ -459,7 +459,7 @@ namespace
         const pinocchio::Model& pinocchio_model, std::string_view pose)
     {
         articulus::BatchState<double> source(model, 1);
-        articulus::benchmarks::fill_state(model, source, pose);
+        articulus::benchmarks::fill_state(model, source, pose, false);
         Eigen::VectorXd q(pinocchio_model.nq);
         Eigen::VectorXd v(pinocchio_model.nv);
         Eigen::VectorXd a(pinocchio_model.nv);
@@ -478,7 +478,7 @@ namespace
         articulus::benchmarks::check_pinocchio_dimensions(articulus_model, pinocchio_model, label);
 
         articulus::BatchState<double> source(articulus_model, 1);
-        articulus::benchmarks::fill_state(articulus_model, source, pose);
+        articulus::benchmarks::fill_state(articulus_model, source, pose, false);
         Eigen::VectorXd q(pinocchio_model.nq);
         Eigen::VectorXd v(pinocchio_model.nv);
         Eigen::VectorXd initial_acceleration(pinocchio_model.nv);
@@ -584,7 +584,7 @@ namespace
             std::vector<double> initial_q(static_cast<std::size_t>(articulus_model.nq()));
             {
                 articulus::BatchState<double> source(articulus_model, 1);
-                articulus::benchmarks::fill_state(articulus_model, source, pose);
+                articulus::benchmarks::fill_state(articulus_model, source, pose, false);
                 for (int coordinate = 0; coordinate < articulus_model.nq(); ++coordinate) {
                     initial_q[static_cast<std::size_t>(coordinate)] = source.q_at(coordinate)[0];
                 }

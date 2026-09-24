@@ -1,5 +1,7 @@
 #pragma once
 
+/** @file kinematics.hpp @brief Packed CPU SIMD kinematics and frame motion. */
+
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 #include <articulus/spatial/reference.hpp>
 

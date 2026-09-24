@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file quaternion.hpp
+ * @brief Compact quaternion representation used by rotational manifolds.
+ */
+
 #include <articulus/math/detail/functions.hpp>
 #include <articulus/math/mat3.hpp>
 
@@ -9,6 +14,13 @@ namespace articulus
     // Unit quaternions are used for joint configuration storage.  The scalar is
     // first: q = w + xi + yj + zk.  They represent the same active rotation as
     // SO3 and are normalized at the boundary where configurations are consumed.
+    /**
+     * @brief Quaternion in scalar-first \f$(w,x,y,z)\f$ order.
+     *
+     * `normalized()` and `matrix()` provide safe boundary operations for
+     * configuration input. `log()` returns the local three-dimensional
+     * rotation tangent and chooses the non-negative scalar representative.
+     */
     template <class T> struct Quaternion
     {
         T w { T(1) };

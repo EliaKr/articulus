@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file aba.hpp
+ * @brief Articulated-body forward dynamics for one robot.
+ */
+
 #include <articulus/algorithm/detail/core/aba.hpp>
 #include <articulus/algorithm/detail/dynamics_context.hpp>
 #include <articulus/algorithm/kinematics.hpp>
@@ -28,9 +33,13 @@ namespace articulus
 
     } // namespace detail
 
-    // Compute generalized accelerations from q, v, and applied generalized
-    // forces tau. External forces are body-aligned and expressed in body
-    // coordinates, matching the RNEA interface.
+    /**
+     * @brief Compute generalized accelerations from `(q, v, tau)`.
+     *
+     * Optional external wrenches are one body-aligned force per body,
+     * including the root, expressed in body coordinates. ABA uses articulated
+     * elimination and does not form a dense mass matrix.
+     */
     template <class T>
     void aba(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         const T* tau, const SpatialForce<T>* external_forces, T* a)

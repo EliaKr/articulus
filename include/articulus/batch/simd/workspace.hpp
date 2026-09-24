@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file workspace.hpp
+ * @brief Packed CPU SIMD workspace and its reusable execution storage.
+ */
+
 #include <articulus/algorithm/detail/subtree_columns.hpp>
 #include <articulus/model/model.hpp>
 #include <articulus/simd/pack.hpp>
@@ -198,9 +203,17 @@ namespace articulus::simd::detail
 namespace articulus::simd
 {
 
-    // CPU SIMD lanes represent independent robots. The workspace owns both
-    // the execution shape and the packed kinematics scratch so all batched
-    // algorithms can reuse one allocation.
+    /**
+     * @brief Reusable packed CPU workspace for independent robot environments.
+     *
+     * SIMD lanes represent independent robots. The workspace owns the batch
+     * shape, packed kinematics/dynamics scratch, and optional lazy derivative
+     * storage. It is not safe for overlapping operations; its thread pool
+     * parallelizes packed robot groups, not dependent body recursion levels.
+     *
+     * @tparam T Underlying scalar type.
+     * @tparam Width Number of lanes in one packed group.
+     */
     template <class T, int Width = native_width_v<T>> class Workspace
     {
     public:

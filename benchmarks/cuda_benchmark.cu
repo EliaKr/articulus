@@ -88,6 +88,8 @@ namespace
                     throw std::invalid_argument(
                         "--pose must be neutral, standing, crouched, or all");
                 }
+            } else if ((argument == "--state" || argument == "--seed") && index + 1 < argc) {
+                articulus::benchmarks::parse_state_option(argument, argv[++index]);
             } else if (argument == "--merge-fixed" && index + 1 < argc) {
                 options.merge_fixed_joints = parse_bool(argv[++index], "--merge-fixed");
             } else if (argument == "--free-floating-base" && index + 1 < argc) {
@@ -120,7 +122,7 @@ namespace
             } else if (argument == "--help") {
                 std::cout << "Options: --model arm|a1|g1|go2|panda|talos|all "
                              "--pose neutral|standing|crouched|all --robots N --warmup N "
-                             "--iterations N --merge-fixed on|off "
+                             "--iterations N --merge-fixed on|off --state fixed|random --seed N "
                              "--free-floating-base on|off --threads N "
                              "--precision float|double|both "
                              "--simulation-scenario all|fixed-gravity-comp|fixed-pid-sine|"
@@ -234,6 +236,9 @@ namespace
         std::cout << "\n"
                   << label << " [pose=" << pose << "] (" << host_model.nv() << " DoF, "
                   << host_model.num_bodies() << " bodies)\n"
+                  << (articulus::benchmarks::state_mode().random ? "state: random (seed "
+                                 + std::to_string(articulus::benchmarks::state_mode().seed) + ")\n"
+                                                                 : std::string())
                   << "runtime validation: " << (ARTICULUS_ENABLE_RUNTIME_VALIDATION ? "on" : "off")
                   << '\n'
                   << "backend   robots    algorithm           mode       time\n";
@@ -839,7 +844,7 @@ namespace
             for (const std::string_view pose :
                 articulus::benchmarks::selected_poses(options.pose, asset.name == "go2")) {
                 articulus::BatchState<double> source(host_model, 1);
-                articulus::benchmarks::fill_state(host_model, source, pose);
+                articulus::benchmarks::fill_state(host_model, source, pose, false);
                 std::vector<double> initial_q(static_cast<std::size_t>(host_model.nq()));
                 for (int c = 0; c < host_model.nq(); ++c) {
                     initial_q[static_cast<std::size_t>(c)] = source.q_at(c)[0];

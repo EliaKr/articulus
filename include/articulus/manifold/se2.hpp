@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file se2.hpp
+ * @brief Planar SE(2) pose and tangent operations.
+ */
+
 #include <articulus/config.hpp>
 #include <articulus/manifold/so2.hpp>
 #include <articulus/math/detail/functions.hpp>
@@ -14,6 +19,12 @@ namespace articulus
         Vec2<T> linear { };
     };
 
+    /**
+     * @brief Planar rigid transform composed of SO(2) rotation and translation.
+     *
+     * Exponential and logarithm include the rotation/translation Jacobian
+     * coupling rather than treating the two parts independently.
+     */
     template <class T> struct SE2
     {
         SO2<T> rotation { };

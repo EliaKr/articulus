@@ -1,5 +1,7 @@
 #pragma once
 
+/** @file kinematics.hpp @brief CUDA batch kinematics and frame motion entry points. */
+
 #include <articulus/batch/cuda/batch.hpp>
 
 namespace articulus::cuda

@@ -1,5 +1,14 @@
 #pragma once
 
+/**
+ * @file simd.hpp
+ * @brief Umbrella header for CPU SIMD batch algorithms.
+ *
+ * Include the individual `algorithm/simd/*.hpp` headers for the operations
+ * needed by an application, or include this header for the complete SIMD
+ * algorithm surface.
+ */
+
 #include <articulus/algorithm/simd/aba.hpp>
 #include <articulus/algorithm/simd/configuration.hpp>
 #include <articulus/algorithm/simd/crba.hpp>

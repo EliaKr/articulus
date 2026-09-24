@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file batch.hpp
+ * @brief CUDA-resident model, state, workspace, and launch configuration.
+ */
+
 #include <articulus/algorithm/detail/subtree_columns.hpp>
 #include <articulus/batch/batch.hpp>
 #include <articulus/spatial/reference.hpp>
@@ -16,6 +21,12 @@
 namespace articulus::cuda
 {
 
+    /**
+     * @brief CUDA block-size policy for batched articulated kernels.
+     *
+     * Use `automatic_config()` or zero for occupancy-based selection, or set a
+     * positive device-supported block size explicitly.
+     */
     struct LaunchConfig
     {
         // A value of zero requests CUDA occupancy-based selection.
@@ -167,6 +178,13 @@ namespace articulus::cuda
 
     } // namespace detail
 
+    /**
+     * @brief Device-owned copy of static model topology and numerical metadata.
+     *
+     * Constructing a device model performs the host-to-device copy. Keep the
+     * owning host `Model` alive while using its views and construct one device
+     * model per scalar type/model needed by CUDA batches.
+     */
     template <class T> class DeviceModel
     {
     public:
@@ -313,6 +331,13 @@ namespace articulus::cuda
         ModelView<T> view_ { };
     };
 
+    /**
+     * @brief CUDA-resident state and reusable scratch for independent robots.
+     *
+     * State arrays use coordinate-major/environment-fastest storage, matching
+     * `BatchState` and SIMD. Algorithm calls enqueue work on a supplied CUDA
+     * stream; synchronize before reading host downloads or device results.
+     */
     template <class T> class Batch
     {
     public:

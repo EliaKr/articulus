@@ -1,5 +1,7 @@
 #pragma once
 
+/** @file aba_derivatives.hpp @brief Packed CPU SIMD analytical ABA derivatives. */
+
 #include <articulus/algorithm/detail/core/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 

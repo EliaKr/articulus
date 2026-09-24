@@ -1,5 +1,7 @@
 #pragma once
 
+/** @file rnea.hpp @brief CUDA batch inverse dynamics entry points. */
+
 #include <articulus/batch/cuda/batch.hpp>
 
 namespace articulus::cuda

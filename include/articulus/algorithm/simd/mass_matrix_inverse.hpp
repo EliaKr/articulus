@@ -1,5 +1,7 @@
 #pragma once
 
+/** @file mass_matrix_inverse.hpp @brief Packed CPU SIMD inverse mass matrices. */
+
 #include <articulus/algorithm/detail/core/mass_matrix_inverse.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 
@@ -41,6 +43,12 @@ namespace articulus::simd
     // Dense nv x nv inverse of the joint-space mass matrix for every robot,
     // in the same batch layout as crba(): Minv[(row * nv + column) *
     // batch_size + environment]. The first call allocates the Minv scratch.
+    /**
+     * @brief Compute one dense row-major \f$n_v\times n_v\f$ inverse mass matrix per environment.
+     *
+     * The output uses entry-major/environment-fastest storage and derivative
+     * scratch is allocated lazily by the SIMD workspace.
+     */
     template <class T, int Width = native_width_v<T>>
     void mass_matrix_inverse(
         const Model<T>& model, Workspace<T, Width>& workspace, const T* q, T* Minv)

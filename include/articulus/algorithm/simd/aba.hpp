@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file aba.hpp
+ * @brief Packed CPU SIMD articulated-body forward dynamics.
+ */
+
 #include <articulus/algorithm/detail/core/aba.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 #include <articulus/algorithm/simd/rnea.hpp>
@@ -7,9 +12,7 @@
 namespace articulus::simd
 {
 
-    // Compute forward dynamics for every robot in the batch. Generalized
-    // vectors use coordinate-major, robot-fastest storage. External forces
-    // use body-major, robot-fastest storage and are expressed in body frames.
+    /** @brief Compute forward dynamics for every independent batch environment. */
     template <bool Validate, class T, int Width>
     void aba_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const SpatialForce<T>* external_forces, T* a)

@@ -1,5 +1,7 @@
 #pragma once
 
+/** @file configuration.hpp @brief Packed CPU SIMD manifold configuration operations. */
+
 #include <articulus/algorithm/simd/detail/configuration_context.hpp>
 
 namespace articulus::simd

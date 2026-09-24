@@ -1,5 +1,7 @@
 #pragma once
 
+/** @file aba.hpp @brief CUDA batch articulated-body forward dynamics entry points. */
+
 #include <articulus/batch/cuda/batch.hpp>
 
 namespace articulus::cuda

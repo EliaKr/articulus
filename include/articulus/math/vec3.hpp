@@ -1,5 +1,7 @@
 #pragma once
 
+/** @file vec3.hpp @brief Fixed-size three-dimensional vector. */
+
 #include <articulus/config.hpp>
 #include <articulus/math/detail/functions.hpp>
 
@@ -8,6 +10,12 @@
 namespace articulus
 {
 
+    /**
+     * @brief Small value-type vector with public `x`, `y`, and `z` components.
+     *
+     * The type is host/device compatible and is used for Euclidean and spatial
+     * angular/linear components.
+     */
     template <class T> struct Vec3
     {
         T x { };

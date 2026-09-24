@@ -19,6 +19,13 @@
 namespace articulus
 {
 
+    /**
+     * @brief Optional scalar position, velocity, and effort limits for a joint.
+     *
+     * Limits are model metadata. Core kinematics and dynamics do not clamp or
+     * otherwise enforce them; configuration sampling and validity checks use
+     * the position limits when present.
+     */
     template <class T> struct JointLimits
     {
         bool has_position_limits { false };
@@ -37,6 +44,11 @@ namespace articulus
         }
     };
 
+    /**
+     * @brief Device/host-compatible numerical subset of joint metadata.
+     *
+     * The owning `JointInfo` additionally stores the host-only joint name.
+     */
     template <class T> struct JointInfoView
     {
         JointLimits<T> limits;
@@ -46,6 +58,12 @@ namespace articulus
         T friction { };
     };
 
+    /**
+     * @brief Named metadata associated with one body-aligned joint entry.
+     *
+     * Damping, friction, and effort values are descriptive until an application
+     * explicitly uses them in a controller or simulation layer.
+     */
     template <class T> struct JointInfo
     {
         std::string name;
@@ -70,6 +88,14 @@ namespace articulus
         }
     };
 
+    /**
+     * @brief Non-owning, host/device-compatible view of a `Model`.
+     *
+     * Arrays are body-aligned unless stated otherwise. `q_index` and
+     * `v_index` contain `-1` for fixed joints; `q` and `v` offsets are summed
+     * in body insertion order. The view is valid only while the owning model's
+     * storage remains alive and unmoved.
+     */
     template <class T> struct ModelView
     {
         int njoints { };
@@ -125,11 +151,29 @@ namespace articulus
         const std::int32_t* subtree_child_offset { };
     };
 
+    /**
+     * @brief Static articulated-body model and its precomputed metadata.
+     *
+     * A model owns the body tree, fixed transforms, joints, inertias, frames,
+     * coordinate layouts, limits, and gravity. Add the root first and then
+     * append children in topological order. After a `Workspace<T>` or device
+     * model has been created, do not mutate the model's topology.
+     *
+     * @tparam T Scalar type, normally `float` or `double`.
+     */
     template <class T> class Model
     {
     public:
+        /** @brief Construct an empty model; call `add_root()` before adding bodies. */
         Model() = default;
 
+        /**
+         * @brief Add the fixed universe at body index zero.
+         * @param name Unique body name for the universe.
+         * @param root_inertia Optional inertia associated with the universe.
+         * @return The new body index, always zero for the first root.
+         * @throws std::logic_error If a root already exists.
+         */
         int add_root(std::string name = "universe",
             const SpatialInertia<T>& root_inertia = SpatialInertia<T> { })
         {
@@ -140,9 +184,13 @@ namespace articulus
                 SpatialTransform<T>::identity(), root_inertia, JointInfo<T> { });
         }
 
-        // Add a fixed universe followed by a free-floating SE(3) base. The
-        // returned index is the physical base body; the universe remains at
-        // index zero so all models keep the same root-body convention.
+        /**
+         * @brief Add the fixed universe and a physical free-floating SE(3) base.
+         *
+         * The universe remains body zero and the returned index is the physical
+         * base. The base contributes seven configuration and six tangent
+         * coordinates.
+         */
         int add_free_floating_base(std::string name = "base",
             const SpatialInertia<T>& base_inertia = SpatialInertia<T> { },
             JointInfo<T> joint_info = JointInfo<T> { })
@@ -155,6 +203,13 @@ namespace articulus
                 base_inertia, std::move(joint_info));
         }
 
+        /**
+         * @brief Append a body with an owning joint model.
+         *
+         * `child_to_parent_at_zero` is the body's pose relative to its parent
+         * before the joint coordinates are applied. The parent must already be
+         * present, so body indices are topologically ordered.
+         */
         int add_body(std::string name, int parent, const JointModel<T>& joint,
             const SE3<T>& child_to_parent_at_zero,
             const SpatialInertia<T>& inertia = SpatialInertia<T> { },
@@ -168,6 +223,7 @@ namespace articulus
                 std::move(joint_info));
         }
 
+        /** @copydoc Model::add_body(std::string, int, const JointModel<T>&, const SE3<T>&, const SpatialInertia<T>&, JointInfo<T>) */
         int add_body(std::string name, int parent, const JointModelView<T>& joint,
             const SE3<T>& child_to_parent_at_zero,
             const SpatialInertia<T>& inertia = SpatialInertia<T> { },
@@ -181,6 +237,7 @@ namespace articulus
                 std::move(joint_info));
         }
 
+        /** @brief Append a body from a concrete built-in joint value. */
         template <class Joint>
         int add_body(std::string name, int parent, const Joint& joint,
             const SE3<T>& child_to_parent_at_zero,
@@ -191,17 +248,23 @@ namespace articulus
                 child_to_parent_at_zero, inertia, std::move(joint_info));
         }
 
+        /** @brief Set the world gravity vector used by RNEA, ABA, and derivatives. */
         void set_gravity(const Vec3<T>& gravity)
         {
             detail::check_finite_vector(gravity, "gravity");
             gravity_ = gravity;
         }
 
+        /** @brief Number of body entries, including the fixed universe. */
         int num_bodies() const { return static_cast<int>(parent_.size()); }
+        /** @brief Number of registered fixed frames. */
         int num_frames() const { return static_cast<int>(frames_.size()); }
+        /** @brief Total flat configuration dimension. */
         int nq() const { return nq_; }
+        /** @brief Total flat tangent/velocity/acceleration dimension. */
         int nv() const { return nv_; }
 
+        /** @brief Find a body index by unique name. */
         int body_index(const std::string& name) const
         {
             const auto it = name_to_index_.find(name);
@@ -211,6 +274,12 @@ namespace articulus
             return it->second;
         }
 
+        /**
+         * @brief Register a fixed frame attached to an existing body.
+         *
+         * The frame adds no coordinates or articulated body. The transform is
+         * the frame pose relative to the parent body at every configuration.
+         */
         int add_frame(
             std::string name, int parent_body, const SE3<T>& frame_to_body = SE3<T>::identity())
         {
@@ -231,6 +300,7 @@ namespace articulus
             return index;
         }
 
+        /** @brief Find a registered frame index by unique name. */
         int frame_index(const std::string& name) const
         {
             const auto it = frame_name_to_index_.find(name);
@@ -311,13 +381,15 @@ namespace articulus
             };
         }
 
-        // Per-body lower bound for an accepted ABA joint-space inertia. See
-        // ModelView::joint_inertia_tolerance.
+        /** @brief Per-body numerical lower bound used to reject singular ABA blocks. */
         const std::vector<T>& joint_inertia_tolerance() const { return joint_inertia_tolerance_; }
 
-        // Write the zero state in each joint's configuration representation.
-        // Group-valued joints use their valid identity representation, such
-        // as the unit quaternion for SO(3), rather than an all-zero buffer.
+        /**
+         * @brief Write each joint's identity/zero configuration.
+         *
+         * Group-valued joints use a valid identity representation, such as a
+         * unit quaternion, rather than an all-zero quaternion.
+         */
         void zero_configuration(T* q) const
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -331,6 +403,12 @@ namespace articulus
             }
         }
 
+        /**
+         * @brief Write an admissible neutral configuration.
+         *
+         * Finite scalar position limits use their midpoint when both bounds
+         * exist. Unbounded joints use their zero or group identity element.
+         */
         void neutral_configuration(T* q) const
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION

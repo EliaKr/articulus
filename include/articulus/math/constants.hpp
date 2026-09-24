@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file constants.hpp
+ * @brief Scalar-type-dependent numerical tolerances and constants.
+ */
+
 #include <articulus/config.hpp>
 
 #include <limits>
@@ -23,6 +28,12 @@ namespace articulus::math
     // Numerical constants shared by the host and device implementations.
     // The thresholds are expressed in terms of the scalar's precision instead
     // of using a double-sized literal for every scalar type.
+    /**
+     * @brief Shared numerical policy for a scalar type.
+     *
+     * Manifold branches and validity defaults derive from `T` so float and
+     * double paths do not accidentally share thresholds.
+     */
     template <class T> struct constants
     {
         static constexpr T pi = static_cast<T>(3.141592653589793238462643383279502884L);

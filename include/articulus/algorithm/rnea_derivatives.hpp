@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file rnea_derivatives.hpp
+ * @brief Analytical derivatives of recursive Newton--Euler inverse dynamics.
+ */
+
 #include <articulus/algorithm/derivative_workspace.hpp>
 #include <articulus/algorithm/detail/core/rnea_derivatives.hpp>
 #include <articulus/algorithm/kinematics.hpp>
@@ -50,11 +55,14 @@ namespace articulus
 
     } // namespace detail
 
-    // dtau/dq and dtau/dv: dense, row-major, model.nv() rows and columns
-    // (dtau_dq[row * nv + col] = d(tau[row]) / d(q-tangent[col]), where
-    // q-tangent is the same local tangent layout v already lives in - see
-    // detail/core/rnea_derivatives.hpp). dtau/da is the mass matrix M,
-    // already available from crba() - not recomputed here.
+    /**
+     * @brief Compute analytical \f$\partial \tau/\partial q\f$ and \f$\partial \tau/\partial v\f$.
+     *
+     * Outputs are dense row-major \f$n_v\times n_v\f$ matrices. Configuration columns
+     * use the same local tangent layout as `v`; \f$\partial \tau/\partial a=M(q)\f$ from
+     * CRBA and is not recomputed here. External wrenches are held constant in
+     * their body frames.
+     */
     template <class T>
     void rnea_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,

@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file inertia.hpp
+ * @brief Physical spatial inertia and its fixed-size operations.
+ */
+
 #include <articulus/spatial/transform.hpp>
 
 #include <type_traits>
@@ -9,6 +14,12 @@ namespace articulus
 
     // Spatial inertia is stored as mass, center of mass in the body frame, and
     // rotational inertia about the center of mass expressed in that frame.
+    /**
+     * @brief Physical rigid-body inertia parameterized by mass, center, and COM inertia.
+     *
+     * The representation is compact for model storage. General articulated
+     * six-by-six operators use `SpatialMatrix6` in the ABA workspace.
+     */
     template <class T> struct SpatialInertia
     {
         T mass { };

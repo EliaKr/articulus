@@ -42,6 +42,7 @@ namespace articulus
 
     } // namespace detail
 
+    /** @brief A zero-DoF joint that contributes an identity motion. */
     template <class T> struct FixedJoint
     {
         ARTICULUS_HD int nq() const { return 0; }
@@ -56,8 +57,13 @@ namespace articulus
         template <class U> FixedJoint<U> cast() const { return { }; }
     };
 
-    // RevoluteJoint uses an unwrapped scalar angle. HingeJoint below is an
-    // alias. Optional limits are stored as model metadata, not enforced here.
+    /**
+     * @brief One-DoF rotation about a fixed, normalized axis.
+     *
+     * The configuration is an unwrapped scalar angle and the tangent is one
+     * angular rate. `HingeJoint` is an alias. Optional limits are model
+     * metadata and are not enforced by joint operations.
+     */
     template <class T> struct RevoluteJoint
     {
         Vec3<T> axis { T(1), T(0), T(0) };
@@ -114,6 +120,13 @@ namespace articulus
         }
     };
 
+    /**
+     * @brief One-DoF rotation whose stored angle is the principal SO(2) angle.
+     *
+     * Integration and difference wrap the scalar through the SO(2) group, so
+     * the representation stays in the principal interval instead of
+     * accumulating turns.
+     */
     template <class T> struct ContinuousRotationJoint
     {
         Vec3<T> axis { T(1), T(0), T(0) };
@@ -171,6 +184,7 @@ namespace articulus
 
     template <class T> using HingeJoint = RevoluteJoint<T>;
 
+    /** @brief One-DoF translation along a fixed, normalized axis. */
     template <class T> struct PrismaticJoint
     {
         Vec3<T> axis { T(1), T(0), T(0) };
@@ -213,6 +227,11 @@ namespace articulus
 
     template <class T> using TranslationalJoint = PrismaticJoint<T>;
 
+    /**
+     * @brief Three independent translations along the joint frame axes.
+     *
+     * Configuration and tangent layouts are both `(x, y, z)`.
+     */
     template <class T> struct Translation3Joint
     {
         ARTICULUS_HD int nq() const { return 3; }
@@ -268,6 +287,13 @@ namespace articulus
 
     template <class T> using R3Joint = Translation3Joint<T>;
 
+    /**
+     * @brief One-DoF rotation and translation coupled by a screw pitch.
+     *
+     * A value of \f$pitch\f$ produces translation
+     * \f$axis\,(pitch\,q)\f$ and tangent linear component
+     * \f$axis\,(pitch\,v)\f$.
+     */
     template <class T> struct ScrewJoint
     {
         Vec3<T> axis { T(1), T(0), T(0) };
@@ -316,6 +342,12 @@ namespace articulus
         }
     };
 
+    /**
+     * @brief Two-DoF rotation and translation about a common axis.
+     *
+     * The flat layout is `(rotation, translation)` for configuration and
+     * tangent coordinates.
+     */
     template <class T> struct CylindricalJoint
     {
         Vec3<T> axis { T(1), T(0), T(0) };
@@ -369,6 +401,7 @@ namespace articulus
         }
     };
 
+    /** @brief Principal-angle SO(2) joint about the local z axis. */
     template <class T> struct SO2Joint
     {
         ARTICULUS_HD int nq() const { return 1; }
@@ -405,6 +438,12 @@ namespace articulus
         template <class U> SO2Joint<U> cast() const { return { }; }
     };
 
+    /**
+     * @brief Three-dimensional rotational joint stored as a unit quaternion.
+     *
+     * The configuration layout is \f$(w,x,y,z)\f$ and the tangent layout is
+     * \f$(angular_x,angular_y,angular_z)\f$. `SphericalJoint` is an alias.
+     */
     template <class T> struct SO3Joint
     {
         ARTICULUS_HD int nq() const { return 4; }
@@ -468,6 +507,13 @@ namespace articulus
 
     template <class T> using SphericalJoint = SO3Joint<T>;
 
+    /**
+     * @brief Planar SE(2) joint with a configurable plane basis.
+     *
+     * The default plane is XY. The configuration layout is
+     * \f$(angle,translation_x,translation_y)\f$ and the tangent layout is
+     * \f$(angular_z,linear_x,linear_y)\f$ in the joint basis.
+     */
     template <class T> struct SE2Joint
     {
         // Configuration layout: (angle, translation_x, translation_y).
@@ -555,6 +601,13 @@ namespace articulus
 
     template <class T> using PlanarJoint = SE2Joint<T>;
 
+    /**
+     * @brief Free SE(3) joint with quaternion rotation and translation.
+     *
+     * The configuration layout is
+     * \f$(quaternion[w,x,y,z],translation[3])\f$; the tangent layout is
+     * \f$(angular[3],linear[3])\f$. `FreeJoint` is an alias.
+     */
     template <class T> struct SE3Joint
     {
         // Configuration layout: (quaternion(w, x, y, z), translation[3]).
@@ -774,6 +827,13 @@ namespace articulus
 
     } // namespace detail
 
+    /**
+     * @brief Non-owning, host/device-compatible view of one built-in joint.
+     *
+     * Dispatch is through the closed `JointVariant<T>` visitor. The view is
+     * stored in `ModelView` and may be copied into a CUDA device model; it
+     * must not outlive the model data it references.
+     */
     template <class T> struct JointModelView
     {
         using variant_type = JointVariant<T>;
@@ -829,6 +889,13 @@ namespace articulus
         template <class U> JointModelView<U> cast() const;
     };
 
+    /**
+     * @brief Owning model of one built-in joint variant.
+     *
+     * `JointModel` is used while constructing a `Model`; algorithms consume
+     * its lightweight `view()`. Factory functions make common joint families
+     * explicit without exposing a public joint-type enum.
+     */
     template <class T> struct JointModel
     {
         using variant_type = JointVariant<T>;

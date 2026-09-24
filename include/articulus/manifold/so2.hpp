@@ -1,11 +1,21 @@
 #pragma once
 
+/**
+ * @file so2.hpp
+ * @brief Principal-angle SO(2) manifold value.
+ */
+
 #include <articulus/config.hpp>
 #include <articulus/math/detail/functions.hpp>
 
 namespace articulus
 {
 
+    /**
+     * @brief SO(2) represented by a wrapped scalar angle.
+     *
+     * `log()` returns the principal angle in \f$[-\pi,\pi]\f$.
+     */
     template <class T> struct SO2
     {
         T angle { };

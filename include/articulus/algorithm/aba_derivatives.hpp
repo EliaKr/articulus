@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file aba_derivatives.hpp
+ * @brief Fused analytical derivatives of articulated-body forward dynamics.
+ */
+
 #include <articulus/algorithm/aba.hpp>
 #include <articulus/algorithm/detail/core/aba_derivatives.hpp>
 #include <articulus/algorithm/mass_matrix_inverse.hpp>
@@ -198,14 +203,13 @@ namespace articulus
 
     } // namespace detail
 
-    // Analytical derivatives of ABA: da/dq, da/dv, da/dtau (the latter
-    // exactly Minv - see detail::aba_derivatives_unchecked above for the
-    // chain-rule derivation). Dense, row-major, model.nv() rows and columns,
-    // same layout convention as crba()'s M / rnea_derivatives()'s outputs.
-    // `a`, if non-null, receives the same generalized accelerations a plain
-    // aba() call would - callers that need both the primal result and its
-    // derivatives get them from one fused traversal instead of a separate
-    // aba() call plus this one recomputing the same kinematics/velocities.
+    /**
+     * @brief Compute analytical \f$\partial a/\partial q\f$, \f$\partial a/\partial v\f$, and \f$\partial a/\partial \tau\f$.
+     *
+     * Outputs are dense row-major \f$n_v\times n_v\f$ matrices and \f$\partial a/\partial \tau=M^{-1}\f$.
+     * If `a` is non-null it receives the same acceleration
+     * as ABA, from the same fused traversal.
+     */
     template <class T>
     void aba_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau,

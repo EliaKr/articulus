@@ -1,11 +1,23 @@
 #pragma once
 
+/**
+ * @file so3.hpp
+ * @brief SO(3) rotation matrix with stable exponential/logarithm operations.
+ */
+
 #include <articulus/manifold/quaternion.hpp>
 #include <articulus/math/detail/functions.hpp>
 
 namespace articulus
 {
 
+    /**
+     * @brief SO(3) value stored as a 3-by-3 rotation matrix.
+     *
+     * Quaternion conversion is available at configuration boundaries. The
+     * exponential, logarithm, and Jacobians use small-angle and near-pi
+     * branches shared by SE(3) and the built-in manifold joints.
+     */
     template <class T> struct SO3
     {
         Mat3<T> rotation = Mat3<T>::identity();

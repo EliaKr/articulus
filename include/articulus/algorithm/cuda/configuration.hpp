@@ -1,5 +1,13 @@
 #pragma once
 
+/**
+ * @file configuration.hpp
+ * @brief CUDA batch manifold configuration entry points.
+ *
+ * Device buffers use coordinate-major/environment-fastest storage and calls
+ * are enqueued on the supplied stream.
+ */
+
 #include <articulus/batch/cuda/batch.hpp>
 
 #include <cstdint>

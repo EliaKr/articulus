@@ -1,5 +1,7 @@
 #pragma once
 
+/** @file vec2.hpp @brief Fixed-size two-dimensional vector. */
+
 #include <articulus/config.hpp>
 #include <articulus/math/detail/functions.hpp>
 
@@ -8,6 +10,7 @@
 namespace articulus
 {
 
+    /** @brief Small value-type vector with public `x` and `y` components. */
     template <class T> struct Vec2
     {
         T x { };

@@ -1,5 +1,14 @@
 #pragma once
 
+/**
+ * @file configuration.hpp
+ * @brief Whole-model manifold configuration operations.
+ *
+ * These functions operate directly on the model's concatenated `q` and `v`
+ * arrays and do not require a workspace. Group joints use the right/local
+ * increment convention; Euclidean joints use addition.
+ */
+
 #include <articulus/algorithm/detail/configuration_context.hpp>
 #include <articulus/detail/validation.hpp>
 #include <articulus/math/constants.hpp>
@@ -204,9 +213,12 @@ namespace articulus
 
     } // namespace detail
 
-    // Integrate every joint configuration by a tangent-space increment. The
-    // tangent and configuration arrays use the model's concatenated v and q
-    // layouts, respectively.
+    /**
+     * @brief Integrate every joint by \f$v\,dt\f$ in its tangent space.
+     *
+     * Group-valued joints use \f$q_{\mathrm{next}}=q\,\exp(v\,dt)\f$ and the arrays use
+     * the model's concatenated `q` and `v` layouts.
+     */
     template <class T>
     ARTICULUS_HD void integrate(const ModelView<T>& model, const T* q, const T* v, T dt, T* q_next)
     {
@@ -226,8 +238,11 @@ namespace articulus
         integrate(model.view(), q, v, dt, q_next);
     }
 
-    // Interpolate along the manifold geodesic from q_from to q_to. Values of
-    // alpha outside [0, 1] intentionally provide manifold extrapolation.
+    /**
+     * @brief Interpolate along the manifold geodesic from `q_from` to `q_to`.
+     *
+     * Values of `alpha` outside `[0, 1]` intentionally extrapolate.
+     */
     template <class T>
     ARTICULUS_HD void interpolate(
         const ModelView<T>& model, const T* q_from, const T* q_to, T alpha, T* q_interpolated)
@@ -250,7 +265,7 @@ namespace articulus
         interpolate(model.view(), q_from, q_to, alpha, q_interpolated);
     }
 
-    // Compute the tangent taking q_from to q_to for every joint.
+    /** @brief Return the shortest/local tangent taking `q_from` to `q_to`. */
     template <class T>
     ARTICULUS_HD void difference(const ModelView<T>& model, const T* q_from, const T* q_to, T* v)
     {
@@ -269,7 +284,7 @@ namespace articulus
         difference(model.view(), q_from, q_to, v);
     }
 
-    // Return the norm of the concatenated tangent-space difference.
+    /** @brief Return the norm of the concatenated manifold difference. */
     template <class T>
     ARTICULUS_HD T distance(const ModelView<T>& model, const T* q_from, const T* q_to)
     {
@@ -287,9 +302,12 @@ namespace articulus
         return distance(model.view(), q_from, q_to);
     }
 
-    // Initialize every joint at an admissible neutral configuration. Finite
-    // scalar position limits take precedence and use their midpoint; joints
-    // without position limits use their identity/zero element.
+    /**
+     * @brief Initialize an admissible neutral configuration.
+     *
+     * Finite scalar position limits use their midpoint; unbounded joints use
+     * their identity/zero element.
+     */
     template <class T> ARTICULUS_HD void neutral(const ModelView<T>& model, T* q)
     {
         detail::ConfigurationContext<T> context { model, nullptr, nullptr, nullptr, nullptr, q,
@@ -305,10 +323,12 @@ namespace articulus
         neutral(model.view(), q);
     }
 
-    // Initialize every joint at its zero state. This ignores configuration
-    // limits; finite scalar limits are handled by neutral() instead. Group
-    // joints use their identity representation because an all-zero quaternion
-    // or group coordinate tuple would not be a valid configuration.
+    /**
+     * @brief Initialize the zero/identity state, ignoring position limits.
+     *
+     * Group joints use their valid identity representation rather than an
+     * all-zero quaternion or group tuple.
+     */
     template <class T> ARTICULUS_HD void zero(const ModelView<T>& model, T* q)
     {
         detail::ConfigurationContext<T> context { model, nullptr, nullptr, nullptr, nullptr, q,
@@ -324,12 +344,13 @@ namespace articulus
         zero(model.view(), q);
     }
 
-    // Sample a valid configuration. Finite scalar limits are honored. Since
-    // an unbounded Euclidean coordinate has no uniform distribution, its
-    // fallback interval is [-unbounded_range, unbounded_range], shifted when
-    // only one finite limit is present. SO(2)-valued coordinates are sampled
-    // from their principal interval, and SO(3) orientations uniformly from
-    // unit quaternions.
+    /**
+     * @brief Sample a valid configuration using a caller-supplied generator.
+     *
+     * Finite scalar limits are honored. Unbounded Euclidean coordinates use a
+     * finite fallback interval controlled by `unbounded_range`; SO(2) angles
+     * use their principal interval and SO(3) orientations use unit quaternions.
+     */
     template <class T, class Generator>
     void random_configuration(
         const ModelView<T>& model, Generator& generator, T* q, T unbounded_range = T(1))
@@ -360,9 +381,11 @@ namespace articulus
         random_configuration(model.view(), generator, q, unbounded_range);
     }
 
-    // Check scalar limits, quaternion normalization, and principal-angle
-    // storage. The tolerance is absolute and applies to both limits and
-    // manifold normalization.
+    /**
+     * @brief Check finite values, scalar limits, and manifold representation.
+     *
+     * `tolerance` is absolute and applies to limits and manifold checks.
+     */
     template <class T>
     bool is_configuration_valid(const ModelView<T>& model, const T* q,
         T tolerance = T(10) * math::constants<T>::sqrt_epsilon)

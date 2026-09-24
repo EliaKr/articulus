@@ -40,9 +40,25 @@ through the build graph; SLEEF headers and types are not part of the Articulus
 API and no shared SLEEF runtime library is required. Disable it with
 `-DARTICULUS_ENABLE_SLEEF=OFF` for a fully header-only core build.
 
+To expose the documentation target through CMake, configure with
+`-DARTICULUS_BUILD_DOCS=ON` and build `articulus_docs`:
+
+```sh
+cmake -S . -B build-docs -DARTICULUS_BUILD_DOCS=ON
+cmake --build build-docs --target articulus_docs
+```
+
 The detailed implementation contracts, including frame directions, storage
 layouts, manifold conventions, workspace ownership, and current limits, are in
 [docs/core.md](docs/core.md).
+
+The developer-oriented architecture, mathematical conventions, performance
+tradeoffs, extension workflow, storage decisions, and testing checklist are in
+[docs/developers.md](docs/developers.md). The public headers carry Doxygen
+comments; generate the API reference with `doxygen docs/Doxyfile` when Doxygen
+is installed. The generated HTML/XML is written under `docs/api/` and is not
+tracked. Doxygen is the current lightweight choice; Sphinx + Breathe is a good
+future option if the project needs a hosted, versioned documentation site.
 
 The algorithm equations and tree recursions are implemented once in the
 internal `algorithm/detail/core` templates. Scalar, SIMD, and CUDA contexts

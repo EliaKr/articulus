@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -29,6 +30,41 @@ namespace articulus::benchmarks
         bool free_floating_base { false };
         int threads { 1 };
     };
+
+    // Which states fill_state() generates. "fixed" (the default, used for the published
+    // numbers): every robot gets the same named pose and deterministic sinusoidal v/a/tau.
+    // "random": every robot gets its own random q (valid on the manifolds, within joint
+    // limits) and v, a, tau uniform in [-1, 1]. Robot r's state depends only on (seed, r),
+    // never on the batch size, so robot 0 is identical in the single-robot CPU, Pinocchio,
+    // SIMD and CUDA runs of one process and their checksums stay comparable.
+    struct StateMode
+    {
+        bool random { false };
+        unsigned long long seed { 1 };
+    };
+
+    inline StateMode& state_mode()
+    {
+        static StateMode mode;
+        return mode;
+    }
+
+    inline bool parse_state_option(std::string_view argument, const char* value)
+    {
+        if (argument == "--state") {
+            const std::string_view text(value);
+            if (text != "fixed" && text != "random") {
+                throw std::invalid_argument("--state must be fixed or random");
+            }
+            state_mode().random = text == "random";
+            return true;
+        }
+        if (argument == "--seed") {
+            state_mode().seed = std::strtoull(value, nullptr, 10);
+            return true;
+        }
+        return false;
+    }
 
     struct KinematicsTargets
     {
@@ -118,6 +154,8 @@ namespace articulus::benchmarks
                         "--simulation-scenario must be all, fixed-gravity-comp, fixed-pid-sine, "
                         "or floating-gravity-comp");
                 }
+            } else if ((argument == "--state" || argument == "--seed") && index + 1 < argc) {
+                parse_state_option(argument, argv[++index]);
             } else if (argument == "--merge-fixed" && index + 1 < argc) {
                 options.merge_fixed_joints = parse_bool(argv[++index], "--merge-fixed");
             } else if (argument == "--free-floating-base" && index + 1 < argc) {
@@ -129,7 +167,7 @@ namespace articulus::benchmarks
                              "--pose neutral|standing|crouched|all --robots N --warmup N "
                              "--iterations N --steps N --simulation-scenario all|"
                              "fixed-gravity-comp|fixed-pid-sine|floating-gravity-comp "
-                             "--merge-fixed on|off "
+                             "--merge-fixed on|off --state fixed|random --seed N "
                              "--free-floating-base on|off --threads N (0=automatic)\n";
                 std::exit(EXIT_SUCCESS);
             } else {
@@ -211,9 +249,53 @@ namespace articulus::benchmarks
         }
     }
 
+    // Whole-output checksum: the sum of (x + x^2) over every entry of a result. Being a plain sum
+    // over all entries it does not depend on how the DoFs are ordered (a simultaneous row/column
+    // permutation of a matrix leaves it unchanged), so Articulus and Pinocchio results compare
+    // even for models whose joints the two libraries number differently (Talos). `stride`
+    // selects one robot's entries out of a batch-fastest array (stride = robot count).
+    // Computed once after the timed loop from the last result, so it costs nothing in a timing.
     template <class T>
-    void fill_state(const Model<T>& model, BatchState<T>& state, std::string_view pose = { })
+    double checksum_entries(const T* values, std::size_t count, std::size_t stride = 1)
     {
+        double sum = 0.0;
+        for (std::size_t index = 0; index < count; ++index) {
+            const double x = static_cast<double>(values[index * stride]);
+            sum += x + x * x;
+        }
+        return sum;
+    }
+
+    template <class T> double checksum_entries(const std::vector<T>& values)
+    {
+        return checksum_entries(values.data(), values.size());
+    }
+
+    // `randomizable` = false keeps a caller on the fixed pose even in --state random
+    // (multi-step rollouts start from a controlled configuration).
+    template <class T>
+    void fill_state(const Model<T>& model, BatchState<T>& state, std::string_view pose = { },
+        bool randomizable = true)
+    {
+        if (randomizable && state_mode().random) {
+            std::vector<T> q(static_cast<std::size_t>(model.nq()));
+            for (int robot = 0; robot < state.batch_size; ++robot) {
+                std::mt19937_64 generator(state_mode().seed * 0x9E3779B97F4A7C15ULL
+                    + static_cast<unsigned long long>(robot + 1) * 0xD1B54A32D192ED03ULL);
+                random_configuration(model, generator, q.data());
+                std::uniform_real_distribution<T> unit(T(-1), T(1));
+                for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
+                    state.q_at(coordinate)[robot] = q[static_cast<std::size_t>(coordinate)];
+                }
+                for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
+                    state.v_at(coordinate)[robot] = unit(generator);
+                    state.a_at(coordinate)[robot] = unit(generator);
+                    state.tau_at(coordinate)[robot] = unit(generator);
+                }
+            }
+            return;
+        }
+
         for (int robot = 0; robot < state.batch_size; ++robot) {
             const T robot_scale = T(robot + 1) / T(state.batch_size + 1);
             for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
@@ -272,6 +354,9 @@ namespace articulus::benchmarks
         std::cout << "\n"
                   << label << " [pose=" << pose << "] (" << model.nv() << " DoF, "
                   << model.num_bodies() << " bodies)\n"
+                  << (state_mode().random
+                             ? "state: random (seed " + std::to_string(state_mode().seed) + ")\n"
+                             : std::string())
                   << "runtime validation: " << (ARTICULUS_ENABLE_RUNTIME_VALIDATION ? "on" : "off")
                   << '\n'
                   << "backend      robots    algorithm           mode       time\n";

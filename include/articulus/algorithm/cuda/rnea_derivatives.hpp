@@ -1,10 +1,15 @@
 #pragma once
 
+/** @file rnea_derivatives.hpp @brief CUDA batch analytical RNEA derivatives. */
+
 #include <articulus/batch/cuda/batch.hpp>
 
 namespace articulus::cuda
 {
 
+    /**
+     * @brief Compute dense \f$\partial \tau/\partial q\f$ and \f$\partial \tau/\partial v\f$ for every environment.
+     */
     // dtau/dq and dtau/dv for every robot in the batch, at the batch's q, v
     // and a (and external forces, if set). Dense nv x nv per robot in the
     // usual entry-major, environment-fastest layout; read them with

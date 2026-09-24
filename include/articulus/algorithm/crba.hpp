@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file crba.hpp
+ * @brief Composite rigid-body computation of the dense mass matrix.
+ */
+
 #include <articulus/algorithm/detail/core/crba.hpp>
 #include <articulus/algorithm/detail/dynamics_context.hpp>
 #include <articulus/algorithm/kinematics.hpp>
@@ -34,11 +39,13 @@ namespace articulus
 
     } // namespace detail
 
-    // Joint-space mass matrix M(q), dense and row-major with model.nv() rows
-    // and columns. Position-only: unlike RNEA and ABA, CRBA does not need v.
-    // M is exactly RNEA's slope in a (tau = M(q) a + h(q, v)), so it is also
-    // usable as ABA's mass matrix, e.g. to solve M x = rhs directly instead
-    // of going through ABA's articulated-body elimination.
+    /**
+     * @brief Compute the dense row-major joint-space mass matrix \f$M(q)\f$.
+     *
+     * CRBA is position-only; unlike RNEA and ABA it does not read `v`, `a`,
+     * `tau`, or external forces. `M` is the acceleration slope of RNEA and is
+     * the mass matrix used by ABA, although ABA normally avoids materializing it.
+     */
     template <class T>
     void crba(const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* M)
     {

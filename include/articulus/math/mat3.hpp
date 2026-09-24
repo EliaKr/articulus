@@ -1,5 +1,7 @@
 #pragma once
 
+/** @file mat3.hpp @brief Fixed-size row-major three-by-three matrix. */
+
 #include <articulus/config.hpp>
 #include <articulus/math/detail/functions.hpp>
 #include <articulus/math/vec3.hpp>
@@ -7,6 +9,12 @@
 namespace articulus
 {
 
+    /**
+     * @brief Small row-major 3-by-3 matrix value type.
+     *
+     * `operator()(row, column)` uses zero-based indices. It is the hot-path
+     * rotation representation used by spatial transforms and SO(3).
+     */
     template <class T> struct Mat3
     {
         T v[9] { };

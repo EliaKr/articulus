@@ -47,6 +47,7 @@ namespace
                 return static_cast<double>(a.empty() ? T(0) : a[0]);
             },
             options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(a);
         articulus::benchmarks::print_result("CPU", 1, "compute", "ABA", compute, checksum);
 
         const double end_to_end = articulus::benchmarks::time_host(
@@ -58,6 +59,7 @@ namespace
                 return static_cast<double>(a.empty() ? T(0) : a[0]);
             },
             options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(a);
         articulus::benchmarks::print_result("CPU", 1, "end-to-end", "ABA", end_to_end, checksum);
     }
 
@@ -123,6 +125,8 @@ namespace
                 return static_cast<double>(source.a[0]);
             },
             options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(source.a.data(),
+            static_cast<std::size_t>(model.nv()), static_cast<std::size_t>(options.robots));
         articulus::benchmarks::print_result(
             "SIMD", options.robots, "compute", "ABA", compute, checksum);
 
@@ -140,6 +144,8 @@ namespace
                     return static_cast<double>(destination.a[0]);
                 },
                 options.warmup, options.iterations, checksum);
+            checksum = articulus::benchmarks::checksum_entries(destination.a.data(),
+                static_cast<std::size_t>(model.nv()), static_cast<std::size_t>(options.robots));
             articulus::benchmarks::print_result(
                 "SIMD", options.robots, "end-to-end", "ABA", end_to_end, checksum);
         }
@@ -171,6 +177,7 @@ namespace
         const double compute = articulus::benchmarks::time_host(
             [&] { return pinocchio::aba(pinocchio_model, data, q, v, tau)[first_velocity]; },
             options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(Eigen::MatrixXd(data.ddq));
         articulus::benchmarks::print_result("Pinocchio", 1, "compute", "ABA", compute, checksum);
     }
 #endif

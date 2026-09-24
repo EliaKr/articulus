@@ -43,6 +43,7 @@ namespace
                 return static_cast<double>(M.empty() ? T(0) : M[0]);
             },
             options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(M);
         articulus::benchmarks::print_result("CPU", 1, "compute", "CRBA", compute, checksum);
 
         const double end_to_end = articulus::benchmarks::time_host(
@@ -52,6 +53,7 @@ namespace
                 return static_cast<double>(M.empty() ? T(0) : M[0]);
             },
             options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(M);
         articulus::benchmarks::print_result("CPU", 1, "end-to-end", "CRBA", end_to_end, checksum);
     }
 
@@ -72,6 +74,8 @@ namespace
                 return static_cast<double>(M.empty() ? T(0) : M[0]);
             },
             options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(
+            M.data(), nv * nv, static_cast<std::size_t>(options.robots));
         articulus::benchmarks::print_result(
             "SIMD", options.robots, "compute", "CRBA", compute, checksum);
 
@@ -85,6 +89,8 @@ namespace
                     return static_cast<double>(M.empty() ? T(0) : M[0]);
                 },
                 options.warmup, options.iterations, checksum);
+            checksum = articulus::benchmarks::checksum_entries(
+                M.data(), nv * nv, static_cast<std::size_t>(options.robots));
             articulus::benchmarks::print_result(
                 "SIMD", options.robots, "end-to-end", "CRBA", end_to_end, checksum);
         }
@@ -136,6 +142,7 @@ namespace
                 return pinocchio_model.nv > 0 ? data.M(first_velocity, first_velocity) : 0.0;
             },
             options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::symmetric_checksum(data.M);
         articulus::benchmarks::print_result("Pinocchio", 1, "compute", "CRBA", compute, checksum);
     }
 #endif

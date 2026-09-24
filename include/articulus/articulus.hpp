@@ -1,5 +1,15 @@
 #pragma once
 
+/**
+ * @file articulus.hpp
+ * @brief Umbrella header for the dependency-light Articulus core API.
+ *
+ * Include this header for scalar CPU model construction, fixed-size math,
+ * manifold operations, spatial quantities, workspaces, and scalar
+ * algorithms. Optional URDF, SIMD, and CUDA entry points have additional
+ * headers and build targets; see the developer guide for their boundaries.
+ */
+
 #include <articulus/algorithm/aba.hpp>
 #include <articulus/algorithm/configuration.hpp>
 #include <articulus/algorithm/crba.hpp>

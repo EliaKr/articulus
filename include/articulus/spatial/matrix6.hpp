@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file matrix6.hpp
+ * @brief Fixed-size six-by-six spatial operator used by dynamics algorithms.
+ */
+
 #include <articulus/spatial/inertia.hpp>
 
 #include <type_traits>
@@ -17,6 +22,13 @@ namespace articulus
     // A dense 6 x 6 spatial operator in the ordering
     // (angular, linear).  Unlike SpatialInertia, this also represents the
     // general articulated-body inertia produced by ABA.
+    /**
+     * @brief Row-major fixed-size 6-by-6 spatial operator.
+     *
+     * Spatial rows and columns use angular-first ordering. It is intentionally
+     * separate from `SpatialInertia`, whose physical parameterization is more
+     * compact but cannot represent every articulated-body operator.
+     */
     template <class T> struct SpatialMatrix6
     {
         T v[36] { };

@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file batch.hpp
+ * @brief Owning and non-owning host-side CPU SIMD batch APIs.
+ */
+
 #include <articulus/batch/batch.hpp>
 #include <articulus/batch/simd/workspace.hpp>
 
@@ -13,9 +18,13 @@
 namespace articulus::simd
 {
 
-    // Non-owning host-side batch. The caller owns all state and external-force
-    // buffers; this object only owns the reusable packed workspace. State uses
-    // the same degree-of-freedom-major layout as BatchState and Batch.
+    /**
+     * @brief Non-owning host batch view over caller-provided state arrays.
+     *
+     * The view borrows `q`, `v`, `a`, `tau`, and optional external-force
+     * storage. It either owns a reusable SIMD workspace or borrows one supplied
+     * by the caller. State uses the `BatchState` coordinate-major layout.
+     */
     template <class T, int Width = native_width_v<T>> class BatchView
     {
     public:
@@ -145,10 +154,13 @@ namespace articulus::simd
         }
     };
 
-    // Host-side batched execution object. It mirrors the ownership and data
-    // movement vocabulary of cuda::Batch while keeping all data resident in
-    // host memory. The state is degree-of-freedom-major and the workspace is
-    // reused by all SIMD algorithms.
+    /**
+     * @brief Owning host-side SIMD batch and reusable state/workspace.
+     *
+     * It mirrors the state and upload/download vocabulary of `cuda::Batch`
+     * while keeping data resident in host memory. All SIMD algorithms reuse
+     * this object's packed workspace.
+     */
     template <class T, int Width = native_width_v<T>> class Batch
     {
     public:

@@ -1,5 +1,13 @@
 #pragma once
 
+/**
+ * @file jacobian.hpp
+ * @brief Packed CPU SIMD body/frame geometric Jacobians.
+ *
+ * Outputs use column-major Jacobian entries with environment-fastest batch
+ * storage.
+ */
+
 #include <articulus/algorithm/detail/core/jacobian.hpp>
 #include <articulus/algorithm/simd/detail/jacobian_context.hpp>
 #include <articulus/algorithm/simd/detail/kinematics.hpp>

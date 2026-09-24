@@ -1,16 +1,30 @@
 #pragma once
 
+/**
+ * @file se3.hpp
+ * @brief Spatial SE(3) pose and tangent operations.
+ */
+
 #include <articulus/manifold/so3.hpp>
 
 namespace articulus
 {
 
+    /**
+     * @brief Six-dimensional tangent in angular-first \f$(angular,linear)\f$ order.
+     */
     template <class T> struct Twist6
     {
         Vec3<T> angular { };
         Vec3<T> linear { };
     };
 
+    /**
+     * @brief Spatial rigid transform mapping child points into parent points.
+     *
+     * `translation` is the child origin expressed in the parent frame. The
+     * exponential and logarithm include the SO(3) translational Jacobian.
+     */
     template <class T> struct SE3
     {
         SO3<T> rotation { };

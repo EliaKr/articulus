@@ -34,12 +34,13 @@ sim_iterations=100
 sim_steps=100
 cuda_sim_warmup=3
 cuda_sim_iterations=10
+state_args=()
 
 usage() {
     sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
     echo "options: --build-dir DIR --out DIR [--reps N] [--cores 'A B C D E F'] [--sequential]"
     echo "         [--host-robots N] [--cuda-robots N] [--host-iterations N] [--cuda-iterations N]"
-    echo "         [--sim-iterations N] [--cuda-sim-iterations N]"
+    echo "         [--sim-iterations N] [--cuda-sim-iterations N] [--state fixed|random] [--seed N]"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -56,6 +57,8 @@ while [[ $# -gt 0 ]]; do
         --sim-iterations) sim_iterations="$2"; shift 2 ;;
         --cuda-sim-iterations) cuda_sim_iterations="$2"; shift 2 ;;
         --sim-steps) sim_steps="$2"; shift 2 ;;
+        --state) state_args+=(--state "$2"); shift 2 ;;
+        --seed) state_args+=(--seed "$2"); shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
@@ -71,7 +74,7 @@ pin() {  # pin CORE COMMAND...
 }
 
 common=(--model all --pose all --merge-fixed on)
-host_args=("${common[@]}" --robots "$robots_host" --threads 1 --warmup "$host_warmup" --iterations "$host_iterations")
+host_args=("${common[@]}" --robots "$robots_host" --threads 1 --warmup "$host_warmup" --iterations "$host_iterations" "${state_args[@]}")
 # articulus_cuda_benchmark's Simulation rows (see cuda_benchmark.cu's
 # run_cuda_simulation) default to --simulation-steps 100 and every scenario, so
 # one CUDA process already produces them alongside RNEA/ABA/CRBA/FK/Jacobians;
@@ -79,7 +82,7 @@ host_args=("${common[@]}" --robots "$robots_host" --threads 1 --warmup "$host_wa
 # call, so those rows use their own (small) --simulation-warmup /
 # --simulation-iterations instead of the per-call --warmup/--iterations.
 cuda_args=("${common[@]}" --robots "$robots_cuda" --warmup "$cuda_warmup" --iterations "$cuda_iterations" --precision both
-    --simulation-warmup "$cuda_sim_warmup" --simulation-iterations "$cuda_sim_iterations")
+    --simulation-warmup "$cuda_sim_warmup" --simulation-iterations "$cuda_sim_iterations" "${state_args[@]}")
 sim_args=("${common[@]}" --robots "$robots_host" --warmup "$sim_warmup" --iterations "$sim_iterations" --steps "$sim_steps")
 
 mkdir -p "$out_dir"

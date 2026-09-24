@@ -1,5 +1,7 @@
 #pragma once
 
+/** @file jacobian.hpp @brief CUDA batch body/frame Jacobian entry points. */
+
 #include <articulus/batch/cuda/batch.hpp>
 
 namespace articulus::cuda

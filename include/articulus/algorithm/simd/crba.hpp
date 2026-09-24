@@ -1,5 +1,7 @@
 #pragma once
 
+/** @file crba.hpp @brief Packed CPU SIMD dense joint-space mass matrices. */
+
 #include <articulus/algorithm/detail/core/crba.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 
@@ -40,6 +42,12 @@ namespace articulus::simd
     // Dense nv x nv joint-space mass matrix M(q) for every robot in the
     // batch. Row-major per robot, entry-major with a batch-fastest dimension
     // across robots: M[(row * nv + column) * batch_size + environment].
+    /**
+     * @brief Compute one dense row-major \f$n_v\times n_v\f$ mass matrix per environment.
+     *
+     * The output is entry-major/environment-fastest:
+     * `M[(row * nv + column) * batch_size + environment]`.
+     */
     template <class T, int Width = native_width_v<T>>
     void crba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, T* M)
     {

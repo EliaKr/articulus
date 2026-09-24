@@ -11,8 +11,13 @@
 namespace articulus
 {
 
-    // State arrays use degree-of-freedom-major storage: q[dof * batch + env].
-    // This is the layout consumed by SIMD lanes and CUDA threads.
+    /**
+     * @brief Host state container shared by SIMD and CUDA batch workflows.
+     *
+     * Arrays use degree-of-freedom-major, environment-fastest storage:
+     * `value[coordinate * batch_size + environment]`. `q` has `nq`
+     * coordinates per environment; `v`, `a`, and `tau` have `nv`.
+     */
     template <class T> struct BatchState
     {
         int batch_size { };
@@ -23,6 +28,7 @@ namespace articulus
         std::vector<T> a;
         std::vector<T> tau;
 
+        /** @brief Allocate and initialize all environments at neutral state. */
         BatchState(const Model<T>& model, int batch_size_) :
             batch_size(checked_batch_size(batch_size_)),
             nq(model.nq()),
@@ -51,8 +57,7 @@ namespace articulus
         const T* a_at(int dof) const { return data_at(a, dof, nv, "a"); }
         const T* tau_at(int dof) const { return data_at(tau, dof, nv, "tau"); }
 
-        // Structural check of the container itself; always on so an explicit
-        // call is never a silent no-op.
+        /** @brief Check dimensions and vector lengths independently of build flags. */
         void validate() const
         {
             if (batch_size < 0 || nq < 0 || nv < 0) {

@@ -1,14 +1,20 @@
 #pragma once
 
+/**
+ * @file rnea.hpp
+ * @brief Packed CPU SIMD inverse dynamics.
+ *
+ * Generalized arrays are coordinate-major/environment-fastest; external
+ * wrenches are body-major/environment-fastest and body-local.
+ */
+
 #include <articulus/algorithm/detail/core/rnea.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 
 namespace articulus::simd
 {
 
-    // Compute inverse dynamics for every robot in the batch. Generalized
-    // vectors use coordinate-major, robot-fastest storage. External forces
-    // use body-major, robot-fastest storage and are expressed in body frames.
+    /** @brief Compute inverse dynamics for every independent batch environment. */
     template <bool Validate, class T, int Width>
     void rnea_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, const SpatialForce<T>* external_forces, T* tau)

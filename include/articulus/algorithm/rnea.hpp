@@ -1,5 +1,10 @@
 #pragma once
 
+/**
+ * @file rnea.hpp
+ * @brief Recursive Newton--Euler inverse dynamics for one robot.
+ */
+
 #include <articulus/algorithm/detail/core/rnea.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 
@@ -26,6 +31,13 @@ namespace articulus
 
     } // namespace detail
 
+    /**
+     * @brief Compute generalized forces \f$\tau\f$ from \f$(q,v,a)\f$.
+     *
+     * Optional external forces contain one body-aligned wrench per body,
+     * including the root, expressed in body coordinates. The output uses the
+     * model's concatenated `nv` tangent ordering.
+     */
     template <class T>
     void rnea(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         const T* a, const SpatialForce<T>* external_forces, T* tau)

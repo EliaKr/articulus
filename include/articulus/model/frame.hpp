@@ -7,9 +7,14 @@
 namespace articulus
 {
 
-    // A frame is a fixed coordinate system attached to a body.  Xframe maps
-    // spatial quantities from the body coordinates into the frame coordinates;
-    // its associated pose is therefore the frame-to-body transform.
+    /**
+     * @brief Static description of a named frame attached to a body.
+     *
+     * A frame contributes no configuration or tangent coordinates. `Xframe`
+     * maps spatial quantities from body coordinates into frame coordinates;
+     * its associated pose is the frame-to-body transform. Instances are owned
+     * by `Model` and are normally accessed by frame index.
+     */
     template <class T> struct FrameModelView
     {
         std::int32_t parent_body { -1 };

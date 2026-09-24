@@ -1,5 +1,13 @@
 #pragma once
 
+/**
+ * @file cuda.hpp
+ * @brief Umbrella header for CUDA batch algorithms.
+ *
+ * CUDA algorithms are explicit template instantiations for the supported
+ * scalar types and enqueue work on the stream passed to the batch operation.
+ */
+
 #include <articulus/algorithm/cuda/aba.hpp>
 #include <articulus/algorithm/cuda/aba_derivatives.hpp>
 #include <articulus/algorithm/cuda/configuration.hpp>

@@ -18,6 +18,7 @@ set(ARTICULUS_CUDA_ARCHITECTURES "native" CACHE STRING
     "CUDA architectures to compile for (native, all, all-major, or a semicolon-separated list)")
 option(ARTICULUS_BUILD_BENCHMARKS "Build Articulus CPU/SIMD/CUDA benchmarks" OFF)
 option(ARTICULUS_BUILD_EXAMPLES "Build Articulus usage examples" OFF)
+option(ARTICULUS_BUILD_DOCS "Build the Doxygen API reference target" OFF)
 option(ARTICULUS_BUILD_VIEWER
     "Build the optional web-based visualizer (WebSocket/HTTP server + Three.js frontend). \
 Requires the URDF loader's TinyXML2 dependency and POSIX sockets (Linux/macOS)." OFF)
@@ -78,6 +79,14 @@ set(ARTICULUS_SLEEF_GIT_TAG "3.7" CACHE STRING "SLEEF git tag")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ArticulusOptimization.cmake")
 articulus_configure_release_optimization_flags()
+
+if(ARTICULUS_BUILD_DOCS)
+    find_package(Doxygen REQUIRED)
+    add_custom_target(articulus_docs
+        COMMAND "${DOXYGEN_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/docs/Doxyfile"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMENT "Generating the Articulus Doxygen API reference")
+endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ArticulusDependencies.cmake")
 articulus_setup_dependencies()

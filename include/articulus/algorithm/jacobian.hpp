@@ -1,5 +1,14 @@
 #pragma once
 
+/**
+ * @file jacobian.hpp
+ * @brief Body, frame, and joint-local geometric Jacobians.
+ *
+ * Jacobians are \f$6\times n_v\f$, column-major, with angular rows first and linear
+ * rows second. Local/world selects axes; the linear component remains at the
+ * target origin.
+ */
+
 #include <articulus/algorithm/detail/core/jacobian.hpp>
 #include <articulus/algorithm/detail/jacobian_context.hpp>
 #include <articulus/algorithm/kinematics.hpp>
@@ -14,6 +23,13 @@ namespace articulus
     // Compute and cache the world-expressed motion subspace of every joint.
     // Subsequent body/frame Jacobian queries transform only the requested
     // support path.
+    /**
+     * @brief Compute and cache one world-expressed subspace block per joint.
+     *
+     * Later body/frame queries assemble only the requested support path. The
+     * workspace-only overload consumes body poses already computed by a
+     * kinematics operation.
+     */
     template <class T> void compute_jacobians(const ModelView<T>& model, Workspace<T>& workspace)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -58,6 +74,13 @@ namespace articulus
         compute_jacobians(model.view(), workspace, q);
     }
 
+    /**
+     * @brief Compute a body's geometric Jacobian from a cached or supplied configuration.
+     *
+     * The workspace-only overload requires valid body poses. The overload
+     * receiving `q` computes the target support path and does not promise a
+     * complete pose cache for unrelated branches.
+     */
     template <class T>
     void body_jacobian(const ModelView<T>& model, Workspace<T>& workspace, int body, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -116,6 +139,7 @@ namespace articulus
         body_jacobian(model.view(), workspace, q, body, output, reference);
     }
 
+    /** @brief Compute a registered frame's geometric Jacobian. */
     template <class T>
     void frame_jacobian(const ModelView<T>& model, Workspace<T>& workspace, int frame, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)

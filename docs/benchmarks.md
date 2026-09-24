@@ -114,6 +114,27 @@ The host runs therefore use:
   and in single precision (`CUDA-f64` and `CUDA-f32`; the model is built in double
   and cast, so both use the same inertias and geometry up to rounding).
 
+**Input states.** By default (`--state fixed`, used for every published number) all robots
+in a batch share one named pose (`neutral`, or `standing`/`crouched` for Go2) as `q`, while
+`v`, `a` and `tau` are deterministic sinusoids whose phase depends on the robot index
+(`v = 0.2 cos(0.4 (i+1) - s)`, `a = 0.1 sin(0.3 (i+1) + s)`, `tau = 0.15 cos(0.2 (i+1) + s)`
+with `s = (robot + 1) / (batch + 1)`); the single-robot CPU and Pinocchio runs use a batch of
+1, so their `s` differs from robot 0 of a batched run. `--state random [--seed N]` instead
+gives every robot its own random configuration (valid on the manifolds and within joint
+limits) and `v`, `a`, `tau` uniform in `[-1, 1]`. A robot's random state depends only on
+the seed and its index, never on the batch size, so robot 0 is identical across the
+single-robot CPU, Pinocchio, SIMD and CUDA runs and their checksums are comparable. The
+multi-step simulation benchmark always starts from the fixed pose. Timings do not depend on the values in
+practice: on Talos, RNEA, ABA, CRBA and the three derivatives (scalar and SIMD) in `random`
+and `fixed` mode agree within run-to-run noise (a few percent). `run_benchmarks.sh` forwards
+`--state` and `--seed`.
+
+**Checksums of the derivative rows** are the diagonal entry of the last DoF
+(`dtau/dq`, `Minv`, `da/dq`), which is invariant to how the other DoFs are ordered
+(Talos's joints are numbered differently in the two libraries); they agree between
+Articulus CPU, SIMD and Pinocchio in both state modes (G1 differs in the fifth digit
+because the two libraries' G1 mass matrices differ slightly).
+
 These are each backend's intended regime, not a scaling study: SIMD is meant for a
 handful to a few hundred packed robots and CUDA for thousands (see "SIMD batch-size
 scaling" below for where SIMD's per-robot cost starts rising), so timing SIMD at
@@ -372,7 +393,7 @@ and `computeABADerivatives`. Every backend is measured: the scalar CPU, the SIMD
 cell is the median compute-only time in nanoseconds per robot; the CUDA and SIMD rows
 leave their results in the batch (no download), like the other compute rows. The
 ratios are in the "Derivatives speed-ups" table and the range table below. The
-checksums of the two libraries' outputs agree in every row of the raw benchmark output.
+checksums of the two libraries' outputs agree in every row of the raw benchmark output (see "Input states").
 
 ### RNEA derivatives
 

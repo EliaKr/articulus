@@ -12,9 +12,22 @@
 namespace articulus
 {
 
-    // Per-model scratch storage shared by all single-robot algorithms.  A
-    // Workspace object is allocated once and reused across configurations and
-    // time steps.
+    /**
+     * @brief Reusable scratch and cached results for one articulated model.
+     *
+     * Construct one workspace per concurrent evaluation and reuse it across
+     * configurations and time steps. The workspace is paired with the model
+     * passed to its constructor and is not copyable. Public algorithms update
+     * validity flags as they populate poses, motions, accelerations, and
+     * Jacobian caches.
+     *
+     * The exposed vectors are implementation storage, not a second input API;
+     * use the algorithm functions and their documented cache preconditions.
+     * Optional inverse-mass and derivative scratch is allocated with the
+     * workspace so ordinary calls do not need per-call allocations.
+     *
+     * @tparam T Scalar type, normally `float` or `double`.
+     */
     template <class T> struct Workspace
     {
         int njoints { };
@@ -90,6 +103,7 @@ namespace articulus
         std::vector<int> ancestor_column_offset;
         std::vector<int> ancestor_columns;
 
+        /** @brief Allocate all reusable storage sized for `model`. */
         explicit Workspace(const Model<T>& model) :
             njoints(model.num_bodies()),
             nv(model.nv()),
@@ -122,6 +136,7 @@ namespace articulus
             minv_world_udinv.resize(static_cast<std::size_t>(nv));
         }
 
+        /** @brief Return the model this workspace was constructed for. */
         const Model<T>& model() const { return *model_; }
 
         SpatialForce<T>* crba_subtree_force_data() { return crba_subtree_force.data(); }
@@ -149,9 +164,13 @@ namespace articulus
         const int* ancestor_column_offset_data() const { return ancestor_column_offset.data(); }
         const int* ancestor_columns_data() const { return ancestor_columns.data(); }
 
+        /** @brief Whether the body pose cache is valid for the current state. */
         bool has_body_poses() const { return body_poses_valid_; }
+        /** @brief Whether the body velocity cache is valid for the current state. */
         bool has_body_velocities() const { return body_velocities_valid_; }
+        /** @brief Whether the body acceleration cache is valid for the current state. */
         bool has_body_accelerations() const { return body_accelerations_valid_; }
+        /** @brief Whether the compact joint Jacobian cache is valid. */
         bool has_jacobians() const { return joint_jacobians_valid_; }
 
         void mark_body_poses()
@@ -178,6 +197,7 @@ namespace articulus
             invalidate_jacobians();
         }
 
+        /** @brief Invalidate body poses, motions, accelerations, and Jacobians. */
         void invalidate_body_state()
         {
             body_poses_valid_ = false;

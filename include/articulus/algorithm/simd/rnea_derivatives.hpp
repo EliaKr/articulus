@@ -1,5 +1,7 @@
 #pragma once
 
+/** @file rnea_derivatives.hpp @brief Packed CPU SIMD analytical RNEA derivatives. */
+
 #include <articulus/algorithm/detail/core/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 
@@ -50,7 +52,12 @@ namespace articulus::simd
         });
     }
 
-    // dtau/dq and dtau/dv for every robot: dense nv x nv, in the batch layout
+    /**
+     * @brief Compute dense \f$\partial \tau/\partial q\f$ and \f$\partial \tau/\partial v\f$ for every environment.
+     *
+     * Matrices use `out[(row * nv + column) * batch_size + environment]`.
+     * The first call allocates derivative-only workspace storage.
+     */
     // dtau[(row * nv + column) * batch_size + environment] (see crba()). The
     // first call allocates the derivative scratch.
     template <class T, int Width = native_width_v<T>>

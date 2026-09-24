@@ -47,6 +47,7 @@ namespace
                 return static_cast<double>(tau.empty() ? T(0) : tau[0]);
             },
             options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(tau);
         articulus::benchmarks::print_result("CPU", 1, "compute", "RNEA", compute, checksum);
 
         const double end_to_end = articulus::benchmarks::time_host(
@@ -58,6 +59,7 @@ namespace
                 return static_cast<double>(tau.empty() ? T(0) : tau[0]);
             },
             options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(tau);
         articulus::benchmarks::print_result("CPU", 1, "end-to-end", "RNEA", end_to_end, checksum);
     }
 
@@ -123,6 +125,8 @@ namespace
                 return static_cast<double>(source.tau[0]);
             },
             options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(source.tau.data(),
+            static_cast<std::size_t>(model.nv()), static_cast<std::size_t>(options.robots));
         articulus::benchmarks::print_result(
             "SIMD", options.robots, "compute", "RNEA", compute, checksum);
 
@@ -138,6 +142,8 @@ namespace
                     return static_cast<double>(destination.tau[0]);
                 },
                 options.warmup, options.iterations, checksum);
+            checksum = articulus::benchmarks::checksum_entries(destination.tau.data(),
+                static_cast<std::size_t>(model.nv()), static_cast<std::size_t>(options.robots));
             articulus::benchmarks::print_result(
                 "SIMD", options.robots, "end-to-end", "RNEA", end_to_end, checksum);
         }
@@ -169,6 +175,7 @@ namespace
         const double compute = articulus::benchmarks::time_host(
             [&] { return pinocchio::rnea(pinocchio_model, data, q, v, a)[first_velocity]; },
             options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(Eigen::MatrixXd(data.tau));
         articulus::benchmarks::print_result("Pinocchio", 1, "compute", "RNEA", compute, checksum);
     }
 #endif

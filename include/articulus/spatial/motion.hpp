@@ -5,6 +5,12 @@
 namespace articulus
 {
 
+    /**
+     * @brief Six-dimensional spatial motion vector in angular-first order.
+     *
+     * `angular` is the angular velocity/acceleration component and `linear`
+     * is the linear component. The two parts are expressed in the same frame.
+     */
     template <class T> struct SpatialMotion
     {
         Vec3<T> angular { };
@@ -75,6 +81,7 @@ namespace articulus
     // column at model-build time lets algorithms that touch a subspace often
     // (motion_force_dot, SpatialMatrix6::mul) skip the always-zero half
     // instead of multiplying it out at every call.
+    /** @brief Structural classification used to skip zero spatial components. */
     enum class SubspaceKind : unsigned char
     {
         AngularOnly,

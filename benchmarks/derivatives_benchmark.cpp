@@ -50,6 +50,7 @@ namespace
             tau[static_cast<std::size_t>(coordinate)] = state.tau_at(coordinate)[0];
         }
 
+        // Checksums cover every output entry (see checksum_entries), computed after timing.
         std::vector<T> dtau_dq(nv * nv);
         std::vector<T> dtau_dv(nv * nv);
         std::vector<T> Minv(nv * nv);
@@ -65,6 +66,8 @@ namespace
                 return static_cast<double>(dtau_dq.empty() ? T(0) : dtau_dq[0]);
             },
             options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(dtau_dq)
+            + articulus::benchmarks::checksum_entries(dtau_dv);
         articulus::benchmarks::print_result(
             "CPU", 1, "compute", "RNEA-deriv", rnea_deriv, checksum);
 
@@ -74,6 +77,7 @@ namespace
                 return static_cast<double>(Minv.empty() ? T(0) : Minv[0]);
             },
             options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(Minv);
         articulus::benchmarks::print_result("CPU", 1, "compute", "Minv", minv, checksum);
 
         const double aba_deriv = articulus::benchmarks::time_host(
@@ -83,6 +87,9 @@ namespace
                 return static_cast<double>(ddq_dq.empty() ? T(0) : ddq_dq[0]);
             },
             options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(ddq_dq)
+            + articulus::benchmarks::checksum_entries(ddq_dv)
+            + articulus::benchmarks::checksum_entries(ddq_dtau);
         articulus::benchmarks::print_result("CPU", 1, "compute", "ABA-deriv", aba_deriv, checksum);
     }
 
@@ -95,6 +102,11 @@ namespace
         articulus::simd::Workspace<T, Width> workspace(model, options.robots, options.threads);
         const std::size_t nv = static_cast<std::size_t>(model.nv());
         const std::size_t count = nv * nv * static_cast<std::size_t>(options.robots);
+        // Robot 0's whole outputs (entries are strided by the robot count).
+        const std::size_t robots = static_cast<std::size_t>(options.robots);
+        const auto robot0 = [&](const std::vector<T>& values) {
+            return articulus::benchmarks::checksum_entries(values.data(), nv * nv, robots);
+        };
         std::vector<T> dtau_dq(count), dtau_dv(count), Minv(count), ddq_dq(count), ddq_dv(count),
             ddq_dtau(count);
 
@@ -106,6 +118,7 @@ namespace
                 return static_cast<double>(dtau_dq.empty() ? T(0) : dtau_dq[0]);
             },
             options.warmup, options.iterations, checksum);
+        checksum = robot0(dtau_dq) + robot0(dtau_dv);
         articulus::benchmarks::print_result(
             "SIMD", options.robots, "compute", "RNEA-deriv", rnea_deriv, checksum);
 
@@ -116,6 +129,7 @@ namespace
                 return static_cast<double>(Minv.empty() ? T(0) : Minv[0]);
             },
             options.warmup, options.iterations, checksum);
+        checksum = robot0(Minv);
         articulus::benchmarks::print_result(
             "SIMD", options.robots, "compute", "Minv", minv, checksum);
 
@@ -126,6 +140,7 @@ namespace
                 return static_cast<double>(ddq_dq.empty() ? T(0) : ddq_dq[0]);
             },
             options.warmup, options.iterations, checksum);
+        checksum = robot0(ddq_dq) + robot0(ddq_dv) + robot0(ddq_dtau);
         articulus::benchmarks::print_result(
             "SIMD", options.robots, "compute", "ABA-deriv", aba_deriv, checksum);
     }
@@ -145,7 +160,6 @@ namespace
         Eigen::VectorXd tau(pinocchio_model.nv);
         articulus::benchmarks::copy_state_to_pinocchio(
             articulus_model, pinocchio_model, source, q, v, a, tau);
-
         std::cout << "\n" << label << " [pose=" << pose << "]\n";
         double checksum = 0.0;
         const double rnea_deriv = articulus::benchmarks::time_host(
@@ -154,6 +168,8 @@ namespace
                 return data.dtau_dq(0, 0);
             },
             options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(Eigen::MatrixXd(data.dtau_dq))
+            + articulus::benchmarks::checksum_entries(Eigen::MatrixXd(data.dtau_dv));
         articulus::benchmarks::print_result(
             "Pinocchio", 1, "compute", "RNEA-deriv", rnea_deriv, checksum);
 
@@ -163,6 +179,7 @@ namespace
                 return data.Minv(0, 0);
             },
             options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::symmetric_checksum(data.Minv);
         articulus::benchmarks::print_result("Pinocchio", 1, "compute", "Minv", minv, checksum);
 
         const double aba_deriv = articulus::benchmarks::time_host(
@@ -171,6 +188,9 @@ namespace
                 return data.ddq_dq(0, 0);
             },
             options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(Eigen::MatrixXd(data.ddq_dq))
+            + articulus::benchmarks::checksum_entries(Eigen::MatrixXd(data.ddq_dv))
+            + articulus::benchmarks::symmetric_checksum(data.Minv);
         articulus::benchmarks::print_result(
             "Pinocchio", 1, "compute", "ABA-deriv", aba_deriv, checksum);
     }
