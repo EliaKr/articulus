@@ -88,11 +88,12 @@ whereas a recursion arrow says in which order information is propagated.
     \fill (C) circle (2pt) node[below right=2pt] {$O_C$};
     \draw[translation] (P) -- (C);
     \draw[pose] (C) to[bend left=18]
-      node[midway,above=8pt] {$X_{C\to P}=(R_{PC},t_{PC})$} (P);
+      node[midway,above=8pt]
+        {$X_{P\leftarrow C}=(R_{P\leftarrow C},t_{P\leftarrow C})$} (P);
     \node[gray!70!black,align=center] at (2.5,-0.38)
-      {$t_{PC}$ (in $P$)};
+      {$t_{P\leftarrow C}$ (in $P$)};
     \node[align=center] at (2,-1.0)
-      {$p_P=R_{PC}p_C+t_{PC}$\\
+      {$\mathbf{x}_P=R_{P\leftarrow C}\mathbf{x}_C+t_{P\leftarrow C}$\\
        child coordinates $\longrightarrow$ parent coordinates};
   \end{tikzpicture}
   \caption{Articulus pose direction. The translation is the child origin
@@ -119,13 +120,14 @@ whereas a recursion arrow says in which order information is propagated.
     \fill (P) circle (2pt) node[below left=2pt] {$O_P$};
     \fill (C) circle (2pt) node[below right=2pt] {$O_C$};
     \draw[->,dashed,gray!70!black] (P) -- (C)
-      node[midway,above=3pt] {$r$};
+      node[midway,above=3pt] {$r_{P\leftarrow C}$};
     \draw[motion] (P) -- ++(0.85,0.65) node[right] {$v_P$};
     \draw[motion] (0.0,2.0) arc (180:40:0.42)
       node[right] {$\omega_P$};
     \node[align=center] at (2.3,-1.0)
-      {$\omega_C=E\omega_P,\quad
-       v_C=E\bigl(v_P-r\times\omega_P\bigr)$};
+      {$\omega_C=E_{C\leftarrow P}\omega_P,\quad
+       v_C=E_{C\leftarrow P}
+       \bigl(v_P-r_{P\leftarrow C}\times\omega_P\bigr)$};
   \end{tikzpicture}
   \caption{A spatial transform rotates the angular component and both rotates
   and shifts the linear component. The shift is the cross product with the

@@ -370,10 +370,10 @@ and device compilers.
 \subsection{Coordinate frames and pose direction}
 
 An Articulus $\SE(3)$ pose is named by its mapping direction. The pose
-$\prescript{P}{}{X}_{C}$, also written $X_{C\to P}$, maps coordinates of a
-point in child frame $C$ into parent frame $P$:
+$X_{P\leftarrow C}$ maps coordinates of a point in child frame $C$ into
+parent frame $P$:
 \begin{equation}
-  p_P = R_{PC}p_C+t_{PC}.
+  \mathbf{x}_P=R_{P\leftarrow C}\mathbf{x}_C+\mathbf{t}_{P\leftarrow C}.
   \label{eq:pose-action}
 \end{equation}
 The rotation therefore maps child axes into parent axes, and the translation
@@ -385,7 +385,7 @@ function composition:
   \label{eq:se3-composition}
 \end{equation}
 
-If $X_{B\to W}$ is a body pose, its translation is the body origin in world
+If $X_{W\leftarrow B}$ is a body pose, its translation is the body origin in world
 coordinates. The body pose cache and frame pose cache use this direction.
 
 \subsection{Spatial ordering}
@@ -791,55 +791,69 @@ $V\times^*F$.
 
 \subsection{Spatial transforms}
 
-Let a pose from child coordinates to parent coordinates be $(R,r)$, with $r$
-the child origin expressed in the parent frame. Define
+Let a pose from child coordinates to parent coordinates be
+$X_{P\leftarrow C}=(R_{P\leftarrow C},t_{P\leftarrow C})$, with
+$t_{P\leftarrow C}$ the child origin expressed in the parent frame. Define
 \begin{equation}
-  E=R\transpose.
+  E_{C\leftarrow P}=R_{P\leftarrow C}\transpose,
+  \qquad r_{P\leftarrow C}=t_{P\leftarrow C}.
 \end{equation}
-The Articulus spatial transform stores $(E,r)$ and maps parent motion to child
+The Articulus spatial transform stores $(E_{C\leftarrow P},r_{P\leftarrow C})$
+and maps parent motion to child
 motion:
 \begin{equation}
   \begin{split}
-  \omega_C &=E\omega_P,\\
-  v_C&=E(v_P-r\times\omega_P).
+  \boldsymbol{\omega}_C
+    &=E_{C\leftarrow P}\boldsymbol{\omega}_P,\\
+  \boldsymbol{v}_C
+    &=E_{C\leftarrow P}
+      (\boldsymbol{v}_P-r_{P\leftarrow C}\times\boldsymbol{\omega}_P).
   \end{split}
   \label{eq:motion-transform}
 \end{equation}
 In block matrix form,
 \begin{equation}
-  X=\begin{bmatrix}E&0\\-E\skewmat{r}&E\end{bmatrix},
-  \qquad V_C=XV_P.
+  X_{C\leftarrow P}
+    =\begin{bmatrix}E_{C\leftarrow P}&0\\
+      -E_{C\leftarrow P}\skewmat{r_{P\leftarrow C}}&E_{C\leftarrow P}
+     \end{bmatrix},
+  \qquad V_C=X_{C\leftarrow P}V_P.
 \end{equation}
 
 The force mapping is the transpose under the power pairing:
 \begin{equation}
-  F_P=X\transpose F_C,
+  F_P=X_{C\leftarrow P}\transpose F_C,
 \end{equation}
 or explicitly,
 \begin{equation}
   \begin{split}
-  f_P&=E\transpose f_C,\\
-  n_P&=E\transpose n_C+r\times f_P.
+  \boldsymbol{f}_P&=E_{C\leftarrow P}\transpose\boldsymbol{f}_C,\\
+  \boldsymbol{n}_P&=E_{C\leftarrow P}\transpose\boldsymbol{n}_C
+    +r_{P\leftarrow C}\times\boldsymbol{f}_P.
   \end{split}
   \label{eq:force-transform}
 \end{equation}
 The separate \code{SpatialTransform} type is useful because dynamics needs
 these two actions, not merely point-pose composition.
 
-If $X_{\mathrm{tree}}$ is the fixed parent-to-child placement at zero joint
-configuration and $g(q)$ is a joint motion pose, the local child-to-parent
-pose is
+If $X^{\mathrm{tree}}_{i\leftarrow p(i)}$ is the fixed parent-to-child
+placement at zero joint configuration and $g_i(q_i)$ is a joint motion pose,
+the local child-to-parent pose is
 \begin{equation}
-  g_{\mathrm{local}}=g_{\mathrm{tree}}g(q).
+  g_{p(i)\leftarrow i}
+    =g^{\mathrm{tree}}_{p(i)\leftarrow i}g_i(q_i).
 \end{equation}
 The hot path constructs its motion transform directly:
 \begin{equation}
-  E_{\mathrm{up}}=R(q)\transpose E_{\mathrm{tree}},
+  E_{i\leftarrow p(i)}
+    =R_i(q_i)\transpose E^{\mathrm{tree}}_{i\leftarrow p(i)},
   \qquad
-  r_{\mathrm{up}}=r_{\mathrm{tree}}+E_{\mathrm{tree}}\transpose t(q).
+  r_{p(i)\leftarrow i}
+    =r^{\mathrm{tree}}_{p(i)\leftarrow i}
+      +\bigl(E^{\mathrm{tree}}_{i\leftarrow p(i)}\bigr)\transpose t_i(q_i).
   \label{eq:xup-compose}
 \end{equation}
-This avoids converting $X_{\mathrm{tree}}$ to an $\SE(3)$ value and then
+This avoids converting $X^{\mathrm{tree}}_{i\leftarrow p(i)}$ to an $\SE(3)$ value and then
 converting the product back to a spatial transform.
 
 \subsection{Spatial inertia}
@@ -906,7 +920,8 @@ Each body stores:
 
 \begin{itemize}
   \item its parent index;
-  \item $X_{\mathrm{tree}}$, the fixed placement at zero joint configuration;
+  \item $X^{\mathrm{tree}}_{i\leftarrow p(i)}$, the fixed placement from the
+  parent body to body $i$ at zero joint configuration;
   \item link inertia;
   \item a joint model and its $n_q$, $n_v$ dimensions;
   \item global $q$ and $v$ offsets;
@@ -951,20 +966,23 @@ copyable model data.
 
 For body $i$, let $p(i)$ be its parent. Define
 \begin{equation}
-  X_{\mathrm{up},i}=X_{\mathrm{tree},i}g_i(q_i),
+  X_{i\leftarrow p(i)}
+    =X^{\mathrm{tree}}_{i\leftarrow p(i)}g_i(q_i),
 \end{equation}
 where the product is interpreted as the child-to-parent placement and then as
 the parent-motion-to-child spatial transform. In pose form,
 \begin{equation}
-  g_{i\to W}=g_{p(i)\to W}g_{i\to p(i)}.
+  g_{W\leftarrow i}
+    =g_{W\leftarrow p(i)}g_{p(i)\leftarrow i}.
   \label{eq:fk-pose-recursion}
 \end{equation}
 For the root, the parent pose is the identity.
 
-The public body-only pass computes $X_{\mathrm{up}}$ and every body pose. It
+The public body-only pass computes the local transforms
+$X_{i\leftarrow p(i)}$ and every body pose. It
 does not compute frames. The frame-only pass is valid after body poses exist:
 \begin{equation}
-  g_{F\to W}=g_{B\to W}g_{F\to B},
+  g_{W\leftarrow F}=g_{W\leftarrow B}g_{B\leftarrow F},
   \label{eq:frame-pose}
 \end{equation}
 where $F$ is the frame and $B$ its parent body. The combined pass performs
@@ -974,14 +992,20 @@ both in sequence.
 
 The body-local velocity recursion is
 \begin{equation}
-  V_i=X_{\mathrm{up},i}V_{p(i)}+V_{J_i},
+  V_i=X_{i\leftarrow p(i)}V_{p(i)}+V_{J_i},
   \qquad V_0=0.
   \label{eq:velocity-recursion}
 \end{equation}
 Expanded using the stored transform,
 \begin{align}
-  \omega_i&=E_i\omega_p+\omega_{J_i},\\
-  v_i&=E_i(v_p-r_i\times\omega_p)+v_{J_i}.
+  \boldsymbol{\omega}_i
+    &=E_{i\leftarrow p(i)}\boldsymbol{\omega}_{p(i)}
+      +\boldsymbol{\omega}_{J_i},\\
+  \boldsymbol{v}_i
+    &=E_{i\leftarrow p(i)}
+      \left(\boldsymbol{v}_{p(i)}
+        -r_{p(i)\leftarrow i}\times\boldsymbol{\omega}_{p(i)}\right)
+      +\boldsymbol{v}_{J_i}.
 \end{align}
 
 The velocity-dependent acceleration term is
@@ -1001,7 +1025,7 @@ rotation of the six-vector.
 
 Given generalized acceleration $a_i$ and the same joint subspace,
 \begin{equation}
-  A_i=X_{\mathrm{up},i}A_{p(i)}+A_{J_i}+c_i,
+  A_i=X_{i\leftarrow p(i)}A_{p(i)}+A_{J_i}+c_i,
   \label{eq:acceleration-recursion}
 \end{equation}
 where $A_{J_i}=S_i a_i$. The ordinary kinematics API uses zero acceleration
@@ -1020,15 +1044,15 @@ frame acceleration cannot be obtained by rotating body acceleration alone.
 \subsection{World and local output}
 
 The workspace stores body and frame motions in their canonical local frames.
-For a target with world rotation $R_{WT}$, a world output is
+For a target with world rotation $R_{W\leftarrow T}$, a world output is
 \begin{equation}
   \twist{\omega_W}{v_W}
-  =\twist{R_{WT}\omega_T}{R_{WT}v_T}.
+  =\twist{R_{W\leftarrow T}\omega_T}{R_{W\leftarrow T}v_T}.
   \label{eq:world-motion-output}
 \end{equation}
 The origin remains the target origin. This differs from a transform that moves
 the motion to the world origin; the latter would introduce an additional
-$-p_{WT}\times\omega_W$ term.
+$-\mathbf{t}_{W\leftarrow T}\times\omega_W$ term.
 
 \subsection{Cache-aware API}
 
@@ -1075,22 +1099,24 @@ Then
 \end{equation}
 Only bodies on the path $T,p(T),p(p(T)),\ldots$ are visited. A direct
 support-path algorithm starts at the target with the identity transform,
-writes columns, then composes one $X_{\mathrm{up}}$ while walking toward the
-root.
+writes columns, then composes one $X_{i\leftarrow p(i)}$ while walking toward
+the root.
 
 \subsection{World-aligned Jacobian columns}
 
-Let $p_j$ be the joint body origin in world coordinates, $p_T$ the target
-origin, and $R_{Wj}$ the joint body rotation. First express the joint column
+Let $\mathbf{o}_{W,j}$ be the joint body origin in world coordinates,
+$\mathbf{o}_{W,T}$ the target origin, and $R_{W\leftarrow j}$ the joint body
+rotation. First express the joint column
 in world axes:
 \begin{equation}
-  \omega_W=R_{Wj}\omega_j,
+  \omega_W=R_{W\leftarrow j}\omega_j,
   \qquad
-  v_{W,j}=R_{Wj}v_j.
+  v_{W,j}=R_{W\leftarrow j}v_j.
 \end{equation}
 Then move its linear component from the joint origin to the target origin:
 \begin{equation}
-  v_{W,T}=v_{W,j}+(p_j-p_T)\times\omega_W.
+  v_{W,T}=v_{W,j}
+    +(\mathbf{o}_{W,j}-\mathbf{o}_{W,T})\times\omega_W.
   \label{eq:world-jacobian-column}
 \end{equation}
 Thus
@@ -1119,9 +1145,10 @@ the fixed frame placement is applied at the end:
   J_F^{\mathrm{local}}=X_{F\leftarrow B}J_B^{\mathrm{body\ coordinates}},
 \end{equation}
 with the translation shift included by the spatial transform. In world mode,
-the final target origin is $p_F$, not $p_B$:
+the final target origin is $\mathbf{o}_{W,F}$, not $\mathbf{o}_{W,B}$:
 \begin{equation}
-  v_{W,F}=v_{W,j}+(p_j-p_F)\times\omega_W.
+  v_{W,F}=v_{W,j}
+    +(\mathbf{o}_{W,j}-\mathbf{o}_{W,F})\times\omega_W.
 \end{equation}
 
 \section{RNEA: recursive Newton--Euler inverse dynamics}
@@ -1144,10 +1171,10 @@ be generated by the joints.
 The forward pass computes local transforms and body motion quantities. For
 each body in parent-before-child order:
 \begin{align}
-  X_i&=X_{\mathrm{tree},i}g_i(q_i),\\
-  V_i&=X_iV_p+S_iv_i,\\
+  X_{i\leftarrow p(i)}&=X^{\mathrm{tree}}_{i\leftarrow p(i)}g_i(q_i),\\
+  V_i&=X_{i\leftarrow p(i)}V_{p(i)}+S_iv_i,\\
   c_i&=V_i\times(S_iv_i),\\
-  A_i&=X_iA_p+S_ia_i+c_i.
+  A_i&=X_{i\leftarrow p(i)}A_{p(i)}+S_ia_i+c_i.
   \label{eq:rnea-forward}
 \end{align}
 For the fixed root, $V_0=0$ and $A_0=(0,-g)$. The spatial momentum is
@@ -1177,7 +1204,7 @@ motion subspace:
 \end{equation}
 Then the body's force is transmitted to its parent:
 \begin{equation}
-  F_{p(i)}\mathrel{+}=X_i\transpose F_i.
+  F_{p(i)}\mathrel{+}=X_{i\leftarrow p(i)}\transpose F_i.
   \label{eq:rnea-force-accumulation}
 \end{equation}
 The transpose is exactly the force transform in equation
@@ -1187,23 +1214,24 @@ the child force is frame independent.
 \subsection{RNEA pseudocode}
 
 \begin{lstlisting}
-compute Xup[i] from q[i]
+compute X_i_from_parent[i] from q[i]
 for i = root to last body:
     vJ = S[i] * v[i]
     aJ = S[i] * a[i]
-    v[i] = Xup[i] * v[parent(i)] + vJ
+    v[i] = X_i_from_parent[i] * v[parent(i)] + vJ
     c[i] = v[i] cross vJ
-    a[i] = Xup[i] * a[parent(i)] + aJ + c[i]
+    a[i] = X_i_from_parent[i] * a[parent(i)] + aJ + c[i]
     h[i] = I[i] * v[i]
     f[i] = I[i] * a[i] + v[i] cross_star h[i] - fext[i]
 
 for i = last body down to root:
     tau[i] = S[i]^T * f[i]
-    f[parent(i)] += Xup[i]^T * f[i]
+    f[parent(i)] += X_i_from_parent[i]^T * f[i]
 \end{lstlisting}
 
 The implementation deliberately has a dynamics-only kinematics pass. RNEA
-needs $X_{\mathrm{up}}$, velocities, accelerations, and forces; it does not
+needs the local transforms $X_{i\leftarrow p(i)}$, velocities, accelerations,
+and forces; it does not
 need world poses. Skipping world pose composition removes matrix products and
 temporary transformations from the inverse-dynamics hot path.
 
@@ -1243,8 +1271,8 @@ eliminates one joint at a time through the tree.
 
 The first pass is the velocity part of RNEA:
 \begin{align}
-  X_i&=X_{\mathrm{tree},i}g_i(q_i),\\
-  V_i&=X_iV_p+S_iv_i,\\
+  X_{i\leftarrow p(i)}&=X^{\mathrm{tree}}_{i\leftarrow p(i)}g_i(q_i),\\
+  V_i&=X_{i\leftarrow p(i)}V_{p(i)}+S_iv_i,\\
   c_i&=V_i\times(S_iv_i).
 \end{align}
 Initialize each articulated body with the link spatial inertia and the
@@ -1282,8 +1310,9 @@ Eliminating the joint acceleration gives the reduced quantities
 \end{align}
 They are transmitted to the parent by
 \begin{align}
-  I^A_p&\mathrel{+}=X_i\transpose\bar I^A_iX_i,\\
-  p^A_p&\mathrel{+}=X_i\transpose\bar p^A_i.
+  I^A_{p(i)}&\mathrel{+}=X_{i\leftarrow p(i)}\transpose
+    \bar I^A_iX_{i\leftarrow p(i)},\\
+  p^A_{p(i)}&\mathrel{+}=X_{i\leftarrow p(i)}\transpose\bar p^A_i.
   \label{eq:aba-parent-fold}
 \end{align}
 
@@ -1344,7 +1373,8 @@ After all joints have been eliminated, recover accelerations in parent-before-
 child order. First propagate the acceleration that would occur if the joint
 were locked:
 \begin{equation}
-  a_i^{\mathrm{lock}}=X_ia_p+c_i.
+  a_i^{\mathrm{lock}}
+    =X_{i\leftarrow p(i)}a_{p(i)}+c_i.
 \end{equation}
 Then solve the joint acceleration:
 \begin{equation}
@@ -1358,12 +1388,12 @@ and add it to the body acceleration:
 \end{equation}
 The result is written into the global acceleration layout at the joint's
 $v$-offset. A fixed joint has $d=0$ and only propagates
-$a_i=X_ia_p+c_i$.
+$a_i=X_{i\leftarrow p(i)}a_{p(i)}+c_i$.
 
 \subsection{ABA pseudocode}
 
 \begin{lstlisting}
-compute Xup[i], v[i], c[i]
+compute X_i_from_parent[i], v[i], c[i]
 IA[i] = spatial_inertia[i]
 pA[i] = v[i] cross_star (IA[i] * v[i]) - fext[i]
 
@@ -1374,11 +1404,11 @@ for i = last body down to root:
     factor D (scalar inverse for one DoF)
     IAbar = IA[i] - U * D^{-1} * U^T
     pAbar = pA[i] + IAbar * c[i] + U * D^{-1} * u
-    IA[parent(i)] += Xup[i]^T * IAbar * Xup[i]
-    pA[parent(i)] += Xup[i]^T * pAbar
+    IA[parent(i)] += X_i_from_parent[i]^T * IAbar * X_i_from_parent[i]
+    pA[parent(i)] += X_i_from_parent[i]^T * pAbar
 
 for i = root to last body:
-    a_lock = Xup[i] * a[parent(i)] + c[i]
+    a_lock = X_i_from_parent[i] * a[parent(i)] + c[i]
     a_joint = D^{-1} * (u - U^T * a_lock)
     a[i] = a_lock + S[i] * a_joint
 \end{lstlisting}
@@ -1390,14 +1420,16 @@ up to numerical error.
 
 \subsection{Articulated-inertia transform simplification}
 
-A generic computation of $X\transpose AX$ would perform several $6\times6$
+A generic computation of
+$X_{C\leftarrow P}\transpose A_C X_{C\leftarrow P}$ would perform several $6\times6$
 products. Articulus exploits the $3+3$ block structure. Write a symmetric
 articulated inertia as
 \begin{equation}
   A=\begin{bmatrix}A_{\omega\omega}&A_{v\omega}\transpose\\
   A_{v\omega}&A_{vv}\end{bmatrix}.
 \end{equation}
-First rotate each block with $E\transpose(\cdot)E$. Let the rotated blocks be
+First rotate each block with
+$E_{C\leftarrow P}\transpose(\cdot)E_{C\leftarrow P}$. Let the rotated blocks be
 $B_{\omega\omega}$, $B_{v\omega}$, and $B_{vv}$, and let $C=\skewmat{r}$.
 Then the translated blocks are
 \begin{align}
@@ -1407,7 +1439,8 @@ Then the translated blocks are
   \bar A_{v\omega}&=B_{v\omega}+CB_{vv},\\
   \bar A_{vv}&=B_{vv}.
 \end{align}
-This is still mathematically $X\transpose AX$, but it uses $3\times3$
+This is still mathematically
+$X_{C\leftarrow P}\transpose A_C X_{C\leftarrow P}$, but it uses $3\times3$
 products and skew-matrix operations, preserves symmetry explicitly, and
 avoids unnecessary zero blocks.
 
@@ -1446,7 +1479,8 @@ $h(q,v,\ldots)$ does not depend on $a$, so it cancels exactly.
 Define the composite inertia of body $i$ as the inertia of the entire subtree
 rooted at $i$, expressed about body $i$'s own origin:
 \begin{equation}
-  I_i^c=I_i+\sum_{j\in\mathrm{children}(i)}X_j\transpose I_j^cX_j.
+  I_i^c=I_i+\sum_{j\in\mathrm{children}(i)}
+    X_{j\leftarrow i}\transpose I_j^cX_{j\leftarrow i}.
   \label{eq:crba-composite}
 \end{equation}
 This is the same congruence transform and the same leaves-to-root
@@ -1475,7 +1509,7 @@ For every ancestor of $i$, carry $F_i$ one joint at a time toward the root
 using the same force transform as RNEA's backward pass
 (equation~\eqref{eq:rnea-force-accumulation}),
 \begin{equation}
-  F_i\leftarrow X_k\transpose F_i,
+  F_i\leftarrow X_{k\leftarrow p(k)}\transpose F_i,
   \qquad k=i,\,p(i),\,p(p(i)),\,\ldots,
   \label{eq:crba-ancestor-transform}
 \end{equation}
@@ -1495,7 +1529,7 @@ entry of $M$ is zero.
 Ic[i] = inertia_matrix[i]
 for i = last body down to root:
     if parent(i) >= 0:
-        Ic[parent(i)] += Xup[i]^T * Ic[i] * Xup[i]
+        Ic[parent(i)] += X_i_from_parent[i]^T * Ic[i] * X_i_from_parent[i]
 
 M = 0
 for i = root to last body:
@@ -1503,7 +1537,7 @@ for i = root to last body:
     M[i,i] = S[i]^T * F
     k = i
     while parent(k) >= 0:
-        F = Xup[k]^T * F
+        F = X_k_from_parent[k]^T * F
         j = parent(k)
         M[j,i] = S[j]^T * F
         M[i,j] = M[j,i]
@@ -1603,7 +1637,8 @@ reusable scratch and cached results. Inputs and outputs remain caller-owned.
 The workspace contains, among other fields:
 
 \begin{itemize}
-  \item $X_{\mathrm{up}}$, body poses, velocities, accelerations, and bias
+  \item the local transforms $X_{i\leftarrow p(i)}$, body poses, velocities,
+  accelerations, and bias
   motions;
   \item body and frame caches;
   \item cached world joint Jacobian columns;
@@ -1621,7 +1656,7 @@ same holds on the SIMD backend, at any thread count and batch size.
 Several savings are part of the algorithm design:
 
 \begin{enumerate}[leftmargin=2em]
-  \item RNEA and ABA compute local $X_{\mathrm{up}}$ transforms, not world
+  \item RNEA and ABA compute local $X_{i\leftarrow p(i)}$ transforms, not world
   poses, because their recursions use parent-to-child actions.
   \item \code{update\_frames} computes only frames, assuming body poses are
   current.
@@ -1885,7 +1920,8 @@ cut. For quaternions, test both $q$ and $-q$ as equivalent rotations.
 
 For random motion $V$ and force $F$, verify that a transform preserves power:
 \begin{equation}
-  (X\transpose F)\cdot V_P\approx F\cdot(XV_P).
+  \bigl(X_{C\leftarrow P}\transpose F_C\bigr)\cdot V_P
+    \approx F_C\cdot\bigl(X_{C\leftarrow P}V_P\bigr).
 \end{equation}
 Test that applying a pose to a point and applying a spatial transform to a
 motion agree with the expected origin shift. Test that physical inertia is
@@ -1951,34 +1987,44 @@ an external reference, but internal backend parity should be checked even
 when an external reference is unavailable.
 
 \section{A compact formula reference}
+{\footnotesize
 \label{sec:reference}
 
 For implementation work, the most frequently used equations are:
 
 \begin{align*}
-  p_P&=R_{PC}p_C+t_{PC},\\
+  \mathbf{x}_P&=R_{P\leftarrow C}\mathbf{x}_C+\mathbf{t}_{P\leftarrow C},\\
   V_C&=X_{C\leftarrow P}V_P,\\
-  \omega_C&=E\omega_P,\quad v_C=E(v_P-r\times\omega_P),\\
-  F_P&=X\transpose F_C,\\
-  V_i&=X_iV_p+S_iv_i,\\
-  A_i&=X_iA_p+S_ia_i+V_i\times(S_iv_i),\\
+  \omega_C&=E_{C\leftarrow P}\omega_P,\quad
+    v_C=E_{C\leftarrow P}
+      (v_P-r_{P\leftarrow C}\times\omega_P),\\
+  F_P&=X_{C\leftarrow P}\transpose F_C,\\
+  V_i&=X_{i\leftarrow p(i)}V_{p(i)}+S_iv_i,\\
+  A_i&=X_{i\leftarrow p(i)}A_{p(i)}+S_ia_i+V_i\times(S_iv_i),\\
   F_i&=I_iA_i+V_i\times^*(I_iV_i)-F_{\mathrm{ext},i},\\
   \tau_i&=S_i\transpose F_i,\\
   U_i&=I_i^AS_i,\quad D_i=S_i\transpose U_i,\quad
   u_i=\tau_i-S_i\transpose p_i^A,\\
   \bar I_i^A&=I_i^A-U_iD_i^{-1}U_i\transpose,\\
   \bar p_i^A&=p_i^A+\bar I_i^Ac_i+U_iD_i^{-1}u_i,\\
-  a_i^{\mathrm{lock}}&=X_ia_p+c_i,\\
+  a_i^{\mathrm{lock}}&=X_{i\leftarrow p(i)}a_{p(i)}+c_i,\\
   a_i^{\mathrm{joint}}&=D_i^{-1}(u_i-U_i\transpose a_i^{\mathrm{lock}}),\\
   a_i&=a_i^{\mathrm{lock}}+S_ia_i^{\mathrm{joint}},\\
   V_T&=J_Tv,\\
   J_{T,jk}^{\mathrm{world}}&=
-  \twist{R_{Wj}\omega_{jk}}{R_{Wj}v_{jk}+(p_j-p_T)\times R_{Wj}\omega_{jk}},\\
-  I_i^c&=I_i+\sum_{j\in\mathrm{children}(i)}X_j\transpose I_j^cX_j,\\
+  \twist{R_{W\leftarrow j}\omega_{jk}}
+    {R_{W\leftarrow j}v_{jk}
+      +(\mathbf{o}_{W,j}-\mathbf{o}_{W,T})
+        \times R_{W\leftarrow j}\omega_{jk}},\\
+  I_i^c&=I_i+\sum_{j\in\mathrm{children}(i)}
+    X_{j\leftarrow i}\transpose I_j^cX_{j\leftarrow i},\\
   F_i&=I_i^cS_i,\quad M_{ii}=S_i\transpose F_i,\\
-  M_{ji}&=S_j\transpose\bigl(X_k\transpose\cdots X_i\transpose F_i\bigr)=M_{ij}\transpose,
+  M_{ji}&=S_j\transpose\bigl(
+    X_{k\leftarrow p(k)}\transpose\cdots
+    X_{i\leftarrow p(i)}\transpose F_i\bigr)=M_{ij}\transpose,
   \quad j\ \text{an ancestor of}\ i.
 \end{align*}
+}
 
 These equations are the shared mathematical core. The scalar, SIMD, and CUDA
 implementations differ primarily in storage, scheduling, and how much data is

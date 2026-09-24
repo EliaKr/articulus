@@ -359,7 +359,7 @@ this report, and the second one matters for how to read the old numbers:
 - **Scalar CPU CRBA is now a world-frame algorithm.** Composite inertias are summed in
   origin-referenced form (mass, first moment, inertia about the origin), which is plain
   addition, and every mass-matrix entry is one 6-term dot product
-  `<S_w(i), Ic_w(j) S_w(j)>` (i an ancestor of j) of world-frame quantities, so nothing
+  $\langle S_{W,i}, I^c_{W,j}S_{W,j}\rangle$ (i an ancestor of j) of world-frame quantities, so nothing
   is transformed per (body, column) pair.
 
 Against the fair baseline the scalar CPU CRBA is now 0.97x-1.22x of Pinocchio's time

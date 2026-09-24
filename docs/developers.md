@@ -162,7 +162,11 @@ The core algorithms are templates over small context interfaces:
 The context is intentionally more primitive than the public API. It supplies
 indexed values and storage; it does not decide whether a launch is a CUDA
 kernel, a packed SIMD job, or a scalar loop. That keeps equations such as
-$a_i = X_{up,i} a_{p(i)} + S_i (dq_i/dt) + c_i$ in one place.
+$$
+a_i = X_{i\leftarrow p(i)}a_{p(i)}
+  + S_i(dq_i/dt) + c_i.
+$$
+in one place.
 
 The scalar adapter uses ordinary `T` values. The SIMD adapter uses
 `Pack<T, Width>` values, so one core invocation evaluates `Width` independent
@@ -170,6 +174,10 @@ robots in lockstep. The CUDA adapter addresses one environment in device
 arrays and runs the same recursion inside a kernel. The backend entry points
 are responsible for copying state, selecting work, checking launch choices,
 and marking caches valid.
+
+In implementation-facing names, `Xup[i]` is simply the workspace slot for the
+mathematical local transform $X_{i\leftarrow p(i)}$; it is not a separate frame
+convention.
 
 ### 3.3 Host API versus optional dependencies
 
@@ -250,16 +258,28 @@ silently changing RNEA or ABA.
 `SE3` maps a point from a child frame to its parent frame:
 
 $$
-{}^{p}\!p = {}^{p}\!R_c\,{}^{c}\!p + {}^{p}\!t_c .
+\mathbf{x}_{P} = R_{P\leftarrow C}\,\mathbf{x}_{C}
+  + \mathbf{t}_{P\leftarrow C}.
 $$
+
+Here $P$ and $C$ are explicit parent and child frame labels. A vector
+subscript identifies the frame in which it is expressed. The transform labels
+$P\leftarrow C$ mean that child-frame coordinates are mapped into
+parent-frame coordinates.
 
 Body poses in the workspace use the world/universe as the parent of body zero.
-`SpatialTransform` stores the corresponding motion transform as $E=R^T$ and
-$r=t$. It maps a parent-expressed spatial motion to child coordinates:
+`SpatialTransform` stores the corresponding motion transform as
+$E_{C\leftarrow P}=R_{P\leftarrow C}^{T}$ and the displacement as
+$r_{P\leftarrow C}=t_{P\leftarrow C}$. It maps a parent-expressed spatial
+motion to child coordinates:
 
 $$
-\omega_c = E\,\omega_p, \qquad
-v_c = E\left(v_p - r \times \omega_p\right).
+\boldsymbol{\omega}_{C}
+  = E_{C\leftarrow P}\,\boldsymbol{\omega}_{P}, \qquad
+\boldsymbol{v}_{C}
+  = E_{C\leftarrow P}
+    \left(\boldsymbol{v}_{P}
+      - \boldsymbol{r}_{P\leftarrow C}\times\boldsymbol{\omega}_{P}\right).
 $$
 
 The inverse operation and the dual force mapping are implemented alongside the
@@ -322,15 +342,19 @@ identity and are required for float, SIMD, and CUDA agreement.
 
 ### 5.3 Kinematics recursion
 
-For body $i$, the fixed transform and joint pose produce:
+For body $i$, let $p(i)$ denote its parent body. A transform subscript
+$i\leftarrow p(i)$ means that parent-body coordinates are mapped into
+child-body coordinates. The fixed transform and joint pose produce:
 
 $$
-X_{up,i}=X_{tree,i}X_{J,i}(q_i),
+X_{i\leftarrow p(i)}
+  = X^{tree}_{i\leftarrow p(i)}X^{J}_{i}(q_i),
 $$
 $$
-v_i=X_{up,i}v_{p(i)}+S_i(dq_i/dt),
+v_i=X_{i\leftarrow p(i)}v_{p(i)}+S_i(dq_i/dt),
 \qquad
-a_i=X_{up,i}a_{p(i)}+S_i(d^2q_i/dt^2)+c_i.
+a_i=X_{i\leftarrow p(i)}a_{p(i)}
+  +S_i(d^2q_i/dt^2)+c_i.
 $$
 
 The root acceleration is chosen so that gravity appears as the usual inertial
@@ -345,7 +369,7 @@ f_i=I_i a_i+v_i\times^*(I_i v_i)-f_i^{ext},
 \qquad
 \tau_i=S_i^T f_i,
 \qquad
-f_{p(i)}\mathrel{+}=X_{up,i}^T f_i.
+f_{p(i)}\mathrel{+}=X_{i\leftarrow p(i)}^T f_i.
 $$
 
 ABA computes the inverse relation without forming a dense mass matrix. It
@@ -464,7 +488,7 @@ arrays and the derivative kernels write dense rows. Batched state is
 coordinate-major with environment-fastest storage:
 
 $$
-\operatorname{state}[cB+e],
+\mathrm{state}[cB+e],
 \qquad 0\le c<n,\quad 0\le e<B.
 $$
 

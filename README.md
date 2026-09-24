@@ -309,9 +309,13 @@ cmake -S . -B build-pinocchio -DARTICULUS_BUILD_PINOCCHIO_TESTS=ON
 
 `SE3` poses map coordinates from the child frame into the parent frame:
 
-```text
-p_parent = R_parent_child * p_child + t_parent_child
-```
+$$
+\mathbf{x}_{P}=R_{P\leftarrow C}\mathbf{x}_{C}+\mathbf{t}_{P\leftarrow C}.
+$$
+
+The subscript $P\leftarrow C$ means “coordinates in $C$ mapped into $P$”;
+the subscript on a vector identifies the frame in which that vector is
+expressed.
 
 `SpatialTransform` stores the equivalent Featherstone-style transform from
 parent-frame motion coordinates to child-frame motion coordinates. Its

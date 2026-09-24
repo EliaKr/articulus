@@ -92,28 +92,35 @@ defining their own copies.
 An `SE3` value is a pose that maps a point from a child frame into its parent
 frame:
 
-```text
-p_parent = R_parent_child * p_child + t_parent_child
-```
+$$
+\mathbf{x}_{P}=R_{P\leftarrow C}\mathbf{x}_{C}+\mathbf{t}_{P\leftarrow C}.
+$$
+
+Here $P$ and $C$ denote parent and child frames. The direction $P\leftarrow C$
+means that child-frame coordinates are mapped into parent-frame coordinates;
+the subscript on a vector identifies its expression frame.
 
 The same convention is used for body poses in `Workspace::pose` and registered
 frame poses in `Workspace::frame_pose`. Body zero is the fixed root.
 
 `SpatialTransform<T>` is the Featherstone-style motion transform associated with
-that pose. For a child-to-parent pose `(R, t)`, it stores:
+that pose. For $X_{P\leftarrow C}=(R_{P\leftarrow C},t_{P\leftarrow C})$, it stores:
 
-```text
-E = R^T
-r = t
-```
+$$
+E_{C\leftarrow P}=R_{P\leftarrow C}^{T},
+\qquad r_{P\leftarrow C}=t_{P\leftarrow C}.
+$$
 
 `apply_motion` maps a spatial motion represented in parent coordinates into the
 child coordinates:
 
-```text
-w_child = E * w_parent
-v_child = E * (v_parent - r x w_parent)
-```
+$$
+\boldsymbol{\omega}_{C}=E_{C\leftarrow P}\boldsymbol{\omega}_{P},
+\qquad
+\boldsymbol{v}_{C}=E_{C\leftarrow P}
+\left(\boldsymbol{v}_{P}-\boldsymbol{r}_{P\leftarrow C}\times
+\boldsymbol{\omega}_{P}\right).
+$$
 
 `apply_force_to_parent` performs the dual child-force to parent-force mapping.
 This is why a separate spatial transform type is useful even though `SE3` is
@@ -257,7 +264,8 @@ length `nq()`, while `velocity_limits()` and `effort_limits()` have length
 `nv()`. Missing scalar limits are represented by `-max()`/`max()` for
 configuration and `max()` for velocity/effort. `Workspace<T>` owns reusable
 scratch and results for one model:
-`Xup`, spatial velocities, accelerations, bias motions, forces, body poses,
+`Xup[i]` (the implementation storage for mathematical
+$X_{i\leftarrow p(i)}$), spatial velocities, accelerations, bias motions, forces, body poses,
 frame poses, frame-local velocities/accelerations, compact per-joint Jacobian
 columns, and articulated-body scratch. Construct it once and reuse it across
 configurations and time steps.

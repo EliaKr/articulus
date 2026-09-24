@@ -73,14 +73,14 @@ hot path uses the smallest equivalent operation for the actual joint model.
 \toprule
 Mathematical operation & Generic expression & Common implementation form\\
 \midrule
-Motion transform & $X\mathcal V$ & two $3\times3$ rotations, one cross product, two vector additions\\
-Force transform & $X\transpose\mathcal F$ & dual rotation plus one origin-shift cross product\\
+Motion transform & $X_{C\leftarrow P}\mathcal V_P$ & two $3\times3$ rotations, one cross product, two vector additions\\
+Force transform & $X_{C\leftarrow P}\transpose\mathcal F_C$ & dual rotation plus one origin-shift cross product\\
 Joint velocity & $Sv$ & sum of at most six stored six-vectors\\
 Scalar ABA solve & $(S\transpose AS)^{-1}$ & one reciprocal and one rank-one update\\
 Joint torque & $S\transpose F$ & one six-vector dot product per DoF\\
 CRBA force/torque dot products & $I^cS$, $S\transpose F$ & one three-term dot
 product per DoF, using only the nonzero half of $S$ (Section~\ref{sec:crba})\\
-World Jacobian column & $X\,S$ & transform one six-vector along the support path\\
+World Jacobian column & $X_{T\leftarrow j}S_j$ & transform one six-vector along the support path\\
 Frame value & $X_{F\leftarrow B}\,y_B$ & one fixed transform at the requested body/frame\\
 \bottomrule
 \end{tabular}
@@ -162,16 +162,17 @@ are $J_i=(\hat z,J_{v,i})$. This example exposes three implementation checks:
 \subsection{One RNEA body step expanded}
 
 For a one-DoF joint, the body-local RNEA step can be written without any
-matrix-of-matrices notation. Given parent motion $(\omega_p,v_p)$, stored
-$E,r$, joint axis $S=(s_\omega,s_v)$, and scalar velocity $\dot q$:
+matrix-of-matrices notation. Given parent motion
+$(\omega_P,v_P)$, stored $E_{C\leftarrow P},r_{P\leftarrow C}$, joint axis
+$S=(s_\omega,s_v)$, and scalar velocity $\dot q$:
 
 \begin{lstlisting}
-omega = E * omega_parent + s_omega * qdot;
-v     = E * (v_parent - cross(r, omega_parent)) + s_v * qdot;
+omega_C = E_C_from_P * omega_P + s_omega * qdot;
+v_C     = E_C_from_P * (v_P - cross(r_P_from_C, omega_P)) + s_v * qdot;
 V_J   = (s_omega * qdot, s_v * qdot);
-V     = Xup * V_parent + V_J;
+V_C   = X_C_from_P * V_P + V_J;
 c     = motion_cross(V) * V_J;
-A     = Xup * A_parent + S * a + c;
+A_C   = X_C_from_P * A_P + S * a + c;
 h     = inertia * A + force_cross(V) * (inertia * V);
 f     = h - f_external;
 tau   = dot(S, f);
@@ -179,7 +180,11 @@ tau   = dot(S, f);
 
 The displayed code is pseudocode, not a promise about member names. Its
 purpose is to show the operation graph: fixed-size vector operations, one
-joint scalar, one inertia application, and one force accumulation. In a
+joint scalar, one inertia application, and one force accumulation. The
+``\code{X\_C\_from\_P}'' spelling in the listing is the code-friendly form of
+$X_{C\leftarrow P}$; similarly, \code{E\_C\_from\_P} and
+\code{r\_P\_from\_C} correspond to $E_{C\leftarrow P}$ and
+$r_{P\leftarrow C}$. In a
 multi-DoF joint, the scalar products become small blocks over the joint's
 $d_i$ columns; no global dense matrix is required.
 

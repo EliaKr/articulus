@@ -61,14 +61,16 @@ gained about 5% and is still what the SIMD/CUDA path uses.
 (`algorithm/detail/core/crba.hpp`) never transforms a force per (body, column)
 pair:
 
-- world-frame transforms `^wX_i` and subspace columns `S_w` are computed once
+- world-frame transforms $X_{i\leftarrow W}$ and subspace columns $S_W$ are computed once
   (`compute_world_frame`, `algorithm/detail/core/world_frame.hpp`);
 - the composite inertia is accumulated in origin-referenced form (mass, first
   moment `h = m c`, inertia about the origin), which is purely additive - summing a
   child into its parent is 13 adds, no division;
-- the mass matrix is `M[i,j] = <S_w(i), Ic_w(j) S_w(j)>` for i an ancestor of j (the
-  descendant's composite inertia, not the ancestor's), one 6-term dot product per
-  pair, with `Ic_w(j) S_w(j)` (`force = m v - h x w`, `torque = I_o w + h x v`)
+- the mass matrix is
+  $M_{ij}=\langle S_{W,i},I^c_{W,j}S_{W,j}\rangle$ for $i$ an ancestor of
+  $j$ (the descendant's composite inertia, not the ancestor's), one 6-term dot
+  product per pair, with $I^c_{W,j}S_{W,j}$ (force $=m v-h\times\omega$,
+  torque $=I_O\omega+h\times v$)
   formed once per own column.
 
 Single ad hoc runs before/after, ns per call: Panda 600 -> 428, G1 1369 -> 1056,
