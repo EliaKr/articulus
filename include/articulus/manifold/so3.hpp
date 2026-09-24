@@ -17,6 +17,28 @@ namespace articulus
      * Quaternion conversion is available at configuration boundaries. The
      * exponential, logarithm, and Jacobians use small-angle and near-pi
      * branches shared by SE(3) and the built-in manifold joints.
+     *
+     * @math With @f$K=[\phi]_\times@f$, @f$\theta=\|\phi\|@f$ and @f$K^3=-\theta^2K@f$:
+     * @f[
+     *   \mathrm{Exp}(\phi)=I+\tfrac{\sin\theta}{\theta}K+\tfrac{1-\cos\theta}{\theta^2}K^2,
+     *   \qquad
+     *   J_l(\phi)=\int_0^1\mathrm{Exp}(s\phi)\,ds=I+BK+CK^2,
+     * @f]
+     * @f[
+     *   J_l^{-1}(\phi)=I-\tfrac12K+DK^2,\quad
+     *   B=\tfrac{1-\cos\theta}{\theta^2},\ C=\tfrac{\theta-\sin\theta}{\theta^3},\
+     *   D=\tfrac{1}{\theta^2}-\tfrac{\sin\theta}{2\theta(1-\cos\theta)},\quad
+     *   J_r(\phi)=J_l(-\phi)=J_l(\phi)^{\mathsf T}.
+     * @f]
+     * They satisfy @f$\mathrm{Exp}(\phi+\delta)\approx\mathrm{Exp}(J_l\delta)\mathrm{Exp}(\phi)
+     * \approx\mathrm{Exp}(\phi)\mathrm{Exp}(J_r\delta)@f$ (left/right first-order splittings).
+     * @impl Near zero the coefficients use Taylor series
+     * (@f$B=\tfrac12-\tfrac{\theta^2}{24}+\tfrac{\theta^4}{720},\ C=\tfrac16-\tfrac{\theta^2}{120}+\dots,\
+     * D=\tfrac1{12}+\tfrac{\theta^2}{720}+\dots@f$); elsewhere half-angle identities
+     * (@f$1-\cos\theta=2\sin^2\tfrac\theta2@f$) avoid the @f$\epsilon/\theta^2@f$ cancellation. The
+     * logarithm uses @f$\theta=\mathrm{atan2}(\|s\|,c)@f$ with @f$s=\tfrac12\mathrm{vee}(R-R^{\mathsf T})@f$,
+     * and near @f$\pi@f$ recovers the axis from the largest diagonal entry.
+     * @guide{Section "The rotation and rigid-motion manifolds" and the SO(3) derivation}
      */
     template <class T> struct SO3
     {
@@ -95,6 +117,9 @@ namespace articulus
             });
         }
 
+        /**
+         * @brief Exponential map: rotation by the rotation vector @f$\phi@f$ (Rodrigues' formula).
+         */
         ARTICULUS_HD static SO3 exp(const Vec3<T>& tangent)
         {
             const T theta2 = tangent.squared_norm();
@@ -105,6 +130,9 @@ namespace articulus
         // Construct a rotation from an axis that is already normalized. This
         // is the fast path used by one-DoF rotational joints, whose axis is
         // normalized once when the model is built.
+        /**
+         * @brief Rotation by `angle` about a *unit* `axis` (skips the normalization of `exp`).
+         */
         ARTICULUS_HD static SO3 from_unit_axis_angle(const Vec3<T>& axis, T angle)
         {
             const T x = axis.x;
@@ -128,13 +156,16 @@ namespace articulus
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE const Mat3<T>& matrix() const { return rotation; }
 
+        /** @brief Unit quaternion of this rotation (sign chosen by the matrix-to-quaternion branch). */
         ARTICULUS_HD ARTICULUS_FORCEINLINE Quaternion<T> quaternion() const
         {
             return Quaternion<T>::from_matrix(rotation);
         }
 
+        /** @brief Inverse rotation (the transpose). */
         ARTICULUS_HD ARTICULUS_FORCEINLINE SO3 inverse() const { return SO3(rotation.transpose()); }
 
+        /** @brief Rotate a vector, @f$Rv@f$. */
         ARTICULUS_HD ARTICULUS_FORCEINLINE Vec3<T> act(const Vec3<T>& value) const
         {
             return rotation * value;
@@ -145,6 +176,12 @@ namespace articulus
             return SO3(rotation * other.rotation);
         }
 
+        /**
+         * @brief Logarithm: the rotation vector @f$\phi@f$ with @f$\|\phi\|\in[0,\pi]@f$.
+         *
+         * Stable near @f$0@f$ (series in @f$\|s\|^2@f$) and near @f$\pi@f$ (axis from the largest diagonal
+         * entry; the skew part only selects the sign).
+         */
         ARTICULUS_HD Vec3<T> log() const
         {
             // A = sin(theta) * axis.  Using atan2(||A||, cos(theta)) retains
@@ -214,6 +251,9 @@ namespace articulus
             return sine > T(0) ? antisymmetric * (theta / sine) : Vec3<T> { };
         }
 
+        /**
+         * @brief Left Jacobian @f$J_l(\phi)=I+BK+CK^2@f$: @f$\mathrm{Exp}(\phi+\delta)\approx\mathrm{Exp}(J_l\delta)\mathrm{Exp}(\phi)@f$.
+         */
         ARTICULUS_HD static Mat3<T> left_jacobian(const Vec3<T>& tangent)
         {
             const Mat3<T> K = Mat3<T>::skew(tangent);
@@ -225,6 +265,10 @@ namespace articulus
             return result;
         }
 
+        /**
+         * @brief Right Jacobian @f$J_r(\phi)=J_l(-\phi)@f$: @f$\mathrm{Exp}(\phi+\delta)\approx\mathrm{Exp}(\phi)\mathrm{Exp}(J_r\delta)@f$.
+         * This is the one matching the library's right (body-local) trivialization.
+         */
         ARTICULUS_HD static Mat3<T> right_jacobian(const Vec3<T>& tangent)
         {
             return left_jacobian(-tangent);
@@ -263,6 +307,7 @@ namespace articulus
             return { alpha, (T(1) - alpha) / theta2 };
         }
 
+        /** @brief @f$J_l(\phi)^{-1}=I-\tfrac12K+DK^2@f$ (also the translation map of the SE(3) logarithm). */
         ARTICULUS_HD static Mat3<T> left_jacobian_inverse(const Vec3<T>& tangent)
         {
             const Mat3<T> K = Mat3<T>::skew(tangent);
@@ -274,6 +319,7 @@ namespace articulus
             return result;
         }
 
+        /** @brief @f$J_r(\phi)^{-1}=J_l(-\phi)^{-1}@f$. */
         ARTICULUS_HD static Mat3<T> right_jacobian_inverse(const Vec3<T>& tangent)
         {
             return left_jacobian_inverse(-tangent);

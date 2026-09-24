@@ -10,6 +10,11 @@ namespace articulus
      *
      * `torque` is the moment component and `force` is the linear component;
      * both are expressed in the same frame and about the same origin.
+     *
+     * @math @f$F=(n,f)@f$ with @f$n@f$ the moment about the reference origin. Shifting the origin by
+     * @f$r@f$ changes only the moment, @f$n'=n-r\times f@f$. Power is the pairing with a motion,
+     * @f$F\cdot V=n\cdot\omega+f\cdot v@f$, which is why forces transform with the *transpose* of the
+     * motion transform, and why a joint's generalized force is @f$\tau=S^{\mathsf T}F@f$.
      */
     template <class T> struct SpatialForce
     {
@@ -36,6 +41,13 @@ namespace articulus
         return lhs += rhs;
     }
 
+    /**
+     * @brief Dual spatial cross product @f$v\times^{*}f@f$ (acts on forces).
+     *
+     * @math @f[ v\times^{*}F=\begin{bmatrix}\omega\times n+v\times f\\ \omega\times f\end{bmatrix}
+     *   =-(v\times)^{\mathsf T}F . @f]
+     * The momentum-rate (gyroscopic) term of Newton--Euler is @f$V\times^{*}(IV)@f$.
+     */
     template <class T>
     ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> cross_force(
         const SpatialMotion<T>& v, const SpatialForce<T>& f)

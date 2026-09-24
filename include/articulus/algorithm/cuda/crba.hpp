@@ -1,6 +1,15 @@
 #pragma once
 
-/** @file crba.hpp @brief CUDA batch dense mass-matrix entry points. */
+/**
+ * @file crba.hpp
+ * @brief CUDA batch dense mass matrices.
+ *
+ * @details Uses the local-frame ancestor walk @f$M_{kl}=s_k^{\mathsf
+ * T}\,{}^{k}X_{b(l)}\,I^c_{b(l)}s_l@f$ rather than the world-frame formulation of the CPU backends:
+ * on the GPU the extra per-pair transform is cheaper than the additional composite-inertia register
+ * pressure.
+ * @see articulus::crba
+ */
 
 #include <articulus/batch/cuda/batch.hpp>
 
@@ -8,15 +17,15 @@ namespace articulus::cuda
 {
 
     /**
-     * @brief Compute a dense \f$n_v\times n_v\f$ mass matrix for every environment.
+     * @brief Compute a dense @f$n_v\times n_v@f$ mass matrix @f$M(q)@f$ for every environment.
      *
-     * Results are read with `Batch::download_mass_matrix` in row-major,
-     * environment-fastest layout.
+     * Position-only. Read the result with `Batch::download_mass_matrix`
+     * or `Batch::mass_matrix_device()`.
+     *
+     * @layout Entry-major, environment-fastest: `M[(row * nv + column) * B + env]`.
+     * @impl One thread per robot; composite inertias are accumulated leaves-to-root in scratch.
+     * @complexity @f$O(N_b\,d)@f$ for tree depth @f$d@f$.
      */
-    // Dense nv x nv joint-space mass matrix M(q) for every robot in the
-    // batch. Position-only, like the scalar and SIMD backends: CRBA does not
-    // need v. Read the result with Batch::download_mass_matrix (row-major
-    // per robot, environment-fastest across robots).
     template <class T> inline void crba(const DeviceModel<T>& model, Batch<T>& batch)
     {
         crba(model, batch, nullptr);

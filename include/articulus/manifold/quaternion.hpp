@@ -15,11 +15,24 @@ namespace articulus
     // first: q = w + xi + yj + zk.  They represent the same active rotation as
     // SO3 and are normalized at the boundary where configurations are consumed.
     /**
-     * @brief Quaternion in scalar-first \f$(w,x,y,z)\f$ order.
+     * @brief Quaternion in scalar-first @f$(w,x,y,z)@f$ order.
      *
      * `normalized()` and `matrix()` provide safe boundary operations for
      * configuration input. `log()` returns the local three-dimensional
      * rotation tangent and chooses the non-negative scalar representative.
+     *
+     * @math The rotation matrix of a unit quaternion is
+     * @f$R(q)=\begin{bmatrix}1-2(y^2+z^2)&2(xy-wz)&2(xz+wy)\\2(xy+wz)&1-2(x^2+z^2)&2(yz-wx)\\2(xz-wy)&2(yz+wx)&1-2(x^2+y^2)\end{bmatrix}@f$;
+     * @f$q@f$ and @f$-q@f$ are the same rotation. With @f$q=(w,r)@f$:
+     * @f$\mathrm{Exp}_q(\phi)=(\cos\tfrac\theta2,\ \tfrac{\sin(\theta/2)}{\theta}\phi)@f$ and
+     * @f$\log q=2\,\tfrac{\mathrm{atan2}(\|r\|,w)}{\|r\|}\,r@f$.
+     * @impl Compact for configuration storage, integration, and interpolation; applying a rotation to
+     * many vectors uses the matrix form to avoid repeated quaternion products. Near zero the
+     * components use Taylor series (@f$\cos\tfrac\theta2=1-\tfrac{\theta^2}{8}+\tfrac{\theta^4}{384}@f$,
+     * @f$\tfrac{\sin(\theta/2)}{\theta}=\tfrac12-\tfrac{\theta^2}{48}+\tfrac{\theta^4}{3840}@f$) because
+     * normalizing @f$(1,\phi/2)@f$ is only accurate to @f$O(\theta^2)@f$. Integration
+     * @f$q\,\mathrm{Exp}_q(v\,dt)@f$ keeps the sign of `q` (continuous in `dt`).
+     * @hint Normalize at public boundaries before treating a stored quaternion as a rotation.
      */
     template <class T> struct Quaternion
     {
@@ -33,6 +46,7 @@ namespace articulus
 
         ARTICULUS_HD static constexpr Quaternion identity() { return { }; }
 
+        /** @brief Quaternion exponential of a rotation vector (rotation by @f$\|\phi\|@f$ about @f$\phi@f$). */
         ARTICULUS_HD static Quaternion exp(const Vec3<T>& tangent)
         {
             const T theta2 = tangent.squared_norm();
@@ -52,6 +66,7 @@ namespace articulus
                 tangent.z * scale };
         }
 
+        /** @brief Quaternion of a rotation matrix (Shepperd's largest-component branch for stability). */
         ARTICULUS_HD static Quaternion from_matrix(const Mat3<T>& matrix)
         {
             const T trace = matrix.trace();
@@ -92,6 +107,7 @@ namespace articulus
             return w * w + x * x + y * y + z * z;
         }
 
+        /** @brief Divide by the norm; use at public boundaries before treating a quaternion as a rotation. */
         ARTICULUS_HD ARTICULUS_FORCEINLINE Quaternion normalized() const
         {
             const T length = math::sqrt(squared_norm());
@@ -104,6 +120,9 @@ namespace articulus
             return { w, -x, -y, -z };
         }
 
+        /**
+         * @brief Rotation vector of the quaternion, with the angle in @f$[0,\pi]@f$ (sign flipped if @f$w<0@f$).
+         */
         ARTICULUS_HD ARTICULUS_FORCEINLINE Vec3<T> log() const
         {
             Quaternion value = normalized();
@@ -156,6 +175,7 @@ namespace articulus
             };
         }
 
+        /** @brief Rotation matrix of the (normalized) quaternion. */
         ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3<T> matrix() const
         {
             return normalized().unit_matrix();

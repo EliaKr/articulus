@@ -10,7 +10,7 @@
 namespace articulus
 {
 
-    /** @brief Small value-type vector with public `x` and `y` components. */
+    /** @brief Small value-type planar vector with public `x` and `y` components (used by SE(2)). */
     template <class T> struct Vec2
     {
         T x { };

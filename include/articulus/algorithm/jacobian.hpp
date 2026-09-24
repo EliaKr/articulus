@@ -4,9 +4,49 @@
  * @file jacobian.hpp
  * @brief Body, frame, and joint-local geometric Jacobians.
  *
- * Jacobians are \f$6\times n_v\f$, column-major, with angular rows first and linear
- * rows second. Local/world selects axes; the linear component remains at the
- * target origin.
+ * Jacobians are @f$6\times n_v@f$, column-major, with angular rows first and linear
+ * rows second: entry @f$(r,k)@f$ is `output[6 * k + r]`. Local/world selects axes;
+ * the linear component remains at the target origin.
+ *
+ * @details
+ * @math
+ * For a target body or frame @f$T@f$ the geometric Jacobian maps generalized
+ * velocity to the target's spatial velocity,
+ * @f[ {}^{T}V_T=J_T(q)\,v . @f]
+ * Only joints on the target's *support path* (root to target) contribute; the
+ * columns of every other coordinate are exactly zero, and the output is dense
+ * (unrelated columns are written as zeros so buffers can be reused). For a
+ * coordinate @f$k@f$ of the joint body @f$j@f$ on the path,
+ * @f[ {}^{T}J_{T,k}={}^{T}X_j\;{}^{j}S_k . @f]
+ *
+ * @frames
+ * `ReferenceFrame::Local`: target axes and target origin. `ReferenceFrame::World`:
+ * world axes, **target origin** (no world-origin shift),
+ * @f[
+ *   {}^{W}J_{T,k}=\begin{bmatrix}{}^{W}\omega_k\\[2pt]
+ *     {}^{W}v_k+({}^{W}o_j-{}^{W}o_T)\times{}^{W}\omega_k\end{bmatrix},
+ * @f]
+ * where @f$({}^{W}\omega_k,{}^{W}v_k)@f$ is the joint column rotated to world axes and
+ * @f$o_j,o_T@f$ are the joint-body and target origins. Then
+ * @f${}^{T}V_T=J_Tv@f$ holds in either mode provided the same origin and axes are
+ * used for the velocity.
+ *
+ * @impl
+ * The workspace-only overloads read cached body poses; the `q` overloads walk
+ * the support path only (an iterative loop from target to root carrying a
+ * running transform) and never touch unrelated branches.
+ * `compute_jacobians` caches one world-expressed column block per joint so later
+ * target queries only apply the target-origin shift.
+ *
+ * @complexity @f$O(L)@f$ per target for support-path depth @f$L@f$ (plus the
+ * support-path kinematics for the `q` overloads); @f$O(N_b)@f$ for the cache.
+ *
+ * @hint
+ * Validate a Jacobian against finite differences on the manifold, never by
+ * subtracting quaternion coefficients:
+ * @f$J_{:,k}\approx \mathrm{difference}(q,\mathrm{integrate}(q,e_k,h))/h@f$.
+ *
+ * @guide{Section "Geometric Jacobians"}
  */
 
 #include <articulus/algorithm/detail/core/jacobian.hpp>
@@ -29,6 +69,13 @@ namespace articulus
      * Later body/frame queries assemble only the requested support path. The
      * workspace-only overload consumes body poses already computed by a
      * kinematics operation.
+     *
+     * @math Cached column of coordinate @f$k@f$ (joint body @f$j@f$):
+     * @f${}^{W}s_k={}^{W}X_j\,{}^{j}S_k@f$ (world axes; linear part referenced to the
+     * world origin, i.e. the Plücker column).
+     * @complexity @f$O(N_b)@f$; repeated calls with a valid cache return immediately.
+     * @hint Worth it when many targets are queried for the same `q` (e.g. every
+     * foot of a legged robot); for a single target use `body_jacobian` directly.
      */
     template <class T> void compute_jacobians(const ModelView<T>& model, Workspace<T>& workspace)
     {
@@ -53,6 +100,12 @@ namespace articulus
         compute_jacobians(model.view(), workspace);
     }
 
+    /**
+     * @brief Compute body poses for `q` and then the Jacobian cache.
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param q Configuration, length `nq`.
+     */
     template <class T>
     void compute_jacobians(const ModelView<T>& model, Workspace<T>& workspace, const T* q)
     {
@@ -65,6 +118,9 @@ namespace articulus
         compute_jacobians(model, workspace);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `compute_jacobians(model.view(), ...)`.
+     */
     template <class T>
     void compute_jacobians(const Model<T>& model, Workspace<T>& workspace, const T* q)
     {
@@ -77,9 +133,19 @@ namespace articulus
     /**
      * @brief Compute a body's geometric Jacobian from a cached or supplied configuration.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch; must hold valid body poses for the overload without `q`.
+     * @param body Target body index (`0` is the fixed universe; its Jacobian is zero).
+     * @param output Dense @f$6\times n_v@f$ column-major output.
+     * @param reference `Local` or `World` axes (target origin in both cases).
+     *
      * The workspace-only overload requires valid body poses. The overload
      * receiving `q` computes the target support path and does not promise a
      * complete pose cache for unrelated branches.
+     *
+     * @math @f${}^{B}V_B=J_B(q)\,v@f$; see the file documentation for the column
+     * formulas. A fixed joint on the path contributes no column.
+     * @complexity @f$O(L)@f$ for support-path depth @f$L@f$.
      */
     template <class T>
     void body_jacobian(const ModelView<T>& model, Workspace<T>& workspace, int body, T* output,
@@ -99,6 +165,13 @@ namespace articulus
         detail::algorithm_core::compute_target_jacobian(context, body, -1, output, reference);
     }
 
+    /**
+     * @overload
+     * @brief Body Jacobian from a configuration: computes only the support path.
+     *
+     * Comparable to Pinocchio's `computeJointJacobian(q)`: the cost includes the
+     * support-path forward kinematics, so it is the right call when no poses are cached.
+     */
     template <class T>
     void body_jacobian(const ModelView<T>& model, Workspace<T>& workspace, const T* q, int body,
         T* output, ReferenceFrame reference = ReferenceFrame::Local)
@@ -119,6 +192,9 @@ namespace articulus
         detail::algorithm_core::compute_target_jacobian(context, body, -1, output, reference);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `body_jacobian(model.view(), ...)`.
+     */
     template <class T>
     void body_jacobian(const Model<T>& model, Workspace<T>& workspace, int body, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -129,6 +205,9 @@ namespace articulus
         body_jacobian(model.view(), workspace, body, output, reference);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `body_jacobian(model.view(), ...)`.
+     */
     template <class T>
     void body_jacobian(const Model<T>& model, Workspace<T>& workspace, const T* q, int body,
         T* output, ReferenceFrame reference = ReferenceFrame::Local)
@@ -139,7 +218,16 @@ namespace articulus
         body_jacobian(model.view(), workspace, q, body, output, reference);
     }
 
-    /** @brief Compute a registered frame's geometric Jacobian. */
+    /**
+     * @brief Compute a registered frame's geometric Jacobian.
+     *
+     * @math For a frame @f$F@f$ on body @f$B@f$ with fixed placement,
+     * @f[ {}^{F}J_F={}^{F}X_B\,{}^{B}J_B , @f]
+     * i.e. the body Jacobian carried to the frame origin by the fixed transform
+     * (which includes the lever-arm shift). In `World` mode the reference point is
+     * the *frame* origin @f$o_F@f$, not the body origin.
+     * @complexity @f$O(L)@f$ for support-path depth @f$L@f$ of the parent body.
+     */
     template <class T>
     void frame_jacobian(const ModelView<T>& model, Workspace<T>& workspace, int frame, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -158,6 +246,10 @@ namespace articulus
         detail::algorithm_core::compute_target_jacobian(context, -1, frame, output, reference);
     }
 
+    /**
+     * @overload
+     * @brief Frame Jacobian from a configuration: computes only the support path.
+     */
     template <class T>
     void frame_jacobian(const ModelView<T>& model, Workspace<T>& workspace, const T* q, int frame,
         T* output, ReferenceFrame reference = ReferenceFrame::Local)
@@ -179,6 +271,9 @@ namespace articulus
         detail::algorithm_core::compute_target_jacobian(context, -1, frame, output, reference);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `frame_jacobian(model.view(), ...)`.
+     */
     template <class T>
     void frame_jacobian(const Model<T>& model, Workspace<T>& workspace, int frame, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -189,6 +284,9 @@ namespace articulus
         frame_jacobian(model.view(), workspace, frame, output, reference);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `frame_jacobian(model.view(), ...)`.
+     */
     template <class T>
     void frame_jacobian(const Model<T>& model, Workspace<T>& workspace, const T* q, int frame,
         T* output, ReferenceFrame reference = ReferenceFrame::Local)

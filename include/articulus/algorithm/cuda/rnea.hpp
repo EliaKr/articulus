@@ -1,12 +1,31 @@
 #pragma once
 
-/** @file rnea.hpp @brief CUDA batch inverse dynamics entry points. */
+/**
+ * @file rnea.hpp
+ * @brief CUDA batch inverse dynamics.
+ *
+ * @details Evaluates @f$\tau=\mathrm{RNEA}(q,v,a)@f$ (plus optional body-local external wrenches)
+ * for every robot on the device; the equations are those of `articulus::rnea`.
+ * @see articulus::rnea
+ */
 
 #include <articulus/batch/cuda/batch.hpp>
 
 namespace articulus::cuda
 {
 
+    /**
+     * @brief Compute @f$\tau=\mathrm{RNEA}(q,v,a)@f$ for every environment in `batch`.
+     *
+     * Reads the batch's uploaded `q`, `v`, `a` (and external forces, if set) and writes `tau`
+     * to device storage; fetch it with `Batch::download_tau` or `Batch::tau_data`.
+     *
+     * @param model Device copy of the shared model.
+     * @param batch Device batch; its `tau` output and validity flags are updated.
+     * @layout Coordinate-major, environment-fastest (`x[coordinate * B + env]`).
+     * @impl One thread per robot; see `articulus::cuda::Batch`. Asynchronous on the batch stream.
+     * @complexity @f$O(N_b)@f$ per robot, @f$N_b@f$ bodies.
+     */
     template <class T> inline void rnea(const DeviceModel<T>& model, Batch<T>& batch)
     {
         rnea(model, batch, nullptr);

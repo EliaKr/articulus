@@ -12,8 +12,11 @@ namespace articulus
     /**
      * @brief Small row-major 3-by-3 matrix value type.
      *
-     * `operator()(row, column)` uses zero-based indices. It is the hot-path
-     * rotation representation used by spatial transforms and SO(3).
+     * Nine values stored row-major in `v`; products are written out explicitly (27 multiplies,
+     * no loop) so host and device compilers keep them in registers.
+     * @math `skew(a)` is @f$[a]_\times=\begin{bmatrix}0&-a_z&a_y\\a_z&0&-a_x\\-a_y&a_x&0\end{bmatrix}@f$;
+     * `rotation_x/y/z` are the right-handed elementary rotations; `from_axis_angle` uses Rodrigues'
+     * formula.
      */
     template <class T> struct Mat3
     {
@@ -32,6 +35,7 @@ namespace articulus
 
         ARTICULUS_HD static constexpr Mat3 zero() { return { }; }
 
+        /** @brief Cross-product matrix @f$[a]_\times@f$, so @f$[a]_\times b=a\times b@f$. */
         ARTICULUS_HD static constexpr Mat3 skew(const Vec3<T>& a)
         {
             return { T(0), -a.z, a.y, a.z, T(0), -a.x, -a.y, a.x, T(0) };
@@ -58,6 +62,7 @@ namespace articulus
             return { c, -s, T(0), s, c, T(0), T(0), T(0), T(1) };
         }
 
+        /** @brief Rotation by `angle` about `axis` (normalized internally): Rodrigues' formula. */
         ARTICULUS_HD static Mat3 from_axis_angle(Vec3<T> axis, T angle)
         {
             axis = axis.normalized();
@@ -133,13 +138,16 @@ namespace articulus
             };
         }
 
+        /** @brief Transpose (the inverse for a rotation). */
         ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3 transpose() const
         {
             return { v[0], v[3], v[6], v[1], v[4], v[7], v[2], v[5], v[8] };
         }
 
+        /** @brief Sum of the diagonal, @f$v_0+v_4+v_8@f$. */
         ARTICULUS_HD ARTICULUS_FORCEINLINE T trace() const { return v[0] + v[4] + v[8]; }
 
+        /** @brief Determinant. */
         ARTICULUS_HD ARTICULUS_FORCEINLINE T determinant() const
         {
             return v[0] * (v[4] * v[8] - v[5] * v[7]) - v[1] * (v[3] * v[8] - v[5] * v[6])

@@ -17,6 +17,9 @@ INPUT                 = include/articulus \
                         docs/errors.md \
                         docs/benchmarks.md \
                         docs/crba_performance_investigation.md
+EXAMPLE_PATH          = examples
+IMAGE_PATH            = docs/assets
+HTML_EXTRA_FILES      = docs/articulus_developer_guide.pdf
 FILE_PATTERNS         = *.hpp *.md
 RECURSIVE             = YES
 EXCLUDE               = include/articulus/algorithm/detail
@@ -37,7 +40,7 @@ EXTRACT_STATIC         = NO
 HIDE_UNDOC_MEMBERS     = NO
 HIDE_UNDOC_CLASSES     = NO
 SHOW_INCLUDE_FILES     = YES
-REFERENCES_RELATION    = YES
+REFERENCES_RELATION    = NO
 REFERENCES_LINK_SOURCE = NO
 
 GENERATE_HTML          = YES
@@ -62,3 +65,45 @@ PREDEFINED             = ARTICULUS_HD= \
                          __device__= \
                          __global__= \
                          __forceinline__=
+
+
+# ---- Markdown math, formulas, and graphs -------------------------------------------
+# The Markdown docs use GitHub-style $...$ / $$...$$; the filter turns them into
+# Doxygen formulas. Headers use \f$...\f$ and \f[...\f] directly.
+FILTER_PATTERNS        = *.md=scripts/doxygen/md_math_filter.py
+MARKDOWN_ID_STYLE      = GITHUB
+USE_MATHJAX            = YES
+MATHJAX_VERSION        = MathJax_3
+MATHJAX_FORMAT         = chtml
+FORMULA_MACROFILE      = docs/doxygen/formula_macros.tex
+HAVE_DOT               = YES
+DOT_IMAGE_FORMAT       = svg
+INTERACTIVE_SVG        = NO
+CLASS_GRAPH            = YES
+COLLABORATION_GRAPH    = YES
+UML_LOOK               = YES
+TEMPLATE_RELATIONS     = YES
+INCLUDE_GRAPH          = YES
+INCLUDED_BY_GRAPH      = YES
+GRAPHICAL_HIERARCHY    = YES
+CALL_GRAPH             = NO
+CALLER_GRAPH           = NO
+DOT_GRAPH_MAX_NODES    = 40
+SORT_MEMBER_DOCS       = NO
+SORT_BRIEF_DOCS        = YES
+SHOW_NAMESPACES        = YES
+GENERATE_TODOLIST      = YES
+SEARCHENGINE           = YES
+
+# Structured sections for the API comments (see docs/developers.md, "Documenting the API").
+ALIASES               += "math=\par Mathematical definition^^" \
+                         "frames=\par Frames and conventions^^" \
+                         "impl=\par Implementation notes^^" \
+                         "complexity=\par Complexity^^" \
+                         "hint=\par Hints^^" \
+                         "layout=\par Memory layout^^" \
+                         "failure=\par Failure behaviour^^" \
+                         "guide{1}=\par Reference^^ Developer guide, \1 (<a href=\"articulus_developer_guide.pdf\">PDF</a>)^^"
+
+EXCLUDE_SYMBOLS        = articulus::detail articulus::detail::* articulus::simd::detail \
+                         articulus::simd::detail::* articulus::cuda::detail articulus::cuda::detail::*

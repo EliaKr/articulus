@@ -1,6 +1,14 @@
 #pragma once
 
-/** @file aba_derivatives.hpp @brief CUDA batch analytical ABA derivatives. */
+/**
+ * @file aba_derivatives.hpp
+ * @brief CUDA batch analytical ABA derivatives.
+ *
+ * @details Fused ABA + RNEA-derivative + Minv + chain rule per robot; the chain-rule kernel keeps
+ * a register block of output rows for both matrices. Other results' validity flags are preserved.
+ * @failure Gated by `ARTICULUS_ENABLE_RUNTIME_VALIDATION`; a failing robot's outputs are NaN.
+ * @see articulus::aba_derivatives
+ */
 
 #include <articulus/batch/cuda/batch.hpp>
 
@@ -8,13 +16,17 @@ namespace articulus::cuda
 {
 
     /**
-     * @brief Compute dense \f$\partial a/\partial q\f$, \f$\partial a/\partial v\f$, and \f$\partial a/\partial \tau\f$ per environment.
+     * @brief Compute dense @f$\partial a/\partial q@f$, @f$\partial a/\partial v@f$, and
+     * @f$\partial a/\partial\tau=M^{-1}@f$ per environment.
+     *
+     * Evaluated at the batch's `q`, `v`, `tau` (and external forces); the primal accelerations are
+     * also written, as `aba` would. Read with `Batch::download_aba_derivatives` or the `*_device`
+     * accessors.
+     *
+     * @math @f$\partial a/\partial x=-M^{-1}\,\partial\tau/\partial x\big|_{a=a^{*}}@f$ for
+     * @f$x\in\{q,v\}@f$.
+     * @layout Entry-major, environment-fastest, dense.
      */
-    // da/dq, da/dv and da/dtau (= Minv) for every robot, at the batch's q, v
-    // and tau (and external forces, if set). The primal accelerations are also
-    // written to the batch's acceleration storage, as aba() would. A robot
-    // whose joint-space inertia is not positive gets NaN everywhere. Read the
-    // results with Batch::download_aba_derivatives or the *_device accessors.
     template <class T> inline void aba_derivatives(const DeviceModel<T>& model, Batch<T>& batch)
     {
         aba_derivatives(model, batch, nullptr);

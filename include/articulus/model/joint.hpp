@@ -42,7 +42,20 @@ namespace articulus
 
     } // namespace detail
 
-    /** @brief A zero-DoF joint that contributes an identity motion. */
+    /**
+     * @brief A zero-DoF joint that contributes an identity motion.
+     *
+     * @details
+     * **Joint interface** (shared by every joint type below): `nq()`/`nv()` the configuration and
+     * tangent dimensions; `pose(q)` the joint pose @f$g(q)@f$; `motion(v)` the spatial velocity
+     * @f$Sv@f$; `motion_subspace(k)` the constant column @f$S_k@f$ (angular-first, expressed in
+     * the *body frame*); `integrate`, `difference`, `neutral_configuration` the manifold
+     * operations; and `cast<U>()`. The motion subspace never depends on @f$q@f$ (right
+     * trivialization), which is what makes the analytical derivatives closed-form.
+     *
+     * @math @f$g(q)=\mathbf 1@f$, @f$S=\emptyset@f$. The body is rigidly attached to its parent (its
+     * placement is still applied, so a fixed joint carries a transform but no coordinates).
+     */
     template <class T> struct FixedJoint
     {
         ARTICULUS_HD int nq() const { return 0; }
@@ -63,6 +76,13 @@ namespace articulus
      * The configuration is an unwrapped scalar angle and the tangent is one
      * angular rate. `HingeJoint` is an alias. Optional limits are model
      * metadata and are not enforced by joint operations.
+     *
+     * @math For a unit axis @f$\hat a@f$ (body frame):
+     * @f$g(q)=(\mathrm{Exp}(q\hat a),0)@f$, @f$S=(\hat a,\,0)@f$. Integration adds
+     * (@f$q+v\,dt@f$) without wrapping.
+     * @impl Axis-aligned axes (@f$\pm x,\pm y,\pm z@f$) are detected once at construction and compose
+     * with the fixed placement without building a rotation matrix (12 products instead of 27); the
+     * motion subspace is classified angular-only so dot products use three terms.
      */
     template <class T> struct RevoluteJoint
     {
@@ -126,6 +146,11 @@ namespace articulus
      * Integration and difference wrap the scalar through the SO(2) group, so
      * the representation stays in the principal interval instead of
      * accumulating turns.
+     *
+     * @math Same pose and subspace as a revolute joint, but
+     * @f$q_+=\mathrm{atan2}\bigl(\sin(q+v\,dt),\cos(q+v\,dt)\bigr)\in(-\pi,\pi]@f$ and
+     * @f$\mathrm{difference}(q_1,q_2)=\mathrm{wrap}(q_2-q_1)@f$.
+     * @hint Use for wheels and unlimited joints; a limited joint should be a `RevoluteJoint`.
      */
     template <class T> struct ContinuousRotationJoint
     {
@@ -184,7 +209,13 @@ namespace articulus
 
     template <class T> using HingeJoint = RevoluteJoint<T>;
 
-    /** @brief One-DoF translation along a fixed, normalized axis. */
+    /**
+     * @brief One-DoF translation along a fixed, normalized axis.
+     *
+     * @math @f$g(q)=(\mathbf 1,\,q\hat a)@f$, @f$S=(0,\,\hat a)@f$; the translation is expressed in the
+     * zero frame, so it is rotated by the fixed placement in the motion transform
+     * @f$r={}^{p}r^{\mathrm{tree}}+E^{\mathrm{tree}\,\mathsf T}(q\hat a)@f$.
+     */
     template <class T> struct PrismaticJoint
     {
         Vec3<T> axis { T(1), T(0), T(0) };
@@ -231,6 +262,8 @@ namespace articulus
      * @brief Three independent translations along the joint frame axes.
      *
      * Configuration and tangent layouts are both `(x, y, z)`.
+     *
+     * @math @f$g(q)=(\mathbf 1,\,q)@f$, @f$S=\begin{bmatrix}0\\ \mathbf 1_3\end{bmatrix}@f$.
      */
     template <class T> struct Translation3Joint
     {
@@ -290,9 +323,13 @@ namespace articulus
     /**
      * @brief One-DoF rotation and translation coupled by a screw pitch.
      *
-     * A value of \f$pitch\f$ produces translation
-     * \f$axis\,(pitch\,q)\f$ and tangent linear component
-     * \f$axis\,(pitch\,v)\f$.
+     * A value of @f$pitch@f$ produces translation
+     * @f$axis\,(pitch\,q)@f$ and tangent linear component
+     * @f$axis\,(pitch\,v)@f$.
+     *
+     * @math @f$g(q)=(\mathrm{Exp}(q\hat a),\,h\,q\,\hat a)@f$, @f$S=(\hat a,\,h\hat a)@f$ with pitch
+     * @f$h@f$ (translation per radian). The only built-in joint whose subspace column is
+     * neither purely angular nor purely linear.
      */
     template <class T> struct ScrewJoint
     {
@@ -347,6 +384,9 @@ namespace articulus
      *
      * The flat layout is `(rotation, translation)` for configuration and
      * tangent coordinates.
+     *
+     * @math @f$g(q)=(\mathrm{Exp}(q_1\hat a),\,q_2\hat a)@f$, @f$S=\bigl[(\hat a,0),\,(0,\hat a)\bigr]@f$
+     * (independent columns; the two motions commute because they share an axis).
      */
     template <class T> struct CylindricalJoint
     {
@@ -401,7 +441,11 @@ namespace articulus
         }
     };
 
-    /** @brief Principal-angle SO(2) joint about the local z axis. */
+    /**
+     * @brief Principal-angle SO(2) joint about the local z axis.
+     *
+     * @math @f$g(\theta)=(R_z(\theta),0)@f$, @f$S=(e_z,0)@f$; integration wraps to the principal interval.
+     */
     template <class T> struct SO2Joint
     {
         ARTICULUS_HD int nq() const { return 1; }
@@ -441,8 +485,15 @@ namespace articulus
     /**
      * @brief Three-dimensional rotational joint stored as a unit quaternion.
      *
-     * The configuration layout is \f$(w,x,y,z)\f$ and the tangent layout is
-     * \f$(angular_x,angular_y,angular_z)\f$. `SphericalJoint` is an alias.
+     * The configuration layout is @f$(w,x,y,z)@f$ and the tangent layout is
+     * @f$(angular_x,angular_y,angular_z)@f$. `SphericalJoint` is an alias.
+     *
+     * @math @f$g(q)=(R(q),0)@f$ with @f$R(q)@f$ the rotation matrix of the unit quaternion,
+     * @f$S=\begin{bmatrix}\mathbf 1_3\\0\end{bmatrix}@f$ (right trivialization: the tangent is a
+     * *body-frame* angular velocity). Integration is @f$q\,\mathrm{Exp}_q(\omega\,dt)@f$ and the
+     * difference is the quaternion logarithm of @f$q_1^{-1}q_2@f$.
+     * @hint The angular velocity is expressed in the body frame, unlike a world-frame
+     * angular velocity used by many simulators; convert with @f$R@f$ when interfacing.
      */
     template <class T> struct SO3Joint
     {
@@ -511,8 +562,14 @@ namespace articulus
      * @brief Planar SE(2) joint with a configurable plane basis.
      *
      * The default plane is XY. The configuration layout is
-     * \f$(angle,translation_x,translation_y)\f$ and the tangent layout is
-     * \f$(angular_z,linear_x,linear_y)\f$ in the joint basis.
+     * @f$(angle,translation_x,translation_y)@f$ and the tangent layout is
+     * @f$(angular_z,linear_x,linear_y)@f$ in the joint basis.
+     *
+     * @math @f$g(\theta,x,y)=(R_z(\theta),(x,y,0))@f$ in the plane basis; the exponential is
+     * @f$\mathrm{Exp}(\omega,\rho)=(R(\omega),\,J(\omega)\rho)@f$ with
+     * @f$J(\theta)=\tfrac{\sin\theta}{\theta}\mathbf 1+\tfrac{1-\cos\theta}{\theta}K_2@f$,
+     * @f$K_2=\bigl[\begin{smallmatrix}0&-1\\1&0\end{smallmatrix}\bigr]@f$. Right trivialization:
+     * body-frame linear velocity.
      */
     template <class T> struct SE2Joint
     {
@@ -605,8 +662,16 @@ namespace articulus
      * @brief Free SE(3) joint with quaternion rotation and translation.
      *
      * The configuration layout is
-     * \f$(quaternion[w,x,y,z],translation[3])\f$; the tangent layout is
-     * \f$(angular[3],linear[3])\f$. `FreeJoint` is an alias.
+     * @f$(quaternion[w,x,y,z],translation[3])@f$; the tangent layout is
+     * @f$(angular[3],linear[3])@f$. `FreeJoint` is an alias.
+     *
+     * @math @f$g(q)=(R(q_{0..3}),\,t)@f$, @f$S=\mathbf 1_6@f$. Integration
+     * @f$(R,p)\cdot\bigl(\mathrm{Exp}(\omega dt),\,J_l(\omega dt)\nu\,dt\bigr)@f$ with
+     * @f$(\omega,\nu)@f$ the **body-frame** angular and linear velocity (right trivialization), and
+     * the difference is @f$(\phi,\,J_l(\phi)^{-1}p)@f$ with @f$\phi=\log R@f$.
+     * @hint A floating base is added with `Model::add_free_floating_base`. Its linear velocity is
+     * the velocity of the body origin in body axes, *not* the world-frame velocity of the
+     * origin: @f$\dot p={}^{W}R\,\nu@f$.
      */
     template <class T> struct SE3Joint
     {
@@ -833,6 +898,10 @@ namespace articulus
      * Dispatch is through the closed `JointVariant<T>` visitor. The view is
      * stored in `ModelView` and may be copied into a CUDA device model; it
      * must not outlive the model data it references.
+     *
+     * @impl A closed `std::variant` keeps the model trivially copyable (required for CUDA
+     * upload) and avoids virtual dispatch; hot loops special-case the common revolute/prismatic
+     * alternatives to avoid the out-of-line visit.
      */
     template <class T> struct JointModelView
     {

@@ -3,6 +3,19 @@
 /**
  * @file aba.hpp
  * @brief Packed CPU SIMD articulated-body forward dynamics.
+ *
+ * @details
+ * The scalar ABA (`articulus::aba`) evaluated on `Width` independent robots per pack.
+ *
+ * @failure
+ * Lanes are independent arithmetic, so a robot whose joint-space inertia is not positive does
+ * not stop the pass: its lane is recorded in a mask and its whole acceleration vector is
+ * overwritten with NaN at the end, while every other lane finishes normally. **These checks
+ * are per-call work and run only when `ARTICULUS_ENABLE_RUNTIME_VALIDATION` is on**; with it
+ * off, a non-positive-definite model is a violated precondition (result unspecified). The
+ * batched API never throws for a numerical failure.
+ *
+ * @see articulus::aba
  */
 
 #include <articulus/algorithm/detail/core/aba.hpp>
@@ -48,9 +61,25 @@ namespace articulus::simd
         });
     }
 
-    // The raw workspace entry point retains boundary validation. Batch and
-    // BatchView already validate their storage and ownership when constructed,
-    // so their hot path goes directly through the unchecked implementation.
+    /**
+     * @brief Forward dynamics @f$a=\mathrm{ABA}(q,v,\tau)@f$ for every robot in the batch.
+     *
+     * @param model Shared articulated model.
+     * @param workspace SIMD workspace built for `model` and the batch size.
+     * @param q Configurations, `q[coordinate * batch_size + env]`.
+     * @param v Velocities, same layout as `a`.
+     * @param tau Applied generalized forces, same layout as `a`.
+     * @param external_forces Optional body-local wrenches, `F[body * batch_size + env]`, or
+     * `nullptr`.
+     * @param a Output accelerations, `a[coordinate * batch_size + env]`.
+     *
+     * @math The same elimination as `articulus::aba`: per joint
+     * @f$U=I^AS@f$, @f$D=S^{\mathsf T}U@f$, @f$u=\tau-S^{\mathsf T}p^A@f$, @f$\bar
+     * I^A=I^A-UD^{-1}U^{\mathsf T}@f$,
+     * @f$\bar p^A=p^A+\bar I^Ac+UD^{-1}u@f$ leaves-to-root, then
+     * @f$a=D^{-1}(u-U^{\mathsf T}(XA_p+c))@f$ root-to-leaves.
+     * @layout See `rnea`: coordinate-major/environment-fastest arrays.
+     */
     template <class T, int Width = native_width_v<T>>
     void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const SpatialForce<T>* external_forces, T* a)
@@ -58,6 +87,11 @@ namespace articulus::simd
         aba_impl<true>(model, workspace, q, v, tau, external_forces, a);
     }
 
+    /**
+     * @overload
+     * @brief `aba` on raw batch arrays with an explicit `Workspace` (boundary-validated when
+     * validation is enabled).
+     */
     template <class T, int Width = native_width_v<T>>
     void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, T* a)
@@ -65,6 +99,11 @@ namespace articulus::simd
         aba(model, workspace, q, v, tau, static_cast<const SpatialForce<T>*>(nullptr), a);
     }
 
+    /**
+     * @overload
+     * @brief `aba` on a `Batch`: reads `q`, `v`, `tau`, and the external wrenches from the batch's
+     * own packed storage.
+     */
     template <class T, int Width = native_width_v<T>>
     void aba(const Model<T>& model, Batch<T, Width>& batch)
     {
@@ -73,6 +112,10 @@ namespace articulus::simd
         batch.mark_generalized_accelerations();
     }
 
+    /**
+     * @overload
+     * @brief `aba` on a `BatchView` over caller-owned state (no copy; `q`, `v`, `tau`,).
+     */
     template <class T, int Width = native_width_v<T>>
     void aba(const Model<T>& model, BatchView<T, Width>& batch)
     {

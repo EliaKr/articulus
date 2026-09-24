@@ -25,15 +25,31 @@ namespace articulus::math
 
     } // namespace detail
 
-    // Numerical constants shared by the host and device implementations.
-    // The thresholds are expressed in terms of the scalar's precision instead
-    // of using a double-sized literal for every scalar type.
     /**
      * @brief Shared numerical policy for a scalar type.
      *
      * Manifold branches and validity defaults derive from `T` so float and
-     * double paths do not accidentally share thresholds.
-     */
+     * double paths do not accidentally share thresholds. The constants are shared by the host
+     * and device implementations, and are expressed through the scalar's precision instead of a
+     * double-sized literal for every type.
+     *
+     * @details
+     * | member | value | used for |
+     * | --- | --- | --- |
+     * | `epsilon` | @f$\epsilon@f$ (machine epsilon of `T`) | tolerances, ABA pivot floors (@f$128\epsilon@f$) |
+     * | `sqrt_epsilon` | @f$\sqrt\epsilon@f$ | default configuration-validity tolerance (@f$10\sqrt\epsilon@f$) |
+     * | `small_angle_squared` | @f$\sqrt\epsilon@f$ (compared with @f$\theta^2@f$) | switch to Taylor series in @f$\mathrm{Exp}/\log@f$ and the SO(3)/SE(3) Jacobians |
+     * | `near_pi_squared` | @f$32\epsilon@f$ | near-@f$\pi@f$ branch of the rotation logarithm |
+     * | `finite_difference_step` | @f$\sqrt\epsilon@f$ | default step for numerical checks |
+     *
+     * @hint The small-angle cutoff is on @f$\theta^2@f$, so the Taylor branch is used for
+ * @f$\theta<\epsilon^{1/4}@f$ (about @f$1.2\cdot10^{-4}@f$ in double and @f$1.9\cdot10^{-2}@f$ in
+ * float), where the truncated series is far more accurate than @f$\epsilon@f$ while the direct
+ * formulas would lose about @f$\epsilon/\theta^2@f$. `finite_difference_step` is the optimal step
+ * for a *one-sided* difference; a central difference is more accurate with
+ * @f$h\approx\epsilon^{1/3}@f$ (about @f$6\cdot10^{-6}@f$ in double), while the derivative tests use
+ * the default step with a correspondingly loose tolerance (@f$\sim10^{-5}@f$).
+  */
     template <class T> struct constants
     {
         static constexpr T pi = static_cast<T>(3.141592653589793238462643383279502884L);

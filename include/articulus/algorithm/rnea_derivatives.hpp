@@ -3,6 +3,12 @@
 /**
  * @file rnea_derivatives.hpp
  * @brief Analytical derivatives of recursive Newton--Euler inverse dynamics.
+ *
+ * @details
+ * Closed-form (not finite-difference, not autodiff) derivatives of
+ * @f$\tau=\mathrm{RNEA}(q,v,a)@f$ with respect to configuration and velocity.
+ *
+ * @guide{Section "Analytical derivatives"}
  */
 
 #include <articulus/algorithm/derivative_workspace.hpp>
@@ -56,12 +62,80 @@ namespace articulus
     } // namespace detail
 
     /**
-     * @brief Compute analytical \f$\partial \tau/\partial q\f$ and \f$\partial \tau/\partial v\f$.
+     * @brief Compute analytical @f$\partial\tau/\partial q@f$ and @f$\partial\tau/\partial v@f$.
      *
-     * Outputs are dense row-major \f$n_v\times n_v\f$ matrices. Configuration columns
-     * use the same local tangent layout as `v`; \f$\partial \tau/\partial a=M(q)\f$ from
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param derivatives Derivative scratch paired with `model` (see `DerivativeWorkspace`).
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
+     * @param a Generalized acceleration, length `nv`.
+     * @param external_forces Optional body-frame wrench per body (root included), constant in
+     *        each body's frame; `nullptr` for none.
+     * @param dtau_dq Output @f$n_v\times n_v@f$, row-major: `dtau_dq[row * nv + col]`.
+     * @param dtau_dv Output @f$n_v\times n_v@f$, row-major.
+     *
+     * Outputs are dense row-major @f$n_v\times n_v@f$ matrices. Configuration columns
+     * use the same local tangent layout as `v`; @f$\partial \tau/\partial a=M(q)@f$ from
      * CRBA and is not recomputed here. External wrenches are held constant in
      * their body frames.
+     *
+     * @math
+     * The derivative is taken with respect to the *tangent* coordinate under the right
+     * (body-local) trivialization, @f$q\oplus\varepsilon e_k=q\,\mathrm{Exp}(\varepsilon e_k)@f$,
+     * so the matrix is @f$n_v\times n_v@f$ even when @f$n_q>n_v@f$.
+     *
+     * Work in world axes: @f$s_k@f$ the world column of coordinate @f$k@f$ (body
+     * @f$b(k)@f$, parent body velocity @f$v_{p_k}@f$), @f$f_i@f$ the Newton--Euler force,
+     * @f$F_j@f$ the subtree force sum. A perturbation of @f$q_k@f$ rigidly rotates the subtree
+     * of @f$b(k)@f$; for rigidly attached motions, forces, and inertias
+     * @f$\partial m=s_k\times m@f$, @f$\partial f=s_k\times^{*}f@f$,
+     * @f$\partial I=s_k\times^{*}I-I(s_k\times)@f$. Velocities and accelerations do *not*
+     * rotate rigidly; their defect is
+     * @f[
+     *   \delta v_k=-s_k\times v_{p_k},\quad
+     *   c_{0,k}=-s_k\times a_{p_k}-\delta v_k\times v_{p_k},\quad
+     *   e_k=s_k\times(v_{p_k}+v_{b(k)}) .
+     * @f]
+     * Newton--Euler is equivariant under rigid motions, so
+     * @f$\partial f_i/\partial q_k=s_k\times^{*}f_i+I_ic_{0,k}+C_i\delta v_k@f$ with
+     * @f$C_i=B_i-I_i(v_i\times)@f$, @f$B_ix=x\times^{*}(I_iv_i)+v_i\times^{*}(I_ix)@f$.
+     * In @f$\partial\tau_j=s_j\cdot\partial F_j@f$ the rigid term cancels exactly against
+     * @f$\partial s_j@f$ (because @f$(x\times y)\cdot F=-y\cdot(x\times^{*}F)@f$). With
+     * composite (subtree-summed) matrices @f$I^c_j,\,C^c_j@f$ and
+     * @f$F^I_j=I^c_js_j@f$, @f$G_j=(C^c_j)^{\mathsf T}s_j@f$, for @f$k@f$ at or above @f$j@f$:
+     * @f[
+     *   \frac{\partial\tau_j}{\partial q_k}=F^I_j\cdot c_{0,k}+G_j\cdot\delta v_k,
+     *   \qquad
+     *   \frac{\partial\tau_j}{\partial v_k}=G_j\cdot s_k-F^I_j\cdot e_k ,
+     * @f]
+     * and for @f$k@f$ strictly below @f$j@f$:
+     * @f$\partial\tau_j/\partial q_k=s_j\cdot(I^c_{b(k)}c_{0,k}+C^c_{b(k)}\delta v_k+s_k\times^{*}F_{b(k)})@f$,
+     * @f$\partial\tau_j/\partial v_k=s_j\cdot(C^c_{b(k)}s_k-I^c_{b(k)}e_k)@f$.
+     * Entries between coordinates that are not on a common root path are exactly zero.
+     *
+     * @impl
+     * Two sweeps after the ordinary velocity/acceleration recursions: a forward sweep builds the
+     * world @f$I_i@f$, @f$C_i^{\mathsf T}@f$ and the per-coordinate vectors; a backward
+     * sweep accumulates the composites and writes each structural nonzero with a six-term
+     * dot product (four per "at or above" pair). Nothing is differentiated per (body, column)
+     * pair and the cancelling term is never formed, so there is neither the
+     * @f$O(N_bn_v)@f$ cost nor the round-off of a naive derivation. The public wrapper
+     * zero-fills the outputs first (they are documented dense).
+     *
+     * @complexity @f$O(N_b)@f$ plus one dot product per structurally nonzero entry
+     * (about a quarter of the matrix on fixed-base quadrupeds and humanoids, nearly all of it
+     * on a serial chain).
+     *
+     * @hint
+     * Exact test without finite differences: @f$(\partial\tau/\partial v)\,v=
+     * 2(\mathrm{RNEA}(q,v,a)-\mathrm{RNEA}(q,0,a))@f$ (the bias force is quadratic in @f$v@f$).
+     * For finite-difference checks use central differences on the manifold with
+     * step @f$\approx\epsilon^{1/3}@f$. For forward-dynamics derivatives use
+     * `aba_derivatives`, which is cheaper than combining this call with `mass_matrix_inverse`.
+     *
+     * @see aba_derivatives, mass_matrix_inverse, crba
+     * @guide{Section "Analytical derivatives"}
      */
     template <class T>
     void rnea_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
@@ -83,6 +157,9 @@ namespace articulus
             model, workspace, derivatives, q, v, a, external_forces, dtau_dq, dtau_dv);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `rnea_derivatives(model.view(), ...)`.
+     */
     template <class T>
     void rnea_derivatives(const Model<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
@@ -103,6 +180,10 @@ namespace articulus
             model.view(), workspace, derivatives, q, v, a, external_forces, dtau_dq, dtau_dv);
     }
 
+    /**
+     * @overload
+     * @brief Convenience overload without external forces (`external_forces = nullptr`).
+     */
     template <class T>
     void rnea_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a, T* dtau_dq,
@@ -112,6 +193,9 @@ namespace articulus
             static_cast<const SpatialForce<T>*>(nullptr), dtau_dq, dtau_dv);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `rnea_derivatives(model.view(), ...)`.
+     */
     template <class T>
     void rnea_derivatives(const Model<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a, T* dtau_dq,

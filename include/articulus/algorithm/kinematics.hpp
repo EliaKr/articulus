@@ -7,6 +7,28 @@
  * Body and frame values are cached in the supplied `Workspace`. The cache
  * stores local quantities; `ReferenceFrame::World` changes only the returned
  * axes and preserves the target origin.
+ *
+ * @details
+ * The functions here split kinematics into separately callable passes so a
+ * caller pays only for the scope it needs:
+ *
+ * | pass | computes | cost |
+ * | --- | --- | --- |
+ * | `forward_kinematics` | every body pose | @f$O(N_b)@f$ |
+ * | `update_frames` | every registered frame pose (needs body poses) | @f$O(N_f)@f$ |
+ * | `forward_velocities` / `forward_accelerations` | body spatial velocity / acceleration | @f$O(N_b)@f$ |
+ * | `update_frame_velocities` / `update_frame_accelerations` | all frames' motion | @f$O(N_f)@f$ |
+ * | `frame_velocity` / `frame_acceleration` | one frame (one fixed transform) | @f$O(1)@f$ |
+ *
+ * @frames
+ * A pose @f${}^{P}T_C=({}^{P}R_C,{}^{P}t_C)@f$ maps child coordinates into parent
+ * coordinates, @f${}^{P}x={}^{P}R_C\,{}^{C}x+{}^{P}t_C@f$; @f${}^{P}t_C@f$ is the child
+ * origin expressed in the parent. Spatial vectors are angular-first,
+ * @f$V=(\omega,v)@f$, with @f$v@f$ the velocity of the body-fixed point at the
+ * frame origin. Motion transforms map the other way,
+ * @f${}^{C}V={}^{C}X_P\,{}^{P}V@f$.
+ *
+ * @guide{Sections "Forward kinematics" and "Spatial vector algebra"}
  */
 
 #include <articulus/algorithm/detail/core/kinematics.hpp>
@@ -196,8 +218,43 @@ namespace articulus
      * @param q Configuration array of length `model.nq()`.
      * @param output Optional body-aligned pose output of length `num_bodies()`.
      *
-     * The result is also cached in `workspace.pose`, making it available to
-     * `update_frames`, target-specific velocity queries, and Jacobians.
+     * @math
+     * With the joint pose @f$g_i(q_i)@f$ (identity for a fixed joint) and the fixed
+     * placement @f${}^{p(i)}T_i^{\mathrm{tree}}@f$ of the body frame at zero
+     * configuration,
+     * @f[
+     *   {}^{p(i)}T_i(q_i)={}^{p(i)}T_i^{\mathrm{tree}}\,g_i(q_i),
+     *   \qquad
+     *   {}^{W}T_i={}^{W}T_{p(i)}\;{}^{p(i)}T_i(q_i),
+     *   \qquad {}^{W}T_0=\mathbf 1 .
+     * @f]
+     * Examples: @f$g_{\mathrm{rev}}(q)=(\mathrm{Exp}(q\hat a),0)@f$,
+     * @f$g_{\mathrm{pris}}(q)=(I,q\hat a)@f$, and for a group-valued joint (SO(3),
+     * SE(2), SE(3)) the group element stored in `q`. The translation of
+     * @f${}^{W}T_i@f$ is the origin of body @f$i@f$ in world coordinates.
+     *
+     * The same pass also fills the workspace's local motion transforms
+     * @f${}^{i}X_{p(i)}=X^{J}(q_i)\,{}^{i'}X^{\mathrm{tree}}_{p(i)}@f$ (joint factor on
+     * the left), which velocity, acceleration, Jacobian, and dynamics routines reuse.
+     *
+     * @impl
+     * One increasing loop over bodies (the model guarantees parent index @f$<@f$ child
+     * index), so no recursion or queue is needed. Common joint types compose the
+     * fixed placement and joint rotation directly in spatial-transform form (an
+     * axis-aligned revolute joint costs 12 products instead of a general
+     * matrix product). The result is cached in `workspace.pose` and marks the
+     * body-pose cache valid.
+     *
+     * @complexity @f$O(N_b)@f$.
+     *
+     * @hint
+     * Pass `output = nullptr` to only fill the cache. If you need one target, the
+     * `q`-overloads of the Jacobian and frame-velocity queries compute just the
+     * support path (@f$O(L)@f$ for depth @f$L@f$) and are cheaper than a full pass.
+     * `rnea`/`aba`/`crba` do **not** need this call: they build only the local
+     * transforms they use.
+     *
+     * @see update_frames, forward_frame_kinematics
      */
     template <class T>
     void forward_kinematics(
@@ -216,6 +273,9 @@ namespace articulus
         }
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `forward_kinematics(model.view(), ...)`.
+     */
     template <class T>
     void forward_kinematics(
         const Model<T>& model, Workspace<T>& workspace, const T* q, SE3<T>* output = nullptr)
@@ -229,8 +289,23 @@ namespace articulus
     /**
      * @brief Update registered frame poses from cached body poses.
      *
-     * Call `forward_kinematics` first for a new configuration. This operation
-     * does not recompute body poses and adds no articulated recursion nodes.
+     * @param model Articulated model (owns the frame descriptors).
+     * @param workspace Workspace whose body-pose cache is current.
+     * @param output Optional frame-aligned pose output of length `num_frames()`.
+     *
+     * @math
+     * For a frame @f$F@f$ rigidly attached to body @f$B@f$ with fixed placement
+     * @f${}^{B}T_F@f$,
+     * @f[ {}^{W}T_F={}^{W}T_B\;{}^{B}T_F . @f]
+     *
+     * @pre `forward_kinematics` was called for the current `q` (checked when
+     *      per-call validation is enabled; throws `std::logic_error` otherwise).
+     *
+     * @impl One fixed pose composition per frame; no joint recursion and no body
+     * pose recomputation.
+     * @complexity @f$O(N_f)@f$.
+     * @hint Registered frames are cheap: a frame adds no degree of freedom. Use them
+     * for tool tips, sensors, and contact points instead of extra fixed bodies.
      */
     template <class T>
     void update_frames(const ModelView<T>& model, Workspace<T>& workspace, SE3<T>* output = nullptr)
@@ -247,6 +322,9 @@ namespace articulus
         }
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `update_frames(model.view(), ...)`.
+     */
     template <class T>
     void update_frames(const Model<T>& model, Workspace<T>& workspace, SE3<T>* output = nullptr)
     {
@@ -256,7 +334,13 @@ namespace articulus
         update_frames(model.view(), workspace, output);
     }
 
-    /** @brief Compute body poses and then all registered frame poses. */
+    /**
+     * @brief Compute body poses and then all registered frame poses.
+     *
+     * Convenience composition of `forward_kinematics` and `update_frames`; it is not
+     * a different operation. Prefer the split form when frames are not needed or when
+     * body poses are already cached.
+     */
     template <class T>
     void forward_frame_kinematics(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         SE3<T>* body_output = nullptr, SE3<T>* frame_output = nullptr)
@@ -265,6 +349,9 @@ namespace articulus
         update_frames(model, workspace, frame_output);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `forward_frame_kinematics(model.view(), ...)`.
+     */
     template <class T>
     void forward_frame_kinematics(const Model<T>& model, Workspace<T>& workspace, const T* q,
         SE3<T>* body_output = nullptr, SE3<T>* frame_output = nullptr)
@@ -278,9 +365,36 @@ namespace articulus
     /**
      * @brief Compute all body spatial velocities for `(q, v)`.
      *
-     * The tangent array uses the global `nv` layout. Cached values remain
-     * body-local; a world-reference output rotates components to world axes
-     * without moving the linear component to the world origin.
+     * @param model Articulated model.
+     * @param workspace Scratch; local transforms and body velocities are cached in it.
+     * @param q Configuration, length `nq`.
+     * @param v Tangent (generalized velocity), length `nv`.
+     * @param output Optional body-aligned output of length `num_bodies()`.
+     * @param reference `Local` (body axes) or `World` (world axes, see below).
+     *
+     * @math
+     * With the joint motion subspace @f$S_i@f$ (@f$6\times d_i@f$, constant in the body
+     * frame) and the local motion transform @f${}^{i}X_{p(i)}@f$,
+     * @f[
+     *   {}^{i}V_i={}^{i}X_{p(i)}\,{}^{p(i)}V_{p(i)}+S_iv_i,
+     *   \qquad {}^{0}V_0=0 ,
+     * @f]
+     * and the velocity-product acceleration term (used by acceleration, RNEA, ABA)
+     * @f[ {}^{i}c_i={}^{i}V_i\times(S_iv_i) . @f]
+     * The linear part of @f$V_i@f$ is the velocity of the body-fixed point at the
+     * body origin, expressed in the body axes.
+     *
+     * @frames
+     * `ReferenceFrame::World` rotates both blocks to world axes,
+     * @f$(\,{}^{W}R_i\omega,\;{}^{W}R_iv\,)@f$, but keeps the **body origin** as the
+     * reference point; it does not move the twist to the world origin (that would
+     * add a @f$-t\times\omega@f$ lever-arm term).
+     *
+     * @impl One increasing loop; the cache always stores body-local values and
+     * `reference` only affects the copy written to `output`.
+     * @complexity @f$O(N_b)@f$.
+     * @hint `c_i` must be computed from the *complete* body velocity, not the parent's;
+     * this is why velocities and accelerations are separate passes.
      */
     template <class T>
     void forward_velocities(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
@@ -299,6 +413,9 @@ namespace articulus
         detail::copy_body_velocities(model, workspace, output, reference);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `forward_velocities(model.view(), ...)`.
+     */
     template <class T>
     void forward_velocities(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
@@ -312,7 +429,13 @@ namespace articulus
     /**
      * @brief Propagate cached body velocities to all registered frames.
      *
-     * Body poses and velocities must already correspond to the current state.
+     * @math @f[ {}^{F}V_F={}^{F}X_B\,{}^{B}V_B , @f]
+     * where @f${}^{F}X_B@f$ is the fixed motion transform from the parent body to the
+     * frame; it includes the origin shift, so this is **not** just a rotation of the
+     * six-vector.
+     *
+     * @pre Body poses and velocities correspond to the current state.
+     * @complexity @f$O(N_f)@f$.
      */
     template <class T>
     void update_frame_velocities(const ModelView<T>& model, Workspace<T>& workspace,
@@ -327,6 +450,9 @@ namespace articulus
         detail::copy_frame_velocities(model, workspace, output, reference);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `update_frame_velocities(model.view(), ...)`.
+     */
     template <class T>
     void update_frame_velocities(const Model<T>& model, Workspace<T>& workspace,
         SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
@@ -340,8 +466,11 @@ namespace articulus
     /**
      * @brief Read one frame velocity without populating the all-frame cache.
      *
-     * This target-specific query uses the cached parent-body velocity and one
-     * fixed-frame transform.
+     * @math @f${}^{F}V_F={}^{F}X_B\,{}^{B}V_B@f$ for the requested frame @f$F@f$ only.
+     * @impl Uses the cached parent-body velocity and one fixed-frame transform.
+     * @complexity @f$O(1)@f$ once body velocities are cached.
+     * @hint For a controller that tracks a single end effector this is the right
+     * call; `update_frame_velocities` visits every frame.
      */
     template <class T>
     SpatialMotion<T> frame_velocity(const ModelView<T>& model, const Workspace<T>& workspace,
@@ -360,6 +489,9 @@ namespace articulus
             local, detail::frame_rotation_in_world(model, workspace, frame), reference);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `frame_velocity(model.view(), ...)`.
+     */
     template <class T>
     SpatialMotion<T> frame_velocity(const Model<T>& model, const Workspace<T>& workspace, int frame,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -370,6 +502,14 @@ namespace articulus
         return frame_velocity(model.view(), workspace, frame, reference);
     }
 
+    /**
+     * @brief Compute body velocities and then all registered frame velocities.
+     *
+     * Convenience composition of `forward_velocities` and
+     * `update_frame_velocities` (@f${}^{F}V_F={}^{F}X_B\,{}^{B}V_B@f$); use the
+     * split form when only some of the results are needed.
+     * @complexity @f$O(N_b+N_f)@f$.
+     */
     template <class T>
     void forward_frame_velocities(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, SpatialMotion<T>* body_output = nullptr,
@@ -379,6 +519,9 @@ namespace articulus
         update_frame_velocities(model, workspace, frame_output, reference);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `forward_frame_velocities(model.view(), ...)`.
+     */
     template <class T>
     void forward_frame_velocities(const Model<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, SpatialMotion<T>* body_output = nullptr,
@@ -394,8 +537,21 @@ namespace articulus
     /**
      * @brief Compute all body spatial accelerations for prescribed `(q, v, a)`.
      *
-     * This is a kinematics operation: the fixed root has zero acceleration.
-     * RNEA and ABA use their own gravity-offset root acceleration internally.
+     * @math
+     * @f[
+     *   {}^{i}A_i={}^{i}X_{p(i)}\,{}^{p(i)}A_{p(i)}+S_ia_i+{}^{i}c_i,
+     *   \qquad {}^{0}A_0=0 \ \text{(kinematics)} .
+     * @f]
+     * This is a kinematics operation, so the fixed root has zero acceleration.
+     * RNEA and ABA instead use the gravity-offset root acceleration
+     * @f${}^{0}A_0=(0,-g)@f$ so that gravity needs no separate force term.
+     *
+     * @par Spatial versus classical acceleration
+     * @f$A_i@f$ is the time derivative of the spatial velocity in the moving body
+     * frame. Its linear part is **not** the classical acceleration of the body-fixed
+     * point: the classical acceleration is @f$a_{\mathrm{lin}}+\omega\times v_{\mathrm{lin}}@f$.
+     *
+     * @complexity @f$O(N_b)@f$.
      */
     template <class T>
     void forward_accelerations(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
@@ -416,6 +572,9 @@ namespace articulus
         detail::copy_body_accelerations(model, workspace, output, reference);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `forward_accelerations(model.view(), ...)`.
+     */
     template <class T>
     void forward_accelerations(const Model<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, const T* a, SpatialMotion<T>* output = nullptr,
@@ -430,8 +589,10 @@ namespace articulus
     /**
      * @brief Propagate cached body accelerations to all registered frames.
      *
-     * The fixed frame transform includes the shift from body origin to frame
-     * origin.
+     * @math @f${}^{F}A_F={}^{F}X_B\,{}^{B}A_B@f$. The fixed frame transform includes
+     * the shift from body origin to frame origin, so a frame acceleration cannot be
+     * obtained by rotating the body acceleration alone.
+     * @complexity @f$O(N_f)@f$.
      */
     template <class T>
     void update_frame_accelerations(const ModelView<T>& model, Workspace<T>& workspace,
@@ -446,6 +607,9 @@ namespace articulus
         detail::copy_frame_accelerations(model, workspace, output, reference);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `update_frame_accelerations(model.view(), ...)`.
+     */
     template <class T>
     void update_frame_accelerations(const Model<T>& model, Workspace<T>& workspace,
         SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
@@ -458,6 +622,9 @@ namespace articulus
 
     /**
      * @brief Read one frame acceleration without populating the all-frame cache.
+     *
+     * @math @f${}^{F}A_F={}^{F}X_B\,{}^{B}A_B@f$ for one frame (spatial acceleration).
+     * @complexity @f$O(1)@f$ once body accelerations are cached.
      */
     template <class T>
     SpatialMotion<T> frame_acceleration(const ModelView<T>& model, const Workspace<T>& workspace,
@@ -476,6 +643,9 @@ namespace articulus
             local, detail::frame_rotation_in_world(model, workspace, frame), reference);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `frame_acceleration(model.view(), ...)`.
+     */
     template <class T>
     SpatialMotion<T> frame_acceleration(const Model<T>& model, const Workspace<T>& workspace,
         int frame, ReferenceFrame reference = ReferenceFrame::Local)
@@ -486,6 +656,13 @@ namespace articulus
         return frame_acceleration(model.view(), workspace, frame, reference);
     }
 
+    /**
+     * @brief Compute body accelerations and then all registered frame accelerations.
+     *
+     * Convenience composition of `forward_accelerations` and
+     * `update_frame_accelerations` (@f${}^{F}A_F={}^{F}X_B\,{}^{B}A_B@f$).
+     * @complexity @f$O(N_b+N_f)@f$.
+     */
     template <class T>
     void forward_frame_accelerations(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, const T* a, SpatialMotion<T>* body_output = nullptr,
@@ -495,6 +672,9 @@ namespace articulus
         update_frame_accelerations(model, workspace, frame_output, reference);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `forward_frame_accelerations(model.view(), ...)`.
+     */
     template <class T>
     void forward_frame_accelerations(const Model<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, const T* a, SpatialMotion<T>* body_output = nullptr,

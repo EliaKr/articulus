@@ -3,6 +3,8 @@
 /**
  * @file aba_derivatives.hpp
  * @brief Fused analytical derivatives of articulated-body forward dynamics.
+ *
+ * @guide{Sections "Analytical derivatives" and "Direct inverse mass matrix"}
  */
 
 #include <articulus/algorithm/aba.hpp>
@@ -216,12 +218,63 @@ namespace articulus
     } // namespace detail
 
     /**
-     * @brief Compute analytical \f$\partial a/\partial q\f$, \f$\partial a/\partial v\f$, and
-     * \f$\partial a/\partial \tau\f$.
+     * @brief Compute analytical @f$\partial a/\partial q@f$, @f$\partial a/\partial v@f$, and
+     * @f$\partial a/\partial\tau@f$.
      *
-     * Outputs are dense row-major \f$n_v\times n_v\f$ matrices and \f$\partial a/\partial
-     * \tau=M^{-1}\f$. If `a` is non-null it receives the same acceleration as ABA, from the same
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param derivatives Derivative scratch paired with `model`.
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
+     * @param tau Applied generalized forces, length `nv`.
+     * @param external_forces Optional body-frame wrench per body (constant in body frames), or `nullptr`.
+     * @param ddq_dq Output @f$\partial a/\partial q@f$, @f$n_v\times n_v@f$ row-major.
+     * @param ddq_dv Output @f$\partial a/\partial v@f$, @f$n_v\times n_v@f$ row-major.
+     * @param ddq_dtau Output @f$\partial a/\partial\tau=M^{-1}@f$, @f$n_v\times n_v@f$ row-major.
+     * @param a Optional output for the primal acceleration (as `aba` would return).
+     *
+     * Outputs are dense row-major @f$n_v\times n_v@f$ matrices and @f$\partial a/\partial
+     * \tau=M^{-1}@f$. If `a` is non-null it receives the same acceleration as ABA, from the same
      * fused traversal.
+     *
+     * @math
+     * Forward dynamics is defined implicitly by @f$\mathrm{RNEA}(q,v,a)=\tau@f$; differentiating
+     * (the implicit function theorem, @f$M@f$ invertible) gives
+     * @f[
+     *   \frac{\partial a}{\partial\tau}=M^{-1},\qquad
+     *   \frac{\partial a}{\partial q}=-M^{-1}\frac{\partial\tau}{\partial q}\Big|_{a=a^{*}},\qquad
+     *   \frac{\partial a}{\partial v}=-M^{-1}\frac{\partial\tau}{\partial v}\Big|_{a=a^{*}} .
+     * @f]
+     * The evaluation point matters: @f$\partial\tau/\partial q@f$ depends on the acceleration,
+     * so it is evaluated at the ABA-consistent @f$a^{*}(q,v,\tau)@f$ that this call computes.
+     *
+     * @impl
+     * Fusion: one velocity pass and ABA initialization; ABA backward (keeping
+     * @f$I^A,U,D@f$); ABA forward (keeping @f$v_i,a_i@f$ = @f$a^{*}@f$); the RNEA-derivative
+     * world sweeps with no second velocity/acceleration recursion; the inverse-mass-matrix
+     * passes *consuming* the kept @f$U,D@f$ (no second backward pass); then the chain
+     * rule. Column @f$c@f$ of @f$\partial\tau/\partial x@f$ is nonzero only on the ancestor and
+     * subtree rows of its body, and @f$M^{-1}@f$ is symmetric (its column is its
+     * contiguous row), so the product is a sum of a few scaled rows,
+     * @f$-\sum_{k\in\mathrm{anc}(c)\cup\mathrm{sub}(c)}(\partial\tau/\partial x)_{kc}(M^{-1})_{k,:}@f$,
+     * evaluated for both @f$x=q,v@f$ with shared row loads and register-resident accumulators.
+     * The `dtau` scratch is never zero-filled (only structural entries are read).
+     *
+     * @complexity The RNEA-derivative and inverse costs plus
+     * @f$n_v\sum_c(|\mathrm{anc}(c)|+|\mathrm{sub}(c)|)@f$ fused multiply-adds for the chain rule.
+     *
+     * @failure
+     * Same positivity requirement as `aba`; with `ARTICULUS_ENABLE_RUNTIME_VALIDATION` a
+     * violating model sets `a` and all three matrices to NaN and throws `std::domain_error`
+     * (batched backends do not throw).
+     *
+     * @hint
+     * Calling `aba`, `rnea_derivatives`, and `mass_matrix_inverse` separately is correct but
+     * repeats the kinematics and the articulated backward pass. Check the result with the
+     * exact relation @f$(\partial a/\partial\tau)\,M=\mathbf 1@f$ and finite differences of
+     * `aba` on the manifold.
+     *
+     * @see rnea_derivatives, mass_matrix_inverse, aba
      */
     template <class T>
     void aba_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
@@ -250,6 +303,9 @@ namespace articulus
         }
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `aba_derivatives(model.view(), ...)`.
+     */
     template <class T>
     void aba_derivatives(const Model<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau,
@@ -277,6 +333,10 @@ namespace articulus
         }
     }
 
+    /**
+     * @overload
+     * @brief Convenience overload without external forces (`external_forces = nullptr`).
+     */
     template <class T>
     void aba_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau, T* ddq_dq,
@@ -286,6 +346,9 @@ namespace articulus
             static_cast<const SpatialForce<T>*>(nullptr), ddq_dq, ddq_dv, ddq_dtau, a);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `aba_derivatives(model.view(), ...)`.
+     */
     template <class T>
     void aba_derivatives(const Model<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau, T* ddq_dq,

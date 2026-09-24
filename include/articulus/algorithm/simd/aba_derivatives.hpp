@@ -1,6 +1,20 @@
 #pragma once
 
-/** @file aba_derivatives.hpp @brief Packed CPU SIMD analytical ABA derivatives. */
+/**
+ * @file aba_derivatives.hpp
+ * @brief Packed CPU SIMD analytical ABA derivatives.
+ *
+ * @details
+ * The fused algorithm of `articulus::aba_derivatives` per lane: ABA (keeping @f$I^A,U,D@f$ and
+ * the consistent acceleration @f$a^{*}@f$), the RNEA-derivative sweeps at @f$a^{*}@f$, the inverse
+ * mass matrix from the kept products, and the sparse chain rule
+ * @f$\partial a/\partial x=-M^{-1}\,\partial\tau/\partial x@f$ (@f$x=q,v@f$), whose inner kernel
+ * keeps a block of output rows for both matrices in packed registers.
+ *
+ * @failure As for `aba`: with `ARTICULUS_ENABLE_RUNTIME_VALIDATION` a robot with a non-positive
+ * joint-space inertia gets NaN in the acceleration and all three matrices; nothing throws and
+ * healthy lanes are unaffected.
+ */
 
 #include <articulus/algorithm/detail/core/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
@@ -139,12 +153,28 @@ namespace articulus::simd
         });
     }
 
-    // Analytical derivatives of forward dynamics for every robot: da/dq,
-    // da/dv and da/dtau (= Minv), each dense nv x nv in the batch layout
-    // out[(row * nv + column) * batch_size + environment]. `a`, if non-null,
-    // receives the primal accelerations (as aba() would). Lanes whose
-    // joint-space inertia is not positive come back as NaN. The first call
-    // allocates the derivative scratch.
+    /**
+     * @brief Analytical @f$\partial a/\partial q@f$, @f$\partial a/\partial v@f$, and @f$\partial
+     * a/\partial\tau=M^{-1}@f$ for every robot.
+     *
+     * @param model Shared articulated model.
+     * @param workspace SIMD workspace (derivative scratch allocated on first use).
+     * @param q Configurations, `q[coordinate * batch_size + env]`.
+     * @param v Velocities, same layout as `a`.
+     * @param tau Applied generalized forces, same layout.
+     * @param external_forces Optional body-local wrenches, or `nullptr`.
+     * @param ddq_dq Output @f$\partial a/\partial q@f$, `[(row * nv + column) * batch_size + env]`.
+     * @param ddq_dv Output @f$\partial a/\partial v@f$, same layout.
+     * @param ddq_dtau Output @f$\partial a/\partial\tau=M^{-1}@f$, same layout.
+     * @param a Optional output for the primal accelerations (as `aba` would return).
+     *
+     * @math @f$\partial a/\partial\tau=M^{-1}@f$, @f$\partial a/\partial
+     * x=-M^{-1}\,\partial\tau/\partial x|_{a=a^{*}}@f$ for @f$x\in\{q,v\}@f$, with @f$a^{*}@f$ the
+     * ABA-consistent acceleration computed by this call.
+     * @impl Column @f$c@f$ of @f$\partial\tau/\partial x@f$ is nonzero only on the ancestor and
+     * subtree rows of its body and @f$M^{-1}@f$ is symmetric, so each output column is a sum of a
+     * few scaled contiguous rows.
+     */
     template <class T, int Width = native_width_v<T>>
     void aba_derivatives(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* tau, const SpatialForce<T>* external_forces, T* ddq_dq, T* ddq_dv,
@@ -154,6 +184,11 @@ namespace articulus::simd
             model, workspace, q, v, tau, external_forces, ddq_dq, ddq_dv, ddq_dtau, a);
     }
 
+    /**
+     * @overload
+     * @brief `aba_derivatives` on raw batch arrays with an explicit `Workspace` (boundary-validated
+     * when validation is enabled).
+     */
     template <class T, int Width = native_width_v<T>>
     void aba_derivatives(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* tau, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a = nullptr)
@@ -164,6 +199,11 @@ namespace articulus::simd
 
     // The Batch overloads write the primal accelerations to the batch's own
     // acceleration storage.
+    /**
+     * @overload
+     * @brief `aba_derivatives` on a `Batch`: reads `q`, `v`, `tau`, and the external wrenches;
+     * writes the primal accelerations to the batch storage from the batch's own packed storage.
+     */
     template <class T, int Width = native_width_v<T>>
     void aba_derivatives(
         const Model<T>& model, Batch<T, Width>& batch, T* ddq_dq, T* ddq_dv, T* ddq_dtau)
@@ -174,6 +214,11 @@ namespace articulus::simd
         batch.mark_generalized_accelerations();
     }
 
+    /**
+     * @overload
+     * @brief `aba_derivatives` on a `BatchView` over caller-owned state (no copy; `q`, `v`,
+     * `tau`,).
+     */
     template <class T, int Width = native_width_v<T>>
     void aba_derivatives(
         const Model<T>& model, BatchView<T, Width>& batch, T* ddq_dq, T* ddq_dv, T* ddq_dtau)

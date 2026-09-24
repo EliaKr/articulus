@@ -3,6 +3,22 @@
 /**
  * @file aba.hpp
  * @brief Articulated-body forward dynamics for one robot.
+ *
+ * @details
+ * ABA answers "which accelerations do these forces produce?" without forming or
+ * factoring the dense mass matrix.
+ *
+ * @failure
+ * The joint-space inertia @f$D=S^{\mathsf T}I^AS@f$ of every joint must be positive.
+ * Testing it costs a comparison (or a pivot test) per joint on every call, so like
+ * every other per-call check it runs **only when**
+ * `ARTICULUS_ENABLE_RUNTIME_VALIDATION` is on. With validation on, a rejected
+ * robot's whole output is set to NaN and the single-robot call throws
+ * `std::domain_error` (batched SIMD/CUDA calls never throw). With validation off,
+ * a non-positive-definite model violates a precondition and the result is
+ * unspecified (typically inf/NaN).
+ *
+ * @guide{Section "ABA: articulated-body forward dynamics"}
  */
 
 #include <articulus/algorithm/detail/core/aba.hpp>
@@ -36,9 +52,62 @@ namespace articulus
     /**
      * @brief Compute generalized accelerations from `(q, v, tau)`.
      *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model`.
+     * @param q Configuration, length `nq`.
+     * @param v Generalized velocity, length `nv`.
+     * @param tau Applied generalized forces, length `nv`.
+     * @param external_forces Optional body-frame wrench per body (root included), or `nullptr`.
+     * @param a Output generalized acceleration, length `nv`.
+     *
      * Optional external wrenches are one body-aligned force per body,
      * including the root, expressed in body coordinates. ABA uses articulated
      * elimination and does not form a dense mass matrix.
+     *
+     * @math
+     * Solves @f$M(q)a+h(q,v,g,F^{\mathrm{ext}})=\tau@f$ for @f$a@f$ by eliminating one
+     * joint at a time. Backward pass (leaves first), starting from
+     * @f$I^A_i=I_i@f$, @f$p^A_i=V_i\times^{*}(I_iV_i)-F^{\mathrm{ext}}_i@f$:
+     * @f[
+     *   U=I^AS,\quad D=S^{\mathsf T}U,\quad u=\tau-S^{\mathsf T}p^A,
+     * @f]
+     * @f[
+     *   \bar I^A=I^A-UD^{-1}U^{\mathsf T},\qquad
+     *   \bar p^A=p^A+\bar I^Ac+UD^{-1}u ,
+     * @f]
+     * @f[
+     *   I^A_{p(i)}\mathrel{+}={}^{i}X_{p(i)}^{\mathsf T}\bar I^A_i\,{}^{i}X_{p(i)},\qquad
+     *   p^A_{p(i)}\mathrel{+}={}^{i}X_{p(i)}^{\mathsf T}\bar p^A_i .
+     * @f]
+     * Forward pass (parents first), from @f${}^{0}A_0=(0,-g)@f$:
+     * @f[
+     *   A^{\mathrm{lock}}_i={}^{i}X_{p(i)}A_{p(i)}+c_i,\quad
+     *   a_i=D^{-1}\bigl(u-U^{\mathsf T}A^{\mathrm{lock}}_i\bigr),\quad
+     *   A_i=A^{\mathrm{lock}}_i+S_ia_i .
+     * @f]
+     * The elimination is a Schur complement: @f$\bar I^A@f$ stays positive
+     * semidefinite whenever @f$I^A@f$ is and @f$D>0@f$.
+     *
+     * @impl
+     * One-DoF joints (the common case) use one reciprocal and a rank-one update; multi-DoF
+     * joints (SO(3), SE(3), ...) store a Cholesky factor of @f$D@f$ (a fixed
+     * @f$6\times6@f$ slot per joint) that the forward pass reuses. The articulated inertia
+     * transform exploits the @f$3+3@f$ block structure and preserves symmetry.
+     * `mass_matrix_inverse` and `aba_derivatives` reuse the same backward-pass products.
+     *
+     * @complexity @f$O(N_b)@f$ plus small joint blocks; no dense @f$n_v^3@f$ work.
+     *
+     * @failure
+     * See the file documentation: the positivity check is enabled by
+     * `ARTICULUS_ENABLE_RUNTIME_VALIDATION`; with it, a failing robot's output is all
+     * NaN and this call throws `std::domain_error`.
+     *
+     * @hint
+     * Round trip test: `aba(q, v, rnea(q, v, a))` must return `a`. For a fixed base,
+     * gravity enters through the root acceleration `(0, -g)`; set
+     * `Model::set_gravity` to change it.
+     *
+     * @see rnea, mass_matrix_inverse, aba_derivatives
      */
     template <class T>
     void aba(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,
@@ -55,6 +124,9 @@ namespace articulus
         detail::compute_aba(model, workspace, q, v, tau, external_forces, a);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `aba(model.view(), ...)`.
+     */
     template <class T>
     void aba(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* tau,
         const SpatialForce<T>* external_forces, T* a)
@@ -70,6 +142,10 @@ namespace articulus
         detail::compute_aba(model.view(), workspace, q, v, tau, external_forces, a);
     }
 
+    /**
+     * @overload
+     * @brief Convenience overload without external forces (`external_forces = nullptr`).
+     */
     template <class T>
     void aba(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         const T* tau, T* a)
@@ -77,6 +153,9 @@ namespace articulus
         aba(model, workspace, q, v, tau, static_cast<const SpatialForce<T>*>(nullptr), a);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `aba(model.view(), ...)`.
+     */
     template <class T>
     void aba(
         const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* tau, T* a)

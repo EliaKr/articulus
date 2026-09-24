@@ -10,6 +10,14 @@ namespace articulus
      *
      * `angular` is the angular velocity/acceleration component and `linear`
      * is the linear component. The two parts are expressed in the same frame.
+     *
+     * @math A spatial velocity is @f$V=(\omega,v)@f$ where @f$v@f$ is the velocity of the body-fixed
+     * point that currently coincides with the reference origin. Moving the reference point by
+     * @f$r@f$ changes only the linear part: @f$v'=v+\omega\times r@f$ (equivalently @f$v-r\times\omega@f$).
+     * @f$V@f$ lives in the vector space of motions; forces live in its dual
+     * (`SpatialForce`), and their pairing @f$F\cdot V=n\cdot\omega+f\cdot v@f$ is power.
+     * @hint Acceleration values are *spatial* accelerations (time derivative of @f$V@f$ in the moving
+     * frame); the classical point acceleration is @f$a_{\mathrm{lin}}+\omega\times v_{\mathrm{lin}}@f$.
      */
     template <class T> struct SpatialMotion
     {
@@ -63,6 +71,15 @@ namespace articulus
         return value * scalar;
     }
 
+    /**
+     * @brief Spatial motion cross product (Lie bracket) @f$v\times w@f$.
+     *
+     * @math @f[ v\times w=\begin{bmatrix}\omega_v\times\omega_w\\ \omega_v\times v_w+v_v\times\omega_w\end{bmatrix}. @f]
+     * Velocity-level statement that angular velocity rotates a linear velocity *and* moves the
+     * point at which it is measured. Used for the bias term @f$c=V\times(Sv)@f$ and for all
+     * derivative recursions. The dual operator on forces is `cross_force`; they are related by
+     * @f$(v\times w)\cdot F=-\,w\cdot(v\times^{*}F)@f$.
+     */
     template <class T>
     ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialMotion<T> cross_motion(
         const SpatialMotion<T>& v, const SpatialMotion<T>& w)
@@ -73,15 +90,13 @@ namespace articulus
         };
     }
 
-    // Every joint's motion_subspace() column is, by construction, either
-    // purely angular or purely linear (never both) for every joint type in
-    // this library except ScrewJoint - this holds regardless of the axis
-    // direction, unlike AxisKind (spatial/transform.hpp), which only
-    // recognizes an axis exactly aligned with X/Y/Z. Classifying it once per
-    // column at model-build time lets algorithms that touch a subspace often
-    // (motion_force_dot, SpatialMatrix6::mul) skip the always-zero half
-    // instead of multiplying it out at every call.
-    /** @brief Structural classification used to skip zero spatial components. */
+    /**
+     * @brief Structural classification of a motion-subspace column used to skip zero components.
+     *
+     * Every built-in joint column is purely angular or purely linear (never both) except the
+     * screw joint's coupled column; classifying it once at model-build time lets dot products and
+     * inertia products use only the nonzero half (three-term instead of six-term).
+     */
     enum class SubspaceKind : unsigned char
     {
         AngularOnly,

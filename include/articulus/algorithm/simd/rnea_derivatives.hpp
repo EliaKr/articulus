@@ -1,6 +1,16 @@
 #pragma once
 
-/** @file rnea_derivatives.hpp @brief Packed CPU SIMD analytical RNEA derivatives. */
+/**
+ * @file rnea_derivatives.hpp
+ * @brief Packed CPU SIMD analytical RNEA derivatives.
+ *
+ * @details
+ * Closed-form @f$\partial\tau/\partial q@f$ and @f$\partial\tau/\partial v@f$ (see
+ * `articulus::rnea_derivatives` for the derivation) with one robot per lane. The derivative
+ * scratch (world-frame body matrices and per-coordinate vectors, about @f$0.3\,\mathrm{MB}@f$ per
+ * worker for a humanoid) lives in the `Workspace` and is allocated on the first call; no separate
+ * `DerivativeWorkspace` is needed.
+ */
 
 #include <articulus/algorithm/detail/core/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
@@ -53,13 +63,32 @@ namespace articulus::simd
     }
 
     /**
-     * @brief Compute dense \f$\partial \tau/\partial q\f$ and \f$\partial \tau/\partial v\f$ for every environment.
+     * @brief Compute dense @f$\partial\tau/\partial q@f$ and @f$\partial\tau/\partial v@f$ for
+     * every environment.
+     *
+     * @param model Shared articulated model.
+     * @param workspace SIMD workspace (derivative scratch allocated on first use).
+     * @param q Configurations, `q[coordinate * batch_size + env]`.
+     * @param v Velocities, same layout as `a`.
+     * @param a Accelerations, same layout.
+     * @param external_forces Optional body-local wrenches (constant in each body frame), or
+     * `nullptr`.
+     * @param dtau_dq Output, `dtau_dq[(row * nv + column) * batch_size + env]`, dense.
+     * @param dtau_dv Output, same layout, dense.
      *
      * Matrices use `out[(row * nv + column) * batch_size + environment]`.
      * The first call allocates derivative-only workspace storage.
+     *
+     * @math
+     * With composite world-frame matrices @f$I^c_j,C^c_j@f$ and per-coordinate vectors
+     * @f$c_{0,k},\delta v_k,e_k@f$: for @f$k@f$ at or above @f$j@f$,
+     * @f$\partial\tau_j/\partial q_k=I^c_js_j\cdot c_{0,k}+(C^c_j)^{\mathsf T}s_j\cdot\delta v_k@f$
+     * and
+     * @f$\partial\tau_j/\partial v_k=(C^c_j)^{\mathsf T}s_j\cdot s_k-I^c_js_j\cdot e_k@f$; entries
+     * between coordinates not on a common root path are zero. The derivative is taken on the
+     * manifold (right trivialization).
+     * @hint Outputs are zero-filled for the structural zeros (they are documented dense).
      */
-    // dtau[(row * nv + column) * batch_size + environment] (see crba()). The
-    // first call allocates the derivative scratch.
     template <class T, int Width = native_width_v<T>>
     void rnea_derivatives(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv)
@@ -67,6 +96,11 @@ namespace articulus::simd
         rnea_derivatives_impl<true>(model, workspace, q, v, a, external_forces, dtau_dq, dtau_dv);
     }
 
+    /**
+     * @overload
+     * @brief `rnea_derivatives` on raw batch arrays with an explicit `Workspace`
+     * (boundary-validated when validation is enabled).
+     */
     template <class T, int Width = native_width_v<T>>
     void rnea_derivatives(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, T* dtau_dq, T* dtau_dv)
@@ -75,6 +109,11 @@ namespace articulus::simd
             dtau_dq, dtau_dv);
     }
 
+    /**
+     * @overload
+     * @brief `rnea_derivatives` on a `Batch`: reads `q`, `v`, `a`, and the external wrenches from
+     * the batch's own packed storage.
+     */
     template <class T, int Width = native_width_v<T>>
     void rnea_derivatives(const Model<T>& model, Batch<T, Width>& batch, T* dtau_dq, T* dtau_dv)
     {
@@ -82,6 +121,10 @@ namespace articulus::simd
             batch.a_data(), batch.external_forces_data(), dtau_dq, dtau_dv);
     }
 
+    /**
+     * @overload
+     * @brief `rnea_derivatives` on a `BatchView` over caller-owned state (no copy; `q`, `v`, `a`,).
+     */
     template <class T, int Width = native_width_v<T>>
     void rnea_derivatives(const Model<T>& model, BatchView<T, Width>& batch, T* dtau_dq, T* dtau_dv)
     {

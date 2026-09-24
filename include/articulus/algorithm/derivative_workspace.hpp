@@ -18,6 +18,21 @@ namespace articulus
      * Kept separate from `Workspace<T>` so ordinary RNEA, ABA, and CRBA calls
      * do not pay for derivative-only storage. Construct once per model and
      * reuse; derivative outputs are dense row-major matrices.
+     *
+     * @impl
+     * Holds the world-frame quantities of the derivative recursions
+     * (see `rnea_derivatives`): per body the world velocity and acceleration, the
+     * world inertia @f$I_i@f$ and @f$C_i^{\mathsf T}@f$ (which become *subtree sums*
+     * after the backward sweep), and per velocity coordinate the vectors
+     * @f$c_{0,k},\ \delta v_k,\ e_k@f$; plus two @f$n_v\times n_v@f$ matrices used by
+     * `aba_derivatives` for @f$\partial\tau/\partial q@f$ and @f$\partial\tau/\partial v@f$.
+     * Total size is about @f$(2\cdot 6+2\cdot36)N_b+18n_v+2n_v^2@f$ scalars.
+     *
+     * @hint
+     * Not thread safe: use one `DerivativeWorkspace` (and one `Workspace`) per concurrent
+     * call. It must be paired with the model it was constructed from; mismatches are
+     * detected when per-call validation is enabled. The SIMD and CUDA backends do not need
+     * one: they allocate equivalent scratch lazily inside their workspace/batch.
      */
     template <class T> struct DerivativeWorkspace
     {

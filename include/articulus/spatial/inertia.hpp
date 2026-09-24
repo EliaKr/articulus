@@ -12,13 +12,23 @@
 namespace articulus
 {
 
-    // Spatial inertia is stored as mass, center of mass in the body frame, and
-    // rotational inertia about the center of mass expressed in that frame.
     /**
      * @brief Physical rigid-body inertia parameterized by mass, center, and COM inertia.
      *
      * The representation is compact for model storage. General articulated
      * six-by-six operators use `SpatialMatrix6` in the ABA workspace.
+     *
+     * @math A body of mass @f$m@f$, center of mass @f$c@f$ and rotational inertia @f$I_C@f$ about the
+     * COM (all in the body frame) has, about the body origin,
+     * @f[
+     *   I_O=I_C-m[c]_\times^2=I_C+m(\|c\|^2\mathbf 1-cc^{\mathsf T}),
+     *   \qquad
+     *   I^{\mathrm{sp}}=\begin{bmatrix}I_O&m[c]_\times\\-m[c]_\times&m\mathbf 1\end{bmatrix},
+     * @f]
+     * and acts on a spatial acceleration @f$A=(\alpha,a)@f$ as
+     * @f$IA=(I_C\alpha+c\times f,\ f)@f$ with @f$f=m(a-c\times\alpha)@f$.
+     * @impl Storing @f$(m,c,I_C)@f$ (13 scalars) keeps composite-inertia merging in physical form
+     * (parallel-axis theorem) without a dense @f$6\times6@f$ per body.
      */
     template <class T> struct SpatialInertia
     {
@@ -26,12 +36,16 @@ namespace articulus
         Vec3<T> center { };
         Mat3<T> inertia_com { };
 
+        /** @brief Build from mass, center of mass, and rotational inertia about the COM (body frame). */
         ARTICULUS_HD static SpatialInertia from_com(
             T mass_, const Vec3<T>& center_, const Mat3<T>& inertia_com_)
         {
             return { mass_, center_, inertia_com_ };
         }
 
+        /**
+         * @brief Rotational inertia about the body origin, @f$I_O=I_C+m(\|c\|^2\mathbf 1-cc^{\mathsf T})@f$ (parallel-axis theorem).
+         */
         ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3<T> inertia_origin() const
         {
             const T x = center.x;
@@ -45,22 +59,31 @@ namespace articulus
                 inertia_com.v[8] + m * (x * x + y * y) };
         }
 
+        /**
+         * @brief Apply the inertia to a spatial acceleration: @f$F=IA@f$.
+         *
+         * @math @f$f=m(a-c\times\alpha)@f$, @f$n=I_C\alpha+c\times f@f$.
+         */
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> mul(const SpatialMotion<T>& a) const
         {
             const Vec3<T> force = (a.linear - center.cross(a.angular)) * mass;
             return { inertia_com * a.angular + center.cross(force), force };
         }
 
+        /** @brief Spatial momentum @f$h=IV@f$ of a spatial velocity (same formula as `mul`). */
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> momentum(const SpatialMotion<T>& v) const
         {
             const Vec3<T> force = (v.linear - center.cross(v.angular)) * mass;
             return { inertia_com * v.angular + center.cross(force), force };
         }
 
-        // Transform this physical rigid-body inertia through an Xup transform
-        // into the parent frame.  Unlike the general 6x6 operator used by
-        // ABA, a composite CRBA inertia remains a physical inertia, so its
-        // mass, center, and 3x3 COM inertia are sufficient.
+        /**
+         * @brief Transform this physical inertia through a motion transform into the parent frame.
+         *
+         * @math @f$m'=m@f$, @f$c'=r+E^{\mathsf T}c@f$, @f$I_C'=E^{\mathsf T}I_CE@f$ (a rotation of the
+         * COM inertia; no parallel-axis term because it is still about the COM). Unlike the general
+         * @f$6\times6@f$ operator used by ABA, a composite inertia remains physical.
+         */
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialInertia transform_to_parent(
             const SpatialTransform<T>& X) const
         {
@@ -68,11 +91,17 @@ namespace articulus
             return { mass, X.r + Et * center, (Et * inertia_com) * X.E };
         }
 
-        // *this += child.transform_to_parent(X), fused: the child's COM
-        // inertia is rotated once (exploiting its symmetry) and merged with
-        // the parallel-axis theorem directly in COM form, instead of
-        // materializing the transformed child and then converting both
-        // operands to origin-referenced inertias and back.
+        /**
+         * @brief `*this += child.transform_to_parent(X)`, fused.
+         *
+         * The child's COM inertia is rotated once (exploiting its symmetry) and merged with the
+         * parallel-axis theorem directly in COM form, instead of materializing the transformed child
+         * and converting both operands to origin-referenced inertias and back.
+         *
+         * @math With reduced mass @f$\mu=\tfrac{m_1m_2}{m_1+m_2}@f$ and center offset @f$d@f$:
+         * @f$I_C\mathrel{+}=E^{\mathsf T}I_2E+\mu(\|d\|^2\mathbf 1-dd^{\mathsf T})@f$, and the new COM is the
+         * mass-weighted mean.
+         */
         ARTICULUS_HD ARTICULUS_FORCEINLINE void add_transformed_child(
             const SpatialInertia& child, const SpatialTransform<T>& X)
         {
@@ -131,9 +160,12 @@ namespace articulus
             mass = total_mass;
         }
 
-        // Add two physical inertias using their COM representation.  Keeping
-        // CRBA's composite-inertia pass in this compact representation avoids
-        // materializing a dense 6x6 matrix for every body.
+        /**
+         * @brief Add two physical inertias expressed in the same frame (mass, COM, and inertia combine).
+         *
+         * Adds first moments and origin inertias and re-expresses the sum about the new COM; keeping
+         * the composite-inertia pass in this compact representation avoids a dense @f$6\times6@f$ per body.
+         */
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialInertia& operator+=(const SpatialInertia& other)
         {
             const T total_mass = mass + other.mass;

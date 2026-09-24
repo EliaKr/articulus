@@ -1,6 +1,14 @@
 #pragma once
 
-/** @file rnea_derivatives.hpp @brief CUDA batch analytical RNEA derivatives. */
+/**
+ * @file rnea_derivatives.hpp
+ * @brief CUDA batch analytical RNEA derivatives.
+ *
+ * @details Closed-form @f$\partial\tau/\partial q@f$ and @f$\partial\tau/\partial v@f$
+ * (right-trivialized tangent), evaluated per robot by the shared core; the derivative scratch is
+ * allocated (zero-initialized) on the first call.
+ * @see articulus::rnea_derivatives
+ */
 
 #include <articulus/batch/cuda/batch.hpp>
 
@@ -8,12 +16,21 @@ namespace articulus::cuda
 {
 
     /**
-     * @brief Compute dense \f$\partial \tau/\partial q\f$ and \f$\partial \tau/\partial v\f$ for every environment.
+     * @brief Compute dense @f$\partial\tau/\partial q@f$ and @f$\partial\tau/\partial v@f$ for
+     * every environment.
+     *
+     * Evaluated at the batch's `q`, `v`, `a` (and external forces, if set). Read with
+     * `Batch::download_rnea_derivatives` or `Batch::dtau_dq_device` / `dtau_dv_device`.
+     *
+     * @math @f$\partial\tau_j/\partial q_k=I^c_js_j\cdot c_{0,k}+(C^c_j)^{\mathsf T}s_j\cdot\delta
+     * v_k@f$,
+     * @f$\partial\tau_j/\partial v_k=(C^c_j)^{\mathsf T}s_j\cdot s_k-I^c_js_j\cdot e_k@f$ for
+     * @f$k@f$ on the root path of
+     * @f$j@f$'s subtree relation; zero otherwise.
+     * @layout Entry-major, environment-fastest, dense.
+     * @hint The exact identity @f$(\partial\tau/\partial
+     * v)\,v=2(\mathrm{RNEA}(q,v,a)-\mathrm{RNEA}(q,0,a))@f$ is a handy test.
      */
-    // dtau/dq and dtau/dv for every robot in the batch, at the batch's q, v
-    // and a (and external forces, if set). Dense nv x nv per robot in the
-    // usual entry-major, environment-fastest layout; read them with
-    // Batch::download_rnea_derivatives or Batch::dtau_dq_device / dtau_dv_device.
     template <class T> inline void rnea_derivatives(const DeviceModel<T>& model, Batch<T>& batch)
     {
         rnea_derivatives(model, batch, nullptr);

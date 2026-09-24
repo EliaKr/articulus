@@ -345,11 +345,12 @@ identity and are required for float, SIMD, and CUDA agreement.
 
 For body $i$, let $p(i)$ denote its parent body. The motion transform
 $ {}^{i}\!X_{p(i)}$ maps parent-body motion components into child-body
-components. The fixed transform and joint pose produce:
+components. The fixed placement and the joint motion compose as follows, where $i'$ is the
+body frame at zero joint configuration:
 
 $$
 {}^{i}\!X_{p(i)}
-  = {}^{i}\!X_{p(i)}^{tree}\,{}^{i}\!X_{p(i)}^{J}(q_i),
+  = {}^{i}\!X^{J}_{i'}(q_i)\,{}^{i'}\!X_{p(i)}^{tree},
 $$
 $$
 {}^{i}\!V_i={}^{i}\!X_{p(i)}\,{}^{p(i)}\!V_{p(i)}
@@ -793,6 +794,27 @@ artifact. The API reference includes public headers and the Markdown guides;
 private `detail` headers are excluded from the navigation. Doxygen is the
 lowest-friction generator for this C++17, template-heavy header API because it
 can consume comments without requiring a separate binding layer.
+
+### 14.1 Documenting the API
+
+The Doxyfile defines aliases so every algorithm entry point carries the same
+sections. Use them in this order after the `@brief`/`@param` block:
+
+| Alias | Content |
+| --- | --- |
+| `@math` | The equations the routine evaluates (Doxygen `\f$..\f$` / `\f[..\f]`). |
+| `@frames` | Frame, sign, and coordinate conventions of inputs and outputs. |
+| `@impl` | Short implementation notes: pass structure, scratch, why a fast path is valid. |
+| `@complexity` | Cost in bodies, `nv`, and depth. |
+| `@hint` | Practical advice: preconditions, when to prefer another routine. |
+| `@layout` | Array shapes and strides (e.g. coordinate-major/environment-fastest). |
+| `@failure` | What happens on singular input; note what is gated by `ARTICULUS_ENABLE_RUNTIME_VALIDATION`. |
+| `@guide{anchor}` | Link to the matching section of the developer guide PDF. |
+
+Backend overloads (SIMD/CUDA) should carry the layout and failure notes and
+point to the scalar routine with `@see` for the derivation instead of
+repeating it. Markdown files may use GitHub `$...$` math; the filter in
+`scripts/doxygen/md_math_filter.py` converts it for Doxygen.
 
 Math has two deliberately different delimiter conventions. GitHub-compatible
 Markdown uses `$...$` for inline expressions and `$$...$$` for display

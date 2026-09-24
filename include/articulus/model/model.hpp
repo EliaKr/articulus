@@ -160,6 +160,48 @@ namespace articulus
      * model has been created, do not mutate the model's topology.
      *
      * @tparam T Scalar type, normally `float` or `double`.
+     *
+     * @details
+     * The model is *immutable algorithm metadata*: everything independent of
+     * @f$q,v,a,\tau@f$. Values that change during a call live in the `Workspace`.
+     *
+     * @par Structure and invariants
+     * - Body @f$0@f$ is the fixed universe and has no parent; every other parent index is
+     *   smaller than its child's, so a forward recursion is an increasing loop and a
+     *   backward recursion a decreasing loop.
+     * - Body @f$i@f$ owns a joint (possibly fixed), a fixed placement
+     *   @f${}^{p(i)}T_i^{\mathrm{tree}}@f$ of its frame at zero configuration, and a link
+     *   inertia given by mass @f$m@f$, center of mass @f$c@f$ and rotational inertia
+     *   @f$I_C@f$ about the center (all in the body frame).
+     * - The body frame **is the joint frame**: the joint axis/pivot, the placement and
+     *   the inertia are all expressed in it.
+     * - `q_index(i)` / `v_index(i)` give the joint's offsets into the flat configuration
+     *   (@f$n_q@f$) and tangent (@f$n_v@f$) arrays, `-1` for fixed joints; offsets are
+     *   contiguous in insertion order.
+     * - Registered *frames* are extra fixed coordinate systems on a body; they add no
+     *   degrees of freedom.
+     *
+     * @math
+     * Fixed placement and joint compose as
+     * @f${}^{p(i)}T_i(q_i)={}^{p(i)}T_i^{\mathrm{tree}}\,g_i(q_i)@f$; the corresponding
+     * motion transform used by the dynamics is
+     * @f${}^{i}X_{p(i)}={}^{i}X^{J}_{i'}(q_i)\,{}^{i'}X^{\mathrm{tree}}_{p(i)}@f$.
+     *
+     * @impl
+     * Adding a body precomputes what the hot loops need so they never recompute it: coordinate
+     * offsets, the parent's offset/dimension, the joint's motion-subspace columns and their
+     * sparsity kind (angular-only / linear-only / general, used to halve dot products), the
+     * @f$6\times6@f$ inertia matrix, per-body ancestor coordinate lists (root path, own
+     * columns last), and a per-body floor on the joint-space inertia
+     * @f$128\,\epsilon\cdot(\text{bound on the unreduced subtree inertia})@f$ used by ABA's
+     * positivity check.
+     *
+     * @failure Structural errors always throw (`std::logic_error` for a second root,
+     * `std::out_of_range` for an invalid parent, `std::invalid_argument` for duplicate/empty
+     * names, non-finite gravity, or invalid limits); a rejected call leaves the model unchanged.
+     *
+     * @hint Build large models once and share them; `Model::cast<U>()` produces a model in another
+     * scalar type (e.g. `float` for CUDA batches) with identical topology.
      */
     template <class T> class Model
     {
@@ -206,9 +248,28 @@ namespace articulus
         /**
          * @brief Append a body with an owning joint model.
          *
+         * @param name Unique, non-empty body name.
+         * @param parent Index of an already-added parent body.
+         * @param joint Joint that connects the new body to its parent.
+         * @param child_to_parent_at_zero Pose @f${}^{p}T_i^{\mathrm{tree}}@f$ of the new body's
+         *        frame relative to the parent frame when the joint coordinates are zero.
+         * @param inertia Link inertia (mass, COM in the body frame, rotational inertia about the COM).
+         * @param joint_info Optional name, limits, damping, friction, and effort metadata.
+         * @return The new body's index.
+         * @throws std::out_of_range If `parent` is not an existing body.
+         * @throws std::invalid_argument For a duplicate/empty name or invalid joint metadata.
+         *
          * `child_to_parent_at_zero` is the body's pose relative to its parent
          * before the joint coordinates are applied. The parent must already be
          * present, so body indices are topologically ordered.
+         *
+         * @math The joint acts *after* the placement: @f${}^{p}T_i(q)={}^{p}T_i^{\mathrm{tree}}\,g_i(q)@f$,
+         * with e.g. @f$g_{\mathrm{rev}}(q)=(\mathrm{Exp}(q\hat a),0)@f$ for a revolute joint about the
+         * unit axis @f$\hat a@f$ *in the body frame*. For a URDF-style joint the body frame is
+         * the child-link frame at the joint origin.
+         * @hint Inertias must satisfy the physical triangle inequalities and the joint-space inertia
+         * of every actuated joint must be positive; a massless body on an actuated joint makes
+         * ABA/`mass_matrix_inverse` ill-posed (detected when validation is enabled).
          */
         int add_body(std::string name, int parent, const JointModel<T>& joint,
             const SE3<T>& child_to_parent_at_zero,
@@ -279,6 +340,11 @@ namespace articulus
          *
          * The frame adds no coordinates or articulated body. The transform is
          * the frame pose relative to the parent body at every configuration.
+         *
+         * @math @f${}^{W}T_F={}^{W}T_B\,{}^{B}T_F@f$; velocities and accelerations of the frame follow from
+         * the fixed motion transform, @f${}^{F}V_F={}^{F}X_B\,{}^{B}V_B@f$.
+         * @hint Use frames for end effectors, sensors, and contact points; they are cheaper than bodies
+         * and are queried individually (`frame_velocity`, `frame_jacobian`) in @f$O(1)@f$/@f$O(L)@f$.
          */
         int add_frame(
             std::string name, int parent_body, const SE3<T>& frame_to_body = SE3<T>::identity())
@@ -310,8 +376,11 @@ namespace articulus
             return it->second;
         }
 
+        /** @brief Parent body index of every body (`-1` for the universe). */
         const std::vector<std::int32_t>& parent() const { return parent_; }
+        /** @brief Non-owning joint description of every body (variant of the concrete joint types). */
         const std::vector<JointModelView<T>>& joint_models() const { return joint_models_; }
+        /** @brief Name, limits, damping, friction, and effort metadata of every body's joint. */
         const std::vector<JointInfo<T>>& joint_info() const { return joint_info_; }
 
         const JointInfo<T>& joint_info(int body) const
@@ -322,32 +391,52 @@ namespace articulus
             return joint_info_[body];
         }
 
+        /** @brief Fixed motion transform @f${}^{i'}X^{\mathrm{tree}}_{p(i)}@f$ of every body at zero configuration. */
         const std::vector<SpatialTransform<T>>& Xtree() const { return Xtree_; }
+        /** @brief Link inertia of every body: mass, COM, and rotational inertia about the COM, in the body frame. */
         const std::vector<SpatialInertia<T>>& inertia() const { return inertia_; }
+        /** @brief Offset of each joint in the flat configuration `q` (`-1` for fixed joints). */
         const std::vector<std::int32_t>& q_index() const { return q_index_; }
+        /** @brief Offset of each joint in the flat tangent arrays `v`, `a`, `tau` (`-1` for fixed joints). */
         const std::vector<std::int32_t>& v_index() const { return v_index_; }
+        /** @brief Each body's parent's `v` offset (precomputed to avoid a dependent load in hot loops). */
         const std::vector<std::int32_t>& parent_v_index() const { return parent_v_index_; }
+        /** @brief Each body's parent's tangent dimension (0 for the root). */
         const std::vector<std::int32_t>& parent_dimension() const { return parent_dimension_; }
 
+        /** @brief CSR offsets into `ancestor_columns()`: body `i` owns `[offset[i], offset[i+1])`. */
         const std::vector<std::int32_t>& ancestor_column_offset() const
         {
             return ancestor_column_offset_;
         }
 
+        /** @brief Tangent coordinates on every body's root path (own columns last); the structural sparsity of CRBA and the derivatives. */
         const std::vector<std::int32_t>& ancestor_columns() const { return ancestor_columns_; }
 
+        /** @brief Per (body, column) classification of the motion subspace (angular-only, linear-only, general), used to shorten dot products. */
         const std::vector<SubspaceKind>& joint_subspace_kind() const
         {
             return joint_subspace_kind_;
         }
 
+        /** @brief Lower position limit per configuration coordinate (`-max` when unbounded). */
         const std::vector<T>& lower_q_limits() const { return lower_q_limits_; }
+        /** @brief Upper position limit per configuration coordinate (`+max` when unbounded). */
         const std::vector<T>& upper_q_limits() const { return upper_q_limits_; }
+        /** @brief Velocity limit per tangent coordinate (`+max` when unbounded). */
         const std::vector<T>& velocity_limits() const { return velocity_limits_; }
+        /** @brief Effort limit per tangent coordinate (`+max` when unbounded). */
         const std::vector<T>& effort_limits() const { return effort_limits_; }
+        /** @brief Registered frames: parent body and fixed transform. */
         const std::vector<FrameModelView<T>>& frames() const { return frames_; }
+        /** @brief World gravity vector (default @f$(0,0,-9.81)@f$). */
         const Vec3<T>& gravity() const { return gravity_; }
 
+        /**
+         * @brief Non-owning view for algorithms, SIMD/CUDA uploads, and device code.
+         *
+         * The view is valid only while this model's storage is alive and unmoved.
+         */
         ModelView<T> view() const
         {
             return {
@@ -381,14 +470,23 @@ namespace articulus
             };
         }
 
-        /** @brief Per-body numerical lower bound used to reject singular ABA blocks. */
+        /**
+         * @brief Per-body numerical lower bound used to reject singular ABA blocks.
+         *
+         * @math For a joint with subspace columns @f$(w_c,v_c)@f$ the floor is
+         * @f$128\,\epsilon\max_c\bigl(\|w_c\|^2A+2\|w_c\|\|v_c\|G+\|v_c\|^2L\bigr)@f$ with
+         * @f$A=\sum_j\mathrm{tr}(I_j)+m_j(d_{ij}+\|c_j\|)^2@f$, @f$G=\sum_jm_j(d_{ij}+\|c_j\|)@f$,
+         * @f$L=\sum_jm_j@f$ over the body's subtree (@f$d_{ij}@f$ the sum of fixed link offsets on the
+         * path). It scales with the subtree, so a light finger link is valid in float while a
+         * singular model is rejected at any magnitude.
+         */
         const std::vector<T>& joint_inertia_tolerance() const { return joint_inertia_tolerance_; }
 
         /**
          * @brief Write each joint's identity/zero configuration.
          *
          * Group-valued joints use a valid identity representation, such as a
-         * unit quaternion, rather than an all-zero quaternion.
+         * unit quaternion, rather than an all-zero quaternion. Position limits are ignored.
          */
         void zero_configuration(T* q) const
         {

@@ -2,7 +2,9 @@
 
 /**
  * @file mass_matrix_inverse.hpp
- * @brief Direct articulated-body computation of \f$M(q)^{-1}\f$.
+ * @brief Dense inverse of the joint-space mass matrix without a dense solve.
+ *
+ * @guide{Section "Direct inverse mass matrix"}
  */
 
 #include <articulus/algorithm/detail/core/mass_matrix_inverse.hpp>
@@ -65,11 +67,57 @@ namespace articulus
     } // namespace detail
 
     /**
-     * @brief Compute the dense row-major inverse mass matrix \f$M(q)^{-1}\f$.
+     * @brief Compute the dense row-major inverse mass matrix @f$M(q)^{-1}@f$.
+     *
+     * @param model Articulated model.
+     * @param workspace Scratch paired with `model` (Minv scratch is preallocated by the workspace).
+     * @param q Configuration, length `nq`.
+     * @param Minv Output, `nv * nv` entries, row-major, symmetric, fully written.
      *
      * The result has `model.nv()` rows and columns and uses a dedicated
      * articulated-body recursion rather than factoring a separately formed
      * CRBA matrix.
+     *
+     * @math
+     * Applying @f$M^{-1}@f$ to a unit vector @f$e_c@f$ is one ABA run with velocity,
+     * gravity, and external terms set to zero. With body @f$i@f$'s ABA products
+     * @f$U_i,D_i@f$ this gives, per column @f$c@f$,
+     * @f[
+     *   (M^{-1})_{ic}=\underbrace{D_i^{-1}\bigl(\delta_{c\in i}e_c-S_i^{\mathsf T}G_i^{(c)}\bigr)}_{\text{backward}}
+     *   -\underbrace{D_i^{-1}U_i^{\mathsf T}\,{}^{i}X_{p(i)}A^{(c)}_{p(i)}}_{\text{forward correction}},
+     * @f]
+     * where @f$G_i^{(c)}@f$ is the bias force accumulated from the subtree containing
+     * @f$c@f$ and @f$A^{(c)}_{p(i)}=\;{}^{p}X A^{(c)}_{p(p)}+S_p(M^{-1})_{pc}@f$ the
+     * acceleration of the parent due to @f$e_c@f$. The backward part is a
+     * leaves-to-root pass; the forward correction couples bodies that merely share
+     * an ancestor joint. Consequently, unlike @f$M@f$ (nonzero only between
+     * ancestor/descendant pairs), @f$M^{-1}@f$ has fill-in between sibling subtrees; only
+     * bodies in different subtrees of the fixed universe are exactly decoupled.
+     *
+     * @impl
+     * Position-only ABA backward pass (no velocity, bias, or @f$\tau@f$ work), then
+     * three passes in world axes so no per-(body, column) frame transform is
+     * needed: (1) world transforms and world @f$U,\,UD^{-1}@f$; (2) leaves to root:
+     * own block plus subtree columns, child blocks added contiguously into the
+     * parent's block; (3) root to leaves: the ancestor correction using a dense
+     * `njoints x nv` scratch. Only the upper triangle is computed; the lower triangle
+     * is mirrored at the end. Zero-DoF (fixed) bodies pass their parent's state
+     * through unchanged.
+     *
+     * @complexity @f$O(\sum_i|\mathrm{subcols}(i)|+N_bn_v)@f$, the same order as writing
+     * the @f$n_v^2@f$ output; there is no dense factorization.
+     *
+     * @failure
+     * Shares ABA's positivity requirement on @f$D@f$; with
+     * `ARTICULUS_ENABLE_RUNTIME_VALIDATION` a violating model sets the whole output
+     * to NaN and throws `std::domain_error` (batched backends do not throw).
+     *
+     * @hint
+     * Accuracy is @f$\kappa(M)\,\epsilon@f$; for an ill-conditioned model (very light
+     * distal links) prefer double precision. `M * Minv` should equal the identity to
+     * roughly @f$10^{-13}@f$ in double on the bundled robots.
+     *
+     * @see crba, aba, aba_derivatives
      */
     template <class T>
     void mass_matrix_inverse(
@@ -84,6 +132,9 @@ namespace articulus
         detail::mass_matrix_inverse_unchecked(model, workspace, q, Minv);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `mass_matrix_inverse(model.view(), ...)`.
+     */
     template <class T>
     void mass_matrix_inverse(const Model<T>& model, Workspace<T>& workspace, const T* q, T* Minv)
     {

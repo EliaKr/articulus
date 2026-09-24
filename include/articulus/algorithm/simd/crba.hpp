@@ -1,6 +1,19 @@
 #pragma once
 
-/** @file crba.hpp @brief Packed CPU SIMD dense joint-space mass matrices. */
+/**
+ * @file crba.hpp
+ * @brief Packed CPU SIMD dense joint-space mass matrices.
+ *
+ * @details
+ * Uses the same world-frame formulation as the scalar CPU (`articulus::crba`): origin-referenced
+ * composite inertias (@f$13@f$ additions per body) and
+ * @f$M_{kl}=s_k^{\mathsf T}I^c_{b(l)}s_l@f$ over the ancestor list, evaluated on packed robots. It
+ * measured about 15--20% faster than the previous ancestor walk on the deepest models; on the
+ * deepest tree it can still trail the scalar CPU, whose hand-vectorized @f$6\times6@f$ kernels are
+ * hard to beat by lane packing (the CUDA backend keeps the ancestor walk).
+ *
+ * @see articulus::crba
+ */
 
 #include <articulus/algorithm/detail/core/crba.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
@@ -39,14 +52,20 @@ namespace articulus::simd
 
     } // namespace detail
 
-    // Dense nv x nv joint-space mass matrix M(q) for every robot in the
-    // batch. Row-major per robot, entry-major with a batch-fastest dimension
-    // across robots: M[(row * nv + column) * batch_size + environment].
     /**
-     * @brief Compute one dense row-major \f$n_v\times n_v\f$ mass matrix per environment.
+     * @brief Compute one dense row-major @f$n_v\times n_v@f$ mass matrix per environment.
      *
-     * The output is entry-major/environment-fastest:
-     * `M[(row * nv + column) * batch_size + environment]`.
+     * @param model Shared articulated model.
+     * @param workspace SIMD workspace for `model` and the batch size.
+     * @param q Configurations, `q[coordinate * batch_size + env]`.
+     * @param M Output, `nv * nv * batch_size` entries, fully written (structural zeros included).
+     *
+     * @layout The output is entry-major/environment-fastest:
+     * `M[(row * nv + column) * batch_size + environment]`, so one robot's matrix is strided by
+     * `batch_size`.
+     * @math @f$M_{kl}=s_k^{\mathsf T}I^c_{b(l)}s_l@f$ for @f$b(k)@f$ an ancestor of or equal to
+     * @f$b(l)@f$, else 0.
+     * @hint Position-only (no `v`, `a`, `tau`, or external forces).
      */
     template <class T, int Width = native_width_v<T>>
     void crba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, T* M)
@@ -54,12 +73,20 @@ namespace articulus::simd
         detail::crba_impl<true>(model, workspace, q, M);
     }
 
+    /**
+     * @overload
+     * @brief `crba` on a `Batch`: reads `q` from the batch's own packed storage.
+     */
     template <class T, int Width = native_width_v<T>>
     void crba(const Model<T>& model, Batch<T, Width>& batch, T* M)
     {
         detail::crba_impl<false>(model, batch.workspace(), batch.q_data(), M);
     }
 
+    /**
+     * @overload
+     * @brief `crba` on a `BatchView` over caller-owned state (no copy; `q`).
+     */
     template <class T, int Width = native_width_v<T>>
     void crba(const Model<T>& model, BatchView<T, Width>& batch, T* M)
     {

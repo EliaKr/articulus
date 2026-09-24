@@ -13,6 +13,7 @@
 namespace articulus
 {
 
+    /** @brief SE(2) tangent vector @f$(\omega,\rho_x,\rho_y)@f$ (angular, planar linear). */
     template <class T> struct Twist3
     {
         T angular { };
@@ -24,6 +25,11 @@ namespace articulus
      *
      * Exponential and logarithm include the rotation/translation Jacobian
      * coupling rather than treating the two parts independently.
+     *
+     * @math @f$\mathrm{Exp}(\omega,\rho)=(R(\omega),\,J(\omega)\rho)@f$ with @f$J(\theta)=aI+bK_2@f$,
+     * @f$a=\tfrac{\sin\theta}{\theta}@f$, @f$b=\tfrac{1-\cos\theta}{\theta}@f$ (so @f$J=\int_0^1R(s\theta)ds@f$) and
+     * @f$J^{-1}=\tfrac{aI-bK_2}{a^2+b^2}@f$ because @f$K_2^2=-I@f$. The coefficients use Taylor series near
+     * zero and the half-angle form of @f$b@f$ elsewhere.
      */
     template <class T> struct SE2
     {

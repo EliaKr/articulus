@@ -7,6 +7,37 @@
  * These functions operate directly on the model's concatenated `q` and `v`
  * arrays and do not require a workspace. Group joints use the right/local
  * increment convention; Euclidean joints use addition.
+ *
+ * @details
+ * A configuration @f$q@f$ lives on a product manifold (one factor per joint) and a
+ * velocity, acceleration, or tangent step @f$v@f$ lives in the matching tangent space, so
+ * `nq` and `nv` differ whenever a joint stores a redundant representation:
+ *
+ * | joint | `q` block | tangent block | @f$(n_q,n_v)@f$ |
+ * | --- | --- | --- | --- |
+ * | revolute, prismatic, screw | scalar | scalar | (1, 1) |
+ * | continuous / SO(2) | principal angle | scalar rate | (1, 1) |
+ * | SO(3) | unit quaternion @f$(w,x,y,z)@f$ | angular 3-vector | (4, 3) |
+ * | SE(2) | @f$(\theta,x,y)@f$ | (angular, linear @f$x,y@f$) | (3, 3) |
+ * | SE(3) | @f$(w,x,y,z,t_x,t_y,t_z)@f$ | (angular, linear) | (7, 6) |
+ *
+ * @math
+ * With the right increment @f$q\oplus\delta=q\,\mathrm{Exp}(\delta)@f$ and its inverse
+ * @f$q_2\ominus q_1=\log(q_1^{-1}q_2)@f$, every operation is a group identity:
+ * @f[
+ *   \mathrm{integrate}(q,v,dt)=q\oplus(v\,dt),\quad
+ *   \mathrm{difference}(q_1,q_2)=q_1^{-1}q_2\text{'s log},\quad
+ *   \mathrm{interpolate}(q_0,q_1,\alpha)=q_0\oplus\bigl(\alpha\,(q_1\ominus q_0)\bigr).
+ * @f]
+ * Useful invariants for tests: @f$\mathrm{integrate}(q,0)=q@f$,
+ * @f$\mathrm{difference}(q,q)=0@f$,
+ * @f$\mathrm{integrate}(q,\mathrm{difference}(q,q'))=q'@f$.
+ *
+ * @hint
+ * Never add configuration arrays or subtract quaternion coefficients; use these
+ * functions so finite differences, controllers, and optimizers stay on the manifold.
+ *
+ * @guide{Sections "The rotation and rigid-motion manifolds" and "Configuration and manifold algorithms"}
  */
 
 #include <articulus/algorithm/detail/configuration_context.hpp>
@@ -214,10 +245,30 @@ namespace articulus
     } // namespace detail
 
     /**
-     * @brief Integrate every joint by \f$v\,dt\f$ in its tangent space.
+     * @brief Integrate every joint by @f$v\,dt@f$ in its tangent space.
      *
-     * Group-valued joints use \f$q_{\mathrm{next}}=q\,\exp(v\,dt)\f$ and the arrays use
+     * @param model Articulated model.
+     * @param q Current configuration, length `nq`.
+     * @param v Tangent velocity, length `nv`.
+     * @param dt Time step (finite).
+     * @param q_next Output configuration, length `nq` (may alias `q`).
+     *
+     * Group-valued joints use @f$q_{\mathrm{next}}=q\,\exp(v\,dt)@f$ and the arrays use
      * the model's concatenated `q` and `v` layouts.
+     *
+     * @math
+     * Euclidean: @f$q+v\,dt@f$. SO(2)/continuous: @f$\mathrm{wrap}(\theta+\omega\,dt)@f$ to
+     * the principal interval. SO(3): the quaternion product @f$q\,\mathrm{Exp}_q(\omega\,dt)@f$,
+     * with @f$\mathrm{Exp}_q(\phi)=(\cos\tfrac\theta2,\ \tfrac{\sin(\theta/2)}{\theta}\phi)@f$.
+     * SE(3): @f$(R,p)\cdot\bigl(\mathrm{Exp}(\omega dt),\,J_l(\omega dt)\,\nu\,dt\bigr)@f$, so a
+     * body-frame linear velocity sweeps an arc while the body rotates.
+     *
+     * @impl Per-joint dispatch (no workspace, no ambient vector); small-angle branches use Taylor
+     * series and the half-angle identities to avoid cancellation. The quaternion sign of `q`
+     * is preserved (the update is continuous in `dt`).
+     * @complexity @f$O(N_b)@f$.
+     * @hint This is the operation to use for a simulator's semi-implicit Euler step:
+     * `v += a * dt; integrate(q, v, dt, q)`.
      */
     template <class T>
     ARTICULUS_HD void integrate(const ModelView<T>& model, const T* q, const T* v, T dt, T* q_next)
@@ -226,6 +277,9 @@ namespace articulus
         detail::algorithm_core::integrate_configuration(context, dt);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `integrate(model.view(), ...)`.
+     */
     template <class T>
     void integrate(const Model<T>& model, const T* q, const T* v, T dt, T* q_next)
     {
@@ -242,6 +296,10 @@ namespace articulus
      * @brief Interpolate along the manifold geodesic from `q_from` to `q_to`.
      *
      * Values of `alpha` outside `[0, 1]` intentionally extrapolate.
+     *
+     * @math @f$q(\alpha)=q_0\oplus\bigl(\alpha\,(q_1\ominus q_0)\bigr)@f$, the constant-speed
+     * geodesic of the right-invariant metric; for Euclidean joints this is the affine
+     * interpolation @f$(1-\alpha)q_0+\alpha q_1@f$.
      */
     template <class T>
     ARTICULUS_HD void interpolate(
@@ -252,6 +310,9 @@ namespace articulus
         detail::algorithm_core::interpolate_configuration(context, alpha);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `interpolate(model.view(), ...)`.
+     */
     template <class T>
     void interpolate(
         const Model<T>& model, const T* q_from, const T* q_to, T alpha, T* q_interpolated)
@@ -265,7 +326,16 @@ namespace articulus
         interpolate(model.view(), q_from, q_to, alpha, q_interpolated);
     }
 
-    /** @brief Return the shortest/local tangent taking `q_from` to `q_to`. */
+    /**
+     * @brief Return the shortest/local tangent taking `q_from` to `q_to`.
+     *
+     * @math @f$\delta=\log\bigl(q_{\mathrm{from}}^{-1}q_{\mathrm{to}}\bigr)@f$ per joint: subtraction
+     * for Euclidean joints, the principal angle for SO(2), the quaternion logarithm
+     * @f$2\,\mathrm{atan2}(\|r\|,w)\,r/\|r\|@f$ (sign chosen so the angle is in @f$[0,\pi]@f$) for
+     * SO(3), and @f$(\phi,\,J_l(\phi)^{-1}p)@f$ for SE(3).
+     * @hint Near a rotation of @f$\pi@f$ the shortest tangent is not unique and jumps; this is
+     * inherent to the manifold, not a numerical defect.
+     */
     template <class T>
     ARTICULUS_HD void difference(const ModelView<T>& model, const T* q_from, const T* q_to, T* v)
     {
@@ -274,6 +344,9 @@ namespace articulus
         detail::algorithm_core::difference_configuration(context);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `difference(model.view(), ...)`.
+     */
     template <class T> void difference(const Model<T>& model, const T* q_from, const T* q_to, T* v)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -284,7 +357,12 @@ namespace articulus
         difference(model.view(), q_from, q_to, v);
     }
 
-    /** @brief Return the norm of the concatenated manifold difference. */
+    /**
+     * @brief Return the norm of the concatenated manifold difference.
+     *
+     * @math @f$d(q_1,q_2)=\|q_1\ominus q_2\|_2@f$ over the concatenated tangent vector (symmetric for
+     * this metric).
+     */
     template <class T>
     ARTICULUS_HD T distance(const ModelView<T>& model, const T* q_from, const T* q_to)
     {
@@ -293,6 +371,9 @@ namespace articulus
         return detail::algorithm_core::distance_configuration(context);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `distance(model.view(), ...)`.
+     */
     template <class T> T distance(const Model<T>& model, const T* q_from, const T* q_to)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -307,6 +388,11 @@ namespace articulus
      *
      * Finite scalar position limits use their midpoint; unbounded joints use
      * their identity/zero element.
+     *
+     * @math For a scalar joint with limits @f$[l,u]@f$: @f$(l+u)/2@f$ if both are finite; @f$0@f$ if
+     * zero is allowed; otherwise the nearest finite endpoint.
+     * @hint "Neutral" is **not** a standing pose: for a robot with wide limits (a humanoid's
+     * hip) the midpoint can be far from the zero posture. Build named poses explicitly.
      */
     template <class T> ARTICULUS_HD void neutral(const ModelView<T>& model, T* q)
     {
@@ -315,6 +401,9 @@ namespace articulus
         detail::algorithm_core::neutral_configuration(context);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `neutral(model.view(), ...)`.
+     */
     template <class T> void neutral(const Model<T>& model, T* q)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -328,6 +417,9 @@ namespace articulus
      *
      * Group joints use their valid identity representation rather than an
      * all-zero quaternion or group tuple.
+     *
+     * @math Scalar joints: @f$0@f$; SO(3)/SE(3): quaternion @f$(1,0,0,0)@f$ and zero translation;
+     * SE(2): @f$(0,0,0)@f$.
      */
     template <class T> ARTICULUS_HD void zero(const ModelView<T>& model, T* q)
     {
@@ -336,6 +428,9 @@ namespace articulus
         detail::algorithm_core::zero_configuration(context);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `zero(model.view(), ...)`.
+     */
     template <class T> void zero(const Model<T>& model, T* q)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -347,9 +442,19 @@ namespace articulus
     /**
      * @brief Sample a valid configuration using a caller-supplied generator.
      *
+     * @param model Articulated model.
+     * @param generator A `std::uniform_random_bit_generator` (e.g. `std::mt19937_64`).
+     * @param q Output configuration, length `nq`.
+     * @param unbounded_range Half-width of the fallback interval for unbounded Euclidean coordinates.
+     *
      * Finite scalar limits are honored. Unbounded Euclidean coordinates use a
      * finite fallback interval controlled by `unbounded_range`; SO(2) angles
      * use their principal interval and SO(3) orientations use unit quaternions.
+     *
+     * @math Bounded scalars are uniform on @f$[l,u]@f$; unbounded ones uniform on
+     * @f$[-r,r]@f$; SO(3) orientations are uniform on the group (a normalized 4-vector of
+     * independent normals). The sequence depends only on the generator state, and the batched
+     * samplers use the same stream so scalar and SIMD results agree.
      */
     template <class T, class Generator>
     void random_configuration(
@@ -371,6 +476,9 @@ namespace articulus
             });
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `random_configuration(model.view(), ...)`.
+     */
     template <class T, class Generator>
     void random_configuration(
         const Model<T>& model, Generator& generator, T* q, T unbounded_range = T(1))
@@ -385,6 +493,10 @@ namespace articulus
      * @brief Check finite values, scalar limits, and manifold representation.
      *
      * `tolerance` is absolute and applies to limits and manifold checks.
+     *
+     * @math Requires all entries finite, each scalar limit satisfied within `tolerance`, principal
+     * angles in @f$[-\pi,\pi]@f$, and quaternions of unit norm within `tolerance`.
+     * Unlike the algorithms, this predicate always runs (it is not gated by the validation macro).
      */
     template <class T>
     bool is_configuration_valid(const ModelView<T>& model, const T* q,
@@ -396,6 +508,9 @@ namespace articulus
         return detail::is_configuration_valid_strided(model, q, 1, tolerance);
     }
 
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `is_configuration_valid(model.view(), ...)`.
+     */
     template <class T>
     bool is_configuration_valid(
         const Model<T>& model, const T* q, T tolerance = T(10) * math::constants<T>::sqrt_epsilon)

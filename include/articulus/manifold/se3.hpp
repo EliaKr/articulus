@@ -11,7 +11,9 @@ namespace articulus
 {
 
     /**
-     * @brief Six-dimensional tangent in angular-first \f$(angular,linear)\f$ order.
+     * @brief Six-dimensional tangent in angular-first @f$(angular,linear)@f$ order.
+     *
+     * The SE(3) tangent @f$\xi=(\phi,\rho)@f$ (rotation vector, translation-like part).
      */
     template <class T> struct Twist6
     {
@@ -24,6 +26,17 @@ namespace articulus
      *
      * `translation` is the child origin expressed in the parent frame. The
      * exponential and logarithm include the SO(3) translational Jacobian.
+     *
+     * @math @f${}^{P}x={}^{P}R_C\,{}^{C}x+{}^{P}t_C@f$; composition
+     * @f$(R_1,t_1)(R_2,t_2)=(R_1R_2,\ R_1t_2+t_1)@f$. The exponential is
+     * @f$\mathrm{Exp}(\phi,\rho)=\bigl(\mathrm{Exp}(\phi),\ J_l(\phi)\rho\bigr)@f$ (the translation is the
+     * average rotation of the body-fixed translation along the motion) and the logarithm is
+     * @f$(\phi,\,J_l(\phi)^{-1}p)@f$ with @f$\phi=\log R@f$, evaluated without forming a matrix as
+     * @f$J_l^{-1}p=\alpha p-\tfrac12\phi\times p+\beta\,\phi(\phi\cdot p)@f$, where
+     * @f$\alpha=1-\tfrac{\theta^2}{12}-\tfrac{\theta^4}{720}@f$ and @f$\beta=\tfrac1{12}+\tfrac{\theta^2}{720}@f$ near zero
+     * (stable closed forms elsewhere). The @f$6\times6@f$ Jacobian is
+     * @f$\bigl[\begin{smallmatrix}J_l&0\\Q&J_l\end{smallmatrix}\bigr]@f$.
+     * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
      */
     template <class T> struct SE3
     {
@@ -36,6 +49,7 @@ namespace articulus
 
         ARTICULUS_HD static constexpr SE3 identity() { return SE3 { }; }
 
+        /** @brief Exponential map @f$\mathrm{Exp}(\phi,\rho)=(\mathrm{Exp}(\phi),J_l(\phi)\rho)@f$. */
         ARTICULUS_HD static SE3 exp(const Twist6<T>& tangent)
         {
             // One set of coefficients serves both the rotation and the Jacobian,
@@ -49,6 +63,7 @@ namespace articulus
                 tangent.linear + first * k.b + second * k.c };
         }
 
+        /** @brief Logarithm: @f$(\phi,J_l(\phi)^{-1}p)@f$ with @f$\phi=\log R@f$. */
         ARTICULUS_HD Twist6<T> log() const
         {
             const Vec3<T> angular = rotation.log();
@@ -65,12 +80,14 @@ namespace articulus
             return { angular, linear };
         }
 
+        /** @brief Inverse pose, @f$(R^{\mathsf T},-R^{\mathsf T}t)@f$. */
         ARTICULUS_HD ARTICULUS_FORCEINLINE SE3 inverse() const
         {
             const SO3<T> r_inv = rotation.inverse();
             return { r_inv, r_inv.act(-translation) };
         }
 
+        /** @brief Transform a point, @f$Rp+t@f$. */
         ARTICULUS_HD ARTICULUS_FORCEINLINE Vec3<T> act(const Vec3<T>& point) const
         {
             return rotation.act(point) + translation;
@@ -82,6 +99,9 @@ namespace articulus
         }
 
         // Adjoint action on [angular; linear] twists.
+        /**
+         * @brief Adjoint action on a twist: @f$\mathrm{Ad}_g(\omega,v)=(R\omega,\ Rv+t\times R\omega)@f$.
+         */
         ARTICULUS_HD ARTICULUS_FORCEINLINE Twist6<T> adjoint(const Twist6<T>& twist) const
         {
             const Vec3<T> angular = rotation.act(twist.angular);

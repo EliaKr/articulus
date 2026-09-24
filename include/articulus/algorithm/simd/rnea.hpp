@@ -6,6 +6,13 @@
  *
  * Generalized arrays are coordinate-major/environment-fastest; external
  * wrenches are body-major/environment-fastest and body-local.
+ *
+ * @details
+ * The equations are exactly those of the scalar `articulus::rnea` (Newton--Euler forward pass,
+ * dual-force backward pass, root acceleration @f$(0,-g)@f$); only the value type differs.
+ * Results agree with the scalar backend to rounding (a few @f$\epsilon@f$ per operation).
+ *
+ * @see articulus::rnea
  */
 
 #include <articulus/algorithm/detail/core/rnea.hpp>
@@ -50,9 +57,24 @@ namespace articulus::simd
         });
     }
 
-    // The raw workspace entry point retains boundary validation. Batch and
-    // BatchView already validate their storage and ownership when constructed,
-    // so their hot path goes directly through the unchecked implementation.
+    /**
+     * @brief Inverse dynamics @f$\tau=\mathrm{RNEA}(q,v,a)@f$ for every robot in the batch.
+     *
+     * @tparam T Scalar type (`float` or `double`).
+     * @tparam Width Pack width (defaults to the native SIMD width of `T`).
+     * @param model Shared articulated model (one model for the whole batch).
+     * @param workspace SIMD workspace built for `model` and the batch size.
+     * @param q Configurations, `q[coordinate * batch_size + env]`, length `nq * batch_size`.
+     * @param v Velocities, same layout, length `nv * batch_size`.
+     * @param a Accelerations, same layout.
+     * @param external_forces Optional body-local wrenches, `F[body * batch_size + env]`; `nullptr`
+     * for none.
+     * @param tau Output generalized forces, `tau[coordinate * batch_size + env]`.
+     *
+     * @layout Coordinate-major, environment-fastest for `q,v,a,tau`; body-major,
+     * environment-fastest for external wrenches. Loading one coordinate for a pack is one
+     * contiguous vector load.
+     */
     template <class T, int Width = native_width_v<T>>
     void rnea(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, const SpatialForce<T>* external_forces, T* tau)
@@ -60,6 +82,11 @@ namespace articulus::simd
         rnea_impl<true>(model, workspace, q, v, a, external_forces, tau);
     }
 
+    /**
+     * @overload
+     * @brief `rnea` on raw batch arrays with an explicit `Workspace` (boundary-validated when
+     * validation is enabled).
+     */
     template <class T, int Width = native_width_v<T>>
     void rnea(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, T* tau)
@@ -67,6 +94,11 @@ namespace articulus::simd
         rnea(model, workspace, q, v, a, static_cast<const SpatialForce<T>*>(nullptr), tau);
     }
 
+    /**
+     * @overload
+     * @brief `rnea` on a `Batch`: reads `q`, `v`, `a`, and the external wrenches from the batch's
+     * own packed storage.
+     */
     template <class T, int Width = native_width_v<T>>
     void rnea(const Model<T>& model, Batch<T, Width>& batch)
     {
@@ -74,6 +106,10 @@ namespace articulus::simd
             batch.external_forces_data(), batch.tau_data());
     }
 
+    /**
+     * @overload
+     * @brief `rnea` on a `BatchView` over caller-owned state (no copy; `q`, `v`, `a`,).
+     */
     template <class T, int Width = native_width_v<T>>
     void rnea(const Model<T>& model, BatchView<T, Width>& batch)
     {

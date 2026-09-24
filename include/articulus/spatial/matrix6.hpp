@@ -28,13 +28,26 @@ namespace articulus
      * Spatial rows and columns use angular-first ordering. It is intentionally
      * separate from `SpatialInertia`, whose physical parameterization is more
      * compact but cannot represent every articulated-body operator.
+     *
+     * @math Represents operators that map a motion to a force: the spatial inertia
+     * @f$I^{\mathrm{sp}}=\bigl[\begin{smallmatrix}I_O&m[c]_\times\\-m[c]_\times&m\mathbf 1\end{smallmatrix}\bigr]@f$,
+     * the articulated-body inertia @f$I^A@f$ (symmetric positive semidefinite) produced by
+     * ABA, and, for the analytical derivatives, the non-symmetric matrix @f$C=B-I(v\times)@f$.
+     * @impl 36 scalars in row-major order. Symmetric-specific kernels
+     * (`transform_symmetric_to_parent`) compute only the unique entries and preserve exact symmetry;
+     * scalar-`double` host builds use AVX2/FMA kernels for the hot products (`transform_symmetric_to_parent`,
+     * `transpose_mul`).
      */
     template <class T> struct SpatialMatrix6
     {
         T v[36] { };
 
+        /** @brief The zero matrix. */
         ARTICULUS_HD static SpatialMatrix6 zero() { return { }; }
 
+        /**
+         * @brief Dense matrix of a physical inertia, @f$\bigl[\begin{smallmatrix}I_O&m[c]_\times\\-m[c]_\times&m\mathbf 1\end{smallmatrix}\bigr]@f$.
+         */
         ARTICULUS_HD static SpatialMatrix6 from_inertia(const SpatialInertia<T>& inertia)
         {
             const Mat3<T> C = Mat3<T>::skew(inertia.center);
@@ -77,16 +90,15 @@ namespace articulus
             return *this;
         }
 
-        // Subtract scale * column * column^T.  ABA uses this rank-one update
-        // for every one-DoF joint after eliminating its scalar joint inertia.
-        // Keeping the update here makes scalar, SIMD, and CUDA use the same
-        // six-component ordering and arithmetic. Each entry is
-        // (column[row] * column[col]) * scale: the product of the two column
-        // entries is commutative, so a symmetric matrix stays exactly symmetric.
-        // The loop is deliberately dense. Updating only the upper triangle does
-        // 21 products instead of 36 but measured 8% slower for scalar ABA,
-        // because the dense rows are auto-vectorized and the mirrored writes are
-        // not.
+        /**
+         * @brief Subtract @f$\mathrm{scale}\cdot u\,u^{\mathsf T}@f$ (rank-one update).
+         *
+         * @math ABA's one-DoF elimination: @f$\bar I^A=I^A-U\,D^{-1}U^{\mathsf T}@f$.
+         * @impl Each entry is @f$(u_iu_j)\,\mathrm{scale}@f$; the product of the two column entries is
+         * commutative, so a symmetric matrix stays *exactly* symmetric. The loop is deliberately dense:
+         * updating only the upper triangle does 21 products instead of 36 but measured 8% slower for
+         * scalar ABA because the dense rows auto-vectorize and mirrored writes do not.
+         */
         ARTICULUS_HD ARTICULUS_FORCEINLINE void subtract_rank_one(
             const SpatialForce<T>& column, T scale)
         {
@@ -99,6 +111,7 @@ namespace articulus
             }
         }
 
+        /** @brief Matrix--vector product @f$F=M\,V@f$ (36 multiply-adds). */
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> mul(const SpatialMotion<T>& motion) const
         {
             SpatialForce<T> result;
@@ -115,11 +128,13 @@ namespace articulus
             return result;
         }
 
-        // Returns M^T * x, i.e. the sum of x_j times row j of this matrix. For
-        // a symmetric matrix that is M * x; for a matrix stored transposed it
-        // is the product with the original. Summing whole contiguous rows
-        // (instead of dotting rows with x) is what the AVX2 path vectorizes:
-        // 12 FMAs instead of 36 scalar ones.
+        /**
+         * @brief Transposed product @f$M^{\mathsf T}x@f$.
+         *
+         * For a symmetric matrix this equals @f$Mx@f$; for a matrix stored transposed (the derivative
+         * code stores @f$C^{\mathsf T}@f$) it applies the original. Summing whole contiguous rows instead of
+         * dotting rows with @f$x@f$ is what the AVX2 path vectorizes: 12 FMAs instead of 36 scalar ones.
+         */
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> transpose_mul(
             const SpatialMotion<T>& x) const
         {
@@ -152,9 +167,14 @@ namespace articulus
             return { { out[0], out[1], out[2] }, { out[3], out[4], out[5] } };
         }
 
-        // Return X^T * A * X, where X maps parent motion coordinates to child
-        // motion coordinates.  This is the dual transform needed when an
-        // articulated inertia is accumulated toward its parent.
+        /**
+         * @brief General congruence transform @f$X^{\mathsf T}AX@f$ into the parent frame.
+         *
+         * @math For @f$X={}^{C}X_P@f$ mapping parent motion to child motion this is the dual transform
+         * needed when an articulated inertia is accumulated toward its parent
+         * (@f${}^{P}I={}^{C}X_P^{\mathsf T}\,{}^{C}I\,{}^{C}X_P@f$). Works for non-symmetric @f$A@f$; prefer
+         * `transform_symmetric_to_parent` for inertias.
+         */
         ARTICULUS_HD SpatialMatrix6 transform_to_parent(const SpatialTransform<T>& X) const
         {
             const Mat3<T> Aaa = block(0, 0);
@@ -183,12 +203,21 @@ namespace articulus
             return result;
         }
 
-        // Fast X^T * A * X for the symmetric articulated-body inertia used by
-        // ABA. Symmetry lets us derive the upper-right block from the
-        // lower-left block, replace the six translation-related 3x3 products
-        // with direct skew-matrix operations, and compute only the six unique
-        // entries of every symmetric 3x3 block (the two diagonal blocks and the
-        // translated angular block). The result is exactly symmetric.
+        /**
+         * @brief Fast @f$X^{\mathsf T}AX@f$ for a *symmetric* matrix (articulated-body inertia).
+         *
+         * @math Write @f$A=\bigl[\begin{smallmatrix}A_{\omega\omega}&A_{v\omega}^{\mathsf T}\\A_{v\omega}&A_{vv}\end{smallmatrix}\bigr]@f$,
+         * rotate each block, @f$B=E^{\mathsf T}(\cdot)E@f$, and let @f$C=[r]_\times@f$:
+         * @f[
+         *   \bar A_{\omega\omega}=B_{\omega\omega}+CB_{v\omega}+(CB_{v\omega})^{\mathsf T}-CB_{vv}C,\quad
+         *   \bar A_{\omega v}=B_{v\omega}^{\mathsf T}+CB_{vv},\quad
+         *   \bar A_{v\omega}=B_{v\omega}-B_{vv}C,\quad
+         *   \bar A_{vv}=B_{vv}.
+         * @f]
+         * @impl Symmetry gives the upper-right block from the lower-left one, replaces the six
+         * translation-related @f$3\times3@f$ products with direct skew-matrix operations, and computes only
+         * the six unique entries of every symmetric @f$3\times3@f$ block; the result is exactly symmetric.
+         */
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialMatrix6 transform_symmetric_to_parent(
             const SpatialTransform<T>& X) const
         {

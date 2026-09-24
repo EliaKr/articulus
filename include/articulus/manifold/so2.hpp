@@ -14,7 +14,12 @@ namespace articulus
     /**
      * @brief SO(2) represented by a wrapped scalar angle.
      *
-     * `log()` returns the principal angle in \f$[-\pi,\pi]\f$.
+     * `log()` returns the principal angle in @f$[-\pi,\pi]@f$.
+     *
+     * @math @f$R(\theta)=\begin{bmatrix}\cos\theta&-\sin\theta\\\sin\theta&\cos\theta\end{bmatrix}@f$,
+     * @f$R(\theta_1)R(\theta_2)=R(\theta_1+\theta_2)@f$, @f$\log R(\theta)=\mathrm{atan2}(\sin\theta,\cos\theta)@f$.
+     * Adding a multiple of @f$2\pi@f$ leaves the rotation unchanged, so continuous joints store the
+     * principal representative after each update.
      */
     template <class T> struct SO2
     {
