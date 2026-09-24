@@ -73,8 +73,8 @@ The step-by-step API guide with runnable CPU, SIMD, and CUDA examples is in
 [docs/usage.md](docs/usage.md).
 
 The mathematical derivations and their compact API mapping are in
-[docs/articulus_math.pdf](docs/articulus_math.pdf); the editable LaTeX source is
-[docs/articulus_math.tex](docs/articulus_math.tex).
+[docs/articulus_developer_guide.pdf](docs/articulus_developer_guide.pdf); the editable LaTeX source is
+[docs/articulus_developer_guide.tex](docs/articulus_developer_guide.tex).
 
 Analytical (closed-form) derivatives of RNEA and ABA and the mass-matrix inverse are
 available on the scalar CPU path and, as batches, on the SIMD and CUDA backends; see "Analytical derivatives" in

@@ -11,7 +11,7 @@ It is intentionally complementary to the other documents:
 * [core.md](core.md) is the compact contract for layouts, frames, workspaces,
   and current limits.
 * [errors.md](errors.md) defines invalid-input and exception behavior.
-* [articulus_math.pdf](articulus_math.pdf) gives the longer mathematical
+* [articulus_developer_guide.pdf](articulus_developer_guide.pdf) gives the longer mathematical
   derivations and notation.
 * [benchmarks.md](benchmarks.md) records performance methodology and measured
   tradeoffs.
@@ -86,7 +86,7 @@ docs/
   core.md                 public implementation contract
   developers.md           this guide
   errors.md               invalid-input contract
-  articulus_math.tex      editable mathematical notes
+  articulus_developer_guide.tex  editable developer guide and mathematical notes
 ```
 
 The `detail` namespace is not a second public API. It is where the public
