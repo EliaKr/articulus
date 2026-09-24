@@ -76,6 +76,13 @@ else
     clang_format_args+=(-i)
 fi
 
+separator="${script_dir}/format/separate_function_blocks.py"
+separator_args=()
+if [[ "${check_only}" == true ]]; then
+    separator_args+=(--check)
+fi
+python3 "${separator}" "${separator_args[@]}" "${files[@]}"
+
 "${clang_format}" "${clang_format_args[@]}" "${files[@]}"
 
 if [[ "${check_only}" == true ]]; then

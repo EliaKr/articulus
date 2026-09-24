@@ -162,8 +162,7 @@ namespace articulus::detail::algorithm_core
     // columns are already vectorized across robots and keeping them local on
     // the stack is cheaper than adding a second per-body force matrix.
     template <class Context>
-    ARTICULUS_HD void fill_mass_matrix_rigid(Context& context,
-        typename Context::scalar_type* M)
+    ARTICULUS_HD void fill_mass_matrix_rigid(Context& context, typename Context::scalar_type* M)
     {
         using value_type = typename Context::value_type;
 

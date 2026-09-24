@@ -79,26 +79,32 @@ namespace articulus
 
         ARTICULUS_HD int nq() const { return 1; }
         ARTICULUS_HD int nv() const { return 1; }
+
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
             return { SO3<T>::from_unit_axis_angle(axis, q[0]), Vec3<T> { } };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
             return { axis * v[0], Vec3<T> { } };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
         {
             return column == 0 ? SpatialMotion<T> { axis, Vec3<T> { } } : SpatialMotion<T> { };
         }
+
         ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
         {
             q_next[0] = q[0] + v[0] * dt;
         }
+
         ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
         {
             tangent[0] = q_to[0] - q_from[0];
         }
+
         ARTICULUS_HD void neutral_configuration(T* q) const { q[0] = T(0); }
 
         template <class U> RevoluteJoint<U> cast() const
@@ -128,26 +134,32 @@ namespace articulus
         // and difference wrap it through the SO(2) group operation.
         ARTICULUS_HD int nq() const { return 1; }
         ARTICULUS_HD int nv() const { return 1; }
+
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
             return { SO3<T>::from_unit_axis_angle(axis, q[0]), Vec3<T> { } };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
             return { axis * v[0], Vec3<T> { } };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
         {
             return column == 0 ? SpatialMotion<T> { axis, Vec3<T> { } } : SpatialMotion<T> { };
         }
+
         ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
         {
             q_next[0] = SO2<T>(q[0] + v[0] * dt).log();
         }
+
         ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
         {
             tangent[0] = (SO2<T>(q_from[0]).inverse() * SO2<T>(q_to[0])).log();
         }
+
         ARTICULUS_HD void neutral_configuration(T* q) const { q[0] = T(0); }
 
         template <class U> ContinuousRotationJoint<U> cast() const
@@ -169,22 +181,27 @@ namespace articulus
         ARTICULUS_HD int nq() const { return 1; }
         ARTICULUS_HD int nv() const { return 1; }
         ARTICULUS_HD SE3<T> pose(const T* q) const { return { SO3<T>::identity(), axis * q[0] }; }
+
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
             return { Vec3<T> { }, axis * v[0] };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
         {
             return column == 0 ? SpatialMotion<T> { Vec3<T> { }, axis } : SpatialMotion<T> { };
         }
+
         ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
         {
             q_next[0] = q[0] + v[0] * dt;
         }
+
         ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
         {
             tangent[0] = q_to[0] - q_from[0];
         }
+
         ARTICULUS_HD void neutral_configuration(T* q) const { q[0] = T(0); }
 
         template <class U> PrismaticJoint<U> cast() const
@@ -200,31 +217,37 @@ namespace articulus
     {
         ARTICULUS_HD int nq() const { return 3; }
         ARTICULUS_HD int nv() const { return 3; }
+
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
             return { SO3<T>::identity(), { q[0], q[1], q[2] } };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
             return { Vec3<T> { }, { v[0], v[1], v[2] } };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
         {
             return column >= 0 && column < 3 ? SpatialMotion<T> { Vec3<T> { }, unit_vector(column) }
                                              : SpatialMotion<T> { };
         }
+
         ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
         {
             q_next[0] = q[0] + v[0] * dt;
             q_next[1] = q[1] + v[1] * dt;
             q_next[2] = q[2] + v[2] * dt;
         }
+
         ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
         {
             tangent[0] = q_to[0] - q_from[0];
             tangent[1] = q_to[1] - q_from[1];
             tangent[2] = q_to[2] - q_from[2];
         }
+
         ARTICULUS_HD void neutral_configuration(T* q) const
         {
             q[0] = T(0);
@@ -257,26 +280,32 @@ namespace articulus
 
         ARTICULUS_HD int nq() const { return 1; }
         ARTICULUS_HD int nv() const { return 1; }
+
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
             return { SO3<T>::from_unit_axis_angle(axis, q[0]), axis * (pitch * q[0]) };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
             return { axis * v[0], axis * (pitch * v[0]) };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
         {
             return column == 0 ? SpatialMotion<T> { axis, axis * pitch } : SpatialMotion<T> { };
         }
+
         ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
         {
             q_next[0] = q[0] + v[0] * dt;
         }
+
         ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
         {
             tangent[0] = q_to[0] - q_from[0];
         }
+
         ARTICULUS_HD void neutral_configuration(T* q) const { q[0] = T(0); }
 
         template <class U> ScrewJoint<U> cast() const
@@ -297,30 +326,36 @@ namespace articulus
         // Configuration and tangent layout: (rotation, translation).
         ARTICULUS_HD int nq() const { return 2; }
         ARTICULUS_HD int nv() const { return 2; }
+
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
             return { SO3<T>::from_unit_axis_angle(axis, q[0]), axis * q[1] };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
             return { axis * v[0], axis * v[1] };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
         {
             return column == 0 ? SpatialMotion<T> { axis, Vec3<T> { } }
                 : column == 1  ? SpatialMotion<T> { Vec3<T> { }, axis }
                                : SpatialMotion<T> { };
         }
+
         ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
         {
             q_next[0] = q[0] + v[0] * dt;
             q_next[1] = q[1] + v[1] * dt;
         }
+
         ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
         {
             tangent[0] = q_to[0] - q_from[0];
             tangent[1] = q_to[1] - q_from[1];
         }
+
         ARTICULUS_HD void neutral_configuration(T* q) const
         {
             q[0] = T(0);
@@ -338,27 +373,33 @@ namespace articulus
     {
         ARTICULUS_HD int nq() const { return 1; }
         ARTICULUS_HD int nv() const { return 1; }
+
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
             return { SO3<T>(Mat3<T>::rotation_z(q[0])), Vec3<T> { } };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
             return { Vec3<T> { T(0), T(0), v[0] }, Vec3<T> { } };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
         {
             return column == 0 ? SpatialMotion<T> { Vec3<T> { T(0), T(0), T(1) }, Vec3<T> { } }
                                : SpatialMotion<T> { };
         }
+
         ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
         {
             q_next[0] = SO2<T>(q[0] + v[0] * dt).log();
         }
+
         ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
         {
             tangent[0] = (SO2<T>(q_from[0]).inverse() * SO2<T>(q_to[0])).log();
         }
+
         ARTICULUS_HD void neutral_configuration(T* q) const { q[0] = T(0); }
 
         template <class U> SO2Joint<U> cast() const { return { }; }
@@ -368,19 +409,23 @@ namespace articulus
     {
         ARTICULUS_HD int nq() const { return 4; }
         ARTICULUS_HD int nv() const { return 3; }
+
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
             return { SO3<T>(Quaternion<T> { q[0], q[1], q[2], q[3] }), Vec3<T> { } };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
             return { { v[0], v[1], v[2] }, Vec3<T> { } };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
         {
             return column >= 0 && column < 3 ? SpatialMotion<T> { unit_vector(column), Vec3<T> { } }
                                              : SpatialMotion<T> { };
         }
+
         ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
         {
             const Quaternion<T> current = Quaternion<T> { q[0], q[1], q[2], q[3] }.normalized();
@@ -391,6 +436,7 @@ namespace articulus
             q_next[2] = next.y;
             q_next[3] = next.z;
         }
+
         ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
         {
             const Quaternion<T> from_rotation { q_from[0], q_from[1], q_from[2], q_from[3] };
@@ -400,6 +446,7 @@ namespace articulus
             tangent[1] = value.y;
             tangent[2] = value.z;
         }
+
         ARTICULUS_HD void neutral_configuration(T* q) const
         {
             q[0] = T(1);
@@ -432,16 +479,19 @@ namespace articulus
 
         ARTICULUS_HD int nq() const { return 3; }
         ARTICULUS_HD int nv() const { return 3; }
+
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
             const Mat3<T> canonical_rotation = Mat3<T>::rotation_z(q[0]);
             return { SO3<T>(basis * canonical_rotation * basis.transpose()),
                 basis * Vec3<T> { q[1], q[2], T(0) } };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
             return { basis * Vec3<T> { T(0), T(0), v[0] }, basis * Vec3<T> { v[1], v[2], T(0) } };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
         {
             return column == 0
@@ -452,6 +502,7 @@ namespace articulus
                 ? SpatialMotion<T> { Vec3<T> { }, basis * Vec3<T> { T(0), T(1), T(0) } }
                 : SpatialMotion<T> { };
         }
+
         ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
         {
             const SE2<T> current { SO2<T>(q[0]), { q[1], q[2] } };
@@ -461,6 +512,7 @@ namespace articulus
             q_next[1] = next.translation.x;
             q_next[2] = next.translation.y;
         }
+
         ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
         {
             const SE2<T> from { SO2<T>(q_from[0]), { q_from[1], q_from[2] } };
@@ -470,6 +522,7 @@ namespace articulus
             tangent[1] = value.linear.x;
             tangent[2] = value.linear.y;
         }
+
         ARTICULUS_HD void neutral_configuration(T* q) const
         {
             q[0] = T(0);
@@ -508,14 +561,17 @@ namespace articulus
         // Tangent layout: (angular[3], linear[3]).
         ARTICULUS_HD int nq() const { return 7; }
         ARTICULUS_HD int nv() const { return 6; }
+
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
             return { SO3<T>(Quaternion<T> { q[0], q[1], q[2], q[3] }), { q[4], q[5], q[6] } };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
             return { { v[0], v[1], v[2] }, { v[3], v[4], v[5] } };
         }
+
         ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
         {
             return column >= 0 && column < 6
@@ -523,6 +579,7 @@ namespace articulus
                               : SpatialMotion<T> { Vec3<T> { }, unit_vector(column - 3) })
                 : SpatialMotion<T> { };
         }
+
         // q_next = q * exp(v dt), computed as a quaternion product. The result
         // stays on the same sheet of the quaternion double cover as q, so it is
         // continuous in dt and matches SO3Joint::integrate and the SIMD backend;
@@ -551,6 +608,7 @@ namespace articulus
             q_next[5] = q[5] + translation.y;
             q_next[6] = q[6] + translation.z;
         }
+
         ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
         {
             const Twist6<T> value = (pose(q_from).inverse() * pose(q_to)).log();
@@ -561,6 +619,7 @@ namespace articulus
             tangent[4] = value.linear.y;
             tangent[5] = value.linear.z;
         }
+
         ARTICULUS_HD void neutral_configuration(T* q) const
         {
             q[0] = T(1);
@@ -723,10 +782,12 @@ namespace articulus
 
         ARTICULUS_HD int nq() const { return std::visit(detail::JointNqVisitor<T> { }, model); }
         ARTICULUS_HD int nv() const { return std::visit(detail::JointNvVisitor<T> { }, model); }
+
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
             return std::visit(detail::JointPoseVisitor<T> { q }, model);
         }
+
         // Xtree composed with this joint's pose (the body's Xup). Rotations about
         // an exact coordinate axis use a specialised path; see AxisKind.
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialTransform<T> compose_transform(
@@ -734,26 +795,32 @@ namespace articulus
         {
             return std::visit(detail::JointComposeVisitor<T> { &Xtree, q }, model);
         }
+
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
             return std::visit(detail::JointMotionVisitor<T> { v }, model);
         }
+
         ARTICULUS_HD SpatialMotion<T> motion_subspace(int column) const
         {
             return std::visit(detail::JointSubspaceVisitor<T> { column }, model);
         }
+
         ARTICULUS_HD void jacobian(T* output) const
         {
             std::visit(detail::JointJacobianVisitor<T> { output }, model);
         }
+
         ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
         {
             std::visit(detail::JointIntegrateVisitor<T> { q, v, dt, q_next }, model);
         }
+
         ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const
         {
             std::visit(detail::JointDifferenceVisitor<T> { q_from, q_to, tangent }, model);
         }
+
         ARTICULUS_HD void neutral_configuration(T* q) const
         {
             std::visit(detail::JointNeutralVisitor<T> { q }, model);
@@ -774,34 +841,43 @@ namespace articulus
         template <class Joint> explicit JointModel(Joint joint) : model(std::move(joint)) { }
 
         static JointModel fixed() { return JointModel { FixedJoint<T> { } }; }
+
         static JointModel revolute(const Vec3<T>& axis)
         {
             return JointModel { RevoluteJoint<T> { axis } };
         }
+
         static JointModel continuous_rotation(const Vec3<T>& axis)
         {
             return JointModel { ContinuousRotationJoint<T> { axis } };
         }
+
         static JointModel prismatic(const Vec3<T>& axis)
         {
             return JointModel { PrismaticJoint<T> { axis } };
         }
+
         static JointModel screw(const Vec3<T>& axis, T pitch)
         {
             return JointModel { ScrewJoint<T> { axis, pitch } };
         }
+
         static JointModel translation3() { return JointModel { Translation3Joint<T> { } }; }
+
         static JointModel cylindrical(const Vec3<T>& axis)
         {
             return JointModel { CylindricalJoint<T> { axis } };
         }
+
         static JointModel so2() { return JointModel { SO2Joint<T> { } }; }
         static JointModel so3() { return JointModel { SO3Joint<T> { } }; }
         static JointModel se2() { return JointModel { SE2Joint<T> { } }; }
+
         static JointModel se2(const Vec3<T>& normal)
         {
             return JointModel { SE2Joint<T> { normal } };
         }
+
         static JointModel se3() { return JointModel { SE3Joint<T> { } }; }
 
         JointModelView<T> view() const { return { model }; }

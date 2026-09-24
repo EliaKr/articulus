@@ -54,16 +54,18 @@ namespace articulus
                             for (int i = 0; i < 4; ++i) {
                                 const int valid = nv - (start + 4 * i);
                                 const int lanes = valid < 0 ? 0 : (valid > 4 ? 4 : valid);
-                                mask[i] = _mm256_setr_epi64x(lanes > 0 ? -1 : 0,
-                                    lanes > 1 ? -1 : 0, lanes > 2 ? -1 : 0, lanes > 3 ? -1 : 0);
+                                mask[i] = _mm256_setr_epi64x(lanes > 0 ? -1 : 0, lanes > 1 ? -1 : 0,
+                                    lanes > 2 ? -1 : 0, lanes > 3 ? -1 : 0);
                             }
                             __m256d acc_q[4] = { _mm256_setzero_pd(), _mm256_setzero_pd(),
                                 _mm256_setzero_pd(), _mm256_setzero_pd() };
                             __m256d acc_v[4] = { _mm256_setzero_pd(), _mm256_setzero_pd(),
                                 _mm256_setzero_pd(), _mm256_setzero_pd() };
                             const auto accumulate = [&](int k) {
-                                const __m256d value_q = _mm256_broadcast_sd(dtau_q + k * nv + column);
-                                const __m256d value_v = _mm256_broadcast_sd(dtau_v + k * nv + column);
+                                const __m256d value_q
+                                    = _mm256_broadcast_sd(dtau_q + k * nv + column);
+                                const __m256d value_v
+                                    = _mm256_broadcast_sd(dtau_v + k * nv + column);
                                 const double* row = Minv + k * nv + start;
                                 for (int i = 0; i < 4; ++i) {
                                     const __m256d m = _mm256_maskload_pd(row + 4 * i, mask[i]);
@@ -146,15 +148,17 @@ namespace articulus
             detail::compute_dynamics_kinematics(model, q, workspace);
 
             DynamicsContext<T> context { model, v, nullptr, workspace.Xup.data(),
-                workspace.v.data(), workspace.a.data(), workspace.c.data(), workspace.frame_v.data(),
-                workspace.frame_a.data(), workspace.f.data(), external_forces, nullptr };
+                workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
+                external_forces, nullptr };
             context.tau_input = tau;
             context.acceleration_output = a_output;
             context.articulated_inertia_data = workspace.articulated_inertia.data();
             context.articulated_U_data = workspace.articulated_U.data();
             context.articulated_bias_data = workspace.articulated_bias.data();
             context.articulated_D_factor_data = workspace.articulated_D_factor.data();
-            context.articulated_D_inverse_scalar_data = workspace.articulated_D_inverse_scalar.data();
+            context.articulated_D_inverse_scalar_data
+                = workspace.articulated_D_inverse_scalar.data();
             context.articulated_u_data = workspace.articulated_u.data();
             context.crba_subtree_force_data = workspace.crba_subtree_force_data();
             context.crba_subtree_column_offset_data = workspace.crba_subtree_column_offset_data();
@@ -220,8 +224,8 @@ namespace articulus
         detail::require_buffer(ddq_dtau, nv2, "ddq_dtau output");
 #endif
         if (a != nullptr) {
-            detail::aba_derivatives_unchecked(
-                model, workspace, derivatives, q, v, tau, external_forces, ddq_dq, ddq_dv, ddq_dtau, a);
+            detail::aba_derivatives_unchecked(model, workspace, derivatives, q, v, tau,
+                external_forces, ddq_dq, ddq_dv, ddq_dtau, a);
         } else {
             std::vector<T> discard(static_cast<std::size_t>(model.nv));
             detail::aba_derivatives_unchecked(model, workspace, derivatives, q, v, tau,

@@ -57,6 +57,7 @@ namespace articulus::cuda::detail
         }
 
         __device__ SpatialInertia<T> inertia(int body) const { return model.inertia[body]; }
+
         __device__ SpatialMatrix6<T> inertia_matrix(int body) const
         {
             return model.inertia_matrix[body];
@@ -76,9 +77,9 @@ namespace articulus::cuda::detail
 
         __device__ SpatialInertia<T>& crba_composite_inertia(int body)
         {
-            return workspace.crba_composite_inertia[static_cast<std::size_t>(body)
-                    * workspace.batch_size
-                + environment];
+            return workspace
+                .crba_composite_inertia[static_cast<std::size_t>(body) * workspace.batch_size
+                    + environment];
         }
 
         __device__ void set_crba_composite_inertia(int body, const SpatialInertia<T>& value)

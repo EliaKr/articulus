@@ -37,7 +37,8 @@ namespace articulus::benchmarks
     inline constexpr double pid_kd = 1.0;
     inline constexpr double pid_correction_limit = 2.0;
 
-    enum class SimulationControl {
+    enum class SimulationControl
+    {
         GravityCompensation,
         FixedPidSine,
         FloatingBalance,
@@ -110,7 +111,8 @@ namespace articulus::benchmarks
         if (asset_name == "talos") {
             return { "left_sole_link", "right_sole_link" };
         }
-        throw std::invalid_argument("No external-force target for asset: " + std::string(asset_name));
+        throw std::invalid_argument(
+            "No external-force target for asset: " + std::string(asset_name));
     }
 
     // A single checksum shared by every backend: the sum, over every degree
@@ -171,14 +173,14 @@ namespace articulus::benchmarks
     // case at the default step count. A longer G1 fixed-pid-sine rollout may
     // still occasionally print a MISMATCH; that is expected, see above, and
     // is reported in docs/benchmarks.md rather than hidden.
-    inline bool report_checksum_match(const char* label, double reference, double candidate,
-        double tolerance = 1e-4)
+    inline bool report_checksum_match(
+        const char* label, double reference, double candidate, double tolerance = 1e-4)
     {
         const double scale = std::max({ 1.0, std::abs(reference), std::abs(candidate) });
         const double delta = std::abs(reference - candidate);
         const bool matches = delta <= tolerance * scale;
-        std::cout << "  checksum " << (matches ? "match   " : "MISMATCH")
-                  << " (" << label << "): " << std::setprecision(12) << reference << " vs " << candidate
+        std::cout << "  checksum " << (matches ? "match   " : "MISMATCH") << " (" << label
+                  << "): " << std::setprecision(12) << reference << " vs " << candidate
                   << " (delta=" << delta << ")\n";
         return matches;
     }

@@ -81,8 +81,7 @@ namespace
                 return static_cast<double>(ddq_dq.empty() ? T(0) : ddq_dq[0]);
             },
             options.warmup, options.iterations, checksum);
-        articulus::benchmarks::print_result(
-            "CPU", 1, "compute", "ABA-deriv", aba_deriv, checksum);
+        articulus::benchmarks::print_result("CPU", 1, "compute", "ABA-deriv", aba_deriv, checksum);
     }
 
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)

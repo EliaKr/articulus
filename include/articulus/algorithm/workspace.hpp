@@ -108,7 +108,8 @@ namespace articulus
             articulated_D_inverse_scalar(static_cast<std::size_t>(njoints)),
             articulated_u(static_cast<std::size_t>(njoints) * 6),
             crba_composite_inertia(static_cast<std::size_t>(njoints)),
-            mass_matrix_inverse_fcrb(static_cast<std::size_t>(njoints) * static_cast<std::size_t>(nv)),
+            mass_matrix_inverse_fcrb(
+                static_cast<std::size_t>(njoints) * static_cast<std::size_t>(nv)),
             model_(&model)
         {
             initialize_crba_subtree_storage(model);
@@ -122,23 +123,25 @@ namespace articulus
         const Model<T>& model() const { return *model_; }
 
         SpatialForce<T>* crba_subtree_force_data() { return crba_subtree_force.data(); }
-        const SpatialForce<T>* crba_subtree_force_data() const
-        {
-            return crba_subtree_force.data();
-        }
+
+        const SpatialForce<T>* crba_subtree_force_data() const { return crba_subtree_force.data(); }
+
         const int* crba_subtree_column_offset_data() const
         {
             return crba_subtree_column_offset.data();
         }
+
         const int* crba_subtree_columns_data() const { return crba_subtree_columns.data(); }
         SpatialTransform<T>* minv_world_transform_data() { return minv_world_transform.data(); }
         SpatialMotion<T>* world_subspace_data() { return world_subspace.data(); }
         SpatialForce<T>* minv_world_u_data() { return minv_world_u.data(); }
         SpatialForce<T>* minv_world_udinv_data() { return minv_world_udinv.data(); }
+
         const int* crba_subtree_child_offset_data() const
         {
             return crba_subtree_child_offset.data();
         }
+
         SpatialInertia<T>* crba_composite_inertia_data() { return crba_composite_inertia.data(); }
         SpatialForce<T>* mass_matrix_inverse_fcrb_data() { return mass_matrix_inverse_fcrb.data(); }
         const int* ancestor_column_offset_data() const { return ancestor_column_offset.data(); }
@@ -274,10 +277,11 @@ namespace articulus
                     = crba_subtree_column_offset[static_cast<std::size_t>(body)]
                     + static_cast<int>(subtree_columns[static_cast<std::size_t>(body)].size());
             }
-            crba_subtree_columns.reserve(static_cast<std::size_t>(
-                crba_subtree_column_offset.back()));
+            crba_subtree_columns.reserve(
+                static_cast<std::size_t>(crba_subtree_column_offset.back()));
             for (const auto& columns : subtree_columns) {
-                crba_subtree_columns.insert(crba_subtree_columns.end(), columns.begin(), columns.end());
+                crba_subtree_columns.insert(
+                    crba_subtree_columns.end(), columns.begin(), columns.end());
             }
             crba_subtree_force.resize(static_cast<std::size_t>(crba_subtree_column_offset.back()));
         }

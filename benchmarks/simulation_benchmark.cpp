@@ -21,14 +21,13 @@
 #include <string_view>
 #include <vector>
 
-namespace {
+namespace
+{
 
     using articulus::benchmarks::BenchmarkOptions;
-    using articulus::benchmarks::FrameWrench;
-    using articulus::benchmarks::SimulationControl;
-    using articulus::benchmarks::SimulationScenario;
     using articulus::benchmarks::checksum_all_dof;
     using articulus::benchmarks::external_force_frames;
+    using articulus::benchmarks::FrameWrench;
     using articulus::benchmarks::pid_amplitude;
     using articulus::benchmarks::pid_correction_limit;
     using articulus::benchmarks::pid_frequency;
@@ -37,6 +36,8 @@ namespace {
     using articulus::benchmarks::report_checksum_match;
     using articulus::benchmarks::selected_scenarios;
     using articulus::benchmarks::simulation_scenarios;
+    using articulus::benchmarks::SimulationControl;
+    using articulus::benchmarks::SimulationScenario;
     using articulus::benchmarks::uses_floating_balance;
 
     constexpr double timestep = articulus::benchmarks::simulation_timestep;
@@ -112,8 +113,7 @@ namespace {
                         -pid_correction_limit, pid_correction_limit);
                 state.tau[coordinate] += correction;
             }
-        }
-        else {
+        } else {
             articulus::rnea(model, workspace, state.q.data(), state.zero_velocity.data(),
                 state.zero_acceleration.data(),
                 state.external_forces.empty() ? nullptr : state.external_forces.data(),
@@ -170,9 +170,8 @@ namespace {
             for (int step_index = 0; step_index < steps; ++step_index) {
                 step();
             }
-            elapsed += std::chrono::duration<double>(
-                std::chrono::steady_clock::now() - start)
-                           .count();
+            elapsed
+                += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         }
         return elapsed * 1e9 / iterations / steps;
     }
@@ -181,10 +180,9 @@ namespace {
         const articulus::Model<double>& model, ArticulusSimulationState& state)
     {
         articulus::Workspace<double> workspace(model);
-        const double time = time_rollout(
-            [&] { reset(state); },
-            [&] { advance_articulus(model, workspace, scenario, state); },
-            options.warmup, options.iterations, options.steps);
+        const double time = time_rollout([&] { reset(state); },
+            [&] { advance_articulus(model, workspace, scenario, state); }, options.warmup,
+            options.iterations, options.steps);
         // state.v (not state.next_v) holds the final velocity: the last
         // advance_articulus() call already swapped it in.
         const double checksum = checksum_all_dof(state.acceleration, state.v, state.tau, 1);
@@ -296,18 +294,17 @@ namespace {
                         desired_v[coordinate * stride + static_cast<std::size_t>(robot)] = dv;
                     }
                 }
-                articulus::simd::rnea<T, Width>(
-                    model, workspace, q.data(), zero_v.data(), zero_a.data(), forces_ptr, tau.data());
+                articulus::simd::rnea<T, Width>(model, workspace, q.data(), zero_v.data(),
+                    zero_a.data(), forces_ptr, tau.data());
                 for (std::size_t i = 0; i < nv * stride; ++i) {
-                    const T correction = std::clamp(T(pid_kp) * (desired_q[i] - q[i])
-                            + T(pid_kd) * (desired_v[i] - v[i]),
+                    const T correction = std::clamp(
+                        T(pid_kp) * (desired_q[i] - q[i]) + T(pid_kd) * (desired_v[i] - v[i]),
                         T(-pid_correction_limit), T(pid_correction_limit));
                     tau[i] += correction;
                 }
-            }
-            else {
-                articulus::simd::rnea<T, Width>(
-                    model, workspace, q.data(), zero_v.data(), zero_a.data(), forces_ptr, tau.data());
+            } else {
+                articulus::simd::rnea<T, Width>(model, workspace, q.data(), zero_v.data(),
+                    zero_a.data(), forces_ptr, tau.data());
             }
             articulus::simd::aba<T, Width>(
                 model, workspace, q.data(), v.data(), tau.data(), forces_ptr, acceleration.data());
@@ -333,15 +330,14 @@ namespace {
         return checksum;
     }
 
-    void advance_pinocchio(const pinocchio::Model& model, pinocchio::Data& data,
-        Eigen::VectorXd& q, Eigen::VectorXd& v, const Eigen::VectorXd& tau,
-        Eigen::VectorXd& acceleration, Eigen::VectorXd& next_v, Eigen::VectorXd& next_q,
+    void advance_pinocchio(const pinocchio::Model& model, pinocchio::Data& data, Eigen::VectorXd& q,
+        Eigen::VectorXd& v, const Eigen::VectorXd& tau, Eigen::VectorXd& acceleration,
+        Eigen::VectorXd& next_v, Eigen::VectorXd& next_q,
         const std::vector<pinocchio::Force>* external_forces)
     {
         if (external_forces == nullptr) {
             acceleration = pinocchio::aba(model, data, q, v, tau);
-        }
-        else {
+        } else {
             acceleration = pinocchio::aba(model, data, q, v, tau, *external_forces);
         }
         next_v.noalias() = v + timestep * acceleration;
@@ -354,15 +350,15 @@ namespace {
     {
         const Eigen::Vector3d force(wrench[0], wrench[1], wrench[2]);
         const Eigen::Vector3d torque(wrench[3], wrench[4], wrench[5]);
-        return {force, torque};
+        return { force, torque };
     }
 
-    std::vector<pinocchio::Force> make_pinocchio_external_forces(
-        const pinocchio::Model& model, const std::vector<std::string_view>& force_frames,
+    std::vector<pinocchio::Force> make_pinocchio_external_forces(const pinocchio::Model& model,
+        const std::vector<std::string_view>& force_frames,
         const std::vector<FrameWrench>& frame_wrenches)
     {
         if (force_frames.empty()) {
-            return {};
+            return { };
         }
         std::vector<pinocchio::Force> external_forces(
             static_cast<std::size_t>(model.njoints), pinocchio::Force::Zero());
@@ -388,9 +384,9 @@ namespace {
     // backend) use the dependency-free articulus::benchmarks::solve_static_
     // contact_wrenches from benchmark_contact.hpp instead, so no Articulus
     // number here depends on Pinocchio/Eigen having solved the same problem.
-    std::vector<FrameWrench> solve_pinocchio_static_contact_wrenches(
-        const pinocchio::Model& model, const Eigen::VectorXd& q,
-        const std::vector<std::string_view>& force_frames, bool full_wrench)
+    std::vector<FrameWrench> solve_pinocchio_static_contact_wrenches(const pinocchio::Model& model,
+        const Eigen::VectorXd& q, const std::vector<std::string_view>& force_frames,
+        bool full_wrench)
     {
         if (model.nv < 6) {
             throw std::runtime_error("Floating balance requires a free-flyer model");
@@ -412,15 +408,14 @@ namespace {
             }
             const auto& frame = model.frames[frame_id];
             for (int component = 0; component < variables_per_frame; ++component) {
-                FrameWrench unit{};
+                FrameWrench unit { };
                 unit[static_cast<std::size_t>(component)] = 1.0;
                 std::vector<pinocchio::Force> external_forces(
                     static_cast<std::size_t>(model.njoints), pinocchio::Force::Zero());
                 external_forces[frame.parentJoint]
                     += frame.placement.act(make_pinocchio_force(unit));
-                const Eigen::VectorXd with_contact
-                    = pinocchio::rnea(model, data, q, zero_velocity, zero_acceleration,
-                        external_forces);
+                const Eigen::VectorXd with_contact = pinocchio::rnea(
+                    model, data, q, zero_velocity, zero_acceleration, external_forces);
                 contact_effect.col(static_cast<int>(frame_index) * variables_per_frame + component)
                     = with_contact.head(6) - no_contact.head(6);
             }
@@ -475,13 +470,12 @@ namespace {
     }
 
     double benchmark_pinocchio(const BenchmarkOptions& options, const SimulationScenario& scenario,
-        const char* label,
-        const articulus::Model<double>& articulus_model, const pinocchio::Model& pinocchio_model,
-        std::string_view pose, const std::vector<std::string_view>& force_frames,
+        const char* label, const articulus::Model<double>& articulus_model,
+        const pinocchio::Model& pinocchio_model, std::string_view pose,
+        const std::vector<std::string_view>& force_frames,
         const std::vector<FrameWrench>& frame_wrenches)
     {
-        articulus::benchmarks::check_pinocchio_dimensions(
-            articulus_model, pinocchio_model, label);
+        articulus::benchmarks::check_pinocchio_dimensions(articulus_model, pinocchio_model, label);
 
         articulus::BatchState<double> source(articulus_model, 1);
         articulus::benchmarks::fill_state(articulus_model, source, pose);
@@ -499,10 +493,9 @@ namespace {
         Eigen::VectorXd acceleration(pinocchio_model.nv);
         Eigen::VectorXd next_v(pinocchio_model.nv);
         Eigen::VectorXd next_q(pinocchio_model.nq);
-        const auto external_forces = make_pinocchio_external_forces(
-            pinocchio_model, force_frames, frame_wrenches);
-        const auto* external_forces_ptr
-            = external_forces.empty() ? nullptr : &external_forces;
+        const auto external_forces
+            = make_pinocchio_external_forces(pinocchio_model, force_frames, frame_wrenches);
+        const auto* external_forces_ptr = external_forces.empty() ? nullptr : &external_forces;
         const Eigen::VectorXd zero_velocity = Eigen::VectorXd::Zero(pinocchio_model.nv);
         const Eigen::VectorXd zero_acceleration = Eigen::VectorXd::Zero(pinocchio_model.nv);
         Eigen::VectorXd desired_q = initial_q;
@@ -521,8 +514,7 @@ namespace {
                 if (scenario.control == SimulationControl::FixedPidSine) {
                     const double omega = 2.0 * pi * pid_frequency;
                     for (int coordinate = 0; coordinate < pinocchio_model.nq; ++coordinate) {
-                        desired_q[coordinate]
-                            = initial_q[coordinate]
+                        desired_q[coordinate] = initial_q[coordinate]
                             + pid_amplitude * std::sin(omega * simulation_time);
                     }
                     for (int coordinate = 0; coordinate < pinocchio_model.nv; ++coordinate) {
@@ -532,29 +524,23 @@ namespace {
                     if (external_forces_ptr == nullptr) {
                         tau = pinocchio::rnea(
                             pinocchio_model, data, q, zero_velocity, zero_acceleration);
-                    }
-                    else {
-                        tau = pinocchio::rnea(
-                            pinocchio_model, data, q, zero_velocity, zero_acceleration,
-                            *external_forces_ptr);
+                    } else {
+                        tau = pinocchio::rnea(pinocchio_model, data, q, zero_velocity,
+                            zero_acceleration, *external_forces_ptr);
                     }
                     const Eigen::VectorXd correction
                         = (pid_kp * (desired_q - q) + pid_kd * (desired_v - v))
                               .cwiseMax(-pid_correction_limit)
                               .cwiseMin(pid_correction_limit);
                     tau += correction;
-                }
-                else if (external_forces_ptr == nullptr) {
+                } else if (external_forces_ptr == nullptr) {
                     tau = pinocchio::rnea(
                         pinocchio_model, data, q, zero_velocity, zero_acceleration);
+                } else {
+                    tau = pinocchio::rnea(pinocchio_model, data, q, zero_velocity,
+                        zero_acceleration, *external_forces_ptr);
                 }
-                else {
-                    tau = pinocchio::rnea(
-                        pinocchio_model, data, q, zero_velocity, zero_acceleration,
-                        *external_forces_ptr);
-                }
-                advance_pinocchio(
-                    pinocchio_model, data, q, v, tau, acceleration, next_v, next_q,
+                advance_pinocchio(pinocchio_model, data, q, v, tau, acceleration, next_v, next_q,
                     external_forces_ptr);
                 simulation_time += timestep;
             },
@@ -588,8 +574,7 @@ namespace {
                     articulus_model, asset.name, force_link));
             }
         }
-        const auto poses
-            = articulus::benchmarks::selected_poses(options, asset.name == "go2");
+        const auto poses = articulus::benchmarks::selected_poses(options, asset.name == "go2");
         for (const std::string_view pose : poses) {
             const auto pinocchio_model = articulus::benchmarks::make_pinocchio_urdf_model(
                 articulus::benchmarks::urdf_asset_path(asset), scenario.free_floating_base);
@@ -601,8 +586,7 @@ namespace {
                 articulus::BatchState<double> source(articulus_model, 1);
                 articulus::benchmarks::fill_state(articulus_model, source, pose);
                 for (int coordinate = 0; coordinate < articulus_model.nq(); ++coordinate) {
-                    initial_q[static_cast<std::size_t>(coordinate)]
-                        = source.q_at(coordinate)[0];
+                    initial_q[static_cast<std::size_t>(coordinate)] = source.q_at(coordinate)[0];
                 }
             }
             if (uses_floating_balance(scenario)) {
@@ -622,8 +606,8 @@ namespace {
                 = articulus::benchmarks::combine_frame_external_forces(
                     articulus_model, force_frames, articulus_wrenches);
 
-            auto state
-                = make_articulus_state_from_q(articulus_model, initial_q, articulus_external_forces);
+            auto state = make_articulus_state_from_q(
+                articulus_model, initial_q, articulus_external_forces);
             const std::string label = "Simulation " + std::string(asset.name);
             articulus::benchmarks::print_model_header(label.c_str(), articulus_model, pose);
             std::cout << std::defaultfloat << std::setprecision(3)
@@ -631,16 +615,19 @@ namespace {
                       << " s per step\nscenario: " << scenario.description << "\n";
             const double articulus_checksum
                 = benchmark_articulus(options, scenario, articulus_model, state);
-            benchmark_cpu_loop(options, scenario, articulus_model, initial_q, articulus_external_forces);
-            const double simd_checksum = benchmark_simd<double, articulus::simd::native_width_v<double>>(
+            benchmark_cpu_loop(
                 options, scenario, articulus_model, initial_q, articulus_external_forces);
+            const double simd_checksum
+                = benchmark_simd<double, articulus::simd::native_width_v<double>>(
+                    options, scenario, articulus_model, initial_q, articulus_external_forces);
 
             const std::string pinocchio_label = "Pinocchio " + std::string(asset.name);
-            const double pinocchio_checksum = benchmark_pinocchio(options, scenario,
-                pinocchio_label.c_str(), articulus_model, pinocchio_model, pose, active_force_links,
-                pinocchio_wrenches);
+            const double pinocchio_checksum
+                = benchmark_pinocchio(options, scenario, pinocchio_label.c_str(), articulus_model,
+                    pinocchio_model, pose, active_force_links, pinocchio_wrenches);
             report_checksum_match("Articulus vs Pinocchio", articulus_checksum, pinocchio_checksum);
-            report_checksum_match("Articulus scalar vs SIMD (lane 0)", articulus_checksum, simd_checksum);
+            report_checksum_match(
+                "Articulus scalar vs SIMD (lane 0)", articulus_checksum, simd_checksum);
         }
     }
 
@@ -657,8 +644,7 @@ int main(int argc, char** argv)
                 }
             }
         }
-    }
-    catch (const std::exception& error) {
+    } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return EXIT_FAILURE;
     }

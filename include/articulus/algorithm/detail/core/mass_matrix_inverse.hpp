@@ -40,8 +40,7 @@ namespace articulus::detail::algorithm_core
             if (dimension == 1) {
                 const auto subspace = context.joint_subspace(body, 0);
                 const SubspaceKind kind = context.subspace_kind(body, 0);
-                const auto U
-                    = inertia_mul_typed(kind, context.articulated_inertia(body), subspace);
+                const auto U = inertia_mul_typed(kind, context.articulated_inertia(body), subspace);
                 context.set_articulated_U(body, 0, U);
                 const value_type joint_inertia_scalar = motion_force_dot_typed(kind, subspace, U);
                 if (!context.valid_joint_inertia(body, joint_inertia_scalar)) {
@@ -224,7 +223,8 @@ namespace articulus::detail::algorithm_core
 
                 for (int row = 0; row < dimension; ++row) {
                     for (int column = 0; column < dimension; ++column) {
-                        context.store_mass_matrix_entry(Minv, vi + row, vi + column, Dinv[row][column]);
+                        context.store_mass_matrix_entry(
+                            Minv, vi + row, vi + column, Dinv[row][column]);
                     }
                 }
 
@@ -241,7 +241,8 @@ namespace articulus::detail::algorithm_core
                 const int column_begin = context.crba_subtree_column_begin(body);
                 const int column_end = context.crba_subtree_column_end(body);
                 for (int column = 0; column < dimension; ++column) {
-                    context.crba_subtree_force(body, column) = context.minv_world_udinv(vi + column);
+                    context.crba_subtree_force(body, column)
+                        = context.minv_world_udinv(vi + column);
                 }
 
                 // Off-diagonal: Minv[own row, d] = -<sdinv[row], F[d]> where
@@ -343,8 +344,8 @@ namespace articulus::detail::algorithm_core
     }
 
     template <class Context>
-    ARTICULUS_HD void fill_mass_matrix_inverse(Context& context, typename Context::scalar_type* Minv,
-        bool world_frame_ready = false)
+    ARTICULUS_HD void fill_mass_matrix_inverse(
+        Context& context, typename Context::scalar_type* Minv, bool world_frame_ready = false)
     {
         context.clear_mass_matrix(Minv);
         context.clear_crba_subtree_forces();

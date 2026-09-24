@@ -131,11 +131,12 @@ namespace articulus_test::property_algorithm
         const auto add = [&](const char* name, int parent, bool prismatic) {
             const articulus::Vec3<T> axis = random.axis();
             const articulus::SE3<T> placement { random.rotation(0.7), random.vector(-0.8, 0.8) };
-            const articulus::Mat3<T> inertia_com { 1.0, 0.02, 0.01, 0.02, 1.2, 0.03, 0.01, 0.03, 1.4 };
-            const auto inertia
-                = articulus::SpatialInertia<T>::from_com(0.9, random.vector(-0.2, 0.2), inertia_com);
+            const articulus::Mat3<T> inertia_com { 1.0, 0.02, 0.01, 0.02, 1.2, 0.03, 0.01, 0.03,
+                1.4 };
+            const auto inertia = articulus::SpatialInertia<T>::from_com(
+                0.9, random.vector(-0.2, 0.2), inertia_com);
             const auto joint = prismatic ? articulus::JointModel<T>::prismatic(axis)
-                                          : articulus::JointModel<T>::revolute(axis);
+                                         : articulus::JointModel<T>::revolute(axis);
             return model.add_body(name, parent, joint, placement, inertia);
         };
         const int a = add("a", 0, false);
@@ -437,8 +438,8 @@ namespace articulus_test::property_algorithm
         articulus::DerivativeWorkspace<T> derivatives(chain);
         std::vector<T> dtau_dq(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
         std::vector<T> dtau_dv(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
-        articulus::rnea_derivatives(
-            chain, workspace, derivatives, q.data(), v.data(), a.data(), dtau_dq.data(), dtau_dv.data());
+        articulus::rnea_derivatives(chain, workspace, derivatives, q.data(), v.data(), a.data(),
+            dtau_dq.data(), dtau_dv.data());
 
         const T epsilon = articulus::math::constants<T>::finite_difference_step;
         for (int column = 0; column < nv; ++column) {
@@ -461,21 +462,19 @@ namespace articulus_test::property_algorithm
             v_minus[static_cast<std::size_t>(column)] -= epsilon;
             std::vector<T> tau_v_plus(static_cast<std::size_t>(nv));
             std::vector<T> tau_v_minus(static_cast<std::size_t>(nv));
-            articulus::rnea(chain, plus_workspace, q.data(), v_plus.data(), a.data(),
-                tau_v_plus.data());
-            articulus::rnea(chain, minus_workspace, q.data(), v_minus.data(), a.data(),
-                tau_v_minus.data());
+            articulus::rnea(
+                chain, plus_workspace, q.data(), v_plus.data(), a.data(), tau_v_plus.data());
+            articulus::rnea(
+                chain, minus_workspace, q.data(), v_minus.data(), a.data(), tau_v_minus.data());
 
             for (int row = 0; row < nv; ++row) {
-                const T fd_dq
-                    = (tau_plus[static_cast<std::size_t>(row)]
-                          - tau_minus[static_cast<std::size_t>(row)])
+                const T fd_dq = (tau_plus[static_cast<std::size_t>(row)]
+                                    - tau_minus[static_cast<std::size_t>(row)])
                     / (2.0 * epsilon);
                 expect_near(dtau_dq[static_cast<std::size_t>(row) * nv + column], fd_dq, 2e-5,
                     "rnea_derivatives dtau_dq");
-                const T fd_dv
-                    = (tau_v_plus[static_cast<std::size_t>(row)]
-                          - tau_v_minus[static_cast<std::size_t>(row)])
+                const T fd_dv = (tau_v_plus[static_cast<std::size_t>(row)]
+                                    - tau_v_minus[static_cast<std::size_t>(row)])
                     / (2.0 * epsilon);
                 expect_near(dtau_dv[static_cast<std::size_t>(row) * nv + column], fd_dv, 2e-5,
                     "rnea_derivatives dtau_dv");
@@ -498,7 +497,8 @@ namespace articulus_test::property_algorithm
         std::vector<T> basis(static_cast<std::size_t>(nv));
         std::vector<T> tau_column(static_cast<std::size_t>(nv));
         std::vector<T> tau_baseline(static_cast<std::size_t>(nv));
-        articulus::rnea(chain, workspace, q.data(), zero_v.data(), basis.data(), tau_baseline.data());
+        articulus::rnea(
+            chain, workspace, q.data(), zero_v.data(), basis.data(), tau_baseline.data());
         for (int column = 0; column < nv; ++column) {
             std::fill(basis.begin(), basis.end(), T(0));
             basis[static_cast<std::size_t>(column)] = T(1);
@@ -537,7 +537,8 @@ namespace articulus_test::property_algorithm
         std::vector<T> branch_minv(
             static_cast<std::size_t>(branch_nv) * static_cast<std::size_t>(branch_nv));
         articulus::crba(branch, branch_workspace, branch_q.data(), branch_M.data());
-        articulus::mass_matrix_inverse(branch, branch_workspace, branch_q.data(), branch_minv.data());
+        articulus::mass_matrix_inverse(
+            branch, branch_workspace, branch_q.data(), branch_minv.data());
         for (int row = 0; row < branch_nv; ++row) {
             for (int column = 0; column < branch_nv; ++column) {
                 T sum { };
@@ -555,16 +556,17 @@ namespace articulus_test::property_algorithm
         {
             articulus::Model<T> fixed_mid;
             fixed_mid.add_root("root");
-            const auto add_joint = [&](const char* name, int parent,
-                                       const articulus::JointModel<T>& joint) {
-                const articulus::Mat3<T> inertia_com { 1.0, 0.02, 0.01, 0.02, 1.2, 0.03, 0.01,
-                    0.03, 1.4 };
-                return fixed_mid.add_body(name, parent, joint,
-                    articulus::SE3<T> { random.rotation(0.7), random.vector(-0.5, 0.5) },
-                    articulus::SpatialInertia<T>::from_com(
-                        0.9, random.vector(-0.2, 0.2), inertia_com));
-            };
-            const int first = add_joint("first", 0, articulus::JointModel<T>::revolute(random.axis()));
+            const auto add_joint
+                = [&](const char* name, int parent, const articulus::JointModel<T>& joint) {
+                      const articulus::Mat3<T> inertia_com { 1.0, 0.02, 0.01, 0.02, 1.2, 0.03, 0.01,
+                          0.03, 1.4 };
+                      return fixed_mid.add_body(name, parent, joint,
+                          articulus::SE3<T> { random.rotation(0.7), random.vector(-0.5, 0.5) },
+                          articulus::SpatialInertia<T>::from_com(
+                              0.9, random.vector(-0.2, 0.2), inertia_com));
+                  };
+            const int first
+                = add_joint("first", 0, articulus::JointModel<T>::revolute(random.axis()));
             const int fixed = add_joint("fixed", first, articulus::JointModel<T>::fixed());
             const int second
                 = add_joint("second", fixed, articulus::JointModel<T>::revolute(random.axis()));
@@ -625,7 +627,8 @@ namespace articulus_test::property_algorithm
             std::vector<T> other_a = branch_a;
             for (int i = 0; i < branch_nv; ++i) {
                 other_q[static_cast<std::size_t>(i)] += 0.9;
-                other_v[static_cast<std::size_t>(i)] = -2.0 * other_v[static_cast<std::size_t>(i)] + 0.3;
+                other_v[static_cast<std::size_t>(i)]
+                    = -2.0 * other_v[static_cast<std::size_t>(i)] + 0.3;
                 other_a[static_cast<std::size_t>(i)] = 1.7 - other_a[static_cast<std::size_t>(i)];
             }
             articulus::rnea_derivatives(branch, branch_workspace, branch_derivatives,
@@ -665,15 +668,13 @@ namespace articulus_test::property_algorithm
                 branch_a.data(), tau_v_minus.data());
 
             for (int row = 0; row < branch_nv; ++row) {
-                const T fd_dq
-                    = (tau_plus[static_cast<std::size_t>(row)]
-                          - tau_minus[static_cast<std::size_t>(row)])
+                const T fd_dq = (tau_plus[static_cast<std::size_t>(row)]
+                                    - tau_minus[static_cast<std::size_t>(row)])
                     / (2.0 * epsilon);
                 expect_near(branch_dtau_dq[static_cast<std::size_t>(row) * branch_nv + column],
                     fd_dq, 2e-5, "rnea_derivatives dtau_dq (branching tree)");
-                const T fd_dv
-                    = (tau_v_plus[static_cast<std::size_t>(row)]
-                          - tau_v_minus[static_cast<std::size_t>(row)])
+                const T fd_dv = (tau_v_plus[static_cast<std::size_t>(row)]
+                                    - tau_v_minus[static_cast<std::size_t>(row)])
                     / (2.0 * epsilon);
                 expect_near(branch_dtau_dv[static_cast<std::size_t>(row) * branch_nv + column],
                     fd_dv, 2e-5, "rnea_derivatives dtau_dv (branching tree)");
@@ -820,10 +821,10 @@ namespace articulus_test::property_algorithm
             v_minus[static_cast<std::size_t>(column)] -= epsilon;
             std::vector<T> a_v_plus(static_cast<std::size_t>(nv));
             std::vector<T> a_v_minus(static_cast<std::size_t>(nv));
-            articulus::aba(chain, plus_workspace, q.data(), v_plus.data(), tau.data(),
-                a_v_plus.data());
-            articulus::aba(chain, minus_workspace, q.data(), v_minus.data(), tau.data(),
-                a_v_minus.data());
+            articulus::aba(
+                chain, plus_workspace, q.data(), v_plus.data(), tau.data(), a_v_plus.data());
+            articulus::aba(
+                chain, minus_workspace, q.data(), v_minus.data(), tau.data(), a_v_minus.data());
 
             std::vector<T> tau_plus = tau;
             std::vector<T> tau_minus = tau;
@@ -831,10 +832,10 @@ namespace articulus_test::property_algorithm
             tau_minus[static_cast<std::size_t>(column)] -= epsilon;
             std::vector<T> a_tau_plus(static_cast<std::size_t>(nv));
             std::vector<T> a_tau_minus(static_cast<std::size_t>(nv));
-            articulus::aba(chain, plus_workspace, q.data(), v.data(), tau_plus.data(),
-                a_tau_plus.data());
-            articulus::aba(chain, minus_workspace, q.data(), v.data(), tau_minus.data(),
-                a_tau_minus.data());
+            articulus::aba(
+                chain, plus_workspace, q.data(), v.data(), tau_plus.data(), a_tau_plus.data());
+            articulus::aba(
+                chain, minus_workspace, q.data(), v.data(), tau_minus.data(), a_tau_minus.data());
 
             for (int row = 0; row < nv; ++row) {
                 expect_near(ddq_dq[static_cast<std::size_t>(row) * nv + column],

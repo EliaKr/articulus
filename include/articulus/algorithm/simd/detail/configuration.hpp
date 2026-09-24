@@ -40,6 +40,7 @@ namespace articulus::simd
                     v, static_cast<std::size_t>(workspace.model().nv()) * batch_size, "v input");
             }
         }
+
         template <class T, int Width>
         void validate_input_buffers(const Workspace<T, Width>& workspace, const T* q_from,
             const T* q_to, T* output, std::size_t output_count)

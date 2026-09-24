@@ -120,7 +120,8 @@ namespace articulus
                 for (int j = 0; j < 6; ++j) {
                     low = _mm256_fmadd_pd(
                         _mm256_broadcast_sd(input[j]), _mm256_loadu_pd(v + 6 * j), low);
-                    high = _mm_fmadd_pd(_mm_loaddup_pd(input[j]), _mm_loadu_pd(v + 6 * j + 4), high);
+                    high
+                        = _mm_fmadd_pd(_mm_loaddup_pd(input[j]), _mm_loadu_pd(v + 6 * j + 4), high);
                 }
                 alignas(32) double out[6];
                 _mm256_storeu_pd(out, low);
@@ -128,8 +129,8 @@ namespace articulus
                 return { { out[0], out[1], out[2] }, { out[3], out[4], out[5] } };
             }
 #endif
-            const T input[6] = { x.angular.x, x.angular.y, x.angular.z, x.linear.x, x.linear.y,
-                x.linear.z };
+            const T input[6]
+                = { x.angular.x, x.angular.y, x.angular.z, x.linear.x, x.linear.y, x.linear.z };
             T out[6] { };
             for (int j = 0; j < 6; ++j) {
                 for (int column = 0; column < 6; ++column) {
@@ -293,12 +294,12 @@ namespace articulus
 
             // skew_right(M, r): row i = sum_k M(i,k) * K_k with
             // K0 = (0,-z,y), K1 = (z,0,-x), K2 = (-y,x,0).
-            const V k0 = _mm256_blend_pd(
-                _mm256_blend_pd(zero, _mm256_sub_pd(zero, vz), 0x2), vy, 0x4);
-            const V k1 = _mm256_blend_pd(
-                _mm256_blend_pd(zero, vz, 0x1), _mm256_sub_pd(zero, vx), 0x4);
-            const V k2 = _mm256_blend_pd(
-                _mm256_blend_pd(zero, _mm256_sub_pd(zero, vy), 0x1), vx, 0x2);
+            const V k0
+                = _mm256_blend_pd(_mm256_blend_pd(zero, _mm256_sub_pd(zero, vz), 0x2), vy, 0x4);
+            const V k1
+                = _mm256_blend_pd(_mm256_blend_pd(zero, vz, 0x1), _mm256_sub_pd(zero, vx), 0x4);
+            const V k2
+                = _mm256_blend_pd(_mm256_blend_pd(zero, _mm256_sub_pd(zero, vy), 0x1), vx, 0x2);
             const auto skew_right = [&](V m) {
                 return _mm256_fmadd_pd(_mm256_permute4x64_pd(m, 0xAA), k2,
                     _mm256_fmadd_pd(_mm256_permute4x64_pd(m, 0x55), k1,

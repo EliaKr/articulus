@@ -38,12 +38,10 @@ namespace articulus::benchmarks
         try {
             (void)model.frame_index(std::string(link_name));
             return std::string(link_name);
-        }
-        catch (const std::out_of_range&) {
+        } catch (const std::out_of_range&) {
             const int body = model.body_index(std::string(link_name));
-            const std::string frame_name
-                = "articulus_benchmark_force_" + std::string(asset_name) + "_"
-                + std::string(link_name);
+            const std::string frame_name = "articulus_benchmark_force_" + std::string(asset_name)
+                + "_" + std::string(link_name);
             model.add_frame(frame_name, body);
             return frame_name;
         }
@@ -56,7 +54,7 @@ namespace articulus::benchmarks
         const Model<double>& model, int frame, const FrameWrench& wrench)
     {
         std::vector<SpatialForce<double>> external_forces(
-            static_cast<std::size_t>(model.num_bodies()), SpatialForce<double> {});
+            static_cast<std::size_t>(model.num_bodies()), SpatialForce<double> { });
         const auto& frame_model = model.frames()[static_cast<std::size_t>(frame)];
         const SpatialForce<double> force(
             { wrench[3], wrench[4], wrench[5] }, { wrench[0], wrench[1], wrench[2] });
@@ -72,13 +70,13 @@ namespace articulus::benchmarks
         const std::vector<FrameWrench>& frame_wrenches)
     {
         if (force_frames.empty()) {
-            return {};
+            return { };
         }
         if (force_frames.size() != frame_wrenches.size()) {
             throw std::runtime_error("External-force frame/wrench count mismatch");
         }
         std::vector<SpatialForce<double>> external_forces(
-            static_cast<std::size_t>(model.num_bodies()), SpatialForce<double> {});
+            static_cast<std::size_t>(model.num_bodies()), SpatialForce<double> { });
         for (std::size_t index = 0; index < force_frames.size(); ++index) {
             const int frame = model.frame_index(force_frames[index]);
             const auto& frame_model = model.frames()[static_cast<std::size_t>(frame)];
@@ -116,7 +114,7 @@ namespace articulus::benchmarks
             bool& singular)
         {
             singular = false;
-            std::array<std::array<double, 7>, 6> augmented {};
+            std::array<std::array<double, 7>, 6> augmented { };
             for (const auto& column : columns) {
                 for (int row = 0; row < 6; ++row) {
                     for (int col = 0; col < 6; ++col) {
@@ -133,10 +131,10 @@ namespace articulus::benchmarks
             for (int pivot_col = 0; pivot_col < 6; ++pivot_col) {
                 int pivot_row = pivot_col;
                 double best = std::abs(augmented[static_cast<std::size_t>(pivot_col)]
-                                            [static_cast<std::size_t>(pivot_col)]);
+                                                [static_cast<std::size_t>(pivot_col)]);
                 for (int row = pivot_col + 1; row < 6; ++row) {
-                    const double value = std::abs(
-                        augmented[static_cast<std::size_t>(row)][static_cast<std::size_t>(pivot_col)]);
+                    const double value = std::abs(augmented[static_cast<std::size_t>(row)]
+                                                           [static_cast<std::size_t>(pivot_col)]);
                     if (value > best) {
                         best = value;
                         pivot_row = row;
@@ -144,7 +142,7 @@ namespace articulus::benchmarks
                 }
                 if (best < 1e-14) {
                     singular = true;
-                    return {};
+                    return { };
                 }
                 std::swap(augmented[static_cast<std::size_t>(pivot_col)],
                     augmented[static_cast<std::size_t>(pivot_row)]);
@@ -163,12 +161,13 @@ namespace articulus::benchmarks
                         continue;
                     }
                     for (int col = pivot_col; col < 7; ++col) {
-                        other[static_cast<std::size_t>(col)] -= factor * pivot[static_cast<std::size_t>(col)];
+                        other[static_cast<std::size_t>(col)]
+                            -= factor * pivot[static_cast<std::size_t>(col)];
                     }
                 }
             }
 
-            std::array<double, 6> y {};
+            std::array<double, 6> y { };
             for (int row = 0; row < 6; ++row) {
                 y[static_cast<std::size_t>(row)] = augmented[static_cast<std::size_t>(row)][6];
             }
@@ -176,7 +175,8 @@ namespace articulus::benchmarks
             for (std::size_t k = 0; k < columns.size(); ++k) {
                 double dot = 0.0;
                 for (int row = 0; row < 6; ++row) {
-                    dot += columns[k][static_cast<std::size_t>(row)] * y[static_cast<std::size_t>(row)];
+                    dot += columns[k][static_cast<std::size_t>(row)]
+                        * y[static_cast<std::size_t>(row)];
                 }
                 solution[k] = dot;
             }
@@ -207,8 +207,9 @@ namespace articulus::benchmarks
         const std::vector<double> zero_velocity(nv, 0.0);
         const std::vector<double> zero_acceleration(nv, 0.0);
         std::vector<double> no_contact(nv);
-        rnea(model, workspace, q, zero_velocity.data(), zero_acceleration.data(), no_contact.data());
-        std::array<double, 6> base_wrench {};
+        rnea(
+            model, workspace, q, zero_velocity.data(), zero_acceleration.data(), no_contact.data());
+        std::array<double, 6> base_wrench { };
         for (int i = 0; i < 6; ++i) {
             base_wrench[static_cast<std::size_t>(i)] = no_contact[static_cast<std::size_t>(i)];
         }
@@ -218,23 +219,22 @@ namespace articulus::benchmarks
         for (std::size_t frame_index = 0; frame_index < force_frames.size(); ++frame_index) {
             const int frame = model.frame_index(force_frames[frame_index]);
             for (int component = 0; component < variables_per_frame; ++component) {
-                FrameWrench unit {};
+                FrameWrench unit { };
                 unit[static_cast<std::size_t>(component)] = 1.0;
                 const auto external_forces = single_frame_external_force(model, frame, unit);
                 rnea(model, workspace, q, zero_velocity.data(), zero_acceleration.data(),
                     external_forces.data(), with_contact.data());
-                std::array<double, 6> column {};
+                std::array<double, 6> column { };
                 for (int i = 0; i < 6; ++i) {
                     column[static_cast<std::size_t>(i)] = with_contact[static_cast<std::size_t>(i)]
                         - base_wrench[static_cast<std::size_t>(i)];
                 }
                 columns[frame_index * static_cast<std::size_t>(variables_per_frame)
-                    + static_cast<std::size_t>(component)]
-                    = column;
+                    + static_cast<std::size_t>(component)] = column;
             }
         }
 
-        std::array<double, 6> rhs {};
+        std::array<double, 6> rhs { };
         for (int i = 0; i < 6; ++i) {
             rhs[static_cast<std::size_t>(i)] = -base_wrench[static_cast<std::size_t>(i)];
         }
@@ -258,8 +258,10 @@ namespace articulus::benchmarks
         double residual_norm = 0.0;
         double base_norm = 0.0;
         for (int i = 0; i < 6; ++i) {
-            residual_norm += residual[static_cast<std::size_t>(i)] * residual[static_cast<std::size_t>(i)];
-            base_norm += base_wrench[static_cast<std::size_t>(i)] * base_wrench[static_cast<std::size_t>(i)];
+            residual_norm
+                += residual[static_cast<std::size_t>(i)] * residual[static_cast<std::size_t>(i)];
+            base_norm += base_wrench[static_cast<std::size_t>(i)]
+                * base_wrench[static_cast<std::size_t>(i)];
         }
         residual_norm = std::sqrt(residual_norm);
         const double scale = std::max(1.0, std::sqrt(base_norm));

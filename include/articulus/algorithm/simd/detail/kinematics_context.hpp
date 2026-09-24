@@ -20,7 +20,8 @@ namespace articulus::simd::detail
         int parent(int body) const { return model.parent()[body]; }
         int frame_parent(int frame) const { return model.frames()[frame].parent_body; }
 
-        ARTICULUS_FORCEINLINE SpatialTransform<Pack<T, Width>> compose_joint_transform(int body) const
+        ARTICULUS_FORCEINLINE SpatialTransform<Pack<T, Width>> compose_joint_transform(
+            int body) const
         {
             const int batch_size = workspace.batch_size();
             const int base = packed_robot * Width;

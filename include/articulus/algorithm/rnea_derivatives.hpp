@@ -38,12 +38,14 @@ namespace articulus
             // The backward pass only writes the structurally nonzero entries
             // (ancestor/subtree pairs); the outputs are documented dense, so
             // the rest must be zeroed here.
-            const std::size_t nv2 = static_cast<std::size_t>(model.nv) * static_cast<std::size_t>(model.nv);
+            const std::size_t nv2
+                = static_cast<std::size_t>(model.nv) * static_cast<std::size_t>(model.nv);
             std::fill(dtau_dq, dtau_dq + nv2, T(0));
             std::fill(dtau_dv, dtau_dv + nv2, T(0));
             context.dtau_dq_output = dtau_dq;
             context.dtau_dv_output = dtau_dv;
-            algorithm_core::rnea_derivatives(context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+            algorithm_core::rnea_derivatives(
+                context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
         }
 
     } // namespace detail

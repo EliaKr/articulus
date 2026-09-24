@@ -79,8 +79,7 @@ namespace articulus
             T A[9];
             for (int i = 0; i < 3; ++i) {
                 for (int k = 0; k < 3; ++k) {
-                    A[i * 3 + k]
-                        = E[0 * 3 + i] * I[0 * 3 + k] + E[1 * 3 + i] * I[1 * 3 + k]
+                    A[i * 3 + k] = E[0 * 3 + i] * I[0 * 3 + k] + E[1 * 3 + i] * I[1 * 3 + k]
                         + E[2 * 3 + i] * I[2 * 3 + k];
                 }
             }
@@ -92,10 +91,10 @@ namespace articulus
                 }
             }
 
-            const Vec3<T> child_center
-                = { X.r.x + E[0] * child.center.x + E[3] * child.center.y + E[6] * child.center.z,
-                      X.r.y + E[1] * child.center.x + E[4] * child.center.y + E[7] * child.center.z,
-                      X.r.z + E[2] * child.center.x + E[5] * child.center.y + E[8] * child.center.z };
+            const Vec3<T> child_center = { X.r.x + E[0] * child.center.x + E[3] * child.center.y
+                    + E[6] * child.center.z,
+                X.r.y + E[1] * child.center.x + E[4] * child.center.y + E[7] * child.center.z,
+                X.r.z + E[2] * child.center.x + E[5] * child.center.y + E[8] * child.center.z };
 
             const T inverse_mass = T(1) / total_mass;
             const T reduced_mass = mass * child.mass * inverse_mass;
@@ -124,8 +123,7 @@ namespace articulus
         // Add two physical inertias using their COM representation.  Keeping
         // CRBA's composite-inertia pass in this compact representation avoids
         // materializing a dense 6x6 matrix for every body.
-        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialInertia& operator+=(
-            const SpatialInertia& other)
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialInertia& operator+=(const SpatialInertia& other)
         {
             const T total_mass = mass + other.mass;
             const Vec3<T> first_moment = mass * center + other.mass * other.center;
@@ -137,8 +135,8 @@ namespace articulus
                     const T x = center.x;
                     const T y = center.y;
                     const T z = center.z;
-                    const Mat3<T> com_shift { y * y + z * z, -x * y, -x * z,
-                        -x * y, x * x + z * z, -y * z, -x * z, -y * z, x * x + y * y };
+                    const Mat3<T> com_shift { y * y + z * z, -x * y, -x * z, -x * y, x * x + z * z,
+                        -y * z, -x * z, -y * z, x * x + y * y };
                     inertia_com = origin_inertia - total_mass * com_shift;
                 } else {
                     center = { };
@@ -149,8 +147,8 @@ namespace articulus
                 const T x = center.x;
                 const T y = center.y;
                 const T z = center.z;
-                const Mat3<T> com_shift { y * y + z * z, -x * y, -x * z,
-                    -x * y, x * x + z * z, -y * z, -x * z, -y * z, x * x + y * y };
+                const Mat3<T> com_shift { y * y + z * z, -x * y, -x * z, -x * y, x * x + z * z,
+                    -y * z, -x * z, -y * z, x * x + y * y };
                 inertia_com = origin_inertia - total_mass * com_shift;
             }
             mass = total_mass;

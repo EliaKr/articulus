@@ -94,15 +94,14 @@ namespace articulus::detail::algorithm_core
                     } else {
                         basis.linear[j - 3] = T(1);
                     }
-                    const SpatialForce<T> inertia_column {
-                        { inertia(0, j), inertia(1, j), inertia(2, j) },
+                    const SpatialForce<T> inertia_column { { inertia(0, j), inertia(1, j),
+                                                               inertia(2, j) },
                         { inertia(3, j), inertia(4, j), inertia(5, j) } };
                     // Column j of B - I [v x]  (I is symmetric, so I x is a
                     // transpose_mul).
                     const SpatialForce<T> b_column
                         = cross_force(basis, momentum) + cross_force(v, inertia_column);
-                    const SpatialForce<T> i_column
-                        = inertia.transpose_mul(cross_motion(v, basis));
+                    const SpatialForce<T> i_column = inertia.transpose_mul(cross_motion(v, basis));
                     // Stored TRANSPOSED (row j = column j of C), so that
                     // transpose_mul() applies C itself.
                     for (int row = 0; row < 3; ++row) {
@@ -151,17 +150,17 @@ namespace articulus::detail::algorithm_core
                 for (int column = 0; column < dimension; ++column) {
                     const SpatialMotion<T> s_j = context.world_subspace(vi + column);
                     const SpatialForce<T> f_j = inertia.transpose_mul(s_j);
-                    const SpatialForce<T> g_j = coriolis.mul(s_j);   // C^T s_j (coriolis holds C^T)
+                    const SpatialForce<T> g_j = coriolis.mul(s_j); // C^T s_j (coriolis holds C^T)
                     for (int idx = begin; idx < end; ++idx) {
                         const int k = context.ancestor_column(idx);
                         const SpatialMotion<T>& c0 = context.coord_c0(k);
                         const SpatialMotion<T>& dv = context.coord_dv(k);
                         const SpatialMotion<T> s_k = context.world_subspace(k);
                         const SpatialMotion<T>& e = context.coord_e(k);
-                        context.store_dtau_dq(body, column, k,
-                            motion_force_dot(c0, f_j) + motion_force_dot(dv, g_j));
-                        context.store_dtau_dv(body, column, k,
-                            motion_force_dot(s_k, g_j) - motion_force_dot(e, f_j));
+                        context.store_dtau_dq(
+                            body, column, k, motion_force_dot(c0, f_j) + motion_force_dot(dv, g_j));
+                        context.store_dtau_dv(
+                            body, column, k, motion_force_dot(s_k, g_j) - motion_force_dot(e, f_j));
                     }
                 }
 

@@ -94,18 +94,22 @@ void* operator new(std::size_t size)
 {
     return articulus_test::allocation::allocate(size, alignof(std::max_align_t));
 }
+
 void* operator new[](std::size_t size)
 {
     return articulus_test::allocation::allocate(size, alignof(std::max_align_t));
 }
+
 void* operator new(std::size_t size, std::align_val_t alignment)
 {
     return articulus_test::allocation::allocate(size, static_cast<std::size_t>(alignment));
 }
+
 void* operator new[](std::size_t size, std::align_val_t alignment)
 {
     return articulus_test::allocation::allocate(size, static_cast<std::size_t>(alignment));
 }
+
 void operator delete(void* pointer) noexcept { std::free(pointer); }
 void operator delete[](void* pointer) noexcept { std::free(pointer); }
 void operator delete(void* pointer, std::size_t) noexcept { std::free(pointer); }
@@ -113,6 +117,7 @@ void operator delete[](void* pointer, std::size_t) noexcept { std::free(pointer)
 void operator delete(void* pointer, std::align_val_t) noexcept { std::free(pointer); }
 void operator delete[](void* pointer, std::align_val_t) noexcept { std::free(pointer); }
 void operator delete(void* pointer, std::size_t, std::align_val_t) noexcept { std::free(pointer); }
+
 void operator delete[](void* pointer, std::size_t, std::align_val_t) noexcept
 {
     std::free(pointer);

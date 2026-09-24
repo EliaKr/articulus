@@ -614,7 +614,8 @@ namespace
         return (count + block_size - 1) / block_size;
     }
 
-    template <class T> articulus::SpatialForce<T> cast_force(const articulus::SpatialForce<double>& f)
+    template <class T>
+    articulus::SpatialForce<T> cast_force(const articulus::SpatialForce<double>& f)
     {
         return { { T(f.torque.x), T(f.torque.y), T(f.torque.z) },
             { T(f.force.x), T(f.force.y), T(f.force.z) } };
@@ -675,22 +676,23 @@ namespace
             }
         }
         T* initial_q_device = articulus::cuda::detail::allocate<T>(nq * stride);
-        articulus::cuda::detail::copy_to_device(initial_q_device, initial_q_flat.data(), nq * stride);
+        articulus::cuda::detail::copy_to_device(
+            initial_q_device, initial_q_flat.data(), nq * stride);
         T* initial_state_q_device = articulus::cuda::detail::allocate<T>(nq * stride);
         T* initial_state_v_device = articulus::cuda::detail::allocate<T>(nv * stride);
         articulus::cuda::detail::check(cudaMemcpy(initial_state_q_device, batch.q_data(),
-                                            nq * stride * sizeof(T), cudaMemcpyDeviceToDevice),
+                                           nq * stride * sizeof(T), cudaMemcpyDeviceToDevice),
             "simulation initial q snapshot");
         articulus::cuda::detail::check(cudaMemcpy(initial_state_v_device, batch.v_data(),
-                                            nv * stride * sizeof(T), cudaMemcpyDeviceToDevice),
+                                           nv * stride * sizeof(T), cudaMemcpyDeviceToDevice),
             "simulation initial v snapshot");
         T* saved_v_device = articulus::cuda::detail::allocate<T>(nv * stride);
 
         const int nv_count = static_cast<int>(nv * stride);
         const int blocks = simulation_blocks_for(nv_count, simulation_block_size);
         const T amplitude = T(articulus::benchmarks::pid_amplitude);
-        const T omega = T(2.0 * articulus::benchmarks::simulation_pi
-            * articulus::benchmarks::pid_frequency);
+        const T omega
+            = T(2.0 * articulus::benchmarks::simulation_pi * articulus::benchmarks::pid_frequency);
         const T kp = T(articulus::benchmarks::pid_kp);
         const T kd = T(articulus::benchmarks::pid_kd);
         const T limit = T(articulus::benchmarks::pid_correction_limit);
@@ -718,9 +720,9 @@ namespace
             batch.invalidate_body_state();
             articulus::cuda::rnea(device_model, batch);
             if (scenario.control == articulus::benchmarks::SimulationControl::FixedPidSine) {
-                simulation_pid_sine_kernel<T><<<blocks, simulation_block_size>>>(nv_count, amplitude,
-                    omega, T(time_value), kp, kd, limit, initial_q_device, batch.q_data(),
-                    saved_v_device, batch.tau_data());
+                simulation_pid_sine_kernel<T><<<blocks, simulation_block_size>>>(nv_count,
+                    amplitude, omega, T(time_value), kp, kd, limit, initial_q_device,
+                    batch.q_data(), saved_v_device, batch.tau_data());
             }
             articulus::cuda::detail::check(
                 cudaMemcpyAsync(batch.v_data(), saved_v_device, nv * stride * sizeof(T),
@@ -728,8 +730,8 @@ namespace
                 "simulation restore v");
             batch.invalidate_body_state();
             articulus::cuda::aba(device_model, batch);
-            simulation_euler_velocity_kernel<T><<<blocks, simulation_block_size>>>(
-                nv_count, dt, batch.a_data(), batch.v_data());
+            simulation_euler_velocity_kernel<T>
+                <<<blocks, simulation_block_size>>>(nv_count, dt, batch.a_data(), batch.v_data());
             articulus::cuda::integrate(device_model, batch, dt);
             time_value += articulus::benchmarks::simulation_timestep;
         };
@@ -768,14 +770,20 @@ namespace
                 ns_per_rollout / options.simulation_steps, checksum);
         };
 
-        const double compute_ns
-            = time_cuda([&] { reset_compute(); rollout(); }, options.simulation_warmup,
-                options.simulation_iterations);
+        const double compute_ns = time_cuda(
+            [&] {
+                reset_compute();
+                rollout();
+            },
+            options.simulation_warmup, options.simulation_iterations);
         print_rollout("compute", compute_ns, checksum_now());
 
         const double end_to_end_ns = time_end_to_end(
-            [&] { reset_end_to_end(); rollout(); }, options.simulation_warmup,
-            options.simulation_iterations);
+            [&] {
+                reset_end_to_end();
+                rollout();
+            },
+            options.simulation_warmup, options.simulation_iterations);
         print_rollout("end-to-end", end_to_end_ns, checksum_now());
 
         cudaFree(initial_q_device);
@@ -826,20 +834,20 @@ namespace
                 std::cout << "\n"
                           << label << " [pose=" << pose << ", scenario=" << scenario.name << "] ("
                           << host_model.nv() << " DoF, " << host_model.num_bodies() << " bodies)\n"
-                          << "semi-implicit Euler: " << options.simulation_steps << " steps, dt="
-                          << std::defaultfloat << std::setprecision(6)
+                          << "semi-implicit Euler: " << options.simulation_steps
+                          << " steps, dt=" << std::defaultfloat << std::setprecision(6)
                           << articulus::benchmarks::simulation_timestep << " s\n"
                           << "backend   robots    algorithm           mode       time\n";
 
                 if (options.precision == "double" || options.precision == "both") {
                     backend_label = "CUDA-f64";
-                    run_cuda_simulation_model<double>(
-                        options, scenario, label.c_str(), host_model, pose, initial_q, external_forces);
+                    run_cuda_simulation_model<double>(options, scenario, label.c_str(), host_model,
+                        pose, initial_q, external_forces);
                 }
                 if (options.precision == "float" || options.precision == "both") {
                     backend_label = "CUDA-f32";
-                    run_cuda_simulation_model<float>(
-                        options, scenario, label.c_str(), host_model, pose, initial_q, external_forces);
+                    run_cuda_simulation_model<float>(options, scenario, label.c_str(), host_model,
+                        pose, initial_q, external_forces);
                 }
             }
         }

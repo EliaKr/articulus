@@ -412,6 +412,7 @@ namespace articulus::cuda
                 articulated_U_, articulated_bias_, articulated_D_factor_,
                 articulated_D_inverse_scalar_, articulated_u_, crba_composite_inertia_ };
         }
+
         T* q_data() { return q_; }
         const T* q_data() const { return q_; }
         T* v_data() { return v_device_; }

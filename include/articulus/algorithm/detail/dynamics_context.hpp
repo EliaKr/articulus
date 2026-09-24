@@ -179,8 +179,7 @@ namespace articulus::detail
             return crba_composite_inertia_data[body];
         }
 
-        ARTICULUS_HD void set_crba_composite_inertia(
-            int body, const SpatialInertia<T>& value)
+        ARTICULUS_HD void set_crba_composite_inertia(int body, const SpatialInertia<T>& value)
         {
             crba_composite_inertia_data[body] = value;
         }
@@ -242,6 +241,7 @@ namespace articulus::detail
         ARTICULUS_HD SpatialMotion<T>& coord_c0(int k) { return coord_c0_data[k]; }
         ARTICULUS_HD SpatialMotion<T>& coord_dv(int k) { return coord_dv_data[k]; }
         ARTICULUS_HD SpatialMotion<T>& coord_e(int k) { return coord_e_data[k]; }
+
         ARTICULUS_HD SpatialForce<T>& minv_world_u(int velocity_index)
         {
             return minv_world_u_data[velocity_index];
@@ -267,6 +267,7 @@ namespace articulus::detail
         {
             return mass_matrix_inverse_fcrb_data + static_cast<std::size_t>(body) * model.nv;
         }
+
         ARTICULUS_HD void store_dtau_dq_entry(int row, int k, T value)
         {
             dtau_dq_output[row * model.nv + k] = value;

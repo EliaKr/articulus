@@ -19,15 +19,17 @@ namespace articulus
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
             DynamicsContext<T> context { model, nullptr, nullptr, workspace.Xup.data(),
-                workspace.v.data(), workspace.a.data(), workspace.c.data(), workspace.frame_v.data(),
-                workspace.frame_a.data(), workspace.f.data(), nullptr, nullptr };
+                workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(), nullptr,
+                nullptr };
             // tau_input stays nullptr (reads as zero - see DynamicsContext::tau()):
             // Minv is position-only, so no per-call allocation is needed here.
             context.articulated_inertia_data = workspace.articulated_inertia.data();
             context.articulated_U_data = workspace.articulated_U.data();
             context.articulated_bias_data = workspace.articulated_bias.data();
             context.articulated_D_factor_data = workspace.articulated_D_factor.data();
-            context.articulated_D_inverse_scalar_data = workspace.articulated_D_inverse_scalar.data();
+            context.articulated_D_inverse_scalar_data
+                = workspace.articulated_D_inverse_scalar.data();
             context.articulated_u_data = workspace.articulated_u.data();
             context.crba_subtree_force_data = workspace.crba_subtree_force_data();
             context.crba_subtree_column_offset_data = workspace.crba_subtree_column_offset_data();
@@ -50,13 +52,14 @@ namespace articulus
     // model.nv() rows and columns (same layout as crba()'s M). Computed via
     // Featherstone's Table 6.5 recursion - see detail/core/mass_matrix_inverse.hpp.
     template <class T>
-    void mass_matrix_inverse(const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* Minv)
+    void mass_matrix_inverse(
+        const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* Minv)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-        detail::require_buffer(
-            Minv, static_cast<std::size_t>(model.nv) * static_cast<std::size_t>(model.nv), "Minv output");
+        detail::require_buffer(Minv,
+            static_cast<std::size_t>(model.nv) * static_cast<std::size_t>(model.nv), "Minv output");
 #endif
         detail::mass_matrix_inverse_unchecked(model, workspace, q, Minv);
     }
@@ -68,7 +71,8 @@ namespace articulus
         detail::validate_workspace(model, workspace);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
         detail::require_buffer(Minv,
-            static_cast<std::size_t>(model.nv()) * static_cast<std::size_t>(model.nv()), "Minv output");
+            static_cast<std::size_t>(model.nv()) * static_cast<std::size_t>(model.nv()),
+            "Minv output");
 #endif
         detail::mass_matrix_inverse_unchecked(model.view(), workspace, q, Minv);
     }

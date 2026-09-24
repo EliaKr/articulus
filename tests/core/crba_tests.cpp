@@ -106,14 +106,13 @@ namespace articulus_test::scalar_crba
     {
         articulus::Model<T> model;
         model.add_root();
-        const auto inertia = articulus::SpatialInertia<T>::from_com(T(1.5),
-            { T(0.1), T(-0.05), T(0.2) },
-            articulus::Mat3<T> { T(0.8), T(0.02), T(0.01), T(0.02), T(0.9), T(0.03),
-                T(0.01), T(0.03), T(1.1) });
+        const auto inertia
+            = articulus::SpatialInertia<T>::from_com(T(1.5), { T(0.1), T(-0.05), T(0.2) },
+                articulus::Mat3<T> {
+                    T(0.8), T(0.02), T(0.01), T(0.02), T(0.9), T(0.03), T(0.01), T(0.03), T(1.1) });
         const auto joint = articulus::JointModel<T>::revolute({ T(0), T(0), T(1) });
         const int left = model.add_body("left", 0, joint,
-            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.3), T(0), T(0.1) } },
-            inertia);
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.3), T(0), T(0.1) } }, inertia);
         // Insert a sibling before extending the first branch. This makes the
         // body numbering interleave the two subtrees: root, left, right,
         // left_tip, which is the layout the packed CRBA scratch must handle.
@@ -121,8 +120,7 @@ namespace articulus_test::scalar_crba
             articulus::SE3<T> { articulus::SO3<T>::identity(), { T(-0.3), T(0), T(0.1) } },
             inertia);
         model.add_body("left_tip", left, joint,
-            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.25), T(0), T(0) } },
-            inertia);
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.25), T(0), T(0) } }, inertia);
 
         const T q[] = { T(0.35), T(-0.2), T(0.5) };
         const T v[] = { T(0.2), T(-0.3), T(0.4) };
@@ -135,7 +133,7 @@ namespace articulus_test::scalar_crba
         for (int row = 0; row < nv; ++row) {
             for (int column = 0; column < nv; ++column) {
                 expect_near(M[static_cast<std::size_t>(row) * static_cast<std::size_t>(nv)
-                                  + static_cast<std::size_t>(column)],
+                                + static_cast<std::size_t>(column)],
                     M[static_cast<std::size_t>(column) * static_cast<std::size_t>(nv)
                         + static_cast<std::size_t>(row)],
                     tolerance, "branching mass matrix is not symmetric");
@@ -146,7 +144,7 @@ namespace articulus_test::scalar_crba
                 = mass_matrix_column_from_rnea(model, workspace, q, v, column);
             for (int row = 0; row < nv; ++row) {
                 expect_near(M[static_cast<std::size_t>(row) * static_cast<std::size_t>(nv)
-                                  + static_cast<std::size_t>(column)],
+                                + static_cast<std::size_t>(column)],
                     expected[static_cast<std::size_t>(row)], tolerance,
                     "branching mass matrix does not match RNEA");
             }
@@ -157,16 +155,15 @@ namespace articulus_test::scalar_crba
     {
         articulus::Model<T> model;
         model.add_root();
-        const auto inertia = articulus::SpatialInertia<T>::from_com(T(1.2),
-            { T(0.02), T(-0.03), T(0.04) },
-            articulus::Mat3<T> { T(0.7), T(0.01), T(0.02), T(0.01), T(0.8), T(0.03),
-                T(0.02), T(0.03), T(0.9) });
+        const auto inertia
+            = articulus::SpatialInertia<T>::from_com(T(1.2), { T(0.02), T(-0.03), T(0.04) },
+                articulus::Mat3<T> {
+                    T(0.7), T(0.01), T(0.02), T(0.01), T(0.8), T(0.03), T(0.02), T(0.03), T(0.9) });
         const auto joint = articulus::JointModel<T>::revolute({ T(0), T(0), T(1) });
         int parent = 0;
         for (int body = 0; body < 20; ++body) {
             parent = model.add_body("chain_" + std::to_string(body), parent, joint,
-                articulus::SE3<T> { articulus::SO3<T>::identity(),
-                    { T(0.18), T(0.01), T(0.02) } },
+                articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.18), T(0.01), T(0.02) } },
                 inertia);
         }
 
@@ -187,7 +184,7 @@ namespace articulus_test::scalar_crba
                 = mass_matrix_column_from_rnea(model, workspace, q.data(), v.data(), column);
             for (int row = 0; row < nv; ++row) {
                 expect_near(M[static_cast<std::size_t>(row) * static_cast<std::size_t>(nv)
-                                  + static_cast<std::size_t>(column)],
+                                + static_cast<std::size_t>(column)],
                     expected[static_cast<std::size_t>(row)], tolerance,
                     "packed chain mass matrix does not match RNEA");
             }

@@ -54,8 +54,7 @@ namespace articulus
             dtau_dq_scratch(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv)),
             dtau_dv_scratch(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv)),
             model_(&model)
-        {
-        }
+        { }
 
         const Model<T>& model() const { return *model_; }
 
@@ -94,7 +93,8 @@ namespace articulus
                 && derivatives.dtau_dq_scratch.size() == coordinates * coordinates
                 && derivatives.dtau_dv_scratch.size() == coordinates * coordinates;
             if (!dimensions_match) {
-                throw std::invalid_argument("DerivativeWorkspace dimensions do not match the model");
+                throw std::invalid_argument(
+                    "DerivativeWorkspace dimensions do not match the model");
             }
 #else
             (void)model;
