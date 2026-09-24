@@ -2,29 +2,100 @@
 
 CRBA started out significantly slower than Pinocchio's, unlike RNEA and ABA,
 which both beat Pinocchio. This note records the current state: why CRBA is a
-harder target than RNEA/ABA, how the implementation gets close to (and often
-past) Pinocchio anyway, what was tried and rejected along the way, and what
-remains open. Measurements are from an Intel Core i7-10700K / RTX 3080, GCC
-16.2.1, `-O3 -march=native`, the `optimized_crba` branch (commit `c7279bb`
-"Optimized CRBA" plus an uncommitted CUDA port described below).
+harder target than RNEA/ABA, what was tried and rejected along the way, and
+what remains open. **Read "Update (2026-09-24)" first**: it corrects the
+Pinocchio baseline used by the original investigation and describes the
+world-frame scalar algorithm that replaced the subtree-force one described in
+the older sections (which are kept as history and marked as such). Measurements
+are from an Intel Core i7-10700K / RTX 3080, GCC 16.2.1, `-O3 -march=native`.
 
-**Methodology note.** The "Current results" table below is now sourced from
-the project's own repetition-median pipeline
-(`scripts/benchmarks/run_benchmarks.sh`), cross-referenced against the CRBA
-and speed-up tables in [benchmarks.md](benchmarks.md) - specifically a
-5-repetition run at reduced batch sizes (`--host-robots 16 --cuda-robots
-1024`; see benchmarks.md's "What was measured" for why this snapshot used
-fewer robots than the script's own defaults of 32/4096). Every other number in
-this note (the micro-benchmarks in "How CRBA gets there", and both comparison
-tables in "Explored but not adopted") is still an ad hoc run or a single
-back-to-back measurement in one process, since those compare experimental or
-already-reverted code paths that the standard benchmark suite does not (and,
-for the reverted paths, no longer can) measure. The gaps reported are large
-relative to the ~20% median run-to-run spread benchmarks.md documents for CPU
-CRBA cells, so the direction and rough size of every ad hoc result below is
-very unlikely to be noise - but treat those exact multipliers as good
-estimates pending a proper 7-repetition run at the script's default batch
-sizes, not final reproducible numbers.
+**Methodology note.** The "Current results" table below is sourced from the
+project's own repetition-median pipeline (`scripts/benchmarks/run_benchmarks.sh`,
+7 repetitions at the script's default batch sizes: 32 SIMD robots, 4096 CUDA
+robots), the same run as the CRBA and speed-up tables in
+[benchmarks.md](benchmarks.md). The micro-benchmarks and the comparison tables in
+the older sections ("How CRBA gets there", "Explored but not adopted") are ad hoc
+runs or single back-to-back measurements in one process of code paths that the
+standard suite does not measure (many since reverted or replaced); treat those
+multipliers as good estimates of direction and rough size, not as reproducible
+numbers. The figures quoted in the "Update" section are likewise single ad hoc
+runs unless they cite the pipeline table.
+
+## Update (2026-09-24): fair baseline, and a world-frame algorithm
+
+**The original baseline was inflated.** `benchmarks/crba_benchmark.cpp` called
+`pinocchio::crba(model, data, q, Convention::WORLD)`. The WORLD convention also
+computes the centroidal momentum matrix and a world-frame Jacobian (documented in
+Pinocchio's `crba.hpp`), which measured **1.79x** more expensive than the default
+`LOCAL` convention for Pinocchio alone on a 12-DoF model - outputs neither
+Articulus's `crba()` nor this benchmark's checksum needs. The RNEA/ABA rows are
+unaffected (`pinocchio::rnea` has no convention parameter; `aba` is called with its
+default), so CRBA was the only algorithm whose baseline was inflated. The benchmark
+now uses the default convention. Against that fair baseline the subtree-force
+implementation described in the older sections was 15-30% *slower* than Pinocchio
+(not "beats 5 of 6 models"); every "Pinocchio/Articulus" figure in the older
+sections should be read with that in mind.
+
+**Eigen SIMD is not why Pinocchio was ahead on CRBA.** Rebuilding Eigen and
+Pinocchio with `EIGEN_DONT_VECTORIZE` left Pinocchio's CRBA unchanged (G1 about
+1286 ns vs 1273 ns, Talos about 2785 ns vs 2865 ns per call, within noise); its
+per-column force transforms just cost the same as ours, per column. (Only its ABA
+derivatives, whose final step is an Eigen GEMM, slowed down substantially without
+vectorization.)
+
+**Where the time went, and what did not help.** Skipping the per-column force
+propagation entirely (results wrong, timing only) put an upper bound on the gain
+at 25-27% of CRBA time (Talos about 3441 -> 2499 ns). Two ways of making that step
+cheaper without changing the algorithm did nothing: turning the propagation into a
+straight block accumulate (children's subtree blocks land contiguously inside the
+parent's list, so no per-column index lookups), and storing the subtree forces
+struct-of-arrays with a vectorized column transform (Talos 3441 -> 3592 ns; the
+blocks are only a few columns long, so there is no real vector work). The
+contiguity of subtree columns turned out not to matter: Go2, A1 and G1 already
+have perfectly contiguous subtree ranges and were still slower than Pinocchio.
+A fused composite-inertia merge (rotate the child inertia once and combine with the
+parallel-axis theorem directly in COM form, `SpatialInertia::add_transformed_child`)
+gained about 5% and is still what the SIMD/CUDA path uses.
+
+**What worked: doing it in the world frame.** `crba_world`
+(`algorithm/detail/core/crba.hpp`) never transforms a force per (body, column)
+pair:
+
+- world-frame transforms `^wX_i` and subspace columns `S_w` are computed once
+  (`compute_world_frame`, `algorithm/detail/core/world_frame.hpp`);
+- the composite inertia is accumulated in origin-referenced form (mass, first
+  moment `h = m c`, inertia about the origin), which is purely additive - summing a
+  child into its parent is 13 adds, no division;
+- the mass matrix is `M[i,j] = <S_w(i), Ic_w(j) S_w(j)>` for i an ancestor of j (the
+  descendant's composite inertia, not the ancestor's), one 6-term dot product per
+  pair, with `Ic_w(j) S_w(j)` (`force = m v - h x w`, `torque = I_o w + h x v`)
+  formed once per own column.
+
+Single ad hoc runs before/after, ns per call: Panda 600 -> 428, G1 1369 -> 1056,
+Talos 3441 -> 2452. The pipeline numbers are in the table below.
+
+**Current results.** 7-repetition median, compute-only:
+
+| Model / pose | CPU (ns/robot) | SIMD, 32 robots (ns/robot) | CUDA f64, 4096 robots (ns/robot) | Pinocchio CPU (ns/robot) | Pinocchio/Articulus CPU |
+|---|---:|---:|---:|---:|---:|
+| Arm / neutral | 315.07 | 238.26 | 22.59 | 352.41 | 1.12x |
+| A1 / neutral | 539.97 | 369.74 | 33.99 | 535.39 | 0.99x |
+| G1 / neutral | 1050.90 | 1042.54 | 75.69 | 1246.57 | 1.19x |
+| Go2 / neutral | 548.94 | 365.26 | 34.34 | 545.53 | 0.99x |
+| Panda / neutral | 424.75 | 332.49 | 30.84 | 484.02 | 1.14x |
+| Talos / neutral | 2331.29 | 3434.27 | 190.16 | 2911.71 | 1.25x |
+
+Scalar CPU CRBA is ahead of Pinocchio on Arm, G1, Panda and Talos (up to 1.25x on
+Talos) and level (within 1%) on A1 and Go2. **Open:** SIMD and CUDA still use the
+local-frame ancestor walk (`crba_rigid`), so on the deepest trees the SIMD column is
+no longer faster than the scalar CPU (Talos 3434 vs 2331 ns per robot, G1 about
+equal); a batched world-frame CRBA for those backends would need the ancestor column
+lists and world transforms in their contexts and is not done. (The larger CUDA
+speed-up versus older snapshots is mostly the larger 4096-robot batch.)
+
+*The sections below are the original investigation. They describe the previous
+scalar algorithm (`crba_subtree`, subtree force propagation, removed in favor of
+`crba_world`) and use the inflated WORLD-convention baseline.*
 
 ## Why CRBA is a harder target than RNEA/ABA
 
@@ -43,13 +114,12 @@ model) while RNEA/ABA, on the same models, were already 1.4x-2.3x *faster*
 (see [benchmarks.md](benchmarks.md)): the per-step cost difference was real
 in both algorithms, CRBA just paid it *n·depth* times instead of *n*.
 
-## Current results
+## Historical results (previous algorithm, inflated baseline)
 
-5-repetition median, from the same pipeline and snapshot as benchmarks.md's
-CRBA and speed-up tables (compute-only; see the methodology note above for
-the batch sizes used):
+5-repetition median at 16 SIMD robots / 1024 CUDA robots, against Pinocchio's
+`Convention::WORLD` CRBA (see the Update above for why that baseline was inflated):
 
-| Model / pose | CPU (ns/robot) | SIMD, 16 robots (ns/robot) | CUDA f64, 1024 robots (ns/robot) | Pinocchio CPU (ns/robot) | Pinocchio/Articulus CPU |
+| Model / pose | CPU (ns/robot) | SIMD, 16 robots (ns/robot) | CUDA f64, 1024 robots (ns/robot) | Pinocchio WORLD (ns/robot) | Pinocchio/Articulus CPU |
 |---|---:|---:|---:|---:|---:|
 | Arm / neutral | 435.54 | 243.13 | 73.33 | 474.01 | 1.09x |
 | A1 / neutral | 677.62 | 374.15 | 84.00 | 872.60 | 1.29x |
@@ -58,15 +128,12 @@ the batch sizes used):
 | Panda / neutral | 617.70 | 335.86 | 82.73 | 635.47 | 1.03x |
 | Talos / neutral | 3677.99 | 3073.01 | 527.53 | 3493.83 | 0.95x |
 
-Articulus CPU now beats Pinocchio on 5 of 6 models and is within measurement
-noise of tied on the deepest tree (Talos, the one exception) - up from losing
-on every model. Full test suite (9 targets: core, structural, property, SIMD,
-SIMD-structural, CUDA, CUDA-structural, asset, URDF) passes, including two
-CRBA-specific tests added for this work (a branching model and a 20-deep
-chain, exercising the subtree column bookkeeping described below) and a CUDA
-test comparing against the CPU scalar backend as oracle on a chain with
-revolute+SO(3)+SE(3) joints (batch size 37, to exercise a partial trailing
-block).
+The old headline ("Articulus CPU beats Pinocchio on 5 of 6 models, up from losing on
+every model") was a statement about the *previous* algorithm against the WORLD
+baseline. The test suite passed then and passes now, including the CRBA-specific
+tests added for that work (a branching model and a 20-deep chain), a CUDA test
+against the CPU scalar backend on a revolute+SO(3)+SE(3) chain, and a new
+fixed-joint-mid-chain check.
 
 ## What was ruled out
 
@@ -230,54 +297,21 @@ actually been isolated and measured, not just estimated.
 
 ## What remains open
 
-An earlier `perf`-based experiment isolated the per-step ancestor-walk cost
-directly: a synthetic 24-joint "star" (every joint attached straight to the
-root, depth 1) vs "chain" (same 24 joints in series, depth 24), in both
-libraries, with a non-axis-aligned joint offset matching real URDF geometry.
-The star-vs-chain *delta* isolates the ancestor-walk cost alone, since the
-O(n) diagonal work is identical between the two topologies for the same joint
-count:
-
-| | instructions/depth-step | cycles/depth-step | IPC |
-|---|---:|---:|---:|
-| Articulus | 160.1 | 48.7 | 3.29 |
-| Pinocchio | 18.7 | 6.6 | 2.85 |
-
-Articulus does **8.56x more instructions per depth-step**. IPC is comparable
-on both sides (3.29 vs 2.85), which rules out "Pinocchio's code just
-schedules better" - it is doing genuinely less arithmetic work per step, not
-the same work faster. The likely explanation is that Eigen's fixed-size
-linear algebra packs the small, irregular-sized (3- and 6-component) spatial
-transform into far fewer, wider SIMD instructions than the current
-`Vec3`/`Mat3`/`SpatialForce` structs achieve under plain `-O3`
-auto-vectorization (confirmed via `perf annotate`: Articulus's hot path mixes
-scalar and 2-wide `xmm` instructions, never wider).
-
-This measurement predates `crba_subtree`, which closed almost all of the CPU
-gap by *removing* redundant steps rather than making each step cheaper - so
-the per-step density gap it measured was real but turned out not to be the
-dominant cost once the redundant-step problem was fixed. It is the most
-likely explanation for what residual gap remains now (Talos, the deepest
-tree, is the only model still slightly below 1.0x), but closing
-it would mean restructuring how `SpatialMotion`/`SpatialForce`/the transform
-operators are represented and computed for denser vectorization - a
-materially bigger, architectural change touching code RNEA/ABA/kinematics
-also share. Not attempted.
-
-Also open:
-
-- **SIMD and CUDA still use `crba_rigid`, not `crba_subtree`.** This is now a
-  measured choice (see "Explored but not adopted"), not an unexamined
-  default - `crba_subtree` on SIMD is a real trade-off (better on 5 of 6
-  models, worse on the hardest one), and the same reasoning argues against
-  expecting it to help CUDA more.
-- **A full 7-repetition run at the script's default batch sizes** (32/4096
-  instead of this note's 16/1024; see "Reproducing"). The "Current results"
-  table above is already sourced from a 5-repetition pipeline run and closely
-  tracks benchmarks.md, so a 7-repetition run is expected to tighten, not
-  change, these numbers - but the micro-benchmarks in "How CRBA gets there"
-  and both "Explored but not adopted" comparison tables remain single ad hoc
-  runs and are not covered by any repetition pipeline.
+- **Batched world-frame CRBA (SIMD/CUDA).** The scalar backend's world-frame
+  formulation should transfer (it needs each body's ancestor column list and the
+  world transform in the packed/device contexts), and the current SIMD/CUDA
+  ancestor-walk algorithm is now the slower design on deep trees (SIMD is slower
+  than scalar CPU on Talos). A measured trade-off from the older investigation still
+  stands for what was tried on SIMD: `crba_subtree` was better on 5 of 6 models and
+  worse on the hardest, which is one more reason to try a design that removes the
+  per-column transform instead of reorganizing it.
+- **The older per-depth-step instruction gap.** A star-vs-chain `perf`
+  experiment measured 8.56x more instructions per depth-step for Articulus's
+  local-frame ancestor walk than for Pinocchio's (160 vs 19; IPC 3.3 vs 2.9). That
+  is the cost of transforming every column at every ancestor; the world-frame
+  algorithm removes that step altogether rather than making it denser, and the
+  `EIGEN_DONT_VECTORIZE` experiment above shows Pinocchio's edge on CRBA was never
+  Eigen SIMD.
 
 ## Reproducing
 
@@ -290,9 +324,8 @@ ctest --test-dir <build-dir>
 ./articulus_crba_benchmark --model all --pose neutral --robots 32 --warmup 3000 --iterations 30000
 ./articulus_cuda_benchmark --model all --pose neutral --robots 4096 --precision double
 
-# Performance, repetition median (the "Current results" table above used 5 reps at
-# --host-robots 16 --cuda-robots 1024; a full 7-repetition run at the defaults below
-# is still open - see "What remains open")
+# Performance, repetition median (the table in the "Update" section used 7 reps at
+# the script's defaults: 32 SIMD robots, 4096 CUDA robots)
 scripts/benchmarks/run_benchmarks.sh --build-dir <build-dir> --out <results-dir> --reps 7
 scripts/benchmarks/make_tables.py --results <results-dir> --doc docs/benchmarks.md \
     --csv docs/benchmarks_data.csv --tex docs/algorithms_math/benchmark_teaser.tex
