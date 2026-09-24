@@ -371,21 +371,27 @@ namespace articulus::simd
         packed_pose_type* frame_pose_data() { return frame_pose_.data(); }
         const packed_pose_type* frame_pose_data() const { return frame_pose_.data(); }
         const packed_pose_type* Xtree_data() const { return Xtree_.data(); }
+
         const packed_transform_type* Xtree_transform_data() const
         {
             return Xtree_transform_.data();
         }
+
         const packed_pose_type* frame_transform_data() const { return frame_transform_.data(); }
         const SpatialMatrix6<pack_type>* inertia_data() const { return inertia_.data(); }
+
         const SpatialInertia<pack_type>* spatial_inertia_data() const
         {
             return spatial_inertia_.data();
         }
+
         const int* joint_nv_data() const { return joint_nv_.data(); }
+
         SpatialMotion<pack_type>* joint_subspace_data(int body)
         {
             return joint_subspace_.data() + static_cast<std::size_t>(body) * 6;
         }
+
         const SpatialMotion<pack_type>* joint_subspace_data(int body) const
         {
             return joint_subspace_.data() + static_cast<std::size_t>(body) * 6;
@@ -440,57 +446,70 @@ namespace articulus::simd
         SpatialMotion<pack_type>* frame_a_data() { return frame_a_.data(); }
         const SpatialMotion<pack_type>* frame_a_data() const { return frame_a_.data(); }
         SpatialMotion<pack_type>* joint_jacobian_data() { return joint_jacobian_.data(); }
+
         const SpatialMotion<pack_type>* joint_jacobian_data() const
         {
             return joint_jacobian_.data();
         }
+
         SpatialMotion<pack_type>* c_data() { return c_.data(); }
         const SpatialMotion<pack_type>* c_data() const { return c_.data(); }
         SpatialForce<pack_type>* f_data() { return f_.data(); }
         const SpatialForce<pack_type>* f_data() const { return f_.data(); }
+
         SpatialMatrix6<pack_type>* articulated_inertia_data()
         {
             return articulated_inertia_.data();
         }
+
         const SpatialMatrix6<pack_type>* articulated_inertia_data() const
         {
             return articulated_inertia_.data();
         }
+
         SpatialInertia<pack_type>& crba_composite_inertia(int body, int packed_robot)
         {
             return crba_composite_inertia_[body_index(body, packed_robot)];
         }
-        const SpatialInertia<pack_type>& crba_composite_inertia(
-            int body, int packed_robot) const
+
+        const SpatialInertia<pack_type>& crba_composite_inertia(int body, int packed_robot) const
         {
             return crba_composite_inertia_[body_index(body, packed_robot)];
         }
+
         packed_transform_type& world_transform(int body, int packed_robot)
         {
             return world_transform_[body_index(body, packed_robot)];
         }
+
         SpatialMotion<pack_type>& world_subspace(int velocity_index, int packed_robot)
         {
             return world_subspace_[static_cast<std::size_t>(packed_robot) * model_->nv()
                 + velocity_index];
         }
+
         SpatialForce<pack_type>* articulated_U_data() { return articulated_U_.data(); }
         const SpatialForce<pack_type>* articulated_U_data() const { return articulated_U_.data(); }
         SpatialForce<pack_type>* articulated_bias_data() { return articulated_bias_.data(); }
+
         const SpatialForce<pack_type>* articulated_bias_data() const
         {
             return articulated_bias_.data();
         }
+
         pack_type* articulated_D_factor_data() { return articulated_D_factor_.data(); }
         const pack_type* articulated_D_factor_data() const { return articulated_D_factor_.data(); }
+
         pack_type* articulated_D_inverse_scalar_data()
         {
             return articulated_D_inverse_scalar_.data();
         }
+
         const pack_type* articulated_D_inverse_scalar_data() const
         {
             return articulated_D_inverse_scalar_.data();
         }
+
         pack_type* articulated_u_data() { return articulated_u_.data(); }
         const pack_type* articulated_u_data() const { return articulated_u_.data(); }
 

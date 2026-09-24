@@ -237,6 +237,7 @@ namespace articulus
         const std::vector<std::int32_t>& parent() const { return parent_; }
         const std::vector<JointModelView<T>>& joint_models() const { return joint_models_; }
         const std::vector<JointInfo<T>>& joint_info() const { return joint_info_; }
+
         const JointInfo<T>& joint_info(int body) const
         {
             if (body < 0 || body >= num_bodies()) {
@@ -244,21 +245,26 @@ namespace articulus
             }
             return joint_info_[body];
         }
+
         const std::vector<SpatialTransform<T>>& Xtree() const { return Xtree_; }
         const std::vector<SpatialInertia<T>>& inertia() const { return inertia_; }
         const std::vector<std::int32_t>& q_index() const { return q_index_; }
         const std::vector<std::int32_t>& v_index() const { return v_index_; }
         const std::vector<std::int32_t>& parent_v_index() const { return parent_v_index_; }
         const std::vector<std::int32_t>& parent_dimension() const { return parent_dimension_; }
+
         const std::vector<std::int32_t>& ancestor_column_offset() const
         {
             return ancestor_column_offset_;
         }
+
         const std::vector<std::int32_t>& ancestor_columns() const { return ancestor_columns_; }
+
         const std::vector<SubspaceKind>& joint_subspace_kind() const
         {
             return joint_subspace_kind_;
         }
+
         const std::vector<T>& lower_q_limits() const { return lower_q_limits_; }
         const std::vector<T>& upper_q_limits() const { return upper_q_limits_; }
         const std::vector<T>& velocity_limits() const { return velocity_limits_; }
