@@ -26,6 +26,23 @@ namespace articulus::simd
     // clang-format off
     /** @brief Compute inverse dynamics for every independent batch environment. */
     // clang-format on
+    namespace detail
+    {
+
+        template <bool HasMimic, class T, int Width>
+        void rnea_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* v,
+            const T* a, const SpatialForce<T>* external_forces, T* tau,
+            const SpatialMotion<Pack<T, Width>>& root_acceleration)
+        {
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+                DynamicsContext<T, Width, HasMimic> context { model, workspace, v, a, packed_robot,
+                    external_forces, tau };
+                articulus::detail::algorithm_core::rnea(context, root_acceleration);
+            });
+        }
+
+    } // namespace detail
+
     template <bool Validate, class T, int Width>
     void rnea_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, const SpatialForce<T>* external_forces, T* tau)
@@ -53,15 +70,14 @@ namespace articulus::simd
         const P gravity_x(model.gravity().x);
         const P gravity_y(model.gravity().y);
         const P gravity_z(model.gravity().z);
-        articulus::detail::with_mimic_flag(model.num_mimic_joints() > 0, [&](auto mimic_flag) {
-            constexpr bool HasMimic = decltype(mimic_flag)::value;
-            workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
-                detail::DynamicsContext<T, Width, HasMimic> context { model, workspace, v, a,
-                    packed_robot, external_forces, tau };
-                articulus::detail::algorithm_core::rnea(
-                    context, SpatialMotion<P> { { }, { -gravity_x, -gravity_y, -gravity_z } });
-            });
-        });
+        const SpatialMotion<P> root_acceleration { { }, { -gravity_x, -gravity_y, -gravity_z } };
+        if (model.num_mimic_joints() > 0) {
+            detail::rnea_pass<true>(
+                model, workspace, v, a, external_forces, tau, root_acceleration);
+        } else {
+            detail::rnea_pass<false>(
+                model, workspace, v, a, external_forces, tau, root_acceleration);
+        }
     }
 
     // clang-format off

@@ -33,6 +33,28 @@ namespace articulus::simd
 #endif
 
         template <bool HasMimic, class T, int Width>
+        void forward_kinematics_pass(
+            const Model<T>& model, Workspace<T, Width>& workspace, const T* q, SE3<T>* output)
+        {
+            const int batch_size = workspace.batch_size();
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+                const int base = packed_robot * Width;
+                KinematicsContext<T, Width, HasMimic> context { model, workspace, q, packed_robot };
+                articulus::detail::algorithm_core::forward_kinematics(context);
+                for (int body = 0; body < model.num_bodies(); ++body) {
+                    const std::size_t index = workspace.body_index(body, packed_robot);
+
+                    if (output != nullptr) {
+                        for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                            output[static_cast<std::size_t>(body) * batch_size + base + lane]
+                                = unpack_pose(workspace.pose_data()[index], lane);
+                        }
+                    }
+                }
+            });
+        }
+
+        template <bool HasMimic, class T, int Width>
         void compute_velocities_impl(
             const Model<T>& model, Workspace<T, Width>& workspace, const T* v)
         {
@@ -201,27 +223,11 @@ namespace articulus::simd
                 "body pose output");
         }
 #endif
-        const int batch_size = workspace.batch_size();
-        const int packed_batch_size = workspace.packed_batch_size();
-        articulus::detail::with_mimic_flag(model.num_mimic_joints() > 0, [&](auto mimic_flag) {
-            constexpr bool HasMimic = decltype(mimic_flag)::value;
-            workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
-                const int base = packed_robot * Width;
-                detail::KinematicsContext<T, Width, HasMimic> context { model, workspace, q,
-                    packed_robot };
-                articulus::detail::algorithm_core::forward_kinematics(context);
-                for (int body = 0; body < model.num_bodies(); ++body) {
-                    const std::size_t index = workspace.body_index(body, packed_robot);
-
-                    if (output != nullptr) {
-                        for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                            output[static_cast<std::size_t>(body) * batch_size + base + lane]
-                                = detail::unpack_pose(workspace.pose_data()[index], lane);
-                        }
-                    }
-                }
-            });
-        });
+        if (model.num_mimic_joints() > 0) {
+            detail::forward_kinematics_pass<true>(model, workspace, q, output);
+        } else {
+            detail::forward_kinematics_pass<false>(model, workspace, q, output);
+        }
         workspace.mark_body_poses();
     }
 

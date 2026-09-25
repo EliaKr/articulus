@@ -14,17 +14,25 @@
 namespace articulus::simd::detail
 {
 
+    template <bool HasMimic, class T, int Width>
+    void compute_dynamics_kinematics_impl(
+        const Model<T>& model, Workspace<T, Width>& workspace, const T* q)
+    {
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+            KinematicsContext<T, Width, HasMimic> context { model, workspace, q, packed_robot };
+            articulus::detail::algorithm_core::compute_transforms(context);
+        });
+    }
+
     template <class T, int Width>
     void compute_dynamics_kinematics(
         const Model<T>& model, Workspace<T, Width>& workspace, const T* q)
     {
-        articulus::detail::with_mimic_flag(model.num_mimic_joints() > 0, [&](auto mimic_flag) {
-            constexpr bool HasMimic = decltype(mimic_flag)::value;
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-                KinematicsContext<T, Width, HasMimic> context { model, workspace, q, packed_robot };
-                articulus::detail::algorithm_core::compute_transforms(context);
-            });
-        });
+        if (model.num_mimic_joints() > 0) {
+            compute_dynamics_kinematics_impl<true>(model, workspace, q);
+        } else {
+            compute_dynamics_kinematics_impl<false>(model, workspace, q);
+        }
     }
 
     template <class T, int Width, class Joint>
@@ -85,7 +93,7 @@ namespace articulus::simd::detail
     }
 
     template <class T, int Width>
-    SpatialMotion<Pack<T, Width>> packed_joint_motion(
+    ARTICULUS_FORCEINLINE SpatialMotion<Pack<T, Width>> packed_joint_motion(
         const SpatialMotion<Pack<T, Width>>* subspaces, const Pack<T, Width>* velocity,
         int dimension);
 
@@ -104,7 +112,7 @@ namespace articulus::simd::detail
     }
 
     template <class T, int Width>
-    SpatialMotion<Pack<T, Width>> packed_joint_motion(
+    ARTICULUS_FORCEINLINE SpatialMotion<Pack<T, Width>> packed_joint_motion(
         const SpatialMotion<Pack<T, Width>>* subspaces, const Pack<T, Width>* velocity,
         int dimension)
     {

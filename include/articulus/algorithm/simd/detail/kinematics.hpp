@@ -168,17 +168,25 @@ namespace articulus::simd::detail
                 packed.translation.z.lane(lane) } };
     }
 
+    template <bool HasMimic, class T, int Width>
+    void compute_kinematics_path_impl(
+        const Model<T>& model, Workspace<T, Width>& workspace, const T* q, int body)
+    {
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+            KinematicsContext<T, Width, HasMimic> context { model, workspace, q, packed_robot };
+            articulus::detail::algorithm_core::forward_kinematics_path(context, body);
+        });
+    }
+
     template <class T, int Width>
     void compute_kinematics_path(
         const Model<T>& model, Workspace<T, Width>& workspace, const T* q, int body)
     {
-        articulus::detail::with_mimic_flag(model.num_mimic_joints() > 0, [&](auto mimic_flag) {
-            constexpr bool HasMimic = decltype(mimic_flag)::value;
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-                KinematicsContext<T, Width, HasMimic> context { model, workspace, q, packed_robot };
-                articulus::detail::algorithm_core::forward_kinematics_path(context, body);
-            });
-        });
+        if (model.num_mimic_joints() > 0) {
+            compute_kinematics_path_impl<true>(model, workspace, q, body);
+        } else {
+            compute_kinematics_path_impl<false>(model, workspace, q, body);
+        }
     }
 
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
