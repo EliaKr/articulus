@@ -157,6 +157,14 @@ those transfers/copies. Pinocchio reports compute-only scalar CPU time.
 
 ## Important comparison details
 
+Panda and Talos contain URDF mimic joints (gripper fingers, hands). The
+benchmarks accept `--mimic independent|constrain`: `independent` (the default
+used for all tables below) loads them as free coordinates; `constrain`
+enforces the mimic relation. With `constrain` on scalar CPU, ABA costs
+1202 vs 1565 ns (Panda, independent vs constrained) and 5747 vs 6858 ns
+(Talos); CRBA 458/519 and 2383/2771 ns; Minv 1397/1790 and 10917/9577 ns.
+Models without mimic joints are unaffected (within noise) by the mimic support.
+
 The benchmark commands explicitly use `--merge-fixed on`. This matches the
 standard Pinocchio URDF loader: fixed joints are not inserted as articulated
 degrees of freedom; their link inertias are attached to the parent articulated

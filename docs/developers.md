@@ -247,10 +247,44 @@ does not become a larger articulated system.
 
 Joint limits, damping, friction, and effort limits are stored as model
 metadata. The current kinematics and dynamics algorithms do not apply damping,
-friction, limits, mimic relations, or contact constraints automatically. A
+friction, limits, or contact constraints automatically. (Mimic joints are the
+exception: they are a structural constraint, see section 4.5.) A
 controller or simulation layer must apply those effects explicitly. If a new
 algorithm changes this policy, it needs a new documented API rather than
 silently changing RNEA or ABA.
+
+### 4.5 Mimic joints
+
+A mimic joint follows a source joint, $q_m=\kappa q_s+\beta$,
+$v_m=\kappa v_s$, $a_m=\kappa a_s$. Mimic bodies stay in the body list and in
+kinematics, but own no public `q`/`v`/`tau` coordinates: `nq()`, `nv()`, and
+every public state array exclude them. They are added with
+`Model::add_mimic_body` (source must be a scalar joint with a smaller body
+index; chains are resolved at build time). `mimic_positions/velocities/
+accelerations` expand public state to the mimic coordinates.
+
+Rules for algorithm authors:
+
+- **Never assume a body owns coordinates.** Test `is_mimic` and take the
+  position/rate from `mimic_position`/`mimic_rate` on the source.
+- **Structure is data, dispatch is a template flag.** Contexts carry
+  `HasMimic` (default `false`). Public wrappers are `_impl<HasMimic>` with one
+  runtime `model.nmimic > 0` test, so mimic-free models compile to the same
+  code as before. CUDA shared kernels test `nmimic` at run time and only the
+  mimic instantiations pay for it.
+- **Reduced dynamics.** Kinematics, RNEA and Jacobians evaluate the mimic body
+  at implied $(q,v,a)$ and project torque with $\tau_s \mathrel{+}= \kappa
+  s_m^\top f_m$. ABA and $M^{-1}$ use constraint embedding (cluster =
+  source + followers, open variable carried to the LCA). CRBA and the
+  derivatives run on the independent-joint *tree* model
+  (`Model::independent_copy`, `tree_coordinate_map`) and project with $G$.
+- **Extending.** A new algorithm needs a mimic story: fuse it into the
+  recursion, or run on the tree model and project. Add a parity test against
+  `independent_copy` (see `tests/core/mimic_tests.cpp`, and the SIMD/CUDA
+  counterparts).
+
+Full derivations, backend table, and cost measurements are in the Articulus
+Guide (developer guide, "Mimic joints") and `docs/core.md`.
 
 ## 5. Mathematical and representation conventions
 

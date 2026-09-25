@@ -2395,6 +2395,315 @@ matrices; for \code{mass\_matrix\_inverse}, the matrix), SIMD poisons only the f
 lanes of all outputs, and CUDA poisons all outputs of the failed robot and cannot
 throw.
 
+\section{Mimic joints}
+\label{sec:guide-mimic}
+
+\begin{ataglance}
+\textbf{Goal.} Support joints whose motion is a fixed affine function of another joint (URDF
+\code{<mimic>}: gripper fingers, parallelograms) in every algorithm and every backend, while the
+public state contains only the \emph{independent} coordinates.
+
+\textbf{Picture.} A mimic joint is an ordinary scalar joint whose coordinate is slaved,
+$q_m=\kappa q_s+\beta$. Kinematics, RNEA and Jacobians fold it into its source on the fly. ABA and
+$M^{-1}$ keep the source's acceleration as an \emph{open variable} that travels up the tree until the
+lowest common ancestor of the coupled bodies. CRBA and the derivatives run the plain algorithm on the
+model in which every mimic joint is a coordinate and project the result, $G\transpose(\cdot)G$.
+
+\textbf{Key rules.} A mimic body owns no entry of $q,v,a,\tau$; its source is an independent scalar
+joint with a smaller body index; a chain of mimics is resolved when the model is built; every
+positivity check of the new blocks is gated by the validation macro like the other ABA checks.
+\end{ataglance}
+
+\subsection{Definition and public convention}
+
+A mimic joint $m$ follows a source joint $s$ through
+\begin{equation}
+  q_m=\kappa\,q_s+\beta,\qquad \dot q_m=\kappa\,\dot q_s,\qquad \ddot q_m=\kappa\,\ddot q_s .
+  \label{eq:guide-mimic-def}
+\end{equation}
+Because the relation is linear in $q_s$, differentiating it twice creates no velocity-product term and the
+offset $\beta$ only enters the position. \code{Model::add\_mimic\_body} adds such a body (the URDF loader
+does so for \code{<mimic>} tags with \code{UrdfOptions::constrain\_mimic\_joints}; the older
+\code{allow\_mimic\_joints} keeps loading them as independent coordinates). The conventions are:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item $n_q$, $n_v$ and the layout of $q,v,a,\tau$ exclude mimic joints. The state the caller owns is the
+  independent (``active'') coordinates $y$.
+  \item The joint must be scalar (revolute, continuous or prismatic) and so must its resolved source. If the
+  source is itself a mimic, the chain is resolved at construction:
+  $q_m=\kappa_1(\kappa_2q_r+\beta_2)+\beta_1$, so the stored source is always independent and
+  \code{Model::mimic\_joints()} reports $(\text{body},\text{source},\kappa,\beta)$ of the resolved relation.
+  \item The source is added before the mimic body, hence has a smaller index. Bodies are still visited in
+  index order, so \emph{a mimic body is reached before its source in a backward pass}; this drives two
+  implementation details below (a deferred torque projection and a second Jacobian pass).
+  \item \code{mimic\_positions}, \code{mimic\_velocities} and \code{mimic\_accelerations} return the implied
+  $q_m,\dot q_m,\ddot q_m$ of every mimic joint, indexed like \code{Model::mimic\_joints()}.
+\end{itemize}
+
+\subsection{The reduced dynamics}
+
+Let $\tilde q\in\R^{n_t}$ be the coordinates of the \emph{tree layout}, the same model with every mimic joint
+promoted to a coordinate ($n_t=n_v+n_{\mathrm{mimic}}$ for one-DoF mimics). With $y\in\R^{n_v}$ the independent
+coordinates,
+\begin{equation}
+  \tilde q=Gy+b,\qquad \tilde v=G\dot y,\qquad \tilde a=G\ddot y,
+  \label{eq:guide-mimic-G}
+\end{equation}
+where $G\in\R^{n_t\times n_v}$ has an identity entry for every independent coordinate and $\kappa_i$ in the row
+of mimic $i$ and the column of its source, and $b$ collects the offsets $\beta_i$. The constraint forces
+that keep $\tilde a=G\ddot y$ do no virtual work, $G\transpose\tau_c=0$ (Jourdain's principle, used for
+exactly this purpose in~\cite{kumar2017}), so the equations of motion in the independent coordinates are
+\begin{equation}
+  M_r\ddot y=\tau-G\transpose\tilde h,\qquad
+  M_r=G\transpose\tilde M G,\qquad \tilde h=\operatorname{RNEA}_{\mathrm{tree}}(\tilde q,\tilde v,0),
+  \label{eq:guide-mimic-reduced}
+\end{equation}
+with $\tau$ the public generalized force (equivalently a tree force that is zero on the mimic coordinates).
+Every algorithm below computes one of these quantities:
+\begin{align}
+  \operatorname{RNEA}_r(q,v,a)&=G\transpose\operatorname{RNEA}_{\mathrm{tree}}(Gy+b,\,Gv,\,Ga),\\
+  \operatorname{ABA}_r&=M_r^{-1}(\tau-G\transpose\tilde h),\qquad
+  \operatorname{CRBA}_r=G\transpose\tilde MG,\qquad
+  \operatorname{Minv}_r=(G\transpose\tilde MG)^{-1},
+\end{align}
+without ever forming $G$ (it has one $\kappa$ per mimic row).
+
+\subsection{Kinematics, velocities, RNEA and Jacobians}
+
+Each of these folds the mimic body into the ordinary recursion:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item \emph{Transforms.} The body's placement is composed at $q_m=\kappa q_s+\beta$ computed from the public $q$.
+  \item \emph{Velocities and accelerations.} The joint contribution of the body is $s_m\,\kappa v_s$
+  (respectively $s_m\,\kappa a_s$); the velocity-product term $c_m=V_m\times(s_m\kappa v_s)$ uses the full body
+  velocity as usual.
+  \item \emph{RNEA.} The backward pass stores $\tau_j=s_j\transpose f_j$ for independent joints. A mimic body carries
+  no entry of $\tau$; its reflected force is added to the source,
+  \begin{equation}
+    \tau_s\mathrel{+}=\kappa\,s_m\transpose f_m ,
+    \label{eq:guide-mimic-rnea}
+  \end{equation}
+  which is $G\transpose\tilde\tau$ evaluated in place. Because the mimic body is visited \emph{before} its
+  source, whose own torque is stored by assignment, the additions are a short loop over the mimic bodies after
+  the backward pass (the body forces are still in the workspace).
+  \item \emph{Jacobians.} $J=\tilde JG$: the world column of the mimic joint, scaled by $\kappa$, is added to the
+  source's column. As with RNEA this is a second walk of the support path, after the ordinary columns are
+  written.
+\end{itemize}
+
+\subsection{ABA by constraint embedding}
+
+A first, direct implementation of~\eqref{eq:guide-mimic-reduced} runs the tree ABA with the mimic coordinates
+unforced, then removes the violation of $\tilde a_m=\kappa\tilde a_s$ with one Lagrange multiplier per mimic
+joint. That needs $1+n_{\mathrm{mimic}}$ tree ABA passes (one unit response per multiplier); we measured it
+at $12.5\times$ the cost of an independent-joint ABA on Talos ($n_{\mathrm{mimic}}=12$). The recursive
+constraint-embedding formulation of~\cite{chignoli2024,kumar2022} avoids that: mimic joints are the simplest
+\emph{cluster joints}, and the elimination can carry the coupling along the tree.
+
+\subsubsection{Open variables}
+
+Group a source joint $s$ with all mimic joints following it into a \emph{cluster}. The source acceleration
+$y=\ddot q_s$ is the only unknown the cluster adds. Body $b$ of the cluster drives the column
+$c_b=\kappa_b s_b$ ($\kappa_b=1$ for the source itself), so its acceleration is
+$A_b=A_b^{\mathrm{lock}}+c_b\,y$ (plus its own regular coordinate, if any), where
+$A^{\mathrm{lock}}_b={}^{b}X_{p(b)}A_{p(b)}+c_b^{\mathrm{vp}}$ is the acceleration before the body's own
+joint acts. The source and mimic bodies have \emph{no regular coordinate}: their single joint is the open
+variable. Let $L$ be the lowest common ancestor of the cluster's bodies. We do \emph{not} eliminate $y$ at
+the source's body, because its equation involves forces of bodies in other branches; instead $y$ stays open
+while the recursion walks from every cluster body up to $L$ and is eliminated there like one more joint
+coordinate. A body $b$ below or at $L$ whose subtree contains a cluster body has that cluster in its
+\emph{alive list}; the model precomputes these lists, their order (variables eliminated at $b$ first), and
+each list entry's slot in the parent's list.
+
+\subsubsection{What each body carries}
+
+With $k$ open variables alive at body $b$, summed over its children, in $b$'s frame:
+\begin{equation}
+  f=I^AA^{\mathrm{lock}}+p^A+U_y\,y,\qquad
+  U_y\transpose A^{\mathrm{lock}}+D_y\,y=e ,
+  \label{eq:guide-mimic-state}
+\end{equation}
+where $f$ is the force transmitted to the subtree and the second relation collects the $k$ equations
+$\sum_{b'}c_{b'}\transpose f_{b'}=\tau_y$ over the bodies driving each variable (virtual power, as
+in~\eqref{eq:guide-mimic-reduced}); $U_y\in\R^{6\times k}$, $D_y\in\R^{k\times k}$ symmetric,
+$e\in\R^k$. The joint force $f_{b'}$ that enters the row of a cluster body is the \emph{full} articulated
+force at that body (including its descendants), which is why the row of a body is not simply additive over
+children; the update below accounts for it.
+
+\begin{lemma}[Bordered elimination at one body]\label{lem:guide-mimic-bordered}
+Let $b$ have children already summed into $(I^A,p^A,U_y,D_y,e)$, let $C\in\R^{6\times k}$ have column $r$
+equal to $c_b$ if $b$ drives variable $r$ and $0$ otherwise, and let the body's regular joint (if any) have
+subspace $S$, $U=I^AS$, $D=S\transpose U$, $u=\tau-S\transpose p^A$. Then, in this order:
+\begin{align}
+  \text{own column:}\quad
+  \bar U_y&=U_y+I^AC,\quad
+  \bar D_y=D_y+C\transpose U_y+U_y\transpose C+C\transpose I^AC,\quad
+  \bar e=e+\tau_y^{(b)}-C\transpose p^A,\\
+  \text{regular joint:}\quad
+  W&=S\transpose\bar U_y,\;
+  U_y'=\bar U_y-UD^{-1}W,\;
+  D_y'=\bar D_y-W\transpose D^{-1}W,\;
+  e'=\bar e-W\transpose D^{-1}u,\\
+  &\bar I^A=I^A-UD^{-1}U\transpose,\quad
+  \bar p^A=p^A+UD^{-1}u ,
+\end{align}
+where $\tau_y^{(b)}$ is the applied force on the source coordinate if $b$ is the source and $0$ otherwise.
+Variables eliminated at $b$ (set $E$, the rest $O$) are then removed with the usual Schur complement,
+\begin{align}
+  y_E&=D_{EE}^{-1}\bigl(e_E-U_E\transpose A^{\mathrm{lock}}-D_{EO}\,y_O\bigr),\label{eq:guide-mimic-yE}\\
+  \bar I^A&\leftarrow\bar I^A-U_ED_{EE}^{-1}U_E\transpose,\quad
+  \bar p^A\leftarrow\bar p^A+U_ED_{EE}^{-1}e_E,\notag\\
+  U_O&\leftarrow U_O-U_ED_{EE}^{-1}D_{EO},\quad
+  D_{OO}\leftarrow D_{OO}-D_{OE}D_{EE}^{-1}D_{EO},\quad
+  e_O\leftarrow e_O-D_{OE}D_{EE}^{-1}e_E .\notag
+\end{align}
+Finally, moving from $A^{\mathrm{lock}}={}^{b}X_{p}A_p+c$ to the parent's acceleration gives
+$U_O\leftarrow{}^{b}X_p\transpose U_O$ and $e_O\leftarrow e_O-U_O\transpose c$, and $\bar I^A$,
+$\bar p^A+\bar I^Ac$ are pushed to the parent exactly as in ABA.
+\end{lemma}
+\begin{proof}
+Write the force on the subtree $f=I^A(A^{\mathrm{lock}}+Sq+Cy)+p^A+U_y^{\mathrm{ch}}y$ (children's coupling
+$U_y^{\mathrm{ch}}$) and the joint equation $S\transpose f=\tau_j$, which is
+$Dq=u-U\transpose A^{\mathrm{lock}}-Wy$ with $W=S\transpose(U_y^{\mathrm{ch}}+I^AC)$. The variable rows are the
+children's rows, $U_y^{\mathrm{ch}\,\mathsf T}(A^{\mathrm{lock}}+Sq+Cy)+D_y^{\mathrm{ch}}y=e^{\mathrm{ch}}$, plus
+$C\transpose f=C\transpose\bigl(I^A(A^{\mathrm{lock}}+Sq+Cy)+p^A+U_y^{\mathrm{ch}}y\bigr)$ for the bodies that drive a
+variable. Collecting terms gives $\bar U_y,\bar D_y,\bar e$, and substituting $q=D^{-1}(u-U\transpose A^{\mathrm{lock}}-Wy)$
+is a Schur complement of the $q$ block, giving $U_y',D_y',e'$ and the reduced $\bar I^A,\bar p^A$. The elimination
+of $E$ is the same Schur complement with $U_E$ playing the role of $U$. Symmetry of $\bar D_y$ follows from
+the symmetry of $I^A$.
+\end{proof}
+
+\subsubsection{Forward pass and cost}
+
+At each body, in increasing index: form $A^{\mathrm{lock}}$; solve the variables eliminated here,
+$y_E$ from~\eqref{eq:guide-mimic-yE} (the variables in $O$ were eliminated at ancestors and are already known);
+solve the regular joint, $q=D^{-1}\bigl(u-U\transpose A^{\mathrm{lock}}-W\,y\bigr)$; and set
+$A=A^{\mathrm{lock}}+Sq+Cy$. The source's public acceleration is its $y$; mimic accelerations follow as
+$\kappa y$ and are never stored.
+
+Bodies not on a cluster path have $k=0$ and run the plain ABA code. On a path the extra work is a dense
+$k\times k$ block and $k$ six-vectors per body ($k$ is the number of clusters alive there, usually $1$--$2$), so
+the total is the plain ABA plus $O(\sum_bk_b(6+k_b))$. A pivot of $D_{EE}$ that is not positive is treated like a
+non-positive joint-space inertia: checked only when \code{ARTICULUS\_ENABLE\_RUNTIME\_VALIDATION} is on.
+
+\begin{workedexample}{a two-finger gripper}
+Hand $h$ with two children: finger $A$ (source, prismatic, $c_A=s_A$) and finger $B$ (mimic, $\kappa=-1$,
+$c_B=-s_B$); $L=h$. At $A$ (no regular joint): $U_y=I^A_As_A$, $D_y=s_A\transpose I^A_As_A$,
+$e=\tau_y-s_A\transpose p^A_A$. At $B$: $U_y=-I^A_Bs_B$, $D_y=s_B\transpose I^A_Bs_B$,
+$e=+s_B\transpose p^A_B$. Both are transformed to the hand frame (forces by ${}^{b}X_h\transpose$, and
+$e\leftarrow e-U_y\transpose c$) and \emph{added} (the variable is open at both children), and the hand
+eliminates it: $y=D_y^{-1}(e-U_y\transpose A^{\mathrm{lock}}_h)$, which is exactly the elimination of a
+single joint whose subspace is the pair $(s_A,-s_B)$ over the two bodies. The forward pass then gives
+$\ddot q_A=y$ and $\ddot q_B=-y$.
+\end{workedexample}
+
+\subsection{The inverse mass matrix}
+
+$M^{-1}$ is ABA with one unit right-hand side per independent coordinate, position-only and in the world frame
+(Section~\ref{sec:guide-minv}), so the cluster recursion carries \emph{columns}. For every column $j$ of a body's
+subtree it holds the bias force $P_j$ and the right-hand side $e_j$ of each alive variable. The leaves-to-root pass
+adds the body's own column ($e_j\mathrel{+}=\delta_j-c\transpose P_j$, with $\delta_j=1$ only at the source's own
+coordinate), eliminates the regular joint ($D^{-1}u$ with $u=\delta-S\transpose P$, then
+$e_j\mathrel{-}=W\transpose D^{-1}u$, $P_j\mathrel{+}=UD^{-1}u$), eliminates the variables ending at the body
+($z=D_{EE}^{-1}e_E$, $P_j\mathrel{+}=U_Ez$, $e_O\mathrel{-}=D_{OE}z$) and adds everything to its parent's list.
+The root-to-leaves pass recovers, per column, $y_E=z-D_{EE}^{-1}(U_E\transpose A+D_{EO}y_O)$, subtracts
+$D^{-1}(U\transpose A+Wy)$ from the regular coordinates, and adds $c\,y$ to the motion of the cluster bodies; the
+source's row of $M^{-1}$ is $y$. Only the upper triangle is computed, so each body starts at the first
+coordinate of the lowest common ancestor of the clusters alive at it (a variable is solved at an ancestor and
+must be available for every column its descendants need). The result equals $(G\transpose\tilde MG)^{-1}$ and costs
+the same as the plain algorithm, which we measured against the multiplier-based reduction
+(Section~\ref{sec:guide-mimic-costs}).
+
+\subsection{CRBA and the derivatives: tree layout and projection}
+
+CRBA and the derivatives have no elimination to embed, so they use the projection
+$G\transpose(\cdot)G$ of the reduced dynamics~\eqref{eq:guide-mimic-reduced} directly. The plain algorithm
+runs on the tree layout
+(\code{Model::independent\_copy()} builds it as an ordinary model; the model records the
+tree$\to$public coordinate map $\pi$ and weights $w_i=\kappa_i$ or $1$) and each entry is accumulated onto the
+independent coordinates,
+\begin{equation}
+  M_r[\pi(i)][\pi(j)]\mathrel{+}=w_iw_j\,\tilde M[i][j],\qquad
+  \frac{\partial\tau_r}{\partial x}[\pi(i)][\pi(j)]\mathrel{+}=w_iw_j\,\frac{\partial\tilde\tau}{\partial x}[i][j].
+\end{equation}
+The derivative identity is the chain rule with a constant $G$:
+$\partial\tau_r/\partial y=G\transpose(\partial\tilde\tau/\partial\tilde q)G$ and
+$\partial\tau_r/\partial\dot y=G\transpose(\partial\tilde\tau/\partial\tilde v)G$, evaluated at
+$(Gy+b,G\dot y,G\ddot y)$; the dependence on $a$ is linear, with slope $\tilde M$, so $M_r$ needs no
+separate derivative. The
+scalar backend writes each pair straight into the public matrix, so the work equals the plain algorithm's on the tree;
+folding leader and follower columns \emph{before} the recursion would save about $n_t/n_v$ of the columns, but the
+derivative recursion contains products of pairs of per-coordinate columns whose order along a path matters
+($s_k\times s_l$ for $k$ an ancestor of $l$), which a merged column does not reproduce, so we do not do it.
+
+ABA derivatives compose the reduced pieces exactly as in~\cite{carpentier2018}, applied to the reduced
+dynamics: the constraint-embedding ABA gives $a^*$, the embedded $M^{-1}$ gives $\partial a/\partial\tau$, the
+projected RNEA derivatives at $a^*$ give $\partial\tau_r/\partial x$, and
+$\partial a/\partial x=-M_r^{-1}\partial\tau_r/\partial x$. Kinematics run once and $M^{-1}$ reuses the articulated
+quantities the ABA leaves behind; the product accumulates each output column in a contiguous buffer and skips
+zero entries of $\partial\tau_r/\partial x$.
+
+\subsection{Backends}
+
+\begin{center}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.0cm}>{\raggedright\arraybackslash}p{3.7cm}>{\raggedright\arraybackslash}p{4.3cm}>{\raggedright\arraybackslash}p{4.4cm}@{}}
+\toprule
+& scalar CPU & SIMD & CUDA\\
+\midrule
+mimic branches & \code{HasMimic} on the contexts, chosen once per call by an \code{\_impl} function & the same, so non-mimic models run code that never tests for them & run-time \code{nmimic} test in the shared kernels; separate mimic ABA/Minv kernels; kernels that never see a mimic model compile it out\\
+cluster scratch & \code{Workspace::mimic\_aba}, \code{mimic\_minv} & per worker slot (\code{mimic\_storage()}) & one contiguous region per environment (\code{ensure\_mimic\allowbreak\_cluster\_storage})\\
+CRBA, derivatives & tree layout, pairs accumulated in place & nested tree workspace, dense result projected & nested tree batch, one thread per environment\\
+failure & throws (validation on) & failed lanes poisoned & failed robot poisoned\\
+\bottomrule
+\end{tabular}
+\end{center}
+The contexts expose the cluster tables and scratch through a small accessor interface (\code{mimic\_view()},
+\code{mimic\_ub()}, \ldots), so the two cluster algorithms are one implementation for all three backends.
+The scalar contexts hold the model view by reference; a by-value copy of the (large) view on every call was a
+measurable cost on the small target queries.
+
+\subsection{Measured cost}
+\label{sec:guide-mimic-costs}
+
+Single robot, scalar CPU, mimic joints enforced versus the same robot with the mimic joints as independent
+coordinates (which has $n_{\mathrm{mimic}}$ more coordinates), ns per call, median of repeated runs on an idle core:
+\begin{center}
+\small
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+& CRBA & RNEA-deriv & $M^{-1}$ & ABA & ABA-deriv\\
+\midrule
+Panda, independent & 458 & 2\,726 & 1\,397 & 1\,202 & 4\,631\\
+Panda, 1 mimic joint & 519 & 2\,842 & 1\,790 & 1\,565 & 5\,772\\
+Talos, independent & 2\,383 & 13\,203 & 10\,917 & 5\,747 & 29\,769\\
+Talos, 12 mimic joints & 2\,771 & 13\,817 & 9\,577 & 6\,858 & 30\,370\\
+\bottomrule
+\end{tabular}
+\end{center}
+Two earlier variants are the reason the embedded algorithms exist: ABA by unit multipliers cost $72\,244$~ns on Talos
+($12.5\times$) and $M^{-1}$ as the tree inverse plus an $O(n_v^2n_{\mathrm{mimic}})$ correction cost $23\,908$~ns.
+Models without mimic joints are unaffected (their code paths do not contain the mimic branches).
+
+\subsection{Verification}
+
+The oracle for every algorithm is the same model with independent joints, evaluated at the expanded state
+$(Gy+b,Gv,Ga)$: $\tau_r=G\transpose\tau_{\mathrm{tree}}$, ABA inverts the reduced RNEA, $M^{-1}$ inverts $G\transpose\tilde MG$,
+ABA equals $M^{-1}(\tau-h)$, CRBA equals $G\transpose\tilde MG$, and the derivatives match central finite differences
+of the primal algorithms. The test tree has a six-DoF joint between a source and its follower, two overlapping
+clusters, followers in sibling branches, a source that is not an ancestor of its follower and external forces; Panda
+and Talos are checked with the same oracle. SIMD and CUDA are compared with the scalar backend on the same tree
+(float and double, ragged packs, several threads).
+
+\subsection{Traps}
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item There is no $\tau$ entry for a mimic joint: applied force on it must be moved to its source as
+  $\kappa\,\tau_m$.
+  \item The downloaded/returned accelerations of a mimic joint are $\kappa\ddot q_s$; ask for them with
+  \code{mimic\_accelerations}.
+  \item The tree-layout scratch of a workspace is allocated with it; models without mimic joints allocate none.
+  \item \code{Model::independent\_copy()} keeps limits and metadata of mimic joints; they are informational
+  there, as they are in the mimic model.
+\end{itemize}
+
 \section{Call graphs and ownership rules}
 \label{sec:guide-call-graphs}
 

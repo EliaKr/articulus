@@ -99,6 +99,12 @@ underestimate the scale, which makes the check more permissive; it never
 rejects a valid model. `Model::joint_inertia_tolerance()` exposes the per-body
 floor.
 
+With mimic joints enforced, ABA eliminates a cluster (source plus followers)
+instead of a single joint, and the positive-definiteness test applies to the
+cluster's reduced joint-space block (the Cholesky pivots of the source
+coordinate and open variables). A cluster whose reduced inertia is singular is
+reported through the same channel as an ordinary singular joint.
+
 ### ABA failure reporting
 
 When per-call validation is enabled, every backend follows one contract when a
