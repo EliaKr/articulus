@@ -27,9 +27,9 @@
   guidebox/.style={enhanced,breakable,left=3mm,right=3mm,top=2mm,bottom=2mm,
     boxrule=0.5pt,arc=1mm,fonttitle=\bfseries\small,before skip=8pt,after skip=8pt},
 }
-\newtcolorbox{ataglance}[1][Section at a glance]{guidebox,colback=blue!4!white,colframe=blue!50!black,title={#1}}
-\newtcolorbox{workedexample}[1]{guidebox,colback=green!4!white,colframe=green!40!black,title={Worked example: #1}}
-\newtcolorbox{derivbox}[1]{guidebox,colback=orange!4!white,colframe=orange!60!black,title={#1}}
+\newtcolorbox{ataglance}[1][Section at a glance]{breakable,guidebox,colback=blue!4!white,colframe=blue!50!black,title={#1}}
+\newtcolorbox{workedexample}[1]{breakable,guidebox,colback=green!4!white,colframe=green!40!black,title={Worked example: #1}}
+\newtcolorbox{derivbox}[1]{breakable,guidebox,colback=orange!4!white,colframe=orange!60!black,title={#1}}
 
 \definecolor{codegray}{RGB}{245,245,245}
 \definecolor{codecomment}{RGB}{70,110,70}

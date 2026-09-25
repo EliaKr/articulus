@@ -295,25 +295,26 @@ the parallel-axis theorem.
 \paragraph{The invariant.} The body frame of a component must be the frame of the link
 that its \emph{incoming joint} names as child. It must not depend on the order in
 which links are declared in the file: URDF generators sometimes declare a fixed
-decoration link before the link its joint actually attaches to. An earlier revision
-anchored each component at whichever member came first in the file; for the Unitree G1
-the fixed link \code{waist\_yaw\_fixed\_link} precedes \code{torso\_link}, so the waist
-body was anchored one joint-origin away from where its axis is. The result was a
-waist COM off by exactly that origin ($5.4$\,cm) and, more seriously, a waist yaw
-that rotated about the wrong point. The correct merged COM,
-$(0.003431,\,0.000255,\,0.174478)$\,m in the waist frame, can be checked by hand from
-the URDF with the formulas above (the URDF format itself is specified in~\cite{urdfspec}).
+decoration link before the link its joint actually attaches to.
+% An earlier revision
+% anchored each component at whichever member came first in the file; for the Unitree G1
+% the fixed link \code{waist\_yaw\_fixed\_link} precedes \code{torso\_link}, so the waist
+% body was anchored one joint-origin away from where its axis is. The result was a
+% waist COM off by exactly that origin ($5.4$\,cm) and, more seriously, a waist yaw
+% that rotated about the wrong point. The correct merged COM,
+% $(0.003431,\,0.000255,\,0.174478)$\,m in the waist frame, can be checked by hand from
+% the URDF with the formulas above (the URDF format itself is specified in~\cite{urdfspec}).
 
-\paragraph{Why it escaped.} The comparison against Pinocchio loaded the unmerged model
-(fixed-joint merging turned off), which cannot exhibit the bug, and the only merge
-test checked poses at $q=0$, where the compensating placement hides the wrong pivot.
-The regression tests now compare, for every bundled asset, the \emph{merged} and
-\emph{unmerged} models' RNEA torques and mass matrix at random states (they must be
-identical: merging is a change of representation, not of physics), and the synthetic
-test rotates the joint and checks that the merged decoration swings about the joint
-origin. The general lesson is that a representation-changing transformation must be
-tested by \emph{invariance of the physics under that transformation} at nonzero
-configuration, not by pose checks at zero.
+% \paragraph{Why it escaped.} The comparison against Pinocchio loaded the unmerged model
+% (fixed-joint merging turned off), which cannot exhibit the bug, and the only merge
+% test checked poses at $q=0$, where the compensating placement hides the wrong pivot.
+% The regression tests now compare, for every bundled asset, the \emph{merged} and
+% \emph{unmerged} models' RNEA torques and mass matrix at random states (they must be
+% identical: merging is a change of representation, not of physics), and the synthetic
+% test rotates the joint and checks that the merged decoration swings about the joint
+% origin. The general lesson is that a representation-changing transformation must be
+% tested by \emph{invariance of the physics under that transformation} at nonzero
+% configuration, not by pose checks at zero.
 
 
 \begin{derivbox}{Derivation: merging rigid links (mass, center of mass, inertia)}
