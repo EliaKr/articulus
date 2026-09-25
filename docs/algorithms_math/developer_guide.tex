@@ -801,12 +801,16 @@ com_jacobian_derivative(c, out):
       sd = cross_motion(V, s)                    # ds/dt
       out[:, k] += (m*sd.v + sd.w x mu + s.w x dmu) * inv      # same mimic folding
 
+compute_joint_jacobian_rates(c):               # cache; needs the joint Jacobian cache and velocities
+  for body ...:  V = world_velocity(body)
+    for column in joint_columns(body) (and the mimic column): rate[body][column] = cross_motion(V, s)
+
 target_jacobian_derivative(c, target, reference, out):
   clear(out);  V_T = world_velocity(target body);  p_T = target origin
   for body = target; body >= 0; body = parent(body):
     V = world_velocity(body)
     for column in joint_columns(body):
-      s = world_column(body, column);  sd = cross_motion(V, s)
+      s = world_column(body, column);  sd = rate cache if valid else cross_motion(V, s)
       World:             out[k] += sd
       LocalWorldAligned: out[k] += (sd.w, sd.v + sd.w x p_T + s.w x (V_T.v + V_T.w x p_T))
       Local:             out[k] += X_T<-W * sd  -  cross_motion(X_T<-W * V_T, X_T<-W * s)
@@ -821,7 +825,13 @@ The scalar and SIMD \code{(q, v)} overloads call the kinematics and velocity pas
 overloads without \code{q} read the workspace and are validated: the COM Jacobian needs the body poses, every
 derivative additionally needs the body velocities (a workspace holding only poses is rejected, because the
 world velocities are read from the velocity cache). A valid joint-Jacobian cache (\code{compute\_jacobians}) is
-reused by every algorithm here. The COM position, velocity and acceleration always take the state and recompute the
+reused by every algorithm here. \code{compute\_jacobians\_time\_derivative} adds a second per-joint cache with the
+column rates $\dot s=V_j\times s$ (same layout as the Jacobian cache), built after the
+Jacobian cache; the core reads it when the context reports that it is valid
+and otherwise computes the cross product from the world velocity of the body, which is then not even formed when the
+cache is used. Both caches are invalidated together by every recomputation of
+the poses, velocities or accelerations. The rates are built from the velocities of the workspace, so a stale cache would
+silently return the rates of the previous velocities, which is why the tests recompute the velocities and compare. The COM position, velocity and acceleration always take the state and recompute the
 kinematics (there is no cached-state variant). None of the passes caches its own result on the scalar and SIMD
 backends: the outputs are the caller's buffers.
 

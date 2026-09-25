@@ -177,6 +177,8 @@ fixed origin shift\\
 \code{compute\_jacobians} & equations~\eqref{eq:jacobian-local-column}--
 \eqref{eq:world-jacobian-column} & cache one world motion-subspace block per
 joint for later target queries\\
+\code{compute\_\allowbreak jacobians\_\allowbreak time\_\allowbreak derivative} & $\dot s=V_j\times s$ for every joint column &
+cache the world column and its rate per joint; later derivative queries reuse it\\
 \code{body\_\allowbreak jacobian\_\allowbreak time\_\allowbreak derivative} & $\tfrac{dV_B}{dt}=J_Ba+\dot J_Bv$ & one body,
 $6\times n_v$ output in the requested convention\\
 \code{frame\_\allowbreak jacobian\_\allowbreak time\_\allowbreak derivative} & $\tfrac{dV_F}{dt}=J_Fa+\dot J_Fv$ & one
@@ -258,6 +260,9 @@ COM acceleration is the \emph{classical} one, without a gravity offset. For the 
 $J\,a+\dot J\,v$, and every convention gives the total derivative of $J(q(t))$ for
 $\dot q=v$. The overloads without \code{q} read poses (and, for the derivatives, velocities) already in the
 workspace and reject a workspace that lacks them; a body-pose cache alone is not enough for a derivative.
+\code{compute\_jacobians\_time\_derivative(model, workspace, q, v)} (or, without \code{q} and \code{v}, from cached
+poses and velocities) builds the joint Jacobian cache and the cache of its rates, which those overloads and the COM
+Jacobian derivative then use automatically, like the \code{compute\_jacobians} cache.
 The SIMD entry points take the batch state and write \code{Vec3} outputs indexed by robot and
 environment-fastest matrices; the CUDA ones (\code{center\_of\_mass}, \code{center\_\allowbreak of\_\allowbreak mass\_\allowbreak velocity},
 \code{center\_\allowbreak of\_\allowbreak mass\_\allowbreak acceleration}, \code{center\_\allowbreak of\_\allowbreak mass\_\allowbreak jacobian},

@@ -28,6 +28,7 @@ namespace
 
 } // namespace
 
+using articulus_test::expect;
 using articulus_test::expect_throws_as;
 
     // Center of mass, its Jacobian and the Jacobian time derivatives: invalid arguments, results
@@ -92,6 +93,9 @@ using articulus_test::expect_throws_as;
         expect_throws_as<std::invalid_argument>(
             [&] { articulus::cuda::frame_jacobian_time_derivative(other_device_model, batch, 0); },
             "CUDA frame Jacobian derivative accepts a batch from another device model");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::cuda::compute_jacobians_time_derivative(other_device_model, batch); },
+            "CUDA rate cache accepts a batch from another device model");
 
         // Nothing has been computed yet.
         std::vector<T> vector_output(static_cast<std::size_t>(3) * batch_size);
@@ -151,6 +155,26 @@ using articulus_test::expect_throws_as;
         // velocity-dependent results survive until the state changes.
         batch.download_center_of_mass_jacobian(com_matrix);
         batch.download_jacobian_time_derivative(matrix);
+
+        // The joint-rate cache is built from the batch state and dropped with the poses or a new state.
+        expect(!batch.has_jacobian_rates(), "CUDA rate cache exists before it was computed");
+        articulus::cuda::compute_jacobians_time_derivative(device_model, batch);
+        sync();
+        expect(batch.has_jacobians() && batch.has_jacobian_rates(),
+            "CUDA rate cache did not build both caches");
+        articulus::cuda::forward_kinematics(device_model, batch);
+        expect(!batch.has_jacobian_rates(), "CUDA rate cache survives new poses");
+        articulus::cuda::compute_jacobians_time_derivative(device_model, batch);
+        sync();
+        batch.upload_state(state);
+        expect(!batch.has_jacobian_rates(), "CUDA rate cache survives a new state");
+        articulus::cuda::center_of_mass_velocity(device_model, batch);
+        sync();
+        articulus::cuda::body_jacobian_time_derivative(device_model, batch, 1);
+        sync();
+        batch.download_jacobian_time_derivative(matrix);
+        articulus::cuda::center_of_mass(device_model, batch);
+        sync();
 
         // New poses invalidate every result, a new state too.
         articulus::cuda::forward_kinematics(device_model, batch);

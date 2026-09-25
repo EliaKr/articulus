@@ -237,6 +237,12 @@ namespace articulus_test::simd_jacobian
         std::vector<T> expected(static_cast<std::size_t>(6) * nv);
         articulus::simd::forward_velocities(
             model, workspace, state.packed_q.data(), state.packed_v.data());
+        // The joint-rate cache, built from (q, v) in a second workspace.
+        articulus::simd::Workspace<T, Width> rates(model, batch_size);
+        articulus::simd::compute_jacobians_time_derivative(
+            model, rates, state.packed_q.data(), state.packed_v.data());
+        expect(rates.has_jacobians() && rates.has_jacobian_rates(), name + " SIMD rate cache");
+        std::vector<T> rate_cached(packed.size());
 
         const int bodies = model.num_bodies();
         for (int target = 1; target < bodies + model.num_frames(); ++target) {
@@ -250,12 +256,16 @@ namespace articulus_test::simd_jacobian
                         reference);
                     articulus::simd::frame_jacobian_time_derivative(
                         model, workspace, index, cached.data(), reference);
+                    articulus::simd::frame_jacobian_time_derivative(
+                        model, rates, index, rate_cached.data(), reference);
                 } else {
                     articulus::simd::body_jacobian_time_derivative(model, workspace,
                         state.packed_q.data(), state.packed_v.data(), index, packed.data(),
                         reference);
                     articulus::simd::body_jacobian_time_derivative(
                         model, workspace, index, cached.data(), reference);
+                    articulus::simd::body_jacobian_time_derivative(
+                        model, rates, index, rate_cached.data(), reference);
                 }
                 for (int robot = 0; robot < batch_size; ++robot) {
                     const auto r = static_cast<std::size_t>(robot);
@@ -273,8 +283,34 @@ namespace articulus_test::simd_jacobian
                             + std::to_string(index) + " robot " + std::to_string(robot);
                         expect_near(packed[at], expected[i], tolerance, label + " dJ");
                         expect_near(cached[at], expected[i], tolerance, label + " cached dJ");
+                        expect_near(
+                            rate_cached[at], expected[i], tolerance, label + " rate-cached dJ");
                     }
                 }
+            }
+        }
+
+        // New velocities invalidate the caches: the next cached query must use them.
+        std::vector<T> v2(state.packed_v);
+        for (T& value : v2) {
+            value *= T(-0.5);
+        }
+        articulus::simd::forward_velocities(model, rates, state.packed_q.data(), v2.data());
+        expect(!rates.has_jacobian_rates(), name + " SIMD rate cache survives new velocities");
+        const int last = bodies - 1;
+        articulus::simd::body_jacobian_time_derivative(model, rates, last, cached.data());
+        for (int robot = 0; robot < batch_size; ++robot) {
+            const auto r = static_cast<std::size_t>(robot);
+            std::vector<T> v_robot(static_cast<std::size_t>(nv));
+            for (int i = 0; i < nv; ++i) {
+                v_robot[static_cast<std::size_t>(i)]
+                    = v2[static_cast<std::size_t>(i) * batch_size + robot];
+            }
+            articulus::body_jacobian_time_derivative(
+                model, scalar, state.q[r].data(), v_robot.data(), last, expected.data());
+            for (std::size_t i = 0; i < expected.size(); ++i) {
+                expect_near(cached[i * batch_size + robot], expected[i], tolerance,
+                    name + " stale SIMD rate cache");
             }
         }
     }

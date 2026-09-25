@@ -51,6 +51,9 @@ namespace articulus
         // and frame Jacobians are assembled from this cache along their
         // support path.
         std::vector<SpatialMotion<T>> joint_jacobian;
+        // The time derivative of every cached joint column (d s / dt = V_j x s), same layout;
+        // see compute_jacobians_time_derivative.
+        std::vector<SpatialMotion<T>> joint_jacobian_rate;
 
         // Center-of-mass Jacobian scratch, per body: mass of the subtree, and the mass-weighted
         // sum of its COM positions (world) and of their velocities (moment and moment rate).
@@ -187,6 +190,7 @@ namespace articulus
             frame_v(static_cast<std::size_t>(model.num_frames())),
             frame_a(static_cast<std::size_t>(model.num_frames())),
             joint_jacobian(static_cast<std::size_t>(njoints) * 6),
+            joint_jacobian_rate(static_cast<std::size_t>(njoints) * 6),
             articulated_inertia(static_cast<std::size_t>(njoints)),
             articulated_U(static_cast<std::size_t>(njoints) * 6),
             articulated_bias(static_cast<std::size_t>(njoints)),
@@ -257,6 +261,10 @@ namespace articulus
         /** @brief Whether the compact joint Jacobian cache is valid. */
         // clang-format on
         bool has_jacobians() const { return joint_jacobians_valid_; }
+        // clang-format off
+        /** @brief Whether the cache of joint-column time derivatives is valid. */
+        // clang-format on
+        bool has_jacobian_rates() const { return joint_jacobian_rates_valid_; }
 
         void mark_body_poses()
         {
@@ -295,7 +303,13 @@ namespace articulus
 
         void mark_jacobians() { joint_jacobians_valid_ = true; }
 
-        void invalidate_jacobians() { joint_jacobians_valid_ = false; }
+        void mark_jacobian_rates() { joint_jacobian_rates_valid_ = true; }
+
+        void invalidate_jacobians()
+        {
+            joint_jacobians_valid_ = false;
+            joint_jacobian_rates_valid_ = false;
+        }
 
         SpatialMotion<T>* joint_columns(int body)
         {
@@ -496,6 +510,7 @@ namespace articulus
         bool body_velocities_valid_ { false };
         bool body_accelerations_valid_ { false };
         bool joint_jacobians_valid_ { false };
+        bool joint_jacobian_rates_valid_ { false };
     };
 
     namespace detail

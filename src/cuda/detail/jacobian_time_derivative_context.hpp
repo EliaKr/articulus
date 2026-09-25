@@ -16,9 +16,30 @@ namespace articulus::cuda::detail
 
         __device__ JacobianDerivativeContext(const ModelView<T>& model_view,
             const BatchWorkspaceView<T>& workspace_view, const T* q_input, int env,
-            bool cached_jacobians_input) :
-            base { model_view, workspace_view, q_input, env, cached_jacobians_input }
+            bool cached_jacobians_input, bool cached_rates_input) :
+            base { model_view, workspace_view, q_input, env, cached_jacobians_input },
+            cached_rates(cached_rates_input)
         {
+        }
+
+        bool cached_rates;
+
+        __device__ bool has_jacobian_rates() const { return cached_rates; }
+
+        __device__ SpatialMotion<T>& joint_jacobian_rate(int body, int column)
+        {
+            return this->workspace
+                .joint_jacobian_rate[(static_cast<std::size_t>(body) * 6 + column)
+                        * this->workspace.batch_size
+                    + this->environment];
+        }
+
+        __device__ SpatialMotion<T> joint_jacobian_rate(int body, int column) const
+        {
+            return this->workspace
+                .joint_jacobian_rate[(static_cast<std::size_t>(body) * 6 + column)
+                        * this->workspace.batch_size
+                    + this->environment];
         }
 
         __device__ std::size_t at(int body) const

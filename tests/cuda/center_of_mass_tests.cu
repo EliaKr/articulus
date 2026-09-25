@@ -59,6 +59,17 @@ namespace
         batch.download_center_of_mass_jacobian(jacobian);
         batch.download_center_of_mass_jacobian_time_derivative(derivative);
 
+        // The joint-rate cache gives the same COM Jacobian derivative.
+        articulus::cuda::compute_jacobians_time_derivative(device_model, batch);
+        articulus::cuda::center_of_mass_jacobian_time_derivative(device_model, batch);
+        sync();
+        std::vector<T> derivative_rates(derivative.size());
+        batch.download_center_of_mass_jacobian_time_derivative(derivative_rates);
+        for (std::size_t i = 0; i < derivative.size(); ++i) {
+            expect_near(derivative_rates[i], derivative[i], tolerance,
+                name + " rate-cached COM Jacobian derivative");
+        }
+
         articulus::Workspace<T> scalar(model);
         for (int robot = 0; robot < batch_size; ++robot) {
             const auto r = static_cast<std::size_t>(robot);

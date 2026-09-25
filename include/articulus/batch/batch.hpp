@@ -200,6 +200,8 @@ namespace articulus
         T* com_subtree_mass { };
         Vec3<T>* com_subtree_moment { };
         Vec3<T>* com_subtree_moment_rate { };
+        // Time derivative of every cached joint column (same layout as joint_jacobian).
+        SpatialMotion<T>* joint_jacobian_rate { };
     };
 
     template <class T> struct BatchWorkspace

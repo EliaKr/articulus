@@ -40,6 +40,18 @@ namespace articulus_test::simd_center_of_mass
         articulus::simd::center_of_mass(model, workspace, state.packed_q.data(),
             state.packed_v.data(), com2.data(), vcom2.data());
 
+        // The rate cache gives the same COM Jacobian derivative.
+        articulus::simd::Workspace<T, Width> rates(model, batch_size);
+        articulus::simd::compute_jacobians_time_derivative(
+            model, rates, state.packed_q.data(), state.packed_v.data());
+        std::vector<T> derivative_rates(derivative.size());
+        articulus::simd::center_of_mass_jacobian_time_derivative(
+            model, rates, derivative_rates.data());
+        for (std::size_t i = 0; i < derivative.size(); ++i) {
+            expect_near(derivative_rates[i], derivative[i], tolerance,
+                name + " rate-cached COM Jacobian derivative");
+        }
+
         articulus::Workspace<T> scalar(model);
         for (int robot = 0; robot < batch_size; ++robot) {
             const auto r = static_cast<std::size_t>(robot);

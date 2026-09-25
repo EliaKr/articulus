@@ -28,6 +28,10 @@
  * in the Jacobian itself.
  *
  * @impl Only the support path of the target is visited. Requires the body poses and velocities.
+ * `compute_jacobians_time_derivative` caches the rate @f$\dot s=V_j\times s@f$ of every joint column
+ * (the counterpart of `compute_jacobians`, which it builds if needed); every derivative that reads
+ * the workspace (these functions without `(q, v)`, and the COM Jacobian derivative) then reuses it
+ * and only applies the target-dependent part.
  * @complexity @f$O(L)@f$ for support-path depth @f$L@f$ (plus @f$O(N_b)@f$ for the `(q, v)`
  * overloads, which compute all poses and velocities).
  * @hint Check against central differences of the Jacobian along
@@ -38,6 +42,7 @@
 // clang-format on
 
 #include <articulus/algorithm/detail/jacobian_time_derivative_context.hpp>
+#include <articulus/algorithm/jacobian.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 
 #include <cstddef>
@@ -50,12 +55,32 @@ namespace articulus
     {
 
         template <bool HasMimic, class T>
+        void joint_jacobian_rates_impl(const ModelView<T>& model, Workspace<T>& workspace)
+        {
+            JacobianDerivativeContext<T, HasMimic> context { model, nullptr, workspace.Xup.data(),
+                workspace.pose.data(), workspace.joint_jacobian.data(), workspace.has_jacobians(),
+                workspace.v.data(), workspace.joint_jacobian_rate.data(), false };
+            algorithm_core::compute_joint_jacobian_rates(context);
+        }
+
+        template <class T>
+        void compute_joint_jacobian_rates(const ModelView<T>& model, Workspace<T>& workspace)
+        {
+            if (model.nmimic > 0) {
+                joint_jacobian_rates_impl<true>(model, workspace);
+            } else {
+                joint_jacobian_rates_impl<false>(model, workspace);
+            }
+        }
+
+        template <bool HasMimic, class T>
         void target_jacobian_derivative_impl(const ModelView<T>& model, Workspace<T>& workspace,
             int target_body, int target_frame, T* output, ReferenceFrame reference)
         {
             JacobianDerivativeContext<T, HasMimic> context { model, nullptr, workspace.Xup.data(),
                 workspace.pose.data(), workspace.joint_jacobian.data(), workspace.has_jacobians(),
-                workspace.v.data() };
+                workspace.v.data(), workspace.joint_jacobian_rate.data(),
+                workspace.has_jacobian_rates() };
             algorithm_core::compute_target_jacobian_derivative(
                 context, target_body, target_frame, output, reference);
         }
@@ -74,6 +99,89 @@ namespace articulus
         }
 
     } // namespace detail
+
+    // clang-format off
+    /**
+     * @brief Compute and cache the time derivative of every joint's world-expressed column.
+     *
+     * The counterpart of `compute_jacobians`: it stores @f$\dot s=V_j\times s@f$ for every joint
+     * column @f$s@f$ (equation of Section "Center of mass and Jacobian time derivatives"), building
+     * the joint Jacobian cache first if it is not valid. Later derivative queries that read the
+     * workspace (`body_jacobian_time_derivative`, `frame_jacobian_time_derivative` and
+     * `center_of_mass_jacobian_time_derivative` without `(q, v)`) reuse both caches and only apply
+     * the target-dependent part, so the cost of each is the same as a Jacobian query.
+     * Requires valid body poses and velocities; a repeated call with a valid cache returns
+     * immediately. Recomputing the poses, velocities or accelerations invalidates the cache.
+     *
+     * @complexity @f$O(N_b)@f$.
+     * @hint Worth it when many targets are queried for the same `(q, v)`.
+     */
+    // clang-format on
+    template <class T>
+    void compute_jacobians_time_derivative(const ModelView<T>& model, Workspace<T>& workspace)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::require_body_velocities(workspace, 1);
+#endif
+        if (workspace.has_jacobian_rates()) {
+            return;
+        }
+        compute_jacobians(model, workspace);
+        detail::compute_joint_jacobian_rates(model, workspace);
+        workspace.mark_jacobian_rates();
+    }
+
+    // clang-format off
+    /**
+     * @overload
+     * @brief Compute the poses and velocities for `(q, v)`, then the joint Jacobian and
+     * Jacobian-rate caches.
+     */
+    // clang-format on
+    template <class T>
+    void compute_jacobians_time_derivative(
+        const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
+#endif
+        detail::compute_kinematics(model, q, workspace);
+        detail::compute_velocities(model, workspace, v);
+        workspace.mark_body_velocities();
+        compute_jacobians_time_derivative(model, workspace);
+    }
+
+    // clang-format off
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `compute_jacobians_time_derivative(model.view(), ...)`.
+     */
+    // clang-format on
+    template <class T>
+    void compute_jacobians_time_derivative(const Model<T>& model, Workspace<T>& workspace)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        compute_jacobians_time_derivative(model.view(), workspace);
+    }
+
+    // clang-format off
+    /** @overload
+     *  @brief Overload taking an owning `Model`; equivalent to `compute_jacobians_time_derivative(model.view(), ...)`.
+     */
+    // clang-format on
+    template <class T>
+    void compute_jacobians_time_derivative(
+        const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+#endif
+        compute_jacobians_time_derivative(model.view(), workspace, q, v);
+    }
 
     // clang-format off
     /**

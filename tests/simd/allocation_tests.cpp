@@ -103,6 +103,17 @@ namespace articulus_test::simd_allocations
                     articulus::simd::frame_jacobian_time_derivative(
                         model, batch, last_frame, jacobian.data(), ReferenceFrame::World);
                 });
+                report.check("compute_jacobians_time_derivative", [&] {
+                    articulus::simd::compute_jacobians_time_derivative(model, batch);
+                });
+                report.check("body_jacobian_time_derivative rate-cached", [&] {
+                    articulus::simd::body_jacobian_time_derivative(model, batch.workspace(),
+                        last_body, jacobian.data(), ReferenceFrame::Local);
+                });
+                report.check("center_of_mass_jacobian_time_derivative rate-cached", [&] {
+                    articulus::simd::center_of_mass_jacobian_time_derivative(
+                        model, batch.workspace(), com_jacobian.data());
+                });
             }
 
             // Velocities and accelerations, in both reference frames.

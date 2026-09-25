@@ -753,7 +753,10 @@ body poses -> body velocities -> body accelerations
 
 The center-of-mass and Jacobian-derivative routines are consumers of this chain: the COM Jacobian
 needs the poses, every derivative needs the velocities, and the scalar/SIMD cached overloads
-check exactly that (`std::logic_error` otherwise). The CUDA `Batch` additionally stores their
+check exactly that (`std::logic_error` otherwise). The optional cache of joint-column rates
+(`compute_jacobians_time_derivative`) sits next to the joint Jacobian cache in this chain and is
+invalidated with it (`invalidate_jacobians`), so it can only be valid for the current poses and
+velocities. The CUDA `Batch` additionally stores their
 results and a validity flag each: new poses invalidate all of them, new velocities the
 velocity-dependent ones, a new state everything.
 

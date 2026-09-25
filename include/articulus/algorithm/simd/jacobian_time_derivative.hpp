@@ -22,6 +22,26 @@ namespace articulus::simd
     {
 
         template <bool HasMimic, class T, int Width>
+        void joint_jacobian_rates_pass(const Model<T>& model, Workspace<T, Width>& workspace)
+        {
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+                JacobianDerivativeContext<T, Width, HasMimic> context { model, workspace,
+                    packed_robot };
+                articulus::detail::algorithm_core::compute_joint_jacobian_rates(context);
+            });
+        }
+
+        template <class T, int Width>
+        void compute_joint_jacobian_rates(const Model<T>& model, Workspace<T, Width>& workspace)
+        {
+            if (model.num_mimic_joints() > 0) {
+                joint_jacobian_rates_pass<true>(model, workspace);
+            } else {
+                joint_jacobian_rates_pass<false>(model, workspace);
+            }
+        }
+
+        template <bool HasMimic, class T, int Width>
         void target_jacobian_derivative_pass(const Model<T>& model, Workspace<T, Width>& workspace,
             int target_body, int target_frame, T* output, ReferenceFrame reference)
         {
@@ -55,6 +75,50 @@ namespace articulus::simd
 #endif
 
     } // namespace detail
+
+    // Compute and cache the time derivative of every joint's world-expressed column (the
+    // counterpart of `compute_jacobians`, which it builds when the joint Jacobian cache is not
+    // valid). Needs the body poses and velocities. Later derivative queries that read the workspace
+    // (the functions below without `(q, v)`, and the COM Jacobian derivative) reuse both caches.
+    template <class T, int Width = native_width_v<T>>
+    void compute_jacobians_time_derivative(const Model<T>& model, Workspace<T, Width>& workspace)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        if (workspace.batch_size() > 0 && !workspace.has_body_velocities()) {
+            throw std::logic_error(
+                "Body velocities must be computed before the Jacobian time derivatives");
+        }
+#endif
+        if (workspace.has_jacobian_rates()) {
+            return;
+        }
+        compute_jacobians(model, workspace);
+        detail::compute_joint_jacobian_rates(model, workspace);
+        workspace.mark_jacobian_rates();
+    }
+
+    // The same from `(q, v)`: computes the body poses and velocities first.
+    template <class T, int Width = native_width_v<T>>
+    void compute_jacobians_time_derivative(
+        const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_velocity_buffers(model, workspace, q, v);
+#endif
+        forward_kinematics(model, workspace, q);
+        detail::compute_velocities(model, workspace, v);
+        workspace.mark_body_velocities();
+        compute_jacobians_time_derivative(model, workspace);
+    }
+
+    // The same from the batch state (`Batch` and `BatchView`).
+    template <class T, class BatchType>
+    void compute_jacobians_time_derivative(const Model<T>& model, BatchType& batch)
+    {
+        compute_jacobians_time_derivative(
+            model, batch.workspace(), batch.q_data(), batch.v_data());
+    }
 
     // Time derivative of a body's Jacobian from cached poses and velocities.
     template <class T, int Width = native_width_v<T>>

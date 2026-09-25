@@ -21,6 +21,20 @@ namespace articulus::simd::detail
         {
         }
 
+        bool has_jacobian_rates() const { return this->workspace.has_jacobian_rates(); }
+
+        motion_type& joint_jacobian_rate(int body, int column)
+        {
+            return this->workspace.joint_jacobian_rate_data()[this->workspace.joint_jacobian_index(
+                body, column, this->packed_robot)];
+        }
+
+        motion_type joint_jacobian_rate(int body, int column) const
+        {
+            return this->workspace.joint_jacobian_rate_data()[this->workspace.joint_jacobian_index(
+                body, column, this->packed_robot)];
+        }
+
         motion_type velocity(int body) const
         {
             return this->workspace.v_data()[this->workspace.body_index(body, this->packed_robot)];

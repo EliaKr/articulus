@@ -309,6 +309,42 @@ namespace articulus_test::simd_errors
             },
             "SIMD body Jacobian derivative accepts a workspace from another model");
 
+        // The joint-rate cache: velocities are required, inputs are checked, and the workspace
+        // must belong to the model.
+        articulus::simd::Workspace<T, width> rate_workspace(model, batch_size);
+        expect_throws_as<std::logic_error>(
+            [&] { articulus::simd::compute_jacobians_time_derivative(model, rate_workspace); },
+            "SIMD rate cache from an uninitialized workspace is not a valid operation");
+        articulus::simd::forward_kinematics(model, rate_workspace, q.data());
+        expect_throws_as<std::logic_error>(
+            [&] { articulus::simd::compute_jacobians_time_derivative(model, rate_workspace); },
+            "SIMD rate cache with poses only is not a valid operation");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::simd::compute_jacobians_time_derivative(
+                    model, rate_workspace, null_input, v.data());
+            },
+            "SIMD rate cache accepts a null configuration");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::simd::compute_jacobians_time_derivative(
+                    model, rate_workspace, q.data(), null_input);
+            },
+            "SIMD rate cache accepts a null velocity");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::simd::compute_jacobians_time_derivative(
+                    model, other_workspace, q.data(), v.data());
+            },
+            "SIMD rate cache accepts a workspace from another model");
+        articulus::simd::compute_jacobians_time_derivative(
+            model, rate_workspace, q.data(), v.data());
+        expect(rate_workspace.has_jacobians() && rate_workspace.has_jacobian_rates(),
+            "the SIMD rate cache did not build both caches");
+        articulus::simd::forward_velocities(model, rate_workspace, q.data(), v.data());
+        expect(!rate_workspace.has_jacobian_rates() && !rate_workspace.has_jacobians(),
+            "new SIMD velocities do not invalidate the rate cache");
+
         // The valid calls still work after all the rejections.
         articulus::simd::center_of_mass(model, workspace, q.data(), v.data(), a.data(), com.data(),
             vcom.data(), acom.data());

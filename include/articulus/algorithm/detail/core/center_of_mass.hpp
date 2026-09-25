@@ -171,17 +171,20 @@ namespace articulus::detail::algorithm_core
             const value_type mass = context.subtree_mass(body) * inverse;
             const auto moment = context.subtree_moment(body) * inverse;
             const auto moment_rate = context.subtree_moment_rate(body) * inverse;
-            const auto velocity = world_body_velocity(context, body);
+            typename Context::motion_type velocity { };
+            if (!context.has_jacobian_rates()) {
+                velocity = world_body_velocity(context, body);
+            }
             for (int column = 0; column < dimension; ++column) {
                 const auto s = world_column(context, body, column);
-                const auto rate = cross_motion(velocity, s);
+                const auto rate = world_column_rate(context, body, column, s, velocity);
                 context.add_com_column(output, context.velocity_index(body) + column,
                     rate.linear * mass + rate.angular.cross(moment) + s.angular.cross(moment_rate));
             }
             if constexpr (context_supports_mimic<Context>::value) {
                 if (mimic) {
                     const auto s = world_column(context, body, 0);
-                    const auto rate = cross_motion(velocity, s);
+                    const auto rate = world_column_rate(context, body, 0, s, velocity);
                     context.add_com_column(output, context.mimic_source_velocity_index(body),
                         (rate.linear * mass + rate.angular.cross(moment)
                             + s.angular.cross(moment_rate))

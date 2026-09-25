@@ -54,7 +54,8 @@ namespace articulus
         {
             CenterOfMassContext<T, HasMimic> context { model, nullptr, workspace.Xup.data(),
                 workspace.pose.data(), workspace.joint_jacobian.data(), false, workspace.v.data(),
-                workspace.a.data(), workspace.com_subtree_mass.data(),
+                workspace.joint_jacobian_rate.data(), false, workspace.a.data(),
+                workspace.com_subtree_mass.data(),
                 workspace.com_subtree_moment.data(), workspace.com_subtree_moment_rate.data() };
             algorithm_core::center_of_mass_state<decltype(context), WithVelocity,
                 WithAcceleration>(context, *com, velocity, acceleration);
@@ -65,7 +66,8 @@ namespace articulus
         {
             CenterOfMassContext<T, HasMimic> context { model, nullptr, workspace.Xup.data(),
                 workspace.pose.data(), workspace.joint_jacobian.data(), workspace.has_jacobians(),
-                workspace.v.data(), workspace.a.data(), workspace.com_subtree_mass.data(),
+                workspace.v.data(), workspace.joint_jacobian_rate.data(),
+                workspace.has_jacobian_rates(), workspace.a.data(), workspace.com_subtree_mass.data(),
                 workspace.com_subtree_moment.data(), workspace.com_subtree_moment_rate.data() };
             algorithm_core::compute_com_jacobian(context, output);
         }
@@ -76,7 +78,8 @@ namespace articulus
         {
             CenterOfMassContext<T, HasMimic> context { model, nullptr, workspace.Xup.data(),
                 workspace.pose.data(), workspace.joint_jacobian.data(), workspace.has_jacobians(),
-                workspace.v.data(), workspace.a.data(), workspace.com_subtree_mass.data(),
+                workspace.v.data(), workspace.joint_jacobian_rate.data(),
+                workspace.has_jacobian_rates(), workspace.a.data(), workspace.com_subtree_mass.data(),
                 workspace.com_subtree_moment.data(), workspace.com_subtree_moment_rate.data() };
             algorithm_core::compute_com_jacobian_derivative(context, output);
         }

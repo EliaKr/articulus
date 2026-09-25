@@ -516,6 +516,7 @@ namespace articulus::cuda
             cudaFree(external_forces_);
             cudaFree(frame_pose_);
             cudaFree(joint_jacobian_);
+            cudaFree(joint_jacobian_rate_);
             cudaFree(jacobian_);
             cudaFree(jacobian_derivative_);
             cudaFree(com_subtree_mass_);
@@ -557,11 +558,13 @@ namespace articulus::cuda
         const LaunchConfig& launch_config() const { return launch_config_; }
         bool has_body_poses() const { return body_poses_valid_; }
         bool has_jacobians() const { return jacobians_valid_; }
+        bool has_jacobian_rates() const { return jacobian_rates_valid_; }
         bool has_mass_matrix() const { return mass_matrix_valid_; }
 
         void invalidate_jacobians()
         {
             jacobians_valid_ = false;
+            jacobian_rates_valid_ = false;
             jacobian_valid_ = false;
             invalidate_center_of_mass_results(0);
         }
@@ -649,7 +652,7 @@ namespace articulus::cuda
                 world_transform_, world_subspace_, subtree_force_, minv_fcrb_, minv_u_, minv_udinv_,
                 world_v_, world_a_, inertia6_, coriolis6_, coord_c0_, coord_dv_, coord_e_,
                 mimic_force_, mimic_scalar_, model_owner_->mimic_layout(), com_subtree_mass_,
-                com_subtree_moment_, com_subtree_moment_rate_ };
+                com_subtree_moment_, com_subtree_moment_rate_, joint_jacobian_rate_ };
         }
 
         T* q_data() { return q_; }
@@ -1073,6 +1076,7 @@ namespace articulus::cuda
         bool has_external_forces_ { false };
         SE3<T>* frame_pose_ { };
         SpatialMotion<T>* joint_jacobian_ { };
+        SpatialMotion<T>* joint_jacobian_rate_ { };
         T* jacobian_ { };
         // Time derivative of the last body/frame Jacobian, 6 x nv, like jacobian_.
         T* jacobian_derivative_ { };
@@ -1130,6 +1134,7 @@ namespace articulus::cuda
         bool generalized_accelerations_valid_ { false };
         bool jacobian_valid_ { false };
         bool jacobians_valid_ { false };
+        bool jacobian_rates_valid_ { false };
         bool jacobian_derivative_valid_ { false };
         bool com_valid_ { false };
         bool com_velocity_valid_ { false };
@@ -1196,6 +1201,7 @@ namespace articulus::cuda
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
             jacobians_valid_ = false;
+            jacobian_rates_valid_ = false;
             invalidate_center_of_mass_results(0);
             mass_matrix_valid_ = false;
             minv_valid_ = false;
@@ -1249,6 +1255,7 @@ namespace articulus::cuda
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
             jacobians_valid_ = false;
+            jacobian_rates_valid_ = false;
             invalidate_center_of_mass_results(1);
             mass_matrix_valid_ = false;
             minv_valid_ = false;
@@ -1284,6 +1291,7 @@ namespace articulus::cuda
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
             jacobians_valid_ = false;
+            jacobian_rates_valid_ = false;
             invalidate_center_of_mass_results(2);
             mass_matrix_valid_ = false;
             minv_valid_ = false;
@@ -1341,6 +1349,7 @@ namespace articulus::cuda
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
             jacobians_valid_ = false;
+            jacobian_rates_valid_ = false;
             invalidate_center_of_mass_results(0);
             mass_matrix_valid_ = false;
             minv_valid_ = false;
@@ -1443,6 +1452,14 @@ namespace articulus::cuda
                 com_acceleration_ = detail::allocate<T>(vectors);
                 com_jacobian_ = detail::allocate<T>(matrices);
                 com_jacobian_derivative_ = detail::allocate<T>(matrices);
+            }
+        }
+
+        void ensure_jacobian_rate_storage()
+        {
+            if (joint_jacobian_rate_ == nullptr) {
+                joint_jacobian_rate_ = detail::allocate<SpatialMotion<T>>(
+                    static_cast<std::size_t>(model_.njoints) * 6 * batch_size_);
             }
         }
 
@@ -1650,6 +1667,8 @@ namespace articulus::cuda
         friend void compute_jacobians(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void center_of_mass(const DeviceModel<U>&, Batch<U>&, int, cudaStream_t);
+        template <class U>
+        friend void compute_jacobians_time_derivative(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void target_jacobian_derivative_launch(
             const DeviceModel<U>&, Batch<U>&, int, int, ReferenceFrame, cudaStream_t);

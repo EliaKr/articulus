@@ -186,6 +186,15 @@ namespace articulus_test::scalar_center_of_mass
             for (std::size_t i = 0; i < J.size(); ++i) {
                 expect_near(J[i], J_cached[i], 1e-13, name + " cached COM Jacobian");
             }
+
+            // The joint-column rate cache gives the same COM Jacobian derivative.
+            Workspace<T> rates(model);
+            articulus::compute_jacobians_time_derivative(model, rates, q.data(), v.data());
+            std::vector<T> dJ_rates(J.size());
+            articulus::center_of_mass_jacobian_time_derivative(model, rates, dJ_rates.data());
+            for (std::size_t i = 0; i < J.size(); ++i) {
+                expect_near(dJ[i], dJ_rates[i], 1e-13, name + " rate-cached COM Jacobian derivative");
+            }
         }
 
         void test_random_trees()

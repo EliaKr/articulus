@@ -10,6 +10,8 @@
 // Time derivatives of the body and frame Jacobians. A backend context supplies what
 // core/jacobian.hpp needs (joint columns, mimic hooks, output stores) plus
 //   velocity(i)   the cached body-local spatial velocity of body i
+//   has_jacobian_rates(), joint_jacobian_rate(i, k)   the optional cache of the world-origin
+//                 column rates ds/dt of every joint (see compute_joint_jacobian_rates)
 namespace articulus::detail::algorithm_core
 {
 
@@ -28,6 +30,37 @@ namespace articulus::detail::algorithm_core
         using value_type = typename Context::value_type;
         return SpatialTransform<value_type>::from_pose(context.pose(body).inverse())
             .apply_motion(context.velocity(body));
+    }
+
+    // The rate ds/dt = V_j x s of a world-origin joint column: read from the cache when the
+    // context holds one, otherwise computed from the world velocity `velocity` of the joint's body.
+    template <class Context>
+    ARTICULUS_HD typename Context::motion_type world_column_rate(Context& context, int body,
+        int column, const typename Context::motion_type& s,
+        const typename Context::motion_type& velocity)
+    {
+        return context.has_jacobian_rates() ? context.joint_jacobian_rate(body, column)
+                                            : cross_motion(velocity, s);
+    }
+
+    // Compute and cache the rate ds/dt of every joint column (the counterpart of
+    // compute_joint_jacobians). Needs the joint Jacobian cache and the body velocities.
+    template <class Context> ARTICULUS_HD void compute_joint_jacobian_rates(Context& context)
+    {
+        for (int body = 0; body < context.body_count(); ++body) {
+            const auto velocity = world_body_velocity(context, body);
+            const int dimension = context.joint_dimension(body);
+            for (int column = 0; column < dimension; ++column) {
+                context.joint_jacobian_rate(body, column)
+                    = cross_motion(velocity, context.joint_jacobian(body, column));
+            }
+            if constexpr (context_supports_mimic<Context>::value) {
+                if (context.body_is_mimic(body)) {
+                    context.joint_jacobian_rate(body, 0)
+                        = cross_motion(velocity, context.joint_jacobian(body, 0));
+                }
+            }
+        }
     }
 
     // Time derivative of a body or frame Jacobian, in the same reference convention as
@@ -67,7 +100,7 @@ namespace articulus::detail::algorithm_core
 
         auto column_rate = [&](int current, int column, const auto& current_velocity) {
             const auto s = world_column(context, current, column);
-            const auto rate = cross_motion(current_velocity, s);
+            const auto rate = world_column_rate(context, current, column, s, current_velocity);
             using motion_type = typename Context::motion_type;
             if (reference == ReferenceFrame::World) {
                 return rate;
@@ -90,7 +123,11 @@ namespace articulus::detail::algorithm_core
             if (dimension == 0 && !mimic) {
                 continue;
             }
-            const auto velocity = world_body_velocity(context, current);
+            // The world velocity of the joint's body is only needed when the rates are not cached.
+            typename Context::motion_type velocity { };
+            if (!context.has_jacobian_rates()) {
+                velocity = world_body_velocity(context, current);
+            }
             for (int column = 0; column < dimension; ++column) {
                 context.add_jacobian(output, context.velocity_index(current) + column,
                     column_rate(current, column, velocity));

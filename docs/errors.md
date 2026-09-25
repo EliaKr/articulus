@@ -77,7 +77,11 @@ Jacobian needs the body poses, and every time derivative needs the body velociti
 alone are not enough, because the world velocities come from the velocity cache). Body and
 frame indices outside the model throw `std::out_of_range`, an unknown `ReferenceFrame`
 throws `std::invalid_argument`, and so does a workspace, `Batch` or `DeviceModel` that
-belongs to another model. The CUDA `Batch::download_center_of_mass*` and
+belongs to another model. `compute_jacobians_time_derivative` needs the body velocities (`std::logic_error` otherwise, for a
+workspace without any state or with poses only), rejects null `q`/`v` in its `(q, v)` overload, and
+rejects a workspace or `DeviceModel` of another model; the cache it builds is invalidated by new
+poses, velocities or accelerations, so a derivative query never returns rates of older velocities.
+The CUDA `Batch::download_center_of_mass*` and
 `download_jacobian_time_derivative` throw `std::logic_error` before the result was computed
 and after new poses or a new state invalidated it, and `std::invalid_argument` for a buffer
 of the wrong size.

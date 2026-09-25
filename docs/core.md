@@ -406,6 +406,12 @@ when using or extending them are:
 - The overloads taking `(q, v)` compute the poses and velocities. The overloads without them read
   the workspace and require valid poses (COM Jacobian) or valid poses and velocities (every
   derivative), and a valid joint-Jacobian cache is reused.
+- `compute_jacobians_time_derivative` is the counterpart of `compute_jacobians`: it caches the
+  world column `s` and its rate `ds/dt = V_j x s` for every joint (`Workspace::joint_jacobian_rate`,
+  the SIMD workspace's and the CUDA batch's equivalents), building the Jacobian cache first. The
+  derivative queries that read the workspace, and the COM Jacobian derivative, use it when valid and
+  otherwise compute the cross product per column; both caches are dropped together by any new poses,
+  velocities or accelerations (`Workspace::has_jacobian_rates()`).
 - The algorithms live in `algorithm/detail/core/{center_of_mass,jacobian_time_derivative}.hpp`
   behind `CenterOfMassContext` and `JacobianDerivativeContext` on each backend. The `Workspace`
   owns three per-body scratch arrays (subtree mass, moment and moment rate); the CUDA `Batch`

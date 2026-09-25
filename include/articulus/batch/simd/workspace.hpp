@@ -326,6 +326,8 @@ namespace articulus::simd
             frame_v_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
             frame_a_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
             joint_jacobian_(static_cast<std::size_t>(model.num_bodies()) * 6 * packed_batch_size_),
+            joint_jacobian_rate_(
+                static_cast<std::size_t>(model.num_bodies()) * 6 * packed_batch_size_),
             com_subtree_mass_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             com_subtree_moment_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             com_subtree_moment_rate_(
@@ -399,6 +401,7 @@ namespace articulus::simd
         bool has_body_accelerations() const { return body_accelerations_valid_; }
         bool has_frame_accelerations() const { return frame_accelerations_valid_; }
         bool has_jacobians() const { return jacobians_valid_; }
+        bool has_jacobian_rates() const { return jacobian_rates_valid_; }
 
         void mark_body_poses()
         {
@@ -452,7 +455,13 @@ namespace articulus::simd
 
         void mark_jacobians() { jacobians_valid_ = true; }
 
-        void invalidate_jacobians() { jacobians_valid_ = false; }
+        void mark_jacobian_rates() { jacobian_rates_valid_ = true; }
+
+        void invalidate_jacobians()
+        {
+            jacobians_valid_ = false;
+            jacobian_rates_valid_ = false;
+        }
 
         template <class Function> void parallel_for(int count, Function&& function) const
         {
@@ -585,6 +594,10 @@ namespace articulus::simd
         {
             return com_subtree_moment_rate_.data();
         }
+
+        // Time derivative of every cached joint column (same layout), see
+        // compute_jacobians_time_derivative.
+        SpatialMotion<pack_type>* joint_jacobian_rate_data() { return joint_jacobian_rate_.data(); }
 
         SpatialMotion<pack_type>* joint_jacobian_data() { return joint_jacobian_.data(); }
 
@@ -933,6 +946,7 @@ namespace articulus::simd
         std::vector<SpatialMotion<pack_type>> frame_v_;
         std::vector<SpatialMotion<pack_type>> frame_a_;
         std::vector<SpatialMotion<pack_type>> joint_jacobian_;
+        std::vector<SpatialMotion<pack_type>> joint_jacobian_rate_;
         std::vector<pack_type> com_subtree_mass_;
         std::vector<Vec3<pack_type>> com_subtree_moment_;
         std::vector<Vec3<pack_type>> com_subtree_moment_rate_;
@@ -954,6 +968,7 @@ namespace articulus::simd
         bool frame_velocities_valid_ { false };
         bool body_accelerations_valid_ { false };
         bool jacobians_valid_ { false };
+        bool jacobian_rates_valid_ { false };
         bool frame_accelerations_valid_ { false };
         mutable detail::ThreadPool thread_pool_;
 

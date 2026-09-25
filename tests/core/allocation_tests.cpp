@@ -35,6 +35,7 @@ namespace articulus_test::scalar_allocations
         std::vector<T> tangent(static_cast<std::size_t>(nv));
         std::vector<T> jacobian(static_cast<std::size_t>(6) * nv);
         std::vector<T> mass_matrix(static_cast<std::size_t>(nv) * nv);
+        std::vector<T> com_derivative(static_cast<std::size_t>(3) * nv);
         std::vector<articulus::SE3<T>> body_poses(static_cast<std::size_t>(bodies));
         std::vector<articulus::SE3<T>> frame_poses(static_cast<std::size_t>(frames));
         std::vector<articulus::SpatialMotion<T>> body_motion(static_cast<std::size_t>(bodies));
@@ -178,6 +179,22 @@ namespace articulus_test::scalar_allocations
                 report.check("frame_jacobian_time_derivative", [&] {
                     articulus::frame_jacobian_time_derivative(model, workspace, q.data(), v.data(),
                         last_frame, jacobian.data(), reference);
+                });
+                report.check("compute_jacobians_time_derivative", [&] {
+                    articulus::compute_jacobians_time_derivative(
+                        model, workspace, q.data(), v.data());
+                });
+                report.check("body_jacobian_time_derivative rate-cached", [&] {
+                    articulus::body_jacobian_time_derivative(
+                        model, workspace, last_body, jacobian.data(), reference);
+                });
+                report.check("frame_jacobian_time_derivative rate-cached", [&] {
+                    articulus::frame_jacobian_time_derivative(
+                        model, workspace, last_frame, jacobian.data(), reference);
+                });
+                report.check("center_of_mass_jacobian_time_derivative rate-cached", [&] {
+                    articulus::center_of_mass_jacobian_time_derivative(
+                        model, workspace, com_derivative.data());
                 });
             }
 

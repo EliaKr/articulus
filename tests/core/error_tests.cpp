@@ -334,6 +334,38 @@ namespace articulus_test::scalar_errors
             },
             "body Jacobian derivative accepts a workspace from another model");
 
+        // The joint-rate cache: velocities are required, inputs are checked, and the workspace
+        // must belong to the model.
+        articulus::Workspace<T> rate_workspace(model);
+        expect_throws_as<std::logic_error>(
+            [&] { articulus::compute_jacobians_time_derivative(model, rate_workspace); },
+            "rate cache from an uninitialized workspace is not a valid operation");
+        articulus::forward_kinematics(model, rate_workspace, q);
+        expect_throws_as<std::logic_error>(
+            [&] { articulus::compute_jacobians_time_derivative(model, rate_workspace); },
+            "rate cache with poses only is not a valid operation");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::compute_jacobians_time_derivative(
+                    model, rate_workspace, null_input, v);
+            },
+            "rate cache accepts a null configuration");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::compute_jacobians_time_derivative(
+                    model, rate_workspace, q, null_input);
+            },
+            "rate cache accepts a null velocity");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::compute_jacobians_time_derivative(model, other_workspace, q, v); },
+            "rate cache accepts a workspace from another model");
+        articulus::compute_jacobians_time_derivative(model, rate_workspace, q, v);
+        expect(rate_workspace.has_jacobians() && rate_workspace.has_jacobian_rates(),
+            "the rate cache did not build both caches");
+        articulus::forward_velocities(model, rate_workspace, q, v);
+        expect(!rate_workspace.has_jacobian_rates() && !rate_workspace.has_jacobians(),
+            "new velocities do not invalidate the rate cache");
+
         // The valid calls still work after all the rejections.
         articulus::center_of_mass(model, workspace, q, v, a, &com, &vcom, &acom);
         articulus::center_of_mass_jacobian_time_derivative(model, workspace, matrix);

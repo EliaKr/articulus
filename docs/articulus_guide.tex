@@ -2332,6 +2332,18 @@ backend reads and reuses the cached batch state the same way and keeps its resul
 device for download; a new set of body poses invalidates every result and new velocities
 invalidate only the ones that depend on them.
 
+\paragraph{The joint-rate cache.} The counterpart of \code{compute\_\allowbreak jacobians} is
+\code{compute\_\allowbreak jacobians\_\allowbreak time\_\allowbreak derivative}: it stores, for every joint column, the world-origin
+column $s$ (building the Jacobian cache first if needed) and its rate
+$\dot s=V_j\times s$ of equation~\eqref{eq:column-rate}. Both depend only on $(q,v)$ and not on the
+target, so with the cache a body or frame derivative reduces to the target-dependent part of
+equations~\eqref{eq:lwa-rate} and~\eqref{eq:local-rate}: one transform (and, for
+\code{LocalWorldAligned}, two cross products) per column, exactly the work of a Jacobian query,
+and the COM Jacobian derivative needs no cross product per column at all. The queries that read
+the workspace (and the CUDA kernels) use the cache automatically when it is valid, like the
+Jacobian cache; a new set of poses, velocities or accelerations invalidates it. It pays off when
+several targets are queried for the same $(q,v)$, for instance every foot of a legged robot.
+
 \begin{workedexample}{center of mass and $\dot J$ of the planar arm}
 Take the arm of Section~\ref{sec:running-example} at $q=(0,\pi/2)$: masses $m=1$, link COMs at
 $(\tfrac12,0)$ in the world for link~1 and $(1,\tfrac12)$ for link~2. Then $M=2$ and
@@ -3790,7 +3802,9 @@ family, mimic joints) and on a hand-checked two-link chain:
     body and frame Jacobian derivatives in all three conventions;
   \item $J_{\mathrm{com}}v=\dot p_{\mathrm{com}}$ and $J_{\mathrm{com}}a+\dot J_{\mathrm{com}}v=\ddot p_{\mathrm{com}}$;
   \item for \code{Local}, $Ja+\dot Jv$ equals the body or frame spatial acceleration of the acceleration recursion;
-  \item cached-state and \code{(q,v)} overloads agree, and so does a full joint-Jacobian cache.
+  \item cached-state and \code{(q,v)} overloads agree, and so does a full joint-Jacobian cache; results
+    computed through the joint-rate cache equal the uncached ones, and new velocities (or, on CUDA,
+    a new state) make the next query use them instead of the stale rates.
 \end{itemize}
 Pinocchio~\cite{carpentier2019,pinocchio} is the external reference for the total mass, the COM state, the COM
 Jacobian (its derivative through the linear rows of the centroidal map derivative divided by $M$) and the body and

@@ -389,7 +389,8 @@ both. Jacobians use the `[angular; linear]` ordering and are
 returned as 6 x nv column-major matrices. CPU Jacobians use `Workspace`, which
 also owns the Jacobian propagation scratch memory; CUDA
 batch Jacobian storage is allocated only when a batched Jacobian is requested.
-The center-of-mass Jacobian is 3 x nv in the same layout. `body_jacobian_time_derivative`,
+`compute_jacobians_time_derivative` caches the joint columns and their rates for repeated
+derivative queries. The center-of-mass Jacobian is 3 x nv in the same layout. `body_jacobian_time_derivative`,
 `frame_jacobian_time_derivative` and `center_of_mass_jacobian_time_derivative` return the
 total time derivative of those Jacobians for `dq/dt = v`, so `J a + dJ v` is the
 acceleration of the velocity `J v` in the same reference convention (for `Local`, the spatial

@@ -217,6 +217,18 @@ articulus::body_jacobian_time_derivative(model, workspace, q, v, body, dJ.data()
 articulus::frame_jacobian_time_derivative(model, workspace, q, v, frame, dJ.data());
 ```
 
+When several targets are queried for the same `(q, v)`, `compute_jacobians_time_derivative`
+caches the world column and its time derivative for every joint, the counterpart of
+`compute_jacobians`. The derivative queries that read the workspace, and the COM Jacobian
+derivative, then reuse it automatically and cost about as much as a Jacobian query:
+
+```cpp
+articulus::compute_jacobians_time_derivative(model, workspace, q, v);  // poses, velocities, caches
+articulus::body_jacobian_time_derivative(model, workspace, foot_a, dJ_a.data());
+articulus::body_jacobian_time_derivative(model, workspace, foot_b, dJ_b.data());
+articulus::center_of_mass_jacobian_time_derivative(model, workspace, dJcom.data());
+```
+
 The overloads without `q` read the poses (and, for the derivatives, the velocities) already
 in the workspace, for example after `forward_velocities`, and throw `std::logic_error` if
 they are missing. A workspace holding only poses is not enough for a derivative. See
@@ -376,6 +388,10 @@ articulus::simd::center_of_mass(model, batch, com.data(), vcom.data(), acom.data
 std::vector<float> Jcom(3 * model.nv() * robots), dJ(6 * model.nv() * robots);
 articulus::simd::center_of_mass_jacobian(model, batch.workspace(), batch.q_data(), Jcom.data());
 articulus::simd::body_jacobian_time_derivative(model, batch, body, dJ.data());
+
+// several targets: cache the joint columns and their rates once
+articulus::simd::compute_jacobians_time_derivative(model, batch);
+articulus::simd::body_jacobian_time_derivative(model, batch.workspace(), body, dJ.data());
 ```
 
 `BatchView` stores pointers to the supplied `BatchState` (or to caller-owned
@@ -613,6 +629,8 @@ articulus::cuda::center_of_mass_acceleration(device_model, batch);  // position,
 articulus::cuda::center_of_mass_jacobian(device_model, batch);
 articulus::cuda::center_of_mass_jacobian_time_derivative(device_model, batch);
 articulus::cuda::body_jacobian_time_derivative(device_model, batch, body);
+// several targets: cache the joint columns and their rates once; later derivative calls reuse them
+articulus::cuda::compute_jacobians_time_derivative(device_model, batch);
 cudaDeviceSynchronize();
 std::vector<T> com(3 * robots), Jcom(3 * model.nv() * robots), dJ(6 * model.nv() * robots);
 batch.download_center_of_mass(com);                       // also _velocity, _acceleration

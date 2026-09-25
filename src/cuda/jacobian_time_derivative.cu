@@ -15,7 +15,7 @@ namespace articulus::cuda
         __global__ void target_jacobian_derivative_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, const T* q, const T* v, int target_body,
             int target_frame, ReferenceFrame reference, bool poses, bool velocities, bool cached,
-            T* output)
+            bool cached_rates, T* output)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -23,9 +23,28 @@ namespace articulus::cuda
             }
             detail::prepare_motion_state(model, workspace, q, v, static_cast<const T*>(nullptr), env, poses,
                 velocities, false);
-            detail::JacobianDerivativeContext<T> context { model, workspace, q, env, cached && !poses };
+            detail::JacobianDerivativeContext<T> context { model, workspace, q, env, cached && !poses,
+                cached_rates && !poses && !velocities };
             articulus::detail::algorithm_core::compute_target_jacobian_derivative(
                 context, target_body, target_frame, output, reference);
+        }
+
+        template <class T>
+        __global__ void joint_jacobian_rates_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* v, bool poses, bool velocities,
+            bool cached)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::prepare_motion_state(model, workspace, q, v, static_cast<const T*>(nullptr), env, poses,
+                velocities, false);
+            detail::JacobianDerivativeContext<T> context { model, workspace, q, env, false, false };
+            if (!cached || poses) {
+                articulus::detail::algorithm_core::compute_joint_jacobians(context);
+            }
+            articulus::detail::algorithm_core::compute_joint_jacobian_rates(context);
         }
 
     } // namespace
@@ -36,6 +55,7 @@ namespace articulus::cuda
     {
         batch.ensure_jacobian_storage();
         batch.ensure_jacobian_derivative_storage();
+        batch.ensure_jacobian_rate_storage();
         const bool poses = !batch.has_body_poses();
         const bool velocities = poses || !batch.body_velocities_valid_;
         int block_size = batch.launch_config().threads_per_block;
@@ -49,12 +69,48 @@ namespace articulus::cuda
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
         target_jacobian_derivative_kernel<<<blocks, block_size, 0, stream>>>(model.view(),
             batch.workspace_view(), batch.q_data(), batch.v_data(), target_body, target_frame,
-            reference, poses, velocities, batch.has_jacobians(), batch.jacobian_derivative_);
+            reference, poses, velocities, batch.has_jacobians(), batch.has_jacobian_rates(),
+            batch.jacobian_derivative_);
         detail::check(cudaGetLastError(), "Jacobian time derivative kernel launch");
         if (velocities) {
             batch.mark_body_velocities();
         }
         batch.jacobian_derivative_valid_ = true;
+    }
+
+    template <class T>
+    void compute_jacobians_time_derivative(
+        const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#endif
+        if (batch.batch_size() == 0 || batch.has_jacobian_rates()) {
+            return;
+        }
+        batch.ensure_jacobian_storage();
+        batch.ensure_jacobian_rate_storage();
+        const bool poses = !batch.has_body_poses();
+        const bool velocities = poses || !batch.body_velocities_valid_;
+        int block_size = batch.launch_config().threads_per_block;
+        if (block_size == LaunchConfig::automatic) {
+            if (batch.automatic_jacobian_time_derivative_threads_ == 0) {
+                batch.automatic_jacobian_time_derivative_threads_
+                    = detail::automatic_threads_per_block(
+                        joint_jacobian_rates_kernel<T>, batch.batch_size());
+            }
+            block_size = batch.automatic_jacobian_time_derivative_threads_;
+        }
+        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
+        joint_jacobian_rates_kernel<<<blocks, block_size, 0, stream>>>(model.view(),
+            batch.workspace_view(), batch.q_data(), batch.v_data(), poses, velocities,
+            batch.has_jacobians());
+        detail::check(cudaGetLastError(), "compute_jacobians_time_derivative kernel launch");
+        if (velocities) {
+            batch.mark_body_velocities();
+        }
+        batch.mark_jacobians();
+        batch.jacobian_rates_valid_ = true;
     }
 
     template <class T>
@@ -91,6 +147,10 @@ namespace articulus::cuda
         target_jacobian_derivative_launch(model, batch, -1, frame, reference, stream);
     }
 
+    template void compute_jacobians_time_derivative<float>(
+        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    template void compute_jacobians_time_derivative<double>(
+        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
     template void body_jacobian_time_derivative<float>(
         const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame, cudaStream_t);
     template void body_jacobian_time_derivative<double>(

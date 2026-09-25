@@ -29,7 +29,7 @@ namespace articulus::cuda
                 return;
             }
             detail::prepare_motion_state(model, workspace, q, v, a, env, poses, velocities, accelerations);
-            detail::CenterOfMassContext<T> context { model, workspace, q, env, false };
+            detail::CenterOfMassContext<T> context { model, workspace, q, env, false, false };
             Vec3<T> position { }, velocity { }, acceleration { };
             using articulus::detail::algorithm_core::center_of_mass_state;
             if (level == 0) {
@@ -53,8 +53,8 @@ namespace articulus::cuda
 
         template <class T>
         __global__ void com_jacobian_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
-            const T* q, const T* v, bool poses, bool velocities, bool cached, bool derivative,
-            T* output)
+            const T* q, const T* v, bool poses, bool velocities, bool cached, bool cached_rates,
+            bool derivative, T* output)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -62,7 +62,8 @@ namespace articulus::cuda
             }
             detail::prepare_motion_state(model, workspace, q, v, static_cast<const T*>(nullptr), env, poses,
                 velocities, false);
-            detail::CenterOfMassContext<T> context { model, workspace, q, env, cached && !poses };
+            detail::CenterOfMassContext<T> context { model, workspace, q, env, cached && !poses,
+                cached_rates && !poses && !velocities };
             if (derivative) {
                 articulus::detail::algorithm_core::compute_com_jacobian_derivative(context, output);
             } else {
@@ -143,7 +144,7 @@ namespace articulus::cuda
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
         com_jacobian_kernel<<<blocks, block_size, 0, stream>>>(model.view(),
             batch.workspace_view(), batch.q_data(), batch.v_data(), poses, false,
-            batch.has_jacobians(), false, batch.com_jacobian_);
+            batch.has_jacobians(), false, false, batch.com_jacobian_);
         detail::check(cudaGetLastError(), "center_of_mass_jacobian kernel launch");
         if (poses) {
             batch.mark_body_poses();
@@ -176,7 +177,7 @@ namespace articulus::cuda
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
         com_jacobian_kernel<<<blocks, block_size, 0, stream>>>(model.view(),
             batch.workspace_view(), batch.q_data(), batch.v_data(), poses, velocities,
-            batch.has_jacobians(), true, batch.com_jacobian_derivative_);
+            batch.has_jacobians(), batch.has_jacobian_rates(), true, batch.com_jacobian_derivative_);
         detail::check(cudaGetLastError(), "center_of_mass_jacobian_time_derivative kernel launch");
         if (velocities) {
             batch.mark_body_velocities();

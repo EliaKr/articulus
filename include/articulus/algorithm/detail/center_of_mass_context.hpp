@@ -20,9 +20,11 @@ namespace articulus::detail
 
         CenterOfMassContext(const ModelView<T>& model, const T* q, SpatialTransform<T>* xup,
             SE3<T>* pose, SpatialMotion<T>* joint_jacobian, bool cached_jacobians,
-            const SpatialMotion<T>* v, const SpatialMotion<T>* a, T* subtree_mass,
-            Vec3<T>* subtree_moment, Vec3<T>* subtree_moment_rate) :
-            base { model, q, xup, pose, joint_jacobian, cached_jacobians, v },
+            const SpatialMotion<T>* v, SpatialMotion<T>* joint_rates, bool cached_joint_rates,
+            const SpatialMotion<T>* a, T* subtree_mass, Vec3<T>* subtree_moment,
+            Vec3<T>* subtree_moment_rate) :
+            base { model, q, xup, pose, joint_jacobian, cached_jacobians, v, joint_rates,
+                cached_joint_rates },
             a_data(a),
             subtree_mass_data(subtree_mass),
             subtree_moment_data(subtree_moment),

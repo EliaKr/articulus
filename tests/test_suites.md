@@ -93,7 +93,10 @@ Source: [`core/jacobian_tests.cpp`](core/jacobian_tests.cpp)
   trees (fixed and floating base, every joint family, with and without mimic joints)
   in `Local`, `LocalWorldAligned`, and `World`: against central finite differences of the
   Jacobian along `integrate(q, t v)`, against the cached-state overload, and, for `Local`,
-  `J a + dJ v` against the spatial acceleration of the acceleration recursion.
+  `J a + dJ v` against the spatial acceleration of the acceleration recursion. It also checks
+  the joint-rate cache of `compute_jacobians_time_derivative`: results through the cache equal
+  the uncached ones, and after new velocities the cache is reported invalid and the next cached
+  query uses the new velocities (not the stale rates) both before and after rebuilding the cache.
 
 ### Center of mass
 
@@ -104,8 +107,9 @@ Source: [`core/center_of_mass_tests.cpp`](core/center_of_mass_tests.cpp)
 - `test_random_trees` runs the same random trees as the Jacobian tests through
   `check_model`: the COM against a brute-force sum over the body poses, velocity and
   acceleration against finite differences, `J v = vcom`, `J a + dJ v = acom`, the COM
-  Jacobian derivative against finite differences of the Jacobian, and the cached
-  joint-Jacobian path against the direct one.
+  Jacobian derivative against finite differences of the Jacobian, the cached
+  joint-Jacobian path against the direct one, and the COM Jacobian derivative through the
+  joint-rate cache.
 
 ### Inverse dynamics
 
@@ -214,7 +218,9 @@ Source: [`core/error_tests.cpp`](core/error_tests.cpp)
 - `test_center_of_mass_and_derivative_errors` checks null inputs and outputs of every
   center-of-mass and Jacobian-derivative overload, states that were not computed (no poses,
   no velocities, and poses only), out-of-range body and frame indices, unknown reference
-  frames, and a workspace from another model, and that valid calls still work afterwards.
+  frames, and a workspace from another model, and that valid calls still work afterwards. It also
+  covers `compute_jacobians_time_derivative` (no velocities, poses only, null `q`/`v`, foreign
+  workspace, both caches built, both dropped by new velocities).
 
 ### Allocation
 
@@ -227,7 +233,8 @@ Source: [`core/allocation_tests.cpp`](core/allocation_tests.cpp)
   joints with frames. It covers poses, velocities and accelerations in both
   reference frames, RNEA and ABA with and without external forces, Jacobians from
   `q` and from cached poses, the center of mass with its Jacobian, the Jacobian time
-  derivatives, and every configuration operation. A self-check
+  derivatives (from `(q, v)` and through the joint-rate cache, including
+  `compute_jacobians_time_derivative` itself), and every configuration operation. A self-check
   fails the test if the counter cannot see a known allocation.
 
 ### Randomized and property-style CPU tests
@@ -364,7 +371,8 @@ Source: [`simd/jacobian_tests.cpp`](simd/jacobian_tests.cpp)
   derivatives, in all three conventions, with the scalar ones robot by robot, on random
   trees (fixed and floating base, with and without mimic joints), pack widths 1, 4 and
   native, `float` and `double`, batches that are not a multiple of the width, and both the
-  `(q, v)` and the cached-state overloads.
+  `(q, v)`, the cached-state and the joint-rate-cache overloads (`compute_jacobians_time_derivative`),
+  and that new velocities invalidate the cache.
 
 ### Center of mass
 
@@ -372,7 +380,8 @@ Source: [`simd/center_of_mass_tests.cpp`](simd/center_of_mass_tests.cpp)
 
 - `check_parity` compares the SIMD COM position, velocity and acceleration (all three
   overloads), the COM Jacobian and its derivative with the scalar results robot by robot,
-  on the same random trees, widths and precisions.
+  on the same random trees, widths and precisions, and the COM Jacobian derivative through the
+  joint-rate cache.
 
 ### Dynamics
 
@@ -470,7 +479,9 @@ Source: [`simd/error_tests.cpp`](simd/error_tests.cpp)
   corresponding computation.
 - `test_center_of_mass_and_derivative_errors` checks null inputs and per-level null outputs,
   states that were not computed, out-of-range targets, unknown reference frames and a
-  workspace from another model for the SIMD center-of-mass and Jacobian-derivative calls.
+  workspace from another model for the SIMD center-of-mass and Jacobian-derivative calls, and
+  `compute_jacobians_time_derivative` (no velocities, poses only, null inputs, foreign workspace,
+  invalidation by new velocities).
 
 ### Allocation
 
@@ -546,9 +557,12 @@ Sources: [`cuda/center_of_mass_tests.cu`](cuda/center_of_mass_tests.cu),
 - `run_cuda_center_of_mass_tests` compares the CUDA COM position, velocity and acceleration
   (computed in sequence to exercise the cached state), the COM Jacobian and its derivative
   with the scalar routines robot by robot on random trees, fixed and floating base, with and
-  without mimic joints, in `float` and `double`.
+  without mimic joints, in `float` and `double`; the COM Jacobian derivative is also computed
+  through the joint-rate cache.
 - `run_cuda_jacobian_tests` does the same for the body and frame Jacobian time derivatives in
-  all three reference conventions.
+  all three reference conventions, both from `(q, v)` and through the joint-rate cache
+  (`compute_jacobians_time_derivative`), and that a new state invalidates the cache so the next
+  query uses it (before and after rebuilding).
 
 ### RNEA
 
@@ -632,7 +646,9 @@ Source: [`cuda/error_tests.cu`](cuda/error_tests.cu)
   `run_center_of_mass_error_tests` covers the center-of-mass and Jacobian-derivative calls:
   invalid `level`, reference frame and indices, a batch from another device model, every
   download before computation and with a wrong-size buffer, that only the requested level is
-  available, and result invalidation by new poses and by a new state.
+  available, and result invalidation by new poses and by a new state. The joint-rate cache is
+  covered too: absent before `compute_jacobians_time_derivative`, dropped by new poses and by a
+  new state, and rejected for a batch of another device model.
 
 ### Representative URDF assets
 

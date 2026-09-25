@@ -147,6 +147,10 @@ namespace articulus_test::scalar_jacobian
             std::vector<T> B(6 * static_cast<std::size_t>(nv)), dB(B.size()), B_plus(B.size()),
                 B_minus(B.size());
             const int frames = model.num_frames();
+            // The cache of joint-column rates (and the joint Jacobian cache it builds).
+            Workspace<T> rates(model);
+            articulus::compute_jacobians_time_derivative(model, rates, q.data(), v.data());
+            expect(rates.has_jacobians() && rates.has_jacobian_rates(), name + " rate cache state");
             for (int target = 1; target < model.num_bodies() + frames; ++target) {
                 const bool is_frame = target >= model.num_bodies();
                 const int index = is_frame ? target - model.num_bodies() : target;
@@ -190,6 +194,19 @@ namespace articulus_test::scalar_jacobian
                         expect_near(dB[i], dB_cached[i], 1e-13, label + " cached dJ");
                     }
 
+                    // The joint-rate cache gives the same result.
+                    std::vector<T> dB_rates(dB.size());
+                    if (is_frame) {
+                        articulus::frame_jacobian_time_derivative(
+                            model, rates, index, dB_rates.data(), reference);
+                    } else {
+                        articulus::body_jacobian_time_derivative(
+                            model, rates, index, dB_rates.data(), reference);
+                    }
+                    for (std::size_t i = 0; i < dB.size(); ++i) {
+                        expect_near(dB[i], dB_rates[i], 1e-13, label + " rate-cached dJ");
+                    }
+
                     // Local convention: J a + dJ v is the body/frame spatial acceleration.
                     if (reference == ReferenceFrame::Local) {
                         jacobian(q.data(), B);
@@ -218,6 +235,29 @@ namespace articulus_test::scalar_jacobian
                         }
                     }
                 }
+            }
+
+            // New velocities invalidate the caches: the next cached query must use them, not the
+            // stale rates, and rebuilding the cache gives the same result again.
+            std::vector<T> v2(v);
+            for (T& value : v2) {
+                value *= T(-0.5);
+            }
+            articulus::forward_velocities(model, rates, q.data(), v2.data());
+            expect(!rates.has_jacobian_rates(), name + " rate cache survives new velocities");
+            const int last = model.num_bodies() - 1;
+            std::vector<T> fresh(dB.size()), stale_free(dB.size());
+            articulus::body_jacobian_time_derivative(
+                model, workspace, q.data(), v2.data(), last, fresh.data());
+            articulus::body_jacobian_time_derivative(model, rates, last, stale_free.data());
+            for (std::size_t i = 0; i < fresh.size(); ++i) {
+                expect_near(fresh[i], stale_free[i], 1e-13, name + " stale rate cache");
+            }
+            articulus::compute_jacobians_time_derivative(model, rates);
+            expect(rates.has_jacobian_rates(), name + " rate cache rebuilt");
+            articulus::body_jacobian_time_derivative(model, rates, last, stale_free.data());
+            for (std::size_t i = 0; i < fresh.size(); ++i) {
+                expect_near(fresh[i], stale_free[i], 1e-13, name + " rebuilt rate cache");
             }
         }
 

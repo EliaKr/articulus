@@ -16,8 +16,9 @@ namespace articulus::cuda::detail
 
         __device__ CenterOfMassContext(const ModelView<T>& model_view,
             const BatchWorkspaceView<T>& workspace_view, const T* q_input, int env,
-            bool cached_jacobians_input) :
-            base { model_view, workspace_view, q_input, env, cached_jacobians_input }
+            bool cached_jacobians_input, bool cached_rates_input) :
+            base { model_view, workspace_view, q_input, env, cached_jacobians_input,
+                cached_rates_input }
         {
         }
 
