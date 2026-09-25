@@ -1,0 +1,100 @@
+#include <articulus/articulus.hpp>
+#include <articulus/simd.hpp>
+
+#include <cmath>
+#include <string>
+#include <type_traits>
+#include <vector>
+
+#include "../support/assertions.hpp"
+#include "../support/random_tree_model.hpp"
+#include "../support/simd_batch_state.hpp"
+
+namespace articulus_test::simd_center_of_mass
+{
+
+    // The SIMD center of mass, its Jacobian and their time derivatives against the scalar
+    // routines, robot by robot, on random trees (fixed and floating base, with and without
+    // mimic joints) and a batch that is not a multiple of the pack width.
+    template <class T, int Width>
+    void check_parity(const articulus::Model<T>& model, unsigned seed, const std::string& name)
+    {
+        const int batch_size = Width + 3;
+        const int nv = model.nv();
+        const T tolerance = std::is_same_v<T, float> ? T(2e-4) : T(1e-11);
+        const SimdBatchState<T> state(model, batch_size, seed);
+
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size);
+        std::vector<articulus::Vec3<T>> com(static_cast<std::size_t>(batch_size)), vcom(com), acom(com);
+        std::vector<T> jacobian(static_cast<std::size_t>(3) * nv * batch_size), derivative(jacobian);
+        articulus::simd::center_of_mass(model, workspace, state.packed_q.data(),
+            state.packed_v.data(), state.packed_a.data(), com.data(), vcom.data(), acom.data());
+        articulus::simd::center_of_mass_jacobian(
+            model, workspace, state.packed_q.data(), jacobian.data());
+        articulus::simd::center_of_mass_jacobian_time_derivative(model, workspace,
+            state.packed_q.data(), state.packed_v.data(), derivative.data());
+
+        // The overloads with fewer outputs agree with the full one.
+        std::vector<articulus::Vec3<T>> com_only(com.size()), com2(com.size()), vcom2(com.size());
+        articulus::simd::center_of_mass(model, workspace, state.packed_q.data(), com_only.data());
+        articulus::simd::center_of_mass(model, workspace, state.packed_q.data(),
+            state.packed_v.data(), com2.data(), vcom2.data());
+
+        articulus::Workspace<T> scalar(model);
+        for (int robot = 0; robot < batch_size; ++robot) {
+            const auto r = static_cast<std::size_t>(robot);
+            articulus::Vec3<T> c, vc, ac;
+            articulus::center_of_mass(
+                model, scalar, state.q[r].data(), state.v[r].data(), state.a[r].data(), &c, &vc, &ac);
+            const std::string label = name + " robot " + std::to_string(robot);
+            for (int i = 0; i < 3; ++i) {
+                expect_near(com[r][i], c[i], tolerance, label + " COM");
+                expect_near(vcom[r][i], vc[i], tolerance, label + " COM velocity");
+                expect_near(acom[r][i], ac[i], tolerance, label + " COM acceleration");
+                expect_near(com_only[r][i], c[i], tolerance, label + " COM overload");
+                expect_near(com2[r][i], c[i], tolerance, label + " COM (q, v) overload");
+                expect_near(vcom2[r][i], vc[i], tolerance, label + " COM velocity overload");
+            }
+            std::vector<T> j(static_cast<std::size_t>(3) * nv), dj(j.size());
+            articulus::center_of_mass_jacobian(model, scalar, state.q[r].data(), j.data());
+            articulus::center_of_mass_jacobian_time_derivative(
+                model, scalar, state.q[r].data(), state.v[r].data(), dj.data());
+            for (int column = 0; column < nv; ++column) {
+                for (int row = 0; row < 3; ++row) {
+                    const std::size_t index
+                        = static_cast<std::size_t>(3 * column + row) * batch_size + robot;
+                    expect_near(jacobian[index], j[static_cast<std::size_t>(3 * column + row)],
+                        tolerance, label + " COM Jacobian");
+                    expect_near(derivative[index], dj[static_cast<std::size_t>(3 * column + row)],
+                        tolerance, label + " COM Jacobian derivative");
+                }
+            }
+        }
+    }
+
+    template <int Width> void run_width()
+    {
+        for (const bool floating : { false, true }) {
+            for (unsigned seed = 1; seed <= 4; ++seed) {
+                const auto tree = random_tree::make_random_tree(
+                    50 * seed + (floating ? 3 : 0), floating, 8);
+                for (const bool constrained : { false, true }) {
+                    const articulus::Model<double> model = random_tree::build_random(tree, constrained);
+                    const std::string name = std::string("Width ") + std::to_string(Width)
+                        + (floating ? " floating " : " fixed ") + (constrained ? "mimic " : "free ")
+                        + std::to_string(seed);
+                    check_parity<double, Width>(model, seed, name + " double");
+                    check_parity<float, Width>(model.cast<float>(), seed, name + " float");
+                }
+            }
+        }
+    }
+
+    void run()
+    {
+        run_width<1>();
+        run_width<4>();
+        run_width<articulus::simd::native_width_v<float>>();
+    }
+
+} // namespace articulus_test::simd_center_of_mass

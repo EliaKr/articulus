@@ -13,9 +13,11 @@
 // clang-format on
 
 #include <articulus/algorithm/aba.hpp>
+#include <articulus/algorithm/center_of_mass.hpp>
 #include <articulus/algorithm/configuration.hpp>
 #include <articulus/algorithm/crba.hpp>
 #include <articulus/algorithm/jacobian.hpp>
+#include <articulus/algorithm/jacobian_time_derivative.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 #include <articulus/algorithm/mimic.hpp>
 #include <articulus/algorithm/rnea.hpp>

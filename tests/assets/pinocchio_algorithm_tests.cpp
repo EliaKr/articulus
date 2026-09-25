@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/pinocchio_center_of_mass.hpp"
 
 namespace articulus_test::assets_pinocchio
 {
@@ -375,12 +376,159 @@ namespace articulus_test::assets_pinocchio
         }
     }
 
+    int mimic_joints_compared = 0;
+
+    // Calls `check(comparison, q, v, a, pin_q, pin_v, pin_a, label)` on random states of an
+    // asset, with the mimic joints constrained in Articulus and (floating) a free-flyer base.
+    // Pinocchio keeps mimic joints independent, so its state is the expanded one and its
+    // matrices are folded onto the sources (Comparison::mimics). Fixed joints are merged: mass
+    // welded to the fixed universe is not part of the moving robot in Pinocchio, while an
+    // unmerged Articulus body keeps counting.
+    template <class Check>
+    void for_each_expanded_state(const UrdfAsset& asset, bool floating, Check check)
+    {
+        const std::string path = asset_path(asset);
+        const std::string xml = read_file(path);
+        articulus::urdf::UrdfOptions options;
+        options.merge_fixed_joints = true;
+        options.add_visual_frames = false;
+        options.add_collision_frames = false;
+        options.constrain_mimic_joints = true;
+        options.free_floating_base = floating;
+        const articulus::Model<double> model = articulus::urdf::load_file(path, options);
+        pinocchio::Model pin_model;
+        if (floating) {
+            pinocchio::urdf::buildModelFromXML(
+                xml, pinocchio::JointModelFreeFlyer(), pin_model, false, false);
+        } else {
+            pinocchio::urdf::buildModelFromXML(xml, pin_model);
+        }
+        const std::string label = std::string(asset.name) + (floating ? " floating" : " fixed");
+        // Pinocchio keeps mimic joints as independent joints.
+        expect(model.nq() + model.num_mimic_joints() == pin_model.nq
+                && model.nv() + model.num_mimic_joints() == pin_model.nv,
+            label + " dimensions");
+        mimic_joints_compared += model.num_mimic_joints();
+
+        pinocchio_com::Comparison comparison { model, pin_model, {}, {},
+            std::vector<int>(static_cast<std::size_t>(model.nv())), {}, 1e-8 };
+        std::vector<JointMap> mapping;
+        std::vector<std::pair<pinocchio::JointIndex, articulus::MimicJoint<double>>> mimic_pins;
+        for (int body = 1; body < model.num_bodies(); ++body) {
+            const std::string& name = model.joint_info()[body].name;
+            if (!pin_model.existJointName(name)) {
+                continue;
+            }
+            const pinocchio::JointIndex joint = pin_model.getJointId(name);
+            comparison.bodies.push_back({ body, joint });
+            if (model.v_index()[body] < 0) {
+                for (const auto& mimic : model.mimic_joints()) {
+                    if (mimic.body == body) {
+                        comparison.mimics.push_back({ static_cast<int>(pin_model.idx_vs[joint]),
+                            model.v_index()[mimic.source_body], mimic.multiplier });
+                        mimic_pins.push_back({ joint, mimic });
+                    }
+                }
+            } else {
+                mapping.push_back({ body, joint });
+                const int vi = model.v_index()[body];
+                const int dimension = model.joint_models()[body].nv();
+                const bool base = floating && body == 1 && dimension == 6;
+                for (int c = 0; c < dimension; ++c) {
+                    const int offset = base ? (c < 3 ? c + 3 : c - 3) : c;
+                    comparison.column_map[static_cast<std::size_t>(vi + c)]
+                        = pin_model.idx_vs[joint] + offset;
+                }
+            }
+        }
+
+        std::mt19937_64 generator(0x1f83d9abULL);
+        std::uniform_real_distribution<double> tangent(-1.0, 1.0);
+        std::vector<double> q(static_cast<std::size_t>(model.nq()));
+        std::vector<double> v(static_cast<std::size_t>(model.nv()));
+        std::vector<double> a(static_cast<std::size_t>(model.nv()));
+        Eigen::VectorXd pin_q(pin_model.nq), pin_v(pin_model.nv), pin_a(pin_model.nv);
+        for (int iteration = 0; iteration < 6; ++iteration) {
+            articulus::random_configuration(model, generator, q.data(), 0.75);
+            for (int i = 0; i < model.nv(); ++i) {
+                v[static_cast<std::size_t>(i)] = tangent(generator);
+                a[static_cast<std::size_t>(i)] = tangent(generator);
+            }
+            pin_q.setZero();
+            pin_v.setZero();
+            pin_a.setZero();
+            for (const JointMap& joint : mapping) {
+                const int qi = model.q_index()[joint.body];
+                const int vi = model.v_index()[joint.body];
+                const int pin_qi = pin_model.idx_qs[joint.pin_joint];
+                const int nq = model.joint_models()[joint.body].nq();
+                const int nv = model.joint_models()[joint.body].nv();
+                if (floating && joint.body == 1 && nv == 6) {
+                    // (w, x, y, z, t) -> (t, x, y, z, w) and (angular, linear) -> (linear, angular).
+                    for (int c = 0; c < 3; ++c) {
+                        pin_q[pin_qi + c] = q[static_cast<std::size_t>(qi + 4 + c)];
+                        pin_q[pin_qi + 3 + c] = q[static_cast<std::size_t>(qi + 1 + c)];
+                    }
+                    pin_q[pin_qi + 6] = q[static_cast<std::size_t>(qi)];
+                } else {
+                    for (int c = 0; c < nq; ++c) {
+                        pin_q[pin_qi + c] = q[static_cast<std::size_t>(qi + c)];
+                    }
+                }
+                for (int c = 0; c < nv; ++c) {
+                    const int other = comparison.column_map[static_cast<std::size_t>(vi + c)];
+                    pin_v[other] = v[static_cast<std::size_t>(vi + c)];
+                    pin_a[other] = a[static_cast<std::size_t>(vi + c)];
+                }
+            }
+            // The independent-joint Pinocchio model sits at the expanded mimic state.
+            for (const auto& [joint, mimic] : mimic_pins) {
+                const int source_q = model.q_index()[mimic.source_body];
+                const int source_v = model.v_index()[mimic.source_body];
+                pin_q[pin_model.idx_qs[joint]]
+                    = mimic.multiplier * q[static_cast<std::size_t>(source_q)] + mimic.offset;
+                pin_v[pin_model.idx_vs[joint]] = mimic.multiplier * v[static_cast<std::size_t>(source_v)];
+                pin_a[pin_model.idx_vs[joint]] = mimic.multiplier * a[static_cast<std::size_t>(source_v)];
+            }
+            check(comparison, q, v, a, pin_q, pin_v, pin_a, label + " " + std::to_string(iteration));
+        }
+    }
+
+    void test_asset_center_of_mass(const UrdfAsset& asset, bool floating)
+    {
+        for_each_expanded_state(asset, floating,
+            [](const pinocchio_com::Comparison& comparison, const std::vector<double>& q,
+                const std::vector<double>& v, const std::vector<double>& a,
+                const Eigen::VectorXd& pin_q, const Eigen::VectorXd& pin_v,
+                const Eigen::VectorXd& pin_a, const std::string& label) {
+                pinocchio_com::compare_center_of_mass(
+                    comparison, q, v, a, pin_q, pin_v, pin_a, label);
+            });
+    }
+
+    void test_asset_jacobian_derivatives(const UrdfAsset& asset, bool floating)
+    {
+        for_each_expanded_state(asset, floating,
+            [](const pinocchio_com::Comparison& comparison, const std::vector<double>& q,
+                const std::vector<double>& v, const std::vector<double>&,
+                const Eigen::VectorXd& pin_q, const Eigen::VectorXd& pin_v,
+                const Eigen::VectorXd&, const std::string& label) {
+                pinocchio_com::compare_jacobian_derivatives(
+                    comparison, q, v, pin_q, pin_v, label);
+            });
+    }
+
     void run()
     {
         for (const auto& asset : assets) {
             test_asset(asset);
             test_free_floating_asset(asset);
+            test_asset_center_of_mass(asset, false);
+            test_asset_center_of_mass(asset, true);
+            test_asset_jacobian_derivatives(asset, false);
+            test_asset_jacobian_derivatives(asset, true);
         }
+        expect(mimic_joints_compared > 0, "no mimic joint was compared with Pinocchio");
     }
 
 } // namespace articulus_test::assets_pinocchio

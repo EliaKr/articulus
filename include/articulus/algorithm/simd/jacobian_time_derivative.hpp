@@ -1,0 +1,136 @@
+#pragma once
+
+// clang-format off
+/**
+ * @file jacobian_time_derivative.hpp
+ * @brief Packed CPU SIMD time derivatives of the body and frame geometric Jacobians.
+ *
+ * Same conventions as the scalar `algorithm/jacobian_time_derivative.hpp` and the same output
+ * layout as the batched Jacobians (column-major, environment-fastest). Requires the body poses
+ * and velocities; the `(q, v)` overloads compute them.
+ */
+// clang-format on
+
+#include <articulus/algorithm/jacobian_time_derivative.hpp>
+#include <articulus/algorithm/simd/detail/jacobian_time_derivative_context.hpp>
+#include <articulus/algorithm/simd/jacobian.hpp>
+#include <articulus/algorithm/simd/kinematics.hpp>
+
+namespace articulus::simd
+{
+    namespace detail
+    {
+
+        template <bool HasMimic, class T, int Width>
+        void target_jacobian_derivative_pass(const Model<T>& model, Workspace<T, Width>& workspace,
+            int target_body, int target_frame, T* output, ReferenceFrame reference)
+        {
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+                JacobianDerivativeContext<T, Width, HasMimic> context { model, workspace, packed_robot };
+                articulus::detail::algorithm_core::compute_target_jacobian_derivative(
+                    context, target_body, target_frame, output, reference);
+            });
+        }
+
+        template <class T, int Width>
+        void target_jacobian_derivative(const Model<T>& model, Workspace<T, Width>& workspace,
+            int target_body, int target_frame, T* output, ReferenceFrame reference)
+        {
+            if (model.num_mimic_joints() > 0) {
+                target_jacobian_derivative_pass<true>(
+                    model, workspace, target_body, target_frame, output, reference);
+            } else {
+                target_jacobian_derivative_pass<false>(
+                    model, workspace, target_body, target_frame, output, reference);
+            }
+        }
+
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        template <class T, int Width>
+        void validate_derivative_target(const Model<T>& model, const Workspace<T, Width>& workspace,
+            int target_body, int target_frame, const T* output, ReferenceFrame reference)
+        {
+            validate_target_jacobian(model, workspace, target_body, target_frame, output, reference);
+        }
+#endif
+
+    } // namespace detail
+
+    // Time derivative of a body's Jacobian from cached poses and velocities.
+    template <class T, int Width = native_width_v<T>>
+    void body_jacobian_time_derivative(const Model<T>& model, Workspace<T, Width>& workspace,
+        int body, T* output, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_derivative_target(model, workspace, body, -1, output, reference);
+        if (workspace.batch_size() > 0 && !workspace.has_body_velocities()) {
+            throw std::logic_error("Body velocities must be computed before a Jacobian derivative");
+        }
+#endif
+        detail::target_jacobian_derivative(model, workspace, body, -1, output, reference);
+    }
+
+    // Body Jacobian time derivative for `(q, v)` (computes poses and velocities).
+    template <class T, int Width = native_width_v<T>>
+    void body_jacobian_time_derivative(const Model<T>& model, Workspace<T, Width>& workspace,
+        const T* q, const T* v, int body, T* output,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_velocity_buffers(model, workspace, q, v);
+        detail::validate_derivative_target(model, workspace, body, -1, output, reference);
+#endif
+        forward_kinematics(model, workspace, q);
+        detail::compute_velocities(model, workspace, v);
+        workspace.mark_body_velocities();
+        detail::target_jacobian_derivative(model, workspace, body, -1, output, reference);
+    }
+
+    // Time derivative of a frame's Jacobian from cached poses and velocities.
+    template <class T, int Width = native_width_v<T>>
+    void frame_jacobian_time_derivative(const Model<T>& model, Workspace<T, Width>& workspace,
+        int frame, T* output, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_derivative_target(model, workspace, -1, frame, output, reference);
+        if (workspace.batch_size() > 0 && !workspace.has_body_velocities()) {
+            throw std::logic_error("Body velocities must be computed before a Jacobian derivative");
+        }
+#endif
+        detail::target_jacobian_derivative(model, workspace, -1, frame, output, reference);
+    }
+
+    // Frame Jacobian time derivative for `(q, v)` (computes poses and velocities).
+    template <class T, int Width = native_width_v<T>>
+    void frame_jacobian_time_derivative(const Model<T>& model, Workspace<T, Width>& workspace,
+        const T* q, const T* v, int frame, T* output,
+        ReferenceFrame reference = ReferenceFrame::Local)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_velocity_buffers(model, workspace, q, v);
+        detail::validate_derivative_target(model, workspace, -1, frame, output, reference);
+#endif
+        forward_kinematics(model, workspace, q);
+        detail::compute_velocities(model, workspace, v);
+        workspace.mark_body_velocities();
+        detail::target_jacobian_derivative(model, workspace, -1, frame, output, reference);
+    }
+
+    // Batch and BatchView overloads: the state comes from the batch.
+    template <class T, class BatchType>
+    void body_jacobian_time_derivative(const Model<T>& model, BatchType& batch, int body,
+        T* output, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        body_jacobian_time_derivative(
+            model, batch.workspace(), batch.q_data(), batch.v_data(), body, output, reference);
+    }
+
+    template <class T, class BatchType>
+    void frame_jacobian_time_derivative(const Model<T>& model, BatchType& batch, int frame,
+        T* output, ReferenceFrame reference = ReferenceFrame::Local)
+    {
+        frame_jacobian_time_derivative(
+            model, batch.workspace(), batch.q_data(), batch.v_data(), frame, output, reference);
+    }
+
+} // namespace articulus::simd

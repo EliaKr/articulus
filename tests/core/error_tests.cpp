@@ -202,11 +202,151 @@ namespace articulus_test::scalar_errors
             "inverted model limits are accepted");
     }
 
+    // Center of mass, its Jacobian and the Jacobian time derivatives: null inputs and outputs,
+    // states that were not computed, out-of-range targets, unknown reference frames and a
+    // workspace of another model.
+    void test_center_of_mass_and_derivative_errors()
+    {
+        using T = double;
+        using articulus::ReferenceFrame;
+        using articulus::Vec3;
+        auto model = make_model();
+        articulus::Workspace<T> workspace(model);
+        const T q[] = { 0.1 };
+        const T v[] = { 0.2 };
+        const T a[] = { 0.3 };
+        const T* null_input = nullptr;
+        Vec3<T> com, vcom, acom;
+        T matrix[6] { };
+        const auto bad_reference = static_cast<ReferenceFrame>(255);
+
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::center_of_mass(model, workspace, null_input, &com); },
+            "COM accepts a null configuration");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::center_of_mass(model, workspace, q, static_cast<Vec3<T>*>(nullptr)); },
+            "COM accepts a null position output");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::center_of_mass(model, workspace, q, null_input, &com, &vcom); },
+            "COM velocity accepts a null velocity");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::center_of_mass(
+                    model, workspace, q, v, &com, static_cast<Vec3<T>*>(nullptr));
+            },
+            "COM velocity accepts a null velocity output");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::center_of_mass(model, workspace, q, v, null_input, &com, &vcom, &acom);
+            },
+            "COM acceleration accepts a null acceleration");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::center_of_mass(
+                    model, workspace, q, v, a, &com, &vcom, static_cast<Vec3<T>*>(nullptr));
+            },
+            "COM acceleration accepts a null acceleration output");
+
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::center_of_mass_jacobian(model, workspace, null_input, matrix); },
+            "COM Jacobian accepts a null configuration");
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::center_of_mass_jacobian(model, workspace, q, static_cast<T*>(nullptr)); },
+            "COM Jacobian accepts a null output");
+        expect_throws_as<std::logic_error>(
+            [&] { articulus::center_of_mass_jacobian(model, workspace, matrix); },
+            "COM Jacobian without body poses is not a valid operation");
+        expect_throws_as<std::logic_error>(
+            [&] { articulus::center_of_mass_jacobian_time_derivative(model, workspace, matrix); },
+            "COM Jacobian derivative without velocities is not a valid operation");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::center_of_mass_jacobian_time_derivative(
+                    model, workspace, q, null_input, matrix);
+            },
+            "COM Jacobian derivative accepts a null velocity");
+
+        // Poses alone do not make the velocity-dependent results valid.
+        articulus::forward_kinematics(model, workspace, q);
+        expect_throws_as<std::logic_error>(
+            [&] { articulus::center_of_mass_jacobian_time_derivative(model, workspace, matrix); },
+            "COM Jacobian derivative with poses only is not a valid operation");
+        expect_throws_as<std::logic_error>(
+            [&] { articulus::body_jacobian_time_derivative(model, workspace, 1, matrix); },
+            "body Jacobian derivative with poses only is not a valid operation");
+        expect_throws_as<std::logic_error>(
+            [&] { articulus::frame_jacobian_time_derivative(model, workspace, 0, matrix); },
+            "frame Jacobian derivative with poses only is not a valid operation");
+
+        articulus::Workspace<T> fresh(model);
+        expect_throws_as<std::logic_error>(
+            [&] { articulus::body_jacobian_time_derivative(model, fresh, 1, matrix); },
+            "body Jacobian derivative from an uninitialized workspace is not a valid operation");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::body_jacobian_time_derivative(
+                    model, fresh, null_input, v, 1, matrix);
+            },
+            "body Jacobian derivative accepts a null configuration");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::body_jacobian_time_derivative(
+                    model, fresh, q, null_input, 1, matrix);
+            },
+            "body Jacobian derivative accepts a null velocity");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::body_jacobian_time_derivative(
+                    model, fresh, q, v, 1, static_cast<T*>(nullptr));
+            },
+            "body Jacobian derivative accepts a null output");
+        expect_throws_as<std::out_of_range>(
+            [&] { articulus::body_jacobian_time_derivative(model, fresh, q, v, -1, matrix); },
+            "negative body Jacobian derivative index is not rejected as out of range");
+        expect_throws_as<std::out_of_range>(
+            [&] { articulus::body_jacobian_time_derivative(model, fresh, q, v, 2, matrix); },
+            "body Jacobian derivative index past the last body is not rejected");
+        expect_throws_as<std::out_of_range>(
+            [&] { articulus::frame_jacobian_time_derivative(model, fresh, q, v, 1, matrix); },
+            "invalid frame Jacobian derivative index is not rejected as out of range");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::body_jacobian_time_derivative(
+                    model, fresh, q, v, 1, matrix, bad_reference);
+            },
+            "body Jacobian derivative accepts an invalid reference frame");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::frame_jacobian_time_derivative(
+                    model, fresh, q, v, 0, matrix, bad_reference);
+            },
+            "frame Jacobian derivative accepts an invalid reference frame");
+
+        auto other_model = make_model();
+        articulus::Workspace<T> other_workspace(other_model);
+        expect_throws_as<std::invalid_argument>(
+            [&] { articulus::center_of_mass(model, other_workspace, q, &com); },
+            "COM accepts a workspace from another model");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                articulus::body_jacobian_time_derivative(
+                    model, other_workspace, q, v, 1, matrix);
+            },
+            "body Jacobian derivative accepts a workspace from another model");
+
+        // The valid calls still work after all the rejections.
+        articulus::center_of_mass(model, workspace, q, v, a, &com, &vcom, &acom);
+        articulus::center_of_mass_jacobian_time_derivative(model, workspace, matrix);
+        articulus::body_jacobian_time_derivative(model, workspace, 1, matrix);
+        articulus::frame_jacobian_time_derivative(model, workspace, 0, matrix);
+    }
+
     void run()
     {
         test_null_and_nonfinite_inputs();
         test_workspace_state_and_indices();
         test_predicates_and_model_metadata();
+        test_center_of_mass_and_derivative_errors();
     }
 
 } // namespace articulus_test::scalar_errors

@@ -195,6 +195,11 @@ namespace articulus
         SpatialForce<T>* mimic_force { };
         T* mimic_scalar { };
         MimicLayout<T> mimic_layout { };
+        // Center-of-mass subtree scratch (see Batch::ensure_center_of_mass_storage), one entry per
+        // body, environment-fastest: [body * batch_size + environment].
+        T* com_subtree_mass { };
+        Vec3<T>* com_subtree_moment { };
+        Vec3<T>* com_subtree_moment_rate { };
     };
 
     template <class T> struct BatchWorkspace

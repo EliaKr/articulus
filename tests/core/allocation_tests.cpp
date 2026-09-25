@@ -120,6 +120,30 @@ namespace articulus_test::scalar_allocations
             report.check(
                 "crba", [&] { articulus::crba(model, workspace, q.data(), mass_matrix.data()); });
 
+            // Center of mass, its Jacobian and their time derivatives.
+            {
+                articulus::Vec3<T> com, vcom, acom;
+                std::vector<T> com_jacobian(static_cast<std::size_t>(3) * nv);
+                report.check("center_of_mass", [&] {
+                    articulus::center_of_mass(model, workspace, q.data(), &com);
+                });
+                report.check("center_of_mass velocity", [&] {
+                    articulus::center_of_mass(model, workspace, q.data(), v.data(), &com, &vcom);
+                });
+                report.check("center_of_mass acceleration", [&] {
+                    articulus::center_of_mass(
+                        model, workspace, q.data(), v.data(), a.data(), &com, &vcom, &acom);
+                });
+                report.check("center_of_mass_jacobian", [&] {
+                    articulus::center_of_mass_jacobian(
+                        model, workspace, q.data(), com_jacobian.data());
+                });
+                report.check("center_of_mass_jacobian_time_derivative", [&] {
+                    articulus::center_of_mass_jacobian_time_derivative(
+                        model, workspace, q.data(), v.data(), com_jacobian.data());
+                });
+            }
+
             // Jacobians, recomputed from q and from cached poses.
             for (const ReferenceFrame reference :
                 { ReferenceFrame::Local, ReferenceFrame::LocalWorldAligned }) {
@@ -146,6 +170,14 @@ namespace articulus_test::scalar_allocations
                 report.check("frame_jacobian from q", [&] {
                     articulus::frame_jacobian(
                         model, workspace, q.data(), last_frame, jacobian.data(), reference);
+                });
+                report.check("body_jacobian_time_derivative", [&] {
+                    articulus::body_jacobian_time_derivative(model, workspace, q.data(), v.data(),
+                        last_body, jacobian.data(), reference);
+                });
+                report.check("frame_jacobian_time_derivative", [&] {
+                    articulus::frame_jacobian_time_derivative(model, workspace, q.data(), v.data(),
+                        last_frame, jacobian.data(), reference);
                 });
             }
 

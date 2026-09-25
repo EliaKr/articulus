@@ -271,10 +271,12 @@ if(ARTICULUS_BUILD_CUDA)
     set(_articulus_cuda_sources
         src/cuda/batch.cu
         src/cuda/aba.cu
+        src/cuda/center_of_mass.cu
         src/cuda/configuration.cu
         src/cuda/crba.cu
         src/cuda/derivatives.cu
         src/cuda/jacobian.cu
+        src/cuda/jacobian_time_derivative.cu
         src/cuda/kinematics.cu
         src/cuda/rnea.cu
     )
@@ -402,6 +404,7 @@ if(ARTICULUS_BUILD_TESTS)
         tests/core/rnea_tests.cpp
         tests/core/kinematics_tests.cpp
         tests/core/jacobian_tests.cpp
+        tests/core/center_of_mass_tests.cpp
         tests/core/mimic_tests.cpp
         tests/core/aba_tests.cpp
         tests/core/crba_tests.cpp
@@ -441,6 +444,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/kinematics_tests.cpp
             tests/simd/axis_specialization_tests.cpp
             tests/simd/jacobian_tests.cpp
+            tests/simd/center_of_mass_tests.cpp
             tests/simd/rnea_tests.cpp
             tests/simd/aba_tests.cpp
             tests/simd/crba_tests.cpp
@@ -491,6 +495,8 @@ if(ARTICULUS_BUILD_TESTS)
 
         add_executable(articulus_cuda_tests
             tests/cuda/main.cu
+            tests/cuda/center_of_mass_tests.cu
+            tests/cuda/jacobian_tests.cu
             tests/cuda/configuration_tests.cu
             tests/cuda/aba_tests.cu
             tests/cuda/crba_tests.cu
@@ -559,6 +565,7 @@ if(ARTICULUS_BUILD_TESTS)
             if(ARTICULUS_PINOCCHIO_TARGET)
                 add_executable(articulus_pinocchio_tests
                     tests/pinocchio/main.cpp
+                    tests/pinocchio/center_of_mass_tests.cpp
                     tests/pinocchio/configuration_tests.cpp
                     tests/pinocchio/dynamics_tests.cpp
                     tests/pinocchio/kinematics_tests.cpp

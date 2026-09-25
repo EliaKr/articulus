@@ -517,6 +517,15 @@ namespace articulus::cuda
             cudaFree(frame_pose_);
             cudaFree(joint_jacobian_);
             cudaFree(jacobian_);
+            cudaFree(jacobian_derivative_);
+            cudaFree(com_subtree_mass_);
+            cudaFree(com_subtree_moment_);
+            cudaFree(com_subtree_moment_rate_);
+            cudaFree(com_);
+            cudaFree(com_velocity_);
+            cudaFree(com_acceleration_);
+            cudaFree(com_jacobian_);
+            cudaFree(com_jacobian_derivative_);
             cudaFree(mass_matrix_);
             cudaFree(world_transform_);
             cudaFree(world_subspace_);
@@ -554,6 +563,7 @@ namespace articulus::cuda
         {
             jacobians_valid_ = false;
             jacobian_valid_ = false;
+            invalidate_center_of_mass_results(0);
         }
 
         // Discard every cached pose, motion and Jacobian so the next query
@@ -582,6 +592,8 @@ namespace articulus::cuda
             automatic_forward_kinematics_threads_ = 0;
             automatic_update_frames_threads_ = 0;
             automatic_jacobian_threads_ = 0;
+            automatic_center_of_mass_threads_ = 0;
+            automatic_jacobian_time_derivative_threads_ = 0;
             automatic_rnea_threads_ = 0;
             automatic_forward_velocities_threads_ = 0;
             automatic_update_frame_velocities_threads_ = 0;
@@ -636,7 +648,8 @@ namespace articulus::cuda
                 articulated_D_inverse_scalar_, articulated_u_, crba_composite_inertia_,
                 world_transform_, world_subspace_, subtree_force_, minv_fcrb_, minv_u_, minv_udinv_,
                 world_v_, world_a_, inertia6_, coriolis6_, coord_c0_, coord_dv_, coord_e_,
-                mimic_force_, mimic_scalar_, model_owner_->mimic_layout() };
+                mimic_force_, mimic_scalar_, model_owner_->mimic_layout(), com_subtree_mass_,
+                com_subtree_moment_, com_subtree_moment_rate_ };
         }
 
         T* q_data() { return q_; }
@@ -815,6 +828,45 @@ namespace articulus::cuda
                 "cudaMemcpy Jacobian D2H");
         }
 
+        // Center-of-mass results. Vectors: output[component * batch_size + environment];
+        // Jacobians (3 x nv, column-major): output[(3 * column + row) * batch_size + environment].
+        void download_center_of_mass(std::vector<T>& output) const
+        {
+            download_center_of_mass_buffer(com_, 3, com_valid_, output, "center of mass");
+        }
+
+        void download_center_of_mass_velocity(std::vector<T>& output) const
+        {
+            download_center_of_mass_buffer(
+                com_velocity_, 3, com_velocity_valid_, output, "center-of-mass velocity");
+        }
+
+        void download_center_of_mass_acceleration(std::vector<T>& output) const
+        {
+            download_center_of_mass_buffer(
+                com_acceleration_, 3, com_acceleration_valid_, output, "center-of-mass acceleration");
+        }
+
+        void download_center_of_mass_jacobian(std::vector<T>& output) const
+        {
+            download_center_of_mass_buffer(com_jacobian_, 3 * model_.nv, com_jacobian_valid_,
+                output, "center-of-mass Jacobian");
+        }
+
+        void download_center_of_mass_jacobian_time_derivative(std::vector<T>& output) const
+        {
+            download_center_of_mass_buffer(com_jacobian_derivative_, 3 * model_.nv,
+                com_jacobian_derivative_valid_, output, "center-of-mass Jacobian derivative");
+        }
+
+        // Time derivative of the last body/frame Jacobian: output[(6 * column + row) *
+        // batch_size + environment], like download_jacobian.
+        void download_jacobian_time_derivative(std::vector<T>& output) const
+        {
+            download_center_of_mass_buffer(jacobian_derivative_, 6 * model_.nv,
+                jacobian_derivative_valid_, output, "Jacobian time derivative");
+        }
+
         // Host output is row-major per robot with an environment-fastest
         // dimension across robots: output[(row * nv + column) * batch_size +
         // environment].
@@ -981,6 +1033,8 @@ namespace articulus::cuda
         int automatic_forward_kinematics_threads_ { };
         int automatic_update_frames_threads_ { };
         int automatic_jacobian_threads_ { };
+        int automatic_center_of_mass_threads_ { };
+        int automatic_jacobian_time_derivative_threads_ { };
         int automatic_rnea_threads_ { };
         int automatic_forward_velocities_threads_ { };
         int automatic_update_frame_velocities_threads_ { };
@@ -1020,6 +1074,19 @@ namespace articulus::cuda
         SE3<T>* frame_pose_ { };
         SpatialMotion<T>* joint_jacobian_ { };
         T* jacobian_ { };
+        // Time derivative of the last body/frame Jacobian, 6 x nv, like jacobian_.
+        T* jacobian_derivative_ { };
+        // Center of mass (allocated on first use). Vectors are component-major and
+        // environment-fastest, out[component * batch_size + environment]; the 3 x nv Jacobians
+        // are column-major, out[(3 * column + row) * batch_size + environment].
+        T* com_subtree_mass_ { };
+        Vec3<T>* com_subtree_moment_ { };
+        Vec3<T>* com_subtree_moment_rate_ { };
+        T* com_ { };
+        T* com_velocity_ { };
+        T* com_acceleration_ { };
+        T* com_jacobian_ { };
+        T* com_jacobian_derivative_ { };
         T* mass_matrix_ { };
         // Analytical-derivative scratch and outputs (allocated on first use).
         SpatialTransform<T>* world_transform_ { };
@@ -1063,6 +1130,12 @@ namespace articulus::cuda
         bool generalized_accelerations_valid_ { false };
         bool jacobian_valid_ { false };
         bool jacobians_valid_ { false };
+        bool jacobian_derivative_valid_ { false };
+        bool com_valid_ { false };
+        bool com_velocity_valid_ { false };
+        bool com_acceleration_valid_ { false };
+        bool com_jacobian_valid_ { false };
+        bool com_jacobian_derivative_valid_ { false };
 
         static int checked_batch_size(int value)
         {
@@ -1123,6 +1196,7 @@ namespace articulus::cuda
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
             jacobians_valid_ = false;
+            invalidate_center_of_mass_results(0);
             mass_matrix_valid_ = false;
             minv_valid_ = false;
             rnea_derivatives_valid_ = false;
@@ -1175,6 +1249,7 @@ namespace articulus::cuda
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
             jacobians_valid_ = false;
+            invalidate_center_of_mass_results(1);
             mass_matrix_valid_ = false;
             minv_valid_ = false;
             rnea_derivatives_valid_ = false;
@@ -1209,6 +1284,7 @@ namespace articulus::cuda
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
             jacobians_valid_ = false;
+            invalidate_center_of_mass_results(2);
             mass_matrix_valid_ = false;
             minv_valid_ = false;
             rnea_derivatives_valid_ = false;
@@ -1230,6 +1306,22 @@ namespace articulus::cuda
 
         void mark_generalized_accelerations() { generalized_accelerations_valid_ = true; }
 
+        // `level` 0 drops every center-of-mass result (new poses), 1 the ones that depend on
+        // the velocities, 2 only the acceleration.
+        void invalidate_center_of_mass_results(int level)
+        {
+            if (level <= 0) {
+                com_valid_ = false;
+                com_jacobian_valid_ = false;
+            }
+            if (level <= 1) {
+                jacobian_derivative_valid_ = false;
+                com_velocity_valid_ = false;
+                com_jacobian_derivative_valid_ = false;
+            }
+            com_acceleration_valid_ = false;
+        }
+
         void mark_jacobian() { jacobian_valid_ = true; }
 
         void mark_jacobians() { jacobians_valid_ = true; }
@@ -1249,6 +1341,7 @@ namespace articulus::cuda
             generalized_accelerations_valid_ = false;
             jacobian_valid_ = false;
             jacobians_valid_ = false;
+            invalidate_center_of_mass_results(0);
             mass_matrix_valid_ = false;
             minv_valid_ = false;
             rnea_derivatives_valid_ = false;
@@ -1336,6 +1429,31 @@ namespace articulus::cuda
             }
         }
 
+        void ensure_center_of_mass_storage()
+        {
+            const std::size_t bodies = static_cast<std::size_t>(model_.njoints) * batch_size_;
+            const std::size_t vectors = static_cast<std::size_t>(3) * batch_size_;
+            const std::size_t matrices = static_cast<std::size_t>(3) * model_.nv * batch_size_;
+            if (com_subtree_mass_ == nullptr) {
+                com_subtree_mass_ = detail::allocate<T>(bodies);
+                com_subtree_moment_ = detail::allocate<Vec3<T>>(bodies);
+                com_subtree_moment_rate_ = detail::allocate<Vec3<T>>(bodies);
+                com_ = detail::allocate<T>(vectors);
+                com_velocity_ = detail::allocate<T>(vectors);
+                com_acceleration_ = detail::allocate<T>(vectors);
+                com_jacobian_ = detail::allocate<T>(matrices);
+                com_jacobian_derivative_ = detail::allocate<T>(matrices);
+            }
+        }
+
+        void ensure_jacobian_derivative_storage()
+        {
+            if (jacobian_derivative_ == nullptr) {
+                jacobian_derivative_
+                    = detail::allocate<T>(static_cast<std::size_t>(6) * model_.nv * batch_size_);
+            }
+        }
+
         void ensure_jacobian_storage()
         {
             if (joint_jacobian_ == nullptr) {
@@ -1346,6 +1464,29 @@ namespace articulus::cuda
                 jacobian_
                     = detail::allocate<T>(static_cast<std::size_t>(6) * model_.nv * batch_size_);
             }
+        }
+
+        void download_center_of_mass_buffer(const T* source, int per_environment, bool valid,
+            std::vector<T>& output, const char* label) const
+        {
+            const std::size_t count = static_cast<std::size_t>(per_environment) * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (output.size() != count) {
+                throw std::invalid_argument(std::string(label) + " output has an incorrect size");
+            }
+            if (count != 0 && !valid) {
+                throw std::logic_error(std::string("No batched ") + label + " has been computed");
+            }
+#else
+            (void)valid;
+            (void)label;
+#endif
+            if (count == 0) {
+                return;
+            }
+            detail::check(
+                cudaMemcpy(output.data(), source, count * sizeof(T), cudaMemcpyDeviceToHost),
+                "cudaMemcpy center of mass D2H");
         }
 
         void download_body_motions(const SpatialMotion<T>* source,
@@ -1507,6 +1648,21 @@ namespace articulus::cuda
             const DeviceModel<U>&, Batch<U>&, int, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void compute_jacobians(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U>
+        friend void center_of_mass(const DeviceModel<U>&, Batch<U>&, int, cudaStream_t);
+        template <class U>
+        friend void target_jacobian_derivative_launch(
+            const DeviceModel<U>&, Batch<U>&, int, int, ReferenceFrame, cudaStream_t);
+        template <class U>
+        friend void center_of_mass_jacobian(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U> friend void center_of_mass_jacobian_time_derivative(
+            const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U>
+        friend void body_jacobian_time_derivative(
+            const DeviceModel<U>&, Batch<U>&, int, ReferenceFrame, cudaStream_t);
+        template <class U>
+        friend void frame_jacobian_time_derivative(
+            const DeviceModel<U>&, Batch<U>&, int, ReferenceFrame, cudaStream_t);
         template <class U> friend void rnea(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void forward_velocities(const DeviceModel<U>&, Batch<U>&, cudaStream_t);

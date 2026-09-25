@@ -1,0 +1,107 @@
+#pragma once
+
+#include <articulus/algorithm/detail/core/jacobian.hpp>
+#include <articulus/algorithm/detail/mimic.hpp>
+#include <articulus/config.hpp>
+#include <articulus/spatial/motion.hpp>
+#include <articulus/spatial/reference.hpp>
+#include <articulus/spatial/transform.hpp>
+
+// Time derivatives of the body and frame Jacobians. A backend context supplies what
+// core/jacobian.hpp needs (joint columns, mimic hooks, output stores) plus
+//   velocity(i)   the cached body-local spatial velocity of body i
+namespace articulus::detail::algorithm_core
+{
+
+    // World-origin (Plucker) column `column` of body `body`'s joint.
+    template <class Context>
+    ARTICULUS_HD typename Context::motion_type world_column(Context& context, int body, int column)
+    {
+        return context.has_jacobians() ? context.joint_jacobian(body, column)
+                                       : world_joint_motion(context, body, column);
+    }
+
+    // World-origin spatial velocity of a body from its cached local velocity.
+    template <class Context>
+    ARTICULUS_HD typename Context::motion_type world_body_velocity(Context& context, int body)
+    {
+        using value_type = typename Context::value_type;
+        return SpatialTransform<value_type>::from_pose(context.pose(body).inverse())
+            .apply_motion(context.velocity(body));
+    }
+
+    // Time derivative of a body or frame Jacobian, in the same reference convention as
+    // compute_target_jacobian, so that  dV/dt = J a + dJ v  for the velocity V expressed there.
+    //
+    // With s the world-origin column of a joint on the support path and V_j the world-origin
+    // velocity of that joint's body, d s/dt = V_j x s. The reference conventions then differ by:
+    //   World:              dJ = ds/dt
+    //   LocalWorldAligned:  J = (w, v0 + w x p_T),  so
+    //                       dJ = (dw, dv0 + dw x p_T + w x dp_T),  dp_T = v0_T + w_T x p_T
+    //   Local:              J = X s with X the world-to-target transform, dX/dt s = -V_T x (X s), so
+    //                       dJ = X (ds/dt) - V_T^{local} x J
+    // (V_T is the target body's world-origin velocity; a frame moves with its body.)
+    template <class Context>
+    ARTICULUS_HD void compute_target_jacobian_derivative(Context& context, int target_body,
+        int target_frame, typename Context::scalar_type* output, ReferenceFrame reference)
+    {
+        using value_type = typename Context::value_type;
+
+        clear_jacobian(context, output);
+
+        const int body = target_frame >= 0 ? context.frame_parent(target_frame) : target_body;
+        const auto body_pose = context.pose(body);
+        const auto body_from_world = SpatialTransform<value_type>::from_pose(body_pose);
+        const auto target_from_world = target_frame >= 0
+            ? SpatialTransform<value_type>::compose(
+                  context.frame_transform(target_frame), body_from_world)
+            : body_from_world;
+        const auto target_pose = target_frame >= 0
+            ? body_pose * context.frame_transform(target_frame).to_pose()
+            : body_pose;
+
+        const auto target_velocity = world_body_velocity(context, body);
+        const auto target_velocity_local = target_from_world.apply_motion(target_velocity);
+        const auto point = target_pose.translation;
+        const auto point_velocity = target_velocity.linear + target_velocity.angular.cross(point);
+
+        auto column_rate = [&](int current, int column, const auto& current_velocity) {
+            const auto s = world_column(context, current, column);
+            const auto rate = cross_motion(current_velocity, s);
+            using motion_type = typename Context::motion_type;
+            if (reference == ReferenceFrame::World) {
+                return rate;
+            }
+            if (reference == ReferenceFrame::LocalWorldAligned) {
+                return motion_type { rate.angular,
+                    rate.linear + rate.angular.cross(point) + s.angular.cross(point_velocity) };
+            }
+            const auto local = target_from_world.apply_motion(s);
+            return target_from_world.apply_motion(rate)
+                - cross_motion(target_velocity_local, local);
+        };
+
+        for (int current = body; current >= 0; current = context.parent(current)) {
+            const int dimension = context.joint_dimension(current);
+            bool mimic = false;
+            if constexpr (context_supports_mimic<Context>::value) {
+                mimic = context.body_is_mimic(current);
+            }
+            if (dimension == 0 && !mimic) {
+                continue;
+            }
+            const auto velocity = world_body_velocity(context, current);
+            for (int column = 0; column < dimension; ++column) {
+                context.add_jacobian(output, context.velocity_index(current) + column,
+                    column_rate(current, column, velocity));
+            }
+            if constexpr (context_supports_mimic<Context>::value) {
+                if (mimic) {
+                    context.add_jacobian(output, context.mimic_source_velocity_index(current),
+                        column_rate(current, 0, velocity) * context.mimic_multiplier(current));
+                }
+            }
+        }
+    }
+
+} // namespace articulus::detail::algorithm_core

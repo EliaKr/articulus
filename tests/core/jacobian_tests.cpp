@@ -7,8 +7,11 @@
 #include <numeric>
 #include <random>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/random_tree_model.hpp"
 
 namespace articulus_test::scalar_jacobian
 {
@@ -100,6 +103,145 @@ namespace articulus_test::scalar_jacobian
             "joint Jacobian cache was not invalidated with body poses");
     }
 
-    void run() { test_frames_and_jacobians(); }
+    namespace
+    {
+
+        constexpr articulus::ReferenceFrame references[] = { articulus::ReferenceFrame::Local,
+            articulus::ReferenceFrame::LocalWorldAligned, articulus::ReferenceFrame::World };
+
+        const char* reference_name(articulus::ReferenceFrame reference)
+        {
+            return reference == articulus::ReferenceFrame::Local
+                ? "local"
+                : (reference == articulus::ReferenceFrame::LocalWorldAligned ? "world-aligned"
+                                                                             : "world");
+        }
+
+        // Time derivative of every body and frame Jacobian, in every reference convention:
+        // against central differences of the Jacobian along q(t) = integrate(q, t v), against
+        // the cached-state overload, and (Local) against the spatial acceleration.
+        void check_time_derivatives(const articulus::Model<double>& model, unsigned seed,
+            const std::string& name)
+        {
+            using T = double;
+            using articulus::ReferenceFrame;
+            using articulus::SpatialMotion;
+            using articulus::Workspace;
+            const int nv = model.nv();
+            std::mt19937_64 rng(seed);
+            std::uniform_real_distribution<T> u(-1.0, 1.0);
+            std::vector<T> q(static_cast<std::size_t>(model.nq()));
+            articulus::random_configuration(model, rng, q.data());
+            std::vector<T> v(static_cast<std::size_t>(nv)), a(static_cast<std::size_t>(nv));
+            for (int i = 0; i < nv; ++i) {
+                v[static_cast<std::size_t>(i)] = u(rng);
+                a[static_cast<std::size_t>(i)] = u(rng);
+            }
+            constexpr T h = 1e-6;
+            constexpr T tolerance = 2e-6;
+            std::vector<T> q_plus(q.size()), q_minus(q.size());
+            articulus::integrate(model, q.data(), v.data(), h, q_plus.data());
+            articulus::integrate(model, q.data(), v.data(), -h, q_minus.data());
+            Workspace<T> workspace(model), other(model);
+
+            std::vector<T> B(6 * static_cast<std::size_t>(nv)), dB(B.size()), B_plus(B.size()),
+                B_minus(B.size());
+            const int frames = model.num_frames();
+            for (int target = 1; target < model.num_bodies() + frames; ++target) {
+                const bool is_frame = target >= model.num_bodies();
+                const int index = is_frame ? target - model.num_bodies() : target;
+                for (const ReferenceFrame reference : references) {
+                    const std::string label = name + (is_frame ? " frame " : " body ")
+                        + std::to_string(index) + " " + reference_name(reference);
+                    auto jacobian = [&](const T* configuration, std::vector<T>& output) {
+                        if (is_frame) {
+                            articulus::frame_jacobian(
+                                model, workspace, configuration, index, output.data(), reference);
+                        } else {
+                            articulus::body_jacobian(
+                                model, workspace, configuration, index, output.data(), reference);
+                        }
+                    };
+                    if (is_frame) {
+                        articulus::frame_jacobian_time_derivative(
+                            model, workspace, q.data(), v.data(), index, dB.data(), reference);
+                    } else {
+                        articulus::body_jacobian_time_derivative(
+                            model, workspace, q.data(), v.data(), index, dB.data(), reference);
+                    }
+                    jacobian(q_plus.data(), B_plus);
+                    jacobian(q_minus.data(), B_minus);
+                    for (std::size_t i = 0; i < dB.size(); ++i) {
+                        expect_near(dB[i], (B_plus[i] - B_minus[i]) / (2 * h), tolerance,
+                            label + " dJ vs FD");
+                    }
+
+                    // Cached poses and velocities give the same result.
+                    articulus::forward_velocities(model, other, q.data(), v.data());
+                    std::vector<T> dB_cached(dB.size());
+                    if (is_frame) {
+                        articulus::frame_jacobian_time_derivative(
+                            model, other, index, dB_cached.data(), reference);
+                    } else {
+                        articulus::body_jacobian_time_derivative(
+                            model, other, index, dB_cached.data(), reference);
+                    }
+                    for (std::size_t i = 0; i < dB.size(); ++i) {
+                        expect_near(dB[i], dB_cached[i], 1e-13, label + " cached dJ");
+                    }
+
+                    // Local convention: J a + dJ v is the body/frame spatial acceleration.
+                    if (reference == ReferenceFrame::Local) {
+                        jacobian(q.data(), B);
+                        SpatialMotion<T> acceleration { };
+                        articulus::forward_accelerations(
+                            model, other, q.data(), v.data(), a.data());
+                        articulus::update_frames(model, other);
+                        articulus::update_frame_velocities(model, other);
+                        articulus::update_frame_accelerations(model, other);
+                        acceleration = is_frame ? other.frame_a[index] : other.a[index];
+                        T sum[6] { };
+                        for (int k = 0; k < nv; ++k) {
+                            for (int r = 0; r < 6; ++r) {
+                                sum[r] += B[static_cast<std::size_t>(6 * k + r)]
+                                        * a[static_cast<std::size_t>(k)]
+                                    + dB[static_cast<std::size_t>(6 * k + r)]
+                                        * v[static_cast<std::size_t>(k)];
+                            }
+                        }
+                        const T expected[6] = { acceleration.angular.x, acceleration.angular.y,
+                            acceleration.angular.z, acceleration.linear.x, acceleration.linear.y,
+                            acceleration.linear.z };
+                        for (int r = 0; r < 6; ++r) {
+                            expect_near(sum[r], expected[r], 1e-10,
+                                label + " J a + dJ v = spatial acceleration");
+                        }
+                    }
+                }
+            }
+        }
+
+        void test_time_derivatives()
+        {
+            for (const bool floating : { false, true }) {
+                for (unsigned seed = 1; seed <= 8; ++seed) {
+                    const auto tree = random_tree::make_random_tree(
+                        50 * seed + (floating ? 3 : 0), floating, 8);
+                    for (const bool constrained : { false, true }) {
+                        check_time_derivatives(random_tree::build_random(tree, constrained), seed,
+                            std::string("random ") + (floating ? "floating " : "fixed ")
+                                + (constrained ? "mimic " : "free ") + std::to_string(seed));
+                    }
+                }
+            }
+        }
+
+    } // namespace
+
+    void run()
+    {
+        test_frames_and_jacobians();
+        test_time_derivatives();
+    }
 
 } // namespace articulus_test::scalar_jacobian

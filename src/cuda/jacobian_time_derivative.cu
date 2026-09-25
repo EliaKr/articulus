@@ -1,0 +1,103 @@
+#include <articulus/algorithm/cuda/jacobian_time_derivative.hpp>
+
+#include <articulus/algorithm/detail/core/jacobian_time_derivative.hpp>
+
+#include "detail/jacobian_time_derivative_context.hpp"
+#include "detail/launch.hpp"
+#include "detail/motion_state.hpp"
+
+namespace articulus::cuda
+{
+    namespace
+    {
+
+        template <class T>
+        __global__ void target_jacobian_derivative_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* v, int target_body,
+            int target_frame, ReferenceFrame reference, bool poses, bool velocities, bool cached,
+            T* output)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::prepare_motion_state(model, workspace, q, v, static_cast<const T*>(nullptr), env, poses,
+                velocities, false);
+            detail::JacobianDerivativeContext<T> context { model, workspace, q, env, cached && !poses };
+            articulus::detail::algorithm_core::compute_target_jacobian_derivative(
+                context, target_body, target_frame, output, reference);
+        }
+
+    } // namespace
+
+    template <class T>
+    void target_jacobian_derivative_launch(const DeviceModel<T>& model, Batch<T>& batch,
+        int target_body, int target_frame, ReferenceFrame reference, cudaStream_t stream)
+    {
+        batch.ensure_jacobian_storage();
+        batch.ensure_jacobian_derivative_storage();
+        const bool poses = !batch.has_body_poses();
+        const bool velocities = poses || !batch.body_velocities_valid_;
+        int block_size = batch.launch_config().threads_per_block;
+        if (block_size == LaunchConfig::automatic) {
+            if (batch.automatic_jacobian_time_derivative_threads_ == 0) {
+                batch.automatic_jacobian_time_derivative_threads_ = detail::automatic_threads_per_block(
+                    target_jacobian_derivative_kernel<T>, batch.batch_size());
+            }
+            block_size = batch.automatic_jacobian_time_derivative_threads_;
+        }
+        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
+        target_jacobian_derivative_kernel<<<blocks, block_size, 0, stream>>>(model.view(),
+            batch.workspace_view(), batch.q_data(), batch.v_data(), target_body, target_frame,
+            reference, poses, velocities, batch.has_jacobians(), batch.jacobian_derivative_);
+        detail::check(cudaGetLastError(), "Jacobian time derivative kernel launch");
+        if (velocities) {
+            batch.mark_body_velocities();
+        }
+        batch.jacobian_derivative_valid_ = true;
+    }
+
+    template <class T>
+    void body_jacobian_time_derivative(const DeviceModel<T>& model, Batch<T>& batch, int body,
+        ReferenceFrame reference, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_valid_reference_frame(reference);
+        batch.validate_model(model);
+        if (body < 0 || body >= model.view().njoints) {
+            throw std::out_of_range("Articulus body Jacobian index is out of range");
+        }
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        target_jacobian_derivative_launch(model, batch, body, -1, reference, stream);
+    }
+
+    template <class T>
+    void frame_jacobian_time_derivative(const DeviceModel<T>& model, Batch<T>& batch, int frame,
+        ReferenceFrame reference, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        articulus::detail::require_valid_reference_frame(reference);
+        batch.validate_model(model);
+        if (frame < 0 || frame >= model.view().nframes) {
+            throw std::out_of_range("Articulus frame Jacobian index is out of range");
+        }
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        target_jacobian_derivative_launch(model, batch, -1, frame, reference, stream);
+    }
+
+    template void body_jacobian_time_derivative<float>(
+        const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame, cudaStream_t);
+    template void body_jacobian_time_derivative<double>(
+        const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame, cudaStream_t);
+    template void frame_jacobian_time_derivative<float>(
+        const DeviceModel<float>&, Batch<float>&, int, ReferenceFrame, cudaStream_t);
+    template void frame_jacobian_time_derivative<double>(
+        const DeviceModel<double>&, Batch<double>&, int, ReferenceFrame, cudaStream_t);
+
+} // namespace articulus::cuda

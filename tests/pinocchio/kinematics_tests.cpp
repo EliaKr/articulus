@@ -1,4 +1,5 @@
 #include "../support/go2_fixture.hpp"
+#include "../support/pinocchio_center_of_mass.hpp"
 #include "../support/pinocchio_random_chain.hpp"
 #include <articulus/articulus.hpp>
 
@@ -245,6 +246,15 @@ namespace articulus_test::pinocchio_kinematics
                         pin_model, data, chain.pin_tip_frame, reference.pinocchio_reference),
                     3e-10, (label + " frame Jacobian differs from Pinocchio").c_str());
             }
+            {
+                pinocchio_com::Comparison comparison { model, pin_model, {}, {}, {}, {}, 1e-9 };
+                for (std::size_t i = 0; i < chain.pin_joints.size(); ++i) {
+                    comparison.bodies.push_back({ static_cast<int>(i + 1), chain.pin_joints[i] });
+                }
+                comparison.frames.push_back({ tip, chain.pin_tip_frame });
+                pinocchio_com::compare_jacobian_derivatives(
+                    comparison, q, v, pin_q, pin_v, "random scalar chain");
+            }
             articulus::compute_jacobians(model, workspace, q.data());
             for (const ReferencePair& reference : reference_pairs) {
                 const std::string label = reference.name;
@@ -376,6 +386,18 @@ namespace articulus_test::pinocchio_kinematics
                 pin_q[pinocchio_model.idx_qs[pin_joint]] = q_value;
                 pin_v[pinocchio_model.idx_vs[pin_joint]] = v_value;
                 pin_a[pinocchio_model.idx_vs[pin_joint]] = a_value;
+            }
+
+            {
+                pinocchio_com::Comparison comparison {
+                    articulus_model, pinocchio_model, {}, {}, {}, {}, 1e-8 };
+                for (const char* link : articulus_test::go2_actuated_links) {
+                    comparison.bodies.push_back({ articulus_model.body_index(link),
+                        pinocchio_model.getJointId(std::string(link) + "_joint") });
+                }
+                pinocchio_com::compare_jacobian_derivatives(comparison, q, v,
+                    Eigen::Map<const Eigen::VectorXd>(pin_q.data(), pin_q.size()),
+                    Eigen::Map<const Eigen::VectorXd>(pin_v.data(), pin_v.size()), "Go2");
             }
 
             const T dt = 1e-3;

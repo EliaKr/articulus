@@ -4,6 +4,8 @@
 
 #include <iostream>
 
+void run_cuda_center_of_mass_tests();
+void run_cuda_jacobian_tests();
 void run_cuda_configuration_tests();
 void run_cuda_aba_tests();
 void run_cuda_crba_tests();
@@ -30,6 +32,8 @@ int main()
 
     return articulus_test::run_tests("articulus CUDA tests",
         {
+            { "center of mass", &run_cuda_center_of_mass_tests },
+            { "Jacobian time derivatives", &run_cuda_jacobian_tests },
             { "configuration algorithms", &run_cuda_configuration_tests },
             { "ABA", &run_cuda_aba_tests },
             { "CRBA", &run_cuda_crba_tests },

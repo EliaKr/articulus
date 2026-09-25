@@ -52,6 +52,12 @@ namespace articulus
         // support path.
         std::vector<SpatialMotion<T>> joint_jacobian;
 
+        // Center-of-mass Jacobian scratch, per body: mass of the subtree, and the mass-weighted
+        // sum of its COM positions (world) and of their velocities (moment and moment rate).
+        std::vector<T> com_subtree_mass;
+        std::vector<Vec3<T>> com_subtree_moment;
+        std::vector<Vec3<T>> com_subtree_moment_rate;
+
         // ABA scratch.  Articulated inertia is a general 6 x 6 operator and
         // therefore cannot be represented by SpatialInertia's physical-link
         // (mass, center, COM inertia) parameterization.
@@ -196,6 +202,9 @@ namespace articulus
             initialize_ancestor_column_storage(model);
             initialize_mimic_scratch(model);
             initialize_mimic_minv_columns(model);
+            com_subtree_mass.resize(static_cast<std::size_t>(njoints));
+            com_subtree_moment.resize(static_cast<std::size_t>(njoints));
+            com_subtree_moment_rate.resize(static_cast<std::size_t>(njoints));
             minv_world_transform.resize(static_cast<std::size_t>(njoints));
             world_subspace.resize(static_cast<std::size_t>(nv));
             minv_world_u.resize(static_cast<std::size_t>(nv));

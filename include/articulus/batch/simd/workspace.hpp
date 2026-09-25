@@ -326,6 +326,10 @@ namespace articulus::simd
             frame_v_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
             frame_a_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
             joint_jacobian_(static_cast<std::size_t>(model.num_bodies()) * 6 * packed_batch_size_),
+            com_subtree_mass_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            com_subtree_moment_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            com_subtree_moment_rate_(
+                static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             c_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             f_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             articulated_inertia_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
@@ -574,6 +578,14 @@ namespace articulus::simd
         const SpatialMotion<pack_type>* frame_v_data() const { return frame_v_.data(); }
         SpatialMotion<pack_type>* frame_a_data() { return frame_a_.data(); }
         const SpatialMotion<pack_type>* frame_a_data() const { return frame_a_.data(); }
+        // Center-of-mass scratch, one entry per body and packed robot (body_index).
+        pack_type* com_subtree_mass_data() { return com_subtree_mass_.data(); }
+        Vec3<pack_type>* com_subtree_moment_data() { return com_subtree_moment_.data(); }
+        Vec3<pack_type>* com_subtree_moment_rate_data()
+        {
+            return com_subtree_moment_rate_.data();
+        }
+
         SpatialMotion<pack_type>* joint_jacobian_data() { return joint_jacobian_.data(); }
 
         const SpatialMotion<pack_type>* joint_jacobian_data() const
@@ -921,6 +933,9 @@ namespace articulus::simd
         std::vector<SpatialMotion<pack_type>> frame_v_;
         std::vector<SpatialMotion<pack_type>> frame_a_;
         std::vector<SpatialMotion<pack_type>> joint_jacobian_;
+        std::vector<pack_type> com_subtree_mass_;
+        std::vector<Vec3<pack_type>> com_subtree_moment_;
+        std::vector<Vec3<pack_type>> com_subtree_moment_rate_;
         std::vector<SpatialMotion<pack_type>> c_;
         std::vector<SpatialForce<pack_type>> f_;
         std::vector<SpatialMatrix6<pack_type>> articulated_inertia_;

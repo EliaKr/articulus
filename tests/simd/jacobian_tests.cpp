@@ -1,11 +1,15 @@
 #include <articulus/algorithm/jacobian.hpp>
+#include <articulus/algorithm/jacobian_time_derivative.hpp>
 #include <articulus/simd.hpp>
 
 #include <cmath>
+#include <string>
 #include <type_traits>
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/random_tree_model.hpp"
+#include "../support/simd_batch_state.hpp"
 
 namespace articulus_test::simd_jacobian
 {
@@ -214,8 +218,92 @@ namespace articulus_test::simd_jacobian
         expect_finite(actual, "SIMD owning Batch Jacobian is not finite");
     }
 
+    // Time derivative of every body and frame Jacobian, in every reference convention, against
+    // the scalar routine robot by robot: random trees (fixed and floating base, with and without
+    // mimic joints), a batch that is not a multiple of the pack width, and both the `(q, v)`
+    // overloads and the cached-state ones.
+    template <class T, int Width>
+    void test_time_derivative_parity(
+        const articulus::Model<T>& model, unsigned seed, const std::string& name)
+    {
+        using articulus::ReferenceFrame;
+        const int batch_size = Width + 3;
+        const int nv = model.nv();
+        const T tolerance = std::is_same_v<T, float> ? T(2e-4) : T(1e-11);
+        const SimdBatchState<T> state(model, batch_size, seed);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size);
+        articulus::Workspace<T> scalar(model);
+        std::vector<T> packed(static_cast<std::size_t>(6) * nv * batch_size), cached(packed.size());
+        std::vector<T> expected(static_cast<std::size_t>(6) * nv);
+        articulus::simd::forward_velocities(
+            model, workspace, state.packed_q.data(), state.packed_v.data());
+
+        const int bodies = model.num_bodies();
+        for (int target = 1; target < bodies + model.num_frames(); ++target) {
+            const bool is_frame = target >= bodies;
+            const int index = is_frame ? target - bodies : target;
+            for (const ReferenceFrame reference : { ReferenceFrame::Local,
+                     ReferenceFrame::LocalWorldAligned, ReferenceFrame::World }) {
+                if (is_frame) {
+                    articulus::simd::frame_jacobian_time_derivative(model, workspace,
+                        state.packed_q.data(), state.packed_v.data(), index, packed.data(),
+                        reference);
+                    articulus::simd::frame_jacobian_time_derivative(
+                        model, workspace, index, cached.data(), reference);
+                } else {
+                    articulus::simd::body_jacobian_time_derivative(model, workspace,
+                        state.packed_q.data(), state.packed_v.data(), index, packed.data(),
+                        reference);
+                    articulus::simd::body_jacobian_time_derivative(
+                        model, workspace, index, cached.data(), reference);
+                }
+                for (int robot = 0; robot < batch_size; ++robot) {
+                    const auto r = static_cast<std::size_t>(robot);
+                    if (is_frame) {
+                        articulus::frame_jacobian_time_derivative(model, scalar,
+                            state.q[r].data(), state.v[r].data(), index, expected.data(),
+                            reference);
+                    } else {
+                        articulus::body_jacobian_time_derivative(model, scalar, state.q[r].data(),
+                            state.v[r].data(), index, expected.data(), reference);
+                    }
+                    for (std::size_t i = 0; i < expected.size(); ++i) {
+                        const std::size_t at = i * batch_size + robot;
+                        const std::string label = name + (is_frame ? " frame " : " body ")
+                            + std::to_string(index) + " robot " + std::to_string(robot);
+                        expect_near(packed[at], expected[i], tolerance, label + " dJ");
+                        expect_near(cached[at], expected[i], tolerance, label + " cached dJ");
+                    }
+                }
+            }
+        }
+    }
+
+    template <int Width> void test_time_derivatives()
+    {
+        for (const bool floating : { false, true }) {
+            for (unsigned seed = 1; seed <= 3; ++seed) {
+                const auto tree = random_tree::make_random_tree(
+                    50 * seed + (floating ? 3 : 0), floating, 8);
+                for (const bool constrained : { false, true }) {
+                    const articulus::Model<double> model
+                        = random_tree::build_random(tree, constrained);
+                    const std::string name = std::string("Width ") + std::to_string(Width)
+                        + (floating ? " floating " : " fixed ") + (constrained ? "mimic " : "free ")
+                        + std::to_string(seed);
+                    test_time_derivative_parity<double, Width>(model, seed, name + " double");
+                    test_time_derivative_parity<float, Width>(
+                        model.cast<float>(), seed, name + " float");
+                }
+            }
+        }
+    }
+
     void run()
     {
+        test_time_derivatives<1>();
+        test_time_derivatives<4>();
+        test_time_derivatives<articulus::simd::native_width_v<float>>();
         test_jacobian_parity<float, articulus::simd::native_width_v<float>>(
             make_model<float>(), 3, 0, false);
         test_jacobian_parity<double, articulus::simd::native_width_v<double>>(

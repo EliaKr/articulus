@@ -80,6 +80,31 @@ namespace articulus_test::simd_allocations
             report.check("download_body_poses", [&] { batch.download_body_poses(body_poses); });
             report.check("download_frame_poses", [&] { batch.download_frame_poses(frame_poses); });
 
+            // Center of mass, its Jacobian and the Jacobian time derivatives.
+            {
+                std::vector<articulus::Vec3<T>> com(robots), vcom(robots), acom(robots);
+                std::vector<T> com_jacobian(static_cast<std::size_t>(3) * model.nv() * robots);
+                report.check("center_of_mass", [&] {
+                    articulus::simd::center_of_mass(model, batch, com.data(), vcom.data(), acom.data());
+                });
+                report.check("center_of_mass_jacobian", [&] {
+                    articulus::simd::center_of_mass_jacobian(
+                        model, batch.workspace(), batch.q_data(), com_jacobian.data());
+                });
+                report.check("center_of_mass_jacobian_time_derivative", [&] {
+                    articulus::simd::center_of_mass_jacobian_time_derivative(
+                        model, batch.workspace(), batch.q_data(), batch.v_data(), com_jacobian.data());
+                });
+                report.check("body_jacobian_time_derivative", [&] {
+                    articulus::simd::body_jacobian_time_derivative(
+                        model, batch, last_body, jacobian.data(), ReferenceFrame::Local);
+                });
+                report.check("frame_jacobian_time_derivative", [&] {
+                    articulus::simd::frame_jacobian_time_derivative(
+                        model, batch, last_frame, jacobian.data(), ReferenceFrame::World);
+                });
+            }
+
             // Velocities and accelerations, in both reference frames.
             for (const ReferenceFrame reference :
                 { ReferenceFrame::Local, ReferenceFrame::LocalWorldAligned }) {

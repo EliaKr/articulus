@@ -1,5 +1,9 @@
 #include "../support/test_runner.hpp"
 
+namespace articulus_test::simd_center_of_mass
+{
+    void run();
+}
 namespace articulus_test::simd_pack
 {
     void run();
@@ -71,6 +75,7 @@ int main()
             { "configuration algorithms", &articulus_test::simd_configuration::run },
             { "kinematics", &articulus_test::simd_kinematics::run },
             { "axis specialization", &articulus_test::simd_axis_specialization::run },
+            { "center of mass", &articulus_test::simd_center_of_mass::run },
             { "Jacobians", &articulus_test::simd_jacobian::run },
             { "RNEA", &articulus_test::simd_rnea::run },
             { "ABA", &articulus_test::simd_aba::run },
