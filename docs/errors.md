@@ -67,6 +67,21 @@ buffer is required whenever its logical count is non-zero.
 Malformed state therefore produces `std::invalid_argument`, rather than a
 partial transfer or an out-of-bounds access.
 
+### Center of mass and Jacobian derivatives
+
+The center-of-mass and Jacobian-derivative calls follow the buffer rules above, with two
+points. The outputs of the requested level are required: `center_of_mass(q, v, com, vcom)`
+rejects a null `vcom` (it is not a request to skip the velocity). The overloads that read
+the workspace throw `std::logic_error` when the state they need was not computed: the COM
+Jacobian needs the body poses, and every time derivative needs the body velocities (poses
+alone are not enough, because the world velocities come from the velocity cache). Body and
+frame indices outside the model throw `std::out_of_range`, an unknown `ReferenceFrame`
+throws `std::invalid_argument`, and so does a workspace, `Batch` or `DeviceModel` that
+belongs to another model. The CUDA `Batch::download_center_of_mass*` and
+`download_jacobian_time_derivative` throw `std::logic_error` before the result was computed
+and after new poses or a new state invalidated it, and `std::invalid_argument` for a buffer
+of the wrong size.
+
 ## ABA positive definiteness
 
 ABA eliminates each joint through its joint-space inertia `D = S^T I^A S`, which

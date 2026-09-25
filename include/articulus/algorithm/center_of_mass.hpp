@@ -33,7 +33,7 @@
  * columns assembles the Jacobian.
  * @complexity @f$O(N_b+n_v)@f$.
  *
- * @guide{Section "Center of mass"}
+ * @guide{Section "Center of mass and Jacobian time derivatives"}
  */
 // clang-format on
 

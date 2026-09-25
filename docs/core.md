@@ -383,6 +383,34 @@ arrays without a workspace:
   unbounded space. `is_configuration_valid` checks limits and manifold
   representation validity.
 
+## Center of mass and Jacobian time derivatives
+
+`center_of_mass.hpp` and `jacobian_time_derivative.hpp` add `total_mass`, `center_of_mass`
+(position, velocity, classical acceleration), `center_of_mass_jacobian`,
+`center_of_mass_jacobian_time_derivative`, and `body_/frame_jacobian_time_derivative`. The
+derivations are in the guide (Section "Center of mass and Jacobian time derivatives"); the points that matter
+when using or extending them are:
+
+- All COM quantities are in the world frame. The universe (body 0) carries no mass, so mass
+  welded to it is excluded, as in Pinocchio; an unmerged fixed-joint body hanging from the
+  universe is an ordinary body and is counted.
+- The COM Jacobian is `3 x nv` (`J[3 * k + r]`). With the subtree mass `m_j` and moment
+  `mu_j = sum m_i p_i` and the world-origin joint column `(w, v0)`, column `k` is
+  `(m_j v0 + w x mu_j) / M`, gathered in one backward pass.
+- A world-origin column moves as `ds/dt = V_j x s`, with `V_j` the world-origin velocity of the
+  joint's body. The body/frame derivative uses `dJ = ds/dt` for `World`, the product rule with
+  the target origin velocity for `LocalWorldAligned`, and `(V_j - V_T)^T x J^T` for `Local`. In
+  every convention `J a + dJ v` is the derivative of `J v` for `dq/dt = v`.
+- Mimic joints: a mimic body's column, scaled by its multiplier, is added to its source's, so the
+  results have the public `nv` columns.
+- The overloads taking `(q, v)` compute the poses and velocities. The overloads without them read
+  the workspace and require valid poses (COM Jacobian) or valid poses and velocities (every
+  derivative), and a valid joint-Jacobian cache is reused.
+- The algorithms live in `algorithm/detail/core/{center_of_mass,jacobian_time_derivative}.hpp`
+  behind `CenterOfMassContext` and `JacobianDerivativeContext` on each backend. The `Workspace`
+  owns three per-body scratch arrays (subtree mass, moment and moment rate); the CUDA `Batch`
+  allocates them, and its result buffers, on first use and tracks a validity flag per result.
+
 ## Batched execution
 
 `BatchState<T>` stores state degree-of-freedom-major with a batch-fastest inner
@@ -635,7 +663,8 @@ state and project onto the independent coordinates:
   computed in the same backward pass (the mimic's $s_m^{\mathsf T}f_m$ is added
   to its source's torque, scaled by $\kappa$);
 - Jacobians: the mimic body's column, scaled by $\kappa$, is added to its source's
-  column ($J=J_{\mathrm{tree}}G$).
+  column ($J=J_{\mathrm{tree}}G$); the center-of-mass Jacobian and the time derivatives of
+  all Jacobians fold their mimic columns the same way.
 
 `mimic_positions`, `mimic_velocities`, and `mimic_accelerations`
 (`algorithm/mimic.hpp`) return the implied $q_m$, $\dot q_m$, $\ddot q_m$ of every

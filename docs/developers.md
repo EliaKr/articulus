@@ -158,6 +158,8 @@ The core algorithms are templates over small context interfaces:
 | `KinematicsContext` | `Xup`, body poses, and registered frame poses |
 | `DynamicsContext` | body motion, force, articulated-body, and output access |
 | `JacobianContext` | joint subspace columns and target Jacobian assembly |
+| `JacobianDerivativeContext` | the above plus cached body velocities (Jacobian time derivatives) |
+| `CenterOfMassContext` | link masses, cached accelerations, subtree mass/moment scratch (center of mass) |
 | `ConfigurationContext` | joint-wise manifold operations and layouts |
 
 The context is intentionally more primitive than the public API. It supplies
@@ -448,6 +450,18 @@ but evaluate the RNEA derivatives at the acceleration produced by the given
 and inverse-mass work so callers requesting the primal acceleration do not pay
 for a second independent traversal.
 
+### 5.5 Center of mass and Jacobian time derivatives
+
+Everything is in the world frame and the universe (body 0) carries no mass. The COM Jacobian
+column of a joint is `(m_sub v0 + w x mu_sub) / M` for its world-origin column `(w, v0)`; a world
+column moves as `ds/dt = V_body x s`; and the body/frame derivative is `ds/dt` (`World`), the
+product rule with the target-origin velocity (`LocalWorldAligned`), or
+`(V_j - V_T)^T x J^T` (`Local`), where `V_T^T` is the velocity *at the target origin in target
+axes* (the transform of the world-origin velocity, not a rotation of its linear part). Mimic
+columns are added, scaled, to the source's column. The code is in
+`algorithm/detail/core/{center_of_mass,jacobian_time_derivative}.hpp`; see the guide
+(`docs/algorithms_math`, "Center of mass and Jacobian time derivatives") for the derivations.
+
 ## 6. Why the implementation is shaped this way
 
 This section records the alternatives that are tempting but intentionally not
@@ -718,6 +732,7 @@ Put data in `Workspace` when it changes per call but is reused across calls:
 
 * `Xup`, body poses, motions, accelerations, forces;
 * frame outputs and compact Jacobian columns;
+* center-of-mass subtree scratch (mass, moment, moment rate);
 * articulated-body factors and biases;
 * CRBA subtree storage; or
 * derivative/inverse-mass scratch.
@@ -735,6 +750,12 @@ The dependency direction is:
 body poses -> body velocities -> body accelerations
       \-> joint Jacobian cache
 ```
+
+The center-of-mass and Jacobian-derivative routines are consumers of this chain: the COM Jacobian
+needs the poses, every derivative needs the velocities, and the scalar/SIMD cached overloads
+check exactly that (`std::logic_error` otherwise). The CUDA `Batch` additionally stores their
+results and a validity flag each: new poses invalidate all of them, new velocities the
+velocity-dependent ones, a new state everything.
 
 Changing `q` invalidates all body state and Jacobians. Recomputing velocities
 invalidates accelerations. Algorithms that use only local `Xup` transforms

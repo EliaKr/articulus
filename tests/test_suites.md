@@ -25,6 +25,8 @@ Articulus' angular-then-linear layout.
 | Body/frame FK and frame updates | Bodies, frames, split and combined paths | Full body/frame parity | Full body/frame parity | Body and representative frame parity |
 | Body/frame velocities and accelerations | Local/world-aligned/world and split/combined paths | Full body/frame parity | Full body/frame parity | Full body/frame parity on the randomized chain |
 | Body/frame Jacobians | Local/world-aligned/world, angular-then-linear layout | Full body/frame parity | Full body/frame parity | Full body/frame parity on the randomized chain |
+| Body/frame Jacobian time derivatives | Finite differences, `J a + dJ v` vs spatial acceleration, three conventions, random trees with mimic joints and a floating base | Full body/frame parity | Full body/frame parity | Full body/frame parity on the random chain, Go2 and the URDF assets (free-flyer base, mimic joints through the expanded model) |
+| `total_mass`, `center_of_mass` (position, velocity, acceleration), COM Jacobian and its derivative | Brute force, finite differences, hand-checked chain, random trees with mimic joints and a floating base | Full batch parity | Full batch parity | Full parity on the random chain, Go2 and the URDF assets (merged fixed joints) |
 | RNEA and ABA | External-force and edge-case coverage | Full batch parity | Full batch parity | Full scalar-chain and Go2 parity, including external forces on Go2 |
 
 The matrix intentionally does not require identical random-number streams: each
@@ -41,6 +43,15 @@ Source: [`core/spatial_tests.cpp`](core/spatial_tests.cpp)
   numerical thresholds for `float` and `double`.
 - `test_spatial_math` covers vector cross products, SO(3)/SE(3) exponential and
   logarithmic maps, pose inversion/action, and spatial force transforms.
+- `test_symmetric_inertia_kernels` (`float` and `double`) checks the symmetry-exploiting
+  articulated-inertia kernels used by ABA against the general, unsymmetrized formulas and
+  that their results are exactly symmetric.
+- `test_axis_specialization` covers the specialised kinematics path taken by rotations about
+  an exact coordinate axis: `AxisKind` classification for every axis and sign (revolute,
+  continuous, and after a cast to `float`); the specialised composition against the general
+  one for every axis sign over a range of angles; and, end to end, a chain with exactly
+  axis-aligned joints against the same chain with every axis tilted by a tiny amount (poses,
+  dynamics, and Jacobians agree up to the size of the tilt).
 
 ### Model, joints, and state layout
 
@@ -78,6 +89,23 @@ Source: [`core/jacobian_tests.cpp`](core/jacobian_tests.cpp)
 
 - `test_frames_and_jacobians` verifies body, joint, and frame Jacobians in local
   and world-aligned representations, including the expected angular/linear ordering.
+- `test_time_derivatives` checks the body and frame Jacobian time derivatives on 32 random
+  trees (fixed and floating base, every joint family, with and without mimic joints)
+  in `Local`, `LocalWorldAligned`, and `World`: against central finite differences of the
+  Jacobian along `integrate(q, t v)`, against the cached-state overload, and, for `Local`,
+  `J a + dJ v` against the spatial acceleration of the acceleration recursion.
+
+### Center of mass
+
+Source: [`core/center_of_mass_tests.cpp`](core/center_of_mass_tests.cpp)
+
+- `test_hand_checked_chain` checks total mass, COM, velocity, acceleration and the
+  Jacobian of a two-link chain against values worked out by hand.
+- `test_random_trees` runs the same random trees as the Jacobian tests through
+  `check_model`: the COM against a brute-force sum over the body poses, velocity and
+  acceleration against finite differences, `J v = vcom`, `J a + dJ v = acom`, the COM
+  Jacobian derivative against finite differences of the Jacobian, and the cached
+  joint-Jacobian path against the direct one.
 
 ### Inverse dynamics
 
@@ -85,6 +113,56 @@ Source: [`core/rnea_tests.cpp`](core/rnea_tests.cpp)
 
 - `test_one_link_rnea` checks a one-link gravity torque analytically, external
   force contributions, and equivalence of null and zero external-force inputs.
+
+### Mass matrix (CRBA)
+
+Source: [`core/crba_tests.cpp`](core/crba_tests.cpp)
+
+RNEA is affine in `a`, so a difference of two RNEA evaluations at fixed `(q, v)` recovers one
+column of `M(q)` exactly (an identity, not an approximation); every CRBA test uses it as the oracle.
+
+- `test_crba_matches_rnea_and_is_symmetric` builds a hinge, a spherical joint and a free
+  joint under gravity, checks that `M` is symmetric, and that every column equals the RNEA
+  column at a different non-zero `v` per column (so `M` does not depend on velocity).
+- `test_crba_empty_model` checks that an empty model with null buffers is accepted.
+- `test_crba_branching_model` (`float` and `double`) checks a tree whose body numbering
+  interleaves two branches, the layout the packed subtree scratch must handle, for symmetry and
+  against RNEA.
+- `test_crba_packed_chain` (`float` and `double`) checks a 20-body chain against RNEA.
+
+### Mimic joints
+
+Source: [`core/mimic_tests.cpp`](core/mimic_tests.cpp)
+
+A constrained model (mimic joints, `q_m = k q_s + b`) is compared with the same model built
+with independent joints (same body order and names) at the expanded state `(G y + b, G v, G a)`,
+where `G` maps the public coordinates to the tree coordinates. Two hand-built models are used,
+plus randomly generated trees.
+
+- `test_dimensions_and_resolution` checks that mimic joints add no public coordinates, that a
+  mimic of a mimic resolves to the underlying leader with the composed multiplier and offset,
+  the `mimic_positions`, `mimic_velocities` and `mimic_accelerations` accessors including
+  chains, and rejection of the universe as a mimic source and of a non-scalar mimic joint.
+- `test_kinematics_match_unconstrained` compares body poses, velocities and accelerations with the
+  independent model.
+- `test_rnea_is_projected_full_rnea` checks `RNEA = G^T RNEA_full`, with and without external
+  forces.
+- `test_jacobians_are_reduced` checks that body Jacobians equal `J_full G` in the `Local`,
+  `LocalWorldAligned` and `World` conventions, and that assembly from the cached joint Jacobians
+  equals direct assembly.
+- `test_aba_and_minv_match_reduced_dynamics` checks ABA against the reduced dynamics
+  `M_r^{-1}(tau - h_r)` with `M_r = G^T M G`, that ABA inverts RNEA, and that `mass_matrix_inverse`
+  inverts `G^T M G`.
+- `test_complex_clusters` runs `check_against_full` (RNEA, ABA, `M^{-1}`) and
+  `check_crba_and_derivatives` (CRBA against `G^T M G`, and every analytical derivative against
+  central finite differences on the manifold, with `d a / d tau = M^{-1}`) on a tree with a
+  six-DoF joint between a leader and its follower, overlapping clusters, followers in sibling
+  branches, and a leader that is not an ancestor of its follower.
+- `test_random_trees` runs the same checks on 24 random nine-body trees (12 fixed-base and 12
+  floating-base) with revolute, prismatic, continuous, SO(3), SE(3) and SE(2) joints and mimic
+  followers of any earlier scalar body (chains included); at least 20 must contain mimic joints.
+- `test_cast_keeps_mimics` checks that a cast to another scalar type keeps the mimic table and
+  the public dimensions.
 
 ### Forward dynamics
 
@@ -133,6 +211,10 @@ Source: [`core/error_tests.cpp`](core/error_tests.cpp)
 - `test_predicates_and_model_metadata` checks the distinction between a
   validity predicate returning `false` for bad values and exceptions for bad
   arguments, plus validation of frame names, gravity, and joint limits.
+- `test_center_of_mass_and_derivative_errors` checks null inputs and outputs of every
+  center-of-mass and Jacobian-derivative overload, states that were not computed (no poses,
+  no velocities, and poses only), out-of-range body and frame indices, unknown reference
+  frames, and a workspace from another model, and that valid calls still work afterwards.
 
 ### Allocation
 
@@ -144,7 +226,8 @@ Source: [`core/allocation_tests.cpp`](core/allocation_tests.cpp)
   `double` on a model mixing bounded revolute, SO(2), SE(2), SO(3), and SE(3)
   joints with frames. It covers poses, velocities and accelerations in both
   reference frames, RNEA and ABA with and without external forces, Jacobians from
-  `q` and from cached poses, and every configuration operation. A self-check
+  `q` and from cached poses, the center of mass with its Jacobian, the Jacobian time
+  derivatives, and every configuration operation. A self-check
   fails the test if the counter cannot see a known allocation.
 
 ### Randomized and property-style CPU tests
@@ -203,6 +286,17 @@ Source: [`core/property/algorithm_tests.cpp`](core/property/algorithm_tests.cpp)
   validation errors, fixed-body kinematics, split versus combined frame updates,
   finite-difference Jacobians in local/world-aligned forms, gravity gradients, mass-matrix
   symmetry/application, batch-state initialization, and zero-sized batches.
+- `test_analytical_derivatives` checks `mass_matrix_inverse`, `rnea_derivatives` and
+  `aba_derivatives` on scalar chains and branching trees, including a fixed body in the middle of a
+  chain. `M` is built column by column from RNEA (the derivative of RNEA with respect to `a`) and
+  must be inverted by `M^{-1}`; the derivatives are compared with central finite differences of
+  `rnea` and `aba`, with external forces, and with Euler's theorem for the velocity-quadratic bias
+  (`(d tau / d v) v = 2 (RNEA(q,v,a) - RNEA(q,0,a))`, exact). A reused `DerivativeWorkspace` is
+  dirtied first, and the dense outputs must be rewritten even when the caller's buffers hold stale
+  values.
+- `test_inverse_failure_policy` checks that `mass_matrix_inverse` and `aba_derivatives` report a
+  non-positive joint-space inertia like ABA does: the call throws and every output is NaN, never
+  stale or partly written.
 
 ## SIMD batch backend
 
@@ -226,6 +320,10 @@ Source: [`simd/configuration_tests.cpp`](simd/configuration_tests.cpp)
   difference, distance, zero, neutral, random configuration, and validity
   operations with scalar references across mixed Euclidean and manifold joints,
   including tail batches and branch-cut rotations.
+- `test_random_configuration_matches_scalar_sequence` checks that the batched sampler, which draws
+  robot by robot and joint by joint, reproduces the scalar sampler's configurations exactly for a
+  given seed, including in a trailing partial pack, and that the validity check agrees with the
+  scalar one.
 - `test_packed_quaternion_exp_accuracy` checks the packed quaternion exponential
   against an independent long-double evaluation from 1e-6 to 3 rad (its small-angle
   branch was off by up to ~300 double eps).
@@ -262,6 +360,19 @@ Source: [`simd/jacobian_tests.cpp`](simd/jacobian_tests.cpp)
   including non-multiple-of-width batches and multi-DoF joints.
 - `test_batch_view` checks Jacobian execution through non-owning and owning
   SIMD batch facades, including the owning batch's download path.
+- `test_time_derivative_parity` compares the SIMD body and frame Jacobian time
+  derivatives, in all three conventions, with the scalar ones robot by robot, on random
+  trees (fixed and floating base, with and without mimic joints), pack widths 1, 4 and
+  native, `float` and `double`, batches that are not a multiple of the width, and both the
+  `(q, v)` and the cached-state overloads.
+
+### Center of mass
+
+Source: [`simd/center_of_mass_tests.cpp`](simd/center_of_mass_tests.cpp)
+
+- `check_parity` compares the SIMD COM position, velocity and acceleration (all three
+  overloads), the COM Jacobian and its derivative with the scalar results robot by robot,
+  on the same random trees, widths and precisions.
 
 ### Dynamics
 
@@ -288,6 +399,46 @@ Source: [`simd/aba_tests.cpp`](simd/aba_tests.cpp)
   padded tail lane of a batch. It checks that no call throws, every failed robot
   is entirely NaN, every healthy robot matches scalar ABA, and the result is
   identical for 1, 2, and 3 threads.
+
+### Mass matrix (CRBA)
+
+Source: [`simd/crba_tests.cpp`](simd/crba_tests.cpp)
+
+- `test_crba_batch_matches_scalar` compares the SIMD mass matrix with the scalar one (which is
+  validated against RNEA) on a revolute, spherical and free-joint model over a batch of width + 1
+  (a partial trailing pack) and two worker threads, in `float` and `double`.
+
+### Analytical derivatives
+
+Source: [`simd/derivatives_tests.cpp`](simd/derivatives_tests.cpp)
+
+- `test_derivatives_match_scalar` compares SIMD `mass_matrix_inverse`, `rnea_derivatives` and
+  `aba_derivatives` (`dtau/dq`, `dtau/dv`, `M^{-1}`, `da/dq`, `da/dv`, `da/dtau` and the primal
+  acceleration) with the scalar results on a tree with a revolute, a spherical and a floating-base
+  joint, a sibling branch (so `M^{-1}` has fill-in) and a fixed body in the middle of a chain,
+  over a batch of width + 1 with two worker threads, in `float` and `double`.
+
+### Axis specialization
+
+Source: [`simd/axis_specialization_tests.cpp`](simd/axis_specialization_tests.cpp)
+
+- `check_batch_matches_tilted` (native width and width 1, `float` and `double`) compares a chain of
+  exactly axis-aligned joints (the specialised packed path, dispatched on `AxisKind`) with the same
+  chain with every axis tilted by a tiny amount (the general path): batched poses, RNEA, ABA and the
+  body Jacobian must agree up to the size of the tilt. All lanes share one model, so this checks
+  the numerical result, not the absence of divergence.
+
+### Mimic joints
+
+Source: [`simd/mimic_tests.cpp`](simd/mimic_tests.cpp)
+
+- `test_matches_scalar` builds a tree with a six-DoF joint between a leader and its follower, two
+  overlapping clusters, followers in sibling branches and a leader that is not an ancestor of its
+  follower, and compares SIMD poses, velocities, the `World` body Jacobian, RNEA, ABA, CRBA,
+  `mass_matrix_inverse`, `rnea_derivatives` and `aba_derivatives` (with external forces) with the
+  scalar results on a batch of width + 1. It runs at native width in `float` and `double`, with two
+  worker threads, at width 1, and with a free-floating base (`float` with one thread, `double` with
+  two).
 
 ### Batch facade and views
 
@@ -317,12 +468,16 @@ Source: [`simd/error_tests.cpp`](simd/error_tests.cpp)
 - `test_batch_validation_and_download_lifecycle` checks negative thread counts,
   malformed/non-owning batch storage, and rejection of downloads before the
   corresponding computation.
+- `test_center_of_mass_and_derivative_errors` checks null inputs and per-level null outputs,
+  states that were not computed, out-of-range targets, unknown reference frames and a
+  workspace from another model for the SIMD center-of-mass and Jacobian-derivative calls.
 
 ### Allocation
 
 Source: [`simd/allocation_tests.cpp`](simd/allocation_tests.cpp)
 
-- `check_calls_do_not_allocate` counts every heap allocation, on every thread,
+- `check_calls_do_not_allocate` (which also covers the center of mass and the Jacobian
+  time derivatives) counts every heap allocation, on every thread,
   across the SIMD algorithms from the first call after construction, in `float`
   and `double`. The matrix runs 1, 2, and 3 threads, an automatic thread count
   with enough packs to keep every worker busy, and more requested threads than
@@ -383,6 +538,18 @@ Source: [`cuda/kinematics_tests.cu`](cuda/kinematics_tests.cu)
   Jacobians (including `World`), RNEA, and ABA; it also checks automatic versus
   explicit launch configuration.
 
+### Center of mass and Jacobian time derivatives
+
+Sources: [`cuda/center_of_mass_tests.cu`](cuda/center_of_mass_tests.cu),
+[`cuda/jacobian_tests.cu`](cuda/jacobian_tests.cu)
+
+- `run_cuda_center_of_mass_tests` compares the CUDA COM position, velocity and acceleration
+  (computed in sequence to exercise the cached state), the COM Jacobian and its derivative
+  with the scalar routines robot by robot on random trees, fixed and floating base, with and
+  without mimic joints, in `float` and `double`.
+- `run_cuda_jacobian_tests` does the same for the body and frame Jacobian time derivatives in
+  all three reference conventions.
+
 ### RNEA
 
 Source: [`cuda/rnea_tests.cu`](cuda/rnea_tests.cu)
@@ -414,6 +581,38 @@ Source: [`cuda/aba_tests.cu`](cuda/aba_tests.cu)
   checks that every failed robot is entirely NaN and every healthy robot matches
   scalar ABA.
 
+### Mass matrix (CRBA)
+
+Source: [`cuda/crba_tests.cu`](cuda/crba_tests.cu)
+
+- `test_cuda_crba_matches_scalar` compares the device mass matrix and the `Batch` download layout
+  with the scalar CRBA on 37 robots (a partial trailing block), in `float` and `double`.
+
+### Analytical derivatives
+
+Source: [`cuda/derivatives_tests.cu`](cuda/derivatives_tests.cu)
+
+- `test_cuda_derivatives_match_scalar` compares `rnea_derivatives`, `mass_matrix_inverse` and
+  `aba_derivatives` (and the acceleration returned by the latter) with the scalar results on the
+  same revolute, spherical, floating-base and branching model as the SIMD test, on 37 robots.
+
+### Axis specialization
+
+Source: [`cuda/axis_specialization_tests.cu`](cuda/axis_specialization_tests.cu)
+
+- `check_batch_matches_tilted` compares CUDA FK, RNEA, ABA and the body Jacobian for a chain of
+  exactly axis-aligned joints (the specialised path) with the same chain tilted by a tiny amount
+  (the general path), in `float` and `double`.
+
+### Mimic joints
+
+Source: [`cuda/mimic_tests.cu`](cuda/mimic_tests.cu)
+
+- `test_cuda_mimic_matches_scalar` (`float` and `double`, fixed and floating base) builds the same
+  tree as the SIMD mimic test and compares CUDA poses, the `World` body Jacobian, RNEA, ABA, CRBA,
+  `mass_matrix_inverse`, `rnea_derivatives` and `aba_derivatives` (with external forces) with the
+  scalar results on 37 robots. The kernels test for mimic joints at run time.
+
 ### Batch-size boundaries
 
 Source: [`cuda/batch_size_tests.cu`](cuda/batch_size_tests.cu)
@@ -429,7 +628,11 @@ Source: [`cuda/error_tests.cu`](cuda/error_tests.cu)
 - `run_cuda_error_tests` checks synchronous validation of CUDA buffers,
   dimensions, model/batch ownership, launch configuration, non-finite
   parameters, invalid reference-frame values and indices, split-operation
-  prerequisites, malformed state transfers, and downloads before computation.
+  prerequisites, malformed state transfers, and downloads before computation. Its
+  `run_center_of_mass_error_tests` covers the center-of-mass and Jacobian-derivative calls:
+  invalid `level`, reference frame and indices, a batch from another device model, every
+  download before computation and with a wrong-size buffer, that only the requested level is
+  available, and result invalidation by new poses and by a new state.
 
 ### Representative URDF assets
 
@@ -454,6 +657,10 @@ Source: [`urdf/parser_tests.cpp`](urdf/parser_tests.cpp)
 
   Content failures use `std::invalid_argument`; missing-file I/O uses
   `std::runtime_error`.
+- `test_mimic_joints` loads a gripper whose mimic joint is declared before its source (the loader
+  must still add the source first) with `constrain_mimic_joints`: no public coordinate for the
+  mimic, the mimic table (body, source, multiplier, offset, source index below the mimic), and the
+  RNEA torque equal to `tau_a - 1.5 tau_b` of the independent model at the expanded state.
 
 ### URDF model and metadata
 
@@ -463,6 +670,13 @@ Source: [`urdf/model_tests.cpp`](urdf/model_tests.cpp)
   synthesized free-floating bases, static joint-family selection, joint limits
   and dynamics metadata, expanded DoF limits, model casting, fixed-joint merging,
   retained link frames, visual/collision/inertial frames, and merge opt-out.
+
+- `test_fixed_component_anchor_reordering` checks that the merged body of a fixed-joint component is
+  the link its incoming non-fixed joint names as child, whatever order the links are declared in:
+  `decoration` is declared before `real_link` but hangs 0.3 m off it on a fixed joint. The body must
+  be `real_link`, the merged inertia (mass 1.5, centre of mass 0.1 m along x) must be expressed in its
+  frame, and rotating the hinge must swing the decoration frame around `real_link`'s origin (body and
+  frame poses are checked at zero and at a rotated configuration).
 
 ### Go2 merged/unmerged behavior
 
@@ -501,8 +715,9 @@ checks are independent of it. Each prints the macro value it was built with.
   - Every rejected mutation must leave the model unchanged and usable (RNEA still
     runs).
 - SIMD (`articulus_simd_structural_tests`) checks negative batch sizes and thread
-  counts, every null storage pointer of a `BatchView`, and a workspace or state
-  built for a different model or batch size.
+  counts (`test_sizes`), every null storage pointer of a `BatchView` (`test_null_storage`), and a
+  workspace or state built for a different model or batch size
+  (`test_mismatched_workspace_and_state`).
 - CUDA (`articulus_cuda_structural_tests`, links the production backend) checks a
   negative batch size and a negative or over-limit block size, and that valid
   fixed and automatic launch configurations still work.
@@ -517,6 +732,10 @@ Source: [`assets/algorithm_tests.cpp`](assets/algorithm_tests.cpp)
   free-floating loading option produces valid finite dynamics results. Each
   robot is also cast to `float`; float ABA must succeed and agree with the double
   result, which guards the scale-aware ABA tolerance on real link inertias.
+- `test_mimic_asset` loads each asset with `constrain_mimic_joints` (Panda and Talos have mimic
+  joints; the test fails if fewer than two assets do) and compares it with the independent-joint model
+  at the expanded state: RNEA against `G^T RNEA_full`, ABA recovering the acceleration given to RNEA, CRBA against
+  `G^T M_full G`, and `mass_matrix_inverse` against the inverse of `G^T M G`.
 
 ## Pinocchio comparison backend
 
@@ -545,7 +764,19 @@ Source: [`pinocchio/kinematics_tests.cpp`](pinocchio/kinematics_tests.cpp)
   body/frame velocities and accelerations, and body/frame Jacobians (target-only
   and full-tree cache) in all three reference frames: `Local`,
   `LocalWorldAligned` (Pinocchio `LOCAL_WORLD_ALIGNED`), and `World` (Pinocchio
-  `WORLD`).
+  `WORLD`); the same file compares the body and frame Jacobian time derivatives with
+  `getJointJacobianTimeVariation` / `getFrameJacobianTimeVariation` on the random chain and Go2.
+
+### Center of mass
+
+Source: [`pinocchio/center_of_mass_tests.cpp`](pinocchio/center_of_mass_tests.cpp)
+(helpers in `support/pinocchio_center_of_mass.hpp`)
+
+- `test_random_scalar_chain` and `test_go2` compare `total_mass`, the COM position, velocity
+  and classical acceleration, the COM Jacobian, and its time derivative (Pinocchio's
+  centroidal-map derivative, linear rows, divided by the mass) with Pinocchio. Go2 is loaded
+  with merged fixed joints, because Pinocchio lumps mass welded to the universe into the
+  universe and ignores it.
 
 ### Random scalar-chain configuration
 
@@ -572,3 +803,9 @@ Source: [`assets/pinocchio_algorithm_tests.cpp`](assets/pinocchio_algorithm_test
   free-floating base and compares the base/joint layout, FK, RNEA, and ABA,
   including Articulus' angular-then-linear tangent ordering versus Pinocchio's
   free-flyer ordering.
+- `test_asset_center_of_mass` and `test_asset_jacobian_derivatives` (built on
+  `for_each_expanded_state`) compare the COM quantities and the Jacobian time derivatives with
+  Pinocchio for the same assets, with merged fixed joints, fixed and free-floating. Mimic joints
+  are constrained in Articulus; Pinocchio keeps them independent, so its state is the expanded
+  one and its matrices are folded onto the sources (`J_red = J_full G`). The test fails if no
+  mimic joint was compared.

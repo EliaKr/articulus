@@ -47,7 +47,7 @@ and workspace values.
 
 \begin{center}
 \small
-\begin{tabular}{@{}p{0.25\linewidth}p{0.36\linewidth}p{0.25\linewidth}@{}}
+\begin{tabular}{@{}p{0.28\linewidth}p{0.34\linewidth}p{0.25\linewidth}@{}}
 \toprule
 Context & Accesses supplied to the shared core & Typical backend values\\
 \midrule
@@ -57,6 +57,10 @@ $\operatorname{Pack}(T,W)$, or device $T$\\
 local scalar, packed lanes, or environment-strided device arrays\\
 \code{JacobianContext} & motion-subspace columns and target-path storage &
 scalar columns, packed columns, or device columns\\
+\code{Jacobian\allowbreak Derivative\allowbreak Context} & the above plus cached body velocities &
+scalar, packed or device velocity arrays\\
+\code{Center\allowbreak Of\allowbreak Mass\allowbreak Context} & link masses, cached accelerations and subtree scratch &
+scalar, packed or device per-body arrays\\
 \code{ConfigurationContext} & joint manifold operations and coordinate maps &
 host or device $q/v$ arrays\\
 \bottomrule
@@ -173,6 +177,10 @@ fixed origin shift\\
 \code{compute\_jacobians} & equations~\eqref{eq:jacobian-local-column}--
 \eqref{eq:world-jacobian-column} & cache one world motion-subspace block per
 joint for later target queries\\
+\code{body\_\allowbreak jacobian\_\allowbreak time\_\allowbreak derivative} & $\tfrac{dV_B}{dt}=J_Ba+\dot J_Bv$ & one body,
+$6\times n_v$ output in the requested convention\\
+\code{frame\_\allowbreak jacobian\_\allowbreak time\_\allowbreak derivative} & $\tfrac{dV_F}{dt}=J_Fa+\dot J_Fv$ & one
+registered frame\\
 \code{rnea} & equation~\eqref{eq:rnea-body-force} and projection
 \eqref{eq:rnea-torque} & computes generalized effort \code{tau} from \code{q},
 \code{v}, and \code{a}\\
@@ -202,6 +210,60 @@ equation~\eqref{eq:rnea-body-force}: a positive applied external wrench
 reduces the internal wrench that the joints must provide. \code{crba} takes
 no such array: $M(q)$ does not depend on \code{v}, \code{a}, \code{tau}, or
 external forces (Section~\ref{sec:crba}).
+
+\subsection{Center of mass and Jacobian time derivatives}
+
+\begin{center}
+\begin{tabular}{@{}p{0.40\linewidth}p{0.27\linewidth}p{0.23\linewidth}@{}}
+\toprule
+API call & Mathematical relation & Result\\
+\midrule
+\code{total\_mass} & $M=\sum_{i\ge1}m_i$ & scalar, from the model alone\\
+\code{center\_of\_mass} & equation~\eqref{eq:com-position} and
+\eqref{eq:com-point-motion} & world COM; with \code{v} its velocity, with \code{v}, \code{a} also
+its classical acceleration\\
+\code{center\_\allowbreak of\_\allowbreak mass\_\allowbreak jacobian} & equation~\eqref{eq:com-jacobian} &
+$3\times n_v$, $\dot p_{\mathrm{com}}=J_{\mathrm{com}}v$\\
+\code{center\_\allowbreak of\_\allowbreak mass\_\allowbreak jacobian\_\allowbreak time\_\allowbreak derivative} &
+$\ddot p_{\mathrm{com}}=J_{\mathrm{com}}a+\dot J_{\mathrm{com}}v$ & $3\times n_v$\\
+\code{body\_\allowbreak jacobian\_\allowbreak time\_\allowbreak derivative}, \code{frame\_\allowbreak jacobian\_\allowbreak time\_\allowbreak derivative} &
+equations~\eqref{eq:column-rate}--\eqref{eq:local-rate} & $6\times n_v$ in the requested
+\code{ReferenceFrame}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{lstlisting}
+double M = articulus::total_mass(model);
+
+articulus::Vec3<double> com, vcom, acom;                 // world frame
+articulus::center_of_mass(model, workspace, q.data(), v.data(), a.data(),
+    &com, &vcom, &acom);
+
+std::vector<double> Jcom(3 * model.nv()), dJcom(3 * model.nv());
+articulus::center_of_mass_jacobian(model, workspace, q.data(), Jcom.data());
+articulus::center_of_mass_jacobian_time_derivative(
+    model, workspace, q.data(), v.data(), dJcom.data());
+
+std::vector<double> dJ(6 * model.nv());                 // dV/dt = J a + dJ v
+articulus::body_jacobian_time_derivative(model, workspace, q.data(), v.data(),
+    target_body, dJ.data(), articulus::ReferenceFrame::Local);
+\end{lstlisting}
+
+The results are in the world frame, the universe carries no mass, and a mimic joint's column is added
+(scaled) to its source's, so the Jacobians have the public $n_v$ columns. Mass rigidly welded to the universe
+is not part of the moving robot (Pinocchio behaves the same way; merge fixed joints when comparing). The
+COM acceleration is the \emph{classical} one, without a gravity offset. For the Jacobian derivatives the
+\code{Local} convention gives the spatial acceleration of the body or frame from
+$J\,a+\dot J\,v$, and every convention gives the total derivative of $J(q(t))$ for
+$\dot q=v$. The overloads without \code{q} read poses (and, for the derivatives, velocities) already in the
+workspace and reject a workspace that lacks them; a body-pose cache alone is not enough for a derivative.
+The SIMD entry points take the batch state and write \code{Vec3} outputs indexed by robot and
+environment-fastest matrices; the CUDA ones (\code{center\_of\_mass}, \code{center\_\allowbreak of\_\allowbreak mass\_\allowbreak velocity},
+\code{center\_\allowbreak of\_\allowbreak mass\_\allowbreak acceleration}, \code{center\_\allowbreak of\_\allowbreak mass\_\allowbreak jacobian},
+\code{center\_\allowbreak of\_\allowbreak mass\_\allowbreak jacobian\_\allowbreak time\_\allowbreak derivative}, \code{body\_}/\code{frame\_\allowbreak jacobian\_\allowbreak time\_\allowbreak derivative})
+leave their results on the device for \code{Batch::download\_center\_of\_mass*} and
+\code{download\_\allowbreak jacobian\_\allowbreak time\_\allowbreak derivative}. Derivations are in Section~\ref{sec:com}.
 
 \subsection{Mimic joints}
 

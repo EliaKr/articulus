@@ -188,6 +188,40 @@ every body (not just every body once, the way `rnea`/`aba` do), so its cost
 scales with tree depth as well as body count; see
 `docs/crba_performance_investigation.md` for a measured breakdown.
 
+### Center of mass and Jacobian time derivatives
+
+`total_mass` and `center_of_mass` work in the world frame; the universe (body 0) carries no
+mass, so mass rigidly welded to it (the root link of a fixed-base URDF, or fixed-joint
+children merged into it) is not counted. The velocity and acceleration are optional
+overloads, and the acceleration is the *classical* one (no gravity offset):
+
+```cpp
+double mass = articulus::total_mass(model);
+
+articulus::Vec3<double> com, vcom, acom;
+articulus::center_of_mass(model, workspace, q, &com);                 // position
+articulus::center_of_mass(model, workspace, q, v, &com, &vcom);       // + velocity
+articulus::center_of_mass(model, workspace, q, v, a, &com, &vcom, &acom);
+```
+
+The COM Jacobian is `3 x nv`, column-major (`J[3 * k + r]`), and mimic joints are folded
+into their sources' columns. Its derivative and those of the body and frame Jacobians
+satisfy `J a + dJ v` = acceleration of `J v` in the same convention:
+
+```cpp
+std::vector<double> Jcom(3 * model.nv()), dJcom(3 * model.nv()), dJ(6 * model.nv());
+articulus::center_of_mass_jacobian(model, workspace, q, Jcom.data());
+articulus::center_of_mass_jacobian_time_derivative(model, workspace, q, v, dJcom.data());
+articulus::body_jacobian_time_derivative(model, workspace, q, v, body, dJ.data(),
+    articulus::ReferenceFrame::LocalWorldAligned);
+articulus::frame_jacobian_time_derivative(model, workspace, q, v, frame, dJ.data());
+```
+
+The overloads without `q` read the poses (and, for the derivatives, the velocities) already
+in the workspace, for example after `forward_velocities`, and throw `std::logic_error` if
+they are missing. A workspace holding only poses is not enough for a derivative. See
+`docs/errors.md`.
+
 ### Analytical derivatives
 
 Closed-form (not finite-difference, not autodiff) derivatives of the dynamics live
@@ -329,6 +363,19 @@ articulus::simd::Workspace<float> workspace(model, robots, 1);
 articulus::simd::BatchView<float> batch(model, workspace, input);
 articulus::simd::rnea(model, batch);        // reads input, writes input.tau
 articulus::simd::aba(model, batch);         // reads input.tau, writes input.a
+```
+
+The center of mass and the Jacobian derivatives take the same batch state. `Vec3` outputs are
+indexed by robot, matrices are column-major and environment-fastest like the batched
+Jacobians:
+
+```cpp
+std::vector<articulus::Vec3<float>> com(robots), vcom(robots), acom(robots);
+articulus::simd::center_of_mass(model, batch, com.data(), vcom.data(), acom.data());
+
+std::vector<float> Jcom(3 * model.nv() * robots), dJ(6 * model.nv() * robots);
+articulus::simd::center_of_mass_jacobian(model, batch.workspace(), batch.q_data(), Jcom.data());
+articulus::simd::body_jacobian_time_derivative(model, batch, body, dJ.data());
 ```
 
 `BatchView` stores pointers to the supplied `BatchState` (or to caller-owned
@@ -556,6 +603,26 @@ The CUDA API also supports caller-owned device buffers for configuration
 algorithms. For example, `cuda::integrate` accepts device pointers for `q`,
 `v`, and `q_next`; the convenience overload `cuda::integrate(model, batch,
 dt)` operates on the batch's resident buffers.
+
+The CUDA center of mass and Jacobian derivatives keep their results on the device, like the
+other batched Jacobians; vectors are component-major (`out[c * robots + robot]`) and
+matrices column-major, environment-fastest:
+
+```cpp
+articulus::cuda::center_of_mass_acceleration(device_model, batch);  // position, velocity, acceleration
+articulus::cuda::center_of_mass_jacobian(device_model, batch);
+articulus::cuda::center_of_mass_jacobian_time_derivative(device_model, batch);
+articulus::cuda::body_jacobian_time_derivative(device_model, batch, body);
+cudaDeviceSynchronize();
+std::vector<T> com(3 * robots), Jcom(3 * model.nv() * robots), dJ(6 * model.nv() * robots);
+batch.download_center_of_mass(com);                       // also _velocity, _acceleration
+batch.download_center_of_mass_jacobian(Jcom);             // also _time_derivative
+batch.download_jacobian_time_derivative(dJ);
+```
+
+Each call reuses the batch's cached poses, velocities and accelerations when they are valid.
+A download before its computation, or after new poses or a new state invalidated it, throws
+`std::logic_error`.
 
 Kernel launches are asynchronous with respect to the host. Synchronize before
 reading results or measuring an end-to-end operation. A batch may use a fixed

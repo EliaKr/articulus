@@ -8,13 +8,17 @@ contains focused translation units and a small runner; the CMake target remains
 the same as before, so a backend is still built and run as one CTest test.
 
 - `core/` contains scalar CPU tests. Algorithm coverage is split into
-  `kinematics_tests.cpp`, `jacobian_tests.cpp`, `rnea_tests.cpp`,
+  `kinematics_tests.cpp`, `jacobian_tests.cpp`, `center_of_mass_tests.cpp`, `rnea_tests.cpp`,
   `aba_tests.cpp`, and `configuration_tests.cpp`.
 - `core/property/` contains randomized manifold and algorithm properties.
-- `simd/` contains packed arithmetic, batch configuration, kinematics, RNEA,
-  ABA, and batch facade/view tests.
-- `cuda/` contains device configuration, model metadata, kinematics, RNEA,
-  and ABA tests.
+- `simd/` contains packed arithmetic, batch configuration, kinematics, center of mass,
+  RNEA, ABA, and batch facade/view tests.
+- `support/` holds shared fixtures, including `random_tree_model.hpp` (random trees with
+  mixed joint families, floating bases and mimic followers, built constrained and free),
+  `simd_batch_state.hpp` / `cuda_batch_state.hpp` (random batched states), and
+  `pinocchio_center_of_mass.hpp` (Pinocchio comparison helpers).
+- `cuda/` contains device configuration, model metadata, kinematics, center of mass,
+  Jacobian derivative, RNEA, and ABA tests.
 - `urdf/` contains parser, model/metadata/frame, and asset kinematics tests.
 - `assets/` contains smoke tests for the project URDF assets.
 - `pinocchio/` and `assets/pinocchio_algorithm_tests.cpp` contain comparison

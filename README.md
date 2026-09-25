@@ -16,7 +16,9 @@ The current implementation supports:
   configuration and tangent dimensions, implemented without a public joint-type
   enum or joint-type switch;
 - arbitrary fixed frames attached to bodies, with CPU/SIMD/CUDA frame propagation;
-- body, frame, and joint-local geometric Jacobians;
+- body, frame, and joint-local geometric Jacobians, and their time derivatives;
+- total mass, center of mass (position, velocity, acceleration), its Jacobian, and
+  the Jacobian's time derivative;
 - `Vec2`, `Vec3`, `Mat3`, quaternion, `SO(2)`, `SO(3)`, `SE(2)`, and `SE(3)` operations;
 - spatial motion, force, transform, and inertia types;
 - one reusable `Workspace` for single-robot algorithm scratch memory;
@@ -387,6 +389,11 @@ both. Jacobians use the `[angular; linear]` ordering and are
 returned as 6 x nv column-major matrices. CPU Jacobians use `Workspace`, which
 also owns the Jacobian propagation scratch memory; CUDA
 batch Jacobian storage is allocated only when a batched Jacobian is requested.
+The center-of-mass Jacobian is 3 x nv in the same layout. `body_jacobian_time_derivative`,
+`frame_jacobian_time_derivative` and `center_of_mass_jacobian_time_derivative` return the
+total time derivative of those Jacobians for `dq/dt = v`, so `J a + dJ v` is the
+acceleration of the velocity `J v` in the same reference convention (for `Local`, the spatial
+acceleration).
 
 For motion queries, `frame_velocity` and `frame_acceleration` compute one
 registered frame from cached body motion, while `update_frame_velocities` and
