@@ -29,3 +29,5 @@ __pycache__
 *.synctex.gz
 *.toc
 *.vrb
+/dist/
+*.egg-info/

@@ -1,0 +1,41 @@
+[build-system]
+requires = ["scikit-build-core>=0.10", "nanobind>=2.4"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "articulus"
+version = "0.1.0"
+description = "Rigid-body dynamics (kinematics, Jacobians, center of mass, RNEA, ABA, CRBA, analytical derivatives) with scalar and SIMD-batched execution"
+readme = "python/README.md"
+requires-python = ">=3.9"
+dependencies = ["numpy>=1.22"]
+classifiers = [
+    "Programming Language :: C++",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[tool.scikit-build]
+minimum-version = "build-system.requires"
+cmake.version = ">=3.24"
+cmake.build-type = "Release"
+build-dir = "build/{wheel_tag}"
+wheel.packages = ["python/articulus"]
+sdist.include = ["include", "src", "cmake", "python", "assets/urdf/go2"]
+
+[tool.scikit-build.cmake.define]
+ARTICULUS_BUILD_PYTHON = "ON"
+ARTICULUS_BUILD_TESTS = "OFF"
+ARTICULUS_BUILD_SIMD_TESTS = "OFF"
+ARTICULUS_BUILD_URDF = "ON"
+# Fetch TinyXML2 and SLEEF when they are not found; pass -Ccmake.define.ARTICULUS_DEPENDENCY_MODE=PREBUILT
+# (and ARTICULUS_PREBUILT_PREFIX) to build offline against installed static libraries, and
+# -Ccmake.define.ARTICULUS_BUILD_CUDA=ON to also build the CUDA extension.
+ARTICULUS_DEPENDENCY_MODE = "AUTO"
+ARTICULUS_FETCH_MISSING_DEPENDENCIES = "ON"
+
+[tool.pytest.ini_options]
+testpaths = ["python/tests"]

@@ -21,6 +21,9 @@ the same as before, so a backend is still built and run as one CTest test.
   Jacobian derivative, RNEA, and ABA tests.
 - `urdf/` contains parser, model/metadata/frame, and asset kinematics tests.
 - `assets/` contains smoke tests for the project URDF assets.
+- `../python/tests/` contains the pytest suite of the Python bindings (model building, dynamics identities,
+  finite-difference checks of the derivatives, batch-versus-scalar parity on SIMD and, when a device is present, CUDA, validation and `float32`); see
+  `docs/python.md`.
 - `pinocchio/` and `assets/pinocchio_algorithm_tests.cpp` contain comparison
   tests only; Pinocchio is not part of the ordinary library tests.
 - `structural/` contains the structural-error tests (model topology, names,

@@ -1,0 +1,319 @@
+#pragma once
+
+// Shared helpers of the nanobind bindings: model wrapper, array conversions and output handling.
+
+#include <articulus/algorithm/derivative_workspace.hpp>
+#include <articulus/articulus.hpp>
+
+#include <nanobind/nanobind.h>
+#include <nanobind/ndarray.h>
+#include <nanobind/stl/optional.h>
+#include <nanobind/stl/pair.h>
+#include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
+#include <nanobind/stl/unique_ptr.h>
+#include <nanobind/stl/vector.h>
+
+#include <cstddef>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace articulus_py
+{
+
+    namespace nb = nanobind;
+    using namespace nb::literals;
+
+    // Read-only, C-contiguous, host inputs (other dtypes and layouts are converted).
+    template <class T>
+    using In1 = nb::ndarray<const T, nb::ndim<1>, nb::device::cpu, nb::c_contig>;
+    template <class T>
+    using In2 = nb::ndarray<const T, nb::ndim<2>, nb::device::cpu, nb::c_contig>;
+    // Writable outputs of an `out=` argument (never converted: the caller's buffer is written).
+    template <class T> using Out1 = nb::ndarray<T, nb::ndim<1>, nb::device::cpu, nb::c_contig>;
+    template <class T> using Out2C = nb::ndarray<T, nb::ndim<2>, nb::device::cpu, nb::c_contig>;
+    template <class T> using Out2F = nb::ndarray<T, nb::ndim<2>, nb::device::cpu, nb::f_contig>;
+    template <class T> using Out3C = nb::ndarray<T, nb::ndim<3>, nb::device::cpu, nb::c_contig>;
+
+    // The Python `Model`: the C++ model plus the default workspaces used when a call does not
+    // pass one. Any structural change drops them (a workspace is sized for its model).
+    template <class T> struct PyModel
+    {
+        articulus::Model<T> model;
+        std::unique_ptr<articulus::Workspace<T>> workspace;
+        std::unique_ptr<articulus::DerivativeWorkspace<T>> derivatives;
+
+        PyModel() = default;
+        explicit PyModel(articulus::Model<T> value) : model(std::move(value)) { }
+        PyModel(const PyModel&) = delete;
+        PyModel& operator=(const PyModel&) = delete;
+
+        void invalidate()
+        {
+            workspace.reset();
+            derivatives.reset();
+        }
+
+        articulus::Workspace<T>& default_workspace()
+        {
+            if (!workspace) {
+                workspace = std::make_unique<articulus::Workspace<T>>(model);
+            }
+            return *workspace;
+        }
+
+        articulus::DerivativeWorkspace<T>& default_derivatives()
+        {
+            if (!derivatives) {
+                derivatives = std::make_unique<articulus::DerivativeWorkspace<T>>(model);
+            }
+            return *derivatives;
+        }
+    };
+
+    // The Python `Workspace`: scratch for one model, for callers that need their own (one per
+    // thread) or want to control allocation. It keeps the model alive.
+    template <class T> struct PyWorkspace
+    {
+        articulus::Workspace<T> workspace;
+        articulus::DerivativeWorkspace<T> derivatives;
+        explicit PyWorkspace(PyModel<T>& model) : workspace(model.model), derivatives(model.model) { }
+        PyWorkspace(const PyWorkspace&) = delete;
+        PyWorkspace& operator=(const PyWorkspace&) = delete;
+    };
+
+    template <class T>
+    articulus::Workspace<T>& pick_workspace(PyModel<T>& model, PyWorkspace<T>* workspace)
+    {
+        return workspace != nullptr ? workspace->workspace : model.default_workspace();
+    }
+
+    template <class T>
+    articulus::DerivativeWorkspace<T>& pick_derivatives(PyModel<T>& model, PyWorkspace<T>* workspace)
+    {
+        return workspace != nullptr ? workspace->derivatives : model.default_derivatives();
+    }
+
+    // Runs native code that touches no Python object. With `release_gil` the GIL is released around it,
+    // so other Python threads run meanwhile. `mutex` serializes concurrent use of one batch object: it
+    // is taken only after the GIL is released, so a thread waiting for it never holds the GIL that the
+    // running thread needs to finish (no deadlock). Exceptions propagate after the GIL is reacquired.
+    template <class Function> void run_native(std::mutex& mutex, bool release_gil, Function&& function)
+    {
+        if (release_gil) {
+            nb::gil_scoped_release release;
+            std::lock_guard<std::mutex> lock(mutex);
+            function();
+        } else {
+            std::lock_guard<std::mutex> lock(mutex);
+            function();
+        }
+    }
+
+    inline void require(bool condition, const std::string& message)
+    {
+        if (!condition) {
+            throw nb::value_error(message.c_str());
+        }
+    }
+
+    template <class Array>
+    void check_size(const Array& array, std::size_t expected, const char* name)
+    {
+        require(array.size() == expected,
+            std::string(name) + " has " + std::to_string(array.size()) + " elements, expected "
+                + std::to_string(expected));
+    }
+
+    // Owns a heap buffer for a returned array.
+    template <class T> struct Owned
+    {
+        std::vector<T>* storage { };
+        nb::capsule owner;
+        explicit Owned(std::size_t count) : storage(new std::vector<T>(count))
+        {
+            owner = nb::capsule(storage, [](void* pointer) noexcept {
+                delete static_cast<std::vector<T>*>(pointer);
+            });
+        }
+        T* data() { return storage->data(); }
+    };
+
+    template <class T>
+    nb::object make_vector(Owned<T>& buffer, std::size_t n)
+    {
+        return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<1>>(buffer.data(), { n }, buffer.owner));
+    }
+
+    inline nb::object make_bool_vector(const std::vector<std::uint8_t>& values)
+    {
+        bool* data = new bool[values.size() == 0 ? 1 : values.size()];
+        for (std::size_t i = 0; i < values.size(); ++i) {
+            data[i] = values[i] != 0;
+        }
+        nb::capsule owner(data, [](void* pointer) noexcept { delete[] static_cast<bool*>(pointer); });
+        return nb::cast(nb::ndarray<nb::numpy, bool, nb::ndim<1>>(data, { values.size() }, owner));
+    }
+
+    // Matrix stored row-major (`out[row * cols + col]`) or column-major.
+    template <class T>
+    nb::object make_matrix(Owned<T>& buffer, std::size_t rows, std::size_t cols, bool column_major)
+    {
+        const std::int64_t row_stride = column_major ? 1 : static_cast<std::int64_t>(cols);
+        const std::int64_t col_stride = column_major ? static_cast<std::int64_t>(rows) : 1;
+        return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<2>>(
+            buffer.data(), { rows, cols }, buffer.owner, { row_stride, col_stride }));
+    }
+
+    // A view of `buffer` with arbitrary (element) strides, used to present the library's
+    // batch-last layouts as numpy arrays without copying.
+    template <class T>
+    nb::object make_strided3(Owned<T>& buffer, std::size_t a, std::size_t b, std::size_t c,
+        std::int64_t stride_a, std::int64_t stride_b, std::int64_t stride_c)
+    {
+        return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(
+            buffer.data(), { a, b, c }, buffer.owner, { stride_a, stride_b, stride_c }));
+    }
+
+    template <class T>
+    nb::object make_tensor(Owned<T>& buffer, std::size_t a, std::size_t b, std::size_t c)
+    {
+        return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(buffer.data(), { a, b, c },
+            buffer.owner,
+            { static_cast<std::int64_t>(b * c), static_cast<std::int64_t>(c), 1 }));
+    }
+
+    // An output array: the caller's `out=` buffer (checked) or a new one. `Array` fixes the layout
+    // (Out1 / Out2C / Out2F / Out3C).
+    template <class T, class Array> struct Output
+    {
+        nb::object object;
+        T* data { };
+        std::unique_ptr<Owned<T>> fresh;
+
+        // `shape` is the expected shape; `column_major` selects the layout of a fresh 2-D array.
+        Output(const nb::object& out, std::vector<std::size_t> shape, const char* name,
+            bool column_major = false)
+        {
+            std::size_t count = 1;
+            for (const std::size_t extent : shape) {
+                count *= extent;
+            }
+            if (out.is_none()) {
+                fresh = std::make_unique<Owned<T>>(count);
+                data = fresh->data();
+                if (shape.size() == 1) {
+                    object = make_vector(*fresh, shape[0]);
+                } else if (shape.size() == 2) {
+                    object = make_matrix(*fresh, shape[0], shape[1], column_major);
+                } else {
+                    object = make_tensor(*fresh, shape[0], shape[1], shape[2]);
+                }
+                return;
+            }
+            Array array;
+            try {
+                array = nb::cast<Array>(out, false);
+            } catch (const nb::cast_error&) {
+                throw nb::value_error((std::string(name)
+                    + " must be a writable, contiguous array of the model's dtype and layout")
+                                          .c_str());
+            }
+            require(array.ndim() == shape.size(), std::string(name) + " has the wrong rank");
+            for (std::size_t axis = 0; axis < shape.size(); ++axis) {
+                require(array.shape(axis) == shape[axis],
+                    std::string(name) + " has the wrong shape");
+            }
+            data = array.data();
+            object = out;
+        }
+    };
+
+    template <class T> Output<T, Out1<T>> vector_output(const nb::object& out, std::size_t n,
+        const char* name = "out")
+    {
+        return Output<T, Out1<T>>(out, { n }, name);
+    }
+
+    // 2-D C-order output.
+    template <class T>
+    Output<T, Out2C<T>> matrix_output(
+        const nb::object& out, std::size_t rows, std::size_t cols, const char* name = "out")
+    {
+        return Output<T, Out2C<T>>(out, { rows, cols }, name, false);
+    }
+
+    // 2-D Fortran-order output (`out[row + rows * col]`), the layout of the library's Jacobians.
+    template <class T>
+    Output<T, Out2F<T>> jacobian_output(
+        const nb::object& out, std::size_t rows, std::size_t cols, const char* name = "out")
+    {
+        return Output<T, Out2F<T>>(out, { rows, cols }, name, true);
+    }
+
+    template <class T>
+    Output<T, Out3C<T>> tensor_output(const nb::object& out, std::size_t a, std::size_t b,
+        std::size_t c, const char* name = "out")
+    {
+        return Output<T, Out3C<T>>(out, { a, b, c }, name);
+    }
+
+    // ---- small geometry conversions ------------------------------------------------------
+
+    template <class T> articulus::Vec3<T> to_vec3(const In1<T>& value, const char* name)
+    {
+        check_size(value, 3, name);
+        return { value.data()[0], value.data()[1], value.data()[2] };
+    }
+
+    // A pose from a 4 x 4 (or 3 x 4) homogeneous matrix, row-major.
+    template <class T> articulus::SE3<T> to_se3(const In2<T>& value, const char* name)
+    {
+        require(value.shape(1) == 4 && (value.shape(0) == 4 || value.shape(0) == 3),
+            std::string(name) + " must be a 4x4 (or 3x4) homogeneous matrix");
+        const T* m = value.data();
+        return { articulus::SO3<T>(articulus::Mat3<T> { m[0], m[1], m[2], m[4], m[5], m[6], m[8],
+                     m[9], m[10] }),
+            { m[3], m[7], m[11] } };
+    }
+
+    template <class T> void write_se3(const articulus::SE3<T>& pose, T* out)
+    {
+        const auto& r = pose.rotation.matrix();
+        out[0] = r(0, 0);
+        out[1] = r(0, 1);
+        out[2] = r(0, 2);
+        out[3] = pose.translation.x;
+        out[4] = r(1, 0);
+        out[5] = r(1, 1);
+        out[6] = r(1, 2);
+        out[7] = pose.translation.y;
+        out[8] = r(2, 0);
+        out[9] = r(2, 1);
+        out[10] = r(2, 2);
+        out[11] = pose.translation.z;
+        out[12] = 0;
+        out[13] = 0;
+        out[14] = 0;
+        out[15] = 1;
+    }
+
+    inline articulus::ReferenceFrame to_reference(const std::string& name)
+    {
+        if (name == "local") {
+            return articulus::ReferenceFrame::Local;
+        }
+        if (name == "local_world_aligned") {
+            return articulus::ReferenceFrame::LocalWorldAligned;
+        }
+        if (name == "world") {
+            return articulus::ReferenceFrame::World;
+        }
+        throw nb::value_error("reference must be 'local', 'local_world_aligned' or 'world'");
+    }
+
+} // namespace articulus_py

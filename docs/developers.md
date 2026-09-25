@@ -462,6 +462,18 @@ columns are added, scaled, to the source's column. The code is in
 `algorithm/detail/core/{center_of_mass,jacobian_time_derivative}.hpp`; see the guide
 (`docs/algorithms_math`, "Center of mass and Jacobian time derivatives") for the derivations.
 
+### 5.6 Python bindings
+
+The nanobind bindings in `python/` wrap the public scalar, packed-SIMD and CUDA APIs (not the detail core) and add
+nothing to the mathematics: a binding validates array sizes, calls the same function the C++ users call, and
+returns numpy arrays. The Python `Model` is the C++ model plus lazily created default workspaces that are
+dropped when the model changes; batch functions use the SIMD workspace's own coordinate-major layout (the batch is the last numpy
+axis), reading inputs in place and returning views of the output buffers. Every algorithm exposed in C++ should get a Python binding and a pytest check (an identity or a finite
+difference) in the same change; see `docs/python.md`. The CUDA extension (`articulus._cuda`) is separate so that a
+base install never needs CUDA; it shares the `Model` type with `_core` through nanobind's type registry and links a
+copy of the CUDA backend compiled with runtime validation (the production backend does not validate). Types that
+the two extensions define privately must have distinct names (nanobind registers them by type name).
+
 ## 6. Why the implementation is shaped this way
 
 This section records the alternatives that are tempting but intentionally not

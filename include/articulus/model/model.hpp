@@ -657,6 +657,17 @@ namespace articulus
         }
 
         // clang-format off
+        /** @brief Name of a registered frame. @throws std::out_of_range For an invalid index. */
+        // clang-format on
+        const std::string& frame_name(int frame) const
+        {
+            if (frame < 0 || frame >= num_frames()) {
+                throw std::out_of_range("Articulus frame index is not valid");
+            }
+            return frame_names_[static_cast<std::size_t>(frame)];
+        }
+
+        // clang-format off
         /** @brief Find a registered frame index by unique name. */
         // clang-format on
         int frame_index(const std::string& name) const

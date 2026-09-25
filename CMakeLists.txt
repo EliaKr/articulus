@@ -4,6 +4,7 @@ project(articulus VERSION 0.1.0 LANGUAGES CXX)
 
 option(ARTICULUS_BUILD_TESTS "Build Articulus tests" ON)
 option(ARTICULUS_BUILD_URDF "Build the optional TinyXML2 URDF loader" ON)
+option(ARTICULUS_BUILD_PYTHON "Build the nanobind Python bindings (module articulus._core)" OFF)
 option(ARTICULUS_BUILD_PINOCCHIO_TESTS "Build optional Pinocchio comparison tests" OFF)
 option(ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS
     "Add optional single-robot Pinocchio rows and simulation comparison benchmark" OFF)
@@ -76,6 +77,11 @@ set(ARTICULUS_SLEEF_LIBRARY "" CACHE FILEPATH
 set(ARTICULUS_SLEEF_GIT_REPOSITORY
     "https://github.com/shibatch/sleef.git" CACHE STRING "SLEEF repository")
 set(ARTICULUS_SLEEF_GIT_TAG "3.7" CACHE STRING "SLEEF git tag")
+
+if(ARTICULUS_BUILD_PYTHON)
+    # The extension module links the static URDF and SIMD-math archives.
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ArticulusOptimization.cmake")
 articulus_configure_release_optimization_flags()
@@ -288,6 +294,10 @@ if(ARTICULUS_BUILD_CUDA)
     target_compile_options(articulus_cuda PUBLIC
         $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
     target_link_libraries(articulus_cuda PUBLIC articulus CUDA::cudart)
+endif()
+
+if(ARTICULUS_BUILD_PYTHON)
+    add_subdirectory(python)
 endif()
 
 if(ARTICULUS_BUILD_BENCHMARKS)

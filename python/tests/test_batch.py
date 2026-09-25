@@ -1,0 +1,223 @@
+import numpy as np
+import pytest
+
+import articulus as arti
+import articulus.batch as batch
+from conftest import TREES, make_tree
+
+
+def states(model, count, seed=0):
+    """q (nq, count), v and a (nv, count): the batch is the last axis."""
+    rng = np.random.default_rng(seed)
+    q = np.stack([arti.random_configuration(model, seed=seed * 1000 + i) for i in range(count)], axis=1)
+    return q, rng.uniform(-1, 1, (model.nv, count)), rng.uniform(-1, 1, (model.nv, count))
+
+
+def per_robot(function, *arrays):
+    """Apply a scalar function to every robot (last axis) and stack the results on a last axis."""
+    return np.stack([function(*(a[..., i] for a in arrays)) for i in range(arrays[0].shape[-1])], axis=-1)
+
+
+# Every tree at one batch size (a partial trailing pack), and one tree at the pack-boundary sizes.
+CASES = [(seed, floating, mimic, 5) for seed, floating, mimic in TREES] + [
+    (2, True, True, count) for count in (1, 4, 8, 13)]
+
+
+@pytest.mark.parametrize("seed,floating,mimic,count", CASES)
+def test_batch_matches_scalar(seed, floating, mimic, count):
+    model = make_tree(seed, floating, mimic)
+    ws = batch.BatchWorkspace(model, count)
+    q, v, a = states(model, count, seed)
+    last = model.num_bodies - 1
+    tol = dict(rtol=1e-9, atol=1e-9)
+
+    np.testing.assert_allclose(batch.forward_kinematics(ws, q), per_robot(lambda x: arti.forward_kinematics(model, x), q), **tol)
+    for reference in (arti.ReferenceFrame.LOCAL, arti.ReferenceFrame.WORLD):
+        np.testing.assert_allclose(batch.forward_velocities(ws, q, v, reference),
+                                   per_robot(lambda x, y: arti.forward_velocities(model, x, y, reference), q, v), **tol)
+        np.testing.assert_allclose(batch.forward_accelerations(ws, q, v, a, reference),
+                                   per_robot(lambda x, y, z: arti.forward_accelerations(model, x, y, z, reference), q, v, a), **tol)
+        np.testing.assert_allclose(batch.body_jacobian(ws, q, last, reference),
+                                   per_robot(lambda x: arti.body_jacobian(model, x, last, reference), q), **tol)
+        np.testing.assert_allclose(batch.frame_jacobian(ws, q, 0, reference),
+                                   per_robot(lambda x: arti.frame_jacobian(model, x, 0, reference), q), **tol)
+        np.testing.assert_allclose(batch.body_jacobian_time_derivative(ws, q, v, last, reference),
+                                   per_robot(lambda x, y: arti.body_jacobian_time_derivative(model, x, y, last, reference), q, v), **tol)
+        np.testing.assert_allclose(batch.frame_jacobian_time_derivative(ws, q, v, 0, reference),
+                                   per_robot(lambda x, y: arti.frame_jacobian_time_derivative(model, x, y, 0, reference), q, v), **tol)
+
+    np.testing.assert_allclose(batch.center_of_mass(ws, q), per_robot(lambda x: arti.center_of_mass(model, x), q), **tol)
+    c, vc, ac = batch.center_of_mass(ws, q, v, a)
+    scalar = [arti.center_of_mass(model, q[:, i], v[:, i], a[:, i]) for i in range(count)]
+    for k, value in enumerate((c, vc, ac)):
+        np.testing.assert_allclose(value, np.stack([s[k] for s in scalar], axis=-1), **tol)
+    assert len(batch.center_of_mass(ws, q, v)) == 2
+    np.testing.assert_allclose(batch.center_of_mass_jacobian(ws, q), per_robot(lambda x: arti.center_of_mass_jacobian(model, x), q), **tol)
+    np.testing.assert_allclose(batch.center_of_mass_jacobian_time_derivative(ws, q, v),
+                               per_robot(lambda x, y: arti.center_of_mass_jacobian_time_derivative(model, x, y), q, v), **tol)
+
+    tau = batch.rnea(ws, q, v, a)
+    np.testing.assert_allclose(tau, per_robot(lambda x, y, z: arti.rnea(model, x, y, z), q, v, a), **tol)
+    np.testing.assert_allclose(batch.aba(ws, q, v, tau), a, atol=1e-8)
+    np.testing.assert_allclose(batch.crba(ws, q), per_robot(lambda x: arti.crba(model, x), q), **tol)
+    np.testing.assert_allclose(batch.mass_matrix_inverse(ws, q), per_robot(lambda x: arti.mass_matrix_inverse(model, x), q), **tol)
+    dq, dv = batch.rnea_derivatives(ws, q, v, a)
+    sdq = [arti.rnea_derivatives(model, q[:, i], v[:, i], a[:, i]) for i in range(count)]
+    np.testing.assert_allclose(dq, np.stack([s[0] for s in sdq], axis=-1), **tol)
+    np.testing.assert_allclose(dv, np.stack([s[1] for s in sdq], axis=-1), **tol)
+    ddq, ddv, ddtau, acc = batch.aba_derivatives(ws, q, v, tau)
+    sd = [arti.aba_derivatives(model, q[:, i], v[:, i], tau[:, i]) for i in range(count)]
+    for got, k in ((ddq, 0), (ddv, 1), (ddtau, 2), (acc, 3)):
+        np.testing.assert_allclose(got, np.stack([s[k] for s in sd], axis=-1), **tol)
+
+    forces = np.random.default_rng(seed).uniform(-1, 1, (model.num_bodies, 6, count))
+    tau_ext = batch.rnea(ws, q, v, a, external_forces=forces)
+    np.testing.assert_allclose(tau_ext, per_robot(lambda x, y, z, f: arti.rnea(model, x, y, z, external_forces=f), q, v, a, forces), **tol)
+    np.testing.assert_allclose(batch.aba(ws, q, v, tau_ext, external_forces=forces), a, atol=1e-8)
+
+
+def test_native_layout_is_used_in_place():
+    model = make_tree(3, floating=True)
+    ws = batch.BatchWorkspace(model, 6)
+    q, v, a = states(model, 6)
+    assert q.flags["C_CONTIGUOUS"] and q.shape == (model.nq, 6)
+    reference = batch.rnea(ws, q, v, a)
+    # A robot-major (batch, dim) array is a transposed, non-contiguous view: it is converted, not misread.
+    np.testing.assert_allclose(batch.rnea(ws, np.ascontiguousarray(q.T).T, v, a), reference)
+    np.testing.assert_allclose(batch.rnea(ws, q, np.asfortranarray(v), a), reference)
+    # Outputs are views of the library's buffers: the matrices are (n, n, batch), the Jacobians (rows, cols, batch).
+    assert batch.crba(ws, q).shape == (model.nv, model.nv, 6)
+    assert batch.body_jacobian(ws, q, 1).shape == (6, model.nv, 6)
+    assert batch.forward_velocities(ws, q, v).shape == (model.num_bodies, 6, 6)
+    assert batch.center_of_mass(ws, q).shape == (3, 6)
+    assert batch.forward_kinematics(ws, q).shape == (model.num_bodies, 4, 4, 6)
+    with pytest.raises(ValueError, match="batch is the last axis"):
+        batch.rnea(ws, q.T.copy(), v, a)  # (batch, nq) is not accepted
+
+
+def test_batch_cached_jacobians_and_derivatives():
+    model = make_tree(2, floating=True, mimic=True)
+    count = 7
+    ws = batch.BatchWorkspace(model, count)
+    q, v, a = states(model, count, 2)
+    last = model.num_bodies - 1
+    tol = dict(rtol=1e-9, atol=1e-9)
+
+    # Cached-state queries need their state.
+    with pytest.raises(RuntimeError):
+        batch.body_jacobian(ws, last)
+    with pytest.raises(RuntimeError):
+        batch.compute_jacobians(ws)
+    assert not ws.has_body_poses and not ws.has_jacobians and not ws.has_jacobian_rates
+
+    batch.forward_kinematics(ws, q)
+    assert ws.has_body_poses and not ws.has_jacobians
+    direct = batch.body_jacobian(ws, last)                      # from the cached poses, no joint cache
+    batch.compute_jacobians(ws)
+    assert ws.has_jacobians
+    for reference in (arti.ReferenceFrame.LOCAL, arti.ReferenceFrame.WORLD, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED):
+        expected = per_robot(lambda x: arti.body_jacobian(model, x, last, reference), q)
+        np.testing.assert_allclose(batch.body_jacobian(ws, last, reference), expected, **tol)
+        np.testing.assert_allclose(batch.frame_jacobian(ws, 0, reference),
+                                   per_robot(lambda x: arti.frame_jacobian(model, x, 0, reference), q), **tol)
+    np.testing.assert_allclose(direct, batch.body_jacobian(ws, last), **tol)
+    np.testing.assert_allclose(batch.center_of_mass_jacobian(ws), per_robot(lambda x: arti.center_of_mass_jacobian(model, x), q), **tol)
+    batch.compute_jacobians(ws, q)                              # the q overload computes the poses too
+    assert ws.has_jacobians
+
+    # Time derivatives: poses alone are not enough.
+    with pytest.raises(RuntimeError):
+        batch.body_jacobian_time_derivative(ws, last)
+    batch.forward_velocities(ws, q, v)
+    assert ws.has_body_velocities and not ws.has_jacobian_rates
+    uncached = batch.body_jacobian_time_derivative(ws, last)    # from poses and velocities
+    batch.compute_jacobians_time_derivative(ws)
+    assert ws.has_jacobians and ws.has_jacobian_rates
+    for reference in (arti.ReferenceFrame.LOCAL, arti.ReferenceFrame.WORLD, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED):
+        np.testing.assert_allclose(batch.body_jacobian_time_derivative(ws, last, reference),
+                                   per_robot(lambda x, y: arti.body_jacobian_time_derivative(model, x, y, last, reference), q, v), **tol)
+        np.testing.assert_allclose(batch.frame_jacobian_time_derivative(ws, 0, reference),
+                                   per_robot(lambda x, y: arti.frame_jacobian_time_derivative(model, x, y, 0, reference), q, v), **tol)
+    np.testing.assert_allclose(uncached, batch.body_jacobian_time_derivative(ws, last), **tol)
+    np.testing.assert_allclose(batch.center_of_mass_jacobian_time_derivative(ws),
+                               per_robot(lambda x, y: arti.center_of_mass_jacobian_time_derivative(model, x, y), q, v), **tol)
+
+    # New velocities invalidate the caches: the next query uses them, not the stale rates.
+    v2 = -0.5 * v
+    batch.forward_velocities(ws, q, v2)
+    assert not ws.has_jacobian_rates
+    np.testing.assert_allclose(batch.body_jacobian_time_derivative(ws, last),
+                               per_robot(lambda x, y: arti.body_jacobian_time_derivative(model, x, y, last), q, v2), **tol)
+    batch.compute_jacobians_time_derivative(ws, q, v2)          # the (q, v) overload
+    assert ws.has_jacobian_rates
+    np.testing.assert_allclose(batch.frame_jacobian_time_derivative(ws, 0),
+                               per_robot(lambda x, y: arti.frame_jacobian_time_derivative(model, x, y, 0), q, v2), **tol)
+
+
+def test_batch_configuration_operations():
+    model = make_tree(3, floating=True, mimic=False)
+    count = 6
+    ws = batch.BatchWorkspace(model, count)
+    q, v, _ = states(model, count)
+    q1 = np.stack([arti.random_configuration(model, seed=100 + i) for i in range(count)], axis=1)
+    np.testing.assert_allclose(batch.integrate(ws, q, v, 0.01), per_robot(lambda x, y: arti.integrate(model, x, y, 0.01), q, v), atol=1e-12)
+    np.testing.assert_allclose(batch.interpolate(ws, q, q1, 0.3), per_robot(lambda x, y: arti.interpolate(model, x, y, 0.3), q, q1), atol=1e-12)
+    np.testing.assert_allclose(batch.distance(ws, q, q1), [arti.distance(model, q[:, i], q1[:, i]) for i in range(count)], atol=1e-12)
+    random = batch.random_configuration(ws, seed=4)
+    assert random.shape == (model.nq, count) and batch.is_configuration_valid(ws, random).all()
+    bad = q.copy()
+    bad[:, 2] *= 3.0
+    valid = batch.is_configuration_valid(ws, bad)
+    assert valid.dtype == bool and not valid[2] and valid[0]
+    np.testing.assert_array_equal(batch.random_configuration(ws, seed=4), random)
+
+
+def test_batch_float32_and_threads():
+    model = make_tree(2, floating=True, mimic=True).to_float32()
+    ws = batch.BatchWorkspace32(model, 10, threads=2)
+    assert ws.batch_size == 10 and ws.simd_width >= 1
+    q = np.stack([arti.random_configuration(model, seed=i) for i in range(10)], axis=1)
+    v = np.random.default_rng(1).uniform(-1, 1, (model.nv, 10)).astype(np.float32)
+    a = np.zeros_like(v)
+    tau = batch.rnea(ws, q, v, a)
+    assert tau.dtype == np.float32 and tau.shape == (model.nv, 10)
+    reference = per_robot(lambda x, y, z: arti.rnea(model, x, y, z), q, v, a)
+    np.testing.assert_allclose(tau, reference, rtol=1e-4, atol=1e-4)
+    # float64 arrays are converted for a float32 batch.
+    np.testing.assert_allclose(batch.rnea(ws, q.astype(np.float64), v.astype(np.float64), a.astype(np.float64)), tau, rtol=1e-5, atol=1e-5)
+
+
+def test_batch_validation():
+    model = make_tree(1, mimic=False)
+    ws = batch.BatchWorkspace(model, 4)
+    q, v, a = states(model, 4)
+    with pytest.raises(ValueError, match="q must have shape"):
+        batch.rnea(ws, q[:, :3], v, a)
+    with pytest.raises(ValueError, match="v must have shape"):
+        batch.rnea(ws, q, v[:-1], a)
+    with pytest.raises(ValueError):
+        batch.rnea(ws, q, v, a, external_forces=np.zeros((model.num_bodies, 5, 4)))
+    with pytest.raises(ValueError):
+        batch.center_of_mass(ws, q, a=a)
+    with pytest.raises(ValueError):
+        batch.BatchWorkspace(model, -1)
+    with pytest.raises(Exception):
+        batch.body_jacobian(ws, q, 99)
+    empty = batch.BatchWorkspace(model, 0)
+    assert batch.rnea(empty, np.empty((model.nq, 0)), np.empty((model.nv, 0)), np.empty((model.nv, 0))).shape == (model.nv, 0)
+
+
+def test_batch_keeps_the_model_alive():
+    ws = batch.BatchWorkspace(make_tree(1), 3)  # the temporary model must survive inside the workspace
+    import gc
+    gc.collect()
+    q = np.stack([arti.neutral(make_tree(1)) for _ in range(3)], axis=1)
+    assert batch.forward_kinematics(ws, q).shape[-1] == 3
+
+
+def test_batch_on_a_real_robot(go2_path):
+    model = arti.load_urdf(go2_path, free_floating_base=True)
+    ws = batch.BatchWorkspace(model, 32)
+    q, v, a = states(model, 32)
+    tau = batch.rnea(ws, q, v, a)
+    np.testing.assert_allclose(batch.aba(ws, q, v, tau), a, atol=1e-7)

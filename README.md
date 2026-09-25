@@ -33,6 +33,8 @@ The current implementation supports:
 - batched CUDA forward kinematics, body/frame velocities and accelerations,
   Jacobians, RNEA, ABA, and manifold configuration algorithms;
 - an optional TinyXML2-based URDF loader;
+- Python bindings (nanobind, numpy) for the scalar, packed-SIMD batch and (optionally) CUDA batch algorithms,
+  `float64` and `float32`, installable with `pip install .` (see `docs/python.md`);
 - optional Pinocchio comparison tests using either a pre-built or fetched
   Pinocchio reference build.
 
