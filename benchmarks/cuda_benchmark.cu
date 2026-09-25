@@ -583,6 +583,183 @@ namespace
                 },
                 options.warmup, options.iterations),
             0.0);
+
+        // Center of mass and the Jacobian time derivatives. The "compute" rows discard the cached
+        // poses and velocities first so the kinematics are included, like the Jacobian rows above.
+        const std::size_t robots = static_cast<std::size_t>(options.robots);
+        const std::size_t nv = static_cast<std::size_t>(host_model.nv());
+        std::vector<T> com_host(3 * robots), vcom_host(3 * robots), acom_host(3 * robots);
+        std::vector<T> com_jacobian(3 * nv * robots), com_derivative(3 * nv * robots),
+            jacobian_derivative(6 * nv * robots);
+        const auto vector_checksum = [&](const std::vector<T>& values) {
+            return static_cast<double>(values[0] + values[robots] + values[2 * robots]);
+        };
+        const auto matrix_first_robot_checksum = [&](const std::vector<T>& values) {
+            double sum = 0.0;
+            for (std::size_t entry = 0; entry < values.size() / robots; ++entry) {
+                const double x = static_cast<double>(values[entry * robots]);
+                sum += x + x * x;
+            }
+            return sum;
+        };
+        benchmark_operation(
+            options, "COM",
+            [&] {
+                batch.invalidate_body_state();
+                articulus::cuda::center_of_mass(device_model, batch);
+            },
+            [&] {
+                batch.upload_state(source);
+                articulus::cuda::center_of_mass(device_model, batch);
+                batch.download_center_of_mass(com_host);
+            },
+            [&] {
+                batch.download_center_of_mass(com_host);
+                return vector_checksum(com_host);
+            });
+        benchmark_operation(
+            options, "COM-state",
+            [&] {
+                batch.invalidate_body_state();
+                articulus::cuda::center_of_mass_acceleration(device_model, batch);
+            },
+            [&] {
+                batch.upload_state(source);
+                articulus::cuda::center_of_mass_acceleration(device_model, batch);
+                batch.download_center_of_mass(com_host);
+                batch.download_center_of_mass_velocity(vcom_host);
+                batch.download_center_of_mass_acceleration(acom_host);
+            },
+            [&] {
+                batch.download_center_of_mass(com_host);
+                batch.download_center_of_mass_velocity(vcom_host);
+                batch.download_center_of_mass_acceleration(acom_host);
+                return vector_checksum(com_host) + vector_checksum(vcom_host)
+                    + vector_checksum(acom_host);
+            });
+        benchmark_operation(
+            options, "COM-Jac",
+            [&] {
+                batch.invalidate_body_state();
+                articulus::cuda::center_of_mass_jacobian(device_model, batch);
+            },
+            [&] {
+                batch.upload_state(source);
+                articulus::cuda::center_of_mass_jacobian(device_model, batch);
+                batch.download_center_of_mass_jacobian(com_jacobian);
+            },
+            [&] {
+                batch.download_center_of_mass_jacobian(com_jacobian);
+                return matrix_first_robot_checksum(com_jacobian);
+            });
+        benchmark_operation(
+            options, "COM-JacDot",
+            [&] {
+                batch.invalidate_body_state();
+                articulus::cuda::center_of_mass_jacobian_time_derivative(device_model, batch);
+            },
+            [&] {
+                batch.upload_state(source);
+                articulus::cuda::center_of_mass_jacobian_time_derivative(device_model, batch);
+                batch.download_center_of_mass_jacobian_time_derivative(com_derivative);
+            },
+            [&] {
+                batch.download_center_of_mass_jacobian_time_derivative(com_derivative);
+                return matrix_first_robot_checksum(com_derivative);
+            });
+
+        const auto benchmark_body_jacobian_derivative
+            = [&](const char* algorithm, articulus::ReferenceFrame reference) {
+                  benchmark_operation(
+                      options, algorithm,
+                      [&] {
+                          batch.invalidate_body_state();
+                          articulus::cuda::body_jacobian_time_derivative(
+                              device_model, batch, targets.body, reference);
+                      },
+                      [&] {
+                          batch.upload_state(source);
+                          articulus::cuda::body_jacobian_time_derivative(
+                              device_model, batch, targets.body, reference);
+                          batch.download_jacobian_time_derivative(jacobian_derivative);
+                      },
+                      [&] {
+                          batch.download_jacobian_time_derivative(jacobian_derivative);
+                          return matrix_first_robot_checksum(jacobian_derivative);
+                      });
+              };
+        const auto benchmark_frame_jacobian_derivative
+            = [&](const char* algorithm, articulus::ReferenceFrame reference) {
+                  benchmark_operation(
+                      options, algorithm,
+                      [&] {
+                          batch.invalidate_body_state();
+                          articulus::cuda::frame_jacobian_time_derivative(
+                              device_model, batch, targets.frame, reference);
+                      },
+                      [&] {
+                          batch.upload_state(source);
+                          articulus::cuda::frame_jacobian_time_derivative(
+                              device_model, batch, targets.frame, reference);
+                          batch.download_jacobian_time_derivative(jacobian_derivative);
+                      },
+                      [&] {
+                          batch.download_jacobian_time_derivative(jacobian_derivative);
+                          return matrix_first_robot_checksum(jacobian_derivative);
+                      });
+              };
+        benchmark_body_jacobian_derivative("BodyJacDot-L", articulus::ReferenceFrame::Local);
+        benchmark_body_jacobian_derivative(
+            "BodyJacDot-W", articulus::ReferenceFrame::LocalWorldAligned);
+        benchmark_frame_jacobian_derivative("FrameJacDot-L", articulus::ReferenceFrame::Local);
+        benchmark_frame_jacobian_derivative(
+            "FrameJacDot-W", articulus::ReferenceFrame::LocalWorldAligned);
+        benchmark_operation(
+            options, "JacDotTree",
+            [&] {
+                batch.invalidate_body_state();
+                articulus::cuda::compute_jacobians_time_derivative(device_model, batch);
+            },
+            [&] {
+                batch.upload_state(source);
+                articulus::cuda::compute_jacobians_time_derivative(device_model, batch);
+                articulus::cuda::body_jacobian_time_derivative(device_model, batch, targets.body);
+                batch.download_jacobian_time_derivative(jacobian_derivative);
+            },
+            [&] {
+                articulus::cuda::body_jacobian_time_derivative(device_model, batch, targets.body);
+                batch.download_jacobian_time_derivative(jacobian_derivative);
+                return matrix_first_robot_checksum(jacobian_derivative);
+            });
+
+        // "-cached": poses, velocities and both joint caches are valid, so a query only applies the
+        // target-dependent part (see the host rows).
+        batch.invalidate_body_state();
+        articulus::cuda::compute_jacobians_time_derivative(device_model, batch);
+        articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA cached-derivative priming");
+        print_result(options.robots, "compute", "BodyJacDot-L-cached",
+            time_cuda(
+                [&] {
+                    articulus::cuda::body_jacobian_time_derivative(
+                        device_model, batch, targets.body, articulus::ReferenceFrame::Local);
+                },
+                options.warmup, options.iterations),
+            0.0);
+        print_result(options.robots, "compute", "FrameJacDot-L-cached",
+            time_cuda(
+                [&] {
+                    articulus::cuda::frame_jacobian_time_derivative(
+                        device_model, batch, targets.frame, articulus::ReferenceFrame::Local);
+                },
+                options.warmup, options.iterations),
+            0.0);
+        print_result(options.robots, "compute", "COM-JacDot-cached",
+            time_cuda(
+                [&] {
+                    articulus::cuda::center_of_mass_jacobian_time_derivative(device_model, batch);
+                },
+                options.warmup, options.iterations),
+            0.0);
     }
 
     void run_precisions(const Options& options, const char* label,

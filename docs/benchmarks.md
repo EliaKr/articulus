@@ -566,6 +566,118 @@ cache production and are compared only between Articulus backends.
 | Talos / neutral | 319.07 / 1196.24 | 123.51 / 663.48 | 1379.93 / 399.43 | 495.96 / 500.09 | 283.20 / 398.78 | 388.67 | 546.82 / 552.88 | 284.83 / 405.06 | 502.20 | 504.82 / 505.56 | 284.95 / 398.30 | 390.30 | 551.02 / 554.08 | 288.16 / 408.94 | 501.42 |
 <!-- bench:end host-jacobians -->
 
+## Center of mass and Jacobian time derivatives
+
+`articulus_com_benchmark` (scalar CPU, SIMD, Pinocchio) and the matching rows of
+`articulus_cuda_benchmark` time the center of mass and the time derivatives of the Jacobians. They
+were added after the snapshot above, so the tables of this section are filled in by
+`make_tables.py` at the next full run (see "Reproducing"); until then they hold a placeholder.
+The rows are:
+
+| Row | Computes | Inputs |
+|---|---|---|
+| `COM` | COM position | `q` |
+| `COM-state` | COM position, velocity and classical acceleration | `q, v, a` |
+| `COM-Jac` | the `3 x nv` COM Jacobian | `q` |
+| `COM-JacDot` | its time derivative | `q, v` |
+| `BodyJacDot-L` / `-W` | derivative of the target body's Jacobian, `Local` / `LocalWorldAligned` | `q, v` |
+| `FrameJacDot-L` / `-W` | the same for the target frame | `q, v` |
+| `JacDotTree` | poses, velocities and the joint-column caches (`compute_jacobians_time_derivative`) for every joint | `q, v` |
+| `BodyJacDot-L-cached`, `FrameJacDot-L-cached`, `COM-JacDot-cached` | the queries above with the poses, velocities and both joint caches already valid (compute-only) | none |
+
+Like the Jacobian rows, every standard row includes the kinematics (poses, and the velocity pass for
+the derivatives): scalar and SIMD call the `(q, v)` overloads, and CUDA discards the cached body state
+with `Batch::invalidate_body_state()` before each call. The `-cached` rows read the caches that
+`JacDotTree` builds, so compare them only with each other; the cache pays off when several targets are
+queried for the same state (`Body Jdot-L` with kinematics versus cached is tabulated below).
+
+**What the Pinocchio rows are.** Pinocchio has no single-target time-variation call: its `JacDotTree`
+is `computeJointJacobiansTimeVariation` (the whole tree, which also computes the Jacobians), its
+`BodyJacDot` / `FrameJacDot` rows are that plus `getJointJacobianTimeVariation` /
+`getFrameJacobianTimeVariation` (so they include the tree), its `-cached` rows are the getters alone,
+and its `COM-JacDot` is `computeCentroidalMapTimeVariation`, which also computes the angular rows (the
+linear rows are `M` times the COM Jacobian derivative, which is how the two are checked against each
+other). `COM` and `COM-state` use `centerOfMass` without the subtree COMs, and `COM-Jac` uses
+`jacobianCenterOfMass` without them. The benchmark loads the models with `--merge-fixed on`, so the
+total mass (mass welded to the fixed universe is excluded on both sides) and every result agree. The
+checksums of the scalar CPU and Pinocchio rows are computed from the outputs after timing and match
+to the printed precision; use them as a sanity check that the two sides time the same quantity. They
+use a one-robot state, because in the fixed state mode `v` and `a` depend on the batch size.
+
+`--mimic constrain` runs the scalar and SIMD rows with the mimic joints enforced (there is no
+Pinocchio equivalent; its mimic joints are independent joints), and `--free-floating-base on` adds a
+free-flyer base to the assets on every backend.
+
+### Center of mass (host)
+
+<!-- bench:begin host-com -->
+_Not measured in this snapshot: `make_tables.py` fills this table at the next full run._
+<!-- bench:end host-com -->
+
+### COM Jacobian and its derivative (host)
+
+<!-- bench:begin host-com-jacobians -->
+_Not measured in this snapshot: `make_tables.py` fills this table at the next full run._
+<!-- bench:end host-com-jacobians -->
+
+### Jacobian time derivatives (host)
+
+<!-- bench:begin host-jacdot -->
+_Not measured in this snapshot: `make_tables.py` fills this table at the next full run._
+<!-- bench:end host-jacdot -->
+
+### Cached Jacobian derivatives
+
+<!-- bench:begin host-jacdot-cached -->
+_Not measured in this snapshot: `make_tables.py` fills this table at the next full run._
+<!-- bench:end host-jacdot-cached -->
+
+Body Jacobian derivative (local), from `(q, v)` including the kinematics versus with everything cached:
+
+<!-- bench:begin jacobian-derivative-cached -->
+_Not measured in this snapshot: `make_tables.py` fills this table at the next full run._
+<!-- bench:end jacobian-derivative-cached -->
+
+### CUDA double precision
+
+<!-- bench:begin cuda-f64-com -->
+_Not measured in this snapshot: `make_tables.py` fills this table at the next full run._
+<!-- bench:end cuda-f64-com -->
+
+<!-- bench:begin cuda-f64-jacdot -->
+_Not measured in this snapshot: `make_tables.py` fills this table at the next full run._
+<!-- bench:end cuda-f64-jacdot -->
+
+<!-- bench:begin cuda-f64-jacdot-cached -->
+_Not measured in this snapshot: `make_tables.py` fills this table at the next full run._
+<!-- bench:end cuda-f64-jacdot-cached -->
+
+### CUDA single precision
+
+<!-- bench:begin cuda-f32-com -->
+_Not measured in this snapshot: `make_tables.py` fills this table at the next full run._
+<!-- bench:end cuda-f32-com -->
+
+<!-- bench:begin cuda-f32-jacdot -->
+_Not measured in this snapshot: `make_tables.py` fills this table at the next full run._
+<!-- bench:end cuda-f32-jacdot -->
+
+<!-- bench:begin cuda-f32-jacdot-cached -->
+_Not measured in this snapshot: `make_tables.py` fills this table at the next full run._
+<!-- bench:end cuda-f32-jacdot-cached -->
+
+### Speed-ups
+
+Compute-only, in the same `P / S / C64 / C32` notation as the sections below.
+
+<!-- bench:begin speedup-com -->
+_Not measured in this snapshot: `make_tables.py` fills this table at the next full run._
+<!-- bench:end speedup-com -->
+
+<!-- bench:begin speedup-jacdot -->
+_Not measured in this snapshot: `make_tables.py` fills this table at the next full run._
+<!-- bench:end speedup-jacdot -->
+
 ## CUDA results (double precision)
 
 CUDA values use 4096 robots (see "What was measured" above).
@@ -1008,12 +1120,12 @@ scripts/benchmarks/make_tables.py --results bench-results --doc docs/benchmarks.
     --csv docs/benchmarks_data.csv --tex docs/algorithms_math/benchmark_teaser.tex
 ```
 
-`run_benchmarks.sh` writes `bench-results/rep<K>/{rnea,aba,crba,derivatives,kin,cuda}.txt`, plus
+`run_benchmarks.sh` writes `bench-results/rep<K>/{rnea,aba,crba,derivatives,kin,com,cuda}.txt`, plus
 `simulation.txt` (the multi-step simulation benchmark, run afterwards on its own -
 see "What was measured" above) and a `meta.txt` with the git revision, CPU, GPU,
 compiler, the exact arguments and the load average before each repetition. It pins
-each of the six concurrent processes with `taskset` (choose the cores with
-`--cores 'A B C D E F'`, one per process) and refuses nothing about the machine's
+each of the seven concurrent processes with `taskset` (choose the cores with
+`--cores 'A B C D E F G'`, one per process) and refuses nothing about the machine's
 state, so check `meta.txt`: an idle machine, a fixed frequency governor and stable
 GPU clocks matter far more than the number of repetitions.
 `make_tables.py` rewrites only the blocks between `<!-- bench:begin ID -->` and

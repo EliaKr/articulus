@@ -6,7 +6,7 @@
         --tex docs/algorithms_math/benchmark_teaser.tex
 
 `--results` is the directory written by run_benchmarks.sh (rep1/, rep2/, ...; rnea, aba,
-crba, derivatives, kin, cuda and simulation outputs). Every table
+crba, derivatives, kin, com, cuda and simulation outputs). Every table
 cell is the MEDIAN over the repetitions, in nanoseconds per robot. Tables in the document
 live between marker comments, and only what is between them is rewritten:
 
@@ -56,7 +56,7 @@ def parse_results(results):
         sys.exit(f"no rep*/ directories in {results}")
     for rep in reps:
         seen = {}
-        for name in ("rnea", "aba", "crba", "derivatives", "kin", "cuda", "simulation"):
+        for name in ("rnea", "aba", "crba", "derivatives", "kin", "com", "cuda", "simulation"):
             path = os.path.join(rep, f"{name}.txt")
             if not os.path.exists(path):
                 continue
@@ -232,6 +232,24 @@ def build_tables(cells, robot_counts, simulation_only=False):
         tree(), triple("BodyJac-L", "body J-L"), triple("BodyJac-W", "body J-W"),
         triple("FrameJac-L", "frame J-L"), triple("FrameJac-W", "frame J-W"))
 
+    # Center of mass and Jacobian time derivatives (com_benchmark). Skipped when the results
+    # predate that benchmark, so older result directories still produce their tables.
+    have_com = any(key[3] == "COM-state" for key in cells.stats)
+    if have_com:
+        T["host-com"] = concat(triple("COM", "COM"), triple("COM-state", "COM state"))
+        T["host-com-jacobians"] = concat(triple("COM-Jac", "COM J"), triple("COM-JacDot", "COM Jdot"))
+        T["host-jacdot"] = concat(
+            triple("JacDotTree", "tree"), triple("BodyJacDot-L", "body Jdot-L"),
+            triple("BodyJacDot-W", "body Jdot-W"), triple("FrameJacDot-L", "frame Jdot-L"),
+            triple("FrameJacDot-W", "frame Jdot-W"))
+        T["host-jacdot-cached"] = (
+            ["CPU body Jdot-L", "SIMD body Jdot-L", "Pinocchio body Jdot-L",
+             "CPU frame Jdot-L", "SIMD frame Jdot-L", "Pinocchio frame Jdot-L",
+             "CPU COM Jdot", "SIMD COM Jdot"],
+            [lambda r, b=b: c(cells, r, b, "BodyJacDot-L-cached") for b in ("CPU", "SIMD", "Pinocchio")]
+            + [lambda r, b=b: c(cells, r, b, "FrameJacDot-L-cached") for b in ("CPU", "SIMD", "Pinocchio")]
+            + [lambda r, b=b: c(cells, r, b, "COM-JacDot-cached") for b in ("CPU", "SIMD")])
+
     for prec, label in (("CUDA-f64", "f64"), ("CUDA-f32", "f32")):
         def cu(*algos, prec=prec):
             return [lambda r, a=a: ce(cells, r, prec, a) for a in algos]
@@ -244,6 +262,17 @@ def build_tables(cells, robot_counts, simulation_only=False):
         T[f"cuda-{label}-jacobians"] = (
             ["Tree", "Body J-L", "Body J-W", "Frame J-L", "Frame J-W"],
             cu("JacobianTree", "BodyJac-L", "BodyJac-W", "FrameJac-L", "FrameJac-W"))
+        if have_com:
+            T[f"cuda-{label}-com"] = (
+                ["COM", "COM state", "COM J", "COM Jdot"],
+                cu("COM", "COM-state", "COM-Jac", "COM-JacDot"))
+            T[f"cuda-{label}-jacdot"] = (
+                ["Tree", "Body Jdot-L", "Body Jdot-W", "Frame Jdot-L", "Frame Jdot-W"],
+                cu("JacDotTree", "BodyJacDot-L", "BodyJacDot-W", "FrameJacDot-L", "FrameJacDot-W"))
+            T[f"cuda-{label}-jacdot-cached"] = (
+                ["Body Jdot-L cached", "Frame Jdot-L cached", "COM Jdot cached"],
+                [lambda r, a=a: c(cells, r, prec, a)
+                 for a in ("BodyJacDot-L-cached", "FrameJacDot-L-cached", "COM-JacDot-cached")])
 
     for scenario in SIMULATION_SCENARIOS:
         algorithm = f"SE-Euler-{scenario}"
@@ -285,6 +314,15 @@ def build_tables(cells, robot_counts, simulation_only=False):
         [f"Tree {S}", f"Body J-L {S}", f"Body J-W {S}", f"Frame J-L {S}", f"Frame J-W {S}"],
         [psc("JacobianTree", pin_algo="JacobianTreeCached"), psc("BodyJac-L"), psc("BodyJac-W"),
          psc("FrameJac-L"), psc("FrameJac-W")])
+    if have_com:
+        T["speedup-com"] = (
+            [f"COM {S}", f"COM state {S}", f"COM J {S}", f"COM Jdot {S}"],
+            [psc("COM"), psc("COM-state"), psc("COM-Jac"), psc("COM-JacDot")])
+        T["speedup-jacdot"] = (
+            [f"Tree {S}", f"Body Jdot-L {S}", f"Body Jdot-W {S}", f"Frame Jdot-L {S}",
+             f"Frame Jdot-W {S}"],
+            [psc("JacDotTree"), psc("BodyJacDot-L"), psc("BodyJacDot-W"), psc("FrameJacDot-L"),
+             psc("FrameJacDot-W")])
     return T
 
 
@@ -373,6 +411,21 @@ def cached_jacobians(cells):
     header = ["CPU with FK / cached", "SIMD with FK / cached", "CUDA f64 with FK / cached",
               "CUDA f32 with FK / cached"]
     columns = [lambda r, b=b: pair(r, b, "BodyJac-L") for b in ("CPU", "SIMD", "CUDA-f64", "CUDA-f32")]
+    return table(header, columns, cells)
+
+
+# ---------------------------------------------------------------------------- cached derivatives
+def cached_jacobian_derivatives(cells):
+    """Body Jacobian derivative (local) from (q, v) (poses and velocities included) versus with
+    the cached poses, velocities and joint caches."""
+    v = cells.v
+
+    def pair(r, backend, algo):
+        return f"{v(r, backend, algo):.2f} / {v(r, backend, algo + '-cached'):.2f}"
+
+    header = ["CPU with kinematics / cached", "SIMD with kinematics / cached",
+              "CUDA f64 with kinematics / cached", "CUDA f32 with kinematics / cached"]
+    columns = [lambda r, b=b: pair(r, b, "BodyJacDot-L") for b in ("CPU", "SIMD", "CUDA-f64", "CUDA-f32")]
     return table(header, columns, cells)
 
 
@@ -496,6 +549,8 @@ def main():
         blocks["jacobian-cached"] = cached_jacobians(cells)
         blocks["cuda-precision-gain"] = cuda_precision_gain(cells)
         blocks["derivatives-ranges"] = derivative_ranges(cells)
+        if any(key[3] == "COM-state" for key in cells.stats):
+            blocks["jacobian-derivative-cached"] = cached_jacobian_derivatives(cells)
     if cells.missing:
         sys.exit(f"missing measurements ({len(cells.missing)}), e.g. {sorted(cells.missing)[:3]}")
 

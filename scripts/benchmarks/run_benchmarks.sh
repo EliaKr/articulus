@@ -4,14 +4,15 @@
 #   scripts/benchmarks/run_benchmarks.sh --build-dir build --out bench-results [--reps 7]
 #
 # For every repetition it runs the RNEA, ABA, CRBA, analytical-derivatives (RNEA-deriv, Minv,
-# ABA-deriv) and kinematics host benchmarks and the CUDA benchmark (float and double; it
-# times CRBA too), writing bench-results/rep<K>/{rnea,aba,crba,derivatives,kin,cuda}.txt, then the multi-step simulation
+# ABA-deriv), kinematics and center-of-mass / Jacobian-time-derivative host benchmarks and the CUDA
+# benchmark (float and double; it times CRBA and the center-of-mass rows too), writing
+# bench-results/rep<K>/{rnea,aba,crba,derivatives,kin,com,cuda}.txt, then the multi-step simulation
 # benchmark (CPU/CPU-loop/SIMD/Pinocchio rows; the CUDA simulation rows land in the same
 # cuda.txt as the other CUDA rows), writing bench-results/rep<K>/simulation.txt.
 # scripts/benchmarks/make_tables.py turns that directory into docs/benchmarks.md.
 #
 # Each benchmark process is pinned to its own core with taskset (when available) and the
-# six host+CUDA processes of a repetition run concurrently, so a full repetition takes as
+# seven host+CUDA processes of a repetition run concurrently, so a full repetition takes as
 # long as the slowest one; the simulation benchmark runs afterwards on the first core,
 # since a rollout is ~10x more expensive per call than a single RNEA/ABA call and
 # competing with the other four processes for that core would only add noise to it. Use
@@ -21,7 +22,7 @@ set -euo pipefail
 build_dir=""
 out_dir=""
 reps=7
-cores=(1 2 3 4 5 6)
+cores=(1 2 3 4 5 6 7)
 sequential=0
 robots_host=32
 robots_cuda=4096
@@ -38,7 +39,7 @@ state_args=()
 
 usage() {
     sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
-    echo "options: --build-dir DIR --out DIR [--reps N] [--cores 'A B C D E F'] [--sequential]"
+    echo "options: --build-dir DIR --out DIR [--reps N] [--cores 'A B C D E F G'] [--sequential]"
     echo "         [--host-robots N] [--cuda-robots N] [--host-iterations N] [--cuda-iterations N]"
     echo "         [--sim-iterations N] [--cuda-sim-iterations N] [--state fixed|random] [--seed N]"
 }
@@ -116,6 +117,7 @@ for rep in $(seq 1 "$reps"); do
         run_one crba "${cores[0]}" "$dir/crba.txt" "${host_args[@]}"
         run_one derivatives "${cores[0]}" "$dir/derivatives.txt" "${host_args[@]}"
         run_one kinematics "${cores[0]}" "$dir/kin.txt" "${host_args[@]}"
+        run_one com "${cores[0]}" "$dir/com.txt" "${host_args[@]}"
         run_one cuda "${cores[0]}" "$dir/cuda.txt" "${cuda_args[@]}"
     else
         run_one rnea "${cores[0]}" "$dir/rnea.txt" "${host_args[@]}" &
@@ -123,7 +125,8 @@ for rep in $(seq 1 "$reps"); do
         run_one crba "${cores[2]}" "$dir/crba.txt" "${host_args[@]}" &
         run_one derivatives "${cores[3]}" "$dir/derivatives.txt" "${host_args[@]}" &
         run_one kinematics "${cores[4]}" "$dir/kin.txt" "${host_args[@]}" &
-        run_one cuda "${cores[5]}" "$dir/cuda.txt" "${cuda_args[@]}" &
+        run_one com "${cores[5]}" "$dir/com.txt" "${host_args[@]}" &
+        run_one cuda "${cores[6]}" "$dir/cuda.txt" "${cuda_args[@]}" &
         wait
     fi
     # Runs after the parallel group finishes, on its own on core[0]: a
