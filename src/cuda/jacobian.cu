@@ -18,7 +18,8 @@ namespace articulus::cuda
             if (environment >= workspace.batch_size) {
                 return;
             }
-            detail::JacobianContext<T> context { model, workspace, nullptr, environment, false };
+            detail::JacobianContext<T, true> context { model, workspace, nullptr, environment,
+                false };
             articulus::detail::algorithm_core::compute_joint_jacobians(context);
         }
 
@@ -31,7 +32,7 @@ namespace articulus::cuda
             if (environment >= workspace.batch_size) {
                 return;
             }
-            detail::JacobianContext<T> context { model, workspace, q, environment,
+            detail::JacobianContext<T, true> context { model, workspace, q, environment,
                 cached_jacobians };
             if (prepare_path) {
                 const int body

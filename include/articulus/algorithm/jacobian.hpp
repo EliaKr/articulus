@@ -67,6 +67,60 @@
 namespace articulus
 {
 
+    namespace detail
+    {
+
+        template <bool HasMimic, class T>
+        ARTICULUS_FORCEINLINE void compute_joint_jacobians_impl(
+            const ModelView<T>& model, Workspace<T>& workspace)
+        {
+            JacobianContext<T, HasMimic> context { model, nullptr, workspace.Xup.data(),
+                workspace.pose.data(), workspace.joint_jacobian.data(), workspace.has_jacobians() };
+            algorithm_core::compute_joint_jacobians(context);
+        }
+
+        template <class T>
+        ARTICULUS_FORCEINLINE void compute_joint_jacobians(
+            const ModelView<T>& model, Workspace<T>& workspace)
+        {
+            if (model.nmimic > 0) {
+                compute_joint_jacobians_impl<true>(model, workspace);
+            } else {
+                compute_joint_jacobians_impl<false>(model, workspace);
+            }
+        }
+
+        // One target Jacobian. `q` may be null (poses already cached); `path_body >= 0`
+        // first recomputes the transforms on that body's support path from `q`.
+        template <bool HasMimic, class T>
+        void compute_target_jacobian_impl(const ModelView<T>& model, Workspace<T>& workspace,
+            const T* q, int path_body, int target_body, int target_frame, T* output,
+            ReferenceFrame reference)
+        {
+            JacobianContext<T, HasMimic> context { model, q, workspace.Xup.data(),
+                workspace.pose.data(), workspace.joint_jacobian.data(), workspace.has_jacobians() };
+            if (path_body >= 0) {
+                algorithm_core::forward_kinematics_path(context, path_body);
+            }
+            algorithm_core::compute_target_jacobian(
+                context, target_body, target_frame, output, reference);
+        }
+
+        template <class T>
+        void compute_target_jacobian(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+            int path_body, int target_body, int target_frame, T* output, ReferenceFrame reference)
+        {
+            if (model.nmimic > 0) {
+                compute_target_jacobian_impl<true>(
+                    model, workspace, q, path_body, target_body, target_frame, output, reference);
+            } else {
+                compute_target_jacobian_impl<false>(
+                    model, workspace, q, path_body, target_body, target_frame, output, reference);
+            }
+        }
+
+    } // namespace detail
+
     // Compute and cache the world-expressed motion subspace of every joint.
     // Subsequent body/frame Jacobian queries transform only the requested
     // support path.
@@ -95,12 +149,7 @@ namespace articulus
         if (workspace.has_jacobians()) {
             return;
         }
-        detail::with_mimic_dispatch(model, [&](auto mimic) {
-            constexpr bool HasMimic = decltype(mimic)::value;
-            detail::JacobianContext<T, HasMimic> context { model, nullptr, workspace.Xup.data(),
-                workspace.pose.data(), workspace.joint_jacobian.data(), workspace.has_jacobians() };
-            detail::algorithm_core::compute_joint_jacobians(context);
-        });
+        detail::compute_joint_jacobians(model, workspace);
         workspace.mark_jacobians();
     }
 
@@ -179,12 +228,8 @@ namespace articulus
         detail::require_body_poses(workspace, 1);
         detail::require_buffer(output, static_cast<std::size_t>(6) * model.nv, "Jacobian output");
 #endif
-        detail::with_mimic_dispatch(model, [&](auto mimic) {
-            constexpr bool HasMimic = decltype(mimic)::value;
-            detail::JacobianContext<T, HasMimic> context { model, nullptr, workspace.Xup.data(),
-                workspace.pose.data(), workspace.joint_jacobian.data(), workspace.has_jacobians() };
-            detail::algorithm_core::compute_target_jacobian(context, body, -1, output, reference);
-        });
+        detail::compute_target_jacobian(
+            model, workspace, static_cast<const T*>(nullptr), -1, body, -1, output, reference);
     }
 
     // clang-format off
@@ -210,13 +255,7 @@ namespace articulus
         detail::require_buffer(output, static_cast<std::size_t>(6) * model.nv, "Jacobian output");
 #endif
         workspace.invalidate_body_state();
-        detail::with_mimic_dispatch(model, [&](auto mimic) {
-            constexpr bool HasMimic = decltype(mimic)::value;
-            detail::JacobianContext<T, HasMimic> context { model, q, workspace.Xup.data(),
-                workspace.pose.data(), workspace.joint_jacobian.data(), workspace.has_jacobians() };
-            detail::algorithm_core::forward_kinematics_path(context, body);
-            detail::algorithm_core::compute_target_jacobian(context, body, -1, output, reference);
-        });
+        detail::compute_target_jacobian(model, workspace, q, body, body, -1, output, reference);
     }
 
     // clang-format off
@@ -274,12 +313,8 @@ namespace articulus
         detail::require_body_poses(workspace, 1);
         detail::require_buffer(output, static_cast<std::size_t>(6) * model.nv, "Jacobian output");
 #endif
-        detail::with_mimic_dispatch(model, [&](auto mimic) {
-            constexpr bool HasMimic = decltype(mimic)::value;
-            detail::JacobianContext<T, HasMimic> context { model, nullptr, workspace.Xup.data(),
-                workspace.pose.data(), workspace.joint_jacobian.data(), workspace.has_jacobians() };
-            detail::algorithm_core::compute_target_jacobian(context, -1, frame, output, reference);
-        });
+        detail::compute_target_jacobian(
+            model, workspace, static_cast<const T*>(nullptr), -1, -1, frame, output, reference);
     }
 
     // clang-format off
@@ -303,13 +338,7 @@ namespace articulus
 #endif
         workspace.invalidate_body_state();
         const int body = model.frames[frame].parent_body;
-        detail::with_mimic_dispatch(model, [&](auto mimic) {
-            constexpr bool HasMimic = decltype(mimic)::value;
-            detail::JacobianContext<T, HasMimic> context { model, q, workspace.Xup.data(),
-                workspace.pose.data(), workspace.joint_jacobian.data(), workspace.has_jacobians() };
-            detail::algorithm_core::forward_kinematics_path(context, body);
-            detail::algorithm_core::compute_target_jacobian(context, -1, frame, output, reference);
-        });
+        detail::compute_target_jacobian(model, workspace, q, body, -1, frame, output, reference);
     }
 
     // clang-format off

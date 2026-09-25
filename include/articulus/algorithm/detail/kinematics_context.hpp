@@ -12,7 +12,7 @@ namespace articulus::detail
         static constexpr bool has_mimic = HasMimic;
         using value_type = T;
 
-        ModelView<T> model;
+        const ModelView<T>& model;
         const T* q;
         SpatialTransform<T>* xup_data;
         SE3<T>* pose_data;

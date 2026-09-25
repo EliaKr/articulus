@@ -7,7 +7,7 @@ namespace articulus::cuda::detail
 {
 
     // HasMimic == false compiles the mimic branch away for kernels that never see a mimic model.
-    template <class T, bool HasMimic = true> struct KinematicsContext
+    template <class T, bool HasMimic = false> struct KinematicsContext
     {
         using value_type = T;
 

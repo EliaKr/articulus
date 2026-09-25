@@ -27,20 +27,28 @@ namespace articulus
         // external_forces is body-aligned, including the root at index zero. Each
         // force is expressed in the corresponding body frame. A null pointer
         // means that no external forces are applied.
+        template <bool HasMimic, class T>
+        void rnea_impl(const ModelView<T>& model, Workspace<T>& workspace, const T* v, const T* a,
+            const SpatialForce<T>* external_forces, T* tau)
+        {
+            DynamicsContext<T, HasMimic> context { model, v, a, workspace.Xup.data(),
+                workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
+                external_forces, tau };
+            algorithm_core::rnea(context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+        }
+
         template <class T>
         void rnea_unchecked(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
             const T* v, const T* a, const SpatialForce<T>* external_forces, T* tau)
         {
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
-            with_mimic_dispatch(model, [&](auto mimic) {
-                constexpr bool HasMimic = decltype(mimic)::value;
-                DynamicsContext<T, HasMimic> context { model, v, a, workspace.Xup.data(),
-                    workspace.v.data(), workspace.a.data(), workspace.c.data(),
-                    workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
-                    external_forces, tau };
-                algorithm_core::rnea(context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
-            });
+            if (model.nmimic > 0) {
+                rnea_impl<true>(model, workspace, v, a, external_forces, tau);
+            } else {
+                rnea_impl<false>(model, workspace, v, a, external_forces, tau);
+            }
         }
 
     } // namespace detail

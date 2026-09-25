@@ -18,7 +18,7 @@ namespace articulus::detail
         using value_type = T;
         using scalar_type = T;
 
-        ModelView<T> model;
+        const ModelView<T>& model;
         const T* v_input;
         const T* a_input;
         SpatialTransform<T>* xup_data;

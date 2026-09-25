@@ -34,10 +34,10 @@ namespace articulus::detail
         return model.mimic_multiplier[body] * rate[model.v_index[model.mimic_source[body]]];
     }
 
-    // A context opts in with `static constexpr bool has_mimic = true`. The
-    // mimic branches then exist only in the instantiation selected by
-    // with_mimic_dispatch, so models without mimic joints run code that never
-    // tests for them.
+    // A context opts in with `static constexpr bool has_mimic = true`. Backends select the
+    // instantiation once per call (`_impl<HasMimic>` functions and a `nmimic > 0` test), so
+    // models without mimic joints run code that never tests for them; the CUDA kernels shared
+    // by both kinds of model instead test `model.nmimic` at run time (uniform across a warp).
     template <class Context, class = void> struct context_supports_mimic : std::false_type
     {
     };
@@ -59,26 +59,5 @@ namespace articulus::detail
         : std::bool_constant<Context::maps_pairs>
     {
     };
-
-    // Same, keyed on a plain flag (backends whose models are not ModelViews).
-    template <class F> void with_mimic_flag(bool has_mimic, F&& f)
-    {
-        if (has_mimic) {
-            f(std::true_type { });
-        } else {
-            f(std::false_type { });
-        }
-    }
-
-    // Chooses the HasMimic instantiation once per call (not per body). `f`
-    // receives std::true_type or std::false_type.
-    template <class T, class F> void with_mimic_dispatch(const ModelView<T>& model, F&& f)
-    {
-        if (model.nmimic > 0) {
-            f(std::true_type { });
-        } else {
-            f(std::false_type { });
-        }
-    }
 
 } // namespace articulus::detail

@@ -21,9 +21,9 @@ namespace articulus::cuda
                 return;
             }
 
-            detail::KinematicsContext<T> context { model, workspace, q, env };
+            detail::KinematicsContext<T, true> context { model, workspace, q, env };
             articulus::detail::algorithm_core::compute_transforms(context);
-            detail::DynamicsContext<T> motion_context { model, workspace, v, a, env,
+            detail::DynamicsContext<T, true> motion_context { model, workspace, v, a, env,
                 external_forces, tau };
             articulus::detail::algorithm_core::rnea(
                 motion_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });

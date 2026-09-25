@@ -45,45 +45,68 @@ namespace articulus
     namespace detail
     {
 
+        template <bool HasMimic, class T>
+        void compute_kinematics_impl(const ModelView<T>& model, const T* q, Workspace<T>& workspace)
+        {
+            KinematicsContext<T, HasMimic> context { model, q, workspace.Xup.data(),
+                workspace.pose.data(), workspace.frame_pose.data() };
+            algorithm_core::forward_kinematics(context);
+        }
+
         template <class T>
         void compute_kinematics(const ModelView<T>& model, const T* q, Workspace<T>& workspace)
         {
-            with_mimic_dispatch(model, [&](auto mimic) {
-                constexpr bool HasMimic = decltype(mimic)::value;
-                KinematicsContext<T, HasMimic> context { model, q, workspace.Xup.data(),
-                    workspace.pose.data(), workspace.frame_pose.data() };
-                algorithm_core::forward_kinematics(context);
-            });
+            if (model.nmimic > 0) {
+                compute_kinematics_impl<true>(model, q, workspace);
+            } else {
+                compute_kinematics_impl<false>(model, q, workspace);
+            }
         }
 
         // Compute only the transforms on the support path ending at body.
         // Target-specific algorithms use this when poses for unrelated
         // branches of the model tree are not needed.
+        template <bool HasMimic, class T>
+        void compute_kinematics_path_impl(
+            const ModelView<T>& model, const T* q, Workspace<T>& workspace, int body)
+        {
+            KinematicsContext<T, HasMimic> context { model, q, workspace.Xup.data(),
+                workspace.pose.data(), workspace.frame_pose.data() };
+            algorithm_core::forward_kinematics_path(context, body);
+        }
+
         template <class T>
         void compute_kinematics_path(
             const ModelView<T>& model, const T* q, Workspace<T>& workspace, int body)
         {
-            with_mimic_dispatch(model, [&](auto mimic) {
-                constexpr bool HasMimic = decltype(mimic)::value;
-                KinematicsContext<T, HasMimic> context { model, q, workspace.Xup.data(),
-                    workspace.pose.data(), workspace.frame_pose.data() };
-                algorithm_core::forward_kinematics_path(context, body);
-            });
+            if (model.nmimic > 0) {
+                compute_kinematics_path_impl<true>(model, q, workspace, body);
+            } else {
+                compute_kinematics_path_impl<false>(model, q, workspace, body);
+            }
         }
 
         // Dynamics only needs the local Xup transforms.  In particular, the
         // world poses are not consumed by RNEA or ABA, so do not populate that
         // separate FK cache on their hot path.
+        template <bool HasMimic, class T>
+        void compute_dynamics_kinematics_impl(
+            const ModelView<T>& model, const T* q, Workspace<T>& workspace)
+        {
+            KinematicsContext<T, HasMimic> context { model, q, workspace.Xup.data(),
+                workspace.pose.data(), workspace.frame_pose.data() };
+            algorithm_core::compute_transforms(context);
+        }
+
         template <class T>
         void compute_dynamics_kinematics(
             const ModelView<T>& model, const T* q, Workspace<T>& workspace)
         {
-            with_mimic_dispatch(model, [&](auto mimic) {
-                constexpr bool HasMimic = decltype(mimic)::value;
-                KinematicsContext<T, HasMimic> context { model, q, workspace.Xup.data(),
-                    workspace.pose.data(), workspace.frame_pose.data() };
-                algorithm_core::compute_transforms(context);
-            });
+            if (model.nmimic > 0) {
+                compute_dynamics_kinematics_impl<true>(model, q, workspace);
+            } else {
+                compute_dynamics_kinematics_impl<false>(model, q, workspace);
+            }
         }
 
         template <class T>
@@ -94,29 +117,44 @@ namespace articulus
             algorithm_core::update_frames(context);
         }
 
+        template <bool HasMimic, class T>
+        void compute_velocities_impl(const ModelView<T>& model, Workspace<T>& workspace, const T* v)
+        {
+            DynamicsContext<T, HasMimic> context { model, v, nullptr, workspace.Xup.data(),
+                workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                workspace.frame_v.data(), workspace.frame_a.data() };
+            algorithm_core::forward_velocities(context);
+        }
+
         template <class T>
         void compute_velocities(const ModelView<T>& model, Workspace<T>& workspace, const T* v)
         {
-            with_mimic_dispatch(model, [&](auto mimic) {
-                constexpr bool HasMimic = decltype(mimic)::value;
-                DynamicsContext<T, HasMimic> context { model, v, nullptr, workspace.Xup.data(),
-                    workspace.v.data(), workspace.a.data(), workspace.c.data(),
-                    workspace.frame_v.data(), workspace.frame_a.data() };
-                algorithm_core::forward_velocities(context);
-            });
+            if (model.nmimic > 0) {
+                compute_velocities_impl<true>(model, workspace, v);
+            } else {
+                compute_velocities_impl<false>(model, workspace, v);
+            }
+        }
+
+        template <bool HasMimic, class T>
+        void compute_accelerations_impl(const ModelView<T>& model, Workspace<T>& workspace,
+            const T* a, const SpatialMotion<T>& root_acceleration)
+        {
+            DynamicsContext<T, HasMimic> context { model, nullptr, a, workspace.Xup.data(),
+                workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                workspace.frame_v.data(), workspace.frame_a.data() };
+            algorithm_core::forward_accelerations(context, root_acceleration);
         }
 
         template <class T>
         void compute_accelerations(const ModelView<T>& model, Workspace<T>& workspace, const T* a,
             const SpatialMotion<T>& root_acceleration = SpatialMotion<T> { })
         {
-            with_mimic_dispatch(model, [&](auto mimic) {
-                constexpr bool HasMimic = decltype(mimic)::value;
-                DynamicsContext<T, HasMimic> context { model, nullptr, a, workspace.Xup.data(),
-                    workspace.v.data(), workspace.a.data(), workspace.c.data(),
-                    workspace.frame_v.data(), workspace.frame_a.data() };
-                algorithm_core::forward_accelerations(context, root_acceleration);
-            });
+            if (model.nmimic > 0) {
+                compute_accelerations_impl<true>(model, workspace, a, root_acceleration);
+            } else {
+                compute_accelerations_impl<false>(model, workspace, a, root_acceleration);
+            }
         }
 
         template <class T>

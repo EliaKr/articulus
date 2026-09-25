@@ -18,7 +18,7 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            detail::KinematicsContext<T> context { model, workspace, q, env };
+            detail::KinematicsContext<T, true> context { model, workspace, q, env };
             articulus::detail::algorithm_core::forward_kinematics(context);
         }
 
@@ -41,9 +41,9 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            detail::KinematicsContext<T> context { model, workspace, q, env };
+            detail::KinematicsContext<T, true> context { model, workspace, q, env };
             articulus::detail::algorithm_core::forward_kinematics(context);
-            detail::DynamicsContext<T> motion_context { model, workspace, v, nullptr, env };
+            detail::DynamicsContext<T, true> motion_context { model, workspace, v, nullptr, env };
             articulus::detail::algorithm_core::forward_velocities(motion_context);
         }
 
@@ -55,9 +55,9 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            detail::KinematicsContext<T> context { model, workspace, q, env };
+            detail::KinematicsContext<T, true> context { model, workspace, q, env };
             articulus::detail::algorithm_core::forward_kinematics(context);
-            detail::DynamicsContext<T> motion_context { model, workspace, v, a, env };
+            detail::DynamicsContext<T, true> motion_context { model, workspace, v, a, env };
             articulus::detail::algorithm_core::forward_velocities(motion_context);
             articulus::detail::algorithm_core::forward_accelerations(motion_context);
         }

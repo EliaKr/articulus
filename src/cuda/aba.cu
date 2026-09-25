@@ -42,10 +42,10 @@ namespace articulus::cuda
                 return;
             }
 
-            detail::KinematicsContext<T> kinematics_context { model, workspace, q, env };
+            detail::KinematicsContext<T, true> kinematics_context { model, workspace, q, env };
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::DynamicsContext<T> dynamics_context { model, workspace, v, nullptr, env,
+            detail::DynamicsContext<T, true> dynamics_context { model, workspace, v, nullptr, env,
                 external_forces, nullptr, tau, a };
             articulus::detail::algorithm_core::forward_velocities(dynamics_context);
             articulus::detail::algorithm_core::aba_clustered(dynamics_context,

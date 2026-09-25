@@ -134,11 +134,11 @@ namespace articulus::cuda
                 return;
             }
 
-            detail::KinematicsContext<T> kinematics_context { model, workspace, q, env };
+            detail::KinematicsContext<T, true> kinematics_context { model, workspace, q, env };
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::DynamicsContext<T> context { model, workspace, nullptr, nullptr, env, nullptr,
-                nullptr, nullptr, nullptr };
+            detail::DynamicsContext<T, true> context { model, workspace, nullptr, nullptr, env,
+                nullptr, nullptr, nullptr, nullptr };
             if (!articulus::detail::algorithm_core::mass_matrix_inverse_clustered(context, Minv)) {
                 context.poison_matrix(Minv);
             }
