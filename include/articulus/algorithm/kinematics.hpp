@@ -48,9 +48,12 @@ namespace articulus
         template <class T>
         void compute_kinematics(const ModelView<T>& model, const T* q, Workspace<T>& workspace)
         {
-            KinematicsContext<T> context { model, q, workspace.Xup.data(), workspace.pose.data(),
-                workspace.frame_pose.data() };
-            algorithm_core::forward_kinematics(context);
+            with_mimic_dispatch(model, [&](auto mimic) {
+                constexpr bool HasMimic = decltype(mimic)::value;
+                KinematicsContext<T, HasMimic> context { model, q, workspace.Xup.data(),
+                    workspace.pose.data(), workspace.frame_pose.data() };
+                algorithm_core::forward_kinematics(context);
+            });
         }
 
         // Compute only the transforms on the support path ending at body.
@@ -60,9 +63,12 @@ namespace articulus
         void compute_kinematics_path(
             const ModelView<T>& model, const T* q, Workspace<T>& workspace, int body)
         {
-            KinematicsContext<T> context { model, q, workspace.Xup.data(), workspace.pose.data(),
-                workspace.frame_pose.data() };
-            algorithm_core::forward_kinematics_path(context, body);
+            with_mimic_dispatch(model, [&](auto mimic) {
+                constexpr bool HasMimic = decltype(mimic)::value;
+                KinematicsContext<T, HasMimic> context { model, q, workspace.Xup.data(),
+                    workspace.pose.data(), workspace.frame_pose.data() };
+                algorithm_core::forward_kinematics_path(context, body);
+            });
         }
 
         // Dynamics only needs the local Xup transforms.  In particular, the
@@ -72,9 +78,12 @@ namespace articulus
         void compute_dynamics_kinematics(
             const ModelView<T>& model, const T* q, Workspace<T>& workspace)
         {
-            KinematicsContext<T> context { model, q, workspace.Xup.data(), workspace.pose.data(),
-                workspace.frame_pose.data() };
-            algorithm_core::compute_transforms(context);
+            with_mimic_dispatch(model, [&](auto mimic) {
+                constexpr bool HasMimic = decltype(mimic)::value;
+                KinematicsContext<T, HasMimic> context { model, q, workspace.Xup.data(),
+                    workspace.pose.data(), workspace.frame_pose.data() };
+                algorithm_core::compute_transforms(context);
+            });
         }
 
         template <class T>
@@ -88,20 +97,26 @@ namespace articulus
         template <class T>
         void compute_velocities(const ModelView<T>& model, Workspace<T>& workspace, const T* v)
         {
-            DynamicsContext<T> context { model, v, nullptr, workspace.Xup.data(),
-                workspace.v.data(), workspace.a.data(), workspace.c.data(),
-                workspace.frame_v.data(), workspace.frame_a.data() };
-            algorithm_core::forward_velocities(context);
+            with_mimic_dispatch(model, [&](auto mimic) {
+                constexpr bool HasMimic = decltype(mimic)::value;
+                DynamicsContext<T, HasMimic> context { model, v, nullptr, workspace.Xup.data(),
+                    workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                    workspace.frame_v.data(), workspace.frame_a.data() };
+                algorithm_core::forward_velocities(context);
+            });
         }
 
         template <class T>
         void compute_accelerations(const ModelView<T>& model, Workspace<T>& workspace, const T* a,
             const SpatialMotion<T>& root_acceleration = SpatialMotion<T> { })
         {
-            DynamicsContext<T> context { model, nullptr, a, workspace.Xup.data(),
-                workspace.v.data(), workspace.a.data(), workspace.c.data(),
-                workspace.frame_v.data(), workspace.frame_a.data() };
-            algorithm_core::forward_accelerations(context, root_acceleration);
+            with_mimic_dispatch(model, [&](auto mimic) {
+                constexpr bool HasMimic = decltype(mimic)::value;
+                DynamicsContext<T, HasMimic> context { model, nullptr, a, workspace.Xup.data(),
+                    workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                    workspace.frame_v.data(), workspace.frame_a.data() };
+                algorithm_core::forward_accelerations(context, root_acceleration);
+            });
         }
 
         template <class T>

@@ -96,6 +96,25 @@ namespace articulus
 
     // clang-format off
     /**
+     * @brief A joint whose coordinate is an affine function of another joint's coordinate.
+     *
+     * @math @f$q_{\mathrm{body}}=\kappa\,q_{\mathrm{source}}+\beta@f$, hence
+     * @f$\dot q_{\mathrm{body}}=\kappa\,\dot q_{\mathrm{source}}@f$ and
+     * @f$\ddot q_{\mathrm{body}}=\kappa\,\ddot q_{\mathrm{source}}@f$.
+     * The source is always an *independent* joint: a chain of mimics is resolved when the
+     * model is built, composing the multipliers and offsets.
+     */
+    // clang-format on
+    template <class T> struct MimicJoint
+    {
+        int body { -1 };
+        int source_body { -1 };
+        T multiplier { T(1) };
+        T offset { T(0) };
+    };
+
+    // clang-format off
+    /**
      * @brief Non-owning, host/device-compatible view of a `Model`.
      *
      * Arrays are body-aligned unless stated otherwise. `q_index` and
@@ -157,6 +176,18 @@ namespace articulus
         const std::int32_t* subtree_column_offset { };
         const std::int32_t* subtree_columns { };
         const std::int32_t* subtree_child_offset { };
+        // Mimic joints: `mimic_source[body]` is the independent body whose
+        // coordinate drives `body` (-1 for every ordinary body) and
+        // q_body = mimic_multiplier * q_source + mimic_offset. Mimic bodies
+        // have no coordinates of their own (q_index == v_index == -1 and
+        // joint_nq == joint_nv == 0); their joint model and motion subspace
+        // are still stored. `nmimic` is 0 for models without mimic joints, in
+        // which case the arrays may be null.
+        int nmimic { };
+        const std::int32_t* mimic_source { };
+        const T* mimic_multiplier { };
+        const T* mimic_offset { };
+        const std::int32_t* mimic_bodies { };
     };
 
     // clang-format off
@@ -332,6 +363,79 @@ namespace articulus
         }
 
         // clang-format off
+        /**
+         * @brief Append a *mimic* body whose joint coordinate is slaved to another joint.
+         *
+         * The body is connected to `parent` by the scalar joint `joint` (revolute, continuous,
+         * or prismatic), but that joint has **no coordinates of its own**: its position is
+         * @f$q=\kappa\,q_s+\beta@f$ with @f$q_s@f$ the coordinate of `source_body`. The public
+         * dimensions `nq()`, `nv()` and the layout of `q`, `v`, `a`, `tau` therefore exclude it.
+         * Algorithms that support mimic joints evaluate the body at the implied position and
+         * fold its motion and force into the source's coordinate. Use
+         * `mimic_positions`, `mimic_velocities`, and `mimic_accelerations` to read the implied
+         * values.
+         *
+         * @param source_body Existing body whose scalar joint drives this one. It may itself be a
+         *        mimic body; the chain is resolved to the underlying independent joint.
+         * @param multiplier @f$\kappa@f$ (any finite value, including zero or negative).
+         * @param offset @f$\beta@f$, in joint units.
+         * @throws std::invalid_argument If `joint` or the resolved source is not a scalar
+         *         (one-coordinate) joint, or `multiplier`/`offset` is not finite.
+         * @throws std::out_of_range If `source_body` is not an existing body.
+         * @return The new body's index. The source always has a smaller index.
+         *
+         * @hint Currently supported by kinematics, velocity/acceleration propagation, Jacobians,
+         * and RNEA on the scalar CPU backend. Algorithms that are not yet mimic-aware throw
+         * `std::logic_error` when given such a model instead of returning a wrong result.
+         */
+        // clang-format on
+        int add_mimic_body(std::string name, int parent, const JointModel<T>& joint,
+            const SE3<T>& child_to_parent_at_zero, int source_body, T multiplier, T offset,
+            const SpatialInertia<T>& inertia = SpatialInertia<T> { },
+            JointInfo<T> joint_info = JointInfo<T> { })
+        {
+            return add_mimic_body(std::move(name), parent, joint.view(), child_to_parent_at_zero,
+                source_body, multiplier, offset, inertia, std::move(joint_info));
+        }
+
+        // clang-format off
+        /** @copydoc Model::add_mimic_body(std::string, int, const JointModel<T>&, const SE3<T>&, int, T, T, const SpatialInertia<T>&, JointInfo<T>) */
+        // clang-format on
+        int add_mimic_body(std::string name, int parent, const JointModelView<T>& view,
+            const SE3<T>& child_to_parent_at_zero, int source_body, T multiplier, T offset,
+            const SpatialInertia<T>& inertia = SpatialInertia<T> { },
+            JointInfo<T> joint_info = JointInfo<T> { })
+        {
+            if (parent < 0 || parent >= num_bodies()) {
+                throw std::out_of_range("Articulus joint parent is not a valid body");
+            }
+            if (source_body < 0 || source_body >= num_bodies()) {
+                throw std::out_of_range("Articulus mimic source is not a valid body");
+            }
+            if (!std::isfinite(multiplier) || !std::isfinite(offset)) {
+                throw std::invalid_argument("Articulus mimic multiplier and offset must be finite");
+            }
+            if (view.nq() != 1 || view.nv() != 1) {
+                throw std::invalid_argument("Articulus mimic joints must be scalar joints");
+            }
+            const std::size_t source = static_cast<std::size_t>(source_body);
+            T resolved_multiplier = multiplier;
+            T resolved_offset = offset;
+            int resolved_source = source_body;
+            if (mimic_source_[source] >= 0) {
+                // q_m = k1 q_s + b1 and q_s = k2 q_r + b2 give q_m = k1 k2 q_r + k1 b2 + b1.
+                resolved_source = mimic_source_[source];
+                resolved_offset = multiplier * mimic_offset_[source] + offset;
+                resolved_multiplier = multiplier * mimic_multiplier_[source];
+            } else if (joint_nq_[source] != 1 || joint_nv_[source] != 1) {
+                throw std::invalid_argument("Articulus mimic source must be a scalar joint");
+            }
+            return add_body_internal(std::move(name), parent, view,
+                SpatialTransform<T>::from_pose(child_to_parent_at_zero), inertia,
+                std::move(joint_info), resolved_source, resolved_multiplier, resolved_offset);
+        }
+
+        // clang-format off
         /** @brief Set the world gravity vector used by RNEA, ABA, and derivatives. */
         // clang-format on
         void set_gravity(const Vec3<T>& gravity)
@@ -356,6 +460,14 @@ namespace articulus
         /** @brief Total flat tangent/velocity/acceleration dimension. */
         // clang-format on
         int nv() const { return nv_; }
+        // clang-format off
+        /** @brief Number of mimic bodies (joints without coordinates of their own). */
+        // clang-format on
+        int num_mimic_joints() const { return static_cast<int>(mimic_joints_.size()); }
+        // clang-format off
+        /** @brief Mimic joints in body order: body, resolved independent source body, multiplier, offset. */
+        // clang-format on
+        const std::vector<MimicJoint<T>>& mimic_joints() const { return mimic_joints_; }
 
         // clang-format off
         /** @brief Find a body index by unique name. */
@@ -543,6 +655,14 @@ namespace articulus
                 joint_subspace_kind_.data(),
                 ancestor_column_offset_.data(),
                 ancestor_columns_.data(),
+                nullptr,
+                nullptr,
+                nullptr,
+                static_cast<int>(mimic_joints_.size()),
+                mimic_source_.data(),
+                mimic_multiplier_.data(),
+                mimic_offset_.data(),
+                mimic_bodies_.data(),
             };
         }
 
@@ -630,6 +750,11 @@ namespace articulus
                 };
                 if (i == 0) {
                     result.add_root(names_[i], I);
+                } else if (mimic_source_[i] >= 0) {
+                    result.add_mimic_body(names_[i], parent_[i],
+                        joint_models_[i].template cast<U>(), x.to_pose(), mimic_source_[i],
+                        static_cast<U>(mimic_multiplier_[i]), static_cast<U>(mimic_offset_[i]), I,
+                        joint_info_[i].template cast<U>());
                 } else {
                     result.add_body(names_[i], parent_[i], joint_models_[i].template cast<U>(),
                         x.to_pose(), I, joint_info_[i].template cast<U>());
@@ -667,7 +792,8 @@ namespace articulus
 
         int add_body_internal(std::string name, int parent, const JointModelView<T>& joint,
             const SpatialTransform<T>& xtree, const SpatialInertia<T>& inertia,
-            JointInfo<T> joint_info)
+            JointInfo<T> joint_info, int mimic_source = -1, T mimic_multiplier = T(1),
+            T mimic_offset = T(0))
         {
             if (name.empty()) {
                 throw std::invalid_argument("Articulus body name must not be empty");
@@ -678,8 +804,10 @@ namespace articulus
             }
             validate_joint_info(joint, joint_info);
             const int index = num_bodies();
-            const int nq = joint.nq();
-            const int nv = joint.nv();
+            const bool is_mimic = mimic_source >= 0;
+            // A mimic joint keeps its joint model and motion subspace but owns no coordinates.
+            const int nq = is_mimic ? 0 : joint.nq();
+            const int nv = is_mimic ? 0 : joint.nv();
             const JointLimits<T> limits = joint_info.limits;
             parent_.push_back(parent);
             joint_models_.push_back(joint);
@@ -689,6 +817,13 @@ namespace articulus
             inertia_.push_back(inertia);
             joint_nq_.push_back(nq);
             joint_nv_.push_back(nv);
+            mimic_source_.push_back(mimic_source);
+            mimic_multiplier_.push_back(mimic_multiplier);
+            mimic_offset_.push_back(mimic_offset);
+            if (is_mimic) {
+                mimic_joints_.push_back({ index, mimic_source, mimic_multiplier, mimic_offset });
+                mimic_bodies_.push_back(index);
+            }
             for (int column = 0; column < 6; ++column) {
                 const SpatialMotion<T> subspace = joint.motion_subspace(column);
                 joint_subspaces_.push_back(subspace);
@@ -842,6 +977,11 @@ namespace articulus
         std::vector<SpatialInertia<T>> inertia_;
         std::vector<std::int32_t> joint_nq_;
         std::vector<std::int32_t> joint_nv_;
+        std::vector<std::int32_t> mimic_source_;
+        std::vector<T> mimic_multiplier_;
+        std::vector<T> mimic_offset_;
+        std::vector<std::int32_t> mimic_bodies_;
+        std::vector<MimicJoint<T>> mimic_joints_;
         std::vector<SpatialMotion<T>> joint_subspaces_;
         std::vector<SpatialMatrix6<T>> inertia_matrix_;
         std::vector<T> subtree_angular_scale_;

@@ -2,13 +2,15 @@
 
 #include <articulus/algorithm/detail/core/jacobian.hpp>
 #include <articulus/algorithm/detail/core/kinematics.hpp>
+#include <articulus/algorithm/detail/mimic.hpp>
 #include <articulus/algorithm/workspace.hpp>
 
 namespace articulus::detail
 {
 
-    template <class T> struct JacobianContext
+    template <class T, bool HasMimic = false> struct JacobianContext
     {
+        static constexpr bool has_mimic = HasMimic;
         using value_type = T;
         using scalar_type = T;
         using motion_type = SpatialMotion<T>;
@@ -30,6 +32,12 @@ namespace articulus::detail
 
         ARTICULUS_HD SpatialTransform<T> compose_joint_transform(int body) const
         {
+            if constexpr (HasMimic) {
+                if (is_mimic(model, body)) {
+                    const T mimic_q = mimic_position(model, body, q);
+                    return model.joint_models[body].compose_transform(model.Xtree[body], &mimic_q);
+                }
+            }
             const int qi = model.q_index[body];
             if (qi < 0) {
                 return model.Xtree[body];
@@ -47,6 +55,29 @@ namespace articulus::detail
         }
 
         ARTICULUS_HD bool has_jacobians() const { return cached_jacobians; }
+
+        // Mimic hooks: a mimic body's single motion-subspace column is added,
+        // scaled by the multiplier, to its independent source's Jacobian column.
+        ARTICULUS_HD int mimic_count() const { return model.nmimic; }
+        ARTICULUS_HD bool body_is_mimic(int body) const { return is_mimic(model, body); }
+
+        ARTICULUS_HD int mimic_source_velocity_index(int body) const
+        {
+            return model.v_index[model.mimic_source[body]];
+        }
+
+        ARTICULUS_HD T mimic_multiplier(int body) const { return model.mimic_multiplier[body]; }
+
+        ARTICULUS_HD void add_jacobian(T* output, int column, const motion_type& value) const
+        {
+            T* target = output + 6 * column;
+            target[0] += value.angular.x;
+            target[1] += value.angular.y;
+            target[2] += value.angular.z;
+            target[3] += value.linear.x;
+            target[4] += value.linear.y;
+            target[5] += value.linear.z;
+        }
 
         ARTICULUS_HD motion_type& joint_jacobian(int body, int column)
         {

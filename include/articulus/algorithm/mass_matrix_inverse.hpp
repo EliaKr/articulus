@@ -28,6 +28,7 @@ namespace articulus
         void mass_matrix_inverse_unchecked(
             const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* Minv)
         {
+            detail::require_no_mimic(model, "mass_matrix_inverse");
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
             DynamicsContext<T> context { model, nullptr, nullptr, workspace.Xup.data(),

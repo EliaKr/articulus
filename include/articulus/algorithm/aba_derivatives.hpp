@@ -154,6 +154,7 @@ namespace articulus
             const SpatialForce<T>* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a_output)
         {
             const int nv = model.nv;
+            detail::require_no_mimic(model, "aba_derivatives");
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
 

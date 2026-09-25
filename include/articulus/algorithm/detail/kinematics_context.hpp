@@ -1,13 +1,15 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/kinematics.hpp>
+#include <articulus/algorithm/detail/mimic.hpp>
 #include <articulus/algorithm/workspace.hpp>
 
 namespace articulus::detail
 {
 
-    template <class T> struct KinematicsContext
+    template <class T, bool HasMimic = false> struct KinematicsContext
     {
+        static constexpr bool has_mimic = HasMimic;
         using value_type = T;
 
         ModelView<T> model;
@@ -24,6 +26,12 @@ namespace articulus::detail
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialTransform<T> compose_joint_transform(
             int body) const
         {
+            if constexpr (HasMimic) {
+                if (is_mimic(model, body)) {
+                    const T mimic_q = mimic_position(model, body, q);
+                    return model.joint_models[body].compose_transform(model.Xtree[body], &mimic_q);
+                }
+            }
             const int qi = model.q_index[body];
             if (qi < 0) {
                 return model.Xtree[body];

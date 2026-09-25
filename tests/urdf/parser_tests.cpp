@@ -252,6 +252,67 @@ namespace articulus_test::urdf_parser
             "URDF file I/O failures must use runtime_error");
     }
 
-    void run() { test_invalid_urdf_inputs(); }
+    void test_mimic_joints()
+    {
+        // The mimic joint is declared *before* its source: the loader must
+        // still add the source's body first.
+        const char* xml = R"xml(
+<robot name="gripper">
+  <link name="base"><inertial><mass value="1"/><inertia ixx="0.1" iyy="0.1" izz="0.1" ixy="0" ixz="0" iyz="0"/></inertial></link>
+  <link name="finger_b"><inertial><origin xyz="0 0 0.05"/><mass value="0.2"/><inertia ixx="0.01" iyy="0.01" izz="0.01" ixy="0" ixz="0" iyz="0"/></inertial></link>
+  <link name="finger_a"><inertial><origin xyz="0 0 0.05"/><mass value="0.2"/><inertia ixx="0.01" iyy="0.01" izz="0.01" ixy="0" ixz="0" iyz="0"/></inertial></link>
+  <joint name="joint_b" type="prismatic"><parent link="base"/><child link="finger_b"/>
+    <origin xyz="0 -0.1 0"/><axis xyz="0 1 0"/><limit lower="-1" upper="1" effort="1" velocity="1"/>
+    <mimic joint="joint_a" multiplier="-1.5" offset="0.05"/></joint>
+  <joint name="joint_a" type="prismatic"><parent link="base"/><child link="finger_a"/>
+    <origin xyz="0 0.1 0"/><axis xyz="0 1 0"/><limit lower="-1" upper="1" effort="1" velocity="1"/></joint>
+</robot>)xml";
+        articulus::urdf::UrdfOptions constrained;
+        constrained.constrain_mimic_joints = true;
+        constrained.merge_fixed_joints = false;
+        const auto model = articulus::urdf::parse(xml, constrained);
+        expect(model.nq() == 1 && model.nv() == 1, "mimic joint has no public coordinate");
+        expect(model.num_mimic_joints() == 1, "one mimic joint");
+        const auto& mimic = model.mimic_joints()[0];
+        expect(model.body_index("finger_b") == mimic.body, "mimic body");
+        expect(model.body_index("finger_a") == mimic.source_body, "mimic source body");
+        expect(mimic.multiplier == -1.5 && mimic.offset == 0.05, "multiplier and offset");
+        expect(mimic.source_body < mimic.body, "source precedes mimic");
+
+        articulus::urdf::UrdfOptions independent;
+        independent.allow_mimic_joints = true;
+        independent.merge_fixed_joints = false;
+        const auto reference = articulus::urdf::parse(xml, independent);
+        expect(reference.nq() == 2 && reference.num_mimic_joints() == 0, "independent reference");
+
+        articulus::Workspace<double> ws(model), wr(reference);
+        const double q[] = { 0.3 };
+        const double v[] = { 0.4 };
+        const double a[] = { -0.2 };
+        // Reference coordinates follow body order: finger_a, finger_b.
+        const double qr[] = { q[0], -1.5 * q[0] + 0.05 };
+        const double vr[] = { v[0], -1.5 * v[0] };
+        const double ar[] = { a[0], -1.5 * a[0] };
+        double tau[1] { }, tau_reference[2] { };
+        articulus::rnea(model, ws, q, v, a, tau);
+        articulus::rnea(reference, wr, qr, vr, ar, tau_reference);
+        expect_near(tau[0], tau_reference[0] - 1.5 * tau_reference[1], 1e-12, "mimic RNEA");
+
+        expect_parse_failure(
+            [&] {
+                articulus::urdf::parse(
+                    "<robot><link name=\"base\"/><link name=\"tip\"/>"
+                    "<joint name=\"j\" type=\"revolute\"><parent link=\"base\"/>"
+                    "<child link=\"tip\"/><mimic joint=\"other\"/></joint></robot>",
+                    constrained);
+            },
+            "unknown mimic source must fail");
+    }
+
+    void run()
+    {
+        test_invalid_urdf_inputs();
+        test_mimic_joints();
+    }
 
 } // namespace articulus_test::urdf_parser

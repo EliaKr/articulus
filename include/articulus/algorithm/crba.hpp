@@ -24,6 +24,7 @@ namespace articulus
         template <class T>
         void crba_unchecked(const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* M)
         {
+            detail::require_no_mimic(model, "crba");
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
             // Only the fields CRBA actually touches (model, Xup, and the

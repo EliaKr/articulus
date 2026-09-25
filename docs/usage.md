@@ -100,11 +100,11 @@ robot. Fixed-connected links are merged by default and remain available as
 frames. No mesh files are bundled; visual and collision filenames stay in the
 URDF as metadata.
 
-Panda and Talos contain URDF mimic declarations. The current core model does
-not yet enforce dependent coordinates, so the fixture example opts into
-loading those declarations as independent coordinates with
-`UrdfOptions::allow_mimic_joints`. Use that option only when the application
-also handles the coupling or does not need it enforced.
+Panda and Talos contain URDF mimic declarations. By default they are rejected;
+`UrdfOptions::allow_mimic_joints` loads them as independent coordinates (the
+fixture example does this), and `UrdfOptions::constrain_mimic_joints` enforces
+them as slaved joints with no public coordinates (kinematics, Jacobians, and
+RNEA today; see "Mimic joints" in `core.md`).
 
 ## Shared state layout
 

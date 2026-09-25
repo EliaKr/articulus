@@ -197,6 +197,9 @@ namespace articulus::cuda
         explicit DeviceModel(const Model<T>& model) :
             njoints_(model.num_bodies()), nframes_(model.num_frames()), host_frames_(model.frames())
         {
+            if (model.num_mimic_joints() > 0) {
+                throw std::logic_error("CUDA batches do not support mimic joints yet");
+            }
             const ModelView<T> host = model.view();
             d_parent_ = detail::allocate<std::int32_t>(njoints_);
             d_joint_models_ = detail::allocate<JointModelView<T>>(njoints_);

@@ -33,10 +33,14 @@ namespace articulus
         {
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
-            DynamicsContext<T> context { model, v, a, workspace.Xup.data(), workspace.v.data(),
-                workspace.a.data(), workspace.c.data(), workspace.frame_v.data(),
-                workspace.frame_a.data(), workspace.f.data(), external_forces, tau };
-            algorithm_core::rnea(context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+            with_mimic_dispatch(model, [&](auto mimic) {
+                constexpr bool HasMimic = decltype(mimic)::value;
+                DynamicsContext<T, HasMimic> context { model, v, a, workspace.Xup.data(),
+                    workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                    workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
+                    external_forces, tau };
+                algorithm_core::rnea(context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+            });
         }
 
     } // namespace detail

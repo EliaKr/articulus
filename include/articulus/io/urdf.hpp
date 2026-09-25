@@ -30,11 +30,16 @@ namespace articulus::urdf
         bool add_collision_frames { true };
         bool add_inertial_frames { false };
 
-        // The core model currently has independent joint coordinates only.
-        // When enabled, mimic declarations are accepted and their source
-        // relation remains informational; the dependent coordinate is not
-        // enforced by the algorithms yet.
+        // Accept <mimic> tags but treat the dependent joint as an ordinary
+        // independent coordinate; the relation stays informational.
         bool allow_mimic_joints { false };
+
+        // Enforce <mimic joint="j" multiplier="k" offset="b"/> as the
+        // constraint q = k q_j + b (Model::add_mimic_body): the dependent joint
+        // gets no coordinates of its own and algorithms that support mimic
+        // joints fold it into its source. Takes precedence over
+        // allow_mimic_joints. Only scalar joints can mimic or be mimicked.
+        bool constrain_mimic_joints { false };
 
         // Replace the implicit fixed root with an SE(3) free-floating base.
         // An explicit floating joint at the URDF root is preserved and does

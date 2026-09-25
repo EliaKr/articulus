@@ -553,11 +553,11 @@ link frame.
 The parser validates XML structure, link names, root topology, joint references,
 supported joint types, finite numeric attributes, inertial structure, joint
 limits, dynamics values, duplicate parent/joint relationships, and non-zero axes
-for scalar-axis and planar joints. Mimic joints are rejected by default because
-the current model has no dependency-coordinate representation. Set
-`UrdfOptions::allow_mimic_joints` to load them as independent coordinates; the
-source relation is then informational and is not enforced by algorithms. URDF
-parsing is not part of the dependency-free core and can be disabled with
+for scalar-axis and planar joints. Mimic joints are rejected by default. Set
+`UrdfOptions::allow_mimic_joints` to load them as ordinary independent
+coordinates (the relation is informational), or
+`UrdfOptions::constrain_mimic_joints` to enforce it (see "Mimic joints" below).
+URDF parsing is not part of the dependency-free core and can be disabled with
 `ARTICULUS_BUILD_URDF=OFF`.
 
 `UrdfOptions::merge_fixed_joints` defaults to `true`. Each connected component
@@ -609,3 +609,40 @@ ctest --test-dir build --output-on-failure
 Add the optional parser/reference checks by enabling the corresponding CMake
 options and pointing them at the private dependency prefix described in the
 README.
+
+## Mimic joints
+
+A mimic joint is a scalar joint whose coordinate is slaved to another joint:
+
+$$q_m=\kappa\,q_s+\beta,\qquad \dot q_m=\kappa\,\dot q_s,\qquad \ddot q_m=\kappa\,\ddot q_s.$$
+
+`Model::add_mimic_body(name, parent, joint, placement, source_body, kappa, beta, ...)`
+adds one (the URDF loader does so for `<mimic>` tags with
+`UrdfOptions::constrain_mimic_joints`). The mimic joint owns **no coordinates**:
+`nq()`, `nv()` and the layout of `q`, `v`, `a`, `tau` exclude it, so the public
+state is the independent (active) coordinates $y$ only. A mimic of a mimic is
+resolved to the underlying independent joint at build time (multipliers
+multiply, offsets compose). The source always has a smaller body index than
+the mimic.
+
+With the constant matrix $G$ ($q=Gy+b$; a row per full tree coordinate, $\kappa$
+in the mimic rows), the algorithms evaluate the *tree* recursion at the implied
+state and project onto the independent coordinates:
+
+- kinematics, velocities, accelerations: the mimic body is evaluated at
+  $q_m=\kappa q_s+\beta$, $\dot q_m=\kappa\dot q_s$, $\ddot q_m=\kappa\ddot q_s$;
+- RNEA: $\tau=G^{\mathsf T}\,\mathrm{RNEA}_{\mathrm{tree}}(Gy+b,\,G\dot y,\,G\ddot y)$,
+  computed in the same backward pass (the mimic's $s_m^{\mathsf T}f_m$ is added
+  to its source's torque, scaled by $\kappa$);
+- Jacobians: the mimic body's column, scaled by $\kappa$, is added to its source's
+  column ($J=J_{\mathrm{tree}}G$).
+
+`mimic_positions`, `mimic_velocities`, and `mimic_accelerations`
+(`algorithm/mimic.hpp`) return the implied $q_m$, $\dot q_m$, $\ddot q_m$ of every
+mimic joint (indexed like `Model::mimic_joints()`).
+
+Currently only kinematics, frame queries, Jacobians, and RNEA on the scalar CPU
+backend support mimic joints. CRBA, ABA, `mass_matrix_inverse`, the derivatives,
+and the SIMD/CUDA backends throw `std::logic_error` for such a model rather than
+treating the mimic joint as fixed. ABA follows next (reduced mass matrix
+$G^{\mathsf T}MG$ / constraint-embedding ABA).

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/motion.hpp>
+#include <articulus/algorithm/detail/mimic.hpp>
 
 namespace articulus::detail::algorithm_core
 {
@@ -37,6 +38,18 @@ namespace articulus::detail::algorithm_core
         }
     }
 
+    // Backward pass has already stored every independent joint's torque; add
+    // the mimic bodies' reflected forces (tau_s += kappa * s_m . f_m). This is
+    // a separate pass because a mimic body is visited before its source.
+    template <class Context> ARTICULUS_HD void project_mimic_torques(Context& context)
+    {
+        if constexpr (context_supports_mimic<Context>::value) {
+            for (int index = 0; index < context.mimic_count(); ++index) {
+                context.accumulate_mimic_torque(index);
+            }
+        }
+    }
+
     template <class Context>
     ARTICULUS_HD void rnea(
         Context& context, const SpatialMotion<typename Context::value_type>& root_acceleration)
@@ -45,6 +58,7 @@ namespace articulus::detail::algorithm_core
         forward_accelerations(context, root_acceleration);
         initialize_rnea_forces(context);
         propagate_rnea_forces(context);
+        project_mimic_torques(context);
     }
 
 } // namespace articulus::detail::algorithm_core

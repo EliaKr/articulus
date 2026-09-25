@@ -32,6 +32,7 @@ namespace articulus
             DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
             const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv)
         {
+            detail::require_no_mimic(model, "rnea_derivatives");
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
             DynamicsContext<T> context { model, v, a, workspace.Xup.data(), workspace.v.data(),

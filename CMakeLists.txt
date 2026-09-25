@@ -402,6 +402,7 @@ if(ARTICULUS_BUILD_TESTS)
         tests/core/rnea_tests.cpp
         tests/core/kinematics_tests.cpp
         tests/core/jacobian_tests.cpp
+        tests/core/mimic_tests.cpp
         tests/core/aba_tests.cpp
         tests/core/crba_tests.cpp
         tests/core/configuration_tests.cpp

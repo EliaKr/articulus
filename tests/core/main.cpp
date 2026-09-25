@@ -20,6 +20,10 @@ namespace articulus_test::scalar_jacobian
 {
     void run();
 }
+namespace articulus_test::scalar_mimic
+{
+    void run();
+}
 namespace articulus_test::scalar_aba
 {
     void run();
@@ -50,6 +54,7 @@ int main()
             { "RNEA", &articulus_test::scalar_rnea::run },
             { "kinematics", &articulus_test::scalar_kinematics::run },
             { "Jacobians", &articulus_test::scalar_jacobian::run },
+            { "mimic joints", &articulus_test::scalar_mimic::run },
             { "ABA", &articulus_test::scalar_aba::run },
             { "CRBA", &articulus_test::scalar_crba::run },
             { "configuration", &articulus_test::scalar_configuration::run },

@@ -124,6 +124,7 @@ namespace articulus
         detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
         detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a output");
 #endif
+        detail::require_no_mimic(model, "aba");
         workspace.invalidate_body_state();
         detail::compute_aba(model, workspace, q, v, tau, external_forces, a);
     }
@@ -144,6 +145,7 @@ namespace articulus
         detail::require_buffer(tau, static_cast<std::size_t>(model.nv()), "tau input");
         detail::require_buffer(a, static_cast<std::size_t>(model.nv()), "a output");
 #endif
+        detail::require_no_mimic(model, "aba");
         workspace.invalidate_body_state();
         detail::compute_aba(model.view(), workspace, q, v, tau, external_forces, a);
     }

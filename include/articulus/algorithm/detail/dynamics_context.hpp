@@ -2,6 +2,7 @@
 
 #include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/joint_space.hpp>
+#include <articulus/algorithm/detail/mimic.hpp>
 #include <articulus/algorithm/workspace.hpp>
 
 #include <limits>
@@ -10,8 +11,9 @@
 namespace articulus::detail
 {
 
-    template <class T> struct DynamicsContext
+    template <class T, bool HasMimic = false> struct DynamicsContext
     {
+        static constexpr bool has_mimic = HasMimic;
         using value_type = T;
         using scalar_type = T;
 
@@ -419,6 +421,11 @@ namespace articulus::detail
         ARTICULUS_HD SpatialMotion<T> joint_motion(int body, const T* input) const
         {
             SpatialMotion<T> result;
+            if constexpr (HasMimic) {
+                if (is_mimic(model, body)) {
+                    return model.joint_subspaces[body * 6] * mimic_rate(model, body, input);
+                }
+            }
             const int vi = model.v_index[body];
             if (vi >= 0) {
                 const SpatialMotion<T>* subspaces = model.joint_subspaces + body * 6;
@@ -447,6 +454,19 @@ namespace articulus::detail
         ARTICULUS_HD void store_torque(int body, int column, T value)
         {
             tau_output[model.v_index[body] + column] = value;
+        }
+
+        // Mimic hooks. The generalized force on an independent coordinate is
+        // its own joint force plus multiplier * (s_m . f_m) of each mimic
+        // body it drives (G^T tau); see algorithm_core::project_mimic_torques.
+        ARTICULUS_HD int mimic_count() const { return model.nmimic; }
+
+        ARTICULUS_HD void accumulate_mimic_torque(int index)
+        {
+            const int body = model.mimic_bodies[index];
+            tau_output[model.v_index[model.mimic_source[body]]] += model.mimic_multiplier[body]
+                * algorithm_core::motion_force_dot(
+                    model.joint_subspaces[body * 6], force_data[body]);
         }
 
         ARTICULUS_HD SpatialTransform<T> frame_transform(int frame) const

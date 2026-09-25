@@ -278,6 +278,11 @@ namespace articulus::urdf
             SE3<double> origin;
             Vec3<double> axis { 1.0, 0.0, 0.0 };
             JointInfo<double> info;
+            // Set when the joint carries a <mimic> tag and the options ask for
+            // it to be enforced.
+            std::string mimic_joint;
+            double mimic_multiplier { 1.0 };
+            double mimic_offset { 0.0 };
         };
 
         JointModel<double> joint_model(const JointRecord& joint)
@@ -395,12 +400,44 @@ namespace articulus::urdf
             record.info.name = record.name;
             record.info.limits = joint_limits(joint, record.type);
             joint_dynamics(joint, record.info);
-            if (joint->FirstChildElement("mimic") != nullptr && !options.allow_mimic_joints) {
-                throw std::invalid_argument(
-                    "URDF mimic joints are not supported by the current model");
+            if (const auto* mimic = joint->FirstChildElement("mimic")) {
+                if (!options.allow_mimic_joints && !options.constrain_mimic_joints) {
+                    throw std::invalid_argument(
+                        "URDF mimic joints require UrdfOptions::allow_mimic_joints or "
+                        "UrdfOptions::constrain_mimic_joints");
+                }
+                if (options.constrain_mimic_joints) {
+                    if (!scalar_joint_type(record.type)) {
+                        throw std::invalid_argument(
+                            "URDF mimic joints must be revolute, continuous, or prismatic");
+                    }
+                    const char* source = mimic->Attribute("joint");
+                    if (source == nullptr || *source == '\0') {
+                        throw std::invalid_argument("URDF mimic tag has no joint attribute");
+                    }
+                    record.mimic_joint = source;
+                    if (mimic->QueryDoubleAttribute("multiplier", &record.mimic_multiplier)
+                            == tinyxml2::XML_WRONG_ATTRIBUTE_TYPE
+                        || mimic->QueryDoubleAttribute("offset", &record.mimic_offset)
+                            == tinyxml2::XML_WRONG_ATTRIBUTE_TYPE) {
+                        throw std::invalid_argument("URDF mimic multiplier/offset is malformed");
+                    }
+                }
             }
             is_child[child_index] = true;
             joints.push_back(std::move(record));
+        }
+
+        for (const JointRecord& joint : joints) {
+            if (joint.mimic_joint.empty()) {
+                continue;
+            }
+            const auto source = joint_index.find(joint.mimic_joint);
+            if (source == joint_index.end() || joint.mimic_joint == joint.name
+                || !scalar_joint_type(joints[source->second].type)) {
+                throw std::invalid_argument(
+                    "URDF mimic joint " + joint.name + " has an invalid source joint");
+            }
         }
 
         int root = -1;
@@ -589,9 +626,24 @@ namespace articulus::urdf
                 const int incoming_child_link = link_index.at(joint.child);
                 const SE3<double> child_to_parent = link_to_component[parent_link] * joint.origin
                     * link_to_component[incoming_child_link].inverse();
-                const int body = result.add_body(links[components[component].anchor_link].name,
-                    component_body[parent_component], joint_model(joint), child_to_parent,
-                    components[component].inertia, joint.info);
+                int mimic_source_body = -1;
+                if (!joint.mimic_joint.empty()) {
+                    const JointRecord& source = joints[joint_index.at(joint.mimic_joint)];
+                    mimic_source_body = component_body[component_of[link_index.at(source.child)]];
+                    if (mimic_source_body < 0) {
+                        // The source joint's body is added first (a mimic body needs it).
+                        continue;
+                    }
+                }
+                const std::string& body_name = links[components[component].anchor_link].name;
+                const int body = mimic_source_body >= 0
+                    ? result.add_mimic_body(body_name, component_body[parent_component],
+                          joint_model(joint), child_to_parent, mimic_source_body,
+                          joint.mimic_multiplier, joint.mimic_offset, components[component].inertia,
+                          joint.info)
+                    : result.add_body(body_name, component_body[parent_component],
+                          joint_model(joint), child_to_parent, components[component].inertia,
+                          joint.info);
                 component_body[component] = body;
                 ++added_components;
                 progress = true;

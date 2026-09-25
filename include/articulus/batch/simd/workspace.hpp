@@ -306,7 +306,7 @@ namespace articulus::simd
         // available hardware concurrency, capped by the number of packed
         // robot groups in this workspace.
         Workspace(const Model<T>& model, int batch_size, int threads = 1) :
-            model_(&model),
+            model_(&checked_no_mimic(model)),
             batch_size_(batch_size),
             packed_batch_size_(checked_packed_batch_size(batch_size)),
             joint_dof_offset_(joint_offsets(model, 1)),
@@ -631,6 +631,14 @@ namespace articulus::simd
         Workspace& operator=(const Workspace&) = delete;
 
     private:
+        static const Model<T>& checked_no_mimic(const Model<T>& model)
+        {
+            if (model.num_mimic_joints() > 0) {
+                throw std::logic_error("SIMD batches do not support mimic joints yet");
+            }
+            return model;
+        }
+
         static int checked_packed_batch_size(int batch_size)
         {
             if (batch_size < 0) {
