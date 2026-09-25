@@ -24,6 +24,7 @@
 // clang-format on
 
 #include <articulus/algorithm/detail/core/aba.hpp>
+#include <articulus/algorithm/detail/core/aba_mimic.hpp>
 #include <articulus/algorithm/detail/dynamics_context.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 
@@ -47,6 +48,36 @@ namespace articulus
                 workspace.articulated_D_factor.data(),
                 workspace.articulated_D_inverse_scalar.data(), workspace.articulated_u.data() };
             algorithm_core::aba(context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+        }
+
+        // ABA for a model with mimic joints: the constraint-embedding recursion
+        // of algorithm/detail/core/aba_mimic.hpp on the public state.
+        template <class T>
+        void compute_aba_mimic(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+            const T* v, const T* tau, const SpatialForce<T>* external_forces, T* a)
+        {
+            compute_dynamics_kinematics(model, q, workspace);
+            compute_velocities(model, workspace, v);
+
+            DynamicsContext<T, true> context { model, v, nullptr, workspace.Xup.data(),
+                workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
+                external_forces, nullptr, tau, a, workspace.articulated_inertia.data(),
+                workspace.articulated_U.data(), workspace.articulated_bias.data(),
+                workspace.articulated_D_factor.data(),
+                workspace.articulated_D_inverse_scalar.data(), workspace.articulated_u.data() };
+            auto& scratch = workspace.mimic_aba;
+            context.mimic_ub_data = scratch.ub.data();
+            context.mimic_ustar_data = scratch.ustar.data();
+            context.mimic_dacc_data = scratch.dacc.data();
+            context.mimic_dstar_data = scratch.dstar.data();
+            context.mimic_eacc_data = scratch.eacc.data();
+            context.mimic_estar_data = scratch.estar.data();
+            context.mimic_value_data = scratch.value.data();
+            context.mimic_tmp_data = scratch.tmp.data();
+            context.mimic_sq_offset_data = scratch.sq_offset.data();
+            algorithm_core::aba_clustered(
+                context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
         }
 
     } // namespace detail
@@ -124,8 +155,11 @@ namespace articulus
         detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
         detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a output");
 #endif
-        detail::require_no_mimic(model, "aba");
         workspace.invalidate_body_state();
+        if (model.nmimic > 0) {
+            detail::compute_aba_mimic(model, workspace, q, v, tau, external_forces, a);
+            return;
+        }
         detail::compute_aba(model, workspace, q, v, tau, external_forces, a);
     }
 
@@ -145,9 +179,7 @@ namespace articulus
         detail::require_buffer(tau, static_cast<std::size_t>(model.nv()), "tau input");
         detail::require_buffer(a, static_cast<std::size_t>(model.nv()), "a output");
 #endif
-        detail::require_no_mimic(model, "aba");
-        workspace.invalidate_body_state();
-        detail::compute_aba(model.view(), workspace, q, v, tau, external_forces, a);
+        aba(model.view(), workspace, q, v, tau, external_forces, a);
     }
 
     // clang-format off

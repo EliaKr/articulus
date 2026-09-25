@@ -1,3 +1,4 @@
+#include <articulus/algorithm/mass_matrix_inverse.hpp>
 #include <articulus/articulus.hpp>
 
 #include <algorithm>
@@ -226,11 +227,166 @@ namespace articulus_test::assets_algorithm
         expect_finite(floating_recovered_a, std::string(asset.name) + " free-floating ABA failed");
     }
 
+    int mimic_assets_checked = 0;
+
+    // The constrained model must equal the unconstrained (independent-joint)
+    // model restricted to q = G y + b: RNEA is G^T RNEA_full, ABA inverts it,
+    // and Minv inverts G^T M_full G.
+    void test_mimic_asset(const UrdfAsset& asset)
+    {
+        articulus::urdf::UrdfOptions constrained_options;
+        constrained_options.constrain_mimic_joints = true;
+        constrained_options.add_visual_frames = false;
+        constrained_options.add_collision_frames = false;
+        const articulus::Model<double> model
+            = articulus::urdf::load_file(asset_path(asset), constrained_options);
+        if (model.num_mimic_joints() == 0) {
+            return;
+        }
+        ++mimic_assets_checked;
+        const std::string name = std::string(asset.name) + " mimic";
+        articulus::urdf::UrdfOptions full_options = constrained_options;
+        full_options.constrain_mimic_joints = false;
+        full_options.allow_mimic_joints = true;
+        const articulus::Model<double> full
+            = articulus::urdf::load_file(asset_path(asset), full_options);
+        const int n = model.nv();
+        const int nf = full.nv();
+        expect(nf == n + model.num_mimic_joints(), name + " dimensions");
+
+        // G (nf x n), q_full = G y + offset, per full tangent coordinate.
+        std::vector<double> G(static_cast<std::size_t>(nf) * n, 0.0);
+        std::vector<double> full_q_offset(static_cast<std::size_t>(full.nq()), 0.0);
+        std::vector<int> full_q_of_public(static_cast<std::size_t>(model.nq()), -1);
+        std::vector<std::string> names;
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            const int fb = full.body_index(model.body_name(body));
+            if (model.v_index()[body] >= 0) {
+                for (int c = 0; c < model.joint_models()[body].nv(); ++c) {
+                    G[static_cast<std::size_t>(full.v_index()[fb] + c) * n + model.v_index()[body]
+                        + c] = 1.0;
+                }
+                for (int c = 0; c < model.joint_models()[body].nq(); ++c) {
+                    full_q_of_public[static_cast<std::size_t>(model.q_index()[body] + c)]
+                        = full.q_index()[fb] + c;
+                }
+            }
+        }
+        for (const auto& mimic : model.mimic_joints()) {
+            const int fm = full.body_index(model.body_name(mimic.body));
+            G[static_cast<std::size_t>(full.v_index()[fm]) * n + model.v_index()[mimic.source_body]]
+                = mimic.multiplier;
+            full_q_offset[static_cast<std::size_t>(full.q_index()[fm])] = mimic.offset;
+        }
+
+        std::mt19937 rng(11);
+        std::uniform_real_distribution<double> uniform(-0.4, 0.4);
+        std::vector<double> q(static_cast<std::size_t>(model.nq()));
+        std::vector<double> v(static_cast<std::size_t>(n)), a(static_cast<std::size_t>(n));
+        model.neutral_configuration(q.data());
+        for (auto& x : q) {
+            x += 0.2 * uniform(rng);
+        }
+        for (auto& x : v) {
+            x = uniform(rng);
+        }
+        for (auto& x : a) {
+            x = uniform(rng);
+        }
+        const auto times_G = [&](const std::vector<double>& y) {
+            std::vector<double> out(static_cast<std::size_t>(nf), 0.0);
+            for (int i = 0; i < nf; ++i) {
+                for (int j = 0; j < n; ++j) {
+                    out[static_cast<std::size_t>(i)]
+                        += G[static_cast<std::size_t>(i) * n + j] * y[static_cast<std::size_t>(j)];
+                }
+            }
+            return out;
+        };
+        const auto G_transpose_times = [&](const std::vector<double>& f) {
+            std::vector<double> out(static_cast<std::size_t>(n), 0.0);
+            for (int i = 0; i < nf; ++i) {
+                for (int j = 0; j < n; ++j) {
+                    out[static_cast<std::size_t>(j)]
+                        += G[static_cast<std::size_t>(i) * n + j] * f[static_cast<std::size_t>(i)];
+                }
+            }
+            return out;
+        };
+
+        // q_full: independent coordinates copied, mimic ones from the relation.
+        std::vector<double> qf(static_cast<std::size_t>(full.nq()), 0.0);
+        for (int i = 0; i < model.nq(); ++i) {
+            qf[static_cast<std::size_t>(full_q_of_public[static_cast<std::size_t>(i)])]
+                = q[static_cast<std::size_t>(i)];
+        }
+        for (const auto& mimic : model.mimic_joints()) {
+            const int fm = full.body_index(model.body_name(mimic.body));
+            qf[static_cast<std::size_t>(full.q_index()[fm])]
+                = mimic.multiplier * q[static_cast<std::size_t>(model.q_index()[mimic.source_body])]
+                + mimic.offset;
+        }
+        const auto vf = times_G(v);
+        const auto af = times_G(a);
+
+        articulus::Workspace<double> wm(model), wf(full);
+        std::vector<double> tau(static_cast<std::size_t>(n)),
+            tau_full(static_cast<std::size_t>(nf));
+        articulus::rnea(model, wm, q.data(), v.data(), a.data(), tau.data());
+        articulus::rnea(full, wf, qf.data(), vf.data(), af.data(), tau_full.data());
+        const auto projected = G_transpose_times(tau_full);
+        for (int i = 0; i < n; ++i) {
+            expect_near(tau[static_cast<std::size_t>(i)], projected[static_cast<std::size_t>(i)],
+                1e-8, name + " RNEA");
+        }
+
+        std::vector<double> recovered(static_cast<std::size_t>(n));
+        articulus::aba(model, wm, q.data(), v.data(), tau.data(), recovered.data());
+        for (int i = 0; i < n; ++i) {
+            expect_near(recovered[static_cast<std::size_t>(i)], a[static_cast<std::size_t>(i)],
+                1e-7, name + " ABA inverts RNEA");
+        }
+
+        std::vector<double> Mf(static_cast<std::size_t>(nf) * nf),
+            Minv(static_cast<std::size_t>(n) * n);
+        articulus::crba(full, wf, qf.data(), Mf.data());
+        articulus::mass_matrix_inverse(model, wm, q.data(), Minv.data());
+        std::vector<double> Mr(static_cast<std::size_t>(n) * n, 0.0);
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j < n; ++j) {
+                double value = 0.0;
+                for (int k = 0; k < nf; ++k) {
+                    if (G[static_cast<std::size_t>(k) * n + i] == 0.0) {
+                        continue;
+                    }
+                    for (int l = 0; l < nf; ++l) {
+                        value += G[static_cast<std::size_t>(k) * n + i]
+                            * Mf[static_cast<std::size_t>(k) * nf + l]
+                            * G[static_cast<std::size_t>(l) * n + j];
+                    }
+                }
+                Mr[static_cast<std::size_t>(i) * n + j] = value;
+            }
+        }
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j < n; ++j) {
+                double product = 0.0;
+                for (int k = 0; k < n; ++k) {
+                    product += Mr[static_cast<std::size_t>(i) * n + k]
+                        * Minv[static_cast<std::size_t>(k) * n + j];
+                }
+                expect_near(product, i == j ? 1.0 : 0.0, 1e-7, name + " Minv inverts G^T M G");
+            }
+        }
+    }
+
     void run()
     {
         for (const auto& asset : assets) {
             test_asset(asset);
+            test_mimic_asset(asset);
         }
+        expect(mimic_assets_checked >= 2, "Panda and Talos exercise mimic joints");
     }
 
 } // namespace articulus_test::assets_algorithm

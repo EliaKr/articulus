@@ -641,8 +641,42 @@ state and project onto the independent coordinates:
 (`algorithm/mimic.hpp`) return the implied $q_m$, $\dot q_m$, $\ddot q_m$ of every
 mimic joint (indexed like `Model::mimic_joints()`).
 
-Currently only kinematics, frame queries, Jacobians, and RNEA on the scalar CPU
-backend support mimic joints. CRBA, ABA, `mass_matrix_inverse`, the derivatives,
-and the SIMD/CUDA backends throw `std::logic_error` for such a model rather than
-treating the mimic joint as fixed. ABA follows next (reduced mass matrix
-$G^{\mathsf T}MG$ / constraint-embedding ABA).
+ABA and `mass_matrix_inverse` also avoid forming $G$.
+
+**ABA** is a constraint-embedding recursion (Chignoli et al., 2024; the mimic
+special case of a cluster joint). A leader joint $s$ and its mimic joints
+$m_i$ ($a_{m_i}=\kappa_i a_s$) form a *cluster*; the leader acceleration
+$y=a_s$ stays an open variable of the articulated-body recursion instead of
+being eliminated at the leader's body. Every body on the paths from the
+cluster's bodies up to their lowest common ancestor $L$ carries $y$ as extra
+columns of its Schur complement. With $A$ the acceleration before the body's own
+joint acts, each body has, in its own frame,
+
+$$f = I^A A + p^A + U_y\,y,\qquad U_y^{\mathsf T}A + D_y\,y = e ,$$
+
+where $f$ is the force from the parent and the second relation collects the $y$
+equations $\sum_b c_b^{\mathsf T} f_b=\tau_y$ (with $c_b=\kappa_b s_b$ the column
+body $b$ contributes). A body adds its own column ($U_y \mathrel{+}= I^A c$,
+$D_y \mathrel{+}= c^{\mathsf T}U_y^{\text{children}}+U_y^{\text{children}\,\mathsf T}c+c^{\mathsf T}I^Ac$,
+$e \mathrel{+}= \tau_y-c^{\mathsf T}p^A$), eliminates its regular coordinate with the
+bordered system $D\ddot q = u-U^{\mathsf T}A-S^{\mathsf T}U_y\,y$, and passes
+$U_y,D_y,e$ on to its parent (for a regular coordinate:
+$U_y\mathrel{-}=U D^{-1}S^{\mathsf T}U_y$, $D_y\mathrel{-}=U_y^{\mathsf T}SD^{-1}S^{\mathsf T}U_y$,
+$e\mathrel{-}=U_y^{\mathsf T}SD^{-1}u$). At $L$ the variable is eliminated like a joint
+coordinate, $y=D_y^{-1}(e-U_y^{\mathsf T}A)$, and the forward pass then recovers the
+mimic accelerations as $\kappa_i y$. Bodies outside the clusters' paths take the
+ordinary ABA branch, so the cost is a plain ABA plus a small dense block per open
+variable on the path (about 1.2x for Talos's 12 mimic joints).
+
+**Minv** computes the tree inverse $F=M_{\mathrm{tree}}^{-1}$ and returns
+$PFP^{\mathsf T}-B\Lambda^{-1}B^{\mathsf T}$ with $B=PFK^{\mathsf T}$,
+$\Lambda=KFK^{\mathsf T}$, $K_i=e_{m_i}-\kappa_i e_{s_i}$, and $P$ selecting the
+independent coordinates (equal to $(G^{\mathsf T}MG)^{-1}$). The workspace holds the
+scratch for both (allocated with the workspace, so calls stay allocation-free).
+Positivity of the cluster blocks $D_y$ and of $\Lambda$ is checked only under
+`ARTICULUS_ENABLE_RUNTIME_VALIDATION`, like the other ABA checks.
+
+Currently kinematics, frame queries, Jacobians, RNEA, ABA, and
+`mass_matrix_inverse` on the scalar CPU backend support mimic joints. CRBA, the
+derivatives, and the SIMD/CUDA backends throw `std::logic_error` for such a
+model rather than treating the mimic joint as fixed.

@@ -28,6 +28,8 @@ namespace articulus::benchmarks
         std::string simulation_scenario { "all" };
         bool merge_fixed_joints { true };
         bool free_floating_base { false };
+        // Load URDF <mimic> joints as enforced constraints (scalar CPU rows only).
+        bool constrain_mimic { false };
         int threads { 1 };
     };
 
@@ -160,6 +162,12 @@ namespace articulus::benchmarks
                 options.merge_fixed_joints = parse_bool(argv[++index], "--merge-fixed");
             } else if (argument == "--free-floating-base" && index + 1 < argc) {
                 options.free_floating_base = parse_bool(argv[++index], "--free-floating-base");
+            } else if (argument == "--mimic" && index + 1 < argc) {
+                const std::string_view mode(argv[++index]);
+                if (mode != "independent" && mode != "constrain") {
+                    throw std::invalid_argument("--mimic must be independent or constrain");
+                }
+                options.constrain_mimic = mode == "constrain";
             } else if (argument == "--threads" && index + 1 < argc) {
                 options.threads = parse_thread_count(argv[++index]);
             } else if (argument == "--help") {
@@ -168,7 +176,8 @@ namespace articulus::benchmarks
                              "--iterations N --steps N --simulation-scenario all|"
                              "fixed-gravity-comp|fixed-pid-sine|floating-gravity-comp "
                              "--merge-fixed on|off --state fixed|random --seed N "
-                             "--free-floating-base on|off --threads N (0=automatic)\n";
+                             "--free-floating-base on|off --mimic independent|constrain "
+                             "--threads N (0=automatic)\n";
                 std::exit(EXIT_SUCCESS);
             } else {
                 throw std::invalid_argument("unknown or incomplete benchmark option");

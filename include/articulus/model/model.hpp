@@ -188,7 +188,71 @@ namespace articulus
         const T* mimic_multiplier { };
         const T* mimic_offset { };
         const std::int32_t* mimic_bodies { };
+        // "Tree layout": the same model with every mimic joint promoted to an
+        // ordinary one-coordinate joint (identical to the public layout when
+        // there are no mimic joints). Algorithms that support mimic joints
+        // by reduction (ABA, Minv) run the plain tree algorithm in this
+        // layout and project the result onto the independent coordinates;
+        // see tree_view(). public_to_tree_* map each public coordinate to its
+        // tree coordinate.
+        int tree_nq { };
+        int tree_nv { };
+        const std::int32_t* tree_q_index { };
+        const std::int32_t* tree_v_index { };
+        const std::int32_t* tree_joint_nq { };
+        const std::int32_t* tree_joint_nv { };
+        const std::int32_t* tree_parent_v_index { };
+        const std::int32_t* tree_parent_dimension { };
+        const std::int32_t* tree_ancestor_column_offset { };
+        const std::int32_t* tree_ancestor_columns { };
+        const std::int32_t* public_to_tree_q { };
+        const std::int32_t* public_to_tree_v { };
+        // Mimic clusters (constraint-embedding ABA). A cluster is one
+        // independent leader joint together with the mimic joints that follow
+        // it: its coordinate stays an *open* variable of the articulated-body
+        // recursion until the lowest common ancestor `cluster_lca` of all its
+        // bodies. body_cluster[b] is the cluster whose column body b's joint
+        // drives (-1 otherwise) with column body_cluster_coeff[b] * s_b (1 for
+        // the leader, the multiplier for a mimic body). alive_vars[
+        // alive_offset[b] .. alive_offset[b + 1]) lists the clusters that are
+        // open in the subtree of b: first those eliminated at b itself, then
+        // the ones carried on to the parent (alive_parent_slot gives their
+        // position in the parent's list).
+        int ncluster { };
+        int max_alive { };
+        const std::int32_t* cluster_leader { };
+        const std::int32_t* cluster_lca { };
+        const std::int32_t* body_cluster { };
+        const T* body_cluster_coeff { };
+        const std::int32_t* alive_offset { };
+        const std::int32_t* alive_vars { };
+        const std::int32_t* alive_parent_slot { };
     };
+
+    namespace detail
+    {
+
+        // The tree-layout view of `model` (mimic joints as ordinary joints,
+        // nmimic == 0). Returns `model` itself when it has no mimic joints.
+        template <class T> ModelView<T> tree_view(ModelView<T> model)
+        {
+            if (model.nmimic > 0) {
+                model.nq = model.tree_nq;
+                model.nv = model.tree_nv;
+                model.q_index = model.tree_q_index;
+                model.v_index = model.tree_v_index;
+                model.joint_nq = model.tree_joint_nq;
+                model.joint_nv = model.tree_joint_nv;
+                model.parent_v_index = model.tree_parent_v_index;
+                model.parent_dimension = model.tree_parent_dimension;
+                model.ancestor_column_offset = model.tree_ancestor_column_offset;
+                model.ancestor_columns = model.tree_ancestor_columns;
+                model.nmimic = 0;
+            }
+            return model;
+        }
+
+    } // namespace detail
 
     // clang-format off
     /**
@@ -384,9 +448,9 @@ namespace articulus
          * @throws std::out_of_range If `source_body` is not an existing body.
          * @return The new body's index. The source always has a smaller index.
          *
-         * @hint Currently supported by kinematics, velocity/acceleration propagation, Jacobians,
-         * and RNEA on the scalar CPU backend. Algorithms that are not yet mimic-aware throw
-         * `std::logic_error` when given such a model instead of returning a wrong result.
+         * @hint Supported (scalar CPU) by kinematics, velocity/acceleration propagation, Jacobians,
+         * RNEA, ABA, and `mass_matrix_inverse`. CRBA, the derivatives, and the SIMD/CUDA backends throw
+         * `std::logic_error` for such a model instead of returning a wrong result.
          */
         // clang-format on
         int add_mimic_body(std::string name, int parent, const JointModel<T>& joint,
@@ -430,9 +494,11 @@ namespace articulus
             } else if (joint_nq_[source] != 1 || joint_nv_[source] != 1) {
                 throw std::invalid_argument("Articulus mimic source must be a scalar joint");
             }
-            return add_body_internal(std::move(name), parent, view,
+            const int index = add_body_internal(std::move(name), parent, view,
                 SpatialTransform<T>::from_pose(child_to_parent_at_zero), inertia,
                 std::move(joint_info), resolved_source, resolved_multiplier, resolved_offset);
+            register_mimic_cluster(index, resolved_source, resolved_multiplier);
+            return index;
         }
 
         // clang-format off
@@ -461,6 +527,14 @@ namespace articulus
         // clang-format on
         int nv() const { return nv_; }
         // clang-format off
+        /** @brief Configuration dimension with mimic joints counted as ordinary coordinates (equals `nq()` without mimic joints). */
+        // clang-format on
+        int tree_nq() const { return tree_nq_; }
+        // clang-format off
+        /** @brief Tangent dimension with mimic joints counted as ordinary coordinates (equals `nv()` without mimic joints). */
+        // clang-format on
+        int tree_nv() const { return tree_nv_; }
+        // clang-format off
         /** @brief Number of mimic bodies (joints without coordinates of their own). */
         // clang-format on
         int num_mimic_joints() const { return static_cast<int>(mimic_joints_.size()); }
@@ -468,6 +542,17 @@ namespace articulus
         /** @brief Mimic joints in body order: body, resolved independent source body, multiplier, offset. */
         // clang-format on
         const std::vector<MimicJoint<T>>& mimic_joints() const { return mimic_joints_; }
+
+        // clang-format off
+        /** @brief Name of a body. @throws std::out_of_range For an invalid index. */
+        // clang-format on
+        const std::string& body_name(int body) const
+        {
+            if (body < 0 || body >= num_bodies()) {
+                throw std::out_of_range("Articulus body index is not valid");
+            }
+            return names_[static_cast<std::size_t>(body)];
+        }
 
         // clang-format off
         /** @brief Find a body index by unique name. */
@@ -663,6 +748,27 @@ namespace articulus
                 mimic_multiplier_.data(),
                 mimic_offset_.data(),
                 mimic_bodies_.data(),
+                tree_nq_,
+                tree_nv_,
+                tree_q_index_.data(),
+                tree_v_index_.data(),
+                tree_joint_nq_.data(),
+                tree_joint_nv_.data(),
+                tree_parent_v_index_.data(),
+                tree_parent_dimension_.data(),
+                tree_ancestor_column_offset_.data(),
+                tree_ancestor_columns_.data(),
+                public_to_tree_q_.data(),
+                public_to_tree_v_.data(),
+                static_cast<int>(cluster_leader_.size()),
+                max_alive_,
+                cluster_leader_.data(),
+                cluster_lca_.data(),
+                body_cluster_.data(),
+                body_cluster_coeff_.data(),
+                alive_offset_.data(),
+                alive_vars_.data(),
+                alive_parent_slot_.data(),
             };
         }
 
@@ -790,6 +896,96 @@ namespace articulus
             };
         }
 
+        // Adds `mimic_body` to the cluster of its independent source (creating
+        // the cluster on the source's first follower) and rebuilds the
+        // per-body open-variable lists.
+        void register_mimic_cluster(int mimic_body, int source_body, T multiplier)
+        {
+            const std::size_t source = static_cast<std::size_t>(source_body);
+            int cluster = body_cluster_[source];
+            if (cluster < 0) {
+                cluster = static_cast<int>(cluster_leader_.size());
+                cluster_leader_.push_back(source_body);
+                cluster_lca_.push_back(source_body);
+                body_cluster_[source] = cluster;
+                body_cluster_coeff_[source] = T(1);
+            }
+            body_cluster_[static_cast<std::size_t>(mimic_body)] = cluster;
+            body_cluster_coeff_[static_cast<std::size_t>(mimic_body)] = multiplier;
+            int a = cluster_lca_[static_cast<std::size_t>(cluster)];
+            int b = mimic_body;
+            while (a != b) {
+                if (a > b) {
+                    a = parent_[static_cast<std::size_t>(a)];
+                } else {
+                    b = parent_[static_cast<std::size_t>(b)];
+                }
+            }
+            cluster_lca_[static_cast<std::size_t>(cluster)] = a;
+            rebuild_alive_lists();
+        }
+
+        // alive(b) = clusters with a column body in subtree(b) and b at or
+        // below the cluster's lca; the ones eliminated at b (lca == b) come
+        // first.
+        void rebuild_alive_lists()
+        {
+            const std::size_t bodies = parent_.size();
+            std::vector<std::vector<std::int32_t>> alive(bodies);
+            for (std::size_t body = 0; body < bodies; ++body) {
+                const int cluster = body_cluster_[body];
+                if (cluster < 0) {
+                    continue;
+                }
+                const int lca = cluster_lca_[static_cast<std::size_t>(cluster)];
+                for (int current = static_cast<int>(body);;
+                    current = parent_[static_cast<std::size_t>(current)]) {
+                    auto& list = alive[static_cast<std::size_t>(current)];
+                    if (std::find(list.begin(), list.end(), cluster) == list.end()) {
+                        list.push_back(cluster);
+                    }
+                    if (current == lca) {
+                        break;
+                    }
+                }
+            }
+            alive_offset_.assign(bodies + 1, 0);
+            alive_vars_.clear();
+            alive_parent_slot_.clear();
+            max_alive_ = 0;
+            for (std::size_t body = 0; body < bodies; ++body) {
+                auto& list = alive[body];
+                std::sort(list.begin(), list.end(), [&](std::int32_t x, std::int32_t y) {
+                    const bool ex
+                        = cluster_lca_[static_cast<std::size_t>(x)] == static_cast<int>(body);
+                    const bool ey
+                        = cluster_lca_[static_cast<std::size_t>(y)] == static_cast<int>(body);
+                    return ex != ey ? ex : x < y;
+                });
+                max_alive_ = std::max(max_alive_, static_cast<int>(list.size()));
+                alive_offset_[body + 1]
+                    = alive_offset_[body] + static_cast<std::int32_t>(list.size());
+                alive_vars_.insert(alive_vars_.end(), list.begin(), list.end());
+            }
+            for (std::size_t body = 0; body < bodies; ++body) {
+                const int parent = parent_[body];
+                for (std::int32_t t = alive_offset_[body]; t < alive_offset_[body + 1]; ++t) {
+                    const std::int32_t cluster = alive_vars_[static_cast<std::size_t>(t)];
+                    std::int32_t slot = -1;
+                    if (cluster_lca_[static_cast<std::size_t>(cluster)] != static_cast<int>(body)
+                        && parent >= 0) {
+                        for (std::int32_t u = alive_offset_[static_cast<std::size_t>(parent)];
+                            u < alive_offset_[static_cast<std::size_t>(parent) + 1]; ++u) {
+                            if (alive_vars_[static_cast<std::size_t>(u)] == cluster) {
+                                slot = u - alive_offset_[static_cast<std::size_t>(parent)];
+                            }
+                        }
+                    }
+                    alive_parent_slot_.push_back(slot);
+                }
+            }
+        }
+
         int add_body_internal(std::string name, int parent, const JointModelView<T>& joint,
             const SpatialTransform<T>& xtree, const SpatialInertia<T>& inertia,
             JointInfo<T> joint_info, int mimic_source = -1, T mimic_multiplier = T(1),
@@ -805,6 +1001,8 @@ namespace articulus
             validate_joint_info(joint, joint_info);
             const int index = num_bodies();
             const bool is_mimic = mimic_source >= 0;
+            const int tree_nq = joint.nq();
+            const int tree_nv = joint.nv();
             // A mimic joint keeps its joint model and motion subspace but owns no coordinates.
             const int nq = is_mimic ? 0 : joint.nq();
             const int nv = is_mimic ? 0 : joint.nv();
@@ -817,6 +1015,43 @@ namespace articulus
             inertia_.push_back(inertia);
             joint_nq_.push_back(nq);
             joint_nv_.push_back(nv);
+            tree_joint_nq_.push_back(tree_nq);
+            tree_joint_nv_.push_back(tree_nv);
+            tree_q_index_.push_back(tree_nq == 0 ? -1 : tree_nq_);
+            tree_v_index_.push_back(tree_nv == 0 ? -1 : tree_nv_);
+            tree_parent_v_index_.push_back(
+                parent >= 0 ? tree_v_index_[static_cast<std::size_t>(parent)] : -1);
+            tree_parent_dimension_.push_back(
+                parent >= 0 ? tree_joint_nv_[static_cast<std::size_t>(parent)] : 0);
+            if (tree_ancestor_column_offset_.empty()) {
+                tree_ancestor_column_offset_.push_back(0);
+            }
+            if (parent >= 0) {
+                const std::vector<std::int32_t> path(
+                    tree_ancestor_columns_.begin() + tree_ancestor_column_offset_[parent],
+                    tree_ancestor_columns_.begin() + tree_ancestor_column_offset_[parent + 1]);
+                tree_ancestor_columns_.insert(
+                    tree_ancestor_columns_.end(), path.begin(), path.end());
+            }
+            for (int column = 0; column < tree_nv; ++column) {
+                tree_ancestor_columns_.push_back(tree_nv_ + column);
+            }
+            tree_ancestor_column_offset_.push_back(
+                static_cast<std::int32_t>(tree_ancestor_columns_.size()));
+            for (int column = 0; column < nq; ++column) {
+                public_to_tree_q_.push_back(tree_nq_ + column);
+            }
+            for (int column = 0; column < nv; ++column) {
+                public_to_tree_v_.push_back(tree_nv_ + column);
+            }
+            tree_nq_ += tree_nq;
+            tree_nv_ += tree_nv;
+            body_cluster_.push_back(-1);
+            body_cluster_coeff_.push_back(T(1));
+            if (alive_offset_.empty()) {
+                alive_offset_.push_back(0);
+            }
+            alive_offset_.push_back(alive_offset_.back());
             mimic_source_.push_back(mimic_source);
             mimic_multiplier_.push_back(mimic_multiplier);
             mimic_offset_.push_back(mimic_offset);
@@ -922,7 +1157,7 @@ namespace articulus
                 subtree_linear_scale_[slot] += mass;
 
                 T scale = T(0);
-                for (int column = 0; column < joint_nv_[slot]; ++column) {
+                for (int column = 0; column < tree_joint_nv_[slot]; ++column) {
                     const SpatialMotion<T>& subspace
                         = joint_subspaces_[slot * 6 + static_cast<std::size_t>(column)];
                     const T angular = subspace.angular.norm();
@@ -977,10 +1212,30 @@ namespace articulus
         std::vector<SpatialInertia<T>> inertia_;
         std::vector<std::int32_t> joint_nq_;
         std::vector<std::int32_t> joint_nv_;
+        std::vector<std::int32_t> tree_joint_nq_;
+        std::vector<std::int32_t> tree_joint_nv_;
+        std::vector<std::int32_t> tree_q_index_;
+        std::vector<std::int32_t> tree_v_index_;
+        std::vector<std::int32_t> tree_parent_v_index_;
+        std::vector<std::int32_t> tree_parent_dimension_;
+        std::vector<std::int32_t> tree_ancestor_column_offset_;
+        std::vector<std::int32_t> tree_ancestor_columns_;
+        std::vector<std::int32_t> public_to_tree_q_;
+        std::vector<std::int32_t> public_to_tree_v_;
+        int tree_nq_ { };
+        int tree_nv_ { };
         std::vector<std::int32_t> mimic_source_;
         std::vector<T> mimic_multiplier_;
         std::vector<T> mimic_offset_;
         std::vector<std::int32_t> mimic_bodies_;
+        std::vector<std::int32_t> cluster_leader_;
+        std::vector<std::int32_t> cluster_lca_;
+        std::vector<std::int32_t> body_cluster_;
+        std::vector<T> body_cluster_coeff_;
+        std::vector<std::int32_t> alive_offset_;
+        std::vector<std::int32_t> alive_vars_;
+        std::vector<std::int32_t> alive_parent_slot_;
+        int max_alive_ { };
         std::vector<MimicJoint<T>> mimic_joints_;
         std::vector<SpatialMotion<T>> joint_subspaces_;
         std::vector<SpatialMatrix6<T>> inertia_matrix_;

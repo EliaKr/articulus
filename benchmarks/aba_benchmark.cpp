@@ -204,12 +204,16 @@ namespace
     {
 #if defined(ARTICULUS_BENCHMARK_HAS_URDF)
         const auto model = articulus::benchmarks::load_urdf_asset(
-            asset, options.merge_fixed_joints, options.free_floating_base);
+            asset, options.merge_fixed_joints, options.free_floating_base, options.constrain_mimic);
         const std::string label = "Articulus " + std::string(asset.name);
         for (const std::string_view pose :
             articulus::benchmarks::selected_poses(options, asset.name == "go2")) {
             articulus::benchmarks::print_model_header(label.c_str(), model, pose);
             benchmark_cpu_aba(options, model, pose);
+            if (options.constrain_mimic) {
+                // The batch, SIMD, and Pinocchio rows do not support mimic joints.
+                continue;
+            }
             benchmark_cpu_batch_aba(options, model, pose);
             benchmark_simd_aba<double, articulus::simd::native_width_v<double>>(
                 options, model, pose);

@@ -105,12 +105,48 @@ namespace articulus
         std::vector<int> ancestor_column_offset;
         std::vector<int> ancestor_columns;
 
+        // Scratch for models with mimic joints (empty otherwise).
+        //
+        // `mimic` serves mass_matrix_inverse, which runs the plain tree
+        // algorithm on the expanded ("tree") state and projects the result onto
+        // the independent coordinates (see algorithm/detail/mimic_reduction.hpp).
+        // nt = tree nv, nm = number of mimic joints, n = public nv.
+        struct MimicScratch
+        {
+            std::vector<T> q; // tree nq
+            std::vector<T> lambda; // nm x nm (factored in place)
+            std::vector<T> rhs; // nm
+            std::vector<T> dense; // nt x nt tree inverse mass matrix
+            std::vector<T> coupling; // n x nm
+            std::vector<T> solved; // nm x n
+        } mimic;
+
+        // ABA state of the mimic clusters (see algorithm/detail/core/aba_mimic.hpp).
+        // Per body b, slots [alive_offset[b], alive_offset[b + 1]) of the
+        // `alive` lists: ub / ustar are the 6-vector force coefficients of each
+        // open variable before / after the body's own joint is eliminated,
+        // eacc / estar the matching right-hand sides, and dacc / dstar the
+        // k x k blocks (at mimic_sq_offset[b]). `value` holds the solved open
+        // variables (one per cluster), `tmp` is per-body temporary storage.
+        struct MimicAbaScratch
+        {
+            std::vector<SpatialForce<T>> ub;
+            std::vector<SpatialForce<T>> ustar;
+            std::vector<T> dacc;
+            std::vector<T> dstar;
+            std::vector<T> eacc;
+            std::vector<T> estar;
+            std::vector<T> value;
+            std::vector<T> tmp;
+            std::vector<int> sq_offset;
+        } mimic_aba;
+
         // clang-format off
         /** @brief Allocate all reusable storage sized for `model`. */
         // clang-format on
         explicit Workspace(const Model<T>& model) :
             njoints(model.num_bodies()),
-            nv(model.nv()),
+            nv(model.tree_nv()),
             Xup(static_cast<std::size_t>(njoints)),
             v(static_cast<std::size_t>(njoints)),
             a(static_cast<std::size_t>(njoints)),
@@ -134,6 +170,7 @@ namespace articulus
         {
             initialize_crba_subtree_storage(model);
             initialize_ancestor_column_storage(model);
+            initialize_mimic_scratch(model);
             minv_world_transform.resize(static_cast<std::size_t>(njoints));
             world_subspace.resize(static_cast<std::size_t>(nv));
             minv_world_u.resize(static_cast<std::size_t>(nv));
@@ -289,10 +326,46 @@ namespace articulus
             crba_subtree_force.resize(static_cast<std::size_t>(crba_subtree_column_offset.back()));
         }
 
+        void initialize_mimic_scratch(const Model<T>& model)
+        {
+            const std::size_t nm = static_cast<std::size_t>(model.num_mimic_joints());
+            if (nm == 0) {
+                return;
+            }
+            const std::size_t nt = static_cast<std::size_t>(model.tree_nv());
+            const std::size_t n = static_cast<std::size_t>(model.nv());
+            mimic.q.resize(static_cast<std::size_t>(model.tree_nq()));
+            mimic.lambda.resize(nm * nm);
+            mimic.rhs.resize(nm);
+            mimic.dense.resize(nt * nt);
+            mimic.coupling.resize(n * nm);
+            mimic.solved.resize(nm * n);
+
+            const ModelView<T> view = model.view();
+            const std::size_t slots = static_cast<std::size_t>(view.alive_offset[view.njoints]);
+            mimic_aba.sq_offset.assign(static_cast<std::size_t>(view.njoints) + 1, 0);
+            for (int body = 0; body < view.njoints; ++body) {
+                const int k = view.alive_offset[body + 1] - view.alive_offset[body];
+                mimic_aba.sq_offset[static_cast<std::size_t>(body) + 1]
+                    = mimic_aba.sq_offset[static_cast<std::size_t>(body)] + k * k;
+            }
+            const std::size_t squares = static_cast<std::size_t>(
+                mimic_aba.sq_offset[static_cast<std::size_t>(view.njoints)]);
+            mimic_aba.ub.resize(slots);
+            mimic_aba.ustar.resize(slots);
+            mimic_aba.dacc.resize(squares);
+            mimic_aba.dstar.resize(squares);
+            mimic_aba.eacc.resize(slots);
+            mimic_aba.estar.resize(slots);
+            mimic_aba.value.resize(static_cast<std::size_t>(view.ncluster));
+            const std::size_t ma = static_cast<std::size_t>(view.max_alive);
+            mimic_aba.tmp.resize(8 * ma * ma + 32 * ma + 64);
+        }
+
         void initialize_ancestor_column_storage(const Model<T>& model)
         {
             const int body_count = model.num_bodies();
-            const ModelView<T> model_view = model.view();
+            const ModelView<T> model_view = detail::tree_view(model.view());
 
             // ancestor_path(body) = ancestor_path(parent(body)) + body's own
             // columns. Built root -> leaf (increasing body index), since
@@ -306,7 +379,7 @@ namespace articulus
                 if (parent >= 0) {
                     columns = ancestor_path[static_cast<std::size_t>(parent)];
                 }
-                const int velocity_index = model.v_index()[body];
+                const int velocity_index = model_view.v_index[body];
                 const int dimension = model_view.joint_nv[body];
                 for (int column = 0; column < dimension; ++column) {
                     columns.push_back(velocity_index + column);
@@ -336,7 +409,7 @@ namespace articulus
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             const bool dimensions_match = workspace.njoints == model.njoints
-                && workspace.nv == model.nv
+                && workspace.nv == (model.nmimic > 0 ? model.tree_nv : model.nv)
                 && workspace.pose.size() == static_cast<std::size_t>(model.njoints)
                 && workspace.Xup.size() == static_cast<std::size_t>(model.njoints)
                 && workspace.v.size() == static_cast<std::size_t>(model.njoints)

@@ -1,6 +1,9 @@
+#include <articulus/algorithm/mass_matrix_inverse.hpp>
 #include <articulus/articulus.hpp>
 
 #include <cmath>
+#include <random>
+#include <string>
 #include <vector>
 
 #include "../support/assertions.hpp"
@@ -252,17 +255,280 @@ namespace articulus_test::scalar_mimic
         }
     }
 
+    // Reduced dense dynamics from the unconstrained full model:
+    // M_r = G^T M G and b_r = G^T RNEA_full(q, v, 0).
+    void reduced_dense(const Model<T>& full, const T* q, const T* v, T (&M)[3][3], T (&b)[3])
+    {
+        const Expansion e;
+        articulus::Workspace<T> wf(full);
+        const auto qf = expand_positions(q);
+        const auto vf = expand_rates(v);
+        T Mf[25] { };
+        articulus::crba(full, wf, qf.data(), Mf);
+        const T zero[5] { };
+        T bf[5] { };
+        articulus::rnea(full, wf, qf.data(), vf.data(), zero, bf);
+        for (int i = 0; i < 3; ++i) {
+            b[i] = 0;
+            for (int k = 0; k < 5; ++k) {
+                b[i] += e.G[k][i] * bf[k];
+            }
+            for (int j = 0; j < 3; ++j) {
+                M[i][j] = 0;
+                for (int k = 0; k < 5; ++k) {
+                    for (int l = 0; l < 5; ++l) {
+                        M[i][j] += e.G[k][i] * Mf[k * 5 + l] * e.G[l][j];
+                    }
+                }
+            }
+        }
+    }
+
+    void solve3(const T (&M)[3][3], const T (&rhs)[3], T (&x)[3])
+    {
+        T a[3][4];
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                a[i][j] = M[i][j];
+            }
+            a[i][3] = rhs[i];
+        }
+        for (int c = 0; c < 3; ++c) {
+            for (int r = c + 1; r < 3; ++r) {
+                const T f = a[r][c] / a[c][c];
+                for (int k = c; k < 4; ++k) {
+                    a[r][k] -= f * a[c][k];
+                }
+            }
+        }
+        for (int r = 2; r >= 0; --r) {
+            T v = a[r][3];
+            for (int k = r + 1; k < 3; ++k) {
+                v -= a[r][k] * x[k];
+            }
+            x[r] = v / a[r][r];
+        }
+    }
+
+    void test_aba_and_minv_match_reduced_dynamics()
+    {
+        const Model<T> reduced = build(true);
+        const Model<T> full = build(false);
+        articulus::Workspace<T> wr(reduced);
+
+        const T q[] = { 0.4, -0.3, 0.9 };
+        const T v[] = { 0.7, 0.2, -0.5 };
+        const T tau[] = { 1.3, -0.4, 0.6 };
+
+        T M[3][3], b[3];
+        reduced_dense(full, q, v, M, b);
+        const T rhs[3] = { tau[0] - b[0], tau[1] - b[1], tau[2] - b[2] };
+        T expected[3];
+        solve3(M, rhs, expected);
+
+        T a[3] { };
+        articulus::aba(reduced, wr, q, v, tau, a);
+        for (int i = 0; i < 3; ++i) {
+            expect_near(a[i], expected[i], 1e-9, "ABA equals (G^T M G)^-1 (tau - G^T h)");
+        }
+
+        // ABA inverts RNEA.
+        T tau_back[3] { };
+        articulus::rnea(reduced, wr, q, v, a, tau_back);
+        for (int i = 0; i < 3; ++i) {
+            expect_near(tau_back[i], tau[i], 1e-9, "RNEA(ABA) round trip");
+        }
+
+        // External forces go through the same reduction.
+        std::vector<articulus::SpatialForce<T>> external(6);
+        external[5] = { { 0.3, -0.2, 0.1 }, { 1.0, 0.5, -0.7 } };
+        external[3] = { { -0.1, 0.4, 0.2 }, { 0.3, -0.6, 0.9 } };
+        T a_ext[3] { }, tau_ext[3] { };
+        articulus::aba(reduced, wr, q, v, tau, external.data(), a_ext);
+        articulus::rnea(reduced, wr, q, v, a_ext, external.data(), tau_ext);
+        for (int i = 0; i < 3; ++i) {
+            expect_near(tau_ext[i], tau[i], 1e-9, "RNEA(ABA) round trip with external forces");
+        }
+
+        T Minv[9] { };
+        articulus::mass_matrix_inverse(reduced, wr, q, Minv);
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                T product = 0;
+                for (int k = 0; k < 3; ++k) {
+                    product += M[i][k] * Minv[k * 3 + j];
+                }
+                expect_near(product, i == j ? 1.0 : 0.0, 1e-9, "Minv inverts G^T M G");
+            }
+        }
+        // Minv reproduces the ABA acceleration from the same generalized force.
+        T zero_v[3] { }, a_static[3] { }, tau_static[3] { 0.5, -1.0, 0.25 };
+        T b_static[3] { };
+        articulus::rnea(reduced, wr, q, zero_v, zero_v, b_static);
+        for (int i = 0; i < 3; ++i) {
+            tau_static[i] += b_static[i];
+        }
+        articulus::aba(reduced, wr, q, zero_v, tau_static, a_static);
+        for (int i = 0; i < 3; ++i) {
+            T expected_a = 0;
+            for (int k = 0; k < 3; ++k) {
+                expected_a += Minv[i * 3 + k] * (tau_static[k] - b_static[k]);
+            }
+            expect_near(a_static[i], expected_a, 1e-9, "ABA equals Minv (tau - h)");
+        }
+    }
+
+    // A tree with a multi-DoF regular joint between a leader and its follower,
+    // two overlapping clusters, followers in sibling branches, and a leader
+    // that is not an ancestor of its follower.
+    Model<T> build_complex(bool constrained)
+    {
+        Model<T> model;
+        model.add_root();
+        const auto hinge = [](T x, T y, T z) { return JointModel<T>::revolute({ x, y, z }); };
+        const auto follower = [&](const char* name, int parent, const JointModel<T>& joint,
+                                  const SE3<T>& pose, int source, T k, T b, T mass) {
+            if (constrained) {
+                return model.add_mimic_body(
+                    name, parent, joint, pose, source, k, b, link(mass, 0.02, 0.03));
+            }
+            return model.add_body(name, parent, joint, pose, link(mass, 0.02, 0.03));
+        };
+        model.add_body(
+            "j1", 0, hinge(0, 0, 1), place(0, 0, 0.1), link(1.0, 0.1, 0.0)); // 1 leader A
+        model.add_body("j2", 1, hinge(0, 1, 0), place(0.2, 0, 0), link(0.9, 0.0, 0.1)); // 2
+        model.add_body(
+            "j3", 2, JointModel<T>::se3(), place(0.1, 0.1, 0), link(0.7, 0.05, 0.0)); // 3 (6 DoF)
+        model.add_body(
+            "j4", 3, hinge(1, 0, 0), place(0.1, 0, 0.2), link(0.6, 0.0, 0.05)); // 4 leader B
+        follower("f5", 4, JointModel<T>::prismatic({ 0, 0, 1 }), place(0, 0.1, 0.1), 1, 0.8, -0.1,
+            0.4); // 5: follows 1 through the 6-DoF joint
+        model.add_body("j6", 1, hinge(0, 1, 0), place(-0.2, 0, 0), link(0.8, 0.0, 0.1)); // 6
+        follower("f7", 6, hinge(0, 0, 1), place(0, 0.2, 0), 4, -1.3, 0.2,
+            0.5); // 7: follows 4 from a sibling branch
+        follower("f8", 2, hinge(1, 0, 0), place(0.1, 0, 0.1), 4, 0.6, 0.0,
+            0.3); // 8: second follower of 4
+        model.add_body("j9", 8, hinge(0, 1, 0), place(0, 0, 0.2), link(0.3, 0.0, 0.05)); // 9
+        model.add_frame("tool", 9, place(0.1, 0, 0));
+        return model;
+    }
+
+    // Generic check of a constrained model against the same model with
+    // independent joints (identical body order and names): RNEA, ABA and Minv.
+    void check_against_full(const Model<T>& model, const Model<T>& full, const char* name)
+    {
+        const int n = model.nv();
+        const int nf = full.nv();
+        std::vector<T> G(static_cast<std::size_t>(nf) * n, 0.0);
+        std::vector<int> q_map(static_cast<std::size_t>(model.nq()), -1);
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            if (model.v_index()[body] >= 0) {
+                for (int c = 0; c < model.joint_models()[body].nv(); ++c) {
+                    G[static_cast<std::size_t>(full.v_index()[body] + c) * n + model.v_index()[body]
+                        + c] = 1.0;
+                }
+                for (int c = 0; c < model.joint_models()[body].nq(); ++c) {
+                    q_map[static_cast<std::size_t>(model.q_index()[body] + c)]
+                        = full.q_index()[body] + c;
+                }
+            }
+        }
+        for (const auto& m : model.mimic_joints()) {
+            G[static_cast<std::size_t>(full.v_index()[m.body]) * n + model.v_index()[m.source_body]]
+                = m.multiplier;
+        }
+        std::mt19937_64 rng(5);
+        std::uniform_real_distribution<T> u(-0.6, 0.6);
+        std::vector<T> q(static_cast<std::size_t>(model.nq()));
+        articulus::random_configuration(model, rng, q.data());
+        std::vector<T> qf(static_cast<std::size_t>(full.nq()), 0.0);
+        for (int i = 0; i < model.nq(); ++i) {
+            qf[static_cast<std::size_t>(q_map[static_cast<std::size_t>(i)])]
+                = q[static_cast<std::size_t>(i)];
+        }
+        for (const auto& m : model.mimic_joints()) {
+            qf[static_cast<std::size_t>(full.q_index()[m.body])]
+                = m.multiplier * q[static_cast<std::size_t>(model.q_index()[m.source_body])]
+                + m.offset;
+        }
+        std::vector<T> v(static_cast<std::size_t>(n)), a(static_cast<std::size_t>(n)),
+            tau(static_cast<std::size_t>(n));
+        for (auto& x : v)
+            x = u(rng);
+        for (auto& x : a)
+            x = u(rng);
+        for (auto& x : tau)
+            x = u(rng);
+        const auto times_G = [&](const std::vector<T>& y) {
+            std::vector<T> out(static_cast<std::size_t>(nf), 0.0);
+            for (int i = 0; i < nf; ++i)
+                for (int j = 0; j < n; ++j)
+                    out[static_cast<std::size_t>(i)]
+                        += G[static_cast<std::size_t>(i) * n + j] * y[static_cast<std::size_t>(j)];
+            return out;
+        };
+        const auto vf = times_G(v);
+        const auto af = times_G(a);
+        std::vector<articulus::SpatialForce<T>> external(
+            static_cast<std::size_t>(model.num_bodies()));
+        external[static_cast<std::size_t>(model.num_bodies() - 1)]
+            = { { 0.3, -0.2, 0.1 }, { 1.0, 0.5, -0.7 } };
+        external[5] = { { -0.1, 0.4, 0.2 }, { 0.3, -0.6, 0.9 } };
+
+        articulus::Workspace<T> wm(model), wf(full);
+        std::vector<T> tau_r(static_cast<std::size_t>(n)), tau_f(static_cast<std::size_t>(nf));
+        articulus::rnea(model, wm, q.data(), v.data(), a.data(), external.data(), tau_r.data());
+        articulus::rnea(full, wf, qf.data(), vf.data(), af.data(), external.data(), tau_f.data());
+        for (int j = 0; j < n; ++j) {
+            T projected = 0;
+            for (int i = 0; i < nf; ++i)
+                projected
+                    += G[static_cast<std::size_t>(i) * n + j] * tau_f[static_cast<std::size_t>(i)];
+            expect_near(
+                tau_r[static_cast<std::size_t>(j)], projected, 1e-9, std::string(name) + " RNEA");
+        }
+        // ABA is the inverse of RNEA on the constrained manifold ...
+        std::vector<T> recovered(static_cast<std::size_t>(n));
+        articulus::aba(
+            model, wm, q.data(), v.data(), tau_r.data(), external.data(), recovered.data());
+        for (int j = 0; j < n; ++j) {
+            expect_near(recovered[static_cast<std::size_t>(j)], a[static_cast<std::size_t>(j)],
+                1e-8, std::string(name) + " ABA inverts RNEA");
+        }
+        // ... and agrees with Minv (tau - h) for an arbitrary tau.
+        std::vector<T> a_tau(static_cast<std::size_t>(n)), zero_a(static_cast<std::size_t>(n), 0.0),
+            bias(static_cast<std::size_t>(n)), minv(static_cast<std::size_t>(n) * n);
+        articulus::aba(model, wm, q.data(), v.data(), tau.data(), a_tau.data());
+        articulus::rnea(model, wm, q.data(), v.data(), zero_a.data(), bias.data());
+        articulus::mass_matrix_inverse(model, wm, q.data(), minv.data());
+        for (int i = 0; i < n; ++i) {
+            T expected = 0;
+            for (int k = 0; k < n; ++k)
+                expected += minv[static_cast<std::size_t>(i) * n + k]
+                    * (tau[static_cast<std::size_t>(k)] - bias[static_cast<std::size_t>(k)]);
+            expect_near(a_tau[static_cast<std::size_t>(i)], expected, 1e-8,
+                std::string(name) + " ABA equals Minv (tau - h)");
+        }
+    }
+
+    void test_complex_clusters()
+    {
+        const Model<T> model = build_complex(true);
+        const Model<T> full = build_complex(false);
+        expect(model.num_mimic_joints() == 3, "three mimic joints");
+        expect(model.nv() == 6 + 1 + 1 + 1 + 1 + 1 && full.nv() == model.nv() + 3,
+            "complex dimensions");
+        check_against_full(model, full, "complex mimic model");
+    }
+
     void test_unsupported_algorithms_refuse()
     {
         const Model<T> model = build(true);
         articulus::Workspace<T> workspace(model);
         const T q[] = { 0.1, 0.2, 0.3 };
-        const T v[] = { 0.0, 0.0, 0.0 };
         T out[9] { };
         expect_throws_as<std::logic_error>(
             [&] { articulus::crba(model, workspace, q, out); }, "CRBA refuses mimic models");
-        expect_throws_as<std::logic_error>(
-            [&] { articulus::aba(model, workspace, q, v, v, out); }, "ABA refuses mimic models");
     }
 
     void test_cast_keeps_mimics()
@@ -281,6 +547,8 @@ namespace articulus_test::scalar_mimic
         test_kinematics_match_unconstrained();
         test_rnea_is_projected_full_rnea();
         test_jacobians_are_reduced();
+        test_aba_and_minv_match_reduced_dynamics();
+        test_complex_clusters();
         test_unsupported_algorithms_refuse();
         test_cast_keeps_mimics();
     }

@@ -50,6 +50,16 @@ namespace articulus::detail
         // Per velocity coordinate, world frame: U and U * Dinv (Minv only).
         SpatialForce<T>* minv_world_u_data { nullptr };
         SpatialForce<T>* minv_world_udinv_data { nullptr };
+        // Mimic-cluster ABA scratch (Workspace::mimic_aba); null otherwise.
+        SpatialForce<T>* mimic_ub_data { nullptr };
+        SpatialForce<T>* mimic_ustar_data { nullptr };
+        T* mimic_dacc_data { nullptr };
+        T* mimic_dstar_data { nullptr };
+        T* mimic_eacc_data { nullptr };
+        T* mimic_estar_data { nullptr };
+        T* mimic_value_data { nullptr };
+        T* mimic_tmp_data { nullptr };
+        const int* mimic_sq_offset_data { nullptr };
         // rnea_derivatives()'s ancestor-chain column lists (see
         // Workspace::ancestor_column_offset / ancestor_columns).
         const int* ancestor_column_offset_data { nullptr };

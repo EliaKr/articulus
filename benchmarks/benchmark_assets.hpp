@@ -33,12 +33,13 @@ namespace articulus::benchmarks
         return std::string(ARTICULUS_BENCHMARK_URDF_DIR) + "/" + std::string(asset.relative_path);
     }
 
-    inline Model<double> load_urdf_asset(
-        const UrdfAsset& asset, bool merge_fixed_joints, bool free_floating_base = false)
+    inline Model<double> load_urdf_asset(const UrdfAsset& asset, bool merge_fixed_joints,
+        bool free_floating_base = false, bool constrain_mimic = false)
     {
         articulus::urdf::UrdfOptions options;
         options.merge_fixed_joints = merge_fixed_joints;
         options.allow_mimic_joints = true;
+        options.constrain_mimic_joints = constrain_mimic;
         options.free_floating_base = free_floating_base;
         return articulus::urdf::load_file(urdf_asset_path(asset), options);
     }

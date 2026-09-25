@@ -10,6 +10,7 @@
 // clang-format on
 
 #include <articulus/algorithm/detail/core/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/detail/mimic_reduction.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 
 #include <algorithm>
@@ -25,7 +26,7 @@ namespace articulus
         // external forces never enter Featherstone's Table 6.5 recursion, so
         // they are held at zero here rather than exposed as parameters.
         template <class T>
-        void mass_matrix_inverse_unchecked(
+        void mass_matrix_inverse_tree(
             const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* Minv)
         {
             detail::require_no_mimic(model, "mass_matrix_inverse");
@@ -64,6 +65,92 @@ namespace articulus
                 std::fill(Minv, Minv + static_cast<std::size_t>(model.nv) * model.nv,
                     std::numeric_limits<T>::quiet_NaN());
                 throw;
+            }
+        }
+
+        // Minv of a model with mimic joints. With F the inverse mass matrix of
+        // the tree (mimic joints as coordinates) and K the mimic constraint
+        // rows, the constrained inverse is
+        //
+        //   M_r^{-1} = P F P^T - B Lambda^{-1} B^T,
+        //   B = P F K^T,  Lambda = K F K^T,
+        //
+        // where P selects the independent coordinates (equivalently
+        // (G^T M G)^{-1}). F is computed by the ordinary algorithm.
+        template <class T>
+        void mass_matrix_inverse_mimic(
+            const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* Minv)
+        {
+            auto& s = workspace.mimic;
+            const ModelView<T> tree = tree_view(model);
+            const int n = model.nv;
+            const int nt = model.tree_nv;
+            const int nm = model.nmimic;
+            mimic_expand_positions(model, q, s.q.data());
+            try {
+                mass_matrix_inverse_tree(tree, workspace, s.q.data(), s.dense.data());
+            } catch (...) {
+                fill_nan(Minv, static_cast<std::size_t>(n) * n);
+                throw;
+            }
+            const T* F = s.dense.data();
+            const auto* pt = model.public_to_tree_v;
+            for (int i = 0; i < n; ++i) {
+                for (int l = 0; l < nm; ++l) {
+                    const MimicPair<T> col = mimic_pair(model, l);
+                    s.coupling[i * nm + l]
+                        = F[pt[i] * nt + col.mimic] - col.multiplier * F[pt[i] * nt + col.source];
+                }
+            }
+            for (int j = 0; j < nm; ++j) {
+                const MimicPair<T> row = mimic_pair(model, j);
+                for (int l = 0; l < nm; ++l) {
+                    const MimicPair<T> col = mimic_pair(model, l);
+                    const T a = F[row.mimic * nt + col.mimic]
+                        - col.multiplier * F[row.mimic * nt + col.source];
+                    const T b = F[row.source * nt + col.mimic]
+                        - col.multiplier * F[row.source * nt + col.source];
+                    s.lambda[j * nm + l] = a - row.multiplier * b;
+                }
+            }
+            const bool positive = small_cholesky(s.lambda.data(), nm);
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (!positive) {
+                fill_nan(Minv, static_cast<std::size_t>(n) * n);
+                throw std::domain_error(
+                    "Minv constraint matrix of the mimic joints is not positive definite");
+            }
+#else
+            (void)positive;
+#endif
+            for (int k = 0; k < n; ++k) {
+                for (int l = 0; l < nm; ++l) {
+                    s.rhs[l] = s.coupling[k * nm + l];
+                }
+                small_cholesky_solve(s.lambda.data(), nm, s.rhs.data());
+                for (int l = 0; l < nm; ++l) {
+                    s.solved[l * n + k] = s.rhs[l];
+                }
+            }
+            for (int i = 0; i < n; ++i) {
+                for (int k = 0; k < n; ++k) {
+                    T value = F[pt[i] * nt + pt[k]];
+                    for (int l = 0; l < nm; ++l) {
+                        value -= s.coupling[i * nm + l] * s.solved[l * n + k];
+                    }
+                    Minv[i * n + k] = value;
+                }
+            }
+        }
+
+        template <class T>
+        void mass_matrix_inverse_unchecked(
+            const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* Minv)
+        {
+            if (model.nmimic > 0) {
+                mass_matrix_inverse_mimic(model, workspace, q, Minv);
+            } else {
+                mass_matrix_inverse_tree(model, workspace, q, Minv);
             }
         }
 
