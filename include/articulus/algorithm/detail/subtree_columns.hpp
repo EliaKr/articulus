@@ -22,7 +22,7 @@ namespace articulus::detail
     template <class T> SubtreeColumns build_subtree_columns(const Model<T>& model)
     {
         const int body_count = model.num_bodies();
-        const ModelView<T> model_view = tree_view(model.view());
+        const ModelView<T> model_view = model.view();
         std::vector<std::vector<int>> children(static_cast<std::size_t>(body_count));
         for (int body = 1; body < body_count; ++body) {
             children[static_cast<std::size_t>(model.parent()[body])].push_back(body);

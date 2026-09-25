@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/aba.hpp>
+#include <articulus/algorithm/detail/core/crba.hpp>
 
 // Constraint-embedding ABA for mimic joints.
 //
@@ -94,7 +95,10 @@ namespace articulus::detail::algorithm_core
         }
     }
 
-    template <class Context> ARTICULUS_HD bool backward_aba_clustered(Context& context)
+    // WithBias == false is the position-only variant used by Minv: no velocity or
+    // force terms (bias, u, e) are touched.
+    template <bool WithBias, class Context>
+    ARTICULUS_HD bool backward_aba_clustered(Context& context)
     {
         using V = typename Context::value_type;
         const auto& model = context.model;
@@ -115,7 +119,10 @@ namespace articulus::detail::algorithm_core
             const int dimension = cluster >= 0 ? 0 : context.joint_dimension(body);
 
             const auto inertia = context.articulated_inertia(body);
-            const auto bias = context.articulated_bias(body);
+            SpatialForce<V> bias { };
+            if constexpr (WithBias) {
+                bias = context.articulated_bias(body);
+            }
 
             // The body's own open column: Ub += I^A C, Db += C^T Ud + Ud^T C + C^T I^A C,
             // e += tau_y - C^T p^A (tau_y only at the leader).
@@ -134,8 +141,11 @@ namespace articulus::detail::algorithm_core
                 }
                 dacc[own * k + own] += motion_force_dot(column, w);
                 ub[own] += w;
-                eacc[own] += (model.cluster_leader[cluster] == body ? context.tau(body, 0) : V(0))
-                    - motion_force_dot(column, bias);
+                if constexpr (WithBias) {
+                    eacc[own]
+                        += (model.cluster_leader[cluster] == body ? context.tau(body, 0) : V(0))
+                        - motion_force_dot(column, bias);
+                }
             }
 
             // Regular coordinate(s).
@@ -150,19 +160,31 @@ namespace articulus::detail::algorithm_core
             }
 
             if (dimension > 0) {
-                V joint_inertia[36] { };
-                V joint_bias[6] { };
-                for (int column = 0; column < dimension; ++column) {
-                    const auto U = inertia.mul(context.joint_subspace(body, column));
-                    context.set_articulated_U(body, column, U);
-                }
-                for (int row = 0; row < dimension; ++row) {
+                // Only the leading dimension x dimension blocks are read, so these
+                // are left uninitialized.
+                V joint_inertia[36];
+                V joint_bias[6];
+                if (dimension == 1) {
+                    // Same typed (axis-aligned) shortcut as the plain ABA / Minv.
+                    const auto subspace = context.joint_subspace(body, 0);
+                    const SubspaceKind kind = context.subspace_kind(body, 0);
+                    const auto U = inertia_mul_typed(kind, inertia, subspace);
+                    context.set_articulated_U(body, 0, U);
+                    joint_inertia[0] = motion_force_dot_typed(kind, subspace, U);
+                } else {
                     for (int column = 0; column < dimension; ++column) {
-                        joint_inertia[row * 6 + column] = motion_force_dot(
-                            context.joint_subspace(body, row), context.articulated_U(body, column));
+                        const auto U = inertia.mul(context.joint_subspace(body, column));
+                        context.set_articulated_U(body, column, U);
+                    }
+                    for (int row = 0; row < dimension; ++row) {
+                        for (int column = 0; column < dimension; ++column) {
+                            joint_inertia[row * 6 + column]
+                                = motion_force_dot(context.joint_subspace(body, row),
+                                    context.articulated_U(body, column));
+                        }
                     }
                 }
-                V factor[36] { };
+                V factor[36];
                 if (dimension == 1) {
                     if (!context.valid_joint_inertia(body, joint_inertia[0])) {
                         context.handle_aba_failure(body);
@@ -181,10 +203,12 @@ namespace articulus::detail::algorithm_core
                         }
                     }
                 }
-                for (int column = 0; column < dimension; ++column) {
-                    joint_bias[column] = context.tau(body, column)
-                        - motion_force_dot(context.joint_subspace(body, column), bias);
-                    context.set_articulated_u(body, column, joint_bias[column]);
+                if constexpr (WithBias) {
+                    for (int column = 0; column < dimension; ++column) {
+                        joint_bias[column] = context.tau(body, column)
+                            - motion_force_dot(context.joint_subspace(body, column), bias);
+                        context.set_articulated_u(body, column, joint_bias[column]);
+                    }
                 }
                 const auto solve = [&](const V* in, V* out) {
                     if (dimension == 1) {
@@ -193,7 +217,9 @@ namespace articulus::detail::algorithm_core
                         detail::cholesky_solve(factor, dimension, in, out);
                     }
                 };
-                solve(joint_bias, du);
+                if constexpr (WithBias) {
+                    solve(joint_bias, du);
+                }
 
                 // I^A - U D^-1 U^T and p^A + U D^-1 u_j.
                 if (dimension == 1) {
@@ -224,8 +250,11 @@ namespace articulus::detail::algorithm_core
                         }
                     }
                 }
-                for (int alpha = 0; alpha < dimension; ++alpha) {
-                    add_scaled_force(reduced_bias, context.articulated_U(body, alpha), du[alpha]);
+                if constexpr (WithBias) {
+                    for (int alpha = 0; alpha < dimension; ++alpha) {
+                        add_scaled_force(
+                            reduced_bias, context.articulated_U(body, alpha), du[alpha]);
+                    }
                 }
 
                 // Open variables couple to the joint through W = S^T Ub.
@@ -253,16 +282,20 @@ namespace articulus::detail::algorithm_core
                         }
                         dstar[t * k + u] = value;
                     }
-                    V value = eacc[t];
-                    for (int q = 0; q < dimension; ++q) {
-                        value -= w_matrix[t * 6 + q] * du[q];
+                    if constexpr (WithBias) {
+                        V value = eacc[t];
+                        for (int q = 0; q < dimension; ++q) {
+                            value -= w_matrix[t * 6 + q] * du[q];
+                        }
+                        estar[t] = value;
                     }
-                    estar[t] = value;
                 }
             } else {
                 for (int t = 0; t < k; ++t) {
                     ustar[t] = ub[t];
-                    estar[t] = eacc[t];
+                    if constexpr (WithBias) {
+                        estar[t] = eacc[t];
+                    }
                     for (int u = 0; u < k; ++u) {
                         dstar[t * k + u] = dacc[t * k + u];
                     }
@@ -286,10 +319,12 @@ namespace articulus::detail::algorithm_core
                     return false;
 #endif
                 }
-                for (int a = 0; a < eliminated; ++a) {
-                    z[a] = estar[a];
+                if constexpr (WithBias) {
+                    for (int a = 0; a < eliminated; ++a) {
+                        z[a] = estar[a];
+                    }
+                    cholesky_leading_solve(dstar, eliminated, k, z);
                 }
-                cholesky_leading_solve(dstar, eliminated, k, z);
                 for (int row = 0; row < 6; ++row) {
                     for (int a = 0; a < eliminated; ++a) {
                         x[row * eliminated + a] = force_component(ustar[a], row);
@@ -312,8 +347,10 @@ namespace articulus::detail::algorithm_core
                         reduced_inertia(row, column) -= correction;
                     }
                 }
-                for (int a = 0; a < eliminated; ++a) {
-                    add_scaled_force(reduced_bias, ustar[a], z[a]);
+                if constexpr (WithBias) {
+                    for (int a = 0; a < eliminated; ++a) {
+                        add_scaled_force(reduced_bias, ustar[a], z[a]);
+                    }
                 }
                 for (int o = 0; o < open; ++o) {
                     for (int a = 0; a < eliminated; ++a) {
@@ -326,24 +363,30 @@ namespace articulus::detail::algorithm_core
                         }
                         dstar[(eliminated + o) * k + eliminated + p] = value;
                     }
-                    V value = estar[eliminated + o];
-                    for (int a = 0; a < eliminated; ++a) {
-                        value -= dstar[a * k + eliminated + o] * z[a];
+                    if constexpr (WithBias) {
+                        V value = estar[eliminated + o];
+                        for (int a = 0; a < eliminated; ++a) {
+                            value -= dstar[a * k + eliminated + o] * z[a];
+                        }
+                        estar[eliminated + o] = value;
                     }
-                    estar[eliminated + o] = value;
                 }
             }
 
-            reduced_bias += reduced_inertia.mul(context.c(body));
             context.set_articulated_inertia(body, reduced_inertia);
-            context.set_articulated_bias(body, reduced_bias);
+            if constexpr (WithBias) {
+                reduced_bias += reduced_inertia.mul(context.c(body));
+                context.set_articulated_bias(body, reduced_bias);
+            }
 
             const int parent = context.parent(body);
             if (parent >= 0) {
                 context.articulated_inertia(parent)
                     += reduced_inertia.transform_symmetric_to_parent(context.xup(body));
-                context.articulated_bias(parent)
-                    += context.xup(body).apply_force_to_parent(reduced_bias);
+                if constexpr (WithBias) {
+                    context.articulated_bias(parent)
+                        += context.xup(body).apply_force_to_parent(reduced_bias);
+                }
                 const int parent_a0 = model.alive_offset[parent];
                 const int parent_k = model.alive_offset[parent + 1] - parent_a0;
                 for (int o = 0; o < open; ++o) {
@@ -351,8 +394,10 @@ namespace articulus::detail::algorithm_core
                     const auto passed = ustar[eliminated + o];
                     context.mimic_ub_data[parent_a0 + slot]
                         += context.xup(body).apply_force_to_parent(passed);
-                    context.mimic_eacc_data[parent_a0 + slot]
-                        += estar[eliminated + o] - motion_force_dot(context.c(body), passed);
+                    if constexpr (WithBias) {
+                        context.mimic_eacc_data[parent_a0 + slot]
+                            += estar[eliminated + o] - motion_force_dot(context.c(body), passed);
+                    }
                     V* parent_d = context.mimic_dacc_data + context.mimic_sq_offset_data[parent];
                     for (int p = 0; p < open; ++p) {
                         const int other = model.alive_parent_slot[a0 + eliminated + p];
@@ -456,7 +501,7 @@ namespace articulus::detail::algorithm_core
     {
         initialize_aba(context);
         initialize_mimic_clusters(context);
-        if (backward_aba_clustered(context)) {
+        if (backward_aba_clustered<true>(context)) {
             forward_aba_clustered(context, root_acceleration);
         }
         context.finish_aba();

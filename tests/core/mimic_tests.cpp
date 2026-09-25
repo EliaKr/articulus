@@ -495,6 +495,33 @@ namespace articulus_test::scalar_mimic
             expect_near(recovered[static_cast<std::size_t>(j)], a[static_cast<std::size_t>(j)],
                 1e-8, std::string(name) + " ABA inverts RNEA");
         }
+        // Minv inverts G^T M G (M from the independent-joint model).
+        {
+            std::vector<T> Mf(static_cast<std::size_t>(nf) * nf),
+                inverse(static_cast<std::size_t>(n) * n);
+            articulus::crba(full, wf, qf.data(), Mf.data());
+            articulus::mass_matrix_inverse(model, wm, q.data(), inverse.data());
+            for (int i = 0; i < n; ++i) {
+                for (int j = 0; j < n; ++j) {
+                    T product = 0;
+                    for (int m = 0; m < n; ++m) {
+                        T reduced = 0;
+                        for (int k = 0; k < nf; ++k) {
+                            const T gki = G[static_cast<std::size_t>(k) * n + i];
+                            if (gki == 0.0)
+                                continue;
+                            for (int l = 0; l < nf; ++l) {
+                                reduced += gki * Mf[static_cast<std::size_t>(k) * nf + l]
+                                    * G[static_cast<std::size_t>(l) * n + m];
+                            }
+                        }
+                        product += reduced * inverse[static_cast<std::size_t>(m) * n + j];
+                    }
+                    expect_near(product, i == j ? 1.0 : 0.0, 1e-8,
+                        std::string(name) + " Minv inverts G^T M G");
+                }
+            }
+        }
         // ... and agrees with Minv (tau - h) for an arbitrary tau.
         std::vector<T> a_tau(static_cast<std::size_t>(n)), zero_a(static_cast<std::size_t>(n), 0.0),
             bias(static_cast<std::size_t>(n)), minv(static_cast<std::size_t>(n) * n);

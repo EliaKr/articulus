@@ -60,6 +60,11 @@ namespace articulus::detail
         T* mimic_value_data { nullptr };
         T* mimic_tmp_data { nullptr };
         const int* mimic_sq_offset_data { nullptr };
+        // Mimic-cluster Minv scratch (Workspace::mimic_minv); null otherwise.
+        T* mimic_minv_e_data { nullptr };
+        T* mimic_minv_y_data { nullptr };
+        const int* mimic_minv_e_offset_data { nullptr };
+        const int* mimic_minv_start_data { nullptr };
         // rnea_derivatives()'s ancestor-chain column lists (see
         // Workspace::ancestor_column_offset / ancestor_columns).
         const int* ancestor_column_offset_data { nullptr };

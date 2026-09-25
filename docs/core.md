@@ -668,13 +668,25 @@ mimic accelerations as $\kappa_i y$. Bodies outside the clusters' paths take the
 ordinary ABA branch, so the cost is a plain ABA plus a small dense block per open
 variable on the path (about 1.2x for Talos's 12 mimic joints).
 
-**Minv** computes the tree inverse $F=M_{\mathrm{tree}}^{-1}$ and returns
-$PFP^{\mathsf T}-B\Lambda^{-1}B^{\mathsf T}$ with $B=PFK^{\mathsf T}$,
-$\Lambda=KFK^{\mathsf T}$, $K_i=e_{m_i}-\kappa_i e_{s_i}$, and $P$ selecting the
-independent coordinates (equal to $(G^{\mathsf T}MG)^{-1}$). The workspace holds the
-scratch for both (allocated with the workspace, so calls stay allocation-free).
-Positivity of the cluster blocks $D_y$ and of $\Lambda$ is checked only under
-`ARTICULUS_ENABLE_RUNTIME_VALIDATION`, like the other ABA checks.
+**Minv** is the same recursion with one right-hand side per independent
+coordinate (a unit force on it), position-only and in the world frame like the
+plain Minv. Pass 2 (leaves to root) carries, for every column $j$ of a body's
+subtree, the bias force $P_j$ and the right-hand side $e_j$ of each open
+variable: a body adds its own open column ($e_j \mathrel{+}= \delta_j-c^{\mathsf T}P_j$),
+eliminates its regular coordinate ($D^{-1}u$ with $u=\delta-S^{\mathsf T}P$,
+$e_j \mathrel{-}= W^{\mathsf T}D^{-1}u$) and the variables whose lowest common ancestor it
+is ($z=D_{EE}^{-1}e_E$, $P_j \mathrel{+}= U_Ez$, $e_O \mathrel{-}= D_{OE}z$), and adds
+everything to its parent. Pass 3 (root to leaves) recovers, per column, the
+eliminated variables $y_E=z-D_{EE}^{-1}(U_E^{\mathsf T}A+D_{EO}y_O)$, subtracts
+$D^{-1}(U^{\mathsf T}A+Wy)$ from the regular coordinates, and adds $c\,y$ to the
+motion of the bodies that carry an open column; the leader's row of Minv is $y$.
+Bodies off the clusters' paths run the plain code. The result equals
+$(G^{\mathsf T}MG)^{-1}$ and costs the same as the plain Minv of the model
+(Talos: 9.6 us with 12 mimic joints, 10.9 us for the independent-joint model
+with 12 more coordinates). The workspace holds the scratch for both algorithms
+(allocated with the workspace, so calls stay allocation-free). Positivity of the
+cluster blocks $D_y$ is checked only under `ARTICULUS_ENABLE_RUNTIME_VALIDATION`,
+like the other ABA checks.
 
 Currently kinematics, frame queries, Jacobians, RNEA, ABA, and
 `mass_matrix_inverse` on the scalar CPU backend support mimic joints. CRBA, the

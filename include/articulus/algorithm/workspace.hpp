@@ -4,6 +4,7 @@
 #include <articulus/model/model.hpp>
 #include <articulus/spatial/matrix6.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <stdexcept>
 #include <utility>
@@ -105,22 +106,8 @@ namespace articulus
         std::vector<int> ancestor_column_offset;
         std::vector<int> ancestor_columns;
 
-        // Scratch for models with mimic joints (empty otherwise).
+        // Scratch for models with mimic joints (all empty otherwise).
         //
-        // `mimic` serves mass_matrix_inverse, which runs the plain tree
-        // algorithm on the expanded ("tree") state and projects the result onto
-        // the independent coordinates (see algorithm/detail/mimic_reduction.hpp).
-        // nt = tree nv, nm = number of mimic joints, n = public nv.
-        struct MimicScratch
-        {
-            std::vector<T> q; // tree nq
-            std::vector<T> lambda; // nm x nm (factored in place)
-            std::vector<T> rhs; // nm
-            std::vector<T> dense; // nt x nt tree inverse mass matrix
-            std::vector<T> coupling; // n x nm
-            std::vector<T> solved; // nm x n
-        } mimic;
-
         // ABA state of the mimic clusters (see algorithm/detail/core/aba_mimic.hpp).
         // Per body b, slots [alive_offset[b], alive_offset[b + 1]) of the
         // `alive` lists: ub / ustar are the 6-vector force coefficients of each
@@ -141,12 +128,27 @@ namespace articulus
             std::vector<int> sq_offset;
         } mimic_aba;
 
+        // Minv state of the mimic clusters (algorithm/detail/core/mass_matrix_inverse_mimic.hpp).
+        // `e` holds, per body, per open variable of the body, one value per column
+        // of the body's subtree column list (e_offset); `y` is one row per cluster
+        // over all nv columns (first the eliminated part of the variable, then the
+        // solved acceleration); `first_coordinate` / `start` are per-body column
+        // bookkeeping for the root-to-leaf pass.
+        struct MimicMinvScratch
+        {
+            std::vector<T> e;
+            std::vector<T> y;
+            std::vector<int> e_offset;
+            std::vector<int> first_coordinate;
+            std::vector<int> start;
+        } mimic_minv;
+
         // clang-format off
         /** @brief Allocate all reusable storage sized for `model`. */
         // clang-format on
         explicit Workspace(const Model<T>& model) :
             njoints(model.num_bodies()),
-            nv(model.tree_nv()),
+            nv(model.nv()),
             Xup(static_cast<std::size_t>(njoints)),
             v(static_cast<std::size_t>(njoints)),
             a(static_cast<std::size_t>(njoints)),
@@ -171,6 +173,7 @@ namespace articulus
             initialize_crba_subtree_storage(model);
             initialize_ancestor_column_storage(model);
             initialize_mimic_scratch(model);
+            initialize_mimic_minv_columns(model);
             minv_world_transform.resize(static_cast<std::size_t>(njoints));
             world_subspace.resize(static_cast<std::size_t>(nv));
             minv_world_u.resize(static_cast<std::size_t>(nv));
@@ -328,19 +331,9 @@ namespace articulus
 
         void initialize_mimic_scratch(const Model<T>& model)
         {
-            const std::size_t nm = static_cast<std::size_t>(model.num_mimic_joints());
-            if (nm == 0) {
+            if (model.num_mimic_joints() == 0) {
                 return;
             }
-            const std::size_t nt = static_cast<std::size_t>(model.tree_nv());
-            const std::size_t n = static_cast<std::size_t>(model.nv());
-            mimic.q.resize(static_cast<std::size_t>(model.tree_nq()));
-            mimic.lambda.resize(nm * nm);
-            mimic.rhs.resize(nm);
-            mimic.dense.resize(nt * nt);
-            mimic.coupling.resize(n * nm);
-            mimic.solved.resize(nm * n);
-
             const ModelView<T> view = model.view();
             const std::size_t slots = static_cast<std::size_t>(view.alive_offset[view.njoints]);
             mimic_aba.sq_offset.assign(static_cast<std::size_t>(view.njoints) + 1, 0);
@@ -360,12 +353,50 @@ namespace articulus
             mimic_aba.value.resize(static_cast<std::size_t>(view.ncluster));
             const std::size_t ma = static_cast<std::size_t>(view.max_alive);
             mimic_aba.tmp.resize(8 * ma * ma + 32 * ma + 64);
+
+            mimic_minv.first_coordinate.assign(static_cast<std::size_t>(view.njoints) + 1, 0);
+            for (int body = 0; body < view.njoints; ++body) {
+                mimic_minv.first_coordinate[static_cast<std::size_t>(body) + 1]
+                    = mimic_minv.first_coordinate[static_cast<std::size_t>(body)]
+                    + view.joint_nv[body];
+            }
+            mimic_minv.start.assign(static_cast<std::size_t>(view.njoints), 0);
+            for (int body = 0; body < view.njoints; ++body) {
+                int start = mimic_minv.first_coordinate[static_cast<std::size_t>(body)];
+                for (int t = view.alive_offset[body]; t < view.alive_offset[body + 1]; ++t) {
+                    const int lca = view.cluster_lca[view.alive_vars[t]];
+                    start = std::min(
+                        start, mimic_minv.first_coordinate[static_cast<std::size_t>(lca)]);
+                }
+                mimic_minv.start[static_cast<std::size_t>(body)] = start;
+            }
+            mimic_minv.y.resize(
+                static_cast<std::size_t>(view.ncluster) * static_cast<std::size_t>(nv));
+        }
+
+        // Called once the subtree column lists exist: sizes the per-column Minv values.
+        void initialize_mimic_minv_columns(const Model<T>& model)
+        {
+            if (model.num_mimic_joints() == 0) {
+                return;
+            }
+            const ModelView<T> view = model.view();
+            mimic_minv.e_offset.assign(static_cast<std::size_t>(view.njoints) + 1, 0);
+            for (int body = 0; body < view.njoints; ++body) {
+                const int k = view.alive_offset[body + 1] - view.alive_offset[body];
+                const int columns = crba_subtree_column_offset[static_cast<std::size_t>(body) + 1]
+                    - crba_subtree_column_offset[static_cast<std::size_t>(body)];
+                mimic_minv.e_offset[static_cast<std::size_t>(body) + 1]
+                    = mimic_minv.e_offset[static_cast<std::size_t>(body)] + k * columns;
+            }
+            mimic_minv.e.resize(static_cast<std::size_t>(
+                mimic_minv.e_offset[static_cast<std::size_t>(view.njoints)]));
         }
 
         void initialize_ancestor_column_storage(const Model<T>& model)
         {
             const int body_count = model.num_bodies();
-            const ModelView<T> model_view = detail::tree_view(model.view());
+            const ModelView<T> model_view = model.view();
 
             // ancestor_path(body) = ancestor_path(parent(body)) + body's own
             // columns. Built root -> leaf (increasing body index), since
@@ -409,7 +440,7 @@ namespace articulus
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             const bool dimensions_match = workspace.njoints == model.njoints
-                && workspace.nv == (model.nmimic > 0 ? model.tree_nv : model.nv)
+                && workspace.nv == model.nv
                 && workspace.pose.size() == static_cast<std::size_t>(model.njoints)
                 && workspace.Xup.size() == static_cast<std::size_t>(model.njoints)
                 && workspace.v.size() == static_cast<std::size_t>(model.njoints)

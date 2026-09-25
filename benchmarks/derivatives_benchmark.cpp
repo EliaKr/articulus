@@ -33,7 +33,6 @@ namespace
         const BenchmarkOptions& options, const articulus::Model<T>& model, std::string_view pose)
     {
         articulus::Workspace<T> workspace(model);
-        articulus::DerivativeWorkspace<T> derivatives(model);
         const std::size_t nv = static_cast<std::size_t>(model.nv());
         std::vector<T> q(static_cast<std::size_t>(model.nq()));
         std::vector<T> v(nv);
@@ -49,6 +48,22 @@ namespace
             a[static_cast<std::size_t>(coordinate)] = state.a_at(coordinate)[0];
             tau[static_cast<std::size_t>(coordinate)] = state.tau_at(coordinate)[0];
         }
+
+        // Mimic joints: only Minv supports them (scalar CPU row).
+        if (options.constrain_mimic) {
+            std::vector<T> minv_only(nv * nv);
+            double checksum = 0.0;
+            const double minv = articulus::benchmarks::time_host(
+                [&] {
+                    articulus::mass_matrix_inverse(model, workspace, q.data(), minv_only.data());
+                    return static_cast<double>(minv_only.empty() ? T(0) : minv_only[0]);
+                },
+                options.warmup, options.iterations, checksum);
+            checksum = articulus::benchmarks::checksum_entries(minv_only);
+            articulus::benchmarks::print_result("CPU", 1, "compute", "Minv", minv, checksum);
+            return;
+        }
+        articulus::DerivativeWorkspace<T> derivatives(model);
 
         // Checksums cover every output entry (see checksum_entries), computed after timing.
         std::vector<T> dtau_dq(nv * nv);
@@ -218,12 +233,15 @@ namespace
     {
 #if defined(ARTICULUS_BENCHMARK_HAS_URDF)
         const auto model = articulus::benchmarks::load_urdf_asset(
-            asset, options.merge_fixed_joints, options.free_floating_base);
+            asset, options.merge_fixed_joints, options.free_floating_base, options.constrain_mimic);
         const std::string label = "Articulus " + std::string(asset.name);
         for (const std::string_view pose :
             articulus::benchmarks::selected_poses(options, asset.name == "go2")) {
             articulus::benchmarks::print_model_header(label.c_str(), model, pose);
             benchmark_cpu_derivatives(options, model, pose);
+            if (options.constrain_mimic) {
+                continue;
+            }
             benchmark_simd_derivatives<double, articulus::simd::native_width_v<double>>(
                 options, model, pose);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
