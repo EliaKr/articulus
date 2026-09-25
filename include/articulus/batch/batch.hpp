@@ -134,6 +134,24 @@ namespace articulus
         }
     };
 
+    // Per-robot scratch layout of the mimic-cluster algorithms on backends that keep it in flat
+    // device buffers (CUDA), plus the tree layout's coordinate map (see DeviceModel). Kept out of
+    // ModelView so the view that every context copies stays small.
+    template <class T> struct MimicLayout
+    {
+        int k { }; // open-variable slots
+        int k2 { }; // their squares
+        int tmp { };
+        int e { };
+        int y { };
+        const std::int32_t* sq_offset { };
+        const std::int32_t* e_offset { };
+        const std::int32_t* start { };
+        // Tree coordinate -> public coordinate and its multiplier (projection kernels).
+        const std::int32_t* tree_map { };
+        const T* tree_weight { };
+    };
+
     template <class T> struct BatchWorkspaceView
     {
         int batch_size { };
@@ -172,6 +190,11 @@ namespace articulus
         SpatialMotion<T>* coord_c0 { };
         SpatialMotion<T>* coord_dv { };
         SpatialMotion<T>* coord_e { };
+        // Mimic-cluster scratch (see Batch::ensure_mimic_cluster_storage): one contiguous
+        // region per environment, laid out as in the ModelView's mimic_* sizes.
+        SpatialForce<T>* mimic_force { };
+        T* mimic_scalar { };
+        MimicLayout<T> mimic_layout { };
     };
 
     template <class T> struct BatchWorkspace

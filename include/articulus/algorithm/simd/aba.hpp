@@ -21,6 +21,7 @@
 // clang-format on
 
 #include <articulus/algorithm/detail/core/aba.hpp>
+#include <articulus/algorithm/detail/core/aba_mimic.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 #include <articulus/algorithm/simd/rnea.hpp>
 
@@ -56,6 +57,21 @@ namespace articulus::simd
         const P gravity_x(model.gravity().x);
         const P gravity_y(model.gravity().y);
         const P gravity_z(model.gravity().z);
+        if (workspace.has_mimic()) {
+            // Constraint-embedding ABA (algorithm/detail/core/aba_mimic.hpp).
+            auto& storage = workspace.mimic_storage();
+            workspace.parallel_for(
+                workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+                    detail::DynamicsContext<T, Width, true> context { model, workspace, v, nullptr,
+                        packed_robot, external_forces, nullptr, tau, a };
+                    context.mimic_storage = &storage;
+                    context.slot = worker;
+                    articulus::detail::algorithm_core::forward_velocities(context);
+                    articulus::detail::algorithm_core::aba_clustered(
+                        context, SpatialMotion<P> { { }, { -gravity_x, -gravity_y, -gravity_z } });
+                });
+            return;
+        }
         workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
             detail::DynamicsContext<T, Width> context { model, workspace, v, nullptr, packed_robot,
                 external_forces, nullptr, tau, a };

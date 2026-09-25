@@ -10,8 +10,10 @@
 namespace articulus::cuda::detail
 {
 
-    template <class T> struct DynamicsContext
+    // HasMimic == false compiles the mimic branches away for kernels that never see a mimic model.
+    template <class T, bool HasMimic = true> struct DynamicsContext
     {
+        static constexpr bool has_mimic = HasMimic;
         using value_type = T;
         using scalar_type = T;
 
@@ -413,6 +415,14 @@ namespace articulus::cuda::detail
         __device__ SpatialMotion<T> joint_motion(int body, const T* input) const
         {
             SpatialMotion<T> result;
+            if constexpr (HasMimic) {
+                if (model.nmimic > 0 && model.mimic_source[body] >= 0) {
+                    return model.joint_subspaces[body * 6]
+                        * (model.mimic_multiplier[body]
+                            * input[model.v_index[model.mimic_source[body]] * workspace.batch_size
+                                + environment]);
+                }
+            }
             const int vi = model.v_index[body];
             if (vi >= 0) {
                 const SpatialMotion<T>* subspaces = model.joint_subspaces + body * 6;
@@ -441,6 +451,68 @@ namespace articulus::cuda::detail
                       + environment]
                 : SpatialForce<T> { };
         }
+
+        // Mimic hooks (see core/rnea.hpp project_mimic_torques).
+        __device__ int mimic_count() const { return model.nmimic; }
+
+        __device__ void accumulate_mimic_torque(int index)
+        {
+            const int body = model.mimic_bodies[index];
+            tau_output[model.v_index[model.mimic_source[body]] * workspace.batch_size + environment]
+                += model.mimic_multiplier[body]
+                * articulus::detail::algorithm_core::motion_force_dot(
+                    model.joint_subspaces[body * 6], force(body));
+        }
+
+        // Mimic clusters (see the scalar context): one contiguous scratch region per robot.
+        __device__ const ModelView<T>& mimic_view() const { return model; }
+
+        __device__ SpatialForce<T>* mimic_ub() const
+        {
+            return workspace.mimic_force
+                + static_cast<std::size_t>(environment) * 2 * workspace.mimic_layout.k;
+        }
+
+        __device__ SpatialForce<T>* mimic_ustar() const
+        {
+            return mimic_ub() + workspace.mimic_layout.k;
+        }
+
+        __device__ T* mimic_scalars() const
+        {
+            const std::size_t per_robot = 2 * static_cast<std::size_t>(workspace.mimic_layout.k2)
+                + 2 * static_cast<std::size_t>(workspace.mimic_layout.k) + model.ncluster
+                + workspace.mimic_layout.tmp + workspace.mimic_layout.e + workspace.mimic_layout.y;
+            return workspace.mimic_scalar + static_cast<std::size_t>(environment) * per_robot;
+        }
+
+        __device__ T* mimic_dacc() const { return mimic_scalars(); }
+        __device__ T* mimic_dstar() const { return mimic_scalars() + workspace.mimic_layout.k2; }
+        __device__ T* mimic_eacc() const { return mimic_scalars() + 2 * workspace.mimic_layout.k2; }
+
+        __device__ T* mimic_estar() const
+        {
+            return mimic_scalars() + 2 * workspace.mimic_layout.k2 + workspace.mimic_layout.k;
+        }
+
+        __device__ T* mimic_value() const
+        {
+            return mimic_scalars() + 2 * workspace.mimic_layout.k2 + 2 * workspace.mimic_layout.k;
+        }
+
+        __device__ T* mimic_tmp() const { return mimic_value() + model.ncluster; }
+        __device__ T* mimic_minv_e() const { return mimic_tmp() + workspace.mimic_layout.tmp; }
+        __device__ T* mimic_minv_y() const { return mimic_minv_e() + workspace.mimic_layout.e; }
+        __device__ const int* mimic_sq_offset() const { return workspace.mimic_layout.sq_offset; }
+
+        __device__ const int* mimic_minv_e_offset() const
+        {
+            return workspace.mimic_layout.e_offset;
+        }
+
+        __device__ const int* mimic_minv_start() const { return workspace.mimic_layout.start; }
+        __device__ bool cluster_positive(T value) const { return value > T(0); }
+        __device__ T cluster_sqrt(T value) const { return math::sqrt(value); }
 
         __device__ void store_torque(int body, int column, T value)
         {

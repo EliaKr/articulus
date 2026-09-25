@@ -5,6 +5,7 @@
 #include "detail/dynamics_context.hpp"
 #include "detail/kinematics_context.hpp"
 #include "detail/launch.hpp"
+#include "detail/mimic_tree.hpp"
 
 namespace articulus::cuda
 {
@@ -20,11 +21,11 @@ namespace articulus::cuda
                 return;
             }
 
-            detail::KinematicsContext<T> kinematics_context { model, workspace, q, env };
+            detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::DynamicsContext<T> dynamics_context { model, workspace, nullptr, nullptr, env,
-                nullptr, nullptr, nullptr, nullptr };
+            detail::DynamicsContext<T, false> dynamics_context { model, workspace, nullptr, nullptr,
+                env, nullptr, nullptr, nullptr, nullptr };
             // Same ancestor-walk-with-compact-composite-inertia entry point
             // as SIMD (see algorithm/simd/crba.hpp): one thread per robot
             // here plays the same role as one packed lane there, so the same
@@ -47,6 +48,19 @@ namespace articulus::cuda
             return;
         }
         batch.ensure_mass_matrix_storage();
+        if (model.has_mimic()) {
+            // CRBA of the tree layout, projected onto the independent coordinates.
+            Batch<T>& tree = batch.mimic_tree_batch();
+            detail::expand_mimic_state(model.view(), batch.batch_size(), batch.q_data(),
+                static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), tree.q_data(),
+                static_cast<T*>(nullptr), static_cast<T*>(nullptr), stream);
+            crba(*model.tree_model(), tree, stream);
+            detail::project_mimic_matrix(model.view(), model.mimic_layout(), batch.batch_size(),
+                tree.mass_matrix_device(), batch.mass_matrix_device(), stream);
+            batch.invalidate_computed_state();
+            batch.mark_mass_matrix();
+            return;
+        }
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_crba_threads_ == 0) {

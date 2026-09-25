@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/kinematics.hpp>
+#include <articulus/algorithm/detail/mimic.hpp>
 #include <articulus/algorithm/simd/detail/packed_io.hpp>
 #include <articulus/batch/simd/batch.hpp>
 #include <articulus/simd/manifold.hpp>
@@ -14,7 +15,7 @@
 namespace articulus::simd::detail
 {
 
-    template <class T, int Width> struct KinematicsContext;
+    template <class T, int Width, bool HasMimic = false> struct KinematicsContext;
 
     template <class T, int Width> using SimdPack = Pack<T, Width>;
 
@@ -171,9 +172,12 @@ namespace articulus::simd::detail
     void compute_kinematics_path(
         const Model<T>& model, Workspace<T, Width>& workspace, const T* q, int body)
     {
-        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-            KinematicsContext<T, Width> context { model, workspace, q, packed_robot };
-            articulus::detail::algorithm_core::forward_kinematics_path(context, body);
+        articulus::detail::with_mimic_flag(model.num_mimic_joints() > 0, [&](auto mimic_flag) {
+            constexpr bool HasMimic = decltype(mimic_flag)::value;
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+                KinematicsContext<T, Width, HasMimic> context { model, workspace, q, packed_robot };
+                articulus::detail::algorithm_core::forward_kinematics_path(context, body);
+            });
         });
     }
 

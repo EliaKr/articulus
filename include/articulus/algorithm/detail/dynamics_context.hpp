@@ -14,6 +14,7 @@ namespace articulus::detail
     template <class T, bool HasMimic = false> struct DynamicsContext
     {
         static constexpr bool has_mimic = HasMimic;
+        static constexpr bool maps_pairs = HasMimic;
         using value_type = T;
         using scalar_type = T;
 
@@ -65,6 +66,27 @@ namespace articulus::detail
         T* mimic_value_data { nullptr };
         T* mimic_tmp_data { nullptr };
         const int* mimic_sq_offset_data { nullptr };
+        // Mimic clusters: the core algorithms (core/aba_mimic.hpp,
+        // core/mass_matrix_inverse_mimic.hpp) reach the model's cluster tables and their
+        // per-robot scratch through these accessors, which every backend provides.
+        ARTICULUS_HD const ModelView<T>& mimic_view() const { return model; }
+        ARTICULUS_HD SpatialForce<T>* mimic_ub() const { return mimic_ub_data; }
+        ARTICULUS_HD SpatialForce<T>* mimic_ustar() const { return mimic_ustar_data; }
+        ARTICULUS_HD T* mimic_dacc() const { return mimic_dacc_data; }
+        ARTICULUS_HD T* mimic_dstar() const { return mimic_dstar_data; }
+        ARTICULUS_HD T* mimic_eacc() const { return mimic_eacc_data; }
+        ARTICULUS_HD T* mimic_estar() const { return mimic_estar_data; }
+        ARTICULUS_HD T* mimic_value() const { return mimic_value_data; }
+        ARTICULUS_HD T* mimic_tmp() const { return mimic_tmp_data; }
+        ARTICULUS_HD const int* mimic_sq_offset() const { return mimic_sq_offset_data; }
+        ARTICULUS_HD T* mimic_minv_e() const { return mimic_minv_e_data; }
+        ARTICULUS_HD T* mimic_minv_y() const { return mimic_minv_y_data; }
+        ARTICULUS_HD const int* mimic_minv_e_offset() const { return mimic_minv_e_offset_data; }
+        ARTICULUS_HD const int* mimic_minv_start() const { return mimic_minv_start_data; }
+        // Whether a pivot of the open-variable blocks is clearly positive.
+        ARTICULUS_HD bool cluster_positive(T value) const { return value > T(0); }
+        ARTICULUS_HD T cluster_sqrt(T value) const { return math::sqrt(value); }
+
         // Mimic-cluster Minv scratch (Workspace::mimic_minv); null otherwise.
         T* mimic_minv_e_data { nullptr };
         T* mimic_minv_y_data { nullptr };

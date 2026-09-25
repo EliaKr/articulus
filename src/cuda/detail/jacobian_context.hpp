@@ -9,6 +9,7 @@ namespace articulus::cuda::detail
 
     template <class T> struct JacobianContext
     {
+        static constexpr bool has_mimic = true;
         using value_type = T;
         using scalar_type = T;
         using motion_type = SpatialMotion<T>;
@@ -31,6 +32,13 @@ namespace articulus::cuda::detail
         {
             const int qi = model.q_index[body];
             T joint_q[7] { };
+            if (model.nmimic > 0 && model.mimic_source[body] >= 0) {
+                joint_q[0] = model.mimic_multiplier[body]
+                        * q[model.q_index[model.mimic_source[body]] * workspace.batch_size
+                            + environment]
+                    + model.mimic_offset[body];
+                return model.joint_models[body].compose_transform(model.Xtree[body], joint_q);
+            }
             if (qi >= 0) {
                 for (int coordinate = 0; coordinate < model.joint_nq[body]; ++coordinate) {
                     joint_q[coordinate] = q[(qi + coordinate) * workspace.batch_size + environment];
@@ -90,6 +98,32 @@ namespace articulus::cuda::detail
             for (int row = 0; row < 6; ++row) {
                 output[output_index + static_cast<std::size_t>(row) * workspace.batch_size] = T(0);
             }
+        }
+
+        // Mimic hooks (see core/jacobian.hpp): a mimic body's column, scaled by its multiplier,
+        // adds to its source's column.
+        __device__ bool body_is_mimic(int body) const
+        {
+            return model.nmimic > 0 && model.mimic_source[body] >= 0;
+        }
+
+        __device__ int mimic_source_velocity_index(int body) const
+        {
+            return model.v_index[model.mimic_source[body]];
+        }
+
+        __device__ T mimic_multiplier(int body) const { return model.mimic_multiplier[body]; }
+
+        __device__ void add_jacobian(T* output, int column, const motion_type& value) const
+        {
+            const std::size_t output_index
+                = static_cast<std::size_t>(6 * column) * workspace.batch_size + environment;
+            output[output_index + 0 * workspace.batch_size] += value.angular.x;
+            output[output_index + 1 * workspace.batch_size] += value.angular.y;
+            output[output_index + 2 * workspace.batch_size] += value.angular.z;
+            output[output_index + 3 * workspace.batch_size] += value.linear.x;
+            output[output_index + 4 * workspace.batch_size] += value.linear.y;
+            output[output_index + 5 * workspace.batch_size] += value.linear.z;
         }
 
         __device__ void store_jacobian(T* output, int column, const motion_type& value) const

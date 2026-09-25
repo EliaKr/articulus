@@ -6,7 +6,8 @@
 namespace articulus::cuda::detail
 {
 
-    template <class T> struct KinematicsContext
+    // HasMimic == false compiles the mimic branch away for kernels that never see a mimic model.
+    template <class T, bool HasMimic = true> struct KinematicsContext
     {
         using value_type = T;
 
@@ -24,6 +25,15 @@ namespace articulus::cuda::detail
         {
             const int qi = model.q_index[body];
             T joint_q[7] { };
+            if constexpr (HasMimic) {
+                if (model.nmimic > 0 && model.mimic_source[body] >= 0) {
+                    joint_q[0] = model.mimic_multiplier[body]
+                            * q[model.q_index[model.mimic_source[body]] * workspace.batch_size
+                                + environment]
+                        + model.mimic_offset[body];
+                    return model.joint_models[body].compose_transform(model.Xtree[body], joint_q);
+                }
+            }
             if (qi >= 0) {
                 for (int coordinate = 0; coordinate < model.joint_nq[body]; ++coordinate) {
                     joint_q[coordinate] = q[(qi + coordinate) * workspace.batch_size + environment];

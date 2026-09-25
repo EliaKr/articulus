@@ -16,9 +16,15 @@
 
 #include <articulus/algorithm/detail/core/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
+#include <articulus/algorithm/simd/detail/mimic_tree.hpp>
 
 namespace articulus::simd
 {
+
+    // Mimic models: the derivatives of the tree layout projected onto the independent coordinates.
+    template <class T, int Width>
+    void rnea_derivatives_mimic(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* v, const T* a, const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv);
 
     template <bool Validate, class T, int Width>
     void rnea_derivatives_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
@@ -39,6 +45,10 @@ namespace articulus::simd
 #else
         (void)Validate;
 #endif
+        if (workspace.has_mimic()) {
+            rnea_derivatives_mimic(model, workspace, q, v, a, external_forces, dtau_dq, dtau_dv);
+            return;
+        }
         workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, workspace, q);
         auto& storage = workspace.derivative_storage();
@@ -62,6 +72,21 @@ namespace articulus::simd
             context.write_matrix(dtau_dq, context.dtau_dq_block());
             context.write_matrix(dtau_dv, context.dtau_dv_block());
         });
+    }
+
+    template <class T, int Width>
+    void rnea_derivatives_mimic(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* v, const T* a, const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv)
+    {
+        auto& tree = workspace.tree_state();
+        detail::mimic_expand_positions(model, workspace, q, tree.q.data());
+        detail::mimic_expand_rates(model, workspace, v, tree.v.data());
+        detail::mimic_expand_rates(model, workspace, a, tree.a.data());
+        rnea_derivatives_impl<false>(workspace.tree_model(), workspace.tree_workspace(),
+            tree.q.data(), tree.v.data(), tree.a.data(), external_forces, tree.dense_a.data(),
+            tree.dense_b.data());
+        detail::mimic_project_matrix(model, workspace, tree.dense_a.data(), dtau_dq);
+        detail::mimic_project_matrix(model, workspace, tree.dense_b.data(), dtau_dv);
     }
 
     // clang-format off

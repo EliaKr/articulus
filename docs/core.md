@@ -706,7 +706,24 @@ buffer, skipping zero entries of $\partial\tau_r/\partial x$. The chain rule is 
 one of Carpentier and Mansard (RSS 2018) applied to the reduced dynamics.
 `DerivativeWorkspace` is sized for the tree layout.
 
-Kinematics, frame queries, Jacobians, RNEA, CRBA, ABA, `mass_matrix_inverse`, and
-the derivatives on the scalar CPU backend support mimic joints. The SIMD and CUDA
-backends throw `std::logic_error` for such a model rather than treating the mimic
-joint as fixed.
+**Backends.** Every algorithm supports mimic joints on the scalar CPU, SIMD, and CUDA
+backends, with the same public layout (mimic joints add no coordinates):
+
+- The kinematics, Jacobian, RNEA, ABA, and Minv code is shared: the mimic branches sit in
+  the backend contexts (`KinematicsContext`, `DynamicsContext`, `JacobianContext`) and the
+  cluster algorithms in `core/aba_mimic.hpp` and `core/mass_matrix_inverse_mimic.hpp` reach
+  the cluster tables and per-robot scratch through a small accessor interface
+  (`mimic_view()`, `mimic_ub()`, ...). SIMD keeps the scratch per worker slot in
+  `Workspace::mimic_storage()`; CUDA keeps one contiguous region per environment
+  (`Batch::ensure_mimic_cluster_storage()`), with the cluster tables replicated in
+  `DeviceModel`. A failing pivot is recorded per lane (SIMD) or poisons the robot (CUDA),
+  like the other ABA checks.
+- CRBA and the derivatives run the plain algorithm on the *tree layout* and project the
+  dense result onto the independent coordinates. `Model::independent_copy()` builds that
+  layout as an ordinary model, so the SIMD workspace and the CUDA batch each own a nested
+  workspace / batch for it (`Workspace::tree_workspace()`, `Batch::mimic_tree_batch()`); the
+  public state is expanded into it and the result projected back with one thread per
+  environment.
+- The scalar backend selects the mimic branches at compile time (`HasMimic`), so models
+  without mimic joints run code that never tests for them; SIMD does the same. The CUDA
+  contexts test `model.nmimic` at run time (uniform across a warp).

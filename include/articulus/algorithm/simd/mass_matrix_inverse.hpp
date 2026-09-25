@@ -18,6 +18,7 @@
 // clang-format on
 
 #include <articulus/algorithm/detail/core/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/detail/core/mass_matrix_inverse_mimic.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 
 namespace articulus::simd
@@ -45,6 +46,20 @@ namespace articulus::simd
         detail::compute_dynamics_kinematics(model, workspace, q);
         auto& storage = workspace.minv_storage();
 
+        if (workspace.has_mimic()) {
+            auto& clusters = workspace.mimic_storage();
+            workspace.parallel_for(
+                workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+                    detail::DynamicsContext<T, Width> context { model, workspace, nullptr, nullptr,
+                        packed_robot, nullptr, nullptr, nullptr, nullptr };
+                    context.storage = &storage;
+                    context.mimic_storage = &clusters;
+                    context.slot = worker;
+                    articulus::detail::algorithm_core::mass_matrix_inverse_clustered(context, Minv);
+                    context.poison_matrix(Minv);
+                });
+            return;
+        }
         workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
             detail::DynamicsContext<T, Width> context { model, workspace, nullptr, nullptr,
                 packed_robot, nullptr, nullptr, nullptr, nullptr };

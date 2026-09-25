@@ -31,13 +31,17 @@ namespace articulus::simd
         {
             const int body
                 = target_frame >= 0 ? model.frames()[target_frame].parent_body : target_body;
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-                JacobianContext<T, Width> context { model, workspace, q, packed_robot };
-                if (prepare_path) {
-                    articulus::detail::algorithm_core::forward_kinematics_path(context, body);
-                }
-                articulus::detail::algorithm_core::compute_target_jacobian(
-                    context, target_body, target_frame, output, reference);
+            articulus::detail::with_mimic_flag(model.num_mimic_joints() > 0, [&](auto mimic_flag) {
+                constexpr bool HasMimic = decltype(mimic_flag)::value;
+                workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+                    JacobianContext<T, Width, HasMimic> context { model, workspace, q,
+                        packed_robot };
+                    if (prepare_path) {
+                        articulus::detail::algorithm_core::forward_kinematics_path(context, body);
+                    }
+                    articulus::detail::algorithm_core::compute_target_jacobian(
+                        context, target_body, target_frame, output, reference);
+                });
             });
         }
 
@@ -82,9 +86,13 @@ namespace articulus::simd
         if (workspace.has_jacobians()) {
             return;
         }
-        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-            detail::JacobianContext<T, Width> context { model, workspace, nullptr, packed_robot };
-            articulus::detail::algorithm_core::compute_joint_jacobians(context);
+        articulus::detail::with_mimic_flag(model.num_mimic_joints() > 0, [&](auto mimic_flag) {
+            constexpr bool HasMimic = decltype(mimic_flag)::value;
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+                detail::JacobianContext<T, Width, HasMimic> context { model, workspace, nullptr,
+                    packed_robot };
+                articulus::detail::algorithm_core::compute_joint_jacobians(context);
+            });
         });
         workspace.mark_jacobians();
     }

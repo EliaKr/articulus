@@ -306,7 +306,7 @@ namespace articulus::simd
         // available hardware concurrency, capped by the number of packed
         // robot groups in this workspace.
         Workspace(const Model<T>& model, int batch_size, int threads = 1) :
-            model_(&checked_no_mimic(model)),
+            model_(&model),
             batch_size_(batch_size),
             packed_batch_size_(checked_packed_batch_size(batch_size)),
             joint_dof_offset_(joint_offsets(model, 1)),
@@ -360,6 +360,26 @@ namespace articulus::simd
             for (int frame = 0; frame < model.num_frames(); ++frame) {
                 frame_transform_[static_cast<std::size_t>(frame)]
                     = pack_pose(model.frames()[frame].Xframe.to_pose());
+            }
+            if (model.num_mimic_joints() > 0) {
+                mimic_view_ = model_view;
+                tree_model_ = std::make_unique<Model<T>>(model.independent_copy());
+                tree_workspace_ = std::make_unique<Workspace>(*tree_model_, batch_size, threads);
+                const std::size_t batch = static_cast<std::size_t>(batch_size);
+                tree_state_.nt = model.tree_nv();
+                tree_state_.ntq = model.tree_nq();
+                tree_state_.q.resize(static_cast<std::size_t>(model.tree_nq()) * batch);
+                tree_state_.v.resize(static_cast<std::size_t>(model.tree_nv()) * batch);
+                tree_state_.a.resize(static_cast<std::size_t>(model.tree_nv()) * batch);
+                tree_state_.dense_a.resize(
+                    static_cast<std::size_t>(model.tree_nv()) * model.tree_nv() * batch);
+                tree_state_.dense_b.resize(
+                    static_cast<std::size_t>(model.tree_nv()) * model.tree_nv() * batch);
+                tree_state_.reduced_a.resize(
+                    static_cast<std::size_t>(model.nv()) * model.nv() * batch);
+                tree_state_.reduced_b.resize(
+                    static_cast<std::size_t>(model.nv()) * model.nv() * batch);
+                model.tree_coordinate_map(tree_state_.map, tree_state_.weight);
             }
         }
 
@@ -627,18 +647,101 @@ namespace articulus::simd
             return unpack_motion_impl(packed, lane);
         }
 
+        // ----- Mimic joints -----
+        // Models with mimic joints run RNEA, ABA and Minv on the cluster algorithms
+        // (algorithm/detail/core/{aba,mass_matrix_inverse}_mimic.hpp) and CRBA / the derivatives on
+        // an internal workspace for the model's tree layout (every mimic joint an ordinary
+        // coordinate) whose result is projected onto the independent coordinates.
+
+        // Scratch of the cluster ABA / Minv, one slot per worker thread.
+        struct MimicStorage
+        {
+            std::size_t K { }; // open-variable slots
+            std::size_t K2 { }; // their squares
+            std::size_t C { }; // clusters
+            std::size_t TMP { };
+            std::size_t E { }; // Minv right-hand sides
+            std::size_t Y { }; // clusters x nv
+            std::vector<SpatialForce<pack_type>> ub;
+            std::vector<SpatialForce<pack_type>> ustar;
+            std::vector<pack_type> dacc, dstar, eacc, estar, value, tmp, minv_e, minv_y;
+            std::vector<int> sq_offset, e_offset, start;
+            bool ready { false };
+        };
+
+        // Tree-layout state of a mimic model (batch layout, like q / v / a).
+        struct TreeState
+        {
+            std::vector<T> q, v, a, dense_a, dense_b, reduced_a, reduced_b;
+            std::vector<std::int32_t> map;
+            std::vector<T> weight;
+            int nt { };
+            int ntq { };
+        };
+
+        bool has_mimic() const { return mimic_view_.nmimic > 0; }
+        const ModelView<T>& mimic_view() const { return mimic_view_; }
+        Workspace& tree_workspace() { return *tree_workspace_; }
+        const Model<T>& tree_model() const { return *tree_model_; }
+        TreeState& tree_state() { return tree_state_; }
+
+        // Not thread-safe: call before parallel_for.
+        MimicStorage& mimic_storage()
+        {
+            if (!mimic_storage_.ready) {
+                DerivativeStorage& derivative = minv_storage();
+                const ModelView<T>& view = mimic_view_;
+                MimicStorage& m = mimic_storage_;
+                const std::size_t slots = static_cast<std::size_t>(thread_pool_.thread_count());
+                const int bodies = view.njoints;
+                m.K = static_cast<std::size_t>(view.alive_offset[bodies]);
+                m.sq_offset.assign(static_cast<std::size_t>(bodies) + 1, 0);
+                m.e_offset.assign(static_cast<std::size_t>(bodies) + 1, 0);
+                m.start.assign(static_cast<std::size_t>(bodies), 0);
+                std::vector<int> first_coordinate(static_cast<std::size_t>(bodies) + 1, 0);
+                for (int body = 0; body < bodies; ++body) {
+                    const std::size_t b = static_cast<std::size_t>(body);
+                    const int k = view.alive_offset[body + 1] - view.alive_offset[body];
+                    const int columns
+                        = derivative.subtree.offset[b + 1] - derivative.subtree.offset[b];
+                    m.sq_offset[b + 1] = m.sq_offset[b] + k * k;
+                    m.e_offset[b + 1] = m.e_offset[b] + k * columns;
+                    first_coordinate[b + 1] = first_coordinate[b] + view.joint_nv[body];
+                }
+                for (int body = 0; body < bodies; ++body) {
+                    int start = first_coordinate[static_cast<std::size_t>(body)];
+                    for (int t = view.alive_offset[body]; t < view.alive_offset[body + 1]; ++t) {
+                        start = std::min(start,
+                            first_coordinate[static_cast<std::size_t>(
+                                view.cluster_lca[view.alive_vars[t]])]);
+                    }
+                    m.start[static_cast<std::size_t>(body)] = start;
+                }
+                m.K2 = static_cast<std::size_t>(m.sq_offset[static_cast<std::size_t>(bodies)]);
+                m.C = static_cast<std::size_t>(view.ncluster);
+                const std::size_t ma = static_cast<std::size_t>(view.max_alive);
+                m.TMP = 8 * ma * ma + 32 * ma + 64;
+                m.E = static_cast<std::size_t>(m.e_offset[static_cast<std::size_t>(bodies)]);
+                m.Y = m.C * static_cast<std::size_t>(view.nv);
+                m.ub.resize(slots * m.K);
+                m.ustar.resize(slots * m.K);
+                m.dacc.resize(slots * m.K2);
+                m.dstar.resize(slots * m.K2);
+                m.eacc.resize(slots * m.K);
+                m.estar.resize(slots * m.K);
+                m.value.resize(slots * m.C);
+                m.tmp.resize(slots * m.TMP);
+                m.minv_e.resize(slots * m.E);
+                m.minv_y.resize(slots * m.Y);
+                m.ready = true;
+            }
+            return mimic_storage_;
+        }
+
         Workspace(const Workspace&) = delete;
         Workspace& operator=(const Workspace&) = delete;
 
     private:
-        static const Model<T>& checked_no_mimic(const Model<T>& model)
-        {
-            if (model.num_mimic_joints() > 0) {
-                throw std::logic_error("SIMD batches do not support mimic joints yet");
-            }
-            return model;
-        }
-
         static int checked_packed_batch_size(int batch_size)
         {
             if (batch_size < 0) {
@@ -838,6 +941,13 @@ namespace articulus::simd
         bool jacobians_valid_ { false };
         bool frame_accelerations_valid_ { false };
         mutable detail::ThreadPool thread_pool_;
+
+        // Mimic-joint support (all empty for models without mimic joints).
+        ModelView<T> mimic_view_ { };
+        MimicStorage mimic_storage_;
+        std::unique_ptr<Model<T>> tree_model_;
+        std::unique_ptr<Workspace> tree_workspace_;
+        TreeState tree_state_;
     };
 
 } // namespace articulus::simd

@@ -18,9 +18,12 @@ namespace articulus::simd::detail
     void compute_dynamics_kinematics(
         const Model<T>& model, Workspace<T, Width>& workspace, const T* q)
     {
-        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-            KinematicsContext<T, Width> context { model, workspace, q, packed_robot };
-            articulus::detail::algorithm_core::compute_transforms(context);
+        articulus::detail::with_mimic_flag(model.num_mimic_joints() > 0, [&](auto mimic_flag) {
+            constexpr bool HasMimic = decltype(mimic_flag)::value;
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+                KinematicsContext<T, Width, HasMimic> context { model, workspace, q, packed_robot };
+                articulus::detail::algorithm_core::compute_transforms(context);
+            });
         });
     }
 

@@ -28,17 +28,18 @@ namespace articulus::detail::algorithm_core
 
     // In-place lower Cholesky factorization of the leading n x n block of a
     // row-major matrix with leading dimension ld.
-    template <class V> ARTICULUS_HD bool cholesky_leading(V* a, int n, int ld)
+    template <class V, class Positive, class Root>
+    ARTICULUS_HD bool cholesky_leading(V* a, int n, int ld, Positive&& positive, Root&& root_of)
     {
         for (int j = 0; j < n; ++j) {
             V diagonal = a[j * ld + j];
             for (int k = 0; k < j; ++k) {
                 diagonal -= a[j * ld + k] * a[j * ld + k];
             }
-            if (!(diagonal > V(0))) {
+            if (!positive(diagonal)) {
                 return false;
             }
-            const V root = math::sqrt(diagonal);
+            const V root = root_of(diagonal);
             a[j * ld + j] = root;
             for (int i = j + 1; i < n; ++i) {
                 V value = a[i * ld + j];
@@ -80,18 +81,18 @@ namespace articulus::detail::algorithm_core
     template <class Context> ARTICULUS_HD void initialize_mimic_clusters(Context& context)
     {
         using V = typename Context::value_type;
-        const auto& model = context.model;
+        const auto& model = context.mimic_view();
         const int slots = model.alive_offset[model.njoints];
         for (int i = 0; i < slots; ++i) {
-            context.mimic_ub_data[i] = SpatialForce<V> { };
-            context.mimic_ustar_data[i] = SpatialForce<V> { };
-            context.mimic_eacc_data[i] = V(0);
-            context.mimic_estar_data[i] = V(0);
+            context.mimic_ub()[i] = SpatialForce<V> { };
+            context.mimic_ustar()[i] = SpatialForce<V> { };
+            context.mimic_eacc()[i] = V(0);
+            context.mimic_estar()[i] = V(0);
         }
-        const int squares = context.mimic_sq_offset_data[model.njoints];
+        const int squares = context.mimic_sq_offset()[model.njoints];
         for (int i = 0; i < squares; ++i) {
-            context.mimic_dacc_data[i] = V(0);
-            context.mimic_dstar_data[i] = V(0);
+            context.mimic_dacc()[i] = V(0);
+            context.mimic_dstar()[i] = V(0);
         }
     }
 
@@ -101,20 +102,20 @@ namespace articulus::detail::algorithm_core
     ARTICULUS_HD bool backward_aba_clustered(Context& context)
     {
         using V = typename Context::value_type;
-        const auto& model = context.model;
-        V* tmp = context.mimic_tmp_data;
+        const auto& model = context.mimic_view();
+        V* tmp = context.mimic_tmp();
 
         for (int body = context.body_count() - 1; body >= 0; --body) {
             const int a0 = model.alive_offset[body];
             const int k = model.alive_offset[body + 1] - a0;
             const int* vars = model.alive_vars + a0;
-            SpatialForce<V>* ub = context.mimic_ub_data + a0;
-            SpatialForce<V>* ustar = context.mimic_ustar_data + a0;
-            const int square = context.mimic_sq_offset_data[body];
-            V* dacc = context.mimic_dacc_data + square;
-            V* dstar = context.mimic_dstar_data + square;
-            V* eacc = context.mimic_eacc_data + a0;
-            V* estar = context.mimic_estar_data + a0;
+            SpatialForce<V>* ub = context.mimic_ub() + a0;
+            SpatialForce<V>* ustar = context.mimic_ustar() + a0;
+            const int square = context.mimic_sq_offset()[body];
+            V* dacc = context.mimic_dacc() + square;
+            V* dstar = context.mimic_dstar() + square;
+            V* eacc = context.mimic_eacc() + a0;
+            V* estar = context.mimic_estar() + a0;
             const int cluster = model.body_cluster[body];
             const int dimension = cluster >= 0 ? 0 : context.joint_dimension(body);
 
@@ -313,7 +314,10 @@ namespace articulus::detail::algorithm_core
                 V* z = scratch; // D_EE^-1 e_E              (ne)
                 V* x = scratch + eliminated; // Ustar_E D_EE^-1     (6 x ne)
                 V* y = scratch + eliminated + 6 * eliminated; // D_EE^-1 D_Eo  (ne x no)
-                if (!cholesky_leading(dstar, eliminated, k)) {
+                if (!cholesky_leading(
+                        dstar, eliminated, k,
+                        [&](V diagonal) { return context.cluster_positive(diagonal); },
+                        [&](V diagonal) { return context.cluster_sqrt(diagonal); })) {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
                     context.handle_aba_failure(body);
                     return false;
@@ -392,13 +396,13 @@ namespace articulus::detail::algorithm_core
                 for (int o = 0; o < open; ++o) {
                     const int slot = model.alive_parent_slot[a0 + eliminated + o];
                     const auto passed = ustar[eliminated + o];
-                    context.mimic_ub_data[parent_a0 + slot]
+                    context.mimic_ub()[parent_a0 + slot]
                         += context.xup(body).apply_force_to_parent(passed);
                     if constexpr (WithBias) {
-                        context.mimic_eacc_data[parent_a0 + slot]
+                        context.mimic_eacc()[parent_a0 + slot]
                             += estar[eliminated + o] - motion_force_dot(context.c(body), passed);
                     }
-                    V* parent_d = context.mimic_dacc_data + context.mimic_sq_offset_data[parent];
+                    V* parent_d = context.mimic_dacc() + context.mimic_sq_offset()[parent];
                     for (int p = 0; p < open; ++p) {
                         const int other = model.alive_parent_slot[a0 + eliminated + p];
                         parent_d[slot * parent_k + other]
@@ -415,8 +419,8 @@ namespace articulus::detail::algorithm_core
         Context& context, const SpatialMotion<typename Context::value_type>& root_acceleration)
     {
         using V = typename Context::value_type;
-        const auto& model = context.model;
-        V* tmp = context.mimic_tmp_data;
+        const auto& model = context.mimic_view();
+        V* tmp = context.mimic_tmp();
 
         for (int body = 0; body < context.body_count(); ++body) {
             const int parent = context.parent(body);
@@ -428,11 +432,11 @@ namespace articulus::detail::algorithm_core
             const int a0 = model.alive_offset[body];
             const int k = model.alive_offset[body + 1] - a0;
             const int* vars = model.alive_vars + a0;
-            const int square = context.mimic_sq_offset_data[body];
-            const V* dstar = context.mimic_dstar_data + square;
-            const SpatialForce<V>* ub = context.mimic_ub_data + a0;
-            const SpatialForce<V>* ustar = context.mimic_ustar_data + a0;
-            const V* estar = context.mimic_estar_data + a0;
+            const int square = context.mimic_sq_offset()[body];
+            const V* dstar = context.mimic_dstar() + square;
+            const SpatialForce<V>* ub = context.mimic_ub() + a0;
+            const SpatialForce<V>* ustar = context.mimic_ustar() + a0;
+            const V* estar = context.mimic_estar() + a0;
             const int cluster = model.body_cluster[body];
 
             int eliminated = 0;
@@ -443,13 +447,13 @@ namespace articulus::detail::algorithm_core
                 for (int a = 0; a < eliminated; ++a) {
                     V rhs = estar[a] - motion_force_dot(lock, ustar[a]);
                     for (int o = eliminated; o < k; ++o) {
-                        rhs -= dstar[a * k + o] * context.mimic_value_data[vars[o]];
+                        rhs -= dstar[a * k + o] * context.mimic_value()[vars[o]];
                     }
                     tmp[a] = rhs;
                 }
                 cholesky_leading_solve(dstar, eliminated, k, tmp);
                 for (int a = 0; a < eliminated; ++a) {
-                    context.mimic_value_data[vars[a]] = tmp[a];
+                    context.mimic_value()[vars[a]] = tmp[a];
                 }
             }
 
@@ -462,7 +466,7 @@ namespace articulus::detail::algorithm_core
                         - motion_force_dot(lock, context.articulated_U(body, q));
                     for (int t = 0; t < k; ++t) {
                         rhs[q] -= motion_force_dot(context.joint_subspace(body, q), ub[t])
-                            * context.mimic_value_data[vars[t]];
+                            * context.mimic_value()[vars[t]];
                     }
                 }
                 V solved[6] { };
@@ -484,7 +488,7 @@ namespace articulus::detail::algorithm_core
                 }
             }
             if (cluster >= 0) {
-                const V y = context.mimic_value_data[cluster];
+                const V y = context.mimic_value()[cluster];
                 acceleration
                     += context.joint_subspace(body, 0) * (V(model.body_cluster_coeff[body]) * y);
                 if (model.cluster_leader[cluster] == body) {

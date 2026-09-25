@@ -7,8 +7,9 @@
 namespace articulus::simd::detail
 {
 
-    template <class T, int Width> struct JacobianContext
+    template <class T, int Width, bool HasMimic = false> struct JacobianContext
     {
+        static constexpr bool has_mimic = HasMimic;
         using value_type = Pack<T, Width>;
         using scalar_type = T;
         using motion_type = SpatialMotion<value_type>;
@@ -33,7 +34,18 @@ namespace articulus::simd::detail
             const int base = packed_robot * Width;
             const int qi = model.q_index()[body];
             Pack<T, Width> joint_q[7] { };
-            if (qi >= 0) {
+            bool mimic_body = false;
+            if constexpr (HasMimic) {
+                const int source = model.mimic_source()[body];
+                if (source >= 0) {
+                    mimic_body = true;
+                    joint_q[0] = Pack<T, Width>(model.mimic_multiplier()[body])
+                            * load_coordinate<T, Width>(
+                                q, model.q_index()[source], batch_size, base)
+                        + Pack<T, Width>(model.mimic_offset()[body]);
+                }
+            }
+            if (qi >= 0 && !mimic_body) {
                 for (int coordinate = 0; coordinate < model.joint_models()[body].nq();
                     ++coordinate) {
                     joint_q[coordinate]
@@ -98,6 +110,37 @@ namespace articulus::simd::detail
                 for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
                     output[output_index + static_cast<std::size_t>(row) * batch_size + lane] = T(0);
                 }
+            }
+        }
+
+        // Mimic hooks (see core/jacobian.hpp): a mimic body's column, scaled by its multiplier,
+        // adds to its source's column.
+        int mimic_count() const { return model.num_mimic_joints(); }
+        bool body_is_mimic(int body) const { return model.mimic_source()[body] >= 0; }
+
+        int mimic_source_velocity_index(int body) const
+        {
+            return model.v_index()[model.mimic_source()[body]];
+        }
+
+        value_type mimic_multiplier(int body) const
+        {
+            return value_type(model.mimic_multiplier()[body]);
+        }
+
+        void add_jacobian(T* output, int column, const motion_type& value) const
+        {
+            const int batch_size = workspace.batch_size();
+            const int base = packed_robot * Width;
+            const std::size_t output_index
+                = static_cast<std::size_t>(6 * column) * batch_size + base;
+            for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                output[output_index + 0 * batch_size + lane] += value.angular.x.lane(lane);
+                output[output_index + 1 * batch_size + lane] += value.angular.y.lane(lane);
+                output[output_index + 2 * batch_size + lane] += value.angular.z.lane(lane);
+                output[output_index + 3 * batch_size + lane] += value.linear.x.lane(lane);
+                output[output_index + 4 * batch_size + lane] += value.linear.y.lane(lane);
+                output[output_index + 5 * batch_size + lane] += value.linear.z.lane(lane);
             }
         }
 

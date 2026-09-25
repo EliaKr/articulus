@@ -34,21 +34,6 @@ namespace articulus::detail
         return model.mimic_multiplier[body] * rate[model.v_index[model.mimic_source[body]]];
     }
 
-    // Algorithms that are not mimic-aware yet must refuse such a model rather
-    // than silently treat the dependent joint as fixed.
-    template <class T> void require_no_mimic(const ModelView<T>& model, const char* algorithm)
-    {
-        if (model.nmimic > 0) {
-            throw std::logic_error(std::string(algorithm)
-                + " does not support mimic joints yet (Model::add_mimic_body)");
-        }
-    }
-
-    template <class T> void require_no_mimic(const Model<T>& model, const char* algorithm)
-    {
-        require_no_mimic(model.view(), algorithm);
-    }
-
     // A context opts in with `static constexpr bool has_mimic = true`. The
     // mimic branches then exist only in the instantiation selected by
     // with_mimic_dispatch, so models without mimic joints run code that never
@@ -62,6 +47,28 @@ namespace articulus::detail
         : std::bool_constant<Context::has_mimic>
     {
     };
+
+    // Contexts that accumulate CRBA pairs onto mapped public coordinates
+    // (`static constexpr bool maps_pairs = true`, see core/crba.hpp crba_world).
+    template <class Context, class = void> struct context_maps_pairs : std::false_type
+    {
+    };
+
+    template <class Context>
+    struct context_maps_pairs<Context, std::void_t<decltype(Context::maps_pairs)>>
+        : std::bool_constant<Context::maps_pairs>
+    {
+    };
+
+    // Same, keyed on a plain flag (backends whose models are not ModelViews).
+    template <class F> void with_mimic_flag(bool has_mimic, F&& f)
+    {
+        if (has_mimic) {
+            f(std::true_type { });
+        } else {
+            f(std::false_type { });
+        }
+    }
 
     // Chooses the HasMimic instantiation once per call (not per body). `f`
     // receives std::true_type or std::false_type.

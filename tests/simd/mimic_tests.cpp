@@ -1,0 +1,218 @@
+#include <articulus/algorithm/aba_derivatives.hpp>
+#include <articulus/algorithm/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/rnea_derivatives.hpp>
+#include <articulus/algorithm/simd/aba_derivatives.hpp>
+#include <articulus/algorithm/simd/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/simd/rnea_derivatives.hpp>
+#include <articulus/simd.hpp>
+
+#include <random>
+#include <type_traits>
+#include <vector>
+
+#include "../support/assertions.hpp"
+
+namespace articulus_test::simd_mimic
+{
+
+    // A tree with a 6-DoF joint between a leader and its follower, two overlapping clusters,
+    // followers in sibling branches, and a leader that is not an ancestor of its follower.
+    template <class T> articulus::Model<T> make_test_model()
+    {
+        using articulus::JointModel;
+        using articulus::SE3;
+        using articulus::SO3;
+        using articulus::SpatialInertia;
+        using articulus::Vec3;
+        const auto place
+            = [](T x, T y, T z) { return SE3<T> { SO3<T>::identity(), Vec3<T> { x, y, z } }; };
+        const auto link = [](T m, T cx, T cy) {
+            return SpatialInertia<T>::from_com(
+                m, { cx, cy, T(0.05) }, articulus::Mat3<T>::identity() * T(0.02));
+        };
+        articulus::Model<T> model;
+        model.add_root();
+        model.add_body("j1", 0, JointModel<T>::revolute({ 0, 0, 1 }), place(0, 0, T(0.1)),
+            link(T(1.0), T(0.1), T(0.0)));
+        model.add_body("j2", 1, JointModel<T>::revolute({ 0, 1, 0 }), place(T(0.2), 0, 0),
+            link(T(0.9), T(0.0), T(0.1)));
+        model.add_body(
+            "j3", 2, JointModel<T>::se3(), place(T(0.1), T(0.1), 0), link(T(0.7), T(0.05), T(0.0)));
+        model.add_body("j4", 3, JointModel<T>::revolute({ 1, 0, 0 }), place(T(0.1), 0, T(0.2)),
+            link(T(0.6), T(0.0), T(0.05)));
+        model.add_mimic_body("f5", 4, JointModel<T>::prismatic({ 0, 0, 1 }),
+            place(0, T(0.1), T(0.1)), 1, T(0.8), T(-0.1), link(T(0.4), T(0.02), T(0.03)));
+        model.add_body("j6", 1, JointModel<T>::revolute({ 0, 1, 0 }), place(T(-0.2), 0, 0),
+            link(T(0.8), T(0.0), T(0.1)));
+        model.add_mimic_body("f7", 6, JointModel<T>::revolute({ 0, 0, 1 }), place(0, T(0.2), 0), 4,
+            T(-1.3), T(0.2), link(T(0.5), T(0.02), T(0.03)));
+        model.add_mimic_body("f8", 2, JointModel<T>::revolute({ 1, 0, 0 }),
+            place(T(0.1), 0, T(0.1)), 4, T(0.6), T(0.0), link(T(0.3), T(0.02), T(0.03)));
+        model.add_body("j9", 8, JointModel<T>::revolute({ 0, 1, 0 }), place(0, 0, T(0.2)),
+            link(T(0.3), T(0.0), T(0.05)));
+        model.add_frame("tool", 9, place(T(0.1), 0, 0));
+        model.set_gravity({ T(0.4), T(-0.7), T(-9.6) });
+        return model;
+    }
+
+    template <class T, int Width> void test_matches_scalar(int threads)
+    {
+        const articulus::Model<T> model = make_test_model<T>();
+        const int batch_size = Width + 1;
+        const int nq = model.nq();
+        const int nv = model.nv();
+        const int bodies = model.num_bodies();
+        const std::size_t nv2 = static_cast<std::size_t>(nv) * nv;
+        expect(model.num_mimic_joints() == 3, "model has mimic joints");
+
+        std::vector<T> q(static_cast<std::size_t>(nq) * batch_size);
+        std::vector<T> v(static_cast<std::size_t>(nv) * batch_size);
+        std::vector<T> a(v), tau(v);
+        std::vector<articulus::SpatialForce<T>> external(
+            static_cast<std::size_t>(bodies) * batch_size);
+        articulus::Workspace<T> scalar_workspace(model);
+        articulus::DerivativeWorkspace<T> scalar_derivatives(model);
+        const int jacobian_body = bodies - 1;
+
+        struct Expected
+        {
+            std::vector<articulus::SE3<T>> pose;
+            std::vector<articulus::SpatialMotion<T>> velocity;
+            std::vector<T> jacobian, rnea, aba, M, minv, dq, dv, ddq, ddv, ddtau, acc;
+        };
+        std::vector<Expected> expected(static_cast<std::size_t>(batch_size));
+
+        std::mt19937_64 rng(3);
+        std::uniform_real_distribution<T> uniform(T(-0.6), T(0.6));
+        for (int environment = 0; environment < batch_size; ++environment) {
+            std::vector<T> q_env(static_cast<std::size_t>(nq));
+            articulus::random_configuration(model, rng, q_env.data());
+            std::vector<T> v_env(static_cast<std::size_t>(nv)), a_env(v_env), tau_env(v_env);
+            for (int dof = 0; dof < nv; ++dof) {
+                v_env[dof] = uniform(rng);
+                a_env[dof] = uniform(rng);
+                tau_env[dof] = uniform(rng);
+            }
+            std::vector<articulus::SpatialForce<T>> external_env(static_cast<std::size_t>(bodies));
+            external_env[static_cast<std::size_t>(bodies - 1)]
+                = { { T(0.3), T(-0.2), T(0.1) }, { T(1.0), T(0.5), T(-0.7) } };
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                q[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                    = q_env[coordinate];
+            }
+            for (int dof = 0; dof < nv; ++dof) {
+                v[static_cast<std::size_t>(dof) * batch_size + environment] = v_env[dof];
+                a[static_cast<std::size_t>(dof) * batch_size + environment] = a_env[dof];
+                tau[static_cast<std::size_t>(dof) * batch_size + environment] = tau_env[dof];
+            }
+            for (int body = 0; body < bodies; ++body) {
+                external[static_cast<std::size_t>(body) * batch_size + environment]
+                    = external_env[static_cast<std::size_t>(body)];
+            }
+
+            Expected& e = expected[static_cast<std::size_t>(environment)];
+            e.pose.resize(static_cast<std::size_t>(bodies));
+            e.velocity.resize(static_cast<std::size_t>(bodies));
+            e.jacobian.resize(static_cast<std::size_t>(6) * nv);
+            e.rnea.resize(nv);
+            e.aba.resize(nv);
+            e.acc.resize(nv);
+            for (auto* m : { &e.M, &e.minv, &e.dq, &e.dv, &e.ddq, &e.ddv, &e.ddtau }) {
+                m->resize(nv2);
+            }
+            articulus::forward_kinematics(model, scalar_workspace, q_env.data(), e.pose.data());
+            articulus::forward_velocities(
+                model, scalar_workspace, q_env.data(), v_env.data(), e.velocity.data());
+            articulus::body_jacobian(model, scalar_workspace, q_env.data(), jacobian_body,
+                e.jacobian.data(), articulus::ReferenceFrame::World);
+            articulus::rnea(model, scalar_workspace, q_env.data(), v_env.data(), a_env.data(),
+                external_env.data(), e.rnea.data());
+            articulus::aba(model, scalar_workspace, q_env.data(), v_env.data(), tau_env.data(),
+                external_env.data(), e.aba.data());
+            articulus::crba(model, scalar_workspace, q_env.data(), e.M.data());
+            articulus::mass_matrix_inverse(model, scalar_workspace, q_env.data(), e.minv.data());
+            articulus::rnea_derivatives(model, scalar_workspace, scalar_derivatives, q_env.data(),
+                v_env.data(), a_env.data(), external_env.data(), e.dq.data(), e.dv.data());
+            articulus::aba_derivatives(model, scalar_workspace, scalar_derivatives, q_env.data(),
+                v_env.data(), tau_env.data(), external_env.data(), e.ddq.data(), e.ddv.data(),
+                e.ddtau.data(), e.acc.data());
+        }
+
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, threads);
+        std::vector<articulus::SE3<T>> poses(static_cast<std::size_t>(bodies) * batch_size);
+        std::vector<articulus::SpatialMotion<T>> velocities(poses.size());
+        std::vector<T> jacobian(static_cast<std::size_t>(6) * nv * batch_size);
+        std::vector<T> rnea(static_cast<std::size_t>(nv) * batch_size), aba(rnea.size()),
+            acc(rnea.size());
+        std::vector<T> M(nv2 * batch_size), minv(M), dq(M), dv(M), ddq(M), ddv(M), ddtau(M);
+        articulus::simd::forward_kinematics(model, workspace, q.data(), poses.data());
+        articulus::simd::forward_velocities(
+            model, workspace, q.data(), v.data(), velocities.data());
+        articulus::simd::body_jacobian(model, workspace, q.data(), jacobian_body, jacobian.data(),
+            articulus::ReferenceFrame::World);
+        articulus::simd::rnea(
+            model, workspace, q.data(), v.data(), a.data(), external.data(), rnea.data());
+        articulus::simd::aba(
+            model, workspace, q.data(), v.data(), tau.data(), external.data(), aba.data());
+        articulus::simd::crba(model, workspace, q.data(), M.data());
+        articulus::simd::mass_matrix_inverse(model, workspace, q.data(), minv.data());
+        articulus::simd::rnea_derivatives(
+            model, workspace, q.data(), v.data(), a.data(), external.data(), dq.data(), dv.data());
+        articulus::simd::aba_derivatives(model, workspace, q.data(), v.data(), tau.data(),
+            external.data(), ddq.data(), ddv.data(), ddtau.data(), acc.data());
+
+        const T tolerance = std::is_same_v<T, float> ? T(5e-3) : T(1e-9);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            const Expected& e = expected[static_cast<std::size_t>(environment)];
+            for (int body = 0; body < bodies; ++body) {
+                const std::size_t index = static_cast<std::size_t>(body) * batch_size + environment;
+                expect_near(poses[index].translation.x, e.pose[body].translation.x, tolerance,
+                    "SIMD mimic pose x");
+                expect_near(poses[index].translation.y, e.pose[body].translation.y, tolerance,
+                    "SIMD mimic pose y");
+                expect_near(poses[index].translation.z, e.pose[body].translation.z, tolerance,
+                    "SIMD mimic pose z");
+                expect_near(velocities[index].angular.x, e.velocity[body].angular.x, tolerance,
+                    "SIMD mimic body velocity");
+                expect_near(velocities[index].linear.y, e.velocity[body].linear.y, tolerance,
+                    "SIMD mimic body velocity");
+            }
+            for (int row = 0; row < 6; ++row) {
+                for (int column = 0; column < nv; ++column) {
+                    expect_near(jacobian[(static_cast<std::size_t>(column) * 6 + row) * batch_size
+                                    + environment],
+                        e.jacobian[static_cast<std::size_t>(column) * 6 + row], tolerance,
+                        "SIMD mimic Jacobian");
+                }
+            }
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t index = static_cast<std::size_t>(dof) * batch_size + environment;
+                expect_near(rnea[index], e.rnea[dof], tolerance, "SIMD mimic RNEA");
+                expect_near(aba[index], e.aba[dof], tolerance, "SIMD mimic ABA");
+                expect_near(acc[index], e.acc[dof], tolerance, "SIMD mimic ABA-derivative primal");
+            }
+            for (int row = 0; row < nv; ++row) {
+                for (int column = 0; column < nv; ++column) {
+                    const std::size_t entry = static_cast<std::size_t>(row) * nv + column;
+                    const std::size_t index = entry * batch_size + environment;
+                    expect_near(M[index], e.M[entry], tolerance, "SIMD mimic CRBA");
+                    expect_near(minv[index], e.minv[entry], tolerance, "SIMD mimic Minv");
+                    expect_near(dq[index], e.dq[entry], tolerance, "SIMD mimic dtau/dq");
+                    expect_near(dv[index], e.dv[entry], tolerance, "SIMD mimic dtau/dv");
+                    expect_near(ddq[index], e.ddq[entry], tolerance, "SIMD mimic da/dq");
+                    expect_near(ddv[index], e.ddv[entry], tolerance, "SIMD mimic da/dv");
+                    expect_near(ddtau[index], e.ddtau[entry], tolerance, "SIMD mimic da/dtau");
+                }
+            }
+        }
+    }
+
+    void run()
+    {
+        test_matches_scalar<float, articulus::simd::native_width_v<float>>(1);
+        test_matches_scalar<double, articulus::simd::native_width_v<double>>(1);
+        test_matches_scalar<double, articulus::simd::native_width_v<double>>(2);
+        test_matches_scalar<double, 1>(1);
+    }
+
+} // namespace articulus_test::simd_mimic

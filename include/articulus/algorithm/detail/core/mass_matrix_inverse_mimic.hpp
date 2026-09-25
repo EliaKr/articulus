@@ -31,13 +31,13 @@ namespace articulus::detail::algorithm_core
     template <class Context>
     ARTICULUS_HD int minv_effective_dimension(const Context& context, int body)
     {
-        return context.model.body_cluster[body] >= 0 ? 0 : context.joint_dimension(body);
+        return context.mimic_view().body_cluster[body] >= 0 ? 0 : context.joint_dimension(body);
     }
 
     template <class Context> ARTICULUS_HD void minv_prepare_world_clustered(Context& context)
     {
         using T = typename Context::value_type;
-        const auto& model = context.model;
+        const auto& model = context.mimic_view();
         for (int body = 0; body < context.body_count(); ++body) {
             const auto& world = context.minv_world_transform(body);
             const int dimension = minv_effective_dimension(context, body);
@@ -65,12 +65,12 @@ namespace articulus::detail::algorithm_core
                 ++eliminated;
             }
             for (int t = 0; t < k; ++t) {
-                context.mimic_ub_data[a0 + t]
-                    = world.apply_force_to_parent(context.mimic_ub_data[a0 + t]);
+                context.mimic_ub()[a0 + t]
+                    = world.apply_force_to_parent(context.mimic_ub()[a0 + t]);
             }
             for (int t = 0; t < eliminated; ++t) {
-                context.mimic_ustar_data[a0 + t]
-                    = world.apply_force_to_parent(context.mimic_ustar_data[a0 + t]);
+                context.mimic_ustar()[a0 + t]
+                    = world.apply_force_to_parent(context.mimic_ustar()[a0 + t]);
             }
         }
     }
@@ -79,9 +79,9 @@ namespace articulus::detail::algorithm_core
     ARTICULUS_HD void minv_pass2_clustered(Context& context, typename Context::scalar_type* Minv)
     {
         using T = typename Context::value_type;
-        const auto& model = context.model;
+        const auto& model = context.mimic_view();
         const int nv = context.velocity_dimension();
-        T* tmp = context.mimic_tmp_data;
+        T* tmp = context.mimic_tmp();
 
         for (int body = context.body_count() - 1; body >= 0; --body) {
             const int dimension = minv_effective_dimension(context, body);
@@ -92,11 +92,11 @@ namespace articulus::detail::algorithm_core
             const int* vars = model.alive_vars + a0;
             const int column_begin = context.crba_subtree_column_begin(body);
             const int columns = context.crba_subtree_column_end(body) - column_begin;
-            T* e = context.mimic_minv_e_data + context.mimic_minv_e_offset_data[body];
+            T* e = context.mimic_minv_e() + context.mimic_minv_e_offset()[body];
             const auto& world = context.minv_world_transform(body);
-            const SpatialForce<T>* ub = context.mimic_ub_data + a0;
-            const SpatialForce<T>* ustar = context.mimic_ustar_data + a0;
-            const T* dstar = context.mimic_dstar_data + context.mimic_sq_offset_data[body];
+            const SpatialForce<T>* ub = context.mimic_ub() + a0;
+            const SpatialForce<T>* ustar = context.mimic_ustar() + a0;
+            const T* dstar = context.mimic_dstar() + context.mimic_sq_offset()[body];
 
             int eliminated = 0;
             while (eliminated < k && model.cluster_lca[vars[eliminated]] == body) {
@@ -193,7 +193,7 @@ namespace articulus::detail::algorithm_core
                 }
                 // Keep the eliminated part of each variable, by global column, for pass 3.
                 for (int a = 0; a < eliminated; ++a) {
-                    T* row = context.mimic_minv_y_data + static_cast<std::size_t>(vars[a]) * nv;
+                    T* row = context.mimic_minv_y() + static_cast<std::size_t>(vars[a]) * nv;
                     for (int local = 0; local < columns; ++local) {
                         row[context.crba_subtree_column(column_begin + local)]
                             = e[a * columns + local];
@@ -211,7 +211,7 @@ namespace articulus::detail::algorithm_core
                 const int parent_a0 = model.alive_offset[parent];
                 const int parent_columns = context.crba_subtree_column_end(parent)
                     - context.crba_subtree_column_begin(parent);
-                T* parent_e = context.mimic_minv_e_data + context.mimic_minv_e_offset_data[parent];
+                T* parent_e = context.mimic_minv_e() + context.mimic_minv_e_offset()[parent];
                 for (int o = 0; o < open; ++o) {
                     const int slot = model.alive_parent_slot[a0 + eliminated + o];
                     for (int local = 0; local < columns; ++local) {
@@ -228,9 +228,9 @@ namespace articulus::detail::algorithm_core
     ARTICULUS_HD void minv_pass3_clustered(Context& context, typename Context::scalar_type* Minv)
     {
         using T = typename Context::value_type;
-        const auto& model = context.model;
+        const auto& model = context.mimic_view();
         const int nv = context.velocity_dimension();
-        T* tmp = context.mimic_tmp_data;
+        T* tmp = context.mimic_tmp();
 
         for (int body = 0; body < context.body_count(); ++body) {
             const int parent = context.parent(body);
@@ -252,10 +252,10 @@ namespace articulus::detail::algorithm_core
 
             const int vi = context.velocity_index(body);
             const auto& world = context.minv_world_transform(body);
-            const int start = k > 0 ? context.mimic_minv_start_data[body] : vi;
-            const SpatialForce<T>* ub = context.mimic_ub_data + a0;
-            const SpatialForce<T>* ustar = context.mimic_ustar_data + a0;
-            const T* dstar = context.mimic_dstar_data + context.mimic_sq_offset_data[body];
+            const int start = k > 0 ? context.mimic_minv_start()[body] : vi;
+            const SpatialForce<T>* ub = context.mimic_ub() + a0;
+            const SpatialForce<T>* ustar = context.mimic_ustar() + a0;
+            const T* dstar = context.mimic_dstar() + context.mimic_sq_offset()[body];
             int eliminated = 0;
             while (eliminated < k && model.cluster_lca[vars[eliminated]] == body) {
                 ++eliminated;
@@ -318,15 +318,16 @@ namespace articulus::detail::algorithm_core
                         T value = motion_force_dot(lock, ustar[a]);
                         for (int o = eliminated; o < k; ++o) {
                             value += dstar[a * k + o]
-                                * context.mimic_minv_y_data[static_cast<std::size_t>(vars[o]) * nv
+                                * context.mimic_minv_y()[static_cast<std::size_t>(vars[o]) * nv
                                     + global_column];
                         }
                         rhs[a] = value;
                     }
                     cholesky_leading_solve(dstar, eliminated, k, rhs);
                     for (int a = 0; a < eliminated; ++a) {
-                        context.mimic_minv_y_data[static_cast<std::size_t>(vars[a]) * nv
-                            + global_column] -= rhs[a];
+                        context
+                            .mimic_minv_y()[static_cast<std::size_t>(vars[a]) * nv + global_column]
+                            -= rhs[a];
                     }
                 }
                 if (dimension > 0) {
@@ -334,7 +335,7 @@ namespace articulus::detail::algorithm_core
                         T correction = motion_force_dot(lock, context.minv_world_udinv(vi + row));
                         for (int t = 0; t < k; ++t) {
                             correction += dw[t * 6 + row]
-                                * context.mimic_minv_y_data[static_cast<std::size_t>(vars[t]) * nv
+                                * context.mimic_minv_y()[static_cast<std::size_t>(vars[t]) * nv
                                     + global_column];
                         }
                         context.minv_entry(Minv, vi + row, global_column) -= correction;
@@ -346,7 +347,7 @@ namespace articulus::detail::algorithm_core
                         * context.minv_entry(Minv, vi + row, global_column);
                 }
                 if (cluster >= 0) {
-                    const T y = context.mimic_minv_y_data[static_cast<std::size_t>(cluster) * nv
+                    const T y = context.mimic_minv_y()[static_cast<std::size_t>(cluster) * nv
                         + global_column];
                     value += own_column * y;
                     if (model.cluster_leader[cluster] == body) {
@@ -364,7 +365,7 @@ namespace articulus::detail::algorithm_core
         Context& context, typename Context::scalar_type* Minv, bool geometry_ready = false)
     {
         using T = typename Context::value_type;
-        const auto& model = context.model;
+        const auto& model = context.mimic_view();
         if (!geometry_ready) {
             initialize_aba_position_only(context);
             initialize_mimic_clusters(context);
@@ -375,12 +376,12 @@ namespace articulus::detail::algorithm_core
         context.minv_clear(Minv);
         context.clear_crba_subtree_forces();
         const int nv = context.velocity_dimension();
-        const int e_size = context.mimic_minv_e_offset_data[model.njoints];
+        const int e_size = context.mimic_minv_e_offset()[model.njoints];
         for (int i = 0; i < e_size; ++i) {
-            context.mimic_minv_e_data[i] = T(0);
+            context.mimic_minv_e()[i] = T(0);
         }
         for (int i = 0; i < model.ncluster * nv; ++i) {
-            context.mimic_minv_y_data[i] = T(0);
+            context.mimic_minv_y()[i] = T(0);
         }
         compute_world_frame(context);
         minv_prepare_world_clustered(context);

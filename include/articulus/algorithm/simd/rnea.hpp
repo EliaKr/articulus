@@ -53,11 +53,14 @@ namespace articulus::simd
         const P gravity_x(model.gravity().x);
         const P gravity_y(model.gravity().y);
         const P gravity_z(model.gravity().z);
-        workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
-            detail::DynamicsContext<T, Width> context { model, workspace, v, a, packed_robot,
-                external_forces, tau };
-            articulus::detail::algorithm_core::rnea(
-                context, SpatialMotion<P> { { }, { -gravity_x, -gravity_y, -gravity_z } });
+        articulus::detail::with_mimic_flag(model.num_mimic_joints() > 0, [&](auto mimic_flag) {
+            constexpr bool HasMimic = decltype(mimic_flag)::value;
+            workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
+                detail::DynamicsContext<T, Width, HasMimic> context { model, workspace, v, a,
+                    packed_robot, external_forces, tau };
+                articulus::detail::algorithm_core::rnea(
+                    context, SpatialMotion<P> { { }, { -gravity_x, -gravity_y, -gravity_z } });
+            });
         });
     }
 

@@ -445,6 +445,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/aba_tests.cpp
             tests/simd/crba_tests.cpp
             tests/simd/derivatives_tests.cpp
+            tests/simd/mimic_tests.cpp
             tests/simd/batch_tests.cpp
             tests/simd/batch_size_tests.cpp
             tests/simd/allocation_tests.cpp
@@ -494,6 +495,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/cuda/aba_tests.cu
             tests/cuda/crba_tests.cu
             tests/cuda/derivatives_tests.cu
+            tests/cuda/mimic_tests.cu
             tests/cuda/model_tests.cu
             tests/cuda/kinematics_tests.cu
             tests/cuda/axis_specialization_tests.cu

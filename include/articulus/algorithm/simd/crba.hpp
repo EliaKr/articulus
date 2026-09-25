@@ -19,12 +19,17 @@
 
 #include <articulus/algorithm/detail/core/crba.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
+#include <articulus/algorithm/simd/detail/mimic_tree.hpp>
 
 namespace articulus::simd
 {
 
     namespace detail
     {
+
+        // Mimic models: CRBA of the tree layout projected onto the independent coordinates.
+        template <class T, int Width>
+        void crba_mimic(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, T* M);
 
         // Position-only, like the scalar backend: CRBA does not need v.
         template <bool Validate, class T, int Width>
@@ -42,6 +47,10 @@ namespace articulus::simd
 #else
             (void)Validate;
 #endif
+            if (workspace.has_mimic()) {
+                crba_mimic(model, workspace, q, M);
+                return;
+            }
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, workspace, q);
 
@@ -50,6 +59,16 @@ namespace articulus::simd
                     packed_robot, nullptr, nullptr, nullptr, nullptr };
                 articulus::detail::algorithm_core::crba_world(context, M);
             });
+        }
+
+        template <class T, int Width>
+        void crba_mimic(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, T* M)
+        {
+            auto& tree = workspace.tree_state();
+            mimic_expand_positions(model, workspace, q, tree.q.data());
+            crba_impl<false>(workspace.tree_model(), workspace.tree_workspace(), tree.q.data(),
+                tree.dense_a.data());
+            mimic_project_matrix(model, workspace, tree.dense_a.data(), M);
         }
 
     } // namespace detail

@@ -19,7 +19,11 @@
 // clang-format on
 
 #include <articulus/algorithm/detail/core/aba_derivatives.hpp>
+#include <articulus/algorithm/simd/aba.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
+#include <articulus/algorithm/simd/detail/mimic_tree.hpp>
+#include <articulus/algorithm/simd/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/simd/rnea_derivatives.hpp>
 
 #include <type_traits>
 
@@ -110,6 +114,47 @@ namespace articulus::simd
 
     } // namespace detail
 
+    // Mimic models: cluster ABA and Minv, tree RNEA derivatives projected onto the independent
+    // coordinates, and da/dx = -Minv dtau/dx.
+    template <class T, int Width>
+    void aba_derivatives_mimic(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* v, const T* tau, const SpatialForce<T>* external_forces, T* ddq_dq, T* ddq_dv,
+        T* ddq_dtau, T* a)
+    {
+        auto& tree = workspace.tree_state();
+        const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+        const std::size_t n = static_cast<std::size_t>(model.nv());
+        aba_impl<false>(model, workspace, q, v, tau, external_forces, a);
+        mass_matrix_inverse_impl<false>(model, workspace, q, ddq_dtau);
+        detail::mimic_expand_positions(model, workspace, q, tree.q.data());
+        detail::mimic_expand_rates(model, workspace, v, tree.v.data());
+        detail::mimic_expand_rates(model, workspace, a, tree.a.data());
+        rnea_derivatives_impl<false>(workspace.tree_model(), workspace.tree_workspace(),
+            tree.q.data(), tree.v.data(), tree.a.data(), external_forces, tree.dense_a.data(),
+            tree.dense_b.data());
+        detail::mimic_project_matrix(model, workspace, tree.dense_a.data(), tree.reduced_a.data());
+        detail::mimic_project_matrix(model, workspace, tree.dense_b.data(), tree.reduced_b.data());
+        std::fill_n(ddq_dq, n * n * batch, T(0));
+        std::fill_n(ddq_dv, n * n * batch, T(0));
+        // Column c of da/dx is -sum_k Minv[.][k] D[k][c]; Minv is symmetric, so Minv[.][k] is row
+        // k.
+        for (std::size_t k = 0; k < n; ++k) {
+            for (std::size_t column = 0; column < n; ++column) {
+                const T* value_q = tree.reduced_a.data() + (k * n + column) * batch;
+                const T* value_v = tree.reduced_b.data() + (k * n + column) * batch;
+                for (std::size_t r = 0; r < n; ++r) {
+                    const T* row = ddq_dtau + (k * n + r) * batch;
+                    T* out_q = ddq_dq + (r * n + column) * batch;
+                    T* out_v = ddq_dv + (r * n + column) * batch;
+                    for (std::size_t e = 0; e < batch; ++e) {
+                        out_q[e] -= value_q[e] * row[e];
+                        out_v[e] -= value_v[e] * row[e];
+                    }
+                }
+            }
+        }
+    }
+
     template <bool Validate, class T, int Width>
     void aba_derivatives_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* tau, const SpatialForce<T>* external_forces, T* ddq_dq, T* ddq_dv,
@@ -130,6 +175,14 @@ namespace articulus::simd
 #else
         (void)Validate;
 #endif
+        if (workspace.has_mimic()) {
+            if (a == nullptr) {
+                a = workspace.derivative_storage().acceleration.data();
+            }
+            aba_derivatives_mimic(
+                model, workspace, q, v, tau, external_forces, ddq_dq, ddq_dv, ddq_dtau, a);
+            return;
+        }
         workspace.invalidate_body_state();
         detail::compute_dynamics_kinematics(model, workspace, q);
         auto& storage = workspace.derivative_storage();

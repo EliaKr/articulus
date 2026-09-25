@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -197,9 +198,6 @@ namespace articulus::cuda
         explicit DeviceModel(const Model<T>& model) :
             njoints_(model.num_bodies()), nframes_(model.num_frames()), host_frames_(model.frames())
         {
-            if (model.num_mimic_joints() > 0) {
-                throw std::logic_error("CUDA batches do not support mimic joints yet");
-            }
             const ModelView<T> host = model.view();
             d_parent_ = detail::allocate<std::int32_t>(njoints_);
             d_joint_models_ = detail::allocate<JointModelView<T>>(njoints_);
@@ -271,6 +269,9 @@ namespace articulus::cuda
                 d_joint_inertia_tolerance_, d_parent_v_index_, d_parent_dimension_,
                 d_joint_subspace_kind_, d_ancestor_column_offset_, d_ancestor_columns_,
                 d_subtree_column_offset_, d_subtree_columns_, d_subtree_child_offset_ };
+            if (model.num_mimic_joints() > 0) {
+                upload_mimic(model, host, subtree);
+            }
         }
 
         DeviceModel(const DeviceModel&) = delete;
@@ -303,12 +304,107 @@ namespace articulus::cuda
             cudaFree(d_velocity_limits_);
             cudaFree(d_effort_limits_);
             cudaFree(d_frames_);
+            for (void* pointer : extra_allocations_) {
+                cudaFree(pointer);
+            }
         }
 
         ModelView<T> view() const { return view_; }
+        bool has_mimic() const { return view_.nmimic > 0; }
+        const MimicLayout<T>& mimic_layout() const { return layout_; }
+        // The same model with every mimic joint an ordinary joint (CRBA and the derivatives run
+        // on it and are projected onto the independent coordinates); null without mimic joints.
+        const DeviceModel* tree_model() const { return tree_.get(); }
+        // Host copy of the model's layout sizes (Batch allocates the cluster scratch from them).
+        int mimic_tree_nv() const { return tree_nv_; }
         const std::vector<FrameModelView<T>>& host_frames() const { return host_frames_; }
 
     private:
+        template <class Element> Element* upload_extra(const std::vector<Element>& host)
+        {
+            Element* device = detail::allocate<Element>(host.size());
+            extra_allocations_.push_back(device);
+            if (!host.empty()) {
+                detail::copy_to_device(device, host.data(), host.size());
+            }
+            return device;
+        }
+
+        // Mimic joints: cluster tables (see ModelView), per-robot scratch layout, the tree
+        // layout's coordinate maps, and a device model of the tree layout.
+        void upload_mimic(const Model<T>& model, const ModelView<T>& host,
+            const articulus::detail::SubtreeColumns& subtree)
+        {
+            const std::size_t bodies = static_cast<std::size_t>(njoints_);
+            const auto vector_of = [](const auto* data, std::size_t count) {
+                return std::vector<std::remove_cv_t<std::remove_pointer_t<decltype(data)>>>(
+                    data, data + count);
+            };
+            view_.nmimic = host.nmimic;
+            view_.ncluster = host.ncluster;
+            view_.max_alive = host.max_alive;
+            const std::size_t slots = static_cast<std::size_t>(host.alive_offset[njoints_]);
+            view_.mimic_source = upload_extra(vector_of(host.mimic_source, bodies));
+            view_.mimic_multiplier = upload_extra(vector_of(host.mimic_multiplier, bodies));
+            view_.mimic_offset = upload_extra(vector_of(host.mimic_offset, bodies));
+            view_.mimic_bodies
+                = upload_extra(vector_of(host.mimic_bodies, static_cast<std::size_t>(host.nmimic)));
+            view_.cluster_leader = upload_extra(
+                vector_of(host.cluster_leader, static_cast<std::size_t>(host.ncluster)));
+            view_.cluster_lca = upload_extra(
+                vector_of(host.cluster_lca, static_cast<std::size_t>(host.ncluster)));
+            view_.body_cluster = upload_extra(vector_of(host.body_cluster, bodies));
+            view_.body_cluster_coeff = upload_extra(vector_of(host.body_cluster_coeff, bodies));
+            view_.alive_offset = upload_extra(vector_of(host.alive_offset, bodies + 1));
+            view_.alive_vars = upload_extra(vector_of(host.alive_vars, slots));
+            view_.alive_parent_slot = upload_extra(vector_of(host.alive_parent_slot, slots));
+
+            // Per-robot scratch layout, as in the SIMD workspace's MimicStorage.
+            std::vector<std::int32_t> sq_offset(bodies + 1, 0), e_offset(bodies + 1, 0),
+                start(bodies, 0), first_coordinate(bodies + 1, 0);
+            for (std::size_t body = 0; body < bodies; ++body) {
+                const int k = host.alive_offset[body + 1] - host.alive_offset[body];
+                const int columns = subtree.offset[body + 1] - subtree.offset[body];
+                sq_offset[body + 1] = sq_offset[body] + k * k;
+                e_offset[body + 1] = e_offset[body] + k * columns;
+                first_coordinate[body + 1] = first_coordinate[body] + host.joint_nv[body];
+            }
+            for (std::size_t body = 0; body < bodies; ++body) {
+                int first = first_coordinate[body];
+                for (int t = host.alive_offset[body]; t < host.alive_offset[body + 1]; ++t) {
+                    first = std::min(first,
+                        first_coordinate[static_cast<std::size_t>(
+                            host.cluster_lca[host.alive_vars[t]])]);
+                }
+                start[body] = first;
+            }
+            layout_.k = static_cast<int>(slots);
+            layout_.k2 = sq_offset[bodies];
+            const int ma = host.max_alive;
+            layout_.tmp = 8 * ma * ma + 32 * ma + 64;
+            layout_.e = e_offset[bodies];
+            layout_.y = host.ncluster * host.nv;
+            layout_.sq_offset = upload_extra(sq_offset);
+            layout_.e_offset = upload_extra(e_offset);
+            layout_.start = upload_extra(start);
+
+            std::vector<std::int32_t> map;
+            std::vector<T> weight;
+            model.tree_coordinate_map(map, weight);
+            layout_.tree_map = upload_extra(map);
+            layout_.tree_weight = upload_extra(weight);
+            view_.tree_nq = host.tree_nq;
+            view_.tree_nv = host.tree_nv;
+            view_.tree_q_index = upload_extra(vector_of(host.tree_q_index, bodies));
+            view_.tree_v_index = upload_extra(vector_of(host.tree_v_index, bodies));
+            tree_nv_ = host.tree_nv;
+            tree_ = std::make_unique<DeviceModel>(model.independent_copy());
+        }
+
+        std::vector<void*> extra_allocations_;
+        MimicLayout<T> layout_ { };
+        std::unique_ptr<DeviceModel> tree_;
+        int tree_nv_ { };
         int njoints_ { };
         int nframes_ { };
         std::vector<FrameModelView<T>> host_frames_;
@@ -436,6 +532,8 @@ namespace articulus::cuda
             cudaFree(coord_dv_);
             cudaFree(coord_e_);
             cudaFree(minv_);
+            cudaFree(mimic_force_);
+            cudaFree(mimic_scalar_);
             cudaFree(dtau_dq_);
             cudaFree(dtau_dv_);
             cudaFree(ddq_dq_);
@@ -504,6 +602,32 @@ namespace articulus::cuda
             automatic_configuration_valid_threads_ = 0;
         }
 
+        // The batch of the model's tree layout (mimic joints as ordinary coordinates), created on
+        // first use. CRBA and the derivatives run on it and are projected onto this batch.
+        Batch& mimic_tree_batch()
+        {
+            if (tree_batch_ == nullptr) {
+                tree_batch_ = std::make_unique<Batch>(
+                    *model_owner_->tree_model(), batch_size_, launch_config_);
+            }
+            return *tree_batch_;
+        }
+
+        // Copies this batch's external forces (if any) to `other`, same layout.
+        void copy_external_forces_to(Batch& other, cudaStream_t stream)
+        {
+            other.has_external_forces_ = has_external_forces_;
+            if (!has_external_forces_) {
+                return;
+            }
+            other.ensure_external_force_storage();
+            detail::check(cudaMemcpyAsync(other.external_forces_, external_forces_,
+                              static_cast<std::size_t>(model_.njoints) * batch_size_
+                                  * sizeof(SpatialForce<T>),
+                              cudaMemcpyDeviceToDevice, stream),
+                "cudaMemcpyAsync external forces D2D");
+        }
+
         BatchWorkspaceView<T> workspace_view()
         {
             return { batch_size_, model_.njoints, model_.nframes, Xup_, v_, a_, c_, f_, pose_,
@@ -511,7 +635,8 @@ namespace articulus::cuda
                 articulated_U_, articulated_bias_, articulated_D_factor_,
                 articulated_D_inverse_scalar_, articulated_u_, crba_composite_inertia_,
                 world_transform_, world_subspace_, subtree_force_, minv_fcrb_, minv_u_, minv_udinv_,
-                world_v_, world_a_, inertia6_, coriolis6_, coord_c0_, coord_dv_, coord_e_ };
+                world_v_, world_a_, inertia6_, coriolis6_, coord_c0_, coord_dv_, coord_e_,
+                mimic_force_, mimic_scalar_, model_owner_->mimic_layout() };
         }
 
         T* q_data() { return q_; }
@@ -911,6 +1036,9 @@ namespace articulus::cuda
         SpatialMotion<T>* coord_dv_ { };
         SpatialMotion<T>* coord_e_ { };
         T* minv_ { };
+        SpatialForce<T>* mimic_force_ { };
+        T* mimic_scalar_ { };
+        std::unique_ptr<Batch> tree_batch_;
         T* dtau_dq_ { };
         T* dtau_dv_ { };
         T* ddq_dq_ { };
@@ -1135,6 +1263,23 @@ namespace articulus::cuda
         std::size_t matrix_count() const
         {
             return static_cast<std::size_t>(model_.nv) * model_.nv * batch_size_;
+        }
+
+        // Mimic-joint scratch: one contiguous region per environment for the cluster ABA / Minv
+        // (zero-initialized, allocated on first use).
+        void ensure_mimic_cluster_storage()
+        {
+            if (mimic_force_ != nullptr || model_.nmimic == 0) {
+                return;
+            }
+            const std::size_t batch = static_cast<std::size_t>(batch_size_);
+            const MimicLayout<T>& layout = model_owner_->mimic_layout();
+            const std::size_t slots = static_cast<std::size_t>(layout.k);
+            const std::size_t scalars = 2 * static_cast<std::size_t>(layout.k2) + 2 * slots
+                + static_cast<std::size_t>(model_.ncluster) + static_cast<std::size_t>(layout.tmp)
+                + static_cast<std::size_t>(layout.e) + static_cast<std::size_t>(layout.y);
+            mimic_force_ = detail::allocate_zeroed<SpatialForce<T>>(2 * slots * batch);
+            mimic_scalar_ = detail::allocate_zeroed<T>(scalars * batch);
         }
 
         // World frame, Minv passes and the Minv output.

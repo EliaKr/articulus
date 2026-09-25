@@ -7,8 +7,9 @@
 namespace articulus::simd::detail
 {
 
-    template <class T, int Width> struct DynamicsContext
+    template <class T, int Width, bool HasMimic = false> struct DynamicsContext
     {
+        static constexpr bool has_mimic = HasMimic;
         using value_type = Pack<T, Width>;
         using scalar_type = T;
         using motion_type = SpatialMotion<value_type>;
@@ -30,6 +31,8 @@ namespace articulus::simd::detail
         typename Workspace<T, Width>::DerivativeStorage* storage { nullptr };
         // Which of the storage's per-worker scratch slots this job uses.
         int slot { 0 };
+        // Mimic-cluster ABA / Minv scratch (Workspace::mimic_storage()); same slot.
+        typename Workspace<T, Width>::MimicStorage* mimic_storage { nullptr };
 
         int body_count() const { return model.num_bodies(); }
         int frame_count() const { return model.num_frames(); }
@@ -461,6 +464,16 @@ namespace articulus::simd::detail
 
         motion_type joint_motion(int body, const T* input) const
         {
+            if constexpr (HasMimic) {
+                const int source = model.mimic_source()[body];
+                if (source >= 0) {
+                    Pack<T, Width> coordinate = Pack<T, Width>(model.mimic_multiplier()[body])
+                        * load_coordinate<T, Width>(input, model.v_index()[source],
+                            workspace.batch_size(), packed_robot * Width);
+                    return packed_joint_motion<T, Width>(
+                        workspace.joint_subspace_data(body), &coordinate, 1);
+                }
+            }
             const int vi = model.v_index()[body];
             Pack<T, Width> coordinates[6] { };
             if (vi >= 0) {
@@ -481,6 +494,100 @@ namespace articulus::simd::detail
             return external_forces == nullptr ? SpatialForce<value_type> { }
                                               : load_external_force<T, Width>(external_forces, body,
                                                     workspace.batch_size(), packed_robot * Width);
+        }
+
+        // Mimic hooks (see core/rnea.hpp project_mimic_torques): tau[source] +=
+        // kappa * (s_m . f_m) for every mimic joint.
+        int mimic_count() const { return model.num_mimic_joints(); }
+
+        void accumulate_mimic_torque(int index)
+        {
+            const auto& mimic = model.mimic_joints()[index];
+            const int vi = model.v_index()[mimic.source_body];
+            const int batch_size = workspace.batch_size();
+            const int base = packed_robot * Width;
+            const value_type contribution = value_type(mimic.multiplier)
+                * articulus::detail::algorithm_core::motion_force_dot(
+                    workspace.joint_subspace_data(mimic.body)[0], force(mimic.body));
+            store_coordinate<T, Width>(
+                load_coordinate<T, Width>(tau_output, vi, batch_size, base) + contribution,
+                tau_output, vi, batch_size, base);
+        }
+
+        // Mimic clusters: the core algorithms reach the cluster tables and the per-robot
+        // scratch through these accessors (see the scalar context).
+        const ModelView<T>& mimic_view() const { return workspace.mimic_view(); }
+
+        SpatialForce<value_type>* mimic_ub() const
+        {
+            return mimic_storage->ub.data() + slot * mimic_storage->K;
+        }
+
+        SpatialForce<value_type>* mimic_ustar() const
+        {
+            return mimic_storage->ustar.data() + slot * mimic_storage->K;
+        }
+
+        value_type* mimic_dacc() const
+        {
+            return mimic_storage->dacc.data() + slot * mimic_storage->K2;
+        }
+
+        value_type* mimic_dstar() const
+        {
+            return mimic_storage->dstar.data() + slot * mimic_storage->K2;
+        }
+
+        value_type* mimic_eacc() const
+        {
+            return mimic_storage->eacc.data() + slot * mimic_storage->K;
+        }
+
+        value_type* mimic_estar() const
+        {
+            return mimic_storage->estar.data() + slot * mimic_storage->K;
+        }
+
+        value_type* mimic_value() const
+        {
+            return mimic_storage->value.data() + slot * mimic_storage->C;
+        }
+
+        value_type* mimic_tmp() const
+        {
+            return mimic_storage->tmp.data() + slot * mimic_storage->TMP;
+        }
+
+        const int* mimic_sq_offset() const { return mimic_storage->sq_offset.data(); }
+
+        value_type* mimic_minv_e() const
+        {
+            return mimic_storage->minv_e.data() + slot * mimic_storage->E;
+        }
+
+        value_type* mimic_minv_y() const
+        {
+            return mimic_storage->minv_y.data() + slot * mimic_storage->Y;
+        }
+
+        const int* mimic_minv_e_offset() const { return mimic_storage->e_offset.data(); }
+        const int* mimic_minv_start() const { return mimic_storage->start.data(); }
+
+        // Pivots of the open-variable blocks: like valid_joint_inertia(), a lane that is not
+        // clearly positive is recorded and the pass continues (finish_aba() poisons it).
+        value_type cluster_sqrt(value_type value) const { return math::sqrt(value); }
+
+        bool cluster_positive(value_type value)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            const value_type zero(T(0));
+            if (any_not_greater(value, zero)) {
+                aba_failed = aba_failed || !(value > zero);
+            }
+#else
+            (void)value;
+#endif
+            return true;
         }
 
         void store_torque(int body, int column, value_type value)

@@ -32,13 +32,35 @@ namespace articulus::simd
         }
 #endif
 
+        template <bool HasMimic, class T, int Width>
+        void compute_velocities_impl(
+            const Model<T>& model, Workspace<T, Width>& workspace, const T* v)
+        {
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+                detail::DynamicsContext<T, Width, HasMimic> context { model, workspace, v, nullptr,
+                    packed_robot };
+                articulus::detail::algorithm_core::forward_velocities(context);
+            });
+        }
+
         template <class T, int Width>
         void compute_velocities(const Model<T>& model, Workspace<T, Width>& workspace, const T* v)
         {
+            if (model.num_mimic_joints() > 0) {
+                compute_velocities_impl<true>(model, workspace, v);
+            } else {
+                compute_velocities_impl<false>(model, workspace, v);
+            }
+        }
+
+        template <bool HasMimic, class T, int Width>
+        void compute_accelerations_impl(
+            const Model<T>& model, Workspace<T, Width>& workspace, const T* a)
+        {
             workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-                detail::DynamicsContext<T, Width> context { model, workspace, v, nullptr,
+                detail::DynamicsContext<T, Width, HasMimic> context { model, workspace, nullptr, a,
                     packed_robot };
-                articulus::detail::algorithm_core::forward_velocities(context);
+                articulus::detail::algorithm_core::forward_accelerations(context);
             });
         }
 
@@ -46,11 +68,11 @@ namespace articulus::simd
         void compute_accelerations(
             const Model<T>& model, Workspace<T, Width>& workspace, const T* a)
         {
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-                detail::DynamicsContext<T, Width> context { model, workspace, nullptr, a,
-                    packed_robot };
-                articulus::detail::algorithm_core::forward_accelerations(context);
-            });
+            if (model.num_mimic_joints() > 0) {
+                compute_accelerations_impl<true>(model, workspace, a);
+            } else {
+                compute_accelerations_impl<false>(model, workspace, a);
+            }
         }
 
         template <class T, int Width>
@@ -181,20 +203,24 @@ namespace articulus::simd
 #endif
         const int batch_size = workspace.batch_size();
         const int packed_batch_size = workspace.packed_batch_size();
-        workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
-            const int base = packed_robot * Width;
-            detail::KinematicsContext<T, Width> context { model, workspace, q, packed_robot };
-            articulus::detail::algorithm_core::forward_kinematics(context);
-            for (int body = 0; body < model.num_bodies(); ++body) {
-                const std::size_t index = workspace.body_index(body, packed_robot);
+        articulus::detail::with_mimic_flag(model.num_mimic_joints() > 0, [&](auto mimic_flag) {
+            constexpr bool HasMimic = decltype(mimic_flag)::value;
+            workspace.parallel_for(packed_batch_size, [&](int packed_robot) {
+                const int base = packed_robot * Width;
+                detail::KinematicsContext<T, Width, HasMimic> context { model, workspace, q,
+                    packed_robot };
+                articulus::detail::algorithm_core::forward_kinematics(context);
+                for (int body = 0; body < model.num_bodies(); ++body) {
+                    const std::size_t index = workspace.body_index(body, packed_robot);
 
-                if (output != nullptr) {
-                    for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                        output[static_cast<std::size_t>(body) * batch_size + base + lane]
-                            = detail::unpack_pose(workspace.pose_data()[index], lane);
+                    if (output != nullptr) {
+                        for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                            output[static_cast<std::size_t>(body) * batch_size + base + lane]
+                                = detail::unpack_pose(workspace.pose_data()[index], lane);
+                        }
                     }
                 }
-            }
+            });
         });
         workspace.mark_body_poses();
     }

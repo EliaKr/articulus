@@ -448,9 +448,8 @@ namespace articulus
          * @throws std::out_of_range If `source_body` is not an existing body.
          * @return The new body's index. The source always has a smaller index.
          *
-         * @hint Supported on the scalar CPU backend by every algorithm (kinematics, Jacobians, RNEA,
-         * CRBA, ABA, `mass_matrix_inverse`, and the derivatives). The SIMD/CUDA backends throw
-         * `std::logic_error` for such a model instead of returning a wrong result.
+         * @hint Supported by every algorithm (kinematics, Jacobians, RNEA, CRBA, ABA,
+         * `mass_matrix_inverse`, and the derivatives) on the scalar CPU, SIMD, and CUDA backends.
          */
         // clang-format on
         int add_mimic_body(std::string name, int parent, const JointModel<T>& joint,
@@ -538,6 +537,64 @@ namespace articulus
         /** @brief Number of mimic bodies (joints without coordinates of their own). */
         // clang-format on
         int num_mimic_joints() const { return static_cast<int>(mimic_joints_.size()); }
+        // clang-format off
+        /** @brief Per body: the independent source body of a mimic joint, `-1` for every other body. */
+        // clang-format on
+        const std::vector<std::int32_t>& mimic_source() const { return mimic_source_; }
+        // clang-format off
+        /** @brief Per body: the mimic multiplier @f$\kappa@f$ (1 for bodies that are not mimic joints). */
+        // clang-format on
+        const std::vector<T>& mimic_multiplier() const { return mimic_multiplier_; }
+        // clang-format off
+        /** @brief Per body: the mimic offset @f$\beta@f$ (0 for bodies that are not mimic joints). */
+        // clang-format on
+        const std::vector<T>& mimic_offset() const { return mimic_offset_; }
+
+        // clang-format off
+        /** @brief Tree layout: per tree coordinate, the public coordinate it maps to and its multiplier (1 unless it is a mimic joint). */
+        // clang-format on
+        void tree_coordinate_map(std::vector<std::int32_t>& map, std::vector<T>& weight) const
+        {
+            map.assign(static_cast<std::size_t>(tree_nv_), 0);
+            weight.assign(static_cast<std::size_t>(tree_nv_), T(1));
+            for (int i = 0; i < nv_; ++i) {
+                map[static_cast<std::size_t>(public_to_tree_v_[static_cast<std::size_t>(i)])] = i;
+            }
+            for (const MimicJoint<T>& mimic : mimic_joints_) {
+                const std::size_t tree_coordinate
+                    = static_cast<std::size_t>(tree_v_index_[static_cast<std::size_t>(mimic.body)]);
+                map[tree_coordinate] = v_index_[static_cast<std::size_t>(mimic.source_body)];
+                weight[tree_coordinate] = mimic.multiplier;
+            }
+        }
+
+        // clang-format off
+        /** @brief The same model with every mimic joint replaced by an ordinary joint (its tree layout); a copy when there are none. */
+        // clang-format on
+        Model<T> independent_copy() const
+        {
+            Model<T> result;
+            result.set_gravity(gravity_);
+            for (int i = 0; i < num_bodies(); ++i) {
+                if (i == 0) {
+                    result.add_root(names_[static_cast<std::size_t>(i)], inertia_[0]);
+                } else {
+                    result.add_body(names_[static_cast<std::size_t>(i)],
+                        parent_[static_cast<std::size_t>(i)],
+                        joint_models_[static_cast<std::size_t>(i)],
+                        Xtree_[static_cast<std::size_t>(i)].to_pose(),
+                        inertia_[static_cast<std::size_t>(i)],
+                        joint_info_[static_cast<std::size_t>(i)]);
+                }
+            }
+            for (int i = 0; i < num_frames(); ++i) {
+                result.add_frame(frame_names_[static_cast<std::size_t>(i)],
+                    frames_[static_cast<std::size_t>(i)].parent_body,
+                    frames_[static_cast<std::size_t>(i)].Xframe.to_pose());
+            }
+            return result;
+        }
+
         // clang-format off
         /** @brief Mimic joints in body order: body, resolved independent source body, multiplier, offset. */
         // clang-format on
