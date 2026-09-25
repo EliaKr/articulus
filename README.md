@@ -305,6 +305,38 @@ static `pinocchio` CMake package is found:
 cmake -S . -B build-pinocchio -DARTICULUS_BUILD_PINOCCHIO_TESTS=ON
 ```
 
+## References and acknowledgments
+
+Articulus implements established rigid-body dynamics algorithms; it does not claim new ones.
+The [Articulus Guide](docs/articulus_guide.pdf) cites the sources where each result is used and
+ends with two reference lists, the scientific literature and the software and code
+(source: [docs/references.bib](docs/references.bib)). The main sources are:
+
+- R. Featherstone, *Rigid Body Dynamics Algorithms*, Springer, 2008
+  ([doi:10.1007/978-1-4899-7560-7](https://doi.org/10.1007/978-1-4899-7560-7)): the spatial-vector formulation
+  and the ABA/CRBA/RNEA recursions used throughout.
+- J. Y. S. Luh, M. W. Walker, R. P. C. Paul, "On-line computational scheme for mechanical manipulators",
+  *J. Dyn. Syst. Meas. Control* 102(2), 1980 ([doi:10.1115/1.3149599](https://doi.org/10.1115/1.3149599)): RNEA.
+- R. Featherstone, "The calculation of robot dynamics using articulated-body inertias",
+  *IJRR* 2(1), 1983 ([doi:10.1177/027836498300200102](https://doi.org/10.1177/027836498300200102)): ABA.
+- M. W. Walker, D. E. Orin, "Efficient dynamic computer simulation of robotic mechanisms",
+  *J. Dyn. Syst. Meas. Control* 104(3), 1982 ([doi:10.1115/1.3139699](https://doi.org/10.1115/1.3139699)): CRBA.
+- J. Carpentier, N. Mansard, "Analytical derivatives of rigid body dynamics algorithms", RSS 2018
+  ([doi:10.15607/RSS.2018.XIV.038](https://doi.org/10.15607/RSS.2018.XIV.038)) and J. Carpentier,
+  "Analytical inverse of the joint space inertia matrix", 2018
+  ([hal-01790934](https://laas.hal.science/hal-01790934)): the derivative and inverse-mass-matrix recursions.
+- J. Solà, J. Deray, D. Atchuthan, "A micro Lie theory for state estimation in robotics", 2018
+  ([arXiv:1812.01537](https://arxiv.org/abs/1812.01537)): the manifold/Lie-group conventions.
+- J. Carpentier et al., "The Pinocchio C++ library", SII 2019
+  ([doi:10.1109/SII.2019.8700380](https://doi.org/10.1109/SII.2019.8700380)): the reference implementation used
+  by the comparison tests and benchmarks; Articulus' `Local`, `LocalWorldAligned`, and `World` reference frames
+  correspond to Pinocchio's `LOCAL`, `LOCAL_WORLD_ALIGNED`, and `WORLD`.
+
+Third-party code: SLEEF (optional AVX2 sine/cosine), TinyXML2 (URDF loader), the CUDA toolkit (CUDA backend), and,
+for the optional comparison tests and benchmarks only, Pinocchio with Eigen, Boost, urdfdom, and console_bridge.
+The URDF robot descriptions under `assets/` (Unitree A1, G1, Go2; Franka Emika Panda; TALOS) are third-party
+assets and remain subject to their own licenses.
+
 ## Conventions
 
 `SE3` poses map coordinates from child frame $C$ into parent frame $P$.

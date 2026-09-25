@@ -19,7 +19,9 @@ guide because benchmark numbers are machine-, compiler-, and build-dependent.
 ## What was measured
 
 The benchmark suite was run over the synthetic 7-DoF arm and the repository
-URDF assets A1, G1, Go2, Panda, and Talos. The Go2 benchmark used the valid
+URDF assets A1, G1, Go2, Panda, and Talos (the Panda and TALOS robots are described in
+Haddadin et al., *IEEE RAM* 29(2), 2022, and Stasse et al., Humanoids 2017; full references are in the
+Articulus Guide bibliography). The Go2 benchmark used the valid
 `neutral`, `standing`, and `crouched` poses. The other assets use their valid
 neutral pose. The multi-step simulation benchmark used 100 semi-implicit Euler
 steps at `dt=0.001 s` per timed rollout.

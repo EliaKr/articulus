@@ -195,7 +195,7 @@ body was anchored one joint-origin away from where its axis is. The result was a
 waist COM off by exactly that origin ($5.4$\,cm) and, more seriously, a waist yaw
 that rotated about the wrong point. The correct merged COM,
 $(0.003431,\,0.000255,\,0.174478)$\,m in the waist frame, can be checked by hand from
-the URDF with the formulas above.
+the URDF with the formulas above (the URDF format itself is specified in~\cite{urdfspec}).
 
 \paragraph{Why it escaped.} The comparison against Pinocchio loaded the unmerged model
 (fixed-joint merging turned off), which cannot exhibit the bug, and the only merge
@@ -428,7 +428,8 @@ acceleration of the body-fixed point at the frame origin: by the transport theor
 classical acceleration is $a_{\mathrm{lin}}+\omega\times v_{\mathrm{lin}}$, with $\omega$
 and $v_{\mathrm{lin}}$ the angular and linear parts of $V$. The library reports (and RNEA
 consumes) the spatial form; a caller who wants the classical acceleration of a frame
-origin must add the $\omega\times v$ term.
+origin must add the $\omega\times v$ term. The spatial/classical distinction is
+explained in~\cite{featherstone2008}.
 
 For a \code{LocalWorldAligned} request, Articulus rotates the angular and linear
 blocks to world axes but retains the target origin. A \code{World} request also
@@ -835,7 +836,7 @@ derived from the kinetic energy instead.
 
 \subsection{Local-frame reference form}
 
-The classical algorithm works in each body's own frame. Define the composite inertia
+The classical algorithm~\cite{walker1982,featherstone2008} works in each body's own frame. Define the composite inertia
 of body $i$ as the inertia of its whole subtree about body $i$'s origin,
 \begin{equation}
   {}^{i}\!I_i^c={}^{i}\!I_i+\sum_{j\in\mathrm{children}(i)}
@@ -981,7 +982,7 @@ with the hardware:
 \begin{itemize}[leftmargin=2em]
   \item \textbf{Scalar CPU}: world frame. Per body it pays one world transform and
     one inertia rotation, and saves a force transform for every ancestor of every
-    coordinate; it is ahead of Pinocchio's CRBA on the humanoids and the arm, and
+    coordinate; it is ahead of Pinocchio's CRBA~\cite{pinocchio} on the humanoids and the arm, and
     within about $3\%$ of it on the quadrupeds (\code{docs/benchmarks.md}).
   \item \textbf{SIMD}: world frame, one robot per lane. The lane arithmetic is
     identical; the gain is smaller than on the scalar path because the scalar
@@ -1014,6 +1015,10 @@ structural sparsity with exact zeros rather than a tolerance.
 \section{Direct inverse mass matrix}
 \label{sec:guide-minv}
 
+The direct computation of $M^{-1}$ on the tree is the algorithm of~\cite{carpentier2018minv}
+(the underlying factorization of $M$ goes back to~\cite{rodriguez1991,featherstone2005}); the
+derivation below is written in Articulus' notation.
+
 \subsection{Why not invert CRBA's dense matrix}
 
 The public \code{mass\_matrix\_inverse} operation returns the dense matrix
@@ -1022,7 +1027,7 @@ factorization. ABA already performs a tree-structured elimination of $M$: its
 backward pass produces, per body, the joint-space pivot $D_i=S_i\transpose I^A_iS_i$
 and the vector $U_i=I^A_iS_i$, which together are a sparse factorization of $M$
 with the tree's sparsity (the classical observation that ABA is a sparse
-$LDL\transpose$-type factorization of the joint-space inertia). Applying
+$LDL\transpose$-type factorization of the joint-space inertia~\cite{rodriguez1991,featherstone2005,jain2011}). Applying
 $M^{-1}$ to a unit coordinate vector is one ABA run with all velocity, gravity
 and external terms set to zero. The inverse-mass-matrix algorithm evaluates that
 for all $n_v$ unit vectors at once, organized so the tree work is shared across
@@ -1123,7 +1128,7 @@ ancestor pairs would silently drop the sibling corrections.
 The cost is $O\bigl(\sum_i|\operatorname{sub}(i)|\bigr)$ for pass~2 and
 $O\bigl(\sum_i d_i(n_v-v_i)\bigr)\le O(N_bn_v)$ six-term dot products for pass~3
 --- the same order as \emph{writing} the $n_v^2$ output, so no dense factorization
-or solve appears anywhere. Pinocchio's \code{computeMinverse} implements the same recursion; the standalone
+or solve appears anywhere. The recursion is that of~\cite{carpentier2018minv}, which Pinocchio's \code{computeMinverse}~\cite{pinocchio} implements; the standalone
 scalar inverse is the one operation of this family where Pinocchio is faster
 (by about $1.2$--$1.35\times$ on the bundled robots), see
 Section~\ref{sec:guide-derivative-perf}.
@@ -1168,6 +1173,12 @@ for the failure policy now covers.
 \section{Analytical derivatives}
 \label{sec:guide-derivatives}
 
+The recursions in this section belong to the family introduced in~\cite{carpentier2018}
+(expressed in world axes) and reformulated with spatial vector algebra in~\cite{singh2022}.
+The derivation below is written for Articulus' right-trivialized tangent convention (see
+\cite{sola2018,bloesch2016} for left and right trivializations), and is self-contained so that
+every sign and frame can be checked against the code.
+
 \subsection{Contract}
 
 The derivative API returns dense row-major $n_v\times n_v$ matrices
@@ -1192,7 +1203,7 @@ coordinate. Articulus uses the right (body-local) trivialization
   \left.\frac{d}{d\varepsilon}\right|_{0}\operatorname{RNEA}\bigl(q\oplus\varepsilon e_k,v,a\bigr),
   \qquad q\oplus\delta=q\,\Exp(\delta),
 \end{equation}
-so the matrix is $n_v\times n_v$ even when $n_q>n_v$ (quaternion joints), and
+(the right-plus operator $\oplus$ of~\cite{sola2018}), so the matrix is $n_v\times n_v$ even when $n_q>n_v$ (quaternion joints), and
 for a floating base it is the derivative with respect to a body-frame twist
 perturbation, not with respect to the quaternion coefficients. Two standing
 assumptions of the model make the derivation short: (i) every joint's motion
@@ -1534,7 +1545,7 @@ Four independent oracles, in increasing strength:
   \item \textbf{Central finite differences on the manifold.}
     $D_k\approx[\operatorname{RNEA}(q\oplus he_k,\dots)-\operatorname{RNEA}(q\oplus(-h)e_k,\dots)]/2h$
     with $\oplus$ the group increment (never coefficient subtraction). Truncation
-    error is $O(h^2)$ and round-off $O(\epsilon/h)$, so the best step is
+    error is $O(h^2)$ and round-off $O(\epsilon/h)$~\cite{press2007}, so the best step is
     $h\approx\epsilon^{1/3}\approx6\cdot10^{-6}$ in double, with an attainable
     accuracy of roughly $\epsilon^{2/3}\approx4\cdot10^{-11}$ relative to the
     derivative scale; in float $h\approx5\cdot10^{-3}$ and the accuracy is only a few
@@ -1555,7 +1566,7 @@ Four independent oracles, in increasing strength:
     missing zero-fill is caught.
   \item \textbf{Chain-rule consistency and an external reference.}
     $\partial a/\partial\tau\cdot M=\mathbf 1$; $\partial a/\partial q$ against finite
-    differences of ABA; and parity with Pinocchio's \code{computeRNEADerivatives} and
+    differences of ABA; and parity with Pinocchio's~\cite{pinocchio} \code{computeRNEADerivatives} and
     \code{computeABADerivatives}, compared through \emph{permutation-invariant}
     whole-output checksums (a sum over every entry of each output does not depend
     on how the two libraries number the DoFs, which differ for some models such as
@@ -1597,7 +1608,7 @@ piece of the ABA-derivative call on the deepest robots, and it is arithmetic-bou
 (a few flops per loaded byte once the accumulators are in registers), so the only
 lever left is to reduce work by structure, as above.
 
-The measured picture (\code{docs/benchmarks.md}, scalar CPU against Pinocchio's
+The measured picture (\code{docs/benchmarks.md}, scalar CPU against Pinocchio's~\cite{pinocchio}
 single-robot code): RNEA derivatives are $1.27$--$1.31\times$ faster and the fused ABA
 derivatives $1.00$--$1.11\times$ faster; the standalone inverse is $1.16$--$1.35\times$
 \emph{slower}. Profiles attribute the remaining gap of the standalone inverse to the

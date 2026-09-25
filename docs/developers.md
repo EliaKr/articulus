@@ -11,7 +11,8 @@ It is intentionally complementary to the other documents:
 * [core.md](core.md) is the compact contract for layouts, frames, workspaces,
   and current limits.
 * [errors.md](errors.md) defines invalid-input and exception behavior.
-* [articulus_guide.pdf](articulus_guide.pdf) gives the longer mathematical
+* [articulus_guide.pdf](articulus_guide.pdf) (with the bibliography of scientific and software references in
+  `references.bib`) gives the longer mathematical
   derivations and notation.
 * [benchmarks.md](benchmarks.md) records performance methodology and measured
   tradeoffs.

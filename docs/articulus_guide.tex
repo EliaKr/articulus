@@ -13,6 +13,9 @@
 \usepackage{enumitem}
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,calc,decorations.pathreplacing,positioning,shapes.geometric}
+\usepackage[backend=biber,style=numeric-comp,sorting=nyt,maxbibnames=10,minbibnames=3,giveninits=true,defernumbers=true,
+  isbn=false,eprint=true]{biblatex}
+\addbibresource{references.bib}
 \usepackage[hidelinks]{hyperref}
 \hypersetup{
   pdftitle={Articulus Guide},
@@ -128,6 +131,57 @@ The implementation uses $a$ for generalized acceleration. It does not use
 $qdd$ as a public name. For a joint with velocity dimension $n_v$, the
 corresponding acceleration block has the same $n_v$ entries.
 
+\subsection{Attribution and prior work}
+\label{sec:attribution}
+
+Articulus does not introduce new rigid-body dynamics algorithms. It implements
+established ones, and its own contribution lies in the conventions, storage
+contracts, numerical safeguards, and backends that make them fast and
+consistent across a scalar CPU, SIMD lanes, and CUDA. The spatial-vector
+formulation is Featherstone's~\cite{featherstone2008,featherstone2010a,featherstone2010b},
+building on the spatial operator algebra of~\cite{rodriguez1991,jain2011}.
+Inverse dynamics is the recursive Newton--Euler algorithm~\cite{luh1980},
+forward dynamics is the articulated-body algorithm~\cite{featherstone1983},
+and the joint-space mass matrix is the composite-rigid-body
+algorithm~\cite{walker1982}. The direct inverse mass matrix and the analytical
+derivatives follow~\cite{carpentier2018minv,carpentier2018,singh2022}. The
+manifold and Lie-group material rests on the treatments
+in~\cite{sola2018,barfoot2017,murray1994,lynch2017}.
+
+Where a result is cited, the guide restates it only as far as needed to fix
+conventions (frame directions, ordering, sign of a lever arm, tangent
+convention) so that the code and the text can be checked against each other;
+several derivations are repeated in Articulus' notation for that reason and for
+self-containedness, not as a claim of novelty. Citations appear at the point of
+use, and the complete list is at the end of the document in two parts: the
+scientific literature and the software and code that Articulus builds on, tests
+against, or documents itself with.
+
+Articulus is one of several libraries for these algorithms. Pinocchio~\cite{carpentier2019,pinocchio}
+is the closest in scope, a C++ implementation of the same recursions with
+analytical derivatives, and serves in this project as the independent reference
+for correctness tests and for the benchmark comparisons. Other
+reduced-coordinate rigid-body dynamics software includes
+RBDL~\cite{felis2017}, RigidBodyDynamics.jl~\cite{koolen2019}, and the
+generalized-coordinate engine MuJoCo~\cite{todorov2012}. Work on GPU and
+accelerator implementations of rigid-body dynamics includes
+GRiD~\cite{plancher2022} and robomorphic computing~\cite{neuman2021}, and
+large-scale GPU simulators for learning include Isaac~Gym~\cite{makoviychuk2021}
+and Brax~\cite{freeman2021}. Performance comparisons in this guide are
+engineering measurements of specific builds, not statements about the
+algorithms themselves.
+
+The third-party code Articulus depends on is deliberately small. SLEEF~\cite{shibata2020,sleef}
+supplies the vectorized sine and cosine of the AVX2 backend, TinyXML2~\cite{tinyxml2}
+is embedded in the URDF loader (which reads the format specified
+in~\cite{urdfspec}), and the CUDA backend uses the CUDA toolkit~\cite{cudaguide}. Pinocchio
+and its dependencies (Eigen~\cite{eigen}, Boost~\cite{boost}, urdfdom~\cite{urdfdom},
+and console\_bridge~\cite{consolebridge}) are needed only to build the comparison tests
+and benchmarks. The tests and benchmarks use URDF descriptions of the
+Unitree A1, G1, and Go2, the Franka Emika Panda~\cite{haddadin2022}, and the
+TALOS humanoid~\cite{stasse2017}; these descriptions are third-party assets and
+remain subject to their own licenses.
+
 \section{The robotics problem in plain language}
 \label{sec:plain-language}
 
@@ -171,8 +225,8 @@ subspace and no entries to $q$, $v$, or $a$. Articulus can either retain those
 components as bodies or merge them into a neighboring body. When they are
 merged, the original link locations remain available as fixed frames. The
 tree invariant is preserved in either representation. Closed kinematic loops
-are a more general constrained-graph problem and are not silently treated as
-an ordinary tree.
+are a more general constrained-graph problem~\cite{featherstone2008} and are not
+silently treated as an ordinary tree.
 
 The tree also determines evaluation order. A forward pass visits parents
 before children, so parent poses and motions are available when a child is
@@ -225,7 +279,9 @@ coordinates store only
 \end{equation}
 The joint placement functions and the tree recursion reconstruct the body
 poses. The joint constraints are satisfied by construction rather than
-introduced as separate equations after the fact.
+introduced as separate equations after the fact. Reduced-coordinate tree
+algorithms are developed in~\cite{featherstone2008}; a maximal-coordinate
+formulation with constraint forces is described in, for example,~\cite{baraff1996}.
 
 Generalized coordinates are not always ordinary Euclidean vectors. A joint
 configuration may be an angle, a unit quaternion, or an element of $\SE(3)$.
@@ -279,14 +335,14 @@ state.
 
 \subsection{What RNEA, ABA, and CRBA mean}
 
-\emph{RNEA} is short for the \emph{recursive Newton--Euler algorithm}. It is
+\emph{RNEA} is short for the \emph{recursive Newton--Euler algorithm}~\cite{luh1980,featherstone2008}. It is
 an inverse-dynamics algorithm. Given $q$, $v$, and $a$, it first walks from
 the root toward the leaves to compute each body's motion and acceleration.
 It then walks from the leaves back toward the root, accumulating the forces
 and moments that each child transmits to its parent. Projecting the resulting
 body wrench onto each joint's motion directions produces $\tau$.
 
-\emph{ABA} is short for the \emph{articulated-body algorithm}. It is a
+\emph{ABA} is short for the \emph{articulated-body algorithm}~\cite{featherstone1983,featherstone2008}. It is a
 forward-dynamics algorithm. Given $q$, $v$, and $\tau$, it computes $a$ by
 eliminating the unknown joint accelerations through the tree. It combines
 each body's inertia with the inertias of its descendants, removes the
@@ -294,7 +350,7 @@ motion allowed by a joint, and then makes a forward pass to recover the
 accelerations. ABA does not explicitly construct or invert the full joint
 mass matrix.
 
-\emph{CRBA} is short for the \emph{composite rigid-body algorithm}. Unlike
+\emph{CRBA} is short for the \emph{composite rigid-body algorithm}~\cite{walker1982,featherstone2008}. Unlike
 RNEA and ABA it takes only $q$: it computes the joint-space mass matrix
 $M(q)$ itself, rather than using it implicitly the way ABA does. It combines
 each body's inertia with its descendants' into a composite inertia (a leaves-to-root
@@ -303,7 +359,8 @@ inertia's action on the joint's own motion directions up to the root one
 joint at a time, writing one row/column pair of $M$ at every step.
 
 The word \emph{recursive} refers to the tree structure, not to a recursive
-function call requirement. A parent value is available before its children
+function call requirement. The recursive formulation makes the cost of inverse
+dynamics linear in the number of bodies~\cite{luh1980,hollerbach1980}. A parent value is available before its children
 in a forward pass; a child contribution is available before its parent in a
 backward pass. Articulus stores bodies in topological order and implements
 these passes with predictable loops.
@@ -340,7 +397,7 @@ The document proceeds from the least specialized ideas to the tree algorithms:
 To give the abstract discussion a concrete scale, the following is a
 self-contained compute-only benchmark snapshot. It uses the valid Go2 neutral
 pose: one scalar CPU robot, 32 robots in the SIMD batch, 4096 robots on CUDA (in
-double and in single precision), and one scalar Pinocchio reference robot. Values
+double and in single precision), and one scalar Pinocchio~\cite{carpentier2019,pinocchio} reference robot. Values
 are nanoseconds per robot; they are not universal constants and will vary with the
 compiler, processor, GPU, clock state, and build options. The table and the
 paragraph after it are generated from the raw benchmark repetitions by
@@ -404,6 +461,7 @@ Composition is ordinary function composition:
 
 If $ {}^{W}\!T_B$ is a body pose, its translation is the body origin in world
 coordinates. The body pose cache and frame pose cache use this direction.
+Rigid-body transformations in general are treated in~\cite{murray1994,lynch2017}.
 
 \subsection{Spatial ordering}
 
@@ -421,6 +479,10 @@ ordering is used for acceleration and for Jacobian rows:
   J = \begin{bmatrix}J_\omega\\J_v\end{bmatrix},
   \quad \text{rows 0--2 angular, rows 3--5 linear.}
 \]
+This is the angular-first ordering of Featherstone's spatial
+vectors~\cite{featherstone2008}. Pinocchio~\cite{pinocchio} stores its spatial
+vectors linear-first, so exchanging six-vectors or Jacobians with it requires
+swapping the two blocks (the comparison tests do so).
 
 The scalar product between a force and a motion is power:
 \begin{equation}
@@ -480,6 +542,9 @@ needed by an algorithm:
   \item an exponential map from a tangent vector to a finite motion;
   \item a logarithm map from a finite relative motion to a tangent vector.
 \end{itemize}
+This is the standard Lie-group toolbox; a robotics-oriented presentation is
+in~\cite{sola2018} (see also~\cite{barfoot2017,murray1994,hall2015}), and
+optimization on matrix manifolds in general is covered by~\cite{absil2008}.
 
 \subsection{$\SO(2)$}
 
@@ -513,7 +578,7 @@ $\SO(3)$ is the set of matrices satisfying
   R\transpose R=I,\qquad \det R=1.
 \end{equation}
 For a rotation vector $\phi\in\R^3$, let $\theta=\norm{\phi}$ and
-$K=\skewmat{\phi}$. The exponential map is
+$K=\skewmat{\phi}$. The exponential map (Rodrigues' formula~\cite{rodrigues1840,murray1994}) is
 \begin{equation}
   \Exp(\phi)=I+A(\theta)K+B(\theta)K^2,
   \label{eq:so3-exp}
@@ -558,7 +623,8 @@ A unit quaternion is
   q=w+xi+yj+zk,\qquad w^2+x^2+y^2+z^2=1.
 \]
 It represents the same active rotation as a matrix, but uses four values
-instead of nine. Quaternion multiplication composes rotations. Its matrix
+instead of nine (see~\cite{kuipers1999,shuster1993,sola2017} for quaternion
+conventions and their relation to rotation matrices). Quaternion multiplication composes rotations. Its matrix
 conversion is
 \begin{equation}
 R(q)=
@@ -614,7 +680,8 @@ where the input is stored as quaternions.
 \subsection{The $\SO(3)$ Jacobians}
 
 The exponential map is nonlinear. A small change in a tangent vector does not
-simply add in a fixed coordinate basis. The left Jacobian $J_l(\phi)$ is
+simply add in a fixed coordinate basis. The left and right Jacobians of
+$\SO(3)$ are treated in~\cite{barfoot2017,sola2018,bloesch2016}. The left Jacobian $J_l(\phi)$ is
 \begin{equation}
   J_l(\phi)=I+B(\theta)K+C(\theta)K^2,
   \qquad
@@ -687,7 +754,7 @@ $J_l$ expresses the change as a rotation applied in the \emph{world} (left) fram
 $J_r$ as one applied in the \emph{body} (right) frame; the library's right trivialization
 (equation~\eqref{eq:right-integration}) is the second form.
 
-\paragraph{Derivation.} Differentiate the matrix exponential (Duhamel's formula)
+\paragraph{Derivation.} Differentiate the matrix exponential (Duhamel's formula~\cite{hall2015})
 \begin{equation}
   \left.\frac{d}{d\varepsilon}\right|_{0}e^{X+\varepsilon Y}
   =\int_0^1e^{sX}\,Y\,e^{(1-s)X}\,ds
@@ -863,7 +930,8 @@ whose coefficients tend to $\frac16,\ \frac1{24},\ \frac1{120}$ as $\theta\to0$ 
 $-\frac{\theta^2}{120},\ -\frac{\theta^2}{720},\ -\frac{\theta^2}{2520}$), so
 $Q\to\tfrac12P$ and $J_l^{\SE(3)}\to\bigl[\begin{smallmatrix}I&0\\\frac12P&I\end{smallmatrix}\bigr]$,
 the first-order BCH term. Equation~\eqref{eq:se3-Q} and the block structure agree with
-numerical quadrature of the defining integral to machine precision.
+numerical quadrature of the defining integral to machine precision. The same
+closed form of $Q$ appears in~\cite{barfoot2014} (see also~\cite{barfoot2017}).
 
 \paragraph{Where they are used.} The library's operations only need the $3\times3$
 $J_l(\phi)$ and $J_l(\phi)^{-1}$ (in $\Exp_{\SE(3)}$ and $\log_{\SE(3)}$); the $6\times6$
@@ -874,7 +942,8 @@ arguments, for instance to verify them by finite differences on the manifold
 
 \subsection{Trivialization and configuration operations}
 
-Articulus uses a right increment for group-valued joint integration:
+Articulus uses a right increment for group-valued joint integration, the basic step of
+Lie-group integrators~\cite{crouch1993,munthekaas1998,iserles2000}:
 \begin{equation}
   q_{k+1}=q_k\,\Exp(v\,\Delta t).
   \label{eq:right-integration}
@@ -904,7 +973,8 @@ distance is the Euclidean norm of that concatenated tangent vector.
 \label{sec:spatial}
 
 Spatial algebra packages rotational and translational quantities into six
-values so a tree recursion can use the same operations for every body.
+values so a tree recursion can use the same operations for every body. The
+formalism used here is Featherstone's~\cite{featherstone2008,featherstone2010a,featherstone2010b}.
 
 \subsection{Motion vectors and their cross product}
 
@@ -1055,7 +1125,7 @@ The physical representation $(m,c,I_C)$ is compact and is used for each
 link's ordinary inertia. ABA produces a more general articulated inertia, so
 the workspace also has a dense symmetric $6\times6$ representation.
 
-The momentum is $h=Iv$. The net body force required by Newton--Euler is
+The momentum is $h=Iv$. The net body force required by the spatial Newton--Euler equation~\cite{featherstone2008} is
 \begin{equation}
   F=IA+V\times^*h.
   \label{eq:newton-euler-spatial}
@@ -1071,7 +1141,7 @@ For $g=(R,p)$ and a twist expressed in the source frame,
   =\twist{R\omega}{Rv+p\times R\omega}.
   \label{eq:adjoint}
 \end{equation}
-This is useful conceptually for understanding frame changes. The actual
+This is the adjoint of $\SE(3)$~\cite{murray1994,lynch2017}, useful conceptually for understanding frame changes. The actual
 hot-path transform is written in the $({}^{C}\!R_P,{}^{P}\!r_C)$ convention of
 equations~\eqref{eq:motion-transform}--\eqref{eq:force-transform}, because
 that convention matches the parent-to-child recursion.
@@ -1111,7 +1181,9 @@ is
 Each $S_{ik}$ is a six-vector. A revolute joint has
 $S=(\hat a,0)$; a prismatic joint has $S=(0,\hat a)$; a screw joint has
 $S=(\hat a,h\hat a)$. Multi-DoF manifolds use several independent columns,
-for example the six canonical angular and linear columns of $\SE(3)$.
+for example the six canonical angular and linear columns of $\SE(3)$. The
+motion-subspace formalism is that of~\cite{featherstone2008}; screw motion is
+treated in~\cite{murray1994}.
 
 \subsection{Joint pose functions}
 
@@ -1164,7 +1236,7 @@ both in sequence.
 
 \subsection{Velocity recursion}
 
-The body-local velocity recursion is
+The body-local velocity recursion (the forward pass of~\cite{luh1980}, in the spatial form of~\cite{featherstone2008}) is
 \begin{equation}
   {}^{i}\!V_i={}^{i}\!X_{p(i)}{}^{p(i)}\!V_{p(i)}+{}^{i}\!V_{J_i},
   \qquad {}^{0}\!V_0=0.
@@ -1206,7 +1278,7 @@ Given generalized acceleration $a_i$ and the same joint subspace,
 where $A_{J_i}=S_i a_i$. The ordinary kinematics API uses zero acceleration
 for the fixed root. RNEA and ABA use the gravity-offset root acceleration
 $ {}^{0}\!A_0=(0,-g)$ so that gravity enters the dynamics equations without adding a
-separate force to every body.
+separate force to every body, a device used in~\cite{luh1980,featherstone2008}.
 
 The frame acceleration is
 \begin{equation}
@@ -1238,7 +1310,10 @@ world coordinates, this adds a lever-arm term:
 \end{equation}
 The linear part is the velocity (or acceleration) of the target-fixed point that
 currently coincides with the world origin. The same formula applies to spatial
-accelerations because they transform as motion vectors.
+accelerations because they transform as motion vectors. The three conventions
+\code{Local}, \code{LocalWorldAligned}, and \code{World} correspond to the
+reference frames \code{LOCAL}, \code{LOCAL\_WORLD\_ALIGNED}, and \code{WORLD}
+of Pinocchio~\cite{carpentier2019,pinocchio}, against which they are tested.
 
 \subsection{Cache-aware API}
 
@@ -1264,7 +1339,7 @@ every registered frame.
 
 \subsection{Definition}
 
-For a target body or frame $T$, the geometric Jacobian maps generalized
+For a target body or frame $T$, the geometric Jacobian~\cite{whitney1969,orin1984,murray1994} maps generalized
 velocity to the target twist:
 \begin{equation}
   {}^{T}\!V_T={}^{T}\!J_T(q)v.
@@ -1354,7 +1429,7 @@ with the translation shift included by the spatial transform. In
 
 \subsection{Problem statement}
 
-RNEA computes the generalized forces $\tau$ needed to realize configuration
+RNEA~\cite{luh1980}, written here in spatial-vector form~\cite{featherstone2008,featherstone2000}, computes the generalized forces $\tau$ needed to realize configuration
 $q$, generalized velocity $v$, and generalized acceleration $a$:
 \begin{equation}
   \tau=\operatorname{RNEA}(q,v,a;g,f_{\mathrm{ext}}).
@@ -1457,7 +1532,7 @@ where $i$ is body, $B$ is batch size, and $r$ is robot.
 
 \subsection{Problem statement}
 
-ABA solves the inverse of inverse dynamics. Given $q$, $v$, generalized force
+ABA~\cite{featherstone1983} solves the inverse of inverse dynamics. Given $q$, $v$, generalized force
 $\tau$, gravity, and external forces, it computes generalized acceleration:
 \begin{equation}
   a=\operatorname{ABA}(q,v,\tau;g,f_{\mathrm{ext}}).
@@ -1467,7 +1542,11 @@ At the whole-robot level the equations have the familiar form
   M(q)a+h(q,v,g,f_{\mathrm{ext}})=\tau,
 \end{equation}
 but ABA does not form or invert the full $n_v\times n_v$ matrix $M$. It
-eliminates one joint at a time through the tree.
+eliminates one joint at a time through the tree. The spatial-vector presentation
+followed here is that of~\cite{featherstone2008}; the same elimination is a
+sparse factorization of $M$ in the spatial-operator view
+of~\cite{rodriguez1991,jain2011}, and the relation between elimination methods and
+the mass-matrix factorization is discussed in~\cite{featherstone2005,ascher1997}.
 
 \subsection{Velocity and bias initialization}
 
@@ -1549,7 +1628,7 @@ generic joint-space matrix larger than one scalar.
 \subsection{Multi-DoF factorization}
 
 For $d>1$, Articulus stores the lower-triangular Cholesky factor
-$D=LL\transpose$. The factorization is
+$D=LL\transpose$~\cite{golub2013}. The factorization is
 \begin{equation}
   L_{rr}=\sqrt{D_{rr}-\sum_{k<r}L_{rk}^2},
   \qquad
@@ -1666,7 +1745,7 @@ The rigid-body equations of motion are affine in generalized acceleration:
 where $M(q)$ is the symmetric positive-definite $n_v\times n_v$ joint-space
 mass matrix and $h$ collects gravity, Coriolis, and centrifugal terms. ABA
 (Section~\ref{sec:aba}) solves for $a$ without forming $M$. \emph{CRBA}, the
-\emph{composite rigid-body algorithm}, instead computes $M(q)$ itself, given
+\emph{composite rigid-body algorithm}~\cite{walker1982}, instead computes $M(q)$ itself, given
 only $q$:
 \begin{equation}
   M(q)=\operatorname{CRBA}(q).
@@ -1730,7 +1809,8 @@ and its symmetric mirror:
   \label{eq:crba-offdiagonal}
 \end{equation}
 Every $(i,j)$ pair with $j$ an ancestor of $i$ is filled this way; every other
-entry of $M$ is zero.
+entry of $M$ is zero. This branch-induced sparsity of $M$ is analyzed
+in~\cite{featherstone2004,featherstone2005}.
 
 \subsection{CRBA pseudocode}
 
@@ -1822,7 +1902,8 @@ interval. For an unbounded scalar, Articulus samples a user-selected finite
 fallback interval. Principal-angle joints are sampled from the intersection of
 their limits and $[-\pi,\pi]$. A random $\SO(3)$ orientation is generated by
 normalizing a four-dimensional vector of independent normal samples; this
-produces a uniform unit-quaternion distribution.
+produces a uniform unit-quaternion distribution (the sphere-sampling method
+of~\cite{muller1959,marsaglia1972}; see~\cite{shoemake1992} for uniform random rotations).
 
 \subsection{Validity}
 
@@ -1942,7 +2023,8 @@ transform, joint recursion, ABA update, or manifold operation is made in the
 core and then exercised by scalar, SIMD, and CUDA parity tests. The inverse
 mass matrix and the analytical derivatives (Part~\ref{part:notebook}) are
 built exactly this way: they reuse the same traversal and context contracts,
-with closed-form derivative recursions instead of automatic differentiation.
+with closed-form derivative recursions in the style of~\cite{carpentier2018,singh2022} instead of
+automatic differentiation~\cite{giftthaler2017}.
 
 \subsection{Scalar hot-path simplifications}
 
@@ -1985,7 +2067,8 @@ workspace can distribute groups over worker threads. Each worker still runs
 the same body recursion within its packed group.
 
 The trigonometric hot path uses a packed \code{sincos} operation so a joint
-rotation computes sine and cosine together. Euclidean joints use packed
+rotation computes sine and cosine together; when enabled, the AVX2 packed sine and
+cosine are evaluated with SLEEF~\cite{shibata2020,sleef}. Euclidean joints use packed
 arithmetic directly. Manifold joints use packed matrix/quaternion formulas,
 but the topology and joint variant are uniform over all lanes.
 
@@ -1997,7 +2080,9 @@ requested.
 
 \subsection{CUDA hot path}
 
-CUDA uses one thread per robot environment for the initial backend design:
+CUDA uses one thread per robot environment for the initial backend design
+(the execution model is described in~\cite{cudaguide}; for related GPU work on
+rigid-body dynamics see~\cite{plancher2022}):
 \begin{equation}
   \texttt{env}=\texttt{blockIdx.x}\cdot\texttt{blockDim.x}
   +\texttt{threadIdx.x}.
@@ -2052,7 +2137,7 @@ All numerical thresholds are derived from the scalar type $T$:
 \end{itemize}
 This matters because a threshold chosen for double precision may erase useful
 float information, while a threshold chosen for float may unnecessarily
-discard double precision.
+discard double precision. Background on floating-point error analysis is in~\cite{goldberg1991,higham2002}.
 
 \subsection{Small-angle limits}
 
@@ -2067,7 +2152,8 @@ literally. Taylor expansions replace them only very close to zero: a cutoff at
 $\sqrt{\epsilon}$ still leaves a relative error of order $\epsilon/\theta^2$ in
 $1-\cos\theta$ just above it, so away from zero the quotients are rewritten with
 half-angle identities that do not cancel ($1-\cos\theta=2\sin^2(\theta/2)$). The
-same principle is used for $\SO(3)$ logs and $\SE(3)$ translational logs.
+same principle is used for $\SO(3)$ logs and $\SE(3)$ translational logs; rewriting an
+expression algebraically to avoid cancellation is the standard remedy~\cite{higham2002,goldberg1991}.
 
 \subsection{Near-$\pi$ rotations}
 
@@ -2075,13 +2161,15 @@ At $\theta=\pi$, the skew part of a rotation matrix is zero. A matrix log
 implementation based only on $s/\norm{s}$ is therefore singular exactly at a
 valid rotation. Articulus recovers an axis from the largest diagonal element,
 uses symmetric off-diagonal elements for the remaining components, normalizes
-the result, and uses the skew part only to choose the sign below $\pi$.
+the result, and uses the skew part only to choose the sign below $\pi$. The idea mirrors numerically
+stable matrix-to-quaternion conversions~\cite{shepperd1978,markley2008}.
 
 \subsection{Positive definiteness in ABA}
 \label{sec:aba-positive-definite}
 
 The joint-space matrix $D=S\transpose I^AS$ should be positive definite for
-every active joint. The scalar path checks the scalar inertia. Multi-DoF paths
+every active joint. For physically consistent link inertias~\cite{wensing2018,traversaro2016}
+the articulated-body inertias are positive (semi)definite~\cite{featherstone2008}. The scalar path checks the scalar inertia. Multi-DoF paths
 check Cholesky pivots. Almost non-positive-definite cases are not silently
 inverted \emph{when per-call validation is enabled}: the check costs a comparison or
 pivot test per joint on every call, so like every other per-call check it is gated by
@@ -2209,7 +2297,7 @@ only $v$ is changed.
 
 \subsection{Inverse mass matrix and analytical derivatives}
 
-The oracles for these operations are listed with their derivations in
+These operations follow~\cite{carpentier2018minv,carpentier2018,singh2022}. The oracles for them are listed with their derivations in
 Sections~\ref{sec:guide-minv} and~\ref{sec:guide-derivative-tests}. In brief:
 $MM^{-1}\approx I$ on branched models with fixed links mid-chain; central finite
 differences on the manifold (step $\approx\epsilon^{1/3}$); the exact homogeneity
@@ -2232,7 +2320,7 @@ For the same model, state, and pose, scalar CPU, SIMD, and CUDA should agree
 within precision-dependent tolerances. The comparison must account for layout:
 scalar arrays are joint-major, SIMD/CUDA arrays are coordinate-major with
 robot-fastest lanes. Compare after unpacking to a common body/frame and
-coordinate order. Pinocchio-style independent implementations are useful as
+coordinate order. Independent implementations such as Pinocchio~\cite{carpentier2019,pinocchio} are useful as
 an external reference, but internal backend parity should be checked even
 when an external reference is unavailable.
 
@@ -2321,5 +2409,12 @@ The most important performance lesson is also the simplest: compute only the
 quantity requested, keep model data resident, use the smallest specialized
 operation that expresses the formula, and reuse intermediates when a later
 operation actually needs them.
+
+\clearpage
+\phantomsection
+\addcontentsline{toc}{section}{References}
+\printbibliography[heading=bibintoc,title={References: scientific literature},notkeyword=software]
+
+\printbibliography[heading=bibintoc,title={References: software and code},keyword=software]
 
 \end{document}

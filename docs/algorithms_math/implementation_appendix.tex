@@ -46,7 +46,7 @@ required body recursion. This distinction is important in benchmarks:
 measuring a query with a warm cache and measuring a complete algorithm are
 both meaningful, but they answer different questions. The same holds for
 target Jacobians: computed from \code{q}, the query includes the support-path
-forward kinematics (comparable to Pinocchio's \code{computeJointJacobian(q)}),
+forward kinematics (comparable to Pinocchio's~\cite{pinocchio} \code{computeJointJacobian(q)}),
 whereas with cached body poses only the Jacobian assembly is timed. Comparing a
 cached-pose time on one backend with a from-\code{q} time on another once
 overstated the SIMD and CUDA advantage by roughly a factor of two to three, so the
