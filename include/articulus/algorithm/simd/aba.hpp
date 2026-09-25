@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file aba.hpp
  * @brief Packed CPU SIMD articulated-body forward dynamics.
@@ -17,6 +18,7 @@
  *
  * @see articulus::aba
  */
+// clang-format on
 
 #include <articulus/algorithm/detail/core/aba.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
@@ -25,7 +27,9 @@
 namespace articulus::simd
 {
 
+    // clang-format off
     /** @brief Compute forward dynamics for every independent batch environment. */
+    // clang-format on
     template <bool Validate, class T, int Width>
     void aba_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const SpatialForce<T>* external_forces, T* a)
@@ -61,6 +65,7 @@ namespace articulus::simd
         });
     }
 
+    // clang-format off
     /**
      * @brief Forward dynamics @f$a=\mathrm{ABA}(q,v,\tau)@f$ for every robot in the batch.
      *
@@ -80,6 +85,7 @@ namespace articulus::simd
      * @f$a=D^{-1}(u-U^{\mathsf T}(XA_p+c))@f$ root-to-leaves.
      * @layout See `rnea`: coordinate-major/environment-fastest arrays.
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const SpatialForce<T>* external_forces, T* a)
@@ -87,11 +93,13 @@ namespace articulus::simd
         aba_impl<true>(model, workspace, q, v, tau, external_forces, a);
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief `aba` on raw batch arrays with an explicit `Workspace` (boundary-validated when
      * validation is enabled).
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, T* a)
@@ -99,11 +107,13 @@ namespace articulus::simd
         aba(model, workspace, q, v, tau, static_cast<const SpatialForce<T>*>(nullptr), a);
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief `aba` on a `Batch`: reads `q`, `v`, `tau`, and the external wrenches from the batch's
      * own packed storage.
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void aba(const Model<T>& model, Batch<T, Width>& batch)
     {
@@ -112,10 +122,12 @@ namespace articulus::simd
         batch.mark_generalized_accelerations();
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief `aba` on a `BatchView` over caller-owned state (no copy; `q`, `v`, `tau`,).
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void aba(const Model<T>& model, BatchView<T, Width>& batch)
     {

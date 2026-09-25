@@ -19,6 +19,7 @@
 namespace articulus
 {
 
+    // clang-format off
     /**
      * @brief Optional scalar position, velocity, and effort limits for a joint.
      *
@@ -26,6 +27,7 @@ namespace articulus
      * otherwise enforce them; configuration sampling and validity checks use
      * the position limits when present.
      */
+    // clang-format on
     template <class T> struct JointLimits
     {
         bool has_position_limits { false };
@@ -44,11 +46,13 @@ namespace articulus
         }
     };
 
+    // clang-format off
     /**
      * @brief Device/host-compatible numerical subset of joint metadata.
      *
      * The owning `JointInfo` additionally stores the host-only joint name.
      */
+    // clang-format on
     template <class T> struct JointInfoView
     {
         JointLimits<T> limits;
@@ -58,12 +62,14 @@ namespace articulus
         T friction { };
     };
 
+    // clang-format off
     /**
      * @brief Named metadata associated with one body-aligned joint entry.
      *
      * Damping, friction, and effort values are descriptive until an application
      * explicitly uses them in a controller or simulation layer.
      */
+    // clang-format on
     template <class T> struct JointInfo
     {
         std::string name;
@@ -88,6 +94,7 @@ namespace articulus
         }
     };
 
+    // clang-format off
     /**
      * @brief Non-owning, host/device-compatible view of a `Model`.
      *
@@ -96,6 +103,7 @@ namespace articulus
      * in body insertion order. The view is valid only while the owning model's
      * storage remains alive and unmoved.
      */
+    // clang-format on
     template <class T> struct ModelView
     {
         int njoints { };
@@ -151,6 +159,7 @@ namespace articulus
         const std::int32_t* subtree_child_offset { };
     };
 
+    // clang-format off
     /**
      * @brief Static articulated-body model and its precomputed metadata.
      *
@@ -203,12 +212,16 @@ namespace articulus
      * @hint Build large models once and share them; `Model::cast<U>()` produces a model in another
      * scalar type (e.g. `float` for CUDA batches) with identical topology.
      */
+    // clang-format on
     template <class T> class Model
     {
     public:
+        // clang-format off
         /** @brief Construct an empty model; call `add_root()` before adding bodies. */
+        // clang-format on
         Model() = default;
 
+        // clang-format off
         /**
          * @brief Add the fixed universe at body index zero.
          * @param name Unique body name for the universe.
@@ -216,6 +229,7 @@ namespace articulus
          * @return The new body index, always zero for the first root.
          * @throws std::logic_error If a root already exists.
          */
+        // clang-format on
         int add_root(std::string name = "universe",
             const SpatialInertia<T>& root_inertia = SpatialInertia<T> { })
         {
@@ -226,6 +240,7 @@ namespace articulus
                 SpatialTransform<T>::identity(), root_inertia, JointInfo<T> { });
         }
 
+        // clang-format off
         /**
          * @brief Add the fixed universe and a physical free-floating SE(3) base.
          *
@@ -233,6 +248,7 @@ namespace articulus
          * base. The base contributes seven configuration and six tangent
          * coordinates.
          */
+        // clang-format on
         int add_free_floating_base(std::string name = "base",
             const SpatialInertia<T>& base_inertia = SpatialInertia<T> { },
             JointInfo<T> joint_info = JointInfo<T> { })
@@ -245,6 +261,7 @@ namespace articulus
                 base_inertia, std::move(joint_info));
         }
 
+        // clang-format off
         /**
          * @brief Append a body with an owning joint model.
          *
@@ -271,6 +288,7 @@ namespace articulus
          * of every actuated joint must be positive; a massless body on an actuated joint makes
          * ABA/`mass_matrix_inverse` ill-posed (detected when validation is enabled).
          */
+        // clang-format on
         int add_body(std::string name, int parent, const JointModel<T>& joint,
             const SE3<T>& child_to_parent_at_zero,
             const SpatialInertia<T>& inertia = SpatialInertia<T> { },
@@ -284,7 +302,9 @@ namespace articulus
                 std::move(joint_info));
         }
 
+        // clang-format off
         /** @copydoc Model::add_body(std::string, int, const JointModel<T>&, const SE3<T>&, const SpatialInertia<T>&, JointInfo<T>) */
+        // clang-format on
         int add_body(std::string name, int parent, const JointModelView<T>& joint,
             const SE3<T>& child_to_parent_at_zero,
             const SpatialInertia<T>& inertia = SpatialInertia<T> { },
@@ -298,7 +318,9 @@ namespace articulus
                 std::move(joint_info));
         }
 
+        // clang-format off
         /** @brief Append a body from a concrete built-in joint value. */
+        // clang-format on
         template <class Joint>
         int add_body(std::string name, int parent, const Joint& joint,
             const SE3<T>& child_to_parent_at_zero,
@@ -309,23 +331,35 @@ namespace articulus
                 child_to_parent_at_zero, inertia, std::move(joint_info));
         }
 
+        // clang-format off
         /** @brief Set the world gravity vector used by RNEA, ABA, and derivatives. */
+        // clang-format on
         void set_gravity(const Vec3<T>& gravity)
         {
             detail::check_finite_vector(gravity, "gravity");
             gravity_ = gravity;
         }
 
+        // clang-format off
         /** @brief Number of body entries, including the fixed universe. */
+        // clang-format on
         int num_bodies() const { return static_cast<int>(parent_.size()); }
+        // clang-format off
         /** @brief Number of registered fixed frames. */
+        // clang-format on
         int num_frames() const { return static_cast<int>(frames_.size()); }
+        // clang-format off
         /** @brief Total flat configuration dimension. */
+        // clang-format on
         int nq() const { return nq_; }
+        // clang-format off
         /** @brief Total flat tangent/velocity/acceleration dimension. */
+        // clang-format on
         int nv() const { return nv_; }
 
+        // clang-format off
         /** @brief Find a body index by unique name. */
+        // clang-format on
         int body_index(const std::string& name) const
         {
             const auto it = name_to_index_.find(name);
@@ -335,6 +369,7 @@ namespace articulus
             return it->second;
         }
 
+        // clang-format off
         /**
          * @brief Register a fixed frame attached to an existing body.
          *
@@ -346,6 +381,7 @@ namespace articulus
          * @hint Use frames for end effectors, sensors, and contact points; they are cheaper than bodies
          * and are queried individually (`frame_velocity`, `frame_jacobian`) in @f$O(1)@f$/@f$O(L)@f$.
          */
+        // clang-format on
         int add_frame(
             std::string name, int parent_body, const SE3<T>& frame_to_body = SE3<T>::identity())
         {
@@ -366,7 +402,9 @@ namespace articulus
             return index;
         }
 
+        // clang-format off
         /** @brief Find a registered frame index by unique name. */
+        // clang-format on
         int frame_index(const std::string& name) const
         {
             const auto it = frame_name_to_index_.find(name);
@@ -376,11 +414,17 @@ namespace articulus
             return it->second;
         }
 
+        // clang-format off
         /** @brief Parent body index of every body (`-1` for the universe). */
+        // clang-format on
         const std::vector<std::int32_t>& parent() const { return parent_; }
+        // clang-format off
         /** @brief Non-owning joint description of every body (variant of the concrete joint types). */
+        // clang-format on
         const std::vector<JointModelView<T>>& joint_models() const { return joint_models_; }
+        // clang-format off
         /** @brief Name, limits, damping, friction, and effort metadata of every body's joint. */
+        // clang-format on
         const std::vector<JointInfo<T>>& joint_info() const { return joint_info_; }
 
         const JointInfo<T>& joint_info(int body) const
@@ -391,52 +435,84 @@ namespace articulus
             return joint_info_[body];
         }
 
+        // clang-format off
         /** @brief Fixed motion transform @f${}^{i'}X^{\mathrm{tree}}_{p(i)}@f$ of every body at zero configuration. */
+        // clang-format on
         const std::vector<SpatialTransform<T>>& Xtree() const { return Xtree_; }
+        // clang-format off
         /** @brief Link inertia of every body: mass, COM, and rotational inertia about the COM, in the body frame. */
+        // clang-format on
         const std::vector<SpatialInertia<T>>& inertia() const { return inertia_; }
+        // clang-format off
         /** @brief Offset of each joint in the flat configuration `q` (`-1` for fixed joints). */
+        // clang-format on
         const std::vector<std::int32_t>& q_index() const { return q_index_; }
+        // clang-format off
         /** @brief Offset of each joint in the flat tangent arrays `v`, `a`, `tau` (`-1` for fixed joints). */
+        // clang-format on
         const std::vector<std::int32_t>& v_index() const { return v_index_; }
+        // clang-format off
         /** @brief Each body's parent's `v` offset (precomputed to avoid a dependent load in hot loops). */
+        // clang-format on
         const std::vector<std::int32_t>& parent_v_index() const { return parent_v_index_; }
+        // clang-format off
         /** @brief Each body's parent's tangent dimension (0 for the root). */
+        // clang-format on
         const std::vector<std::int32_t>& parent_dimension() const { return parent_dimension_; }
 
+        // clang-format off
         /** @brief CSR offsets into `ancestor_columns()`: body `i` owns `[offset[i], offset[i+1])`. */
+        // clang-format on
         const std::vector<std::int32_t>& ancestor_column_offset() const
         {
             return ancestor_column_offset_;
         }
 
+        // clang-format off
         /** @brief Tangent coordinates on every body's root path (own columns last); the structural sparsity of CRBA and the derivatives. */
+        // clang-format on
         const std::vector<std::int32_t>& ancestor_columns() const { return ancestor_columns_; }
 
+        // clang-format off
         /** @brief Per (body, column) classification of the motion subspace (angular-only, linear-only, general), used to shorten dot products. */
+        // clang-format on
         const std::vector<SubspaceKind>& joint_subspace_kind() const
         {
             return joint_subspace_kind_;
         }
 
+        // clang-format off
         /** @brief Lower position limit per configuration coordinate (`-max` when unbounded). */
+        // clang-format on
         const std::vector<T>& lower_q_limits() const { return lower_q_limits_; }
+        // clang-format off
         /** @brief Upper position limit per configuration coordinate (`+max` when unbounded). */
+        // clang-format on
         const std::vector<T>& upper_q_limits() const { return upper_q_limits_; }
+        // clang-format off
         /** @brief Velocity limit per tangent coordinate (`+max` when unbounded). */
+        // clang-format on
         const std::vector<T>& velocity_limits() const { return velocity_limits_; }
+        // clang-format off
         /** @brief Effort limit per tangent coordinate (`+max` when unbounded). */
+        // clang-format on
         const std::vector<T>& effort_limits() const { return effort_limits_; }
+        // clang-format off
         /** @brief Registered frames: parent body and fixed transform. */
+        // clang-format on
         const std::vector<FrameModelView<T>>& frames() const { return frames_; }
+        // clang-format off
         /** @brief World gravity vector (default @f$(0,0,-9.81)@f$). */
+        // clang-format on
         const Vec3<T>& gravity() const { return gravity_; }
 
+        // clang-format off
         /**
          * @brief Non-owning view for algorithms, SIMD/CUDA uploads, and device code.
          *
          * The view is valid only while this model's storage is alive and unmoved.
          */
+        // clang-format on
         ModelView<T> view() const
         {
             return {
@@ -470,6 +546,7 @@ namespace articulus
             };
         }
 
+        // clang-format off
         /**
          * @brief Per-body numerical lower bound used to reject singular ABA blocks.
          *
@@ -480,14 +557,17 @@ namespace articulus
          * path). It scales with the subtree, so a light finger link is valid in float while a
          * singular model is rejected at any magnitude.
          */
+        // clang-format on
         const std::vector<T>& joint_inertia_tolerance() const { return joint_inertia_tolerance_; }
 
+        // clang-format off
         /**
          * @brief Write each joint's identity/zero configuration.
          *
          * Group-valued joints use a valid identity representation, such as a
          * unit quaternion, rather than an all-zero quaternion. Position limits are ignored.
          */
+        // clang-format on
         void zero_configuration(T* q) const
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -501,12 +581,14 @@ namespace articulus
             }
         }
 
+        // clang-format off
         /**
          * @brief Write an admissible neutral configuration.
          *
          * Finite scalar position limits use their midpoint when both bounds
          * exist. Unbounded joints use their zero or group identity element.
          */
+        // clang-format on
         void neutral_configuration(T* q) const
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION

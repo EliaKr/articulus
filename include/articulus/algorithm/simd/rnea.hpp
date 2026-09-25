@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file rnea.hpp
  * @brief Packed CPU SIMD inverse dynamics.
@@ -14,6 +15,7 @@
  *
  * @see articulus::rnea
  */
+// clang-format on
 
 #include <articulus/algorithm/detail/core/rnea.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
@@ -21,7 +23,9 @@
 namespace articulus::simd
 {
 
+    // clang-format off
     /** @brief Compute inverse dynamics for every independent batch environment. */
+    // clang-format on
     template <bool Validate, class T, int Width>
     void rnea_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, const SpatialForce<T>* external_forces, T* tau)
@@ -57,6 +61,7 @@ namespace articulus::simd
         });
     }
 
+    // clang-format off
     /**
      * @brief Inverse dynamics @f$\tau=\mathrm{RNEA}(q,v,a)@f$ for every robot in the batch.
      *
@@ -75,6 +80,7 @@ namespace articulus::simd
      * environment-fastest for external wrenches. Loading one coordinate for a pack is one
      * contiguous vector load.
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void rnea(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, const SpatialForce<T>* external_forces, T* tau)
@@ -82,11 +88,13 @@ namespace articulus::simd
         rnea_impl<true>(model, workspace, q, v, a, external_forces, tau);
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief `rnea` on raw batch arrays with an explicit `Workspace` (boundary-validated when
      * validation is enabled).
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void rnea(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, T* tau)
@@ -94,11 +102,13 @@ namespace articulus::simd
         rnea(model, workspace, q, v, a, static_cast<const SpatialForce<T>*>(nullptr), tau);
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief `rnea` on a `Batch`: reads `q`, `v`, `a`, and the external wrenches from the batch's
      * own packed storage.
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void rnea(const Model<T>& model, Batch<T, Width>& batch)
     {
@@ -106,10 +116,12 @@ namespace articulus::simd
             batch.external_forces_data(), batch.tau_data());
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief `rnea` on a `BatchView` over caller-owned state (no copy; `q`, `v`, `a`,).
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void rnea(const Model<T>& model, BatchView<T, Width>& batch)
     {

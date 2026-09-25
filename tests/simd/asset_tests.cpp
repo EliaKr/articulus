@@ -85,10 +85,10 @@ namespace articulus_test::simd_assets
             static_cast<std::size_t>(frame_count) * batch_size);
         batch.download_body_velocities(actual_body_velocities);
         batch.download_body_velocities(
-            actual_world_body_velocities, articulus::ReferenceFrame::World);
+            actual_world_body_velocities, articulus::ReferenceFrame::LocalWorldAligned);
         batch.download_frame_velocities(actual_frame_velocities);
         batch.download_frame_velocities(
-            actual_world_frame_velocities, articulus::ReferenceFrame::World);
+            actual_world_frame_velocities, articulus::ReferenceFrame::LocalWorldAligned);
 
         articulus::simd::forward_frame_accelerations(model, batch);
         std::vector<articulus::SpatialMotion<T>> actual_body_accelerations(
@@ -101,10 +101,10 @@ namespace articulus_test::simd_assets
             static_cast<std::size_t>(frame_count) * batch_size);
         batch.download_body_accelerations(actual_body_accelerations);
         batch.download_body_accelerations(
-            actual_world_body_accelerations, articulus::ReferenceFrame::World);
+            actual_world_body_accelerations, articulus::ReferenceFrame::LocalWorldAligned);
         batch.download_frame_accelerations(actual_frame_accelerations);
         batch.download_frame_accelerations(
-            actual_world_frame_accelerations, articulus::ReferenceFrame::World);
+            actual_world_frame_accelerations, articulus::ReferenceFrame::LocalWorldAligned);
 
         articulus::simd::rnea(model, batch);
         articulus::BatchState<T> rnea_output(model, batch_size);
@@ -114,7 +114,8 @@ namespace articulus_test::simd_assets
         articulus::BatchState<T> aba_output(model, batch_size);
         batch.download_accelerations(aba_output);
 
-        articulus::simd::body_jacobian(model, batch, target_body, articulus::ReferenceFrame::World);
+        articulus::simd::body_jacobian(
+            model, batch, target_body, articulus::ReferenceFrame::LocalWorldAligned);
         std::vector<T> actual_body_jacobian(static_cast<std::size_t>(6) * nv * batch_size);
         batch.download_jacobian(actual_body_jacobian);
         articulus::simd::frame_jacobian(
@@ -169,12 +170,13 @@ namespace articulus_test::simd_assets
                 expected_body_velocities.data(), expected_frame_velocities.data());
             articulus::forward_frame_velocities(model, reference_workspace, q.data(), v.data(),
                 expected_world_body_velocities.data(), expected_world_frame_velocities.data(),
-                articulus::ReferenceFrame::World);
+                articulus::ReferenceFrame::LocalWorldAligned);
             articulus::forward_frame_accelerations(model, reference_workspace, q.data(), v.data(),
                 a.data(), expected_body_accelerations.data(), expected_frame_accelerations.data());
             articulus::forward_frame_accelerations(model, reference_workspace, q.data(), v.data(),
                 a.data(), expected_world_body_accelerations.data(),
-                expected_world_frame_accelerations.data(), articulus::ReferenceFrame::World);
+                expected_world_frame_accelerations.data(),
+                articulus::ReferenceFrame::LocalWorldAligned);
 
             std::vector<T> expected_tau(static_cast<std::size_t>(nv));
             std::vector<T> expected_a(static_cast<std::size_t>(nv));
@@ -186,7 +188,7 @@ namespace articulus_test::simd_assets
             std::vector<T> expected_body_jacobian(static_cast<std::size_t>(6) * nv);
             std::vector<T> expected_frame_jacobian(static_cast<std::size_t>(6) * nv);
             articulus::body_jacobian(model, reference_workspace, q.data(), target_body,
-                expected_body_jacobian.data(), articulus::ReferenceFrame::World);
+                expected_body_jacobian.data(), articulus::ReferenceFrame::LocalWorldAligned);
             articulus::frame_jacobian(model, reference_workspace, q.data(), target_frame,
                 expected_frame_jacobian.data(), articulus::ReferenceFrame::Local);
 

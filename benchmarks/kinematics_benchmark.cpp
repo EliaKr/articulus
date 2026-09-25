@@ -273,9 +273,9 @@ namespace
                 return motion_checksum(workspace.joint_columns(targets.body)[0]);
             });
         benchmark_body_jacobian("BodyJac-L", articulus::ReferenceFrame::Local);
-        benchmark_body_jacobian("BodyJac-W", articulus::ReferenceFrame::World);
+        benchmark_body_jacobian("BodyJac-W", articulus::ReferenceFrame::LocalWorldAligned);
         benchmark_frame_jacobian("FrameJac-L", articulus::ReferenceFrame::Local);
-        benchmark_frame_jacobian("FrameJac-W", articulus::ReferenceFrame::World);
+        benchmark_frame_jacobian("FrameJac-W", articulus::ReferenceFrame::LocalWorldAligned);
 
         // "-cached": the body poses are already valid, so there is no support-path
         // FK. The rows above recompute it from q, as Pinocchio's
@@ -492,9 +492,9 @@ namespace
                 return motion_checksum(batch.workspace().joint_jacobian(targets.body, 0, 0));
             });
         benchmark_body_jacobian("BodyJac-L", articulus::ReferenceFrame::Local);
-        benchmark_body_jacobian("BodyJac-W", articulus::ReferenceFrame::World);
+        benchmark_body_jacobian("BodyJac-W", articulus::ReferenceFrame::LocalWorldAligned);
         benchmark_frame_jacobian("FrameJac-L", articulus::ReferenceFrame::Local);
-        benchmark_frame_jacobian("FrameJac-W", articulus::ReferenceFrame::World);
+        benchmark_frame_jacobian("FrameJac-W", articulus::ReferenceFrame::LocalWorldAligned);
 
         // "-cached": poses already valid, no support-path FK (see the scalar rows).
         articulus::simd::forward_kinematics(model, view);

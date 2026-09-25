@@ -265,9 +265,9 @@ namespace articulus_test::scalar_spatial
             std::vector<T> jac_a(static_cast<std::size_t>(6) * nv);
             std::vector<T> jac_g(static_cast<std::size_t>(6) * nv);
             articulus::body_jacobian(aligned, aligned_workspace, q.data(), bodies - 1, jac_a.data(),
-                articulus::ReferenceFrame::World);
+                articulus::ReferenceFrame::LocalWorldAligned);
             articulus::body_jacobian(general, general_workspace, q.data(), bodies - 1, jac_g.data(),
-                articulus::ReferenceFrame::World);
+                articulus::ReferenceFrame::LocalWorldAligned);
             for (int index = 0; index < nv; ++index) {
                 const double scale_tau = 1.0 + std::abs(static_cast<double>(tau_g[index]));
                 const double scale_acc = 1.0 + std::abs(static_cast<double>(acc_g[index]));

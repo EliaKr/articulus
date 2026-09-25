@@ -1,26 +1,31 @@
 #pragma once
 
+// clang-format off
 /**
  * @file se3.hpp
  * @brief Spatial SE(3) pose and tangent operations.
  */
+// clang-format on
 
 #include <articulus/manifold/so3.hpp>
 
 namespace articulus
 {
 
+    // clang-format off
     /**
      * @brief Six-dimensional tangent in angular-first @f$(angular,linear)@f$ order.
      *
      * The SE(3) tangent @f$\xi=(\phi,\rho)@f$ (rotation vector, translation-like part).
      */
+    // clang-format on
     template <class T> struct Twist6
     {
         Vec3<T> angular { };
         Vec3<T> linear { };
     };
 
+    // clang-format off
     /**
      * @brief Spatial rigid transform mapping child points into parent points.
      *
@@ -38,6 +43,7 @@ namespace articulus
      * @f$\bigl[\begin{smallmatrix}J_l&0\\Q&J_l\end{smallmatrix}\bigr]@f$.
      * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
      */
+    // clang-format on
     template <class T> struct SE3
     {
         SO3<T> rotation { };
@@ -49,7 +55,9 @@ namespace articulus
 
         ARTICULUS_HD static constexpr SE3 identity() { return SE3 { }; }
 
+        // clang-format off
         /** @brief Exponential map @f$\mathrm{Exp}(\phi,\rho)=(\mathrm{Exp}(\phi),J_l(\phi)\rho)@f$. */
+        // clang-format on
         ARTICULUS_HD static SE3 exp(const Twist6<T>& tangent)
         {
             // One set of coefficients serves both the rotation and the Jacobian,
@@ -63,7 +71,9 @@ namespace articulus
                 tangent.linear + first * k.b + second * k.c };
         }
 
+        // clang-format off
         /** @brief Logarithm: @f$(\phi,J_l(\phi)^{-1}p)@f$ with @f$\phi=\log R@f$. */
+        // clang-format on
         ARTICULUS_HD Twist6<T> log() const
         {
             const Vec3<T> angular = rotation.log();
@@ -80,14 +90,18 @@ namespace articulus
             return { angular, linear };
         }
 
+        // clang-format off
         /** @brief Inverse pose, @f$(R^{\mathsf T},-R^{\mathsf T}t)@f$. */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE SE3 inverse() const
         {
             const SO3<T> r_inv = rotation.inverse();
             return { r_inv, r_inv.act(-translation) };
         }
 
+        // clang-format off
         /** @brief Transform a point, @f$Rp+t@f$. */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE Vec3<T> act(const Vec3<T>& point) const
         {
             return rotation.act(point) + translation;
@@ -99,9 +113,11 @@ namespace articulus
         }
 
         // Adjoint action on [angular; linear] twists.
+        // clang-format off
         /**
          * @brief Adjoint action on a twist: @f$\mathrm{Ad}_g(\omega,v)=(R\omega,\ Rv+t\times R\omega)@f$.
          */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE Twist6<T> adjoint(const Twist6<T>& twist) const
         {
             const Vec3<T> angular = rotation.act(twist.angular);

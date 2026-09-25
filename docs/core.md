@@ -294,14 +294,16 @@ The CPU algorithms are:
   propagates them to all registered frames, while `frame_acceleration` reads
   one requested frame directly from the cached body acceleration.
   `forward_frame_accelerations` provides the combined pass. Body and frame
-  values cached in the workspace are local; `ReferenceFrame::World` output
+  values cached in the workspace are local; `ReferenceFrame::LocalWorldAligned` output
   rotates the components to world axes while retaining the target body's or
-  frame's origin. The kinematics acceleration pass uses a zero fixed-root
+  frame's origin; `ReferenceFrame::World` output additionally moves the
+  reference point to the world origin. The kinematics acceleration pass uses a zero fixed-root
   acceleration.
 * `body_jacobian` and `frame_jacobian` propagate geometric Jacobian columns.
-  They accept `ReferenceFrame::Local` or `ReferenceFrame::World`. `World`
-  changes the coordinate axes to world axes while keeping the linear velocity
-  at the target body/frame origin. The overload that receives `q` computes
+  They accept `ReferenceFrame::Local`, `ReferenceFrame::LocalWorldAligned` or
+  `ReferenceFrame::World`. `LocalWorldAligned` changes the coordinate axes to world axes while
+  keeping the linear velocity at the target body/frame origin; `World` also
+  places it at the world origin. The overload that receives `q` computes
   only the target body's support path; it does not populate a complete body
   pose cache. The workspace-only overload consumes poses already computed by
   `forward_kinematics`. `compute_jacobians(model, workspace)` computes and
@@ -418,9 +420,10 @@ environment-fastest storage: `forces[body * batch_size + environment]`.
 `Batch::upload_tau()` supplies generalized forces to ABA, and
 `Batch::download_accelerations()` retrieves its generalized acceleration output
 from the state `a` buffer. `download_*_velocities()` and
-`download_*_accelerations()` accept `ReferenceFrame::Local` or
-`ReferenceFrame::World`; world conversion uses the computed body/frame poses
-while retaining each target origin.
+`download_*_accelerations()` accept `ReferenceFrame::Local`,
+`ReferenceFrame::LocalWorldAligned` or `ReferenceFrame::World`; world conversion uses the
+computed body/frame poses (`LocalWorldAligned` retains each target origin, `World` uses the
+world origin).
 
 `cuda::crba(device_model, batch)` reads only the state `q` buffer; unlike
 RNEA/ABA, `Batch` has no dedicated output field for it, so it lazily allocates

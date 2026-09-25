@@ -42,6 +42,7 @@ namespace articulus
 
     } // namespace detail
 
+    // clang-format off
     /**
      * @brief A zero-DoF joint that contributes an identity motion.
      *
@@ -56,6 +57,7 @@ namespace articulus
      * @math @f$g(q)=\mathbf 1@f$, @f$S=\emptyset@f$. The body is rigidly attached to its parent (its
      * placement is still applied, so a fixed joint carries a transform but no coordinates).
      */
+    // clang-format on
     template <class T> struct FixedJoint
     {
         ARTICULUS_HD int nq() const { return 0; }
@@ -70,6 +72,7 @@ namespace articulus
         template <class U> FixedJoint<U> cast() const { return { }; }
     };
 
+    // clang-format off
     /**
      * @brief One-DoF rotation about a fixed, normalized axis.
      *
@@ -84,6 +87,7 @@ namespace articulus
      * with the fixed placement without building a rotation matrix (12 products instead of 27); the
      * motion subspace is classified angular-only so dot products use three terms.
      */
+    // clang-format on
     template <class T> struct RevoluteJoint
     {
         Vec3<T> axis { T(1), T(0), T(0) };
@@ -140,6 +144,7 @@ namespace articulus
         }
     };
 
+    // clang-format off
     /**
      * @brief One-DoF rotation whose stored angle is the principal SO(2) angle.
      *
@@ -152,6 +157,7 @@ namespace articulus
      * @f$\mathrm{difference}(q_1,q_2)=\mathrm{wrap}(q_2-q_1)@f$.
      * @hint Use for wheels and unlimited joints; a limited joint should be a `RevoluteJoint`.
      */
+    // clang-format on
     template <class T> struct ContinuousRotationJoint
     {
         Vec3<T> axis { T(1), T(0), T(0) };
@@ -209,6 +215,7 @@ namespace articulus
 
     template <class T> using HingeJoint = RevoluteJoint<T>;
 
+    // clang-format off
     /**
      * @brief One-DoF translation along a fixed, normalized axis.
      *
@@ -216,6 +223,7 @@ namespace articulus
      * zero frame, so it is rotated by the fixed placement in the motion transform
      * @f$r={}^{p}r^{\mathrm{tree}}+E^{\mathrm{tree}\,\mathsf T}(q\hat a)@f$.
      */
+    // clang-format on
     template <class T> struct PrismaticJoint
     {
         Vec3<T> axis { T(1), T(0), T(0) };
@@ -258,6 +266,7 @@ namespace articulus
 
     template <class T> using TranslationalJoint = PrismaticJoint<T>;
 
+    // clang-format off
     /**
      * @brief Three independent translations along the joint frame axes.
      *
@@ -265,6 +274,7 @@ namespace articulus
      *
      * @math @f$g(q)=(\mathbf 1,\,q)@f$, @f$S=\begin{bmatrix}0\\ \mathbf 1_3\end{bmatrix}@f$.
      */
+    // clang-format on
     template <class T> struct Translation3Joint
     {
         ARTICULUS_HD int nq() const { return 3; }
@@ -320,6 +330,7 @@ namespace articulus
 
     template <class T> using R3Joint = Translation3Joint<T>;
 
+    // clang-format off
     /**
      * @brief One-DoF rotation and translation coupled by a screw pitch.
      *
@@ -331,6 +342,7 @@ namespace articulus
      * @f$h@f$ (translation per radian). The only built-in joint whose subspace column is
      * neither purely angular nor purely linear.
      */
+    // clang-format on
     template <class T> struct ScrewJoint
     {
         Vec3<T> axis { T(1), T(0), T(0) };
@@ -379,6 +391,7 @@ namespace articulus
         }
     };
 
+    // clang-format off
     /**
      * @brief Two-DoF rotation and translation about a common axis.
      *
@@ -388,6 +401,7 @@ namespace articulus
      * @math @f$g(q)=(\mathrm{Exp}(q_1\hat a),\,q_2\hat a)@f$, @f$S=\bigl[(\hat a,0),\,(0,\hat a)\bigr]@f$
      * (independent columns; the two motions commute because they share an axis).
      */
+    // clang-format on
     template <class T> struct CylindricalJoint
     {
         Vec3<T> axis { T(1), T(0), T(0) };
@@ -441,11 +455,13 @@ namespace articulus
         }
     };
 
+    // clang-format off
     /**
      * @brief Principal-angle SO(2) joint about the local z axis.
      *
      * @math @f$g(\theta)=(R_z(\theta),0)@f$, @f$S=(e_z,0)@f$; integration wraps to the principal interval.
      */
+    // clang-format on
     template <class T> struct SO2Joint
     {
         ARTICULUS_HD int nq() const { return 1; }
@@ -482,6 +498,7 @@ namespace articulus
         template <class U> SO2Joint<U> cast() const { return { }; }
     };
 
+    // clang-format off
     /**
      * @brief Three-dimensional rotational joint stored as a unit quaternion.
      *
@@ -495,6 +512,7 @@ namespace articulus
      * @hint The angular velocity is expressed in the body frame, unlike a world-frame
      * angular velocity used by many simulators; convert with @f$R@f$ when interfacing.
      */
+    // clang-format on
     template <class T> struct SO3Joint
     {
         ARTICULUS_HD int nq() const { return 4; }
@@ -558,6 +576,7 @@ namespace articulus
 
     template <class T> using SphericalJoint = SO3Joint<T>;
 
+    // clang-format off
     /**
      * @brief Planar SE(2) joint with a configurable plane basis.
      *
@@ -571,6 +590,7 @@ namespace articulus
      * @f$K_2=\bigl[\begin{smallmatrix}0&-1\\1&0\end{smallmatrix}\bigr]@f$. Right trivialization:
      * body-frame linear velocity.
      */
+    // clang-format on
     template <class T> struct SE2Joint
     {
         // Configuration layout: (angle, translation_x, translation_y).
@@ -658,6 +678,7 @@ namespace articulus
 
     template <class T> using PlanarJoint = SE2Joint<T>;
 
+    // clang-format off
     /**
      * @brief Free SE(3) joint with quaternion rotation and translation.
      *
@@ -673,6 +694,7 @@ namespace articulus
      * the velocity of the body origin in body axes, *not* the world-frame velocity of the
      * origin: @f$\dot p={}^{W}R\,\nu@f$.
      */
+    // clang-format on
     template <class T> struct SE3Joint
     {
         // Configuration layout: (quaternion(w, x, y, z), translation[3]).
@@ -892,6 +914,7 @@ namespace articulus
 
     } // namespace detail
 
+    // clang-format off
     /**
      * @brief Non-owning, host/device-compatible view of one built-in joint.
      *
@@ -903,6 +926,7 @@ namespace articulus
      * upload) and avoids virtual dispatch; hot loops special-case the common revolute/prismatic
      * alternatives to avoid the out-of-line visit.
      */
+    // clang-format on
     template <class T> struct JointModelView
     {
         using variant_type = JointVariant<T>;
@@ -958,6 +982,7 @@ namespace articulus
         template <class U> JointModelView<U> cast() const;
     };
 
+    // clang-format off
     /**
      * @brief Owning model of one built-in joint variant.
      *
@@ -965,6 +990,7 @@ namespace articulus
      * its lightweight `view()`. Factory functions make common joint families
      * explicit without exposing a public joint-type enum.
      */
+    // clang-format on
     template <class T> struct JointModel
     {
         using variant_type = JointVariant<T>;

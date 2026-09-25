@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file simd.hpp
  * @brief Umbrella header for CPU SIMD batch algorithms.
@@ -8,6 +9,7 @@
  * needed by an application, or include this header for the complete SIMD
  * algorithm surface.
  */
+// clang-format on
 
 #include <articulus/algorithm/simd/aba.hpp>
 #include <articulus/algorithm/simd/configuration.hpp>

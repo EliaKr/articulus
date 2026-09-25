@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file aba_derivatives.hpp
  * @brief Packed CPU SIMD analytical ABA derivatives.
@@ -15,6 +16,7 @@
  * joint-space inertia gets NaN in the acceleration and all three matrices; nothing throws and
  * healthy lanes are unaffected.
  */
+// clang-format on
 
 #include <articulus/algorithm/detail/core/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
@@ -153,6 +155,7 @@ namespace articulus::simd
         });
     }
 
+    // clang-format off
     /**
      * @brief Analytical @f$\partial a/\partial q@f$, @f$\partial a/\partial v@f$, and @f$\partial
      * a/\partial\tau=M^{-1}@f$ for every robot.
@@ -175,6 +178,7 @@ namespace articulus::simd
      * subtree rows of its body and @f$M^{-1}@f$ is symmetric, so each output column is a sum of a
      * few scaled contiguous rows.
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void aba_derivatives(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* tau, const SpatialForce<T>* external_forces, T* ddq_dq, T* ddq_dv,
@@ -184,11 +188,13 @@ namespace articulus::simd
             model, workspace, q, v, tau, external_forces, ddq_dq, ddq_dv, ddq_dtau, a);
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief `aba_derivatives` on raw batch arrays with an explicit `Workspace` (boundary-validated
      * when validation is enabled).
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void aba_derivatives(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* tau, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a = nullptr)
@@ -199,11 +205,13 @@ namespace articulus::simd
 
     // The Batch overloads write the primal accelerations to the batch's own
     // acceleration storage.
+    // clang-format off
     /**
      * @overload
      * @brief `aba_derivatives` on a `Batch`: reads `q`, `v`, `tau`, and the external wrenches;
      * writes the primal accelerations to the batch storage from the batch's own packed storage.
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void aba_derivatives(
         const Model<T>& model, Batch<T, Width>& batch, T* ddq_dq, T* ddq_dv, T* ddq_dtau)
@@ -214,11 +222,13 @@ namespace articulus::simd
         batch.mark_generalized_accelerations();
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief `aba_derivatives` on a `BatchView` over caller-owned state (no copy; `q`, `v`,
      * `tau`,).
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void aba_derivatives(
         const Model<T>& model, BatchView<T, Width>& batch, T* ddq_dq, T* ddq_dv, T* ddq_dtau)

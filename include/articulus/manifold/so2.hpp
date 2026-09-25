@@ -1,9 +1,11 @@
 #pragma once
 
+// clang-format off
 /**
  * @file so2.hpp
  * @brief Principal-angle SO(2) manifold value.
  */
+// clang-format on
 
 #include <articulus/config.hpp>
 #include <articulus/math/detail/functions.hpp>
@@ -11,6 +13,7 @@
 namespace articulus
 {
 
+    // clang-format off
     /**
      * @brief SO(2) represented by a wrapped scalar angle.
      *
@@ -21,6 +24,7 @@ namespace articulus
      * Adding a multiple of @f$2\pi@f$ leaves the rotation unchanged, so continuous joints store the
      * principal representative after each update.
      */
+    // clang-format on
     template <class T> struct SO2
     {
         T angle { };

@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file mass_matrix_inverse.hpp
  * @brief Packed CPU SIMD inverse mass matrices.
@@ -14,6 +15,7 @@
  * are unaffected, and nothing throws.
  * @see articulus::mass_matrix_inverse
  */
+// clang-format on
 
 #include <articulus/algorithm/detail/core/mass_matrix_inverse.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
@@ -53,6 +55,7 @@ namespace articulus::simd
         });
     }
 
+    // clang-format off
     /**
      * @brief Compute one dense row-major @f$n_v\times n_v@f$ inverse mass matrix per environment.
      *
@@ -73,6 +76,7 @@ namespace articulus::simd
      * large batch does not stream megabytes of scratch through the caches.
      * @hint The first call allocates the scratch; later calls do not allocate.
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void mass_matrix_inverse(
         const Model<T>& model, Workspace<T, Width>& workspace, const T* q, T* Minv)
@@ -80,20 +84,24 @@ namespace articulus::simd
         mass_matrix_inverse_impl<true>(model, workspace, q, Minv);
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief `mass_matrix_inverse` on a `Batch`: reads `q` from the batch's own packed storage.
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void mass_matrix_inverse(const Model<T>& model, Batch<T, Width>& batch, T* Minv)
     {
         mass_matrix_inverse_impl<false>(model, batch.workspace(), batch.q_data(), Minv);
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief `mass_matrix_inverse` on a `BatchView` over caller-owned state (no copy; `q`).
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void mass_matrix_inverse(const Model<T>& model, BatchView<T, Width>& batch, T* Minv)
     {

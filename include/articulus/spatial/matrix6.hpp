@@ -1,9 +1,11 @@
 #pragma once
 
+// clang-format off
 /**
  * @file matrix6.hpp
  * @brief Fixed-size six-by-six spatial operator used by dynamics algorithms.
  */
+// clang-format on
 
 #include <articulus/spatial/inertia.hpp>
 
@@ -22,6 +24,7 @@ namespace articulus
     // A dense 6 x 6 spatial operator in the ordering
     // (angular, linear).  Unlike SpatialInertia, this also represents the
     // general articulated-body inertia produced by ABA.
+    // clang-format off
     /**
      * @brief Row-major fixed-size 6-by-6 spatial operator.
      *
@@ -38,16 +41,21 @@ namespace articulus
      * scalar-`double` host builds use AVX2/FMA kernels for the hot products (`transform_symmetric_to_parent`,
      * `transpose_mul`).
      */
+    // clang-format on
     template <class T> struct SpatialMatrix6
     {
         T v[36] { };
 
+        // clang-format off
         /** @brief The zero matrix. */
+        // clang-format on
         ARTICULUS_HD static SpatialMatrix6 zero() { return { }; }
 
+        // clang-format off
         /**
          * @brief Dense matrix of a physical inertia, @f$\bigl[\begin{smallmatrix}I_O&m[c]_\times\\-m[c]_\times&m\mathbf 1\end{smallmatrix}\bigr]@f$.
          */
+        // clang-format on
         ARTICULUS_HD static SpatialMatrix6 from_inertia(const SpatialInertia<T>& inertia)
         {
             const Mat3<T> C = Mat3<T>::skew(inertia.center);
@@ -90,6 +98,7 @@ namespace articulus
             return *this;
         }
 
+        // clang-format off
         /**
          * @brief Subtract @f$\mathrm{scale}\cdot u\,u^{\mathsf T}@f$ (rank-one update).
          *
@@ -99,6 +108,7 @@ namespace articulus
          * updating only the upper triangle does 21 products instead of 36 but measured 8% slower for
          * scalar ABA because the dense rows auto-vectorize and mirrored writes do not.
          */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE void subtract_rank_one(
             const SpatialForce<T>& column, T scale)
         {
@@ -111,7 +121,9 @@ namespace articulus
             }
         }
 
+        // clang-format off
         /** @brief Matrix--vector product @f$F=M\,V@f$ (36 multiply-adds). */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> mul(const SpatialMotion<T>& motion) const
         {
             SpatialForce<T> result;
@@ -128,6 +140,7 @@ namespace articulus
             return result;
         }
 
+        // clang-format off
         /**
          * @brief Transposed product @f$M^{\mathsf T}x@f$.
          *
@@ -135,6 +148,7 @@ namespace articulus
          * code stores @f$C^{\mathsf T}@f$) it applies the original. Summing whole contiguous rows instead of
          * dotting rows with @f$x@f$ is what the AVX2 path vectorizes: 12 FMAs instead of 36 scalar ones.
          */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> transpose_mul(
             const SpatialMotion<T>& x) const
         {
@@ -167,6 +181,7 @@ namespace articulus
             return { { out[0], out[1], out[2] }, { out[3], out[4], out[5] } };
         }
 
+        // clang-format off
         /**
          * @brief General congruence transform @f$X^{\mathsf T}AX@f$ into the parent frame.
          *
@@ -175,6 +190,7 @@ namespace articulus
          * (@f${}^{P}I={}^{C}X_P^{\mathsf T}\,{}^{C}I\,{}^{C}X_P@f$). Works for non-symmetric @f$A@f$; prefer
          * `transform_symmetric_to_parent` for inertias.
          */
+        // clang-format on
         ARTICULUS_HD SpatialMatrix6 transform_to_parent(const SpatialTransform<T>& X) const
         {
             const Mat3<T> Aaa = block(0, 0);
@@ -203,6 +219,7 @@ namespace articulus
             return result;
         }
 
+        // clang-format off
         /**
          * @brief Fast @f$X^{\mathsf T}AX@f$ for a *symmetric* matrix (articulated-body inertia).
          *
@@ -218,6 +235,7 @@ namespace articulus
          * translation-related @f$3\times3@f$ products with direct skew-matrix operations, and computes only
          * the six unique entries of every symmetric @f$3\times3@f$ block; the result is exactly symmetric.
          */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialMatrix6 transform_symmetric_to_parent(
             const SpatialTransform<T>& X) const
         {

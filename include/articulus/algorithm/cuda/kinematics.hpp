@@ -1,6 +1,8 @@
 #pragma once
 
+// clang-format off
 /** @file kinematics.hpp @brief CUDA batch kinematics and frame motion entry points. */
+// clang-format on
 
 #include <articulus/batch/cuda/batch.hpp>
 

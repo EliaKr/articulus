@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file rnea.hpp
  * @brief Recursive Newton--Euler inverse dynamics for one robot.
@@ -12,6 +13,7 @@
  *
  * @guide{Section "RNEA: recursive Newton--Euler inverse dynamics"}
  */
+// clang-format on
 
 #include <articulus/algorithm/detail/core/rnea.hpp>
 #include <articulus/algorithm/kinematics.hpp>
@@ -39,6 +41,7 @@ namespace articulus
 
     } // namespace detail
 
+    // clang-format off
     /**
      * @brief Compute generalized forces @f$\tau@f$ from @f$(q,v,a)@f$.
      *
@@ -97,6 +100,7 @@ namespace articulus
      * @see aba, crba, rnea_derivatives
      * @guide{Section "RNEA"}
      */
+    // clang-format on
     template <class T>
     void rnea(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         const T* a, const SpatialForce<T>* external_forces, T* tau)
@@ -111,9 +115,11 @@ namespace articulus
         detail::rnea_unchecked(model, workspace, q, v, a, external_forces, tau);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `rnea(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void rnea(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* a,
         const SpatialForce<T>* external_forces, T* tau)
@@ -128,10 +134,12 @@ namespace articulus
         detail::rnea_unchecked(model.view(), workspace, q, v, a, external_forces, tau);
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief Convenience overload without external forces (`external_forces = nullptr`).
      */
+    // clang-format on
     template <class T>
     void rnea(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         const T* a, T* tau)
@@ -139,9 +147,11 @@ namespace articulus
         rnea(model, workspace, q, v, a, static_cast<const SpatialForce<T>*>(nullptr), tau);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `rnea(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void rnea(
         const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* a, T* tau)

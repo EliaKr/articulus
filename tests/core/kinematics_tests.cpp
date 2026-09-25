@@ -75,10 +75,10 @@ namespace articulus_test::scalar_kinematics
         const articulus::SpatialMotion<T> target_frame_velocity
             = articulus::frame_velocity(model, split_velocity_workspace, tool);
         const articulus::SpatialMotion<T> target_world_frame_velocity = articulus::frame_velocity(
-            model, split_velocity_workspace, tool, articulus::ReferenceFrame::World);
+            model, split_velocity_workspace, tool, articulus::ReferenceFrame::LocalWorldAligned);
         articulus::update_frame_velocities(model, split_velocity_workspace, split_frame_velocities);
         articulus::update_frame_velocities(model, split_velocity_workspace,
-            split_world_frame_velocities, articulus::ReferenceFrame::World);
+            split_world_frame_velocities, articulus::ReferenceFrame::LocalWorldAligned);
         expect_motion_near(target_frame_velocity, split_frame_velocities[tool], 1e-12,
             "target frame velocity differs from all-frame update");
         expect_motion_near(target_world_frame_velocity, split_world_frame_velocities[tool], 1e-12,
@@ -100,13 +100,13 @@ namespace articulus_test::scalar_kinematics
         articulus::SpatialMotion<T> combined_world_frame_velocities[2] { };
         articulus::Workspace<T> split_world_velocity_workspace(model);
         articulus::forward_velocities(model, split_world_velocity_workspace, q, v,
-            split_world_body_velocities, articulus::ReferenceFrame::World);
+            split_world_body_velocities, articulus::ReferenceFrame::LocalWorldAligned);
         articulus::update_frame_velocities(model, split_world_velocity_workspace,
-            split_world_frame_velocities, articulus::ReferenceFrame::World);
+            split_world_frame_velocities, articulus::ReferenceFrame::LocalWorldAligned);
         articulus::Workspace<T> combined_world_velocity_workspace(model);
         articulus::forward_frame_velocities(model, combined_world_velocity_workspace, q, v,
             combined_world_body_velocities, combined_world_frame_velocities,
-            articulus::ReferenceFrame::World);
+            articulus::ReferenceFrame::LocalWorldAligned);
         for (int body = 0; body < model.num_bodies(); ++body) {
             expect_motion_near(split_world_body_velocities[body],
                 combined_world_body_velocities[body], 1e-12,
@@ -129,12 +129,12 @@ namespace articulus_test::scalar_kinematics
         const articulus::SpatialMotion<T> target_frame_acceleration
             = articulus::frame_acceleration(model, split_acceleration_workspace, tool);
         const articulus::SpatialMotion<T> target_world_frame_acceleration
-            = articulus::frame_acceleration(
-                model, split_acceleration_workspace, tool, articulus::ReferenceFrame::World);
+            = articulus::frame_acceleration(model, split_acceleration_workspace, tool,
+                articulus::ReferenceFrame::LocalWorldAligned);
         articulus::update_frame_accelerations(
             model, split_acceleration_workspace, split_frame_accelerations);
         articulus::update_frame_accelerations(model, split_acceleration_workspace,
-            split_world_frame_accelerations, articulus::ReferenceFrame::World);
+            split_world_frame_accelerations, articulus::ReferenceFrame::LocalWorldAligned);
         expect_motion_near(target_frame_acceleration, split_frame_accelerations[tool], 1e-12,
             "target frame acceleration differs from all-frame update");
         expect_motion_near(target_world_frame_acceleration, split_world_frame_accelerations[tool],
@@ -157,13 +157,13 @@ namespace articulus_test::scalar_kinematics
         articulus::SpatialMotion<T> combined_world_frame_accelerations[2] { };
         articulus::Workspace<T> split_world_acceleration_workspace(model);
         articulus::forward_accelerations(model, split_world_acceleration_workspace, q, v, a,
-            split_world_body_accelerations, articulus::ReferenceFrame::World);
+            split_world_body_accelerations, articulus::ReferenceFrame::LocalWorldAligned);
         articulus::update_frame_accelerations(model, split_world_acceleration_workspace,
-            split_world_frame_accelerations, articulus::ReferenceFrame::World);
+            split_world_frame_accelerations, articulus::ReferenceFrame::LocalWorldAligned);
         articulus::Workspace<T> combined_world_acceleration_workspace(model);
         articulus::forward_frame_accelerations(model, combined_world_acceleration_workspace, q, v,
             a, combined_world_body_accelerations, combined_world_frame_accelerations,
-            articulus::ReferenceFrame::World);
+            articulus::ReferenceFrame::LocalWorldAligned);
         for (int body = 0; body < model.num_bodies(); ++body) {
             expect_motion_near(split_world_body_accelerations[body],
                 combined_world_body_accelerations[body], 1e-12,
@@ -180,6 +180,95 @@ namespace articulus_test::scalar_kinematics
             "cast preserves frames");
     }
 
-    void run() { test_frames_and_kinematics(); }
+    // World transports the motion to the world origin: with target pose (R, p)
+    // the linear part is R v + p x (R w), and Jacobian columns contract with v
+    // to the same world-origin velocity.
+    void test_world_reference_frame()
+    {
+        using T = double;
+        using articulus::ReferenceFrame;
+        articulus::Model<T> model;
+        model.add_root();
+        const int first
+            = model.add_body("first", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+                articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.3, -0.2, 0.1 } });
+        const int second
+            = model.add_body("second", first, articulus::JointModel<T>::revolute({ 0, 1, 0 }),
+                articulus::SE3<T> { articulus::SO3<T>::identity(), { 1.0, 0.5, 0.0 } });
+        const int tool = model.add_frame(
+            "tool", second, articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.2, 0.0, 0.7 } });
+
+        const T q[] = { 0.6, -0.9 };
+        const T v[] = { 0.4, 1.3 };
+        const T a[] = { -0.25, 0.8 };
+        articulus::Workspace<T> workspace(model);
+        articulus::SE3<T> body_poses[3] { };
+        articulus::SE3<T> frame_poses[1] { };
+        articulus::forward_frame_kinematics(model, workspace, q, body_poses, frame_poses);
+
+        const auto expected_world
+            = [](const articulus::SpatialMotion<T>& aligned, const articulus::SE3<T>& pose) {
+                  return articulus::SpatialMotion<T> { aligned.angular,
+                      aligned.linear + pose.translation.cross(aligned.angular) };
+              };
+
+        articulus::SpatialMotion<T> aligned_bodies[3] { };
+        articulus::SpatialMotion<T> world_bodies[3] { };
+        articulus::SpatialMotion<T> aligned_frames[1] { };
+        articulus::SpatialMotion<T> world_frames[1] { };
+        articulus::forward_frame_velocities(model, workspace, q, v, aligned_bodies, aligned_frames,
+            ReferenceFrame::LocalWorldAligned);
+        articulus::forward_frame_velocities(
+            model, workspace, q, v, world_bodies, world_frames, ReferenceFrame::World);
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            expect_motion_near(world_bodies[body],
+                expected_world(aligned_bodies[body], body_poses[body]), 1e-12,
+                "world body velocity");
+        }
+        expect_motion_near(world_frames[0], expected_world(aligned_frames[0], frame_poses[0]),
+            1e-12, "world frame velocity");
+        expect_motion_near(articulus::frame_velocity(model, workspace, tool, ReferenceFrame::World),
+            world_frames[0], 1e-12, "target world frame velocity");
+
+        articulus::forward_frame_accelerations(model, workspace, q, v, a, aligned_bodies,
+            aligned_frames, ReferenceFrame::LocalWorldAligned);
+        articulus::forward_frame_accelerations(
+            model, workspace, q, v, a, world_bodies, world_frames, ReferenceFrame::World);
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            expect_motion_near(world_bodies[body],
+                expected_world(aligned_bodies[body], body_poses[body]), 1e-12,
+                "world body acceleration");
+        }
+        expect_motion_near(world_frames[0], expected_world(aligned_frames[0], frame_poses[0]),
+            1e-12, "world frame acceleration");
+
+        // J_world v equals the world-origin velocity of the target.
+        articulus::forward_frame_velocities(
+            model, workspace, q, v, world_bodies, world_frames, ReferenceFrame::World);
+        T body_jacobian[12] { };
+        T frame_jacobian[12] { };
+        articulus::body_jacobian(model, workspace, q, second, body_jacobian, ReferenceFrame::World);
+        articulus::frame_jacobian(model, workspace, q, tool, frame_jacobian, ReferenceFrame::World);
+        for (int row = 0; row < 6; ++row) {
+            const T body_actual = body_jacobian[row] * v[0] + body_jacobian[6 + row] * v[1];
+            const T frame_actual = frame_jacobian[row] * v[0] + frame_jacobian[6 + row] * v[1];
+            const auto pick = [row](const articulus::SpatialMotion<T>& m) {
+                return row < 3 ? (row == 0          ? m.angular.x
+                                         : row == 1 ? m.angular.y
+                                                    : m.angular.z)
+                               : (row == 3          ? m.linear.x
+                                         : row == 4 ? m.linear.y
+                                                    : m.linear.z);
+            };
+            expect_near(body_actual, pick(world_bodies[second]), 1e-12, "world body Jacobian * v");
+            expect_near(frame_actual, pick(world_frames[0]), 1e-12, "world frame Jacobian * v");
+        }
+    }
+
+    void run()
+    {
+        test_frames_and_kinematics();
+        test_world_reference_frame();
+    }
 
 } // namespace articulus_test::scalar_kinematics

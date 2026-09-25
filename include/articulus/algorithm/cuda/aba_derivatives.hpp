@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file aba_derivatives.hpp
  * @brief CUDA batch analytical ABA derivatives.
@@ -9,12 +10,14 @@
  * @failure Gated by `ARTICULUS_ENABLE_RUNTIME_VALIDATION`; a failing robot's outputs are NaN.
  * @see articulus::aba_derivatives
  */
+// clang-format on
 
 #include <articulus/batch/cuda/batch.hpp>
 
 namespace articulus::cuda
 {
 
+    // clang-format off
     /**
      * @brief Compute dense @f$\partial a/\partial q@f$, @f$\partial a/\partial v@f$, and
      * @f$\partial a/\partial\tau=M^{-1}@f$ per environment.
@@ -27,6 +30,7 @@ namespace articulus::cuda
      * @f$x\in\{q,v\}@f$.
      * @layout Entry-major, environment-fastest, dense.
      */
+    // clang-format on
     template <class T> inline void aba_derivatives(const DeviceModel<T>& model, Batch<T>& batch)
     {
         aba_derivatives(model, batch, nullptr);

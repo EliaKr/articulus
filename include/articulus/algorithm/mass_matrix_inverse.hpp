@@ -1,11 +1,13 @@
 #pragma once
 
+// clang-format off
 /**
  * @file mass_matrix_inverse.hpp
  * @brief Dense inverse of the joint-space mass matrix without a dense solve.
  *
  * @guide{Section "Direct inverse mass matrix"}
  */
+// clang-format on
 
 #include <articulus/algorithm/detail/core/mass_matrix_inverse.hpp>
 #include <articulus/algorithm/kinematics.hpp>
@@ -66,6 +68,7 @@ namespace articulus
 
     } // namespace detail
 
+    // clang-format off
     /**
      * @brief Compute the dense row-major inverse mass matrix @f$M(q)^{-1}@f$.
      *
@@ -119,6 +122,7 @@ namespace articulus
      *
      * @see crba, aba, aba_derivatives
      */
+    // clang-format on
     template <class T>
     void mass_matrix_inverse(
         const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* Minv)
@@ -132,9 +136,11 @@ namespace articulus
         detail::mass_matrix_inverse_unchecked(model, workspace, q, Minv);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `mass_matrix_inverse(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void mass_matrix_inverse(const Model<T>& model, Workspace<T>& workspace, const T* q, T* Minv)
     {

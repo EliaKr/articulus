@@ -258,11 +258,11 @@ namespace articulus_test::property_algorithm
         articulus::body_jacobian(chain, workspace, q.data(), target_body,
             local_body_jacobian.data(), articulus::ReferenceFrame::Local);
         articulus::body_jacobian(chain, workspace, q.data(), target_body,
-            world_body_jacobian.data(), articulus::ReferenceFrame::World);
+            world_body_jacobian.data(), articulus::ReferenceFrame::LocalWorldAligned);
         articulus::frame_jacobian(chain, workspace, q.data(), target_frame,
             local_frame_jacobian.data(), articulus::ReferenceFrame::Local);
         articulus::frame_jacobian(chain, workspace, q.data(), target_frame,
-            world_frame_jacobian.data(), articulus::ReferenceFrame::World);
+            world_frame_jacobian.data(), articulus::ReferenceFrame::LocalWorldAligned);
 
         const T epsilon = articulus::math::constants<T>::finite_difference_step;
         for (int coordinate = 0; coordinate < chain.nq(); ++coordinate) {

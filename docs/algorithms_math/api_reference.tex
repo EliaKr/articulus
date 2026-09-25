@@ -90,7 +90,7 @@ articulus::update_frames(model, workspace, frame_pose.data());
 
 // V_i = X_i_from_parent(i) V_parent(i) + S_i v_i
 articulus::forward_velocities(model, workspace, q.data(), v.data(), nullptr,
-    articulus::ReferenceFrame::World);
+    articulus::ReferenceFrame::LocalWorldAligned);
 
 // V_T = J_T(q) v; output is a 6 x nv column-major matrix.
 std::vector<double> jacobian(6 * model.nv());
@@ -154,9 +154,10 @@ query only one end-effector.
 
 The optional \code{ReferenceFrame} argument applies to motion, acceleration,
 and Jacobian outputs. \code{ReferenceFrame::Local} uses the target axes;
-\code{ReferenceFrame::World} uses world axes while retaining the target
+\code{ReferenceFrame::LocalWorldAligned} uses world axes while retaining the target
 origin, exactly as in equation~\eqref{eq:world-motion-output}. It is not a
-request to move the six-vector to the world origin.
+request to move the six-vector to the world origin; \code{ReferenceFrame::World} is, and
+follows equation~\eqref{eq:world-origin-motion-output}.
 
 \subsection{Jacobians, inverse dynamics, and forward dynamics}
 

@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file crba.hpp
  * @brief CUDA batch dense mass matrices.
@@ -10,12 +11,14 @@
  * pressure.
  * @see articulus::crba
  */
+// clang-format on
 
 #include <articulus/batch/cuda/batch.hpp>
 
 namespace articulus::cuda
 {
 
+    // clang-format off
     /**
      * @brief Compute a dense @f$n_v\times n_v@f$ mass matrix @f$M(q)@f$ for every environment.
      *
@@ -26,6 +29,7 @@ namespace articulus::cuda
      * @impl One thread per robot; composite inertias are accumulated leaves-to-root in scratch.
      * @complexity @f$O(N_b\,d)@f$ for tree depth @f$d@f$.
      */
+    // clang-format on
     template <class T> inline void crba(const DeviceModel<T>& model, Batch<T>& batch)
     {
         crba(model, batch, nullptr);

@@ -98,10 +98,10 @@ namespace
             static_cast<std::size_t>(frame_count) * batch_size);
         batch.download_body_velocities(actual_body_velocities);
         batch.download_body_velocities(
-            actual_world_body_velocities, articulus::ReferenceFrame::World);
+            actual_world_body_velocities, articulus::ReferenceFrame::LocalWorldAligned);
         batch.download_frame_velocities(actual_frame_velocities);
         batch.download_frame_velocities(
-            actual_world_frame_velocities, articulus::ReferenceFrame::World);
+            actual_world_frame_velocities, articulus::ReferenceFrame::LocalWorldAligned);
 
         articulus::cuda::forward_frame_accelerations(device_model, batch);
         articulus::cuda::detail::check(
@@ -116,10 +116,10 @@ namespace
             static_cast<std::size_t>(frame_count) * batch_size);
         batch.download_body_accelerations(actual_body_accelerations);
         batch.download_body_accelerations(
-            actual_world_body_accelerations, articulus::ReferenceFrame::World);
+            actual_world_body_accelerations, articulus::ReferenceFrame::LocalWorldAligned);
         batch.download_frame_accelerations(actual_frame_accelerations);
         batch.download_frame_accelerations(
-            actual_world_frame_accelerations, articulus::ReferenceFrame::World);
+            actual_world_frame_accelerations, articulus::ReferenceFrame::LocalWorldAligned);
 
         articulus::cuda::rnea(device_model, batch);
         articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA asset RNEA synchronization");
@@ -134,7 +134,7 @@ namespace
         std::vector<T> actual_body_jacobian(static_cast<std::size_t>(6) * nv * batch_size);
         std::vector<T> actual_frame_jacobian(static_cast<std::size_t>(6) * nv * batch_size);
         articulus::cuda::body_jacobian(
-            device_model, batch, target_body, articulus::ReferenceFrame::World);
+            device_model, batch, target_body, articulus::ReferenceFrame::LocalWorldAligned);
         articulus::cuda::detail::check(
             cudaDeviceSynchronize(), "CUDA asset body Jacobian synchronization");
         batch.download_jacobian(actual_body_jacobian);
@@ -192,12 +192,13 @@ namespace
                 expected_body_velocities.data(), expected_frame_velocities.data());
             articulus::forward_frame_velocities(model, reference_workspace, q.data(), v.data(),
                 expected_world_body_velocities.data(), expected_world_frame_velocities.data(),
-                articulus::ReferenceFrame::World);
+                articulus::ReferenceFrame::LocalWorldAligned);
             articulus::forward_frame_accelerations(model, reference_workspace, q.data(), v.data(),
                 a.data(), expected_body_accelerations.data(), expected_frame_accelerations.data());
             articulus::forward_frame_accelerations(model, reference_workspace, q.data(), v.data(),
                 a.data(), expected_world_body_accelerations.data(),
-                expected_world_frame_accelerations.data(), articulus::ReferenceFrame::World);
+                expected_world_frame_accelerations.data(),
+                articulus::ReferenceFrame::LocalWorldAligned);
             std::vector<T> expected_tau(static_cast<std::size_t>(nv));
             std::vector<T> expected_a(static_cast<std::size_t>(nv));
             articulus::rnea(model, reference_workspace, q.data(), v.data(), a.data(),
@@ -208,7 +209,7 @@ namespace
             std::vector<T> expected_body_jacobian(static_cast<std::size_t>(6) * nv);
             std::vector<T> expected_frame_jacobian(static_cast<std::size_t>(6) * nv);
             articulus::body_jacobian(model, reference_workspace, q.data(), target_body,
-                expected_body_jacobian.data(), articulus::ReferenceFrame::World);
+                expected_body_jacobian.data(), articulus::ReferenceFrame::LocalWorldAligned);
             articulus::frame_jacobian(model, reference_workspace, q.data(), target_frame,
                 expected_frame_jacobian.data(), articulus::ReferenceFrame::Local);
 

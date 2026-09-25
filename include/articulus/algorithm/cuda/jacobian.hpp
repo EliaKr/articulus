@@ -1,6 +1,8 @@
 #pragma once
 
+// clang-format off
 /** @file jacobian.hpp @brief CUDA batch body/frame Jacobian entry points. */
+// clang-format on
 
 #include <articulus/batch/cuda/batch.hpp>
 

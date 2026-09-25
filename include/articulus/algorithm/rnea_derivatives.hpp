@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file rnea_derivatives.hpp
  * @brief Analytical derivatives of recursive Newton--Euler inverse dynamics.
@@ -10,6 +11,7 @@
  *
  * @guide{Section "Analytical derivatives"}
  */
+// clang-format on
 
 #include <articulus/algorithm/derivative_workspace.hpp>
 #include <articulus/algorithm/detail/core/rnea_derivatives.hpp>
@@ -61,6 +63,7 @@ namespace articulus
 
     } // namespace detail
 
+    // clang-format off
     /**
      * @brief Compute analytical @f$\partial\tau/\partial q@f$ and @f$\partial\tau/\partial v@f$.
      *
@@ -137,6 +140,7 @@ namespace articulus
      * @see aba_derivatives, mass_matrix_inverse, crba
      * @guide{Section "Analytical derivatives"}
      */
+    // clang-format on
     template <class T>
     void rnea_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
@@ -157,9 +161,11 @@ namespace articulus
             model, workspace, derivatives, q, v, a, external_forces, dtau_dq, dtau_dv);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `rnea_derivatives(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void rnea_derivatives(const Model<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
@@ -180,10 +186,12 @@ namespace articulus
             model.view(), workspace, derivatives, q, v, a, external_forces, dtau_dq, dtau_dv);
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief Convenience overload without external forces (`external_forces = nullptr`).
      */
+    // clang-format on
     template <class T>
     void rnea_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a, T* dtau_dq,
@@ -193,9 +201,11 @@ namespace articulus
             static_cast<const SpatialForce<T>*>(nullptr), dtau_dq, dtau_dv);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `rnea_derivatives(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void rnea_derivatives(const Model<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a, T* dtau_dq,

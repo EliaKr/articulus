@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file rnea_derivatives.hpp
  * @brief CUDA batch analytical RNEA derivatives.
@@ -9,12 +10,14 @@
  * allocated (zero-initialized) on the first call.
  * @see articulus::rnea_derivatives
  */
+// clang-format on
 
 #include <articulus/batch/cuda/batch.hpp>
 
 namespace articulus::cuda
 {
 
+    // clang-format off
     /**
      * @brief Compute dense @f$\partial\tau/\partial q@f$ and @f$\partial\tau/\partial v@f$ for
      * every environment.
@@ -31,6 +34,7 @@ namespace articulus::cuda
      * @hint The exact identity @f$(\partial\tau/\partial
      * v)\,v=2(\mathrm{RNEA}(q,v,a)-\mathrm{RNEA}(q,0,a))@f$ is a handy test.
      */
+    // clang-format on
     template <class T> inline void rnea_derivatives(const DeviceModel<T>& model, Batch<T>& batch)
     {
         rnea_derivatives(model, batch, nullptr);

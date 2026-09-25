@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file articulus.hpp
  * @brief Umbrella header for the dependency-light Articulus core API.
@@ -9,6 +10,7 @@
  * algorithms. Optional URDF, SIMD, and CUDA entry points have additional
  * headers and build targets; see the developer guide for their boundaries.
  */
+// clang-format on
 
 #include <articulus/algorithm/aba.hpp>
 #include <articulus/algorithm/configuration.hpp>

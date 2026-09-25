@@ -1,9 +1,11 @@
 #pragma once
 
+// clang-format off
 /**
  * @file constants.hpp
  * @brief Scalar-type-dependent numerical tolerances and constants.
  */
+// clang-format on
 
 #include <articulus/config.hpp>
 
@@ -25,6 +27,7 @@ namespace articulus::math
 
     } // namespace detail
 
+    // clang-format off
     /**
      * @brief Shared numerical policy for a scalar type.
      *
@@ -50,6 +53,7 @@ namespace articulus::math
  * @f$h\approx\epsilon^{1/3}@f$ (about @f$6\cdot10^{-6}@f$ in double), while the derivative tests use
  * the default step with a correspondingly loose tolerance (@f$\sim10^{-5}@f$).
   */
+    // clang-format on
     template <class T> struct constants
     {
         static constexpr T pi = static_cast<T>(3.141592653589793238462643383279502884L);

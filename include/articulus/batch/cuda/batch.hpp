@@ -1,9 +1,11 @@
 #pragma once
 
+// clang-format off
 /**
  * @file batch.hpp
  * @brief CUDA-resident model, state, workspace, and launch configuration.
  */
+// clang-format on
 
 #include <articulus/algorithm/detail/subtree_columns.hpp>
 #include <articulus/batch/batch.hpp>
@@ -21,12 +23,14 @@
 namespace articulus::cuda
 {
 
+    // clang-format off
     /**
      * @brief CUDA block-size policy for batched articulated kernels.
      *
      * Use `automatic_config()` or zero for occupancy-based selection, or set a
      * positive device-supported block size explicitly.
      */
+    // clang-format on
     struct LaunchConfig
     {
         // A value of zero requests CUDA occupancy-based selection.
@@ -178,6 +182,7 @@ namespace articulus::cuda
 
     } // namespace detail
 
+    // clang-format off
     /**
      * @brief Device-owned copy of static model topology and numerical metadata.
      *
@@ -185,6 +190,7 @@ namespace articulus::cuda
      * owning host `Model` alive while using its views and construct one device
      * model per scalar type/model needed by CUDA batches.
      */
+    // clang-format on
     template <class T> class DeviceModel
     {
     public:
@@ -331,6 +337,7 @@ namespace articulus::cuda
         ModelView<T> view_ { };
     };
 
+    // clang-format off
     /**
      * @brief CUDA-resident state and reusable scratch for independent robots.
      *
@@ -338,6 +345,7 @@ namespace articulus::cuda
      * `BatchState` and SIMD. Algorithm calls enqueue work on a supplied CUDA
      * stream; synchronize before reading host downloads or device results.
      */
+    // clang-format on
     template <class T> class Batch
     {
     public:
@@ -790,8 +798,9 @@ namespace articulus::cuda
         }
 
         // Host output is body-major: values[body * batch_size + environment].
-        // Workspace motion is local by default. World converts the axes while
-        // retaining the body's origin, matching the CPU ReferenceFrame API.
+        // Workspace motion is local by default. LocalWorldAligned converts the axes while
+        // retaining the body's origin; World also moves the reference point to the world origin,
+        // matching the CPU ReferenceFrame API.
         void download_body_velocities(std::vector<SpatialMotion<T>>& output,
             ReferenceFrame reference = ReferenceFrame::Local) const
         {
@@ -1213,7 +1222,7 @@ namespace articulus::cuda
             if (!valid) {
                 throw std::logic_error(std::string("No batched ") + label + " have been computed");
             }
-            if (reference == ReferenceFrame::World && !body_poses_valid_) {
+            if (reference != ReferenceFrame::Local && !body_poses_valid_) {
                 throw std::logic_error("Body poses must be computed before world-frame output");
             }
 #endif
@@ -1230,8 +1239,7 @@ namespace articulus::cuda
                 cudaMemcpy(poses.data(), pose_, count * sizeof(SE3<T>), cudaMemcpyDeviceToHost),
                 "cudaMemcpy body poses D2H");
             for (std::size_t index = 0; index < count; ++index) {
-                output[index] = { poses[index].rotation.act(local[index].angular),
-                    poses[index].rotation.act(local[index].linear) };
+                output[index] = articulus::express_motion(local[index], poses[index], reference);
             }
         }
 
@@ -1258,7 +1266,7 @@ namespace articulus::cuda
             if (!valid) {
                 throw std::logic_error(std::string("No batched ") + label + " have been computed");
             }
-            if (reference == ReferenceFrame::World && !body_poses_valid_) {
+            if (reference != ReferenceFrame::Local && !body_poses_valid_) {
                 throw std::logic_error("Body poses must be computed before world-frame output");
             }
 #endif
@@ -1282,8 +1290,7 @@ namespace articulus::cuda
                 const SE3<T> frame_pose
                     = body_poses[static_cast<std::size_t>(parent) * batch_size_ + env]
                     * frame_descriptors_[frame].Xframe.to_pose();
-                output[index] = { frame_pose.rotation.act(local[index].angular),
-                    frame_pose.rotation.act(local[index].linear) };
+                output[index] = articulus::express_motion(local[index], frame_pose, reference);
             }
         }
 
@@ -1310,7 +1317,7 @@ namespace articulus::cuda
             if (!all_valid && !target_valid) {
                 throw std::logic_error(std::string("No batched ") + label + " has been computed");
             }
-            if (reference == ReferenceFrame::World && !body_poses_valid_) {
+            if (reference != ReferenceFrame::Local && !body_poses_valid_) {
                 throw std::logic_error("Body poses must be computed before world-frame output");
             }
 #endif
@@ -1333,9 +1340,8 @@ namespace articulus::cuda
                 "cudaMemcpy target frame body poses D2H");
             const SE3<T> frame_transform = frame_descriptors_[frame].Xframe.to_pose();
             for (std::size_t environment = 0; environment < count; ++environment) {
-                const SO3<T> rotation = body_poses[environment].rotation * frame_transform.rotation;
-                output[environment] = { rotation.act(output[environment].angular),
-                    rotation.act(output[environment].linear) };
+                output[environment] = articulus::express_motion(
+                    output[environment], body_poses[environment] * frame_transform, reference);
             }
         }
 

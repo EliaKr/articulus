@@ -93,9 +93,9 @@ namespace articulus_test::simd_axis_specialization
         std::vector<T> jacobian_a(static_cast<std::size_t>(6) * nv * batch_size);
         std::vector<T> jacobian_g(static_cast<std::size_t>(6) * nv * batch_size);
         articulus::simd::body_jacobian(aligned, aligned_batch, bodies - 1, jacobian_a.data(),
-            articulus::ReferenceFrame::World);
+            articulus::ReferenceFrame::LocalWorldAligned);
         articulus::simd::body_jacobian(general, general_batch, bodies - 1, jacobian_g.data(),
-            articulus::ReferenceFrame::World);
+            articulus::ReferenceFrame::LocalWorldAligned);
         for (std::size_t index = 0; index < jacobian_a.size(); ++index) {
             expect_near(jacobian_a[index], jacobian_g[index], tolerance,
                 "SIMD axis-aligned Jacobian matches the general path");

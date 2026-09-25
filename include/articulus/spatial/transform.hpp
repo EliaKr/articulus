@@ -5,6 +5,7 @@
 namespace articulus
 {
 
+    // clang-format off
     /**
      * @brief Classifies a rotation axis that lies exactly along a coordinate axis.
      *
@@ -13,6 +14,7 @@ namespace articulus
      * formula and most of the @f$3\times3@f$ product in the kinematics hot path. Any other axis is
      * `Generic`.
      */
+    // clang-format on
     enum class AxisKind : unsigned char
     {
         Generic,
@@ -36,6 +38,7 @@ namespace articulus
         return AxisKind::Generic;
     }
 
+    // clang-format off
     /**
      * @brief Featherstone spatial motion transform from parent coordinates to child coordinates.
      *
@@ -64,24 +67,30 @@ namespace articulus
      * @hint Never infer the direction from a variable name: `X.apply_motion(v)` maps
      * *parent* motion into the *child* frame; `apply_motion_to_parent` is its inverse.
      */
+    // clang-format on
     template <class T> struct SpatialTransform
     {
         Mat3<T> E = Mat3<T>::identity();
         Vec3<T> r { };
 
+        // clang-format off
         /** @brief The identity transform (@f$E=\mathbf 1@f$, @f$r=0@f$). */
+        // clang-format on
         ARTICULUS_HD static SpatialTransform identity() { return { }; }
 
+        // clang-format off
         /**
          * @brief Build the motion transform from a child-to-parent pose @f${}^{P}T_C@f$.
          *
          * @math @f$E={}^{P}R_C^{\mathsf T}={}^{C}R_P@f$, @f$r={}^{P}t_C@f$.
          */
+        // clang-format on
         ARTICULUS_HD static SpatialTransform from_pose(const SE3<T>& child_to_parent)
         {
             return { child_to_parent.rotation.matrix().transpose(), child_to_parent.translation };
         }
 
+        // clang-format off
         /**
          * @brief Compose a fixed placement with a joint pose: the joint's `Xup`.
          *
@@ -89,6 +98,7 @@ namespace articulus
          * @f$r=r^{\mathrm{tree}}+(E^{\mathrm{tree}})^{\mathsf T}t_J@f$. Avoids building an intermediate
          * `SE3` only to transpose its rotation again.
          */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE static SpatialTransform compose(
             const SpatialTransform& Xtree, const SE3<T>& motion)
         {
@@ -96,6 +106,7 @@ namespace articulus
                 Xtree.r + Xtree.E.transpose() * motion.translation };
         }
 
+        // clang-format off
         /**
          * @brief `compose(Xtree, SE3{R, 0})` for a rotation about a principal axis, without building @f$R@f$.
          *
@@ -107,6 +118,7 @@ namespace articulus
          * Uses the structural zeros of @f$R@f$: 12 products instead of 27, no general axis-angle
          * formula, and an exactly unit diagonal entry. `T` may be a scalar or a SIMD pack.
          */
+        // clang-format on
         template <AxisKind Kind>
         ARTICULUS_HD ARTICULUS_FORCEINLINE static SpatialTransform compose_axis_rotation(
             const SpatialTransform& Xtree, T sine, T cosine)
@@ -134,29 +146,35 @@ namespace articulus
             }
         }
 
+        // clang-format off
         /**
          * @brief Compose two motion transforms: the result applies `inner` first, then `outer`.
          *
          * @math @f$E=E_oE_i@f$, @f$r=r_i+E_i^{\mathsf T}r_o@f$ (used to build world transforms
          * @f${}^{i}X_W={}^{i}X_{p(i)}\,{}^{p(i)}X_W@f$).
          */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE static SpatialTransform compose(
             const SpatialTransform& outer, const SpatialTransform& inner)
         {
             return { outer.E * inner.E, inner.r + inner.E.transpose() * outer.r };
         }
 
+        // clang-format off
         /** @brief Convert back to the child-to-parent pose @f${}^{P}T_C=(E^{\mathsf T},r)@f$. */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE SE3<T> to_pose() const
         {
             return { SO3<T>(E.transpose()), r };
         }
 
+        // clang-format off
         /**
          * @brief Map a parent-frame motion to the child frame, @f${}^{C}V={}^{C}X_P\,{}^{P}V@f$.
          *
          * @math @f$\omega_C=E\omega_P@f$, @f$v_C=E(v_P-r\times\omega_P)@f$ (moves the reference point to the child origin).
          */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialMotion<T> apply_motion(
             const SpatialMotion<T>& parent_motion) const
         {
@@ -166,12 +184,14 @@ namespace articulus
             };
         }
 
+        // clang-format off
         /**
          * @brief Inverse of `apply_motion`: a child-frame motion expressed in the parent frame.
          *
          * @math @f$\omega_P=E^{\mathsf T}\omega_C@f$, @f$v_P=E^{\mathsf T}v_C+r\times\omega_P@f$.
          * Used to map body quantities to world axes at the world origin (the world Plücker representation).
          */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialMotion<T> apply_motion_to_parent(
             const SpatialMotion<T>& child_motion) const
         {
@@ -180,12 +200,14 @@ namespace articulus
             return { angular, Et * child_motion.linear + r.cross(angular) };
         }
 
+        // clang-format off
         /**
          * @brief Map a child-frame wrench to the parent frame, @f${}^{P}F=({}^{C}X_P)^{\mathsf T}\,{}^{C}F@f$.
          *
          * @math @f$f_P=E^{\mathsf T}f_C@f$, @f$n_P=E^{\mathsf T}n_C+r\times f_P@f$. Power-preserving: the joint
          * power computed from the child wrench equals the one computed from the transformed wrench.
          */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> apply_force_to_parent(
             const SpatialForce<T>& child_force) const
         {

@@ -11,6 +11,7 @@
 namespace articulus
 {
 
+    // clang-format off
     /**
      * @brief Host state container shared by SIMD and CUDA batch workflows.
      *
@@ -18,6 +19,7 @@ namespace articulus
      * `value[coordinate * batch_size + environment]`. `q` has `nq`
      * coordinates per environment; `v`, `a`, and `tau` have `nv`.
      */
+    // clang-format on
     template <class T> struct BatchState
     {
         int batch_size { };
@@ -28,7 +30,9 @@ namespace articulus
         std::vector<T> a;
         std::vector<T> tau;
 
+        // clang-format off
         /** @brief Allocate and initialize all environments at neutral state. */
+        // clang-format on
         BatchState(const Model<T>& model, int batch_size_) :
             batch_size(checked_batch_size(batch_size_)),
             nq(model.nq()),
@@ -57,7 +61,9 @@ namespace articulus
         const T* a_at(int dof) const { return data_at(a, dof, nv, "a"); }
         const T* tau_at(int dof) const { return data_at(tau, dof, nv, "tau"); }
 
+        // clang-format off
         /** @brief Check dimensions and vector lengths independently of build flags. */
+        // clang-format on
         void validate() const
         {
             if (batch_size < 0 || nq < 0 || nv < 0) {

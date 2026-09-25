@@ -552,6 +552,7 @@ if(ARTICULUS_BUILD_TESTS)
             if(ARTICULUS_PINOCCHIO_TARGET)
                 add_executable(articulus_pinocchio_tests
                     tests/pinocchio/main.cpp
+                    tests/pinocchio/configuration_tests.cpp
                     tests/pinocchio/dynamics_tests.cpp
                     tests/pinocchio/kinematics_tests.cpp
                     tests/pinocchio/manifold_tests.cpp)

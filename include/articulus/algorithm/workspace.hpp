@@ -12,6 +12,7 @@
 namespace articulus
 {
 
+    // clang-format off
     /**
      * @brief Reusable scratch and cached results for one articulated model.
      *
@@ -28,6 +29,7 @@ namespace articulus
      *
      * @tparam T Scalar type, normally `float` or `double`.
      */
+    // clang-format on
     template <class T> struct Workspace
     {
         int njoints { };
@@ -103,7 +105,9 @@ namespace articulus
         std::vector<int> ancestor_column_offset;
         std::vector<int> ancestor_columns;
 
+        // clang-format off
         /** @brief Allocate all reusable storage sized for `model`. */
+        // clang-format on
         explicit Workspace(const Model<T>& model) :
             njoints(model.num_bodies()),
             nv(model.nv()),
@@ -136,7 +140,9 @@ namespace articulus
             minv_world_udinv.resize(static_cast<std::size_t>(nv));
         }
 
+        // clang-format off
         /** @brief Return the model this workspace was constructed for. */
+        // clang-format on
         const Model<T>& model() const { return *model_; }
 
         SpatialForce<T>* crba_subtree_force_data() { return crba_subtree_force.data(); }
@@ -164,13 +170,21 @@ namespace articulus
         const int* ancestor_column_offset_data() const { return ancestor_column_offset.data(); }
         const int* ancestor_columns_data() const { return ancestor_columns.data(); }
 
+        // clang-format off
         /** @brief Whether the body pose cache is valid for the current state. */
+        // clang-format on
         bool has_body_poses() const { return body_poses_valid_; }
+        // clang-format off
         /** @brief Whether the body velocity cache is valid for the current state. */
+        // clang-format on
         bool has_body_velocities() const { return body_velocities_valid_; }
+        // clang-format off
         /** @brief Whether the body acceleration cache is valid for the current state. */
+        // clang-format on
         bool has_body_accelerations() const { return body_accelerations_valid_; }
+        // clang-format off
         /** @brief Whether the compact joint Jacobian cache is valid. */
+        // clang-format on
         bool has_jacobians() const { return joint_jacobians_valid_; }
 
         void mark_body_poses()
@@ -197,7 +211,9 @@ namespace articulus
             invalidate_jacobians();
         }
 
+        // clang-format off
         /** @brief Invalidate body poses, motions, accelerations, and Jacobians. */
+        // clang-format on
         void invalidate_body_state()
         {
             body_poses_valid_ = false;

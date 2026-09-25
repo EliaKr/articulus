@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file aba.hpp
  * @brief CUDA batch articulated-body forward dynamics.
@@ -9,12 +10,14 @@
  * non-positive joint-space inertia then gets NaN accelerations. Nothing is thrown from device code.
  * @see articulus::aba
  */
+// clang-format on
 
 #include <articulus/batch/cuda/batch.hpp>
 
 namespace articulus::cuda
 {
 
+    // clang-format off
     /**
      * @brief Compute @f$a=\mathrm{ABA}(q,v,\tau)@f$ for every environment in `batch`.
      *
@@ -27,6 +30,7 @@ namespace articulus::cuda
      * @impl One thread per robot, asynchronous on the batch stream.
      * @complexity @f$O(N_b)@f$ per robot plus @f$O(n_{v,j}^3)@f$ per joint block.
      */
+    // clang-format on
     template <class T> inline void aba(const DeviceModel<T>& model, Batch<T>& batch)
     {
         aba(model, batch, nullptr);

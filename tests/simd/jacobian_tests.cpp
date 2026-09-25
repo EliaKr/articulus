@@ -133,11 +133,11 @@ namespace articulus_test::simd_jacobian
             articulus::body_jacobian(model, scalar_workspace, q_lane.data(), target_body,
                 body_local.data(), articulus::ReferenceFrame::Local);
             articulus::body_jacobian(model, scalar_workspace, q_lane.data(), target_body,
-                body_world.data(), articulus::ReferenceFrame::World);
+                body_world.data(), articulus::ReferenceFrame::LocalWorldAligned);
             articulus::frame_jacobian(model, scalar_workspace, q_lane.data(), target_frame,
                 frame_local.data(), articulus::ReferenceFrame::Local);
             articulus::frame_jacobian(model, scalar_workspace, q_lane.data(), target_frame,
-                frame_world.data(), articulus::ReferenceFrame::World);
+                frame_world.data(), articulus::ReferenceFrame::LocalWorldAligned);
             for (int column = 0; column < 6 * nv; ++column) {
                 expected_body_local[static_cast<std::size_t>(column) * batch_size + robot]
                     = body_local[column];
@@ -158,7 +158,7 @@ namespace articulus_test::simd_jacobian
             "SIMD local body Jacobian mismatch");
 
         articulus::simd::body_jacobian(model, workspace, q.data(), target_body, actual.data(),
-            articulus::ReferenceFrame::World);
+            articulus::ReferenceFrame::LocalWorldAligned);
         expect_batch_jacobian_near(actual, expected_body_world, batch_size, tolerance,
             "SIMD world body Jacobian mismatch");
 
@@ -168,7 +168,7 @@ namespace articulus_test::simd_jacobian
             "SIMD local frame Jacobian mismatch");
 
         articulus::simd::frame_jacobian(model, workspace, q.data(), target_frame, actual.data(),
-            articulus::ReferenceFrame::World);
+            articulus::ReferenceFrame::LocalWorldAligned);
         expect_batch_jacobian_near(actual, expected_frame_world, batch_size, tolerance,
             "SIMD world frame Jacobian mismatch");
 
@@ -204,7 +204,7 @@ namespace articulus_test::simd_jacobian
         articulus::simd::BatchView<T, Width> view(model, workspace, state);
         std::vector<T> actual(static_cast<std::size_t>(6) * model.nv() * batch_size);
         articulus::simd::body_jacobian(
-            model, view, 3, actual.data(), articulus::ReferenceFrame::World);
+            model, view, 3, actual.data(), articulus::ReferenceFrame::LocalWorldAligned);
         expect_finite(actual, "SIMD BatchView Jacobian is not finite");
 
         articulus::simd::Batch<T, Width> batch(model, batch_size, 2);

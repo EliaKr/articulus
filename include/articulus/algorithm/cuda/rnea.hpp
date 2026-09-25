@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file rnea.hpp
  * @brief CUDA batch inverse dynamics.
@@ -8,12 +9,14 @@
  * for every robot on the device; the equations are those of `articulus::rnea`.
  * @see articulus::rnea
  */
+// clang-format on
 
 #include <articulus/batch/cuda/batch.hpp>
 
 namespace articulus::cuda
 {
 
+    // clang-format off
     /**
      * @brief Compute @f$\tau=\mathrm{RNEA}(q,v,a)@f$ for every environment in `batch`.
      *
@@ -26,6 +29,7 @@ namespace articulus::cuda
      * @impl One thread per robot; see `articulus::cuda::Batch`. Asynchronous on the batch stream.
      * @complexity @f$O(N_b)@f$ per robot, @f$N_b@f$ bodies.
      */
+    // clang-format on
     template <class T> inline void rnea(const DeviceModel<T>& model, Batch<T>& batch)
     {
         rnea(model, batch, nullptr);

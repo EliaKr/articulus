@@ -1,9 +1,11 @@
 #pragma once
 
+// clang-format off
 /**
  * @file workspace.hpp
  * @brief Packed CPU SIMD workspace and its reusable execution storage.
  */
+// clang-format on
 
 #include <articulus/algorithm/detail/subtree_columns.hpp>
 #include <articulus/model/model.hpp>
@@ -203,6 +205,7 @@ namespace articulus::simd::detail
 namespace articulus::simd
 {
 
+    // clang-format off
     /**
      * @brief Reusable packed CPU workspace for independent robot environments.
      *
@@ -214,6 +217,7 @@ namespace articulus::simd
      * @tparam T Underlying scalar type.
      * @tparam Width Number of lanes in one packed group.
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>> class Workspace
     {
     public:
@@ -711,12 +715,9 @@ namespace articulus::simd
             const int packed_robot = robot / Width;
             const int lane = robot % Width;
             const auto& packed = motions[body_index(body, packed_robot)];
-            if (reference == ReferenceFrame::World) {
-                const auto& pose = pose_[body_index(body, packed_robot)];
-                return unpack_motion(
-                    { pose.rotation.act(packed.angular), pose.rotation.act(packed.linear) }, lane);
-            }
-            return unpack_motion(packed, lane);
+            return unpack_motion(
+                articulus::express_motion(packed, pose_[body_index(body, packed_robot)], reference),
+                lane);
         }
 
         SpatialMotion<T> express_frame_motion(const std::vector<SpatialMotion<pack_type>>& motions,
@@ -731,13 +732,12 @@ namespace articulus::simd
             const int packed_robot = robot / Width;
             const int lane = robot % Width;
             const auto& packed = motions[frame_index(frame, packed_robot)];
-            if (reference == ReferenceFrame::World) {
+            if (reference != ReferenceFrame::Local) {
                 const int body = model_->frames()[frame].parent_body;
                 const auto& body_pose = pose_[body_index(body, packed_robot)];
                 const auto& frame_pose = frame_transform_[static_cast<std::size_t>(frame)];
-                const SO3<pack_type> rotation = body_pose.rotation * frame_pose.rotation;
                 return unpack_motion(
-                    { rotation.act(packed.angular), rotation.act(packed.linear) }, lane);
+                    articulus::express_motion(packed, body_pose * frame_pose, reference), lane);
             }
             return unpack_motion(packed, lane);
         }

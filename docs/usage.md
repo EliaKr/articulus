@@ -269,7 +269,7 @@ const articulus::SpatialMotion<double> tool_velocity
 articulus::forward_accelerations(model, workspace, q, v, a);
 const articulus::SpatialMotion<double> tool_acceleration
     = articulus::frame_acceleration(model, workspace, tool_frame,
-        articulus::ReferenceFrame::World);
+        articulus::ReferenceFrame::LocalWorldAligned);
 ```
 
 These target-specific accessors transform only the requested frame from the
@@ -414,7 +414,7 @@ std::vector<articulus::SpatialMotion<float>> frame_velocities(
 
 articulus::simd::forward_frame_velocities(model, batch,
     body_velocities.data(), frame_velocities.data(),
-    articulus::ReferenceFrame::World);
+    articulus::ReferenceFrame::LocalWorldAligned);
 
 std::vector<articulus::SpatialMotion<float>> body_accelerations(
     static_cast<std::size_t>(model.num_bodies()) * robots);
@@ -438,7 +438,7 @@ the selected frame:
 std::vector<articulus::SpatialMotion<float>> tool_velocity(robots);
 articulus::simd::forward_velocities(model, batch);
 articulus::simd::frame_velocity(
-    model, batch, tool_frame, tool_velocity.data(), articulus::ReferenceFrame::World);
+    model, batch, tool_frame, tool_velocity.data(), articulus::ReferenceFrame::LocalWorldAligned);
 
 std::vector<articulus::SpatialMotion<float>> tool_acceleration(robots);
 articulus::simd::forward_accelerations(model, batch);
@@ -519,9 +519,9 @@ std::vector<articulus::SpatialMotion<T>> body_accelerations(
 std::vector<articulus::SpatialMotion<T>> frame_accelerations(
     static_cast<std::size_t>(model.num_frames()) * robots);
 batch.download_body_accelerations(body_accelerations,
-    articulus::ReferenceFrame::World);
+    articulus::ReferenceFrame::LocalWorldAligned);
 batch.download_frame_accelerations(frame_accelerations,
-    articulus::ReferenceFrame::World);
+    articulus::ReferenceFrame::LocalWorldAligned);
 ```
 
 For a single target frame, the CUDA path provides the same scope without
@@ -536,16 +536,16 @@ batch.download_frame_velocity(tool_frame, tool_velocity);
 
 articulus::cuda::forward_accelerations(device_model, batch);
 articulus::cuda::frame_acceleration(
-    device_model, batch, tool_frame, articulus::ReferenceFrame::World);
+    device_model, batch, tool_frame, articulus::ReferenceFrame::LocalWorldAligned);
 cudaDeviceSynchronize();
 std::vector<articulus::SpatialMotion<T>> tool_acceleration(robots);
 batch.download_frame_acceleration(
-    tool_frame, tool_acceleration, articulus::ReferenceFrame::World);
+    tool_frame, tool_acceleration, articulus::ReferenceFrame::LocalWorldAligned);
 ```
 
-Local target downloads copy one frame-major device slice. World target
+Local target downloads copy one frame-major device slice. LocalWorldAligned and World target
 downloads additionally copy only the selected frame's parent-body poses for
-axis conversion.
+axis (and, for World, origin) conversion.
 
 Use `forward_kinematics`, `update_frames`, `forward_velocities`, or
 `update_frame_velocities` when only the corresponding results are needed. The

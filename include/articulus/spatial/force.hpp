@@ -5,6 +5,7 @@
 namespace articulus
 {
 
+    // clang-format off
     /**
      * @brief Six-dimensional spatial force/wrench in angular-first dual order.
      *
@@ -16,6 +17,7 @@ namespace articulus
      * @f$F\cdot V=n\cdot\omega+f\cdot v@f$, which is why forces transform with the *transpose* of the
      * motion transform, and why a joint's generalized force is @f$\tau=S^{\mathsf T}F@f$.
      */
+    // clang-format on
     template <class T> struct SpatialForce
     {
         Vec3<T> torque { };
@@ -41,6 +43,7 @@ namespace articulus
         return lhs += rhs;
     }
 
+    // clang-format off
     /**
      * @brief Dual spatial cross product @f$v\times^{*}f@f$ (acts on forces).
      *
@@ -48,6 +51,7 @@ namespace articulus
      *   =-(v\times)^{\mathsf T}F . @f]
      * The momentum-rate (gyroscopic) term of Newton--Euler is @f$V\times^{*}(IV)@f$.
      */
+    // clang-format on
     template <class T>
     ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialForce<T> cross_force(
         const SpatialMotion<T>& v, const SpatialForce<T>& f)

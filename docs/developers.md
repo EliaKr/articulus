@@ -301,9 +301,11 @@ Jacobian is $6\times n_v$, column-major: rows 0--2 are angular and rows
 row-major.
 
 `ReferenceFrame::Local` means axes and components are expressed in the target
-body/frame coordinates. `ReferenceFrame::World` rotates the components to
-world axes while keeping the value at the target origin. It does not move a
-linear velocity or acceleration to the world origin.
+body/frame coordinates. `ReferenceFrame::LocalWorldAligned` rotates the components to
+world axes while keeping the value at the target origin. `ReferenceFrame::World` also moves
+the value to the world origin: with target pose $(R,p)$ the linear part becomes
+$Rv + p\times R\omega$, the velocity (or acceleration) of the target-fixed point currently at
+the world origin. For Jacobians, `World` columns are the world-origin joint columns.
 
 ### 5.2 Manifolds and trivialization
 

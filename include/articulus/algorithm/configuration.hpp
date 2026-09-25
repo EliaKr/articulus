@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file configuration.hpp
  * @brief Whole-model manifold configuration operations.
@@ -39,6 +40,7 @@
  *
  * @guide{Sections "The rotation and rigid-motion manifolds" and "Configuration and manifold algorithms"}
  */
+// clang-format on
 
 #include <articulus/algorithm/detail/configuration_context.hpp>
 #include <articulus/detail/validation.hpp>
@@ -244,6 +246,7 @@ namespace articulus
 
     } // namespace detail
 
+    // clang-format off
     /**
      * @brief Integrate every joint by @f$v\,dt@f$ in its tangent space.
      *
@@ -270,6 +273,7 @@ namespace articulus
      * @hint This is the operation to use for a simulator's semi-implicit Euler step:
      * `v += a * dt; integrate(q, v, dt, q)`.
      */
+    // clang-format on
     template <class T>
     ARTICULUS_HD void integrate(const ModelView<T>& model, const T* q, const T* v, T dt, T* q_next)
     {
@@ -277,9 +281,11 @@ namespace articulus
         detail::algorithm_core::integrate_configuration(context, dt);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `integrate(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void integrate(const Model<T>& model, const T* q, const T* v, T dt, T* q_next)
     {
@@ -292,6 +298,7 @@ namespace articulus
         integrate(model.view(), q, v, dt, q_next);
     }
 
+    // clang-format off
     /**
      * @brief Interpolate along the manifold geodesic from `q_from` to `q_to`.
      *
@@ -301,6 +308,7 @@ namespace articulus
      * geodesic of the right-invariant metric; for Euclidean joints this is the affine
      * interpolation @f$(1-\alpha)q_0+\alpha q_1@f$.
      */
+    // clang-format on
     template <class T>
     ARTICULUS_HD void interpolate(
         const ModelView<T>& model, const T* q_from, const T* q_to, T alpha, T* q_interpolated)
@@ -310,9 +318,11 @@ namespace articulus
         detail::algorithm_core::interpolate_configuration(context, alpha);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `interpolate(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void interpolate(
         const Model<T>& model, const T* q_from, const T* q_to, T alpha, T* q_interpolated)
@@ -326,6 +336,7 @@ namespace articulus
         interpolate(model.view(), q_from, q_to, alpha, q_interpolated);
     }
 
+    // clang-format off
     /**
      * @brief Return the shortest/local tangent taking `q_from` to `q_to`.
      *
@@ -336,6 +347,7 @@ namespace articulus
      * @hint Near a rotation of @f$\pi@f$ the shortest tangent is not unique and jumps; this is
      * inherent to the manifold, not a numerical defect.
      */
+    // clang-format on
     template <class T>
     ARTICULUS_HD void difference(const ModelView<T>& model, const T* q_from, const T* q_to, T* v)
     {
@@ -344,9 +356,11 @@ namespace articulus
         detail::algorithm_core::difference_configuration(context);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `difference(model.view(), ...)`.
      */
+    // clang-format on
     template <class T> void difference(const Model<T>& model, const T* q_from, const T* q_to, T* v)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -357,12 +371,14 @@ namespace articulus
         difference(model.view(), q_from, q_to, v);
     }
 
+    // clang-format off
     /**
      * @brief Return the norm of the concatenated manifold difference.
      *
      * @math @f$d(q_1,q_2)=\|q_1\ominus q_2\|_2@f$ over the concatenated tangent vector (symmetric for
      * this metric).
      */
+    // clang-format on
     template <class T>
     ARTICULUS_HD T distance(const ModelView<T>& model, const T* q_from, const T* q_to)
     {
@@ -371,9 +387,11 @@ namespace articulus
         return detail::algorithm_core::distance_configuration(context);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `distance(model.view(), ...)`.
      */
+    // clang-format on
     template <class T> T distance(const Model<T>& model, const T* q_from, const T* q_to)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -383,6 +401,7 @@ namespace articulus
         return distance(model.view(), q_from, q_to);
     }
 
+    // clang-format off
     /**
      * @brief Initialize an admissible neutral configuration.
      *
@@ -394,6 +413,7 @@ namespace articulus
      * @hint "Neutral" is **not** a standing pose: for a robot with wide limits (a humanoid's
      * hip) the midpoint can be far from the zero posture. Build named poses explicitly.
      */
+    // clang-format on
     template <class T> ARTICULUS_HD void neutral(const ModelView<T>& model, T* q)
     {
         detail::ConfigurationContext<T> context { model, nullptr, nullptr, nullptr, nullptr, q,
@@ -401,9 +421,11 @@ namespace articulus
         detail::algorithm_core::neutral_configuration(context);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `neutral(model.view(), ...)`.
      */
+    // clang-format on
     template <class T> void neutral(const Model<T>& model, T* q)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -412,6 +434,7 @@ namespace articulus
         neutral(model.view(), q);
     }
 
+    // clang-format off
     /**
      * @brief Initialize the zero/identity state, ignoring position limits.
      *
@@ -421,6 +444,7 @@ namespace articulus
      * @math Scalar joints: @f$0@f$; SO(3)/SE(3): quaternion @f$(1,0,0,0)@f$ and zero translation;
      * SE(2): @f$(0,0,0)@f$.
      */
+    // clang-format on
     template <class T> ARTICULUS_HD void zero(const ModelView<T>& model, T* q)
     {
         detail::ConfigurationContext<T> context { model, nullptr, nullptr, nullptr, nullptr, q,
@@ -428,9 +452,11 @@ namespace articulus
         detail::algorithm_core::zero_configuration(context);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `zero(model.view(), ...)`.
      */
+    // clang-format on
     template <class T> void zero(const Model<T>& model, T* q)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -439,6 +465,7 @@ namespace articulus
         zero(model.view(), q);
     }
 
+    // clang-format off
     /**
      * @brief Sample a valid configuration using a caller-supplied generator.
      *
@@ -456,6 +483,7 @@ namespace articulus
      * independent normals). The sequence depends only on the generator state, and the batched
      * samplers use the same stream so scalar and SIMD results agree.
      */
+    // clang-format on
     template <class T, class Generator>
     void random_configuration(
         const ModelView<T>& model, Generator& generator, T* q, T unbounded_range = T(1))
@@ -476,9 +504,11 @@ namespace articulus
             });
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `random_configuration(model.view(), ...)`.
      */
+    // clang-format on
     template <class T, class Generator>
     void random_configuration(
         const Model<T>& model, Generator& generator, T* q, T unbounded_range = T(1))
@@ -489,6 +519,7 @@ namespace articulus
         random_configuration(model.view(), generator, q, unbounded_range);
     }
 
+    // clang-format off
     /**
      * @brief Check finite values, scalar limits, and manifold representation.
      *
@@ -498,6 +529,7 @@ namespace articulus
      * angles in @f$[-\pi,\pi]@f$, and quaternions of unit norm within `tolerance`.
      * Unlike the algorithms, this predicate always runs (it is not gated by the validation macro).
      */
+    // clang-format on
     template <class T>
     bool is_configuration_valid(const ModelView<T>& model, const T* q,
         T tolerance = T(10) * math::constants<T>::sqrt_epsilon)
@@ -508,9 +540,11 @@ namespace articulus
         return detail::is_configuration_valid_strided(model, q, 1, tolerance);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `is_configuration_valid(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     bool is_configuration_valid(
         const Model<T>& model, const T* q, T tolerance = T(10) * math::constants<T>::sqrt_epsilon)

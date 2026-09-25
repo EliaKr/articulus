@@ -1,6 +1,8 @@
 #pragma once
 
+// clang-format off
 /** @file configuration.hpp @brief Packed CPU SIMD manifold configuration operations. */
+// clang-format on
 
 #include <articulus/algorithm/simd/detail/configuration_context.hpp>
 

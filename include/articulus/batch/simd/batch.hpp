@@ -1,9 +1,11 @@
 #pragma once
 
+// clang-format off
 /**
  * @file batch.hpp
  * @brief Owning and non-owning host-side CPU SIMD batch APIs.
  */
+// clang-format on
 
 #include <articulus/batch/batch.hpp>
 #include <articulus/batch/simd/workspace.hpp>
@@ -18,6 +20,7 @@
 namespace articulus::simd
 {
 
+    // clang-format off
     /**
      * @brief Non-owning host batch view over caller-provided state arrays.
      *
@@ -25,6 +28,7 @@ namespace articulus::simd
      * storage. It either owns a reusable SIMD workspace or borrows one supplied
      * by the caller. State uses the `BatchState` coordinate-major layout.
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>> class BatchView
     {
     public:
@@ -154,6 +158,7 @@ namespace articulus::simd
         }
     };
 
+    // clang-format off
     /**
      * @brief Owning host-side SIMD batch and reusable state/workspace.
      *
@@ -161,6 +166,7 @@ namespace articulus::simd
      * while keeping data resident in host memory. All SIMD algorithms reuse
      * this object's packed workspace.
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>> class Batch
     {
     public:
@@ -402,7 +408,7 @@ namespace articulus::simd
                         ? "No batched body accelerations have been computed"
                         : "No batched body velocities have been computed");
             }
-            if (expected != 0 && reference == ReferenceFrame::World
+            if (expected != 0 && reference != ReferenceFrame::Local
                 && !workspace_.has_body_poses()) {
                 throw std::logic_error("Body poses must be computed before world-frame output");
             }
@@ -435,7 +441,7 @@ namespace articulus::simd
                         ? "No batched frame accelerations have been computed"
                         : "No batched frame velocities have been computed");
             }
-            if (expected != 0 && reference == ReferenceFrame::World
+            if (expected != 0 && reference != ReferenceFrame::Local
                 && !workspace_.has_body_poses()) {
                 throw std::logic_error("Body poses must be computed before world-frame output");
             }

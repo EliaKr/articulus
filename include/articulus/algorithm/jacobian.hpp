@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file jacobian.hpp
  * @brief Body, frame, and joint-local geometric Jacobians.
@@ -20,15 +21,20 @@
  * @f[ {}^{T}J_{T,k}={}^{T}X_j\;{}^{j}S_k . @f]
  *
  * @frames
- * `ReferenceFrame::Local`: target axes and target origin. `ReferenceFrame::World`:
+ * `ReferenceFrame::Local`: target axes and target origin. `ReferenceFrame::LocalWorldAligned`:
  * world axes, **target origin** (no world-origin shift),
  * @f[
  *   {}^{W}J_{T,k}=\begin{bmatrix}{}^{W}\omega_k\\[2pt]
  *     {}^{W}v_k+({}^{W}o_j-{}^{W}o_T)\times{}^{W}\omega_k\end{bmatrix},
  * @f]
  * where @f$({}^{W}\omega_k,{}^{W}v_k)@f$ is the joint column rotated to world axes and
- * @f$o_j,o_T@f$ are the joint-body and target origins. Then
- * @f${}^{T}V_T=J_Tv@f$ holds in either mode provided the same origin and axes are
+ * @f$o_j,o_T@f$ are the joint-body and target origins. `ReferenceFrame::World`: world axes,
+ * **world origin**; the column is the joint column rotated to world axes with the linear part
+ * taken at the origin,
+ * @f[ {}^{W}J_{k}=\begin{bmatrix}{}^{W}\omega_k\\[2pt]
+ *   {}^{W}v_k+{}^{W}o_j\times{}^{W}\omega_k\end{bmatrix}, @f]
+ * which does not depend on the target. Then
+ * @f${}^{T}V_T=J_Tv@f$ holds in every mode provided the same origin and axes are
  * used for the velocity.
  *
  * @impl
@@ -48,6 +54,7 @@
  *
  * @guide{Section "Geometric Jacobians"}
  */
+// clang-format on
 
 #include <articulus/algorithm/detail/core/jacobian.hpp>
 #include <articulus/algorithm/detail/jacobian_context.hpp>
@@ -63,6 +70,7 @@ namespace articulus
     // Compute and cache the world-expressed motion subspace of every joint.
     // Subsequent body/frame Jacobian queries transform only the requested
     // support path.
+    // clang-format off
     /**
      * @brief Compute and cache one world-expressed subspace block per joint.
      *
@@ -77,6 +85,7 @@ namespace articulus
      * @hint Worth it when many targets are queried for the same `q` (e.g. every
      * foot of a legged robot); for a single target use `body_jacobian` directly.
      */
+    // clang-format on
     template <class T> void compute_jacobians(const ModelView<T>& model, Workspace<T>& workspace)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -100,12 +109,14 @@ namespace articulus
         compute_jacobians(model.view(), workspace);
     }
 
+    // clang-format off
     /**
      * @brief Compute body poses for `q` and then the Jacobian cache.
      * @param model Articulated model.
      * @param workspace Scratch paired with `model`.
      * @param q Configuration, length `nq`.
      */
+    // clang-format on
     template <class T>
     void compute_jacobians(const ModelView<T>& model, Workspace<T>& workspace, const T* q)
     {
@@ -118,9 +129,11 @@ namespace articulus
         compute_jacobians(model, workspace);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `compute_jacobians(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void compute_jacobians(const Model<T>& model, Workspace<T>& workspace, const T* q)
     {
@@ -130,6 +143,7 @@ namespace articulus
         compute_jacobians(model.view(), workspace, q);
     }
 
+    // clang-format off
     /**
      * @brief Compute a body's geometric Jacobian from a cached or supplied configuration.
      *
@@ -137,7 +151,8 @@ namespace articulus
      * @param workspace Scratch; must hold valid body poses for the overload without `q`.
      * @param body Target body index (`0` is the fixed universe; its Jacobian is zero).
      * @param output Dense @f$6\times n_v@f$ column-major output.
-     * @param reference `Local` or `World` axes (target origin in both cases).
+     * @param reference `Local` or `LocalWorldAligned` axes (target origin), or `World` (world axes
+     * and world origin).
      *
      * The workspace-only overload requires valid body poses. The overload
      * receiving `q` computes the target support path and does not promise a
@@ -147,6 +162,7 @@ namespace articulus
      * formulas. A fixed joint on the path contributes no column.
      * @complexity @f$O(L)@f$ for support-path depth @f$L@f$.
      */
+    // clang-format on
     template <class T>
     void body_jacobian(const ModelView<T>& model, Workspace<T>& workspace, int body, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -165,6 +181,7 @@ namespace articulus
         detail::algorithm_core::compute_target_jacobian(context, body, -1, output, reference);
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief Body Jacobian from a configuration: computes only the support path.
@@ -172,6 +189,7 @@ namespace articulus
      * Comparable to Pinocchio's `computeJointJacobian(q)`: the cost includes the
      * support-path forward kinematics, so it is the right call when no poses are cached.
      */
+    // clang-format on
     template <class T>
     void body_jacobian(const ModelView<T>& model, Workspace<T>& workspace, const T* q, int body,
         T* output, ReferenceFrame reference = ReferenceFrame::Local)
@@ -192,9 +210,11 @@ namespace articulus
         detail::algorithm_core::compute_target_jacobian(context, body, -1, output, reference);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `body_jacobian(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void body_jacobian(const Model<T>& model, Workspace<T>& workspace, int body, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -205,9 +225,11 @@ namespace articulus
         body_jacobian(model.view(), workspace, body, output, reference);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `body_jacobian(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void body_jacobian(const Model<T>& model, Workspace<T>& workspace, const T* q, int body,
         T* output, ReferenceFrame reference = ReferenceFrame::Local)
@@ -218,16 +240,18 @@ namespace articulus
         body_jacobian(model.view(), workspace, q, body, output, reference);
     }
 
+    // clang-format off
     /**
      * @brief Compute a registered frame's geometric Jacobian.
      *
      * @math For a frame @f$F@f$ on body @f$B@f$ with fixed placement,
      * @f[ {}^{F}J_F={}^{F}X_B\,{}^{B}J_B , @f]
      * i.e. the body Jacobian carried to the frame origin by the fixed transform
-     * (which includes the lever-arm shift). In `World` mode the reference point is
-     * the *frame* origin @f$o_F@f$, not the body origin.
+     * (which includes the lever-arm shift). In `Local` and `LocalWorldAligned` mode the
+     * reference point is the *frame* origin @f$o_F@f$, not the body origin.
      * @complexity @f$O(L)@f$ for support-path depth @f$L@f$ of the parent body.
      */
+    // clang-format on
     template <class T>
     void frame_jacobian(const ModelView<T>& model, Workspace<T>& workspace, int frame, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -246,10 +270,12 @@ namespace articulus
         detail::algorithm_core::compute_target_jacobian(context, -1, frame, output, reference);
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief Frame Jacobian from a configuration: computes only the support path.
      */
+    // clang-format on
     template <class T>
     void frame_jacobian(const ModelView<T>& model, Workspace<T>& workspace, const T* q, int frame,
         T* output, ReferenceFrame reference = ReferenceFrame::Local)
@@ -271,9 +297,11 @@ namespace articulus
         detail::algorithm_core::compute_target_jacobian(context, -1, frame, output, reference);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `frame_jacobian(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void frame_jacobian(const Model<T>& model, Workspace<T>& workspace, int frame, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -284,9 +312,11 @@ namespace articulus
         frame_jacobian(model.view(), workspace, frame, output, reference);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `frame_jacobian(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void frame_jacobian(const Model<T>& model, Workspace<T>& workspace, const T* q, int frame,
         T* output, ReferenceFrame reference = ReferenceFrame::Local)

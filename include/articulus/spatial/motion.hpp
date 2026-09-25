@@ -5,6 +5,7 @@
 namespace articulus
 {
 
+    // clang-format off
     /**
      * @brief Six-dimensional spatial motion vector in angular-first order.
      *
@@ -19,6 +20,7 @@ namespace articulus
      * @hint Acceleration values are *spatial* accelerations (time derivative of @f$V@f$ in the moving
      * frame); the classical point acceleration is @f$a_{\mathrm{lin}}+\omega\times v_{\mathrm{lin}}@f$.
      */
+    // clang-format on
     template <class T> struct SpatialMotion
     {
         Vec3<T> angular { };
@@ -71,6 +73,7 @@ namespace articulus
         return value * scalar;
     }
 
+    // clang-format off
     /**
      * @brief Spatial motion cross product (Lie bracket) @f$v\times w@f$.
      *
@@ -80,6 +83,7 @@ namespace articulus
      * derivative recursions. The dual operator on forces is `cross_force`; they are related by
      * @f$(v\times w)\cdot F=-\,w\cdot(v\times^{*}F)@f$.
      */
+    // clang-format on
     template <class T>
     ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialMotion<T> cross_motion(
         const SpatialMotion<T>& v, const SpatialMotion<T>& w)
@@ -90,6 +94,7 @@ namespace articulus
         };
     }
 
+    // clang-format off
     /**
      * @brief Structural classification of a motion-subspace column used to skip zero components.
      *
@@ -97,6 +102,7 @@ namespace articulus
      * screw joint's coupled column; classifying it once at model-build time lets dot products and
      * inertia products use only the nonzero half (three-term instead of six-term).
      */
+    // clang-format on
     enum class SubspaceKind : unsigned char
     {
         AngularOnly,

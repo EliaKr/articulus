@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file urdf.hpp
  * @brief Optional TinyXML2-backed URDF model-loading interface.
@@ -7,6 +8,7 @@
  * The parser is built as the separate `articulus_urdf` target; the dependency
  * is not part of the header-only core.
  */
+// clang-format on
 
 #include <articulus/model/model.hpp>
 

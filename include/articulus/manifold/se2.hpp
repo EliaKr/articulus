@@ -1,9 +1,11 @@
 #pragma once
 
+// clang-format off
 /**
  * @file se2.hpp
  * @brief Planar SE(2) pose and tangent operations.
  */
+// clang-format on
 
 #include <articulus/config.hpp>
 #include <articulus/manifold/so2.hpp>
@@ -13,13 +15,16 @@
 namespace articulus
 {
 
+    // clang-format off
     /** @brief SE(2) tangent vector @f$(\omega,\rho_x,\rho_y)@f$ (angular, planar linear). */
+    // clang-format on
     template <class T> struct Twist3
     {
         T angular { };
         Vec2<T> linear { };
     };
 
+    // clang-format off
     /**
      * @brief Planar rigid transform composed of SO(2) rotation and translation.
      *
@@ -31,6 +36,7 @@ namespace articulus
      * @f$J^{-1}=\tfrac{aI-bK_2}{a^2+b^2}@f$ because @f$K_2^2=-I@f$. The coefficients use Taylor series near
      * zero and the half-angle form of @f$b@f$ elsewhere.
      */
+    // clang-format on
     template <class T> struct SE2
     {
         SO2<T> rotation { };

@@ -12,6 +12,7 @@
 namespace articulus
 {
 
+    // clang-format off
     /**
      * @brief Reusable scratch for analytical RNEA and ABA derivatives.
      *
@@ -34,6 +35,7 @@ namespace articulus
      * detected when per-call validation is enabled. The SIMD and CUDA backends do not need
      * one: they allocate equivalent scratch lazily inside their workspace/batch.
      */
+    // clang-format on
     template <class T> struct DerivativeWorkspace
     {
         int njoints { };

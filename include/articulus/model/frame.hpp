@@ -7,6 +7,7 @@
 namespace articulus
 {
 
+    // clang-format off
     /**
      * @brief Static description of a named frame attached to a body.
      *
@@ -15,6 +16,7 @@ namespace articulus
      * its associated pose is the frame-to-body transform. Instances are owned
      * by `Model` and are normally accessed by frame index.
      */
+    // clang-format on
     template <class T> struct FrameModelView
     {
         std::int32_t parent_body { -1 };

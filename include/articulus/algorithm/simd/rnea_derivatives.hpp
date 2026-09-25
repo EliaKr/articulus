@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file rnea_derivatives.hpp
  * @brief Packed CPU SIMD analytical RNEA derivatives.
@@ -11,6 +12,7 @@
  * worker for a humanoid) lives in the `Workspace` and is allocated on the first call; no separate
  * `DerivativeWorkspace` is needed.
  */
+// clang-format on
 
 #include <articulus/algorithm/detail/core/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
@@ -62,6 +64,7 @@ namespace articulus::simd
         });
     }
 
+    // clang-format off
     /**
      * @brief Compute dense @f$\partial\tau/\partial q@f$ and @f$\partial\tau/\partial v@f$ for
      * every environment.
@@ -89,6 +92,7 @@ namespace articulus::simd
      * manifold (right trivialization).
      * @hint Outputs are zero-filled for the structural zeros (they are documented dense).
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void rnea_derivatives(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv)
@@ -96,11 +100,13 @@ namespace articulus::simd
         rnea_derivatives_impl<true>(model, workspace, q, v, a, external_forces, dtau_dq, dtau_dv);
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief `rnea_derivatives` on raw batch arrays with an explicit `Workspace`
      * (boundary-validated when validation is enabled).
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void rnea_derivatives(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, T* dtau_dq, T* dtau_dv)
@@ -109,11 +115,13 @@ namespace articulus::simd
             dtau_dq, dtau_dv);
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief `rnea_derivatives` on a `Batch`: reads `q`, `v`, `a`, and the external wrenches from
      * the batch's own packed storage.
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void rnea_derivatives(const Model<T>& model, Batch<T, Width>& batch, T* dtau_dq, T* dtau_dv)
     {
@@ -121,10 +129,12 @@ namespace articulus::simd
             batch.a_data(), batch.external_forces_data(), dtau_dq, dtau_dv);
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief `rnea_derivatives` on a `BatchView` over caller-owned state (no copy; `q`, `v`, `a`,).
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void rnea_derivatives(const Model<T>& model, BatchView<T, Width>& batch, T* dtau_dq, T* dtau_dv)
     {

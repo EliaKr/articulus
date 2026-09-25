@@ -270,12 +270,12 @@ namespace articulus_test::pinocchio_manifold
             articulus_model, workspace, q, v, body_velocities.data());
         articulus::forward_frame_velocities(articulus_model, workspace, q, v,
             world_body_velocities.data(), static_cast<articulus::SpatialMotion<T>*>(nullptr),
-            articulus::ReferenceFrame::World);
+            articulus::ReferenceFrame::LocalWorldAligned);
         articulus::forward_frame_accelerations(
             articulus_model, workspace, q, v, a, body_accelerations.data());
         articulus::forward_frame_accelerations(articulus_model, workspace, q, v, a,
             world_body_accelerations.data(), static_cast<articulus::SpatialMotion<T>*>(nullptr),
-            articulus::ReferenceFrame::World);
+            articulus::ReferenceFrame::LocalWorldAligned);
         pinocchio::forwardKinematics(pinocchio_model, data, pin_q, pin_v, pin_a);
         for (const auto [body, pin_joint] : std::array<std::pair<int, pinocchio::JointIndex>, 2> { {
                  { 1, pin_ball },
@@ -319,7 +319,7 @@ namespace articulus_test::pinocchio_manifold
             articulus::body_jacobian(articulus_model, workspace, q, body, local_jacobian.data(),
                 articulus::ReferenceFrame::Local);
             articulus::body_jacobian(articulus_model, workspace, q, body, world_jacobian.data(),
-                articulus::ReferenceFrame::World);
+                articulus::ReferenceFrame::LocalWorldAligned);
             const Eigen::MatrixXd pin_local
                 = pinocchio::getJointJacobian(pinocchio_model, data, pin_joint, pinocchio::LOCAL);
             const Eigen::MatrixXd pin_world = pinocchio::getJointJacobian(

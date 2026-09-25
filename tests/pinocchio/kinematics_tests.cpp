@@ -1,4 +1,5 @@
 #include "../support/go2_fixture.hpp"
+#include "../support/pinocchio_random_chain.hpp"
 #include <articulus/articulus.hpp>
 
 #include <pinocchio/algorithm/aba.hpp>
@@ -99,6 +100,166 @@ namespace articulus_test::pinocchio_kinematics
         return contents.str();
     }
 
+    void expect_motion_near(const articulus::SpatialMotion<double>& actual,
+        const pinocchio::Motion& expected, double tolerance, const char* message)
+    {
+        for (int coordinate = 0; coordinate < 3; ++coordinate) {
+            expect_near(
+                actual.angular[coordinate], expected.angular()[coordinate], tolerance, message);
+            expect_near(
+                actual.linear[coordinate], expected.linear()[coordinate], tolerance, message);
+        }
+    }
+
+    // Articulus Jacobians are column-major 6 x nv blocks with angular rows first;
+    // Pinocchio puts the linear rows first.
+    void expect_jacobian_near(const std::vector<double>& actual, const Eigen::MatrixXd& expected,
+        double tolerance, const char* message)
+    {
+        for (int column = 0; column < expected.cols(); ++column) {
+            for (int row = 0; row < 3; ++row) {
+                expect_near(
+                    actual[6 * column + row], expected(3 + row, column), tolerance, message);
+                expect_near(
+                    actual[6 * column + 3 + row], expected(row, column), tolerance, message);
+            }
+        }
+    }
+
+    struct ReferencePair
+    {
+        articulus::ReferenceFrame articulus_reference;
+        pinocchio::ReferenceFrame pinocchio_reference;
+        const char* name;
+    };
+
+    // World is Pinocchio's world-origin WORLD convention; LocalWorldAligned is
+    // LOCAL_WORLD_ALIGNED.
+    const std::array<ReferencePair, 3> reference_pairs = { {
+        { articulus::ReferenceFrame::Local, pinocchio::LOCAL, "local" },
+        { articulus::ReferenceFrame::LocalWorldAligned, pinocchio::LOCAL_WORLD_ALIGNED,
+            "local-world-aligned" },
+        { articulus::ReferenceFrame::World, pinocchio::WORLD, "world" },
+    } };
+
+    void test_random_scalar_chain_kinematics()
+    {
+        using T = double;
+        std::mt19937_64 generator(0x2b7e1516ULL);
+        const pinocchio_chain::RandomChain chain = pinocchio_chain::make_random_chain(generator);
+        const articulus::Model<T>& model = chain.model;
+        const pinocchio::Model& pin_model = chain.pin_model;
+        const int nv = model.nv();
+        const int tip = chain.tip_frame;
+
+        articulus::Workspace<T> workspace(model);
+        pinocchio::Data data(pin_model);
+        std::vector<T> q(model.nq());
+        std::vector<T> v(nv);
+        std::vector<T> a(nv);
+        std::vector<articulus::SE3<T>> body_poses(model.num_bodies());
+        std::vector<articulus::SE3<T>> frame_poses(model.num_frames());
+        std::vector<articulus::SpatialMotion<T>> body_motions(model.num_bodies());
+        std::vector<articulus::SpatialMotion<T>> frame_motions(model.num_frames());
+        std::vector<T> jacobian(static_cast<std::size_t>(6) * nv);
+
+        for (int iteration = 0; iteration < 64; ++iteration) {
+            pinocchio_chain::fill_random_state(chain, iteration, generator, q, v, a);
+            Eigen::VectorXd pin_q(model.nq());
+            Eigen::VectorXd pin_v(nv);
+            Eigen::VectorXd pin_a(nv);
+            for (int i = 0; i < model.nq(); ++i) {
+                pin_q[i] = q[i];
+                pin_v[i] = v[i];
+                pin_a[i] = a[i];
+            }
+
+            // Poses.
+            pinocchio::forwardKinematics(pin_model, data, pin_q, pin_v, pin_a);
+            pinocchio::updateFramePlacements(pin_model, data);
+            articulus::forward_frame_kinematics(
+                model, workspace, q.data(), body_poses.data(), frame_poses.data());
+            for (std::size_t i = 0; i < chain.pin_joints.size(); ++i) {
+                expect_pose_near(body_poses[i + 1], data.oMi[chain.pin_joints[i]], 3e-11,
+                    "random scalar FK differs from Pinocchio");
+            }
+            expect_pose_near(frame_poses[tip], data.oMf[chain.pin_tip_frame], 3e-11,
+                "random scalar frame FK differs from Pinocchio");
+
+            // Velocities and accelerations, all reference frames.
+            for (const ReferencePair& reference : reference_pairs) {
+                const std::string label = reference.name;
+                articulus::forward_frame_velocities(model, workspace, q.data(), v.data(),
+                    body_motions.data(), frame_motions.data(), reference.articulus_reference);
+                for (std::size_t i = 0; i < chain.pin_joints.size(); ++i) {
+                    expect_motion_near(body_motions[i + 1],
+                        pinocchio::getVelocity(
+                            pin_model, data, chain.pin_joints[i], reference.pinocchio_reference),
+                        3e-10, (label + " body velocity differs from Pinocchio").c_str());
+                }
+                const pinocchio::Motion pin_frame_velocity = pinocchio::getFrameVelocity(
+                    pin_model, data, chain.pin_tip_frame, reference.pinocchio_reference);
+                expect_motion_near(frame_motions[tip], pin_frame_velocity, 3e-10,
+                    (label + " frame velocity differs from Pinocchio").c_str());
+                expect_motion_near(
+                    articulus::frame_velocity(model, workspace, tip, reference.articulus_reference),
+                    pin_frame_velocity, 3e-10,
+                    (label + " target frame velocity differs from Pinocchio").c_str());
+
+                articulus::forward_frame_accelerations(model, workspace, q.data(), v.data(),
+                    a.data(), body_motions.data(), frame_motions.data(),
+                    reference.articulus_reference);
+                for (std::size_t i = 0; i < chain.pin_joints.size(); ++i) {
+                    expect_motion_near(body_motions[i + 1],
+                        pinocchio::getAcceleration(
+                            pin_model, data, chain.pin_joints[i], reference.pinocchio_reference),
+                        3e-10, (label + " body acceleration differs from Pinocchio").c_str());
+                }
+                const pinocchio::Motion pin_frame_acceleration = pinocchio::getFrameAcceleration(
+                    pin_model, data, chain.pin_tip_frame, reference.pinocchio_reference);
+                expect_motion_near(frame_motions[tip], pin_frame_acceleration, 3e-10,
+                    (label + " frame acceleration differs from Pinocchio").c_str());
+                expect_motion_near(articulus::frame_acceleration(
+                                       model, workspace, tip, reference.articulus_reference),
+                    pin_frame_acceleration, 3e-10,
+                    (label + " target frame acceleration differs from Pinocchio").c_str());
+            }
+
+            // Jacobians: target-specific, and the full-tree cache.
+            pinocchio::computeJointJacobians(pin_model, data, pin_q);
+            pinocchio::updateFramePlacements(pin_model, data);
+            for (const ReferencePair& reference : reference_pairs) {
+                const std::string label = reference.name;
+                for (std::size_t i = 0; i < chain.pin_joints.size(); ++i) {
+                    articulus::body_jacobian(model, workspace, q.data(), static_cast<int>(i + 1),
+                        jacobian.data(), reference.articulus_reference);
+                    expect_jacobian_near(jacobian,
+                        pinocchio::getJointJacobian(
+                            pin_model, data, chain.pin_joints[i], reference.pinocchio_reference),
+                        3e-10, (label + " body Jacobian differs from Pinocchio").c_str());
+                }
+                articulus::frame_jacobian(model, workspace, q.data(), tip, jacobian.data(),
+                    reference.articulus_reference);
+                expect_jacobian_near(jacobian,
+                    pinocchio::getFrameJacobian(
+                        pin_model, data, chain.pin_tip_frame, reference.pinocchio_reference),
+                    3e-10, (label + " frame Jacobian differs from Pinocchio").c_str());
+            }
+            articulus::compute_jacobians(model, workspace, q.data());
+            for (const ReferencePair& reference : reference_pairs) {
+                const std::string label = reference.name;
+                for (std::size_t i = 0; i < chain.pin_joints.size(); ++i) {
+                    articulus::body_jacobian(model, workspace, static_cast<int>(i + 1),
+                        jacobian.data(), reference.articulus_reference);
+                    expect_jacobian_near(jacobian,
+                        pinocchio::getJointJacobian(
+                            pin_model, data, chain.pin_joints[i], reference.pinocchio_reference),
+                        3e-10, (label + " full-tree Jacobian differs from Pinocchio").c_str());
+                }
+            }
+        }
+    }
+
     void test_go2_against_pinocchio()
     {
         using T = double;
@@ -114,7 +275,7 @@ namespace articulus_test::pinocchio_kinematics
         pinocchio::Model pinocchio_model;
         pinocchio::urdf::buildModelFromXML(xml, pinocchio_model);
         articulus_model.set_gravity({ 0.0, 0.0, -9.81 });
-        pinocchio_model.gravity = Eigen::Vector3d(0.0, 0.0, -9.81);
+        pinocchio_model.gravity.linear() = Eigen::Vector3d(0.0, 0.0, -9.81);
 
         expect(articulus_model.num_bodies() == 29, "Go2 Articulus body count");
         expect(articulus_model.nq() == 12 && articulus_model.nv() == 12
@@ -322,6 +483,10 @@ namespace articulus_test::pinocchio_kinematics
         }
     }
 
-    void run() { test_go2_against_pinocchio(); }
+    void run()
+    {
+        test_go2_against_pinocchio();
+        test_random_scalar_chain_kinematics();
+    }
 
 } // namespace articulus_test::pinocchio_kinematics

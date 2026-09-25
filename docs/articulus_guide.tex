@@ -1215,7 +1215,7 @@ The frame acceleration is
 The fixed spatial transform already contains the origin shift. This is why
 frame acceleration cannot be obtained by rotating body acceleration alone.
 
-\subsection{World and local output}
+\subsection{Local and \code{LocalWorldAligned} output}
 
 The workspace stores body and frame motions in their canonical local frames.
 For a target with world rotation $ {}^{W}\!R_T$, a world output is
@@ -1225,9 +1225,19 @@ For a target with world rotation $ {}^{W}\!R_T$, a world output is
         {{}^{W}\!R_T\,{}^{T}\!\mathbf{v}_T}.
   \label{eq:world-motion-output}
 \end{equation}
-The origin remains the target origin. This differs from a transform that moves
-the motion to the world origin; the latter would introduce an additional
-$-{}^{W}\!\mathbf{t}_T\times{}^{W}\!\boldsymbol{\omega}_T$ term.
+The origin remains the target origin. \code{ReferenceFrame::World} instead moves
+the motion to the world origin. With $ {}^{W}\!\mathbf{t}_T$ the target origin in
+world coordinates, this adds a lever-arm term:
+\begin{equation}
+  {}^{W}\!V_T^{\mathrm{origin}}
+  =\twist{{}^{W}\!R_T\,{}^{T}\!\boldsymbol{\omega}_T}
+        {{}^{W}\!R_T\,{}^{T}\!\mathbf{v}_T
+          +{}^{W}\!\mathbf{t}_T\times{}^{W}\!R_T\,{}^{T}\!\boldsymbol{\omega}_T}.
+  \label{eq:world-origin-motion-output}
+\end{equation}
+The linear part is the velocity (or acceleration) of the target-fixed point that
+currently coincides with the world origin. The same formula applies to spatial
+accelerations because they transform as motion vectors.
 
 \subsection{Cache-aware API}
 
@@ -1300,7 +1310,15 @@ Thus
   {}^{W}\!J_{T,jk}^{\mathrm{world}}
     =\twist{{}^{W}\!\boldsymbol{\omega}_j}{{}^{W}\!\mathbf{v}_T}.
 \end{equation}
-This is Articulus' \code{ReferenceFrame::World}: world axes, target origin.
+This is Articulus' \code{ReferenceFrame::LocalWorldAligned}: world axes, target origin.
+
+Shifting the reference point to the world origin instead gives
+\begin{equation}
+  {}^{W}\!\mathbf{v}_O={}^{W}\!\mathbf{v}_j
+    +{}^{W}\!\mathbf{o}_j\times{}^{W}\!\boldsymbol{\omega}_j ,
+\end{equation}
+which does not depend on the target at all. This is Articulus'
+\code{ReferenceFrame::World}: world axes, world origin.
 
 \subsection{Full-tree cache and target-specific assembly}
 

@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file crba.hpp
  * @brief Packed CPU SIMD dense joint-space mass matrices.
@@ -14,6 +15,7 @@
  *
  * @see articulus::crba
  */
+// clang-format on
 
 #include <articulus/algorithm/detail/core/crba.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
@@ -52,6 +54,7 @@ namespace articulus::simd
 
     } // namespace detail
 
+    // clang-format off
     /**
      * @brief Compute one dense row-major @f$n_v\times n_v@f$ mass matrix per environment.
      *
@@ -67,26 +70,31 @@ namespace articulus::simd
      * @f$b(l)@f$, else 0.
      * @hint Position-only (no `v`, `a`, `tau`, or external forces).
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void crba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, T* M)
     {
         detail::crba_impl<true>(model, workspace, q, M);
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief `crba` on a `Batch`: reads `q` from the batch's own packed storage.
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void crba(const Model<T>& model, Batch<T, Width>& batch, T* M)
     {
         detail::crba_impl<false>(model, batch.workspace(), batch.q_data(), M);
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief `crba` on a `BatchView` over caller-owned state (no copy; `q`).
      */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void crba(const Model<T>& model, BatchView<T, Width>& batch, T* M)
     {

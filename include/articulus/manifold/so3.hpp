@@ -1,9 +1,11 @@
 #pragma once
 
+// clang-format off
 /**
  * @file so3.hpp
  * @brief SO(3) rotation matrix with stable exponential/logarithm operations.
  */
+// clang-format on
 
 #include <articulus/manifold/quaternion.hpp>
 #include <articulus/math/detail/functions.hpp>
@@ -11,6 +13,7 @@
 namespace articulus
 {
 
+    // clang-format off
     /**
      * @brief SO(3) value stored as a 3-by-3 rotation matrix.
      *
@@ -40,6 +43,7 @@ namespace articulus
      * and near @f$\pi@f$ recovers the axis from the largest diagonal entry.
      * @guide{Section "The rotation and rigid-motion manifolds" and the SO(3) derivation}
      */
+    // clang-format on
     template <class T> struct SO3
     {
         Mat3<T> rotation = Mat3<T>::identity();
@@ -117,9 +121,11 @@ namespace articulus
             });
         }
 
+        // clang-format off
         /**
          * @brief Exponential map: rotation by the rotation vector @f$\phi@f$ (Rodrigues' formula).
          */
+        // clang-format on
         ARTICULUS_HD static SO3 exp(const Vec3<T>& tangent)
         {
             const T theta2 = tangent.squared_norm();
@@ -130,9 +136,11 @@ namespace articulus
         // Construct a rotation from an axis that is already normalized. This
         // is the fast path used by one-DoF rotational joints, whose axis is
         // normalized once when the model is built.
+        // clang-format off
         /**
          * @brief Rotation by `angle` about a *unit* `axis` (skips the normalization of `exp`).
          */
+        // clang-format on
         ARTICULUS_HD static SO3 from_unit_axis_angle(const Vec3<T>& axis, T angle)
         {
             const T x = axis.x;
@@ -156,16 +164,22 @@ namespace articulus
 
         ARTICULUS_HD ARTICULUS_FORCEINLINE const Mat3<T>& matrix() const { return rotation; }
 
+        // clang-format off
         /** @brief Unit quaternion of this rotation (sign chosen by the matrix-to-quaternion branch). */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE Quaternion<T> quaternion() const
         {
             return Quaternion<T>::from_matrix(rotation);
         }
 
+        // clang-format off
         /** @brief Inverse rotation (the transpose). */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE SO3 inverse() const { return SO3(rotation.transpose()); }
 
+        // clang-format off
         /** @brief Rotate a vector, @f$Rv@f$. */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE Vec3<T> act(const Vec3<T>& value) const
         {
             return rotation * value;
@@ -176,12 +190,14 @@ namespace articulus
             return SO3(rotation * other.rotation);
         }
 
+        // clang-format off
         /**
          * @brief Logarithm: the rotation vector @f$\phi@f$ with @f$\|\phi\|\in[0,\pi]@f$.
          *
          * Stable near @f$0@f$ (series in @f$\|s\|^2@f$) and near @f$\pi@f$ (axis from the largest diagonal
          * entry; the skew part only selects the sign).
          */
+        // clang-format on
         ARTICULUS_HD Vec3<T> log() const
         {
             // A = sin(theta) * axis.  Using atan2(||A||, cos(theta)) retains
@@ -251,9 +267,11 @@ namespace articulus
             return sine > T(0) ? antisymmetric * (theta / sine) : Vec3<T> { };
         }
 
+        // clang-format off
         /**
          * @brief Left Jacobian @f$J_l(\phi)=I+BK+CK^2@f$: @f$\mathrm{Exp}(\phi+\delta)\approx\mathrm{Exp}(J_l\delta)\mathrm{Exp}(\phi)@f$.
          */
+        // clang-format on
         ARTICULUS_HD static Mat3<T> left_jacobian(const Vec3<T>& tangent)
         {
             const Mat3<T> K = Mat3<T>::skew(tangent);
@@ -265,10 +283,12 @@ namespace articulus
             return result;
         }
 
+        // clang-format off
         /**
          * @brief Right Jacobian @f$J_r(\phi)=J_l(-\phi)@f$: @f$\mathrm{Exp}(\phi+\delta)\approx\mathrm{Exp}(\phi)\mathrm{Exp}(J_r\delta)@f$.
          * This is the one matching the library's right (body-local) trivialization.
          */
+        // clang-format on
         ARTICULUS_HD static Mat3<T> right_jacobian(const Vec3<T>& tangent)
         {
             return left_jacobian(-tangent);
@@ -307,7 +327,9 @@ namespace articulus
             return { alpha, (T(1) - alpha) / theta2 };
         }
 
+        // clang-format off
         /** @brief @f$J_l(\phi)^{-1}=I-\tfrac12K+DK^2@f$ (also the translation map of the SE(3) logarithm). */
+        // clang-format on
         ARTICULUS_HD static Mat3<T> left_jacobian_inverse(const Vec3<T>& tangent)
         {
             const Mat3<T> K = Mat3<T>::skew(tangent);
@@ -319,7 +341,9 @@ namespace articulus
             return result;
         }
 
+        // clang-format off
         /** @brief @f$J_r(\phi)^{-1}=J_l(-\phi)^{-1}@f$. */
+        // clang-format on
         ARTICULUS_HD static Mat3<T> right_jacobian_inverse(const Vec3<T>& tangent)
         {
             return left_jacobian_inverse(-tangent);

@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file configuration.hpp
  * @brief CUDA batch manifold configuration entry points.
@@ -7,6 +8,7 @@
  * Device buffers use coordinate-major/environment-fastest storage and calls
  * are enqueued on the supplied stream.
  */
+// clang-format on
 
 #include <articulus/batch/cuda/batch.hpp>
 

@@ -1,5 +1,6 @@
 #pragma once
 
+// clang-format off
 /**
  * @file aba.hpp
  * @brief Articulated-body forward dynamics for one robot.
@@ -20,6 +21,7 @@
  *
  * @guide{Section "ABA: articulated-body forward dynamics"}
  */
+// clang-format on
 
 #include <articulus/algorithm/detail/core/aba.hpp>
 #include <articulus/algorithm/detail/dynamics_context.hpp>
@@ -49,6 +51,7 @@ namespace articulus
 
     } // namespace detail
 
+    // clang-format off
     /**
      * @brief Compute generalized accelerations from `(q, v, tau)`.
      *
@@ -109,6 +112,7 @@ namespace articulus
      *
      * @see rnea, mass_matrix_inverse, aba_derivatives
      */
+    // clang-format on
     template <class T>
     void aba(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         const T* tau, const SpatialForce<T>* external_forces, T* a)
@@ -124,9 +128,11 @@ namespace articulus
         detail::compute_aba(model, workspace, q, v, tau, external_forces, a);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `aba(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void aba(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* tau,
         const SpatialForce<T>* external_forces, T* a)
@@ -142,10 +148,12 @@ namespace articulus
         detail::compute_aba(model.view(), workspace, q, v, tau, external_forces, a);
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief Convenience overload without external forces (`external_forces = nullptr`).
      */
+    // clang-format on
     template <class T>
     void aba(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         const T* tau, T* a)
@@ -153,9 +161,11 @@ namespace articulus
         aba(model, workspace, q, v, tau, static_cast<const SpatialForce<T>*>(nullptr), a);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `aba(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void aba(
         const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* tau, T* a)

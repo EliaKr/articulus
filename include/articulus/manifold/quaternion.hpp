@@ -1,9 +1,11 @@
 #pragma once
 
+// clang-format off
 /**
  * @file quaternion.hpp
  * @brief Compact quaternion representation used by rotational manifolds.
  */
+// clang-format on
 
 #include <articulus/math/detail/functions.hpp>
 #include <articulus/math/mat3.hpp>
@@ -14,6 +16,7 @@ namespace articulus
     // Unit quaternions are used for joint configuration storage.  The scalar is
     // first: q = w + xi + yj + zk.  They represent the same active rotation as
     // SO3 and are normalized at the boundary where configurations are consumed.
+    // clang-format off
     /**
      * @brief Quaternion in scalar-first @f$(w,x,y,z)@f$ order.
      *
@@ -34,6 +37,7 @@ namespace articulus
      * @f$q\,\mathrm{Exp}_q(v\,dt)@f$ keeps the sign of `q` (continuous in `dt`).
      * @hint Normalize at public boundaries before treating a stored quaternion as a rotation.
      */
+    // clang-format on
     template <class T> struct Quaternion
     {
         T w { T(1) };
@@ -46,7 +50,9 @@ namespace articulus
 
         ARTICULUS_HD static constexpr Quaternion identity() { return { }; }
 
+        // clang-format off
         /** @brief Quaternion exponential of a rotation vector (rotation by @f$\|\phi\|@f$ about @f$\phi@f$). */
+        // clang-format on
         ARTICULUS_HD static Quaternion exp(const Vec3<T>& tangent)
         {
             const T theta2 = tangent.squared_norm();
@@ -66,7 +72,9 @@ namespace articulus
                 tangent.z * scale };
         }
 
+        // clang-format off
         /** @brief Quaternion of a rotation matrix (Shepperd's largest-component branch for stability). */
+        // clang-format on
         ARTICULUS_HD static Quaternion from_matrix(const Mat3<T>& matrix)
         {
             const T trace = matrix.trace();
@@ -107,7 +115,9 @@ namespace articulus
             return w * w + x * x + y * y + z * z;
         }
 
+        // clang-format off
         /** @brief Divide by the norm; use at public boundaries before treating a quaternion as a rotation. */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE Quaternion normalized() const
         {
             const T length = math::sqrt(squared_norm());
@@ -120,9 +130,11 @@ namespace articulus
             return { w, -x, -y, -z };
         }
 
+        // clang-format off
         /**
          * @brief Rotation vector of the quaternion, with the angle in @f$[0,\pi]@f$ (sign flipped if @f$w<0@f$).
          */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE Vec3<T> log() const
         {
             Quaternion value = normalized();
@@ -175,7 +187,9 @@ namespace articulus
             };
         }
 
+        // clang-format off
         /** @brief Rotation matrix of the (normalized) quaternion. */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3<T> matrix() const
         {
             return normalized().unit_matrix();

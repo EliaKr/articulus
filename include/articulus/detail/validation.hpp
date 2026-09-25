@@ -40,7 +40,8 @@ namespace articulus::detail
     inline void require_valid_reference_frame(ReferenceFrame reference)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        if (reference != ReferenceFrame::Local && reference != ReferenceFrame::World) {
+        if (reference != ReferenceFrame::Local && reference != ReferenceFrame::LocalWorldAligned
+            && reference != ReferenceFrame::World) {
             throw std::invalid_argument("Unknown reference frame");
         }
 #else

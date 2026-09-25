@@ -67,7 +67,7 @@ namespace articulus_test::scalar_allocations
 
             // Velocities and accelerations, in both reference frames.
             for (const ReferenceFrame reference :
-                { ReferenceFrame::Local, ReferenceFrame::World }) {
+                { ReferenceFrame::Local, ReferenceFrame::LocalWorldAligned }) {
                 report.check("forward_velocities", [&] {
                     articulus::forward_velocities(
                         model, workspace, q.data(), v.data(), body_motion.data(), reference);
@@ -122,7 +122,7 @@ namespace articulus_test::scalar_allocations
 
             // Jacobians, recomputed from q and from cached poses.
             for (const ReferenceFrame reference :
-                { ReferenceFrame::Local, ReferenceFrame::World }) {
+                { ReferenceFrame::Local, ReferenceFrame::LocalWorldAligned }) {
                 // The cached variants need the full set of body poses, which a
                 // Jacobian computed from q (support path only) does not leave.
                 report.check("compute_jacobians from q",

@@ -82,7 +82,7 @@ namespace articulus_test::simd_allocations
 
             // Velocities and accelerations, in both reference frames.
             for (const ReferenceFrame reference :
-                { ReferenceFrame::Local, ReferenceFrame::World }) {
+                { ReferenceFrame::Local, ReferenceFrame::LocalWorldAligned }) {
                 report.check("forward_velocities", [&] {
                     articulus::simd::forward_velocities(
                         model, batch, body_motion.data(), reference);
@@ -168,7 +168,7 @@ namespace articulus_test::simd_allocations
             report.check(
                 "view compute_jacobians", [&] { articulus::simd::compute_jacobians(model, view); });
             for (const ReferenceFrame reference :
-                { ReferenceFrame::Local, ReferenceFrame::World }) {
+                { ReferenceFrame::Local, ReferenceFrame::LocalWorldAligned }) {
                 report.check("forward_kinematics for cached Jacobians",
                     [&] { articulus::simd::forward_kinematics(model, batch); });
                 report.check("body_jacobian cached", [&] {

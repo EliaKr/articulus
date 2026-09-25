@@ -464,10 +464,10 @@ path.
 The body and frame Jacobian rows are target-only comparisons. Articulus walks
 the selected support path. Pinocchio uses `computeJointJacobian` for the local
 body row, and `computeFrameJacobian` for the world body row (through an
-identity body frame) and both tool-frame rows. Articulus `ReferenceFrame::World`
+identity body frame) and both tool-frame rows. Articulus `ReferenceFrame::LocalWorldAligned`
 keeps the target origin while expressing the columns in world axes, so the
-corresponding Pinocchio reference is `LOCAL_WORLD_ALIGNED`, not Pinocchio's
-world-origin `WORLD` convention. These rows do not call Pinocchio's full-tree
+corresponding Pinocchio reference is `LOCAL_WORLD_ALIGNED`. Articulus'
+`ReferenceFrame::World` corresponds to Pinocchio's world-origin `WORLD` convention. These rows do not call Pinocchio's full-tree
 `computeJointJacobians`; that function is retained only for the explicitly
 labeled tree rows.
 

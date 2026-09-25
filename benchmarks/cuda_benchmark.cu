@@ -560,9 +560,9 @@ namespace
                 return jacobian_column_checksum();
             });
         benchmark_body_jacobian("BodyJac-L", articulus::ReferenceFrame::Local);
-        benchmark_body_jacobian("BodyJac-W", articulus::ReferenceFrame::World);
+        benchmark_body_jacobian("BodyJac-W", articulus::ReferenceFrame::LocalWorldAligned);
         benchmark_frame_jacobian("FrameJac-L", articulus::ReferenceFrame::Local);
-        benchmark_frame_jacobian("FrameJac-W", articulus::ReferenceFrame::World);
+        benchmark_frame_jacobian("FrameJac-W", articulus::ReferenceFrame::LocalWorldAligned);
 
         // "-cached": body poses already valid, no support-path FK (see the host rows).
         articulus::cuda::forward_kinematics(device_model, batch);

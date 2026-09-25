@@ -1,6 +1,8 @@
 #pragma once
 
+// clang-format off
 /** @file kinematics.hpp @brief Packed CPU SIMD kinematics and frame motion. */
+// clang-format on
 
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 #include <articulus/spatial/reference.hpp>
@@ -94,13 +96,6 @@ namespace articulus::simd
         }
 
         template <class T, int Width>
-        SpatialMotion<Pack<T, Width>> express_world_motion(
-            const SpatialMotion<Pack<T, Width>>& motion, const SO3<Pack<T, Width>>& rotation)
-        {
-            return { rotation.act(motion.angular), rotation.act(motion.linear) };
-        }
-
-        template <class T, int Width>
         void copy_body_motions(const Model<T>& model, const Workspace<T, Width>& workspace,
             const SpatialMotion<Pack<T, Width>>* motions, SpatialMotion<T>* output,
             ReferenceFrame reference)
@@ -112,11 +107,9 @@ namespace articulus::simd
                 for (int robot = 0; robot < workspace.batch_size(); ++robot) {
                     SpatialMotion<Pack<T, Width>> value
                         = motions[workspace.body_index(body, robot / Width)];
-                    if (reference == ReferenceFrame::World) {
-                        const auto& pose
-                            = workspace.pose_data()[workspace.body_index(body, robot / Width)];
-                        value = express_world_motion<T, Width>(value, pose.rotation);
-                    }
+                    value = articulus::express_motion(value,
+                        workspace.pose_data()[workspace.body_index(body, robot / Width)],
+                        reference);
                     output[static_cast<std::size_t>(body) * workspace.batch_size() + robot]
                         = Workspace<T, Width>::unpack_motion(value, robot % Width);
                 }
@@ -135,13 +128,12 @@ namespace articulus::simd
                 for (int robot = 0; robot < workspace.batch_size(); ++robot) {
                     SpatialMotion<Pack<T, Width>> value
                         = motions[workspace.frame_index(frame, robot / Width)];
-                    if (reference == ReferenceFrame::World) {
+                    if (reference != ReferenceFrame::Local) {
                         const int body = model.frames()[frame].parent_body;
                         const auto& body_pose
                             = workspace.pose_data()[workspace.body_index(body, robot / Width)];
-                        const SO3<Pack<T, Width>> rotation
-                            = body_pose.rotation * workspace.frame_transform_data()[frame].rotation;
-                        value = express_world_motion<T, Width>(value, rotation);
+                        value = articulus::express_motion(
+                            value, body_pose * workspace.frame_transform_data()[frame], reference);
                     }
                     output[static_cast<std::size_t>(frame) * workspace.batch_size() + robot]
                         = Workspace<T, Width>::unpack_motion(value, robot % Width);
@@ -160,13 +152,12 @@ namespace articulus::simd
             workspace.parallel_for(workspace.batch_size(), [&](int robot) {
                 SpatialMotion<Pack<T, Width>> value
                     = motions[workspace.frame_index(frame, robot / Width)];
-                if (reference == ReferenceFrame::World) {
+                if (reference != ReferenceFrame::Local) {
                     const int body = model.frames()[frame].parent_body;
                     const auto& body_pose
                         = workspace.pose_data()[workspace.body_index(body, robot / Width)];
-                    const SO3<Pack<T, Width>> rotation
-                        = body_pose.rotation * workspace.frame_transform_data()[frame].rotation;
-                    value = express_world_motion<T, Width>(value, rotation);
+                    value = articulus::express_motion(
+                        value, body_pose * workspace.frame_transform_data()[frame], reference);
                 }
                 output[robot] = Workspace<T, Width>::unpack_motion(value, robot % Width);
             });

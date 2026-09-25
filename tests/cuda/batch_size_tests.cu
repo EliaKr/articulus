@@ -129,7 +129,7 @@ namespace
             std::vector<T> body_jacobian(static_cast<std::size_t>(6) * nv * batch_size);
             std::vector<T> frame_jacobian(static_cast<std::size_t>(6) * nv * batch_size);
             articulus::cuda::body_jacobian(
-                device_model, batch, 1, articulus::ReferenceFrame::World);
+                device_model, batch, 1, articulus::ReferenceFrame::LocalWorldAligned);
             articulus::cuda::detail::check(
                 cudaDeviceSynchronize(), "CUDA boundary body Jacobian synchronization");
             batch.download_jacobian(body_jacobian);

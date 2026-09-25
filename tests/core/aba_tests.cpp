@@ -58,10 +58,10 @@ namespace articulus_test::scalar_aba
         articulus::forward_frame_accelerations(model, workspace, q, v, a, body_accelerations.data(),
             frame_accelerations.data(), articulus::ReferenceFrame::Local);
         articulus::forward_frame_velocities(model, workspace, q, v, world_body_velocities.data(),
-            world_frame_velocities.data(), articulus::ReferenceFrame::World);
+            world_frame_velocities.data(), articulus::ReferenceFrame::LocalWorldAligned);
         articulus::forward_frame_accelerations(model, workspace, q, v, a,
             world_body_accelerations.data(), world_frame_accelerations.data(),
-            articulus::ReferenceFrame::World);
+            articulus::ReferenceFrame::LocalWorldAligned);
         expect_near(workspace.v[0].angular.norm(), 0.0, 1e-12, "root velocity");
         expect_near(workspace.a[0].angular.norm(), 0.0, 1e-12, "root acceleration");
         for (int body = 0; body < model.num_bodies(); ++body) {

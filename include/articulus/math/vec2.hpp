@@ -1,6 +1,8 @@
 #pragma once
 
+// clang-format off
 /** @file vec2.hpp @brief Fixed-size two-dimensional vector. */
+// clang-format on
 
 #include <articulus/config.hpp>
 #include <articulus/math/detail/functions.hpp>
@@ -10,7 +12,9 @@
 namespace articulus
 {
 
+    // clang-format off
     /** @brief Small value-type planar vector with public `x` and `y` components (used by SE(2)). */
+    // clang-format on
     template <class T> struct Vec2
     {
         T x { };

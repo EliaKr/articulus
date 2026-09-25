@@ -43,8 +43,8 @@ namespace articulus::detail::algorithm_core
 
     // Assemble one body or frame Jacobian from either the cached world joint
     // blocks or the world joint motions computed directly from body poses.
-    // The output reference is local at the target, or world-aligned at the
-    // target origin.
+    // The output reference is local at the target, world-aligned at the
+    // target origin, or world axes at the world origin.
     template <class Context>
     ARTICULUS_HD void compute_target_jacobian(Context& context, int target_body, int target_frame,
         typename Context::scalar_type* output, ReferenceFrame reference)
@@ -72,11 +72,11 @@ namespace articulus::detail::algorithm_core
                     ? context.joint_jacobian(current, column)
                     : world_joint_motion(context, current, column);
                 const auto target_value = target_from_world.apply_motion(world_value);
+                // World columns are the world-origin motions themselves; the
+                // other conventions start from the target-local column.
                 const auto value = reference == ReferenceFrame::World
-                    ? typename Context::motion_type { target_pose.rotation.act(
-                                                          target_value.angular),
-                          target_pose.rotation.act(target_value.linear) }
-                    : target_value;
+                    ? world_value
+                    : articulus::express_motion(target_value, target_pose, reference);
                 context.store_jacobian(output, velocity_index + column, value);
             }
         }

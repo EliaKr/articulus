@@ -481,8 +481,10 @@ body_jacobian(model, workspace, target, output, reference)
   for body = target; body >= 0; body = parent(body):
     for column in joint columns(body):
       J_column = transform_to_target(target_from_world, world_joint_column(body,column))
-      if reference == World:
+      if reference == LocalWorldAligned:
         rotate_axes_only(J_column, world_rotation(target))
+      if reference == World:
+        J_column = world_joint_column(body, column)
       output[6 * global_column + row] = J_column[row]
 \end{lstlisting}
 
@@ -491,17 +493,19 @@ not just a cosmetic output choice: callers may reuse an output buffer.
 
 \subsection{Reference-frame conversion}
 
-Local output uses target axes and target origin. World output uses world axes
-and the same target origin. If $ {}^{W}\!R_T$ is the target rotation, then
+Local output uses target axes and target origin. \code{LocalWorldAligned} output uses world axes
+and the same target origin; \code{World} output uses world axes and the world origin,
+so its columns are the cached world joint columns themselves. If $ {}^{W}\!R_T$ is the target rotation, then
 \begin{equation}
   {}^{W}\!J_{T,k}=
   \twist{{}^{W}\!R_T\,{}^{T}\!\omega_k}
         {{}^{W}\!R_T\,{}^{T}\!v_k}.
   \label{eq:guide-world-jacobian}
 \end{equation}
-The absence of a world-origin shift is intentional and matches the velocity
-API. A test that compares $Jv$ with a body velocity must use the same origin
-and axes on both sides.
+For \code{LocalWorldAligned} the absence of a world-origin shift is intentional
+and matches the velocity API; \code{World} output is the world-origin column
+and matches the \code{World} velocity. A test that compares $Jv$ with a
+body velocity must use the same origin and axes on both sides.
 
 \subsection{Jacobian hot paths}
 

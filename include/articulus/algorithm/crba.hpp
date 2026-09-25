@@ -1,11 +1,13 @@
 #pragma once
 
+// clang-format off
 /**
  * @file crba.hpp
  * @brief Composite rigid-body computation of the dense mass matrix.
  *
  * @guide{Section "CRBA: the joint-space mass matrix"}
  */
+// clang-format on
 
 #include <articulus/algorithm/detail/core/crba.hpp>
 #include <articulus/algorithm/detail/dynamics_context.hpp>
@@ -41,6 +43,7 @@ namespace articulus
 
     } // namespace detail
 
+    // clang-format off
     /**
      * @brief Compute the dense row-major joint-space mass matrix @f$M(q)@f$.
      *
@@ -94,6 +97,7 @@ namespace articulus
      *
      * @see mass_matrix_inverse, rnea
      */
+    // clang-format on
     template <class T>
     void crba(const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* M)
     {
@@ -106,10 +110,12 @@ namespace articulus
         detail::crba_unchecked(model, workspace, q, M);
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief Overload taking an owning `Model`; equivalent to `crba(model.view(), ...)`.
      */
+    // clang-format on
     template <class T> void crba(const Model<T>& model, Workspace<T>& workspace, const T* q, T* M)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION

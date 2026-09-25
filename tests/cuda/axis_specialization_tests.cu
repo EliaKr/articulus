@@ -120,10 +120,10 @@ namespace
             }
         }
 
-        articulus::cuda::body_jacobian(
-            aligned_device, aligned_batch, bodies - 1, articulus::ReferenceFrame::World);
-        articulus::cuda::body_jacobian(
-            general_device, general_batch, bodies - 1, articulus::ReferenceFrame::World);
+        articulus::cuda::body_jacobian(aligned_device, aligned_batch, bodies - 1,
+            articulus::ReferenceFrame::LocalWorldAligned);
+        articulus::cuda::body_jacobian(general_device, general_batch, bodies - 1,
+            articulus::ReferenceFrame::LocalWorldAligned);
         sync("axis-aligned CUDA Jacobian");
         std::vector<T> jacobian_a(static_cast<std::size_t>(6) * nv * batch_size);
         std::vector<T> jacobian_g(static_cast<std::size_t>(6) * nv * batch_size);

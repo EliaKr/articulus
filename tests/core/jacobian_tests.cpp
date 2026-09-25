@@ -65,8 +65,8 @@ namespace articulus_test::scalar_jacobian
         expect_near(frame_jacobian[5], 0.0, 1e-12, "frame Jacobian linear z");
 
         T world_frame_jacobian[6] { };
-        articulus::frame_jacobian(
-            model, workspace, q, tool, world_frame_jacobian, articulus::ReferenceFrame::World);
+        articulus::frame_jacobian(model, workspace, q, tool, world_frame_jacobian,
+            articulus::ReferenceFrame::LocalWorldAligned);
         expect_near(world_frame_jacobian[2], 1.0, 1e-12, "world frame Jacobian angular z");
         expect_near(world_frame_jacobian[3], -1.0, 1e-12, "world frame Jacobian linear x");
         expect_near(world_frame_jacobian[4], 0.0, 1e-12, "world frame Jacobian linear y");

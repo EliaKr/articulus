@@ -1,6 +1,8 @@
 #pragma once
 
+// clang-format off
 /** @file mat3.hpp @brief Fixed-size row-major three-by-three matrix. */
+// clang-format on
 
 #include <articulus/config.hpp>
 #include <articulus/math/detail/functions.hpp>
@@ -9,6 +11,7 @@
 namespace articulus
 {
 
+    // clang-format off
     /**
      * @brief Small row-major 3-by-3 matrix value type.
      *
@@ -18,6 +21,7 @@ namespace articulus
      * `rotation_x/y/z` are the right-handed elementary rotations; `from_axis_angle` uses Rodrigues'
      * formula.
      */
+    // clang-format on
     template <class T> struct Mat3
     {
         T v[9] { };
@@ -35,7 +39,9 @@ namespace articulus
 
         ARTICULUS_HD static constexpr Mat3 zero() { return { }; }
 
+        // clang-format off
         /** @brief Cross-product matrix @f$[a]_\times@f$, so @f$[a]_\times b=a\times b@f$. */
+        // clang-format on
         ARTICULUS_HD static constexpr Mat3 skew(const Vec3<T>& a)
         {
             return { T(0), -a.z, a.y, a.z, T(0), -a.x, -a.y, a.x, T(0) };
@@ -62,7 +68,9 @@ namespace articulus
             return { c, -s, T(0), s, c, T(0), T(0), T(0), T(1) };
         }
 
+        // clang-format off
         /** @brief Rotation by `angle` about `axis` (normalized internally): Rodrigues' formula. */
+        // clang-format on
         ARTICULUS_HD static Mat3 from_axis_angle(Vec3<T> axis, T angle)
         {
             axis = axis.normalized();
@@ -138,16 +146,22 @@ namespace articulus
             };
         }
 
+        // clang-format off
         /** @brief Transpose (the inverse for a rotation). */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE Mat3 transpose() const
         {
             return { v[0], v[3], v[6], v[1], v[4], v[7], v[2], v[5], v[8] };
         }
 
+        // clang-format off
         /** @brief Sum of the diagonal, @f$v_0+v_4+v_8@f$. */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE T trace() const { return v[0] + v[4] + v[8]; }
 
+        // clang-format off
         /** @brief Determinant. */
+        // clang-format on
         ARTICULUS_HD ARTICULUS_FORCEINLINE T determinant() const
         {
             return v[0] * (v[4] * v[8] - v[5] * v[7]) - v[1] * (v[3] * v[8] - v[5] * v[6])

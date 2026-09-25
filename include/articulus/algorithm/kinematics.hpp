@@ -1,12 +1,14 @@
 #pragma once
 
+// clang-format off
 /**
  * @file kinematics.hpp
  * @brief Scalar forward kinematics, body/frame motion, and pose APIs.
  *
  * Body and frame values are cached in the supplied `Workspace`. The cache
- * stores local quantities; `ReferenceFrame::World` changes only the returned
- * axes and preserves the target origin.
+ * stores local quantities; `ReferenceFrame::LocalWorldAligned` changes only the returned
+ * axes and preserves the target origin, while `ReferenceFrame::World` returns world axes at the
+ * world origin.
  *
  * @details
  * The functions here split kinematics into separately callable passes so a
@@ -30,6 +32,7 @@
  *
  * @guide{Sections "Forward kinematics" and "Spatial vector algebra"}
  */
+// clang-format on
 
 #include <articulus/algorithm/detail/core/kinematics.hpp>
 #include <articulus/algorithm/detail/core/motion.hpp>
@@ -83,16 +86,6 @@ namespace articulus
         }
 
         template <class T>
-        SpatialMotion<T> express_motion(
-            const SpatialMotion<T>& motion, const SO3<T>& local_to_world, ReferenceFrame reference)
-        {
-            return reference == ReferenceFrame::World
-                ? SpatialMotion<T> { local_to_world.act(motion.angular),
-                      local_to_world.act(motion.linear) }
-                : motion;
-        }
-
-        template <class T>
         void compute_velocities(const ModelView<T>& model, Workspace<T>& workspace, const T* v)
         {
             DynamicsContext<T> context { model, v, nullptr, workspace.Xup.data(),
@@ -112,12 +105,11 @@ namespace articulus
         }
 
         template <class T>
-        SO3<T> frame_rotation_in_world(
+        SE3<T> frame_pose_in_world(
             const ModelView<T>& model, const Workspace<T>& workspace, int frame)
         {
             const FrameModelView<T>& descriptor = model.frames[frame];
-            return workspace.pose[descriptor.parent_body].rotation
-                * descriptor.Xframe.to_pose().rotation;
+            return workspace.pose[descriptor.parent_body] * descriptor.Xframe.to_pose();
         }
 
         // Compute one frame motion directly from the cached parent-body motion.
@@ -166,7 +158,7 @@ namespace articulus
                 return;
             }
             for (int i = 0; i < model.njoints; ++i) {
-                output[i] = express_motion(workspace.v[i], workspace.pose[i].rotation, reference);
+                output[i] = articulus::express_motion(workspace.v[i], workspace.pose[i], reference);
             }
         }
 
@@ -178,8 +170,8 @@ namespace articulus
                 return;
             }
             for (int i = 0; i < model.nframes; ++i) {
-                output[i] = express_motion(
-                    workspace.frame_v[i], frame_rotation_in_world(model, workspace, i), reference);
+                output[i] = articulus::express_motion(
+                    workspace.frame_v[i], frame_pose_in_world(model, workspace, i), reference);
             }
         }
 
@@ -191,7 +183,7 @@ namespace articulus
                 return;
             }
             for (int i = 0; i < model.njoints; ++i) {
-                output[i] = express_motion(workspace.a[i], workspace.pose[i].rotation, reference);
+                output[i] = articulus::express_motion(workspace.a[i], workspace.pose[i], reference);
             }
         }
 
@@ -203,13 +195,14 @@ namespace articulus
                 return;
             }
             for (int i = 0; i < model.nframes; ++i) {
-                output[i] = express_motion(
-                    workspace.frame_a[i], frame_rotation_in_world(model, workspace, i), reference);
+                output[i] = articulus::express_motion(
+                    workspace.frame_a[i], frame_pose_in_world(model, workspace, i), reference);
             }
         }
 
     } // namespace detail
 
+    // clang-format off
     /**
      * @brief Compute every body pose from a flat configuration.
      *
@@ -256,6 +249,7 @@ namespace articulus
      *
      * @see update_frames, forward_frame_kinematics
      */
+    // clang-format on
     template <class T>
     void forward_kinematics(
         const ModelView<T>& model, Workspace<T>& workspace, const T* q, SE3<T>* output = nullptr)
@@ -273,9 +267,11 @@ namespace articulus
         }
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `forward_kinematics(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void forward_kinematics(
         const Model<T>& model, Workspace<T>& workspace, const T* q, SE3<T>* output = nullptr)
@@ -286,6 +282,7 @@ namespace articulus
         forward_kinematics(model.view(), workspace, q, output);
     }
 
+    // clang-format off
     /**
      * @brief Update registered frame poses from cached body poses.
      *
@@ -307,6 +304,7 @@ namespace articulus
      * @hint Registered frames are cheap: a frame adds no degree of freedom. Use them
      * for tool tips, sensors, and contact points instead of extra fixed bodies.
      */
+    // clang-format on
     template <class T>
     void update_frames(const ModelView<T>& model, Workspace<T>& workspace, SE3<T>* output = nullptr)
     {
@@ -322,9 +320,11 @@ namespace articulus
         }
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `update_frames(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void update_frames(const Model<T>& model, Workspace<T>& workspace, SE3<T>* output = nullptr)
     {
@@ -334,6 +334,7 @@ namespace articulus
         update_frames(model.view(), workspace, output);
     }
 
+    // clang-format off
     /**
      * @brief Compute body poses and then all registered frame poses.
      *
@@ -341,6 +342,7 @@ namespace articulus
      * a different operation. Prefer the split form when frames are not needed or when
      * body poses are already cached.
      */
+    // clang-format on
     template <class T>
     void forward_frame_kinematics(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         SE3<T>* body_output = nullptr, SE3<T>* frame_output = nullptr)
@@ -349,9 +351,11 @@ namespace articulus
         update_frames(model, workspace, frame_output);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `forward_frame_kinematics(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void forward_frame_kinematics(const Model<T>& model, Workspace<T>& workspace, const T* q,
         SE3<T>* body_output = nullptr, SE3<T>* frame_output = nullptr)
@@ -362,6 +366,7 @@ namespace articulus
         forward_frame_kinematics(model.view(), workspace, q, body_output, frame_output);
     }
 
+    // clang-format off
     /**
      * @brief Compute all body spatial velocities for `(q, v)`.
      *
@@ -370,7 +375,7 @@ namespace articulus
      * @param q Configuration, length `nq`.
      * @param v Tangent (generalized velocity), length `nv`.
      * @param output Optional body-aligned output of length `num_bodies()`.
-     * @param reference `Local` (body axes) or `World` (world axes, see below).
+     * @param reference `Local` (body axes), `LocalWorldAligned` or `World` (see below).
      *
      * @math
      * With the joint motion subspace @f$S_i@f$ (@f$6\times d_i@f$, constant in the body
@@ -385,10 +390,11 @@ namespace articulus
      * body origin, expressed in the body axes.
      *
      * @frames
-     * `ReferenceFrame::World` rotates both blocks to world axes,
+     * `ReferenceFrame::LocalWorldAligned` rotates both blocks to world axes,
      * @f$(\,{}^{W}R_i\omega,\;{}^{W}R_iv\,)@f$, but keeps the **body origin** as the
-     * reference point; it does not move the twist to the world origin (that would
-     * add a @f$-t\times\omega@f$ lever-arm term).
+     * reference point. `ReferenceFrame::World` additionally moves the reference point to the
+     * world origin, adding the lever-arm term @f${}^{W}t_i\times{}^{W}R_i\omega@f$ to the linear
+     * block (@f${}^{W}t_i@f$ is the body origin in world coordinates).
      *
      * @impl One increasing loop; the cache always stores body-local values and
      * `reference` only affects the copy written to `output`.
@@ -396,6 +402,7 @@ namespace articulus
      * @hint `c_i` must be computed from the *complete* body velocity, not the parent's;
      * this is why velocities and accelerations are separate passes.
      */
+    // clang-format on
     template <class T>
     void forward_velocities(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, SpatialMotion<T>* output = nullptr,
@@ -413,9 +420,11 @@ namespace articulus
         detail::copy_body_velocities(model, workspace, output, reference);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `forward_velocities(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void forward_velocities(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v,
         SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
@@ -426,6 +435,7 @@ namespace articulus
         forward_velocities(model.view(), workspace, q, v, output, reference);
     }
 
+    // clang-format off
     /**
      * @brief Propagate cached body velocities to all registered frames.
      *
@@ -437,6 +447,7 @@ namespace articulus
      * @pre Body poses and velocities correspond to the current state.
      * @complexity @f$O(N_f)@f$.
      */
+    // clang-format on
     template <class T>
     void update_frame_velocities(const ModelView<T>& model, Workspace<T>& workspace,
         SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
@@ -450,9 +461,11 @@ namespace articulus
         detail::copy_frame_velocities(model, workspace, output, reference);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `update_frame_velocities(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void update_frame_velocities(const Model<T>& model, Workspace<T>& workspace,
         SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
@@ -463,6 +476,7 @@ namespace articulus
         update_frame_velocities(model.view(), workspace, output, reference);
     }
 
+    // clang-format off
     /**
      * @brief Read one frame velocity without populating the all-frame cache.
      *
@@ -472,6 +486,7 @@ namespace articulus
      * @hint For a controller that tracks a single end effector this is the right
      * call; `update_frame_velocities` visits every frame.
      */
+    // clang-format on
     template <class T>
     SpatialMotion<T> frame_velocity(const ModelView<T>& model, const Workspace<T>& workspace,
         int frame, ReferenceFrame reference = ReferenceFrame::Local)
@@ -485,13 +500,15 @@ namespace articulus
         detail::require_body_velocities(workspace, 1);
 #endif
         const SpatialMotion<T> local = detail::compute_frame_velocity(model, workspace, frame);
-        return detail::express_motion(
-            local, detail::frame_rotation_in_world(model, workspace, frame), reference);
+        return articulus::express_motion(
+            local, detail::frame_pose_in_world(model, workspace, frame), reference);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `frame_velocity(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     SpatialMotion<T> frame_velocity(const Model<T>& model, const Workspace<T>& workspace, int frame,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -502,6 +519,7 @@ namespace articulus
         return frame_velocity(model.view(), workspace, frame, reference);
     }
 
+    // clang-format off
     /**
      * @brief Compute body velocities and then all registered frame velocities.
      *
@@ -510,6 +528,7 @@ namespace articulus
      * split form when only some of the results are needed.
      * @complexity @f$O(N_b+N_f)@f$.
      */
+    // clang-format on
     template <class T>
     void forward_frame_velocities(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, SpatialMotion<T>* body_output = nullptr,
@@ -519,9 +538,11 @@ namespace articulus
         update_frame_velocities(model, workspace, frame_output, reference);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `forward_frame_velocities(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void forward_frame_velocities(const Model<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, SpatialMotion<T>* body_output = nullptr,
@@ -534,6 +555,7 @@ namespace articulus
             model.view(), workspace, q, v, body_output, frame_output, reference);
     }
 
+    // clang-format off
     /**
      * @brief Compute all body spatial accelerations for prescribed `(q, v, a)`.
      *
@@ -553,6 +575,7 @@ namespace articulus
      *
      * @complexity @f$O(N_b)@f$.
      */
+    // clang-format on
     template <class T>
     void forward_accelerations(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, const T* a, SpatialMotion<T>* output = nullptr,
@@ -572,9 +595,11 @@ namespace articulus
         detail::copy_body_accelerations(model, workspace, output, reference);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `forward_accelerations(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void forward_accelerations(const Model<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, const T* a, SpatialMotion<T>* output = nullptr,
@@ -586,6 +611,7 @@ namespace articulus
         forward_accelerations(model.view(), workspace, q, v, a, output, reference);
     }
 
+    // clang-format off
     /**
      * @brief Propagate cached body accelerations to all registered frames.
      *
@@ -594,6 +620,7 @@ namespace articulus
      * obtained by rotating the body acceleration alone.
      * @complexity @f$O(N_f)@f$.
      */
+    // clang-format on
     template <class T>
     void update_frame_accelerations(const ModelView<T>& model, Workspace<T>& workspace,
         SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
@@ -607,9 +634,11 @@ namespace articulus
         detail::copy_frame_accelerations(model, workspace, output, reference);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `update_frame_accelerations(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void update_frame_accelerations(const Model<T>& model, Workspace<T>& workspace,
         SpatialMotion<T>* output = nullptr, ReferenceFrame reference = ReferenceFrame::Local)
@@ -620,12 +649,14 @@ namespace articulus
         update_frame_accelerations(model.view(), workspace, output, reference);
     }
 
+    // clang-format off
     /**
      * @brief Read one frame acceleration without populating the all-frame cache.
      *
      * @math @f${}^{F}A_F={}^{F}X_B\,{}^{B}A_B@f$ for one frame (spatial acceleration).
      * @complexity @f$O(1)@f$ once body accelerations are cached.
      */
+    // clang-format on
     template <class T>
     SpatialMotion<T> frame_acceleration(const ModelView<T>& model, const Workspace<T>& workspace,
         int frame, ReferenceFrame reference = ReferenceFrame::Local)
@@ -639,13 +670,15 @@ namespace articulus
         detail::require_body_accelerations(workspace, 1);
 #endif
         const SpatialMotion<T> local = detail::compute_frame_acceleration(model, workspace, frame);
-        return detail::express_motion(
-            local, detail::frame_rotation_in_world(model, workspace, frame), reference);
+        return articulus::express_motion(
+            local, detail::frame_pose_in_world(model, workspace, frame), reference);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `frame_acceleration(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     SpatialMotion<T> frame_acceleration(const Model<T>& model, const Workspace<T>& workspace,
         int frame, ReferenceFrame reference = ReferenceFrame::Local)
@@ -656,6 +689,7 @@ namespace articulus
         return frame_acceleration(model.view(), workspace, frame, reference);
     }
 
+    // clang-format off
     /**
      * @brief Compute body accelerations and then all registered frame accelerations.
      *
@@ -663,6 +697,7 @@ namespace articulus
      * `update_frame_accelerations` (@f${}^{F}A_F={}^{F}X_B\,{}^{B}A_B@f$).
      * @complexity @f$O(N_b+N_f)@f$.
      */
+    // clang-format on
     template <class T>
     void forward_frame_accelerations(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, const T* a, SpatialMotion<T>* body_output = nullptr,
@@ -672,9 +707,11 @@ namespace articulus
         update_frame_accelerations(model, workspace, frame_output, reference);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `forward_frame_accelerations(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void forward_frame_accelerations(const Model<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, const T* a, SpatialMotion<T>* body_output = nullptr,

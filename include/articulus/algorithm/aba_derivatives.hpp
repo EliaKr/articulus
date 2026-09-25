@@ -1,11 +1,13 @@
 #pragma once
 
+// clang-format off
 /**
  * @file aba_derivatives.hpp
  * @brief Fused analytical derivatives of articulated-body forward dynamics.
  *
  * @guide{Sections "Analytical derivatives" and "Direct inverse mass matrix"}
  */
+// clang-format on
 
 #include <articulus/algorithm/aba.hpp>
 #include <articulus/algorithm/detail/core/aba_derivatives.hpp>
@@ -217,6 +219,7 @@ namespace articulus
 
     } // namespace detail
 
+    // clang-format off
     /**
      * @brief Compute analytical @f$\partial a/\partial q@f$, @f$\partial a/\partial v@f$, and
      * @f$\partial a/\partial\tau@f$.
@@ -276,6 +279,7 @@ namespace articulus
      *
      * @see rnea_derivatives, mass_matrix_inverse, aba
      */
+    // clang-format on
     template <class T>
     void aba_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau,
@@ -303,9 +307,11 @@ namespace articulus
         }
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `aba_derivatives(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void aba_derivatives(const Model<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau,
@@ -333,10 +339,12 @@ namespace articulus
         }
     }
 
+    // clang-format off
     /**
      * @overload
      * @brief Convenience overload without external forces (`external_forces = nullptr`).
      */
+    // clang-format on
     template <class T>
     void aba_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau, T* ddq_dq,
@@ -346,9 +354,11 @@ namespace articulus
             static_cast<const SpatialForce<T>*>(nullptr), ddq_dq, ddq_dv, ddq_dtau, a);
     }
 
+    // clang-format off
     /** @overload
      *  @brief Overload taking an owning `Model`; equivalent to `aba_derivatives(model.view(), ...)`.
      */
+    // clang-format on
     template <class T>
     void aba_derivatives(const Model<T>& model, Workspace<T>& workspace,
         DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau, T* ddq_dq,
