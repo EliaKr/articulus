@@ -23,8 +23,8 @@ Articulus' angular-then-linear layout.
 | `zero`, `neutral`, `random_configuration`, `is_configuration_valid` | Full values, validity, bounds | Values where deterministic; validity/bounds for random values | Values where deterministic; validity/bounds for random values | Validity/geometry semantics; random samples are not expected to match |
 | `integrate`, `interpolate`, `difference`, `distance` | Full mixed-manifold coverage | Full batch parity | Full batch parity | Full scalar-chain and Go2 parity |
 | Body/frame FK and frame updates | Bodies, frames, split and combined paths | Full body/frame parity | Full body/frame parity | Body and representative frame parity |
-| Body/frame velocities and accelerations | Local/world and split/combined paths | Full body/frame parity | Full body/frame parity | Full body/frame parity on the randomized chain |
-| Body/frame Jacobians | Local/world, angular-then-linear layout | Full body/frame parity | Full body/frame parity | Full body/frame parity on the randomized chain |
+| Body/frame velocities and accelerations | Local/world-aligned/world and split/combined paths | Full body/frame parity | Full body/frame parity | Full body/frame parity on the randomized chain |
+| Body/frame Jacobians | Local/world-aligned/world, angular-then-linear layout | Full body/frame parity | Full body/frame parity | Full body/frame parity on the randomized chain |
 | RNEA and ABA | External-force and edge-case coverage | Full batch parity | Full batch parity | Full scalar-chain and Go2 parity, including external forces on Go2 |
 
 The matrix intentionally does not require identical random-number streams: each
@@ -65,15 +65,19 @@ Source: [`core/kinematics_tests.cpp`](core/kinematics_tests.cpp)
 - `test_frames_and_kinematics` checks arbitrary frame registration and lookup,
   body-only forward kinematics, frame updates, combined body/frame kinematics,
   the split and combined body/frame velocity and acceleration paths in local
-  and world representations, frame-independent state dimensions, and model
-  casting.
+  and world-aligned representations, frame-independent state dimensions, and
+  model casting.
+- `test_world_reference_frame` checks `ReferenceFrame::World` (world axes,
+  world origin) against `LocalWorldAligned` plus the lever-arm term for body and
+  frame velocities and accelerations, and that world Jacobians contract with
+  the tangent velocity to the world-origin velocity.
 
 ### Jacobians
 
 Source: [`core/jacobian_tests.cpp`](core/jacobian_tests.cpp)
 
 - `test_frames_and_jacobians` verifies body, joint, and frame Jacobians in local
-  and world representations, including the expected angular/linear ordering.
+  and world-aligned representations, including the expected angular/linear ordering.
 
 ### Inverse dynamics
 
@@ -87,7 +91,7 @@ Source: [`core/rnea_tests.cpp`](core/rnea_tests.cpp)
 Source: [`core/aba_tests.cpp`](core/aba_tests.cpp)
 
 - `test_velocities_accelerations_and_aba` checks body/frame velocities and
-  accelerations, local/world propagation, RNEA, ABA, Jacobian-related workspace
+  accelerations, local/world-aligned propagation, RNEA, ABA, Jacobian-related workspace
   use, and external-force handling on a mixed joint chain.
 - `test_aba_positive_definite_edge_cases` checks small but valid inertias and
   rejection of negative, indefinite, and numerically near-singular joint-space
@@ -197,7 +201,7 @@ Source: [`core/property/algorithm_tests.cpp`](core/property/algorithm_tests.cpp)
 
 - `test_model_algorithms_and_edges` checks empty-model behavior, model and frame
   validation errors, fixed-body kinematics, split versus combined frame updates,
-  finite-difference Jacobians in local/world forms, gravity gradients, mass-matrix
+  finite-difference Jacobians in local/world-aligned forms, gravity gradients, mass-matrix
   symmetry/application, batch-state initialization, and zero-sized batches.
 
 ## SIMD batch backend
@@ -242,15 +246,18 @@ Source: [`simd/kinematics_tests.cpp`](simd/kinematics_tests.cpp)
   joint types, branch-cut rotations, and batches that are not multiples of the
   SIMD width.
 - `test_kinematics_batch` compares the standalone body and frame velocity and
-  acceleration paths, their combined counterparts, and local/world
+  acceleration paths, their combined counterparts, and local/world-aligned
   representations against scalar references through both direct SIMD
   workspaces and the owning batch facade.
+- `test_world_reference_frame` compares `ReferenceFrame::World` velocities,
+  accelerations, and body/frame Jacobians with the scalar implementation lane
+  by lane.
 
 ### Jacobians
 
 Source: [`simd/jacobian_tests.cpp`](simd/jacobian_tests.cpp)
 
-- `test_jacobian_parity` compares SIMD body and frame Jacobians in local/world
+- `test_jacobian_parity` compares SIMD body and frame Jacobians in local/world-aligned
   references with scalar results for ordinary and free-floating models,
   including non-multiple-of-width batches and multi-DoF joints.
 - `test_batch_view` checks Jacobian execution through non-owning and owning
@@ -371,9 +378,9 @@ Source: [`cuda/kinematics_tests.cu`](cuda/kinematics_tests.cu)
 - `test_cuda_kinematics_and_rnea` compares CUDA and CPU body/frame poses,
   velocities, and accelerations on a mixed SO(3)/SE(3) model with external
   forces. It exercises the standalone body and frame propagation calls as well
-  as the combined paths, in local and world representations, and compares
-  every body/frame pose and motion component, local/world frame Jacobians,
-  local/world body Jacobians, RNEA, and ABA; it also checks automatic versus
+  as the combined paths, in local, world-aligned, and world representations,
+  and compares every body/frame pose and motion component, frame and body
+  Jacobians (including `World`), RNEA, and ABA; it also checks automatic versus
   explicit launch configuration.
 
 ### RNEA
@@ -521,29 +528,38 @@ results and conventions; they are not required by the ordinary library tests.
 Source: [`pinocchio/manifold_tests.cpp`](pinocchio/manifold_tests.cpp)
 
 - `test_manifold_joints_against_pinocchio` compares mixed SO(3)/SE(3) joint
-  dimensions, configuration algorithms, body kinematics, local/world
+  dimensions, configuration algorithms, body kinematics, local/world-aligned
   velocities and accelerations, Jacobians, RNEA, and ABA with Pinocchio.
 - `test_se3_log_against_pinocchio` compares SE(3) logarithms over small, random,
   and near-π rotations against Pinocchio's Lie-group logarithm.
 
-### Go2 kinematics and dynamics
+### Go2 and random-chain kinematics, Go2 dynamics
 
 Source: [`pinocchio/kinematics_tests.cpp`](pinocchio/kinematics_tests.cpp)
 
 - `test_go2_against_pinocchio` compares Go2 FK, frame placements, RNEA with
   external forces, ABA, and integrate/interpolate/difference/distance over
-  standing and randomized states. The randomized scalar-chain comparison
-  below supplies the complete body/frame velocity, acceleration, and Jacobian
-  parity coverage.
+  standing and randomized states.
+- `test_random_scalar_chain_kinematics` builds a matching randomized scalar
+  chain (shared fixture `support/pinocchio_random_chain.hpp`) and compares FK,
+  body/frame velocities and accelerations, and body/frame Jacobians (target-only
+  and full-tree cache) in all three reference frames: `Local`,
+  `LocalWorldAligned` (Pinocchio `LOCAL_WORLD_ALIGNED`), and `World` (Pinocchio
+  `WORLD`).
 
-### Random scalar-chain comparison
+### Random scalar-chain configuration
+
+Source: [`pinocchio/configuration_tests.cpp`](pinocchio/configuration_tests.cpp)
+
+- `test_random_scalar_chain_configuration` compares integrate, difference,
+  interpolate, and distance with Pinocchio over ordinary and branch-cut states.
+
+### Random scalar-chain dynamics
 
 Source: [`pinocchio/dynamics_tests.cpp`](pinocchio/dynamics_tests.cpp)
 
-- `test_random_scalar_chain_against_pinocchio` builds a matching randomized
-  scalar chain and compares FK, body/frame velocities and accelerations, local/
-  world body/frame Jacobians, RNEA, ABA, and configuration-manifold algorithms
-  over ordinary and branch-cut states.
+- `test_random_scalar_chain_dynamics` compares RNEA and ABA with Pinocchio on
+  the same randomized scalar chain.
 
 ## Pinocchio comparisons on URDF assets
 

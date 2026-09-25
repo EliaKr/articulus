@@ -606,7 +606,8 @@ Kinematics and frame propagation are measured by a separate executable:
 
 It reports FK, frame-only pose updates, combined body/frame FK, body and
 frame velocities, body and frame accelerations, and body/frame Jacobians in
-both local (`*-L`) and world (`*-W`) coordinates. The benchmark adds the same
+both local (`*-L`) and world-aligned (`*-W`, `ReferenceFrame::LocalWorldAligned`)
+coordinates. The benchmark adds the same
 fixed tool frame to each model so frame rows are comparable across assets.
 Frame-only `compute` rows assume the corresponding body state is already in
 the workspace; their `end-to-end` rows include body propagation and output

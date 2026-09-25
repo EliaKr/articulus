@@ -115,7 +115,8 @@ There are four recurring distinctions:
   \item A \emph{pose} describes where a coordinate frame is. A \emph{spatial
   motion} describes angular and linear velocity or acceleration at an origin.
   \item A \emph{local} value uses the target frame's axes and origin. A
-  \emph{world} value uses world axes but still uses the target's origin.
+  \emph{local-world-aligned} value uses world axes but still uses the target's
+  origin. A \emph{world} value uses world axes and the world origin.
   \item A configuration $q$ belongs to a product of manifolds. A tangent,
   velocity, or acceleration vector belongs to the corresponding tangent space
   and need not have the same number of entries as $q$.
@@ -1218,7 +1219,7 @@ frame acceleration cannot be obtained by rotating body acceleration alone.
 \subsection{Local and \code{LocalWorldAligned} output}
 
 The workspace stores body and frame motions in their canonical local frames.
-For a target with world rotation $ {}^{W}\!R_T$, a world output is
+For a target with world rotation $ {}^{W}\!R_T$, a \code{LocalWorldAligned} output is
 \begin{equation}
   {}^{W}\!V_T
   =\twist{{}^{W}\!R_T\,{}^{T}\!\boldsymbol{\omega}_T}
@@ -1287,7 +1288,7 @@ support-path algorithm starts at the target with the identity transform,
 writes columns, then composes one $ {}^{i}\!X_{p(i)}$ while walking toward
 the root.
 
-\subsection{World-aligned Jacobian columns}
+\subsection{Local-world-aligned and world Jacobian columns}
 
 Let $ {}^{W}\!\mathbf{o}_j$ be the joint body origin in world coordinates,
 $ {}^{W}\!\mathbf{o}_T$ the target origin, and $ {}^{W}\!R_j$ the joint body
@@ -1340,8 +1341,8 @@ the fixed frame placement is applied at the end:
   {}^{F}\!J_F^{\mathrm{local}}
     ={}^{F}\!X_B\,{}^{B}\!J_B^{\mathrm{body\ coordinates}},
 \end{equation}
-with the translation shift included by the spatial transform. In world mode,
-the final target origin is $\mathbf{o}_{W,F}$, not $\mathbf{o}_{W,B}$:
+with the translation shift included by the spatial transform. In
+\code{LocalWorldAligned} mode, the final target origin is $\mathbf{o}_{W,F}$, not $\mathbf{o}_{W,B}$:
 \begin{equation}
   {}^{W}\!\mathbf{v}_F={}^{W}\!\mathbf{v}_j
     +({}^{W}\!\mathbf{o}_j-{}^{W}\!\mathbf{o}_F)
@@ -2011,9 +2012,10 @@ scratch.
 The target-frame velocity and acceleration kernels use the same core operation
 with a fixed frame index. A kernel thread writes one selected frame value for
 its environment; it does not populate unrelated frame entries. A local target
-download copies one frame-major slice. A world target download additionally
-copies the selected frame's parent-body poses so the cached local motion can
-be rotated into world axes without downloading the complete pose or frame
+download copies one frame-major slice. A \code{LocalWorldAligned} or \code{World} target
+download additionally copies the selected frame's parent-body poses so the
+cached local motion can be rotated into world axes (and, for \code{World},
+moved to the world origin) without downloading the complete pose or frame
 arrays.
 
 The CUDA launch block size can be explicit or automatically selected. The
@@ -2162,8 +2164,8 @@ the compact $(m,c,I_C)$ action.
 For every body or frame:
 \begin{itemize}
   \item compare the recursive pose with direct composition along its path;
-  \item compare local and world outputs after the expected rotation and origin
-  shift;
+  \item compare \code{Local}, \code{LocalWorldAligned}, and \code{World}
+  outputs after the expected rotation and origin shift;
   \item verify $V_T\approx J_Tv$;
   \item compare a full-tree Jacobian cache with target-only support-path
   assembly;
@@ -2306,7 +2308,7 @@ Articulus is organized around a small set of composable ideas:
   six-component transformations and power projections.
   \item Tree recursions compute kinematics and dynamics without forming large
   global matrices.
-  \item Jacobians are support-path propagations with explicit local/world
+  \item Jacobians are support-path propagations with explicit local, local-world-aligned, and world
   semantics and optional full-tree caches.
   \item Workspaces make intermediate state explicit, reusable, and backend
   friendly.

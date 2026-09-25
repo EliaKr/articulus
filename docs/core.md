@@ -435,7 +435,7 @@ For a single registered frame, `cuda::frame_velocity()` or
 `cuda::frame_acceleration()` launches a target-only propagation after the body
 cache is ready. `Batch::download_frame_velocity()` and
 `Batch::download_frame_acceleration()` copy only the selected frame for every
-environment. A world-frame target download additionally copies the selected
+environment. A `LocalWorldAligned` or `World` target download additionally copies the selected
 frame's parent-body poses, rather than downloading all body or frame results.
 
 The `Batch` constructor accepts an optional `cuda::LaunchConfig`. Its default
@@ -593,7 +593,7 @@ The tests are split so core correctness never depends on an external reference:
   URDF fixtures and checks neutral validity, merged/unmerged dimensions, FK,
   RNEA, and ABA.
 * `articulus_pinocchio_tests` is optional and compares valid URDF models,
-  manifold joints, randomized scalar chains, FK, RNEA, and local/world Jacobians
+  manifold joints, randomized scalar chains, FK, RNEA, and local/world-aligned/world Jacobians
   against a private static reference build.
 * `articulus_asset_pinocchio_tests` repeats FK, RNEA, and ABA comparisons for
   all five repository robot fixtures using joint-name mappings.

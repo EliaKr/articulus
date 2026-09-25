@@ -430,10 +430,10 @@ and $v_{\mathrm{lin}}$ the angular and linear parts of $V$. The library reports 
 consumes) the spatial form; a caller who wants the classical acceleration of a frame
 origin must add the $\omega\times v$ term.
 
-For a world-output request, Articulus rotates the angular and linear blocks to
-world axes but retains the target origin. That is not the same as translating
-the motion to the world origin; doing the latter would introduce an additional
-lever-arm term.
+For a \code{LocalWorldAligned} request, Articulus rotates the angular and linear
+blocks to world axes but retains the target origin. A \code{World} request also
+translates the motion to the world origin, which adds the lever-arm term
+${}^{W}\!\mathbf{t}_T\times{}^{W}\!\boldsymbol{\omega}_T$ to the linear block.
 
 \section{Jacobians}
 \label{sec:guide-jacobian}
@@ -1991,8 +1991,9 @@ branching.
   \item Never infer transform direction from a variable name alone. Expand the
     mapping: $ {}^{C}\!X_P$ maps a motion from $P$ to $C$.
   \item Keep point poses, motion transforms, and force duals distinct.
-  \item A world-axis output may retain a target origin. Do not add a lever arm
-    unless the API explicitly requests relocation to the world origin.
+  \item A world-axis output may retain a target origin
+    (\code{LocalWorldAligned}). Do not add a lever arm unless the API explicitly
+    requests relocation to the world origin (\code{World}).
   \item Apply a force transform in the dual direction required by power
     preservation.
 \end{enumerate}
