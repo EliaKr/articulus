@@ -82,10 +82,14 @@ articulus_configure_release_optimization_flags()
 
 if(ARTICULUS_BUILD_DOCS)
     find_package(Doxygen REQUIRED)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_custom_target(articulus_docs
         COMMAND "${DOXYGEN_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/docs/Doxyfile"
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/scripts/doxygen/build_search_index.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/docs/api/xml" "${CMAKE_CURRENT_SOURCE_DIR}/docs/api/html"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Generating the Articulus Doxygen API reference")
+        COMMENT "Generating the Articulus Doxygen API reference and its ranked search index")
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ArticulusDependencies.cmake")

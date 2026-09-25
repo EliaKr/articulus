@@ -789,10 +789,20 @@ The repository includes `docs/Doxyfile`. With Doxygen installed:
 
 ```sh
 doxygen docs/Doxyfile
+python3 scripts/doxygen/build_search_index.py docs/api/xml docs/api/html
 ```
 
-This writes HTML and XML below `docs/api/`, which is ignored as a generated
-artifact. The API reference includes public headers and the Markdown guides;
+(or build the `articulus_docs` CMake target with `-DARTICULUS_BUILD_DOCS=ON`, which runs
+both steps). This writes HTML and XML below `docs/api/`, which is ignored as a generated
+artifact. The HTML uses the vendored [Doxygen Awesome](https://github.com/jothepro/doxygen-awesome-css)
+theme (`docs/doxygen/awesome/`, MIT) plus `docs/doxygen/articulus-theme.css`.
+
+The search box is not Doxygen's: Doxygen lists every overload and member alphabetically, so a
+query like `aba` buries the documented routine. `build_search_index.py` reads the XML and writes
+one entry per qualified name (overloads and explicit specializations collapsed, linked to the
+best-documented overload); `docs/doxygen/articulus-search.js` ranks by name match, symbol kind,
+namespace (`articulus::` before `simd`/`cuda` before class members) and documentation. Press `/`
+to focus it. Without the second step the search box shows no results, so always run both. The API reference includes public headers and the Markdown guides;
 private `detail` headers are excluded from the navigation. Doxygen is the
 lowest-friction generator for this C++17, template-heavy header API because it
 can consume comments without requiring a separate binding layer.

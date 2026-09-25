@@ -1,0 +1,29 @@
+/* Articulus additions on top of Doxygen Awesome. */
+
+/* Ranked search dropdown (articulus-search.js). */
+#articulus-search-results {
+  position: fixed; z-index: 10000; max-height: 70vh; overflow-y: auto;
+  background: var(--page-background-color); color: var(--page-foreground-color);
+  border: 1px solid var(--separator-color); border-radius: var(--border-radius-medium, 8px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+#articulus-search-results[hidden] { display: none; }
+#articulus-search-results .as-item {
+  display: block; padding: 8px 12px; text-decoration: none; color: inherit;
+  border-bottom: 1px solid var(--separator-color);
+}
+#articulus-search-results .as-item:last-child { border-bottom: none; }
+#articulus-search-results .as-item:hover,
+#articulus-search-results .as-item.as-active { background: var(--odd-color); }
+#articulus-search-results .as-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+#articulus-search-results .as-name { font-family: var(--font-family-monospace); font-weight: 600; }
+#articulus-search-results .as-name mark { background: transparent; color: var(--primary-color); }
+#articulus-search-results .as-scope { color: var(--page-secondary-foreground-color); font-size: 0.85em; }
+#articulus-search-results .as-brief { color: var(--page-secondary-foreground-color); font-size: 0.85em; margin-top: 2px; }
+#articulus-search-results .as-kind,
+#articulus-search-results .as-badge {
+  font-size: 0.7em; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 6px;
+  border-radius: 999px; background: var(--primary-light-color); color: var(--primary-dark-color);
+}
+#articulus-search-results .as-badge { background: transparent; border: 1px solid var(--separator-color); color: var(--page-secondary-foreground-color); }
+#articulus-search-results .as-empty { padding: 12px; color: var(--page-secondary-foreground-color); }

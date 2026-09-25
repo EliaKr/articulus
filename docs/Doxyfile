@@ -1,5 +1,9 @@
 # Doxygen configuration for the public Articulus API.
-# Run from the repository root with: doxygen docs/Doxyfile
+# Build with the `articulus_docs` CMake target (ARTICULUS_BUILD_DOCS=ON), or from the repository
+# root:
+#   doxygen docs/Doxyfile
+#   python3 scripts/doxygen/build_search_index.py docs/api/xml docs/api/html
+# The second step writes the ranked search index used by docs/doxygen/articulus-search.js.
 
 PROJECT_NAME           = "Articulus Dynamics"
 PROJECT_BRIEF          = "Low-latency rigid-body kinematics and dynamics"
@@ -7,8 +11,8 @@ PROJECT_NUMBER         = "0.1.0"
 OUTPUT_DIRECTORY       = docs/api
 CREATE_SUBDIRS         = NO
 OUTPUT_LANGUAGE        = English
-FULL_PATH_NAMES        = NO
-STRIP_FROM_PATH        = ../include
+FULL_PATH_NAMES        = YES
+STRIP_FROM_PATH        = .
 
 INPUT                 = include/articulus \
                         docs/developers.md \
@@ -19,7 +23,13 @@ INPUT                 = include/articulus \
                         docs/crba_performance_investigation.md
 EXAMPLE_PATH          = examples
 IMAGE_PATH            = docs/assets
-HTML_EXTRA_FILES      = docs/articulus_guide.pdf
+HTML_EXTRA_FILES      = docs/articulus_guide.pdf \
+                        docs/doxygen/awesome/doxygen-awesome-darkmode-toggle.js \
+                        docs/doxygen/awesome/doxygen-awesome-fragment-copy-button.js \
+                        docs/doxygen/awesome/doxygen-awesome-paragraph-link.js \
+                        docs/doxygen/awesome/doxygen-awesome-interactive-toc.js \
+                        docs/doxygen/awesome/doxygen-awesome-tabs.js \
+                        docs/doxygen/articulus-search.js
 FILE_PATTERNS         = *.hpp *.md
 RECURSIVE             = YES
 EXCLUDE               = include/articulus/algorithm/detail
@@ -51,6 +61,17 @@ GENERATE_LATEX         = NO
 GENERATE_MAN           = NO
 GENERATE_RTF           = NO
 GENERATE_TREEVIEW      = YES
+DISABLE_INDEX          = NO
+FULL_SIDEBAR           = NO
+
+# ---- Theme: Doxygen Awesome (sidebar-only variant, vendored in docs/doxygen/awesome) ----
+# articulus_search_index.js is produced by scripts/doxygen/build_search_index.py after doxygen
+# runs (the `docs` CMake target does both) and is copied next to the HTML output.
+HTML_COLORSTYLE        = LIGHT
+HTML_HEADER            = docs/doxygen/header.html
+HTML_EXTRA_STYLESHEET  = docs/doxygen/awesome/doxygen-awesome.css \
+                         docs/doxygen/awesome/doxygen-awesome-sidebar-only.css \
+                         docs/doxygen/articulus-theme.css
 
 QUIET                  = NO
 WARN_IF_UNDOCUMENTED   = NO
