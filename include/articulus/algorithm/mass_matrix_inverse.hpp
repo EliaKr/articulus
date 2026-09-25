@@ -25,12 +25,17 @@ namespace articulus
         // Minv(q) is position-only, like crba()'s M(q): velocity, tau, and
         // external forces never enter Featherstone's Table 6.5 recursion, so
         // they are held at zero here rather than exposed as parameters.
+        // `geometry_ready` (mimic models only): the cluster ABA has just run on this
+        // workspace, so kinematics and the position-only articulated-body quantities
+        // it leaves behind (U, D, the open-variable blocks) are reused.
         template <class T>
-        void mass_matrix_inverse_unchecked(
-            const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* Minv)
+        void mass_matrix_inverse_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
+            const T* q, T* Minv, bool geometry_ready = false)
         {
-            workspace.invalidate_body_state();
-            detail::compute_dynamics_kinematics(model, q, workspace);
+            if (!geometry_ready) {
+                workspace.invalidate_body_state();
+                detail::compute_dynamics_kinematics(model, q, workspace);
+            }
             DynamicsContext<T> context { model, nullptr, nullptr, workspace.Xup.data(),
                 workspace.v.data(), workspace.a.data(), workspace.c.data(),
                 workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(), nullptr,
@@ -72,7 +77,8 @@ namespace articulus
                     context.mimic_minv_y_data = minv.y.data();
                     context.mimic_minv_e_offset_data = minv.e_offset.data();
                     context.mimic_minv_start_data = minv.start.data();
-                    succeeded = algorithm_core::mass_matrix_inverse_clustered(context, Minv);
+                    succeeded = algorithm_core::mass_matrix_inverse_clustered(
+                        context, Minv, geometry_ready);
                 } else {
                     succeeded = algorithm_core::mass_matrix_inverse(context, Minv);
                 }

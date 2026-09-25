@@ -700,6 +700,10 @@ tree-sized result: the pairs are written straight into the public matrices, so t
 work equals the plain algorithm's on the tree. `aba_derivatives` composes the
 pieces: the cluster ABA for the primal acceleration, the cluster Minv, and the
 projected RNEA derivatives, $\partial a/\partial x=-M_r^{-1}\,\partial\tau_r/\partial x$.
+Kinematics run once, Minv reuses the articulated-body quantities the cluster ABA
+leaves behind, and the product accumulates each output column in a contiguous
+buffer, skipping zero entries of $\partial\tau_r/\partial x$. The chain rule is the
+one of Carpentier and Mansard (RSS 2018) applied to the reduced dynamics.
 `DerivativeWorkspace` is sized for the tree layout.
 
 Kinematics, frame queries, Jacobians, RNEA, CRBA, ABA, `mass_matrix_inverse`, and

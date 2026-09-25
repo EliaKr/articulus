@@ -36,10 +36,13 @@ namespace articulus
         template <bool TreeLayout, class T>
         void rnea_derivatives_run(const ModelView<T>& model, Workspace<T>& workspace,
             DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
-            const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv, int public_nv)
+            const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv, int public_nv,
+            bool kinematics_ready = false)
         {
-            workspace.invalidate_body_state();
-            detail::compute_dynamics_kinematics(model, q, workspace);
+            if (!kinematics_ready) {
+                workspace.invalidate_body_state();
+                detail::compute_dynamics_kinematics(model, q, workspace);
+            }
             DynamicsContext<T, TreeLayout> context { model, v, a, workspace.Xup.data(),
                 workspace.v.data(), workspace.a.data(), workspace.c.data(),
                 workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
@@ -94,14 +97,16 @@ namespace articulus
         template <class T>
         void rnea_derivatives_mimic(const ModelView<T>& model, Workspace<T>& workspace,
             DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
-            const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv)
+            const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv,
+            bool kinematics_ready = false)
         {
             auto& tree = workspace.mimic_tree;
             mimic_expand_positions(model, q, tree.q.data());
             mimic_expand_rates(model, v, tree.v.data());
             mimic_expand_rates(model, a, tree.a.data());
             rnea_derivatives_run<true>(tree_view(model), workspace, derivatives, tree.q.data(),
-                tree.v.data(), tree.a.data(), external_forces, dtau_dq, dtau_dv, model.nv);
+                tree.v.data(), tree.a.data(), external_forces, dtau_dq, dtau_dv, model.nv,
+                kinematics_ready);
         }
 
         template <class T>

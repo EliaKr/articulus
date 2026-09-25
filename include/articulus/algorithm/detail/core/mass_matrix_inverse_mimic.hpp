@@ -361,14 +361,16 @@ namespace articulus::detail::algorithm_core
 
     template <class Context>
     ARTICULUS_HD bool mass_matrix_inverse_clustered(
-        Context& context, typename Context::scalar_type* Minv)
+        Context& context, typename Context::scalar_type* Minv, bool geometry_ready = false)
     {
         using T = typename Context::value_type;
         const auto& model = context.model;
-        initialize_aba_position_only(context);
-        initialize_mimic_clusters(context);
-        if (!backward_aba_clustered<false>(context)) {
-            return false;
+        if (!geometry_ready) {
+            initialize_aba_position_only(context);
+            initialize_mimic_clusters(context);
+            if (!backward_aba_clustered<false>(context)) {
+                return false;
+            }
         }
         context.minv_clear(Minv);
         context.clear_crba_subtree_forces();

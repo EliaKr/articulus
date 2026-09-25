@@ -52,13 +52,11 @@ namespace articulus
 
         // ABA for a model with mimic joints: the constraint-embedding recursion
         // of algorithm/detail/core/aba_mimic.hpp on the public state.
+        // Kinematics and velocities (compute_dynamics_kinematics, compute_velocities) must be done.
         template <class T>
-        void compute_aba_mimic(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
-            const T* v, const T* tau, const SpatialForce<T>* external_forces, T* a)
+        void run_aba_mimic(const ModelView<T>& model, Workspace<T>& workspace, const T* v,
+            const T* tau, const SpatialForce<T>* external_forces, T* a)
         {
-            compute_dynamics_kinematics(model, q, workspace);
-            compute_velocities(model, workspace, v);
-
             DynamicsContext<T, true> context { model, v, nullptr, workspace.Xup.data(),
                 workspace.v.data(), workspace.a.data(), workspace.c.data(),
                 workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
@@ -78,6 +76,15 @@ namespace articulus
             context.mimic_sq_offset_data = scratch.sq_offset.data();
             algorithm_core::aba_clustered(
                 context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+        }
+
+        template <class T>
+        void compute_aba_mimic(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+            const T* v, const T* tau, const SpatialForce<T>* external_forces, T* a)
+        {
+            compute_dynamics_kinematics(model, q, workspace);
+            compute_velocities(model, workspace, v);
+            run_aba_mimic(model, workspace, v, tau, external_forces, a);
         }
 
     } // namespace detail

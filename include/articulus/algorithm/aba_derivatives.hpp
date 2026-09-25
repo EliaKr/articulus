@@ -130,7 +130,8 @@ namespace articulus
         // ABA derivatives of a model with mimic joints, from the reduced pieces: the
         // constraint-embedding ABA and Minv, and the tree RNEA derivatives projected onto
         // the independent coordinates (d tau_r / dx = G^T (d tau / dx_tree) G at the
-        // ABA-consistent acceleration). da/dx = -Minv_r d tau_r / dx.
+        // ABA-consistent acceleration). da/dx = -Minv_r d tau_r / dx. Kinematics are
+        // computed once and the cluster ABA's articulated-body quantities are reused by Minv.
         template <class T>
         void aba_derivatives_mimic(const ModelView<T>& model, Workspace<T>& workspace,
             DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau,
@@ -139,10 +140,13 @@ namespace articulus
             const int n = model.nv;
             auto& tree = workspace.mimic_tree;
             try {
-                compute_aba_mimic(model, workspace, q, v, tau, external_forces, a_output);
-                mass_matrix_inverse_unchecked(model, workspace, q, ddq_dtau);
+                workspace.invalidate_body_state();
+                compute_dynamics_kinematics(model, q, workspace);
+                compute_velocities(model, workspace, v);
+                run_aba_mimic(model, workspace, v, tau, external_forces, a_output);
+                mass_matrix_inverse_unchecked(model, workspace, q, ddq_dtau, true);
                 rnea_derivatives_mimic(model, workspace, derivatives, q, v, a_output,
-                    external_forces, tree.reduced_a.data(), tree.reduced_b.data());
+                    external_forces, tree.reduced_a.data(), tree.reduced_b.data(), true);
             } catch (...) {
                 const T nan = std::numeric_limits<T>::quiet_NaN();
                 const std::size_t nv2 = static_cast<std::size_t>(n) * n;
@@ -151,26 +155,30 @@ namespace articulus
                 std::fill(ddq_dtau, ddq_dtau + nv2, nan);
                 throw;
             }
-            // Minv is symmetric, so row k of Minv is column k.
-            for (int i = 0; i < n * n; ++i) {
-                ddq_dq[i] = T(0);
-                ddq_dv[i] = T(0);
-            }
-            for (int k = 0; k < n; ++k) {
-                const T* row = ddq_dtau + static_cast<std::size_t>(k) * n;
-                for (int column = 0; column < n; ++column) {
+            // Column c of da/dx is -sum_k Minv[.][k] D[k][c]; Minv is symmetric, so
+            // Minv[.][k] is row k, and the zero D entries are skipped.
+            T* accumulate_q = tree.accumulator.data();
+            T* accumulate_v = accumulate_q + n;
+            for (int column = 0; column < n; ++column) {
+                for (int r = 0; r < n; ++r) {
+                    accumulate_q[r] = T(0);
+                    accumulate_v[r] = T(0);
+                }
+                for (int k = 0; k < n; ++k) {
                     const T value_q = tree.reduced_a[static_cast<std::size_t>(k) * n + column];
                     const T value_v = tree.reduced_b[static_cast<std::size_t>(k) * n + column];
-                    if (value_q != T(0)) {
-                        for (int r = 0; r < n; ++r) {
-                            ddq_dq[r * n + column] -= value_q * row[r];
-                        }
+                    if (value_q == T(0) && value_v == T(0)) {
+                        continue;
                     }
-                    if (value_v != T(0)) {
-                        for (int r = 0; r < n; ++r) {
-                            ddq_dv[r * n + column] -= value_v * row[r];
-                        }
+                    const T* row = ddq_dtau + static_cast<std::size_t>(k) * n;
+                    for (int r = 0; r < n; ++r) {
+                        accumulate_q[r] += value_q * row[r];
+                        accumulate_v[r] += value_v * row[r];
                     }
+                }
+                for (int r = 0; r < n; ++r) {
+                    ddq_dq[r * n + column] = -accumulate_q[r];
+                    ddq_dv[r * n + column] = -accumulate_v[r];
                 }
             }
         }

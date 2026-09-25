@@ -147,6 +147,7 @@ namespace articulus
             std::vector<T> dense_b; // nt x nt
             std::vector<T> reduced_a; // n x n
             std::vector<T> reduced_b; // n x n
+            std::vector<T> accumulator; // 2 n, product scratch
         } mimic_tree;
 
         // Minv state of the mimic clusters (algorithm/detail/core/mass_matrix_inverse_mimic.hpp).
@@ -422,6 +423,7 @@ namespace articulus
             mimic_tree.dense_b.resize(nt * nt);
             mimic_tree.reduced_a.resize(n * n);
             mimic_tree.reduced_b.resize(n * n);
+            mimic_tree.accumulator.resize(2 * n);
         }
 
         // Called once the subtree column lists exist: sizes the per-column Minv values.
