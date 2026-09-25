@@ -203,6 +203,38 @@ reduces the internal wrench that the joints must provide. \code{crba} takes
 no such array: $M(q)$ does not depend on \code{v}, \code{a}, \code{tau}, or
 external forces (Section~\ref{sec:crba}).
 
+\subsection{Mimic joints}
+
+A mimic joint follows a source joint,
+$q_m=\kappa q_s+\beta$ (equation~\eqref{eq:guide-mimic-def}). It is added with
+\code{Model::add\_mimic\_body} and has no coordinates of its own: \code{nq},
+\code{nv}, and every \code{q}, \code{v}, \code{a}, \code{tau} array and every
+derivative matrix use the independent (reduced) coordinates only. The
+algorithms above then compute the reduced quantities of
+equation~\eqref{eq:guide-mimic-reduced} with no change to the call.
+
+\begin{center}
+\begin{tabular}{@{}p{0.32\linewidth}p{0.30\linewidth}p{0.28\linewidth}@{}}
+\toprule
+API call & Mathematical relation & Result\\
+\midrule
+\code{mimic\_positions} & $q_m=\kappa q_s+\beta$ & one value per mimic joint\\
+\code{mimic\_velocities} & $v_m=\kappa v_s$ & one value per mimic joint\\
+\code{mimic\_accelerations} & $a_m=\kappa a_s$ & one value per mimic joint\\
+\code{num\_mimic\_joints}, \code{mimic\_joints} & --- & the mimic table
+(source, $\kappa$, $\beta$)\\
+\code{independent\_copy} & the model with every mimic joint made free &
+tree model used for parity tests and by \code{crba} and the derivatives\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\code{rnea} returns $G\transpose\operatorname{RNEA}_{\mathrm{tree}}$, \code{aba}
+and \code{mass\_matrix\_inverse} use the cluster elimination of
+Section~\ref{sec:guide-mimic}, and \code{crba} and the derivatives project the
+tree-model result with $G$. Mimic-free models take the unchanged fast path.
+The SIMD and CUDA facades support the same calls.
+
 \subsection{Configuration-space operations}
 
 The configuration utilities operate on the product manifold represented by

@@ -3534,6 +3534,25 @@ identity $(\partial\tau/\partial v)\,v=2(\operatorname{RNEA}(q,v,a)-\operatornam
 exact zeros outside the structural pattern with dirty output buffers; and parity of
 whole-output, order-invariant checksums against an external reference.
 
+\subsection{Mimic joints}
+
+Mimic support is tested by \emph{equivalence with the independent-joint model}. Two hand-built models are
+used: a chain with a mimic of a mimic, and a tree with a six-DoF joint between a leader and its follower, overlapping
+clusters, followers in sibling branches and a leader that is not an ancestor of its follower. Each is built twice,
+constrained and with independent joints, and compared at random states and with external forces:
+\begin{itemize}
+  \item kinematics, velocities, accelerations and Jacobians equal those of the independent model at
+    $q=Gy+b$, $v=Gv_r$, $a=Ga_r$;
+  \item $\operatorname{RNEA}=G\transpose\operatorname{RNEA}_{\mathrm{full}}$ and
+    $M=G\transpose M_{\mathrm{full}}G$ (CRBA);
+  \item ABA inverts RNEA, equals $M^{-1}(\tau-h)$, and $M^{-1}$ inverts $G\transpose M_{\mathrm{full}}G$;
+  \item all derivatives match central finite differences on the manifold, and $\partial a/\partial\tau=M^{-1}$;
+  \item the mimic accessors return $\kappa q_s+\beta$, $\kappa v_s$, $\kappa a_s$ including chains.
+\end{itemize}
+The Panda and Talos assets add real gripper and hand clusters; SIMD and CUDA are compared with the scalar results.
+Randomly generated topologies and a bit-exact regression check of mimic-free models are not part of the suite (the latter
+is covered by the benchmark comparison). Derivations are in Section~\ref{sec:guide-mimic}.
+
 \subsection{Representation-changing transformations}
 
 Model transformations that must not change the physics --- merging fixed joints, casting

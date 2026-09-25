@@ -2584,6 +2584,115 @@ $k\times k$ block and $k$ six-vectors per body ($k$ is the number of clusters al
 the total is the plain ABA plus $O(\sum_bk_b(6+k_b))$. A pivot of $D_{EE}$ that is not positive is treated like a
 non-positive joint-space inertia: checked only when \code{ARTICULUS\_ENABLE\_RUNTIME\_VALIDATION} is on.
 
+\subsubsection{Precomputation: clusters and alive lists}
+
+Everything structural is computed once, when a mimic body is added
+(\code{register\_mimic\_cluster}, \code{rebuild\_alive\_lists}); the algorithm only reads flat tables.
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \emph{Clusters.} Resolve every mimic chain to its leader, so each mimic body has
+  $(\text{leader},\kappa,\beta)$ with $\kappa$ the product along the chain. Cluster $c$ is the leader plus all bodies
+  resolving to it; \code{body\_cluster[b]} is $c$ for a cluster body and $-1$ otherwise, and
+  \code{body\_cluster\_coeff[b]} is $\kappa_b$ ($1$ for the leader).
+  \item \emph{LCA.} \code{cluster\_lca[c]} is the lowest common ancestor of all bodies of $c$. The leader
+  need not be an ancestor of its followers, so the LCA can be a body that belongs to no cluster.
+  \item \emph{Alive lists.} For every cluster body walk up to the LCA and add $c$ to the list of each body
+  passed (LCA included). \code{alive(b)} is therefore the set of clusters that have a column body in $\mathrm{subtree}(b)$
+  and are not yet eliminated when the recursion arrives at $b$ from below. Each list is sorted with the
+  variables eliminated at $b$ (\code{cluster\_lca}${}=b$) first, then by cluster index; \code{alive\_offset}
+  gives the flat offsets and \code{max\_alive} the scratch bound.
+  \item \emph{Parent slots.} For every list entry not eliminated at $b$, \code{alive\_parent\_slot} stores
+  the position of the same cluster in the parent's list, so that the update of the parent is an indexed add.
+\end{enumerate}
+With the list ordered ``eliminate first, keep afterwards'', the Schur complement of the eliminated set is
+a \emph{leading} block factorization: $D_{EE}$ is the top-left $n_E\times n_E$ block of the
+$k\times k$ matrix, a Cholesky of its leading part, with $D_{EO}$ the remaining columns of those rows. This
+is what \code{cholesky\_leading} does.
+
+\subsubsection{Pseudocode}
+
+Per-body state is stored in flat arrays indexed by the alive list of the body:
+$U_y\to$\code{ub[k]} (spatial forces, before elimination) and \code{ustar[k]} (after),
+$D_y\to$\code{dacc}, \code{dstar} ($k\times k$), $e\to$\code{eacc}, \code{estar}. The accumulators start at
+zero, receive the children's contributions, and are read once at the body.
+
+\begin{lstlisting}[language={},basicstyle=\ttfamily\footnotesize,mathescape=true,caption={Backward pass of the cluster ABA (\code{backward\_aba\_clustered}). \code{WithBias=false} drops every $p$, $u$, $e$ term and gives the position-only pass used by $M^{-1}$.},label={lst:mimic-aba-backward}]
+initialise ub, ustar, dacc, dstar, eacc, estar $\leftarrow 0$
+for b = N-1 downto 0:                     // children before parents
+    $k$ $\leftarrow$ |alive(b)|;  $I^A, p^A$ $\leftarrow$ sums of children (as in the plain ABA)
+    // 1. own column: b is a source or mimic body of cluster c, with $c_b=\kappa_b s_b$
+    if body_cluster[b] $\ge 0$:
+        $r$ $\leftarrow$ position of c in alive(b);   $w$ $\leftarrow I^A c_b$
+        for $t$ in 0..$k-1$: $D_y[r,t]$ += $c_b^\top U_y[t]$;  $D_y[t,r]$ += $c_b^\top U_y[t]$
+        $D_y[r,r]$ += $c_b^\top w$;  $U_y[r]$ += $w$
+        $e[r]$ += ($\tau_{\text{leader}}$ if b is the leader else 0) $-\ c_b^\top p^A$
+    // 2. regular joint of b (dimension $n$; 0 for a cluster body)
+    if $n>0$:
+        $U \leftarrow I^A S$;  $D \leftarrow S^\top U$;  factor $D$ (check pivots);  $u \leftarrow \tau - S^\top p^A$
+        for $t$ in 0..$k-1$:
+            $W_t \leftarrow S^\top U_y[t]$
+            $U_y^*[t] \leftarrow U_y[t] - U\,D^{-1}W_t$
+            for $t'$: $D_y^*[t,t'] \leftarrow D_y[t,t'] - W_t^\top D^{-1} W_{t'}$
+            $e^*[t] \leftarrow e[t] - W_t^\top D^{-1}u$
+        $I^A \leftarrow I^A - U D^{-1} U^\top$;  $p^A \leftarrow p^A + U D^{-1} u$
+    else: $U_y^* \leftarrow U_y$, $D_y^*\leftarrow D_y$, $e^*\leftarrow e$
+    // 3. eliminate the variables whose LCA is b: they are the first $n_E$ entries of alive(b)
+    if $n_E>0$:
+        factor the leading block $D^*_{EE}$
+        $I^A \leftarrow I^A - U^*_E D^{*-1}_{EE} U^{*\top}_E$;   $p^A \leftarrow p^A + U^*_E D^{*-1}_{EE} e^*_E$
+        for open $o$:  $U^*_o$ -= $U^*_E D^{*-1}_{EE} D^*_{Eo}$;  $e^*_o$ -= $D^*_{oE} D^{*-1}_{EE} e^*_E$
+                       for open $o'$:  $D^*_{oo'}$ -= $D^*_{oE} D^{*-1}_{EE} D^*_{Eo'}$
+    // 4. hand over to the parent
+    $p^A \leftarrow p^A + I^A c_b$;  store $I^A$, $p^A$
+    parent.$I^A$ += ${}^{b}X_p^{\top}$-transformed $I^A$;   parent.$p^A$ += ${}^{b}X_p^{\top}p^A$
+    for open $o$ (slot = alive_parent_slot):
+        parent.$U_y$[slot] += ${}^{b}X_p^{\top} U^*_o$
+        parent.$e$[slot]   += $e^*_o - c_b^\top U^*_o$
+        for open $o'$: parent.$D_y$[slot, slot'] += $D^*_{oo'}$
+\end{lstlisting}
+
+\begin{lstlisting}[language={},basicstyle=\ttfamily\footnotesize,mathescape=true,caption={Forward pass of the cluster ABA (\code{forward\_aba\_clustered}).},label={lst:mimic-aba-forward}]
+for b = 0 to N-1:                          // parents before children
+    $A^{\text{lock}} \leftarrow {}^{b}X_{p(b)} A_{p(b)} + c^{\text{vp}}_b$
+    // variables eliminated here: solve the leading block, open ones are already known
+    for $a$ in eliminated(b):
+        $\text{rhs}_a \leftarrow e^*_a - U_a^{*\top} A^{\text{lock}} - \sum_{o\in O} D^*_{ao}\, y_o$
+    $y_E \leftarrow D^{*-1}_{EE}\,\text{rhs}$                       // stored per cluster
+    // regular joint
+    $\ddot q_b \leftarrow D^{-1}\bigl(u - U^\top A^{\text{lock}} - \sum_t (S^\top U_y[t])\, y_t\bigr)$
+    $A_b \leftarrow A^{\text{lock}} + S\,\ddot q_b$
+    // cluster body: its driven column
+    if body_cluster[b] $\ge 0$:
+        $A_b$ += $\kappa_b\, s_b\, y_{c}$;   if b is the leader, output $\ddot q_b \leftarrow y_c$
+\end{lstlisting}
+
+\begin{workedexample}{reading the alive lists}
+Take the gripper of the example below hung under a wrist joint $w$, with finger $A$ (index~3, leader), finger $B$
+(index~4, $\kappa=-1$), and the hand $h$ (index~2). Then $\mathrm{alive}(3)=\mathrm{alive}(4)=\{c\}$, and
+$\mathrm{alive}(2)=\{c\}$ with $c$ eliminated there (\code{cluster\_lca}$[c]=2$), so $n_E=1$ at $h$ and the
+wrist and everything above see $k=0$: plain ABA. Bodies 3 and 4 have $n_E=0$ (they only pass $U_y,D_y,e$ up through
+\code{alive\_parent\_slot}), and the hand accumulates
+$U_y=U_y^{(3)}+U_y^{(4)}$, $D_y=D_y^{(3)}+D_y^{(4)}$, $e=e^{(3)}+e^{(4)}$ before step~3 eliminates $c$. In the
+forward pass the hand solves $y_c$ and bodies 3 and 4 read it back through \code{mimic\_value} to add
+$\kappa_b s_b y_c$ to their accelerations. If a second, disjoint cluster lived under body~5, its variable would be
+alive only in bodies $\ge5$ and would never appear in the wrist's tables.
+\end{workedexample}
+
+\subsubsection{Why it is correct, and what it costs}
+
+Eliminating $y$ at the LCA rather than at the source is the only change with respect to the tree recursion: before the
+LCA the variable appears in several sibling subtrees, so no one body owns all equations that mention it, but
+after the LCA every equation involving it has been summed into one place. Between a body and its LCA the
+open variable behaves like a coordinate of an ancestor that is not yet solved: forces depend on it linearly
+($U_y y$), and its equation of motion ($D_y y=e-U_y^\top A^{\mathrm{lock}}$) accumulates linearly over children. Both
+pass through joint eliminations by the Schur complement of Lemma~\ref{lem:guide-mimic-bordered}, which keeps
+the structure closed under the recursion. The forward pass reverses the order: an open variable is solved at
+the LCA (where only known quantities remain) and then treated as known everywhere below.
+
+The cost is the plain ABA plus, at each body with $k>0$, one $6\times6$ rank-$k$ update and $O(k^2)$ scalar work, so the
+embedding is measured within a few tens of percent of the independent-joint ABA (measured cost table), against
+$1+n_{\mathrm{mimic}}$ tree passes for the multiplier form. The embedded $M^{-1}$ runs the same
+recursion with a unit right-hand side per independent coordinate.
+
 \begin{workedexample}{a two-finger gripper}
 Hand $h$ with two children: finger $A$ (source, prismatic, $c_A=s_A$) and finger $B$ (mimic, $\kappa=-1$,
 $c_B=-s_B$); $L=h$. At $A$ (no regular joint): $U_y=I^A_As_A$, $D_y=s_A\transpose I^A_As_A$,
@@ -2685,13 +2794,32 @@ Models without mimic joints are unaffected (their code paths do not contain the 
 
 \subsection{Verification}
 
-The oracle for every algorithm is the same model with independent joints, evaluated at the expanded state
-$(Gy+b,Gv,Ga)$: $\tau_r=G\transpose\tau_{\mathrm{tree}}$, ABA inverts the reduced RNEA, $M^{-1}$ inverts $G\transpose\tilde MG$,
-ABA equals $M^{-1}(\tau-h)$, CRBA equals $G\transpose\tilde MG$, and the derivatives match central finite differences
-of the primal algorithms. The test tree has a six-DoF joint between a source and its follower, two overlapping
-clusters, followers in sibling branches, a source that is not an ancestor of its follower and external forces; Panda
-and Talos are checked with the same oracle. SIMD and CUDA are compared with the scalar backend on the same tree
-(float and double, ragged packs, several threads).
+The oracle for every algorithm is the same model with independent joints (identical body order and names, built by a
+second call to the builder or by \code{independent\_copy}), evaluated at the expanded state $(Gy+b,Gv,Ga)$.
+\code{tests/core/mimic\_tests.cpp} checks, on two hand-built models and with external forces:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item \emph{Structure.} A chain (mimic of a mimic, one revolute and one prismatic follower) resolves to
+  the leader with $\kappa=\kappa_1\kappa_2$ and $\beta=\kappa_2\beta_1+\beta_2$; the public dimensions exclude
+  mimic joints; \code{mimic\_positions/velocities/accelerations} equal $\kappa q_s+\beta$, $\kappa v_s$, $\kappa a_s$ and
+  the chain equals the composition; the universe and multi-DoF joints are rejected as mimic sources; \code{cast<float>}
+  keeps the mimic table.
+  \item \emph{Kinematics, velocities, accelerations, Jacobians.} Equal to the independent model at the expanded
+  state; the cached-Jacobian path equals the direct path.
+  \item \emph{Dynamics.} $\operatorname{RNEA}=G\transpose\operatorname{RNEA}_{\mathrm{full}}$, ABA inverts RNEA
+  (with and without external forces), $M^{-1}$ inverts $G\transpose\tilde MG$, ABA equals $M^{-1}(\tau-h)$ for an
+  arbitrary $\tau$.
+  \item \emph{CRBA and derivatives (complex model).} CRBA equals $G\transpose\tilde MG$;
+  $\partial\tau/\partial q$, $\partial\tau/\partial v$, $\partial a/\partial q$, $\partial a/\partial v$,
+  $\partial a/\partial\tau$ match central finite differences (step $10^{-6}$) of the mimic-aware primal
+  algorithms; $\partial a/\partial\tau$ equals $M^{-1}$ and the ABA-derivative primal equals ABA.
+\end{itemize}
+The complex model has a six-DoF joint between a leader and its follower, two overlapping clusters, followers in sibling
+branches, a leader that is not an ancestor of its follower, and a follower of a follower. The Panda and Talos URDFs
+are checked with the same RNEA/ABA/$M^{-1}$ oracle (\code{tests/assets}), and the URDF loader tests cover a
+mimic declared before its source and the failure cases. SIMD and CUDA are compared with the scalar backend on the complex
+model (RNEA, ABA, CRBA, $M^{-1}$, velocities, a Jacobian, and the derivatives on SIMD; float and double, ragged packs,
+several threads). The tests \emph{do not} use randomly generated topologies, a floating base with mimic joints, or a bit-exact
+comparison with the previous code; non-mimic performance and results were compared with the benchmark suite.
 
 \subsection{Traps}
 \begin{itemize}[leftmargin=*,itemsep=1pt]
