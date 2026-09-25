@@ -2821,8 +2821,7 @@ base) with revolute, prismatic, continuous, SO(3), SE(3) and SE(2) joints, mimic
 The Panda and Talos URDFs are checked with the RNEA/ABA/$M^{-1}$ oracle (\code{tests/assets}), and the URDF loader tests
 cover a mimic declared before its source and the failure cases. SIMD and CUDA are compared with the scalar backend on the
 complex model, with and without a floating base (RNEA, ABA, CRBA, $M^{-1}$, velocities, a Jacobian and the derivatives;
-float and double, ragged packs, several threads on SIMD). A bit-exact comparison of mimic-free models with the code before
-mimic support was not automated: non-mimic results and performance were compared with the benchmark suite.
+float and double, ragged packs, several threads on SIMD).
 
 \subsection{Traps}
 \begin{itemize}[leftmargin=*,itemsep=1pt]
