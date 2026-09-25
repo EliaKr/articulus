@@ -1,4 +1,6 @@
+#include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/articulus.hpp>
 
 #include <cmath>
@@ -538,6 +540,143 @@ namespace articulus_test::scalar_mimic
         }
     }
 
+    // CRBA and the analytical derivatives against G^T M G and central finite
+    // differences of the (mimic-aware) primal algorithms.
+    void check_crba_and_derivatives(const Model<T>& model, const Model<T>& full, const char* name)
+    {
+        const int n = model.nv();
+        const int nf = full.nv();
+        std::vector<T> G(static_cast<std::size_t>(nf) * n, 0.0);
+        std::vector<int> q_map(static_cast<std::size_t>(model.nq()), -1);
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            if (model.v_index()[body] >= 0) {
+                for (int c = 0; c < model.joint_models()[body].nv(); ++c) {
+                    G[static_cast<std::size_t>(full.v_index()[body] + c) * n + model.v_index()[body]
+                        + c] = 1.0;
+                }
+                for (int c = 0; c < model.joint_models()[body].nq(); ++c) {
+                    q_map[static_cast<std::size_t>(model.q_index()[body] + c)]
+                        = full.q_index()[body] + c;
+                }
+            }
+        }
+        for (const auto& m : model.mimic_joints()) {
+            G[static_cast<std::size_t>(full.v_index()[m.body]) * n + model.v_index()[m.source_body]]
+                = m.multiplier;
+        }
+        std::mt19937_64 rng(9);
+        std::uniform_real_distribution<T> u(-0.6, 0.6);
+        std::vector<T> q(static_cast<std::size_t>(model.nq()));
+        articulus::random_configuration(model, rng, q.data());
+        std::vector<T> qf(static_cast<std::size_t>(full.nq()), 0.0);
+        for (int i = 0; i < model.nq(); ++i) {
+            qf[static_cast<std::size_t>(q_map[static_cast<std::size_t>(i)])]
+                = q[static_cast<std::size_t>(i)];
+        }
+        for (const auto& m : model.mimic_joints()) {
+            qf[static_cast<std::size_t>(full.q_index()[m.body])]
+                = m.multiplier * q[static_cast<std::size_t>(model.q_index()[m.source_body])]
+                + m.offset;
+        }
+        std::vector<T> v(static_cast<std::size_t>(n)), a(static_cast<std::size_t>(n)),
+            tau(static_cast<std::size_t>(n));
+        for (auto& x : v)
+            x = u(rng);
+        for (auto& x : a)
+            x = u(rng);
+        for (auto& x : tau)
+            x = u(rng);
+        std::vector<articulus::SpatialForce<T>> external(
+            static_cast<std::size_t>(model.num_bodies()));
+        external[static_cast<std::size_t>(model.num_bodies() - 1)]
+            = { { 0.3, -0.2, 0.1 }, { 1.0, 0.5, -0.7 } };
+
+        articulus::Workspace<T> wm(model), wf(full);
+        articulus::DerivativeWorkspace<T> dm(model);
+        const std::size_t n2 = static_cast<std::size_t>(n) * n;
+
+        // CRBA = G^T M_full G.
+        std::vector<T> Mf(static_cast<std::size_t>(nf) * nf), M(n2);
+        articulus::crba(full, wf, qf.data(), Mf.data());
+        articulus::crba(model, wm, q.data(), M.data());
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j < n; ++j) {
+                T expected = 0;
+                for (int k = 0; k < nf; ++k)
+                    for (int l = 0; l < nf; ++l)
+                        expected += G[static_cast<std::size_t>(k) * n + i]
+                            * Mf[static_cast<std::size_t>(k) * nf + l]
+                            * G[static_cast<std::size_t>(l) * n + j];
+                expect_near(M[static_cast<std::size_t>(i) * n + j], expected, 1e-10,
+                    std::string(name) + " CRBA equals G^T M G");
+            }
+        }
+
+        const T eps = 1e-6;
+        const auto perturb_q = [&](int j, T sign) {
+            std::vector<T> tangent(static_cast<std::size_t>(n), 0.0), out(q.size());
+            tangent[static_cast<std::size_t>(j)] = 1.0;
+            articulus::integrate(model, q.data(), tangent.data(), sign * eps, out.data());
+            return out;
+        };
+        const auto rnea_at = [&](const std::vector<T>& qq, const std::vector<T>& vv) {
+            std::vector<T> out(static_cast<std::size_t>(n));
+            articulus::rnea(model, wm, qq.data(), vv.data(), a.data(), external.data(), out.data());
+            return out;
+        };
+        const auto aba_at = [&](const std::vector<T>& qq, const std::vector<T>& vv,
+                                const std::vector<T>& tt) {
+            std::vector<T> out(static_cast<std::size_t>(n));
+            articulus::aba(model, wm, qq.data(), vv.data(), tt.data(), external.data(), out.data());
+            return out;
+        };
+
+        std::vector<T> dtau_dq(n2), dtau_dv(n2);
+        articulus::rnea_derivatives(model, wm, dm, q.data(), v.data(), a.data(), external.data(),
+            dtau_dq.data(), dtau_dv.data());
+        std::vector<T> ddq_dq(n2), ddq_dv(n2), ddq_dtau(n2), a_out(static_cast<std::size_t>(n));
+        articulus::aba_derivatives(model, wm, dm, q.data(), v.data(), tau.data(), external.data(),
+            ddq_dq.data(), ddq_dv.data(), ddq_dtau.data(), a_out.data());
+        const auto a_ref = aba_at(q, v, tau);
+        for (int i = 0; i < n; ++i) {
+            expect_near(a_out[static_cast<std::size_t>(i)], a_ref[static_cast<std::size_t>(i)],
+                1e-10, std::string(name) + " ABA-derivatives primal");
+        }
+        std::vector<T> minv(n2);
+        articulus::mass_matrix_inverse(model, wm, q.data(), minv.data());
+        for (std::size_t i = 0; i < n2; ++i) {
+            expect_near(ddq_dtau[i], minv[i], 1e-10, std::string(name) + " ddq/dtau is Minv");
+        }
+        for (int j = 0; j < n; ++j) {
+            const auto qp = perturb_q(j, 1), qm = perturb_q(j, -1);
+            auto vp = v, vm = v;
+            vp[static_cast<std::size_t>(j)] += eps;
+            vm[static_cast<std::size_t>(j)] -= eps;
+            auto tp = tau, tm = tau;
+            tp[static_cast<std::size_t>(j)] += eps;
+            tm[static_cast<std::size_t>(j)] -= eps;
+            const auto tq_p = rnea_at(qp, v), tq_m = rnea_at(qm, v);
+            const auto tv_p = rnea_at(q, vp), tv_m = rnea_at(q, vm);
+            const auto aq_p = aba_at(qp, v, tau), aq_m = aba_at(qm, v, tau);
+            const auto av_p = aba_at(q, vp, tau), av_m = aba_at(q, vm, tau);
+            const auto at_p = aba_at(q, v, tp), at_m = aba_at(q, v, tm);
+            for (int i = 0; i < n; ++i) {
+                const std::size_t s = static_cast<std::size_t>(i);
+                const std::size_t e = s * n + static_cast<std::size_t>(j);
+                expect_near(dtau_dq[e], (tq_p[s] - tq_m[s]) / (2 * eps), 2e-5,
+                    std::string(name) + " dtau/dq");
+                expect_near(dtau_dv[e], (tv_p[s] - tv_m[s]) / (2 * eps), 2e-5,
+                    std::string(name) + " dtau/dv");
+                expect_near(
+                    ddq_dq[e], (aq_p[s] - aq_m[s]) / (2 * eps), 2e-5, std::string(name) + " da/dq");
+                expect_near(
+                    ddq_dv[e], (av_p[s] - av_m[s]) / (2 * eps), 2e-5, std::string(name) + " da/dv");
+                expect_near(ddq_dtau[e], (at_p[s] - at_m[s]) / (2 * eps), 2e-5,
+                    std::string(name) + " da/dtau");
+            }
+        }
+    }
+
     void test_complex_clusters()
     {
         const Model<T> model = build_complex(true);
@@ -546,16 +685,7 @@ namespace articulus_test::scalar_mimic
         expect(model.nv() == 6 + 1 + 1 + 1 + 1 + 1 && full.nv() == model.nv() + 3,
             "complex dimensions");
         check_against_full(model, full, "complex mimic model");
-    }
-
-    void test_unsupported_algorithms_refuse()
-    {
-        const Model<T> model = build(true);
-        articulus::Workspace<T> workspace(model);
-        const T q[] = { 0.1, 0.2, 0.3 };
-        T out[9] { };
-        expect_throws_as<std::logic_error>(
-            [&] { articulus::crba(model, workspace, q, out); }, "CRBA refuses mimic models");
+        check_crba_and_derivatives(model, full, "complex mimic model");
     }
 
     void test_cast_keeps_mimics()
@@ -576,7 +706,6 @@ namespace articulus_test::scalar_mimic
         test_jacobians_are_reduced();
         test_aba_and_minv_match_reduced_dynamics();
         test_complex_clusters();
-        test_unsupported_algorithms_refuse();
         test_cast_keeps_mimics();
     }
 

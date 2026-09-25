@@ -15,6 +15,7 @@
 
 #include <articulus/algorithm/derivative_workspace.hpp>
 #include <articulus/algorithm/detail/core/rnea_derivatives.hpp>
+#include <articulus/algorithm/detail/mimic_tree.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 
 #include <algorithm>
@@ -27,17 +28,22 @@ namespace articulus
 
         // Analytical (closed-form) derivatives, not finite differences or
         // autodiff. See detail/core/rnea_derivatives.hpp for the derivation.
-        template <class T>
-        void rnea_derivatives_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
+        // Runs the plain algorithm on `model`. With `tree_layout`, `model` is a tree_view()
+        // of a mimic model, `q`, `v`, `a` are the expanded (tree) state, the workspace's
+        // mimic_tree tables are used, and the entries of the tree derivatives are
+        // accumulated onto the public coordinates: the outputs are then n x n with
+        // n = `public_nv` (see mimic_tree.hpp).
+        template <bool TreeLayout, class T>
+        void rnea_derivatives_run(const ModelView<T>& model, Workspace<T>& workspace,
             DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
-            const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv)
+            const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv, int public_nv)
         {
-            detail::require_no_mimic(model, "rnea_derivatives");
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
-            DynamicsContext<T> context { model, v, a, workspace.Xup.data(), workspace.v.data(),
-                workspace.a.data(), workspace.c.data(), workspace.frame_v.data(),
-                workspace.frame_a.data(), workspace.f.data(), external_forces, nullptr };
+            DynamicsContext<T, TreeLayout> context { model, v, a, workspace.Xup.data(),
+                workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
+                external_forces, nullptr };
             context.world_v_data = derivatives.world_v_data();
             context.world_a_data = derivatives.world_a_data();
             context.inertia6_data = derivatives.inertia6_data();
@@ -46,20 +52,70 @@ namespace articulus
             context.coord_dv_data = derivatives.coord_dv_data();
             context.coord_e_data = derivatives.coord_e_data();
             context.minv_world_transform_data = workspace.minv_world_transform_data();
-            context.world_subspace_data = workspace.world_subspace_data();
-            context.ancestor_column_offset_data = workspace.ancestor_column_offset_data();
-            context.ancestor_columns_data = workspace.ancestor_columns_data();
+            int output_nv = model.nv;
+            if constexpr (TreeLayout) {
+                auto& tree = workspace.mimic_tree;
+                context.world_subspace_data = tree.world_subspace.data();
+                context.ancestor_column_offset_data = tree.ancestor_column_offset.data();
+                context.ancestor_columns_data = tree.ancestor_columns.data();
+                context.crba_map_data = tree.map.data();
+                context.crba_weight_data = tree.weight.data();
+                context.crba_public_nv = public_nv;
+                output_nv = public_nv;
+            } else {
+                context.world_subspace_data = workspace.world_subspace_data();
+                context.ancestor_column_offset_data = workspace.ancestor_column_offset_data();
+                context.ancestor_columns_data = workspace.ancestor_columns_data();
+            }
             // The backward pass only writes the structurally nonzero entries
             // (ancestor/subtree pairs); the outputs are documented dense, so
             // the rest must be zeroed here.
             const std::size_t nv2
-                = static_cast<std::size_t>(model.nv) * static_cast<std::size_t>(model.nv);
+                = static_cast<std::size_t>(output_nv) * static_cast<std::size_t>(output_nv);
             std::fill(dtau_dq, dtau_dq + nv2, T(0));
             std::fill(dtau_dv, dtau_dv + nv2, T(0));
             context.dtau_dq_output = dtau_dq;
             context.dtau_dv_output = dtau_dv;
             algorithm_core::rnea_derivatives(
                 context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+        }
+
+        template <class T>
+        void rnea_derivatives_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
+            DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
+            const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv)
+        {
+            rnea_derivatives_run<false>(
+                model, workspace, derivatives, q, v, a, external_forces, dtau_dq, dtau_dv, 0);
+        }
+
+        // RNEA derivatives of a model with mimic joints:
+        // d tau_r / d(q, v) = G^T (d tau / d(q_tree, v_tree)) G at (G y + b, G yd, G ydd).
+        template <class T>
+        void rnea_derivatives_mimic(const ModelView<T>& model, Workspace<T>& workspace,
+            DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
+            const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv)
+        {
+            auto& tree = workspace.mimic_tree;
+            mimic_expand_positions(model, q, tree.q.data());
+            mimic_expand_rates(model, v, tree.v.data());
+            mimic_expand_rates(model, a, tree.a.data());
+            rnea_derivatives_run<true>(tree_view(model), workspace, derivatives, tree.q.data(),
+                tree.v.data(), tree.a.data(), external_forces, dtau_dq, dtau_dv, model.nv);
+        }
+
+        template <class T>
+        void rnea_derivatives_entry(const ModelView<T>& model, Workspace<T>& workspace,
+            DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
+            const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv)
+        {
+            if (model.nmimic > 0) {
+                rnea_derivatives_mimic(
+                    model, workspace, derivatives, q, v, a, external_forces, dtau_dq, dtau_dv);
+            } else {
+                rnea_derivatives_unchecked(
+                    model, workspace, derivatives, q, v, a, external_forces, dtau_dq, dtau_dv);
+            }
         }
 
     } // namespace detail
@@ -158,7 +214,7 @@ namespace articulus
         detail::require_buffer(dtau_dq, nv2, "dtau_dq output");
         detail::require_buffer(dtau_dv, nv2, "dtau_dv output");
 #endif
-        detail::rnea_derivatives_unchecked(
+        detail::rnea_derivatives_entry(
             model, workspace, derivatives, q, v, a, external_forces, dtau_dq, dtau_dv);
     }
 
@@ -183,7 +239,7 @@ namespace articulus
         detail::require_buffer(dtau_dq, nv2, "dtau_dq output");
         detail::require_buffer(dtau_dv, nv2, "dtau_dv output");
 #endif
-        detail::rnea_derivatives_unchecked(
+        detail::rnea_derivatives_entry(
             model.view(), workspace, derivatives, q, v, a, external_forces, dtau_dq, dtau_dv);
     }
 

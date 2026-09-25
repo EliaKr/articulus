@@ -368,6 +368,11 @@ namespace articulus_test::assets_algorithm
                 Mr[static_cast<std::size_t>(i) * n + j] = value;
             }
         }
+        std::vector<double> M(static_cast<std::size_t>(n) * n);
+        articulus::crba(model, wm, q.data(), M.data());
+        for (std::size_t i = 0; i < M.size(); ++i) {
+            expect_near(M[i], Mr[i], 1e-8, name + " CRBA equals G^T M G");
+        }
         for (int i = 0; i < n; ++i) {
             for (int j = 0; j < n; ++j) {
                 double product = 0.0;

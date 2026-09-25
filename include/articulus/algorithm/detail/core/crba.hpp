@@ -2,6 +2,7 @@
 
 #include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/core/world_frame.hpp>
+#include <articulus/algorithm/detail/mimic.hpp>
 #include <articulus/spatial/matrix6.hpp>
 
 namespace articulus::detail::algorithm_core
@@ -269,10 +270,23 @@ namespace articulus::detail::algorithm_core
                     = composite.inertia_com * s.angular + composite.center.cross(s.linear);
                 for (int index = column_begin; index < column_end; ++index) {
                     const int global_column = context.ancestor_column(index);
+                    if constexpr (context_supports_mimic<Context>::value) {
+                        // Each unordered pair once (accumulated, see store_mass_matrix_pair).
+                        if (global_column > velocity_index + row) {
+                            continue;
+                        }
+                    }
                     const SpatialMotion<value_type>& t = context.world_subspace(global_column);
                     const value_type value = t.angular.dot(torque) + t.linear.dot(force);
-                    context.store_mass_matrix_entry(M, velocity_index + row, global_column, value);
-                    context.store_mass_matrix_entry(M, global_column, velocity_index + row, value);
+                    if constexpr (context_supports_mimic<Context>::value) {
+                        context.store_mass_matrix_pair(
+                            M, velocity_index + row, global_column, value);
+                    } else {
+                        context.store_mass_matrix_entry(
+                            M, velocity_index + row, global_column, value);
+                        context.store_mass_matrix_entry(
+                            M, global_column, velocity_index + row, value);
+                    }
                 }
             }
         }

@@ -50,6 +50,11 @@ namespace articulus::detail
         // Per velocity coordinate, world frame: U and U * Dinv (Minv only).
         SpatialForce<T>* minv_world_u_data { nullptr };
         SpatialForce<T>* minv_world_udinv_data { nullptr };
+        // CRBA of a mimic model (see mimic_tree.hpp): the tree-layout pairs are
+        // accumulated straight into the public matrix through this map.
+        const int* crba_map_data { nullptr };
+        const T* crba_weight_data { nullptr };
+        int crba_public_nv { 0 };
         // Mimic-cluster ABA scratch (Workspace::mimic_aba); null otherwise.
         SpatialForce<T>* mimic_ub_data { nullptr };
         SpatialForce<T>* mimic_ustar_data { nullptr };
@@ -238,9 +243,22 @@ namespace articulus::detail
         // CRBA's dense mass-matrix output. Row-major, model.nv columns.
         ARTICULUS_HD void clear_mass_matrix(T* M) const
         {
-            const int nv = model.nv;
+            const int nv = crba_map_data != nullptr ? crba_public_nv : model.nv;
             for (int i = 0; i < nv * nv; ++i) {
                 M[i] = T(0);
+            }
+        }
+
+        // One unordered pair of tree coordinates: adds w_i w_j value to (map i, map j)
+        // and, for i != j, to the transposed entry.
+        ARTICULUS_HD void store_mass_matrix_pair(T* M, int i, int j, T value) const
+        {
+            const int pi = crba_map_data[i];
+            const int pj = crba_map_data[j];
+            const T scaled = crba_weight_data[i] * crba_weight_data[j] * value;
+            M[pi * crba_public_nv + pj] += scaled;
+            if (i != j) {
+                M[pj * crba_public_nv + pi] += scaled;
             }
         }
 
@@ -298,24 +316,41 @@ namespace articulus::detail
                 + column];
         }
 
+        // Derivative outputs. With HasMimic they belong to the tree layout of a mimic
+        // model and are accumulated onto the public coordinates (crba_map/weight, see
+        // mimic_tree.hpp): d tau_r / dx = G^T (d tau / dx_tree) G.
+        ARTICULUS_HD void add_mapped(T* output, int row, int k, T value) const
+        {
+            output[crba_map_data[row] * crba_public_nv + crba_map_data[k]]
+                += crba_weight_data[row] * crba_weight_data[k] * value;
+        }
+
         ARTICULUS_HD void store_dtau_dq_entry(int row, int k, T value)
         {
-            dtau_dq_output[row * model.nv + k] = value;
+            if constexpr (HasMimic) {
+                add_mapped(dtau_dq_output, row, k, value);
+            } else {
+                dtau_dq_output[row * model.nv + k] = value;
+            }
         }
 
         ARTICULUS_HD void store_dtau_dv_entry(int row, int k, T value)
         {
-            dtau_dv_output[row * model.nv + k] = value;
+            if constexpr (HasMimic) {
+                add_mapped(dtau_dv_output, row, k, value);
+            } else {
+                dtau_dv_output[row * model.nv + k] = value;
+            }
         }
 
         ARTICULUS_HD void store_dtau_dq(int body, int column, int k, T value)
         {
-            dtau_dq_output[(model.v_index[body] + column) * model.nv + k] = value;
+            store_dtau_dq_entry(model.v_index[body] + column, k, value);
         }
 
         ARTICULUS_HD void store_dtau_dv(int body, int column, int k, T value)
         {
-            dtau_dv_output[(model.v_index[body] + column) * model.nv + k] = value;
+            store_dtau_dv_entry(model.v_index[body] + column, k, value);
         }
 
         // nullptr tau_input reads as zero everywhere (same convention as

@@ -128,6 +128,27 @@ namespace articulus
             std::vector<int> sq_offset;
         } mimic_aba;
 
+        // Tree-layout scratch of a model with mimic joints (see Model::tree_nv()): CRBA and the
+        // derivatives run the plain algorithm on the expanded state (every mimic joint a
+        // coordinate, on ModelView tree_view) and project the dense result onto the independent
+        // coordinates, out[map(i)][map(j)] += weight(i) weight(j) dense[i][j]
+        // (algorithm/detail/mimic_tree.hpp). Sizes: nt = tree nv, n = public nv.
+        struct MimicTreeScratch
+        {
+            std::vector<T> q; // tree nq
+            std::vector<T> v; // nt
+            std::vector<T> a; // nt
+            std::vector<int> ancestor_column_offset;
+            std::vector<int> ancestor_columns;
+            std::vector<SpatialMotion<T>> world_subspace; // nt
+            std::vector<int> map; // tree coordinate -> public coordinate
+            std::vector<T> weight; // tree coordinate -> multiplier (1 if independent)
+            std::vector<T> dense_a; // nt x nt
+            std::vector<T> dense_b; // nt x nt
+            std::vector<T> reduced_a; // n x n
+            std::vector<T> reduced_b; // n x n
+        } mimic_tree;
+
         // Minv state of the mimic clusters (algorithm/detail/core/mass_matrix_inverse_mimic.hpp).
         // `e` holds, per body, per open variable of the body, one value per column
         // of the body's subtree column list (e_offset); `y` is one row per cluster
@@ -335,6 +356,7 @@ namespace articulus
                 return;
             }
             const ModelView<T> view = model.view();
+            initialize_mimic_tree_scratch(model, view);
             const std::size_t slots = static_cast<std::size_t>(view.alive_offset[view.njoints]);
             mimic_aba.sq_offset.assign(static_cast<std::size_t>(view.njoints) + 1, 0);
             for (int body = 0; body < view.njoints; ++body) {
@@ -374,6 +396,34 @@ namespace articulus
                 static_cast<std::size_t>(view.ncluster) * static_cast<std::size_t>(nv));
         }
 
+        void initialize_mimic_tree_scratch(const Model<T>& model, const ModelView<T>& view)
+        {
+            const std::size_t nt = static_cast<std::size_t>(view.tree_nv);
+            const std::size_t n = static_cast<std::size_t>(view.nv);
+            mimic_tree.q.resize(static_cast<std::size_t>(view.tree_nq));
+            mimic_tree.v.resize(nt);
+            mimic_tree.a.resize(nt);
+            build_ancestor_columns(model, detail::tree_view(view),
+                mimic_tree.ancestor_column_offset, mimic_tree.ancestor_columns);
+            mimic_tree.world_subspace.resize(nt);
+            mimic_tree.map.assign(nt, 0);
+            mimic_tree.weight.assign(nt, T(1));
+            for (int i = 0; i < view.nv; ++i) {
+                mimic_tree.map[static_cast<std::size_t>(view.public_to_tree_v[i])] = i;
+            }
+            for (int m = 0; m < view.nmimic; ++m) {
+                const int body = view.mimic_bodies[m];
+                const std::size_t tree_coordinate
+                    = static_cast<std::size_t>(view.tree_v_index[body]);
+                mimic_tree.map[tree_coordinate] = view.v_index[view.mimic_source[body]];
+                mimic_tree.weight[tree_coordinate] = view.mimic_multiplier[body];
+            }
+            mimic_tree.dense_a.resize(nt * nt);
+            mimic_tree.dense_b.resize(nt * nt);
+            mimic_tree.reduced_a.resize(n * n);
+            mimic_tree.reduced_b.resize(n * n);
+        }
+
         // Called once the subtree column lists exist: sizes the per-column Minv values.
         void initialize_mimic_minv_columns(const Model<T>& model)
         {
@@ -393,17 +443,17 @@ namespace articulus
                 mimic_minv.e_offset[static_cast<std::size_t>(view.njoints)]));
         }
 
-        void initialize_ancestor_column_storage(const Model<T>& model)
+        static void build_ancestor_columns(const Model<T>& model, const ModelView<T>& model_view,
+            std::vector<int>& offset, std::vector<int>& columns_out)
         {
             const int body_count = model.num_bodies();
-            const ModelView<T> model_view = model.view();
 
             // ancestor_path(body) = ancestor_path(parent(body)) + body's own
             // columns. Built root -> leaf (increasing body index), since
             // parent(body) < body always holds and is therefore already
             // finalized by the time body itself is processed.
             std::vector<std::vector<int>> ancestor_path(static_cast<std::size_t>(body_count));
-            ancestor_column_offset.assign(static_cast<std::size_t>(body_count) + 1, 0);
+            offset.assign(static_cast<std::size_t>(body_count) + 1, 0);
             for (int body = 0; body < body_count; ++body) {
                 const int parent = model.parent()[body];
                 auto& columns = ancestor_path[static_cast<std::size_t>(body)];
@@ -415,14 +465,19 @@ namespace articulus
                 for (int column = 0; column < dimension; ++column) {
                     columns.push_back(velocity_index + column);
                 }
-                ancestor_column_offset[static_cast<std::size_t>(body) + 1]
-                    = ancestor_column_offset[static_cast<std::size_t>(body)]
-                    + static_cast<int>(columns.size());
+                offset[static_cast<std::size_t>(body) + 1]
+                    = offset[static_cast<std::size_t>(body)] + static_cast<int>(columns.size());
             }
-            ancestor_columns.reserve(static_cast<std::size_t>(ancestor_column_offset.back()));
+            columns_out.clear();
+            columns_out.reserve(static_cast<std::size_t>(offset.back()));
             for (const auto& columns : ancestor_path) {
-                ancestor_columns.insert(ancestor_columns.end(), columns.begin(), columns.end());
+                columns_out.insert(columns_out.end(), columns.begin(), columns.end());
             }
+        }
+
+        void initialize_ancestor_column_storage(const Model<T>& model)
+        {
+            build_ancestor_columns(model, model.view(), ancestor_column_offset, ancestor_columns);
         }
 
         const Model<T>* model_ { };

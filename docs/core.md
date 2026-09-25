@@ -688,7 +688,21 @@ with 12 more coordinates). The workspace holds the scratch for both algorithms
 cluster blocks $D_y$ is checked only under `ARTICULUS_ENABLE_RUNTIME_VALIDATION`,
 like the other ABA checks.
 
-Currently kinematics, frame queries, Jacobians, RNEA, ABA, and
-`mass_matrix_inverse` on the scalar CPU backend support mimic joints. CRBA, the
-derivatives, and the SIMD/CUDA backends throw `std::logic_error` for such a
-model rather than treating the mimic joint as fixed.
+**CRBA and the derivatives** have no elimination to embed, so they use the
+projection directly: the plain world-frame algorithm runs on the *tree layout*
+(every mimic joint promoted to a coordinate, `Model::tree_nv()`), and each entry
+of the tree result is accumulated onto the public coordinates,
+$M_r[\pi(i)][\pi(j)] \mathrel{+}= w_iw_jM[i][j]$ with $\pi$ the tree-to-public
+coordinate map and $w=\kappa$ for mimic coordinates (else 1). This is
+$M_r=G^{\mathsf T}MG$ and $\partial\tau_r/\partial x=G^{\mathsf T}(\partial\tau/\partial x_{\text{tree}})G$
+evaluated at $(Gy+b,\,G\dot y,\,G\ddot y)$, without forming $G$ or a dense
+tree-sized result: the pairs are written straight into the public matrices, so the
+work equals the plain algorithm's on the tree. `aba_derivatives` composes the
+pieces: the cluster ABA for the primal acceleration, the cluster Minv, and the
+projected RNEA derivatives, $\partial a/\partial x=-M_r^{-1}\,\partial\tau_r/\partial x$.
+`DerivativeWorkspace` is sized for the tree layout.
+
+Kinematics, frame queries, Jacobians, RNEA, CRBA, ABA, `mass_matrix_inverse`, and
+the derivatives on the scalar CPU backend support mimic joints. The SIMD and CUDA
+backends throw `std::logic_error` for such a model rather than treating the mimic
+joint as fixed.

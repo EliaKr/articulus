@@ -127,6 +127,54 @@ namespace articulus
             }
         }
 
+        // ABA derivatives of a model with mimic joints, from the reduced pieces: the
+        // constraint-embedding ABA and Minv, and the tree RNEA derivatives projected onto
+        // the independent coordinates (d tau_r / dx = G^T (d tau / dx_tree) G at the
+        // ABA-consistent acceleration). da/dx = -Minv_r d tau_r / dx.
+        template <class T>
+        void aba_derivatives_mimic(const ModelView<T>& model, Workspace<T>& workspace,
+            DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau,
+            const SpatialForce<T>* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a_output)
+        {
+            const int n = model.nv;
+            auto& tree = workspace.mimic_tree;
+            try {
+                compute_aba_mimic(model, workspace, q, v, tau, external_forces, a_output);
+                mass_matrix_inverse_unchecked(model, workspace, q, ddq_dtau);
+                rnea_derivatives_mimic(model, workspace, derivatives, q, v, a_output,
+                    external_forces, tree.reduced_a.data(), tree.reduced_b.data());
+            } catch (...) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                const std::size_t nv2 = static_cast<std::size_t>(n) * n;
+                std::fill(ddq_dq, ddq_dq + nv2, nan);
+                std::fill(ddq_dv, ddq_dv + nv2, nan);
+                std::fill(ddq_dtau, ddq_dtau + nv2, nan);
+                throw;
+            }
+            // Minv is symmetric, so row k of Minv is column k.
+            for (int i = 0; i < n * n; ++i) {
+                ddq_dq[i] = T(0);
+                ddq_dv[i] = T(0);
+            }
+            for (int k = 0; k < n; ++k) {
+                const T* row = ddq_dtau + static_cast<std::size_t>(k) * n;
+                for (int column = 0; column < n; ++column) {
+                    const T value_q = tree.reduced_a[static_cast<std::size_t>(k) * n + column];
+                    const T value_v = tree.reduced_b[static_cast<std::size_t>(k) * n + column];
+                    if (value_q != T(0)) {
+                        for (int r = 0; r < n; ++r) {
+                            ddq_dq[r * n + column] -= value_q * row[r];
+                        }
+                    }
+                    if (value_v != T(0)) {
+                        for (int r = 0; r < n; ++r) {
+                            ddq_dv[r * n + column] -= value_v * row[r];
+                        }
+                    }
+                }
+            }
+        }
+
         // ABA derivatives are not a separate closed-form recursion: they
         // reuse RNEA's derivatives plus Minv (Carpentier & Mansard, RSS
         // 2018 - the same relationship Pinocchio's own computeABADerivatives
@@ -154,7 +202,11 @@ namespace articulus
             const SpatialForce<T>* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a_output)
         {
             const int nv = model.nv;
-            detail::require_no_mimic(model, "aba_derivatives");
+            if (model.nmimic > 0) {
+                aba_derivatives_mimic(model, workspace, derivatives, q, v, tau, external_forces,
+                    ddq_dq, ddq_dv, ddq_dtau, a_output);
+                return true;
+            }
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
 

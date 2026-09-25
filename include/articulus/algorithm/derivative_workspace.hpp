@@ -60,7 +60,7 @@ namespace articulus
 
         explicit DerivativeWorkspace(const Model<T>& model) :
             njoints(model.num_bodies()),
-            nv(model.nv()),
+            nv(model.tree_nv()),
             world_v(static_cast<std::size_t>(njoints)),
             world_a(static_cast<std::size_t>(njoints)),
             inertia6(static_cast<std::size_t>(njoints)),
@@ -99,9 +99,10 @@ namespace articulus
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             const std::size_t bodies = static_cast<std::size_t>(model.njoints);
-            const std::size_t coordinates = static_cast<std::size_t>(model.nv);
+            const int expected_nv = model.nmimic > 0 ? model.tree_nv : model.nv;
+            const std::size_t coordinates = static_cast<std::size_t>(expected_nv);
             const bool dimensions_match = derivatives.njoints == model.njoints
-                && derivatives.nv == model.nv && derivatives.world_v.size() == bodies
+                && derivatives.nv == expected_nv && derivatives.world_v.size() == bodies
                 && derivatives.world_a.size() == bodies && derivatives.inertia6.size() == bodies
                 && derivatives.coriolis6.size() == bodies
                 && derivatives.coord_c0.size() == coordinates

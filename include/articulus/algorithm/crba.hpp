@@ -11,6 +11,7 @@
 
 #include <articulus/algorithm/detail/core/crba.hpp>
 #include <articulus/algorithm/detail/dynamics_context.hpp>
+#include <articulus/algorithm/detail/mimic_tree.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 
 #include <cstddef>
@@ -24,7 +25,6 @@ namespace articulus
         template <class T>
         void crba_unchecked(const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* M)
         {
-            detail::require_no_mimic(model, "crba");
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
             // Only the fields CRBA actually touches (model, Xup, and the
@@ -40,6 +40,41 @@ namespace articulus
             context.ancestor_column_offset_data = workspace.ancestor_column_offset_data();
             context.ancestor_columns_data = workspace.ancestor_columns_data();
             algorithm_core::crba_world(context, M);
+        }
+
+        // CRBA of a model with mimic joints: M_r = G^T M_tree G. The plain world-frame
+        // recursion runs on the tree layout and each pair of tree coordinates is
+        // accumulated straight into the public matrix (mimic_tree.hpp).
+        template <class T>
+        void crba_mimic(const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* M)
+        {
+            auto& tree = workspace.mimic_tree;
+            const ModelView<T> tree_model = tree_view(model);
+            mimic_expand_positions(model, q, tree.q.data());
+            workspace.invalidate_body_state();
+            detail::compute_dynamics_kinematics(tree_model, tree.q.data(), workspace);
+            DynamicsContext<T, true> context { tree_model, nullptr, nullptr, workspace.Xup.data(),
+                nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                nullptr, workspace.articulated_inertia.data() };
+            context.crba_composite_inertia_data = workspace.crba_composite_inertia_data();
+            context.minv_world_transform_data = workspace.minv_world_transform_data();
+            context.world_subspace_data = tree.world_subspace.data();
+            context.ancestor_column_offset_data = tree.ancestor_column_offset.data();
+            context.ancestor_columns_data = tree.ancestor_columns.data();
+            context.crba_map_data = tree.map.data();
+            context.crba_weight_data = tree.weight.data();
+            context.crba_public_nv = model.nv;
+            algorithm_core::crba_world(context, M);
+        }
+
+        template <class T>
+        void crba_entry(const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* M)
+        {
+            if (model.nmimic > 0) {
+                crba_mimic(model, workspace, q, M);
+            } else {
+                crba_unchecked(model, workspace, q, M);
+            }
         }
 
     } // namespace detail
@@ -108,7 +143,7 @@ namespace articulus
         detail::require_buffer(
             M, static_cast<std::size_t>(model.nv) * static_cast<std::size_t>(model.nv), "M output");
 #endif
-        detail::crba_unchecked(model, workspace, q, M);
+        detail::crba_entry(model, workspace, q, M);
     }
 
     // clang-format off
@@ -126,7 +161,7 @@ namespace articulus
             static_cast<std::size_t>(model.nv()) * static_cast<std::size_t>(model.nv()),
             "M output");
 #endif
-        detail::crba_unchecked(model.view(), workspace, q, M);
+        detail::crba_entry(model.view(), workspace, q, M);
     }
 
 } // namespace articulus

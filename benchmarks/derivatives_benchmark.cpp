@@ -49,20 +49,6 @@ namespace
             tau[static_cast<std::size_t>(coordinate)] = state.tau_at(coordinate)[0];
         }
 
-        // Mimic joints: only Minv supports them (scalar CPU row).
-        if (options.constrain_mimic) {
-            std::vector<T> minv_only(nv * nv);
-            double checksum = 0.0;
-            const double minv = articulus::benchmarks::time_host(
-                [&] {
-                    articulus::mass_matrix_inverse(model, workspace, q.data(), minv_only.data());
-                    return static_cast<double>(minv_only.empty() ? T(0) : minv_only[0]);
-                },
-                options.warmup, options.iterations, checksum);
-            checksum = articulus::benchmarks::checksum_entries(minv_only);
-            articulus::benchmarks::print_result("CPU", 1, "compute", "Minv", minv, checksum);
-            return;
-        }
         articulus::DerivativeWorkspace<T> derivatives(model);
 
         // Checksums cover every output entry (see checksum_entries), computed after timing.

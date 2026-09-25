@@ -448,8 +448,8 @@ namespace articulus
          * @throws std::out_of_range If `source_body` is not an existing body.
          * @return The new body's index. The source always has a smaller index.
          *
-         * @hint Supported (scalar CPU) by kinematics, velocity/acceleration propagation, Jacobians,
-         * RNEA, ABA, and `mass_matrix_inverse`. CRBA, the derivatives, and the SIMD/CUDA backends throw
+         * @hint Supported on the scalar CPU backend by every algorithm (kinematics, Jacobians, RNEA,
+         * CRBA, ABA, `mass_matrix_inverse`, and the derivatives). The SIMD/CUDA backends throw
          * `std::logic_error` for such a model instead of returning a wrong result.
          */
         // clang-format on
