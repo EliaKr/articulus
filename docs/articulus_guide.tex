@@ -22,6 +22,15 @@
   pdfauthor={Konstantinos Chatzilygeroudis}
 }
 
+\usepackage[skins,breakable]{tcolorbox}
+\tcbset{
+  guidebox/.style={enhanced,breakable,left=3mm,right=3mm,top=2mm,bottom=2mm,
+    boxrule=0.5pt,arc=1mm,fonttitle=\bfseries\small,before skip=8pt,after skip=8pt},
+}
+\newtcolorbox{ataglance}[1][Section at a glance]{guidebox,colback=blue!4!white,colframe=blue!50!black,title={#1}}
+\newtcolorbox{workedexample}[1]{guidebox,colback=green!4!white,colframe=green!40!black,title={Worked example: #1}}
+\newtcolorbox{derivbox}[1]{guidebox,colback=orange!4!white,colframe=orange!60!black,title={#1}}
+
 \definecolor{codegray}{RGB}{245,245,245}
 \definecolor{codecomment}{RGB}{70,110,70}
 \definecolor{codekeyword}{RGB}{30,60,140}
@@ -1147,9 +1156,135 @@ equations~\eqref{eq:motion-transform}--\eqref{eq:force-transform}, because
 that convention matches the parent-to-child recursion.
 
 \part{Rigid-body algorithms}
+\label{part:algorithms}
+
+\begin{ataglance}[Part II at a glance]
+\textbf{What this part does.} Part~I supplied the vocabulary: manifolds for the
+configuration $q$, and spatial vectors for motion, force, and inertia. Part~II
+uses that vocabulary to answer, one section at a time, the questions listed in
+Section~\ref{sec:plain-language}:
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.27\linewidth}p{0.62\linewidth}@{}}
+\toprule
+Section & Question it answers\\
+\midrule
+Robot model & What data describes the robot, and what motions does each joint allow?\\
+Forward kinematics & Where is every body, and how fast and how quickly-changing is its motion?\\
+Geometric Jacobians & How does the motion of one target respond to the joint velocities?\\
+RNEA & Which generalized forces $\tau$ produce a prescribed motion $(q,v,a)$?\\
+ABA & Which acceleration $a$ do given forces $\tau$ produce?\\
+CRBA & What inertia do the joints feel, i.e.\ what is $M(q)$?\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{How the sections depend on each other.} Kinematics needs only the
+model. The Jacobian reuses the kinematic transforms. RNEA adds mass and force to
+the kinematic recursion; ABA is RNEA's velocity pass followed by an
+\emph{elimination} of the unknown accelerations; CRBA collects the inertia part
+of the equations of motion in a matrix. Consequently each algorithm can be
+checked against the others (Section~\ref{sec:tests}): RNEA differenced in $a$ gives $M$,
+and ABA inverts RNEA.
+
+\textbf{How each section is organized.} Every section opens with a
+\emph{Section at a glance} box (goal, geometric picture, prerequisites, results
+to remember, typical mistakes). The equations are then \emph{derived} in small
+steps, so that no formula has to be taken on faith; derivations are marked by a
+\emph{Derivation} heading and can be skipped on a first reading. Each section
+ends with pseudocode and a \emph{Worked example} that can be checked by hand on
+the running example below.
+\end{ataglance}
+
+\section{The running example: a planar two-link arm}
+\label{sec:running-example}
+
+All worked examples of this part use the same tiny robot, small enough to
+compute by hand and rich enough to exhibit every phenomenon that matters: a
+serial chain, a rotating frame, a lever arm, and coupling between joints.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[>=Stealth,scale=2.4]
+  \draw[->,gray] (-0.3,0)--(2.3,0) node[right]{\small $x_W$};
+  \draw[->,gray] (0,-0.3)--(0,1.5) node[above]{\small $y_W$};
+  \fill (0,0) circle (1.2pt) node[below left]{\small $O$ (joint 1)};
+  \draw[very thick,blue!60!black] (0,0)--(1,0);
+  \node[blue!60!black,below] at (0.5,-0.02) {\small link 1};
+  \draw[densely dashed,gray] (1,0)--(1.55,0);
+  \fill (1,0) circle (1.2pt) node[below right]{\small joint 2};
+  \draw[very thick,red!60!black] (1,0)--(1,1);
+  \node[red!60!black,right] at (1.02,0.72) {\small link 2};
+  \fill (1,1) circle (1.2pt) node[above right]{\small tip $T$};
+  \draw[->,thick] (1,0)--(1,0.3) node[left]{\small $x_2$};
+  \draw[->,thick] (1,0)--(0.7,0) node[above left]{\small $y_2$};
+  \draw[->] (1.35,0) arc (0:90:0.35);
+  \node at (1.5,0.28) {\small $q_2$};
+  \node[align=left] at (0.5,0.55) {\small $q_1=0$};
+\end{tikzpicture}
+\caption{The running example at the configuration $q=(0,\pi/2)$. Both joint axes
+point out of the page ($z$). Link~2's own $x$ axis ($x_2$) points along the world $y$
+axis, and its $y$ axis ($y_2$) along $-x_W$.}
+\label{fig:running-example}
+\end{figure}
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.2\linewidth}p{0.4\linewidth}p{0.3\linewidth}@{}}
+\toprule
+Quantity & Value & Comment\\
+\midrule
+joints & two revolute joints about $z$ & $S=(0,0,1,0,0,0)\transpose$ for both\\
+placements & body 1 at $O$, body 2 at $(1,0,0)$ in body 1 & link length $\ell=1$\\
+mass, center of mass & $m=1$, $c=(\tfrac12,0,0)$ in each body frame & uniform rod\\
+inertia about the COM & $I_C=\operatorname{diag}(0,0,\tfrac1{12})$ & only the $zz$ entry matters in the plane\\
+gravity & $g=(0,-9.81,0)$ & pointing along $-y_W$\\
+tip frame $T$ & fixed on body 2 at $(1,0,0)$ & axes parallel to body 2\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Two facts about the example are used repeatedly. The inertia of one link about
+its own joint axis is $I_C+mc_x^2=\tfrac1{12}+\tfrac14=\tfrac13$. And at
+$q=(0,\pi/2)$ the second joint sits at $(1,0)$ and the center of mass of link~2
+at $(1,\tfrac12)$.
 
 \section{Robot model and joint motion subspaces}
 \label{sec:model}
+
+\begin{ataglance}
+\textbf{Goal.} Turn a robot description into the small set of static data that
+every algorithm consumes: a tree of bodies, a fixed placement and an inertia for
+each body, and, for each joint, the set of motions that joint permits.
+
+\textbf{Picture.} A joint is a \emph{restriction}. Two free rigid bodies have six
+relative degrees of freedom; a joint keeps only $n_v\le6$ of them. The kept
+directions are the columns of the \emph{motion subspace} $S$, and the relative
+velocity of the two bodies is a combination of those columns with coefficients
+$v$. A revolute joint keeps one rotation, a prismatic joint one translation, a
+floating base keeps all six.
+
+\textbf{You need.} The pose direction and spatial ordering of
+Section~\ref{sec:conventions}, the exponential map of $\SO(3)$
+(Section~\ref{sec:manifolds}), and the motion transform of
+Section~\ref{sec:spatial}.
+
+\textbf{Results to remember.}
+\begin{enumerate}[leftmargin=2em,itemsep=1pt]
+  \item $V_{J_i}=S_iv_i$: the joint velocity is $S$ times the tangent
+  velocity (equation~\eqref{eq:joint-motion-subspace}).
+  \item $S_i$ is \emph{constant in the child frame}, independent of $q_i$. This is
+  what will make the acceleration recursion short.
+  \item The local transform is ${}^{i}\!X^J_{i'}(q_i)\,{}^{i'}\!X^{\mathrm{tree}}_{p(i)}$,
+  with the joint factor on the \emph{left}.
+\end{enumerate}
+
+\textbf{Typical mistakes.} Writing $S$ in the parent or world frame; confusing
+$n_q$ with $n_v$ for quaternion joints; multiplying the two factors of the local
+transform in the wrong order; forgetting that a fixed joint contributes a
+placement but no columns.
+\end{ataglance}
 
 \subsection{The tree}
 
@@ -1204,8 +1339,206 @@ model stores a closed static variant of concrete joint types. Dispatch is
 through visitors, and the view copied to CUDA is non-owning, trivially
 copyable model data.
 
+\subsection{Derivation: where the motion subspace comes from}
+\label{sec:subspace-derivation}
+
+Equation~\eqref{eq:joint-motion-subspace} says that the joint velocity is
+$S_iv_i$. This subsection derives the columns $S$ from the joint pose functions
+$g_i(q_i)$ of the previous subsection, so that the table of joints is not a list
+of definitions but a consequence of one rule.
+
+\paragraph{Step 0: the twist of a pose curve.} Let $g(t)=(R(t),p(t))$ be a pose
+that changes with time $t$, with rotation $R$ and translation $p$. As a
+$4\times4$ matrix, $g^{-1}\dot g$ equals
+\begin{equation}
+  g^{-1}\dot g
+  =\begin{bmatrix}R\transpose&-R\transpose p\\0&1\end{bmatrix}
+   \begin{bmatrix}\dot R&\dot p\\0&0\end{bmatrix}
+  =\begin{bmatrix}R\transpose\dot R&R\transpose\dot p\\0&0\end{bmatrix}.
+\end{equation}
+Differentiating $R\transpose R=I$ gives $\dot R\transpose R+R\transpose\dot R=0$,
+so $R\transpose\dot R$ is skew-symmetric, hence equal to $\skewmat{\omega}$ for
+a unique vector $\omega$. The \emph{body-frame twist} of the pose curve is
+therefore
+\begin{equation}
+  V=\twist{\omega}{v},\qquad
+  \skewmat{\omega}=R\transpose\dot R,\qquad v=R\transpose\dot p .
+  \label{eq:p2-body-twist}
+\end{equation}
+Physically, $\omega$ is the angular velocity of the moving frame and $v$ is the
+velocity of its origin, both \emph{expressed in the moving frame's own axes}:
+what an observer riding on the body would report. This is exactly the spatial
+velocity used throughout this guide. The joint velocity $V_J$ is the body-frame
+twist of the joint pose curve $g_i(q_i(t))$.
+
+\paragraph{Step 1: revolute joint.} Here $g(q)=(\Exp(q\hat a),0)$ with a unit
+axis $\hat a$ and $K=\skewmat{\hat a}$. Because $\Exp(q\hat a)=e^{qK}$,
+$\frac{d}{dq}e^{qK}=Ke^{qK}=e^{qK}K$ ($K$ commutes with its own exponential).
+Hence $\dot R=R\,K\,\dot q$ and $R\transpose\dot R=K\dot q=\skewmat{\hat a\dot q}$,
+so $\omega=\hat a\dot q$. The translation is zero, so $v=0$:
+\begin{equation}
+  V_J=\twist{\hat a}{0}\dot q,\qquad S_{\mathrm{rev}}=\twist{\hat a}{0}.
+\end{equation}
+The result does not contain $q$: $S$ is constant.
+
+\paragraph{Step 2: prismatic joint.} Here $g(q)=(I,q\hat a)$. Then $\dot R=0$ so
+$\omega=0$, and $v=R\transpose\dot p=\hat a\dot q$:
+$S_{\mathrm{pris}}=(0,\hat a)$.
+
+\paragraph{Step 3: screw joint.} Here $g(q)=(\Exp(q\hat a),hq\hat a)$ with pitch
+$h$. The angular part is as in Step~1. For the linear part,
+$v=R\transpose(h\hat a\dot q)=h\,(R\transpose\hat a)\,\dot q=h\hat a\dot q$,
+because a rotation about $\hat a$ leaves $\hat a$ unchanged ($R\hat a=\hat a$, so
+$R\transpose\hat a=\hat a$). Thus $S_{\mathrm{screw}}=(\hat a,h\hat a)$: rotating
+and translating along the same axis, coupled through the pitch.
+
+\paragraph{Step 4: cylindrical joint.} With coordinates $(\theta,d)$ and
+$g=(\Exp(\theta\hat a),d\hat a)$, the same computation gives the two columns
+$(\hat a,0)$ and $(0,\hat a)$.
+
+\paragraph{Step 5: manifold joints.} For $\SO(2)$, $\SO(3)$, $\SE(2)$, $\SE(3)$
+and the translation joint $\R^3$, the tangent vector $v$ is \emph{defined} by the
+right increment $q_{k+1}=q_k\Exp(v\,dt)$ (equation~\eqref{eq:right-integration}),
+i.e.\ $g^{-1}\dot g=\hat v$. Comparing with equation~\eqref{eq:p2-body-twist},
+$v$ \emph{is} the body-frame twist, so $S$ consists of unit columns:
+$S_{\SO(3)}=\bigl[\begin{smallmatrix}I_3\\0\end{smallmatrix}\bigr]$,
+$S_{\SE(3)}=I_6$, $S_{\R^3}=\bigl[\begin{smallmatrix}0\\I_3\end{smallmatrix}\bigr]$,
+and for $\SE(2)$ the columns are angular $z$, linear $x$, linear $y$, matching the
+layout table of Section~\ref{sec:conventions}. For a quaternion joint the
+configuration has four numbers but the tangent has three, which is why $n_q\ne n_v$.
+
+\paragraph{Why the right trivialization matters.} The identification
+$V_J=Sv$ with a constant $S$ holds because the tangent is the \emph{right}
+(body-frame) velocity. Had we defined the tangent by a left increment,
+$\dot gg^{-1}=\hat v$, the body twist would be $V_J=\operatorname{Ad}_{g^{-1}}v$,
+and $S$ would depend on $q$. A constant $S$ removes the term $\dot Sv$ from the
+acceleration recursion (Section~\ref{sec:fk-derivations}) and from the
+derivatives of dynamics.
+
+\subsection{Derivation: composing the fixed placement and the joint}
+\label{sec:xup-derivation}
+
+Equation~\eqref{eq:xup-order} states that the local motion transform is the
+joint factor times the fixed factor, in that order. The order is a consequence
+of how poses and motion transforms compose.
+
+\paragraph{Step 1: poses compose left to right.} Let $i'$ be the body frame at
+zero joint configuration, and let $P={}^{p}\!T_{i'}=(R_{\mathrm{tree}},t_{\mathrm{tree}})$
+be the fixed placement. The moved body frame is reached by applying the joint
+pose \emph{in the coordinates of $i'$}:
+\begin{equation}
+  G:={}^{p}\!T_i=P\,g_i(q_i).
+\end{equation}
+
+\paragraph{Step 2: the motion transform is the adjoint of the inverse pose.} For
+a pose $T=(R,p)$ define $\operatorname{Ad}_T(\omega,v)=(R\omega,Rv+p\times R\omega)$
+(equation~\eqref{eq:adjoint}). Conjugation is multiplicative,
+$(AB)\hat\xi(AB)^{-1}=A(B\hat\xi B^{-1})A^{-1}$, so
+$\operatorname{Ad}_{AB}=\operatorname{Ad}_A\operatorname{Ad}_B$. Moreover, for the
+$4\times4$ matrix of a twist,
+\begin{equation}
+  G^{-1}\hat\xi G
+  =\begin{bmatrix}R\transpose\skewmat{\omega}R&R\transpose(v+\omega\times p)\\0&0\end{bmatrix}
+  =\widehat{\operatorname{Ad}_{G^{-1}}\xi},
+  \label{eq:p2-conjugation}
+\end{equation}
+where the last step uses $R\transpose\skewmat{\omega}R=\skewmat{R\transpose\omega}$.
+Re-expressing a twist from the parent frame $p$ into the child frame $i$ is this
+conjugation, so
+\begin{equation}
+  {}^{i}\!X_p=\operatorname{Ad}_{G^{-1}}
+  =\begin{bmatrix}R\transpose&0\\-R\transpose\skewmat{p}&R\transpose\end{bmatrix},
+\end{equation}
+which is the block matrix of equation~\eqref{eq:motion-transform} with
+${}^{i}\!R_p=R\transpose$ and ${}^{p}\!r_i=p$.
+
+\paragraph{Step 3: the factors swap.} From $G=Pg$ we get $G^{-1}=g^{-1}P^{-1}$, so
+\begin{equation}
+  {}^{i}\!X_p=\operatorname{Ad}_{g^{-1}}\operatorname{Ad}_{P^{-1}}
+  ={}^{i}\!X^J_{i'}(q_i)\;{}^{i'}\!X^{\mathrm{tree}}_p .
+\end{equation}
+The adjoint of an inverse reverses the order, which is why the joint factor,
+applied last to the pose, stands first (leftmost) in the motion transform. In
+words: a motion vector is first re-expressed in the zero frame $i'$ (fixed
+factor) and then in the moved frame $i$ (joint factor).
+
+\paragraph{Step 4: the hot-path formulas.} Composing $P=(R_{\mathrm{tree}},t_{\mathrm{tree}})$
+with $g=(R_j,t_j)$ by equation~\eqref{eq:se3-composition} gives
+$G=(R_{\mathrm{tree}}R_j,\;t_{\mathrm{tree}}+R_{\mathrm{tree}}t_j)$, hence
+\begin{equation}
+  {}^{i}\!R_p=(R_{\mathrm{tree}}R_j)\transpose=R_j\transpose\,{}^{i'}\!R^{\mathrm{tree}}_p,
+  \qquad
+  {}^{p}\!r_i=t_{\mathrm{tree}}+R_{\mathrm{tree}}t_j
+  ={}^{p}\!r^{\mathrm{tree}}_i+({}^{i'}\!R^{\mathrm{tree}}_p)\transpose t_j,
+\end{equation}
+using $R_{\mathrm{tree}}=({}^{i'}\!R^{\mathrm{tree}}_p)\transpose$. These are
+equation~\eqref{eq:xup-compose}. They need no $\SE(3)$ product and no
+matrix-to-spatial conversion.
+
+\paragraph{Why parents come first.} Because every parent index is smaller than
+the child index, ``visit bodies in increasing index'' is a valid parent-before-child
+order, and ``visit in decreasing index'' is child-before-parent. Every recursion
+of this part is one loop in one of these two directions; no recursion in the
+sense of function calls is needed.
+
+\begin{workedexample}{local transforms of the running example}
+Take $q=(0,\pi/2)$ (Figure~\ref{fig:running-example}). For body~1 the joint
+rotation is the identity and the placement is trivial, so ${}^{1}\!X_0=I_6$.
+For body~2 the placement translation is $t_{\mathrm{tree}}=(1,0,0)$ with
+$R_{\mathrm{tree}}=I$, and the joint pose is $(R_z(\pi/2),0)$. Hence
+\begin{equation}
+  E={}^{2}\!R_1=R_z(\pi/2)\transpose=\begin{bmatrix}0&1&0\\-1&0&0\\0&0&1\end{bmatrix},
+  \qquad r={}^{1}\!r_2=(1,0,0)\transpose,
+\end{equation}
+and, with $\skewmat{r}=\bigl[\begin{smallmatrix}0&0&0\\0&0&-1\\0&1&0\end{smallmatrix}\bigr]$
+and $-E\skewmat{r}=\bigl[\begin{smallmatrix}0&0&1\\0&0&0\\0&-1&0\end{smallmatrix}\bigr]$,
+\begin{equation}
+  {}^{2}\!X_1=\begin{bmatrix}E&0\\-E\skewmat{r}&E\end{bmatrix}.
+\end{equation}
+Apply it to the motion ``body~1 rotates about $z$ at $1\,$rad/s'',
+$V_1=(0,0,1;0,0,0)$. The angular part is $EV_{1,\omega}=(0,0,1)$; the linear part
+is $(-E\skewmat{r})\,\omega=(1,0,0)$. So body~2 rotates at the same rate and its
+origin moves with speed $1$ along its own $x$ axis. That is correct: body~2's
+$x$ axis points along the world $y$ axis, and its origin, one unit from the
+pivot, moves in the $+y$ direction. We will reuse ${}^{2}\!X_1$ in every later
+worked example.
+\end{workedexample}
+
 \section{Forward kinematics}
 \label{sec:fk}
+
+\begin{ataglance}
+\textbf{Goal.} From the configuration $q$ compute where every body and frame
+is (poses); from $(q,v)$ how each moves (spatial velocities); from $(q,v,a)$ how
+its motion changes (spatial accelerations).
+
+\textbf{Picture.} Forward kinematics is a chain of coordinate changes. Every body
+inherits the motion of its parent, transported to its own origin and axes, and
+adds the motion of its own joint. Angular velocities simply accumulate (after
+rotating them into the same axes); linear velocities also pick up \emph{lever-arm}
+terms $\omega\times r$ because the child origin sits away from the parent origin.
+Accelerations follow the same pattern plus one extra term, $c=V\times S v$, that
+accounts for the fact that the axes themselves are turning.
+
+\textbf{You need.} The local transforms ${}^{i}\!X_{p(i)}$ of the previous section,
+the motion cross product $\times$ (equation~\eqref{eq:motion-cross}), and the
+running example (Section~\ref{sec:running-example}).
+
+\textbf{Results to remember.}
+\begin{enumerate}[leftmargin=2em,itemsep=1pt]
+  \item Pose: ${}^{W}\!T_i={}^{W}\!T_{p(i)}\,{}^{p(i)}\!T_i(q_i)$.
+  \item Velocity: ${}^{i}\!V_i={}^{i}\!X_{p(i)}\,{}^{p(i)}\!V_{p(i)}+S_iv_i$.
+  \item Acceleration: ${}^{i}\!A_i={}^{i}\!X_{p(i)}\,{}^{p(i)}\!A_{p(i)}+S_ia_i+c_i$ with $c_i={}^{i}\!V_i\times S_iv_i$.
+  \item Frames are one fixed transform away from their body: ${}^{F}\!V_F={}^{F}\!X_B{}^{B}\!V_B$, same for $A$.
+  \item Outputs come in three flavors, \code{Local}, \code{LocalWorldAligned}, \code{World}; only the last moves the reference point.
+\end{enumerate}
+
+\textbf{Typical mistakes.} Adding the velocities of parent and child without
+transforming; dropping $c_i$; reading the linear part of a spatial acceleration
+as the classical acceleration of the point (it is not; see
+Section~\ref{sec:fk-derivations}); requesting a world-\emph{axes} quantity when
+a world-\emph{origin} quantity is needed.
+\end{ataglance}
 
 \subsection{Local recursion}
 
@@ -1288,6 +1621,191 @@ The frame acceleration is
 The fixed spatial transform already contains the origin shift. This is why
 frame acceleration cannot be obtained by rotating body acceleration alone.
 
+\subsection{Derivations of the kinematic recursions}
+\label{sec:fk-derivations}
+
+The recursions above are stated in the form used by the code. This subsection
+derives each of them from first principles, in small steps. Nothing here is used
+by the code; it is what justifies the code.
+
+\begin{derivbox}{Derivation A: the motion transform (parent to child)}
+\textbf{Goal.} Given a motion $V_P=(\omega,v)$ written about the origin of frame
+$P$ in $P$'s axes, find the same physical motion written about the origin of
+frame $C$ in $C$'s axes.
+
+\textbf{Step 1: the angular part.} Angular velocity is a property of the rigid
+body, not of a point, so only the axes change: ${}^{C}\!\omega={}^{C}\!R_P\,{}^{P}\!\omega$.
+
+\textbf{Step 2: the linear part.} $v$ is the velocity of the body-fixed point at
+$P$'s origin. Let $r={}^{P}\!r_C$ be the position of $C$'s origin relative to $P$'s
+origin, in $P$ axes. For a rigid body the velocity of another body-fixed point
+differs by the lever-arm term (equation~\eqref{eq:point-velocity}):
+\begin{equation}
+  v_{\text{at }C}=v+\omega\times r=v-r\times\omega .
+\end{equation}
+
+\textbf{Step 3: re-express the axes.} Rotate the result into $C$'s axes:
+${}^{C}\!v={}^{C}\!R_P\,(v-r\times\omega)$. Collecting Steps 1 and 3 in block form
+gives equation~\eqref{eq:motion-transform}:
+\begin{equation}
+  \twist{{}^{C}\!\omega}{{}^{C}\!v}
+  =\begin{bmatrix}{}^{C}\!R_P&0\\-{}^{C}\!R_P\skewmat{r}&{}^{C}\!R_P\end{bmatrix}
+   \twist{\omega}{v}.
+\end{equation}
+\end{derivbox}
+
+\begin{derivbox}{Derivation B: the force transform (child to parent)}
+\textbf{Idea.} A wrench $F=(n,f)$ acting on the body must do the same power on any
+motion, whichever frame we describe both in. With $V_C={}^{C}\!X_PV_P$ and
+$F_P$ the wrench in $P$ coordinates,
+\begin{equation}
+  F_C\cdot V_C=F_C\cdot({}^{C}\!X_PV_P)=\bigl(({}^{C}\!X_P)\transpose F_C\bigr)\cdot V_P
+  \;\stackrel{!}{=}\;F_P\cdot V_P\quad\text{for every }V_P.
+\end{equation}
+Since this must hold for every $V_P$, ${}^{P}\!F=({}^{C}\!X_P)\transpose{}^{C}\!F$,
+which is equation~\eqref{eq:force-transform}. Explicitly, the force is only
+rotated, $f_P=R\transpose f_C$ with $R={}^{C}\!R_P$, while the moment picks up the
+moment of that force about the new origin, $n_P=R\transpose n_C+r\times f_P$: this
+is the familiar rule for moving a moment to a different reference point.
+\end{derivbox}
+
+\begin{derivbox}{Derivation C: the velocity recursion from poses}
+\textbf{Step 1: the definition.} The spatial velocity ${}^{i}\!V_i$ of body $i$ is
+the body-frame twist of its world pose $T_i$: $\hat V_i=T_i^{-1}\dot T_i$
+(equation~\eqref{eq:p2-body-twist}).
+
+\textbf{Step 2: differentiate the pose recursion.} With $T_i=T_pG$ and
+$G={}^{p}\!T_i=P\,g_i(q_i)$ from equation~\eqref{eq:fk-pose-recursion},
+\begin{equation}
+  \dot T_i=\dot T_pG+T_p\dot G .
+\end{equation}
+
+\textbf{Step 3: form $T_i^{-1}\dot T_i$.} Using $T_i^{-1}=G^{-1}T_p^{-1}$,
+\begin{equation}
+  T_i^{-1}\dot T_i
+  =G^{-1}\bigl(T_p^{-1}\dot T_p\bigr)G+G^{-1}\dot G
+  =G^{-1}\hat V_pG+G^{-1}\dot G .
+\end{equation}
+
+\textbf{Step 4: identify the two terms.} By equation~\eqref{eq:p2-conjugation},
+$G^{-1}\hat V_pG$ is the hat of ${}^{i}\!X_{p}V_p$: the parent motion re-expressed in
+the child frame. The fixed placement $P$ does not change in time, so
+$G^{-1}\dot G=g^{-1}\dot g$, which is the body twist of the joint pose, $S_iv_i$
+(Section~\ref{sec:subspace-derivation}). Taking the vee of both sides,
+\begin{equation}
+  {}^{i}\!V_i={}^{i}\!X_p\,{}^{p}\!V_p+S_iv_i ,
+\end{equation}
+which is equation~\eqref{eq:velocity-recursion}. For the root, $T_0$ is constant
+so $V_0=0$.
+\end{derivbox}
+
+\begin{derivbox}{Derivation D: derivative of the motion transform}
+\textbf{Claim.} If frame $i$ moves relative to frame $p$ with relative spatial
+velocity $V_J=(\omega_J,v_J)$ (expressed in frame $i$), then
+\begin{equation}
+  \frac{d}{dt}\,{}^{i}\!X_p=-(V_J\times)\,{}^{i}\!X_p,
+  \qquad
+  (V_J\times)=\begin{bmatrix}\skewmat{\omega_J}&0\\\skewmat{v_J}&\skewmat{\omega_J}\end{bmatrix}.
+  \label{eq:p2-xdot}
+\end{equation}
+
+\textbf{Step 1: what changes.} Write ${}^{i}\!X_p=\bigl[\begin{smallmatrix}E&0\\-E\skewmat{r}&E\end{smallmatrix}\bigr]$
+with $E={}^{i}\!R_p$ and $r={}^{p}\!r_i$. By equation~\eqref{eq:p2-body-twist}
+applied to the pose of $i$ relative to $p$: ${}^{p}\!\dot R_i={}^{p}\!R_i\skewmat{\omega_J}$
+and $\dot r={}^{p}\!R_iv_J$.
+
+\textbf{Step 2: derivative of $E$.} Since $E={}^{p}\!R_i\transpose$,
+$\dot E=\bigl({}^{p}\!R_i\skewmat{\omega_J}\bigr)\transpose
+=\skewmat{\omega_J}\transpose E=-\skewmat{\omega_J}E$.
+
+\textbf{Step 3: derivative of the lower-left block.}
+\begin{equation}
+  \frac{d}{dt}(-E\skewmat{r})=-\dot E\skewmat{r}-E\skewmat{\dot r}
+  =\skewmat{\omega_J}E\skewmat{r}-E\skewmat{E\transpose v_J}.
+\end{equation}
+For a rotation $E$ and any vector $w$, $E\skewmat{w}E\transpose=\skewmat{Ew}$;
+with $w=E\transpose v_J$ this gives $E\skewmat{E\transpose v_J}=\skewmat{v_J}E$, so
+the lower-left block of $\dot X$ is $\skewmat{\omega_J}E\skewmat{r}-\skewmat{v_J}E$.
+
+\textbf{Step 4: compare.} The lower-left block of $-(V_J\times)X$ is
+$-\skewmat{v_J}E-\skewmat{\omega_J}(-E\skewmat{r})=-\skewmat{v_J}E+\skewmat{\omega_J}E\skewmat{r}$,
+identical to Step 3. The two diagonal blocks are $-\skewmat{\omega_J}E=\dot E$,
+and the upper-right block is zero on both sides. $\square$
+\end{derivbox}
+
+\begin{derivbox}{Derivation E: the acceleration recursion}
+\textbf{Definition.} The \emph{spatial acceleration} is the time derivative of the
+coordinate vector of the spatial velocity in the moving frame,
+${}^{i}\!A_i:=\frac{d}{dt}\,{}^{i}\!V_i$. (This is not the classical acceleration;
+see the remark below.)
+
+\textbf{Step 1: differentiate the velocity recursion.} From
+$V_i=X V_p+S_iv_i$ with $X={}^{i}\!X_p$,
+\begin{equation}
+  A_i=\dot XV_p+XA_p+S_ia_i+\dot S_iv_i .
+\end{equation}
+
+\textbf{Step 2: two terms vanish or simplify.} $S_i$ is constant in frame $i$
+(Section~\ref{sec:subspace-derivation}), so $\dot S_i=0$. For the first term use
+Derivation~D with $V_J=S_iv_i$: $\dot XV_p=-(S_iv_i)\times(XV_p)$.
+
+\textbf{Step 3: use antisymmetry.} The motion cross product is antisymmetric,
+$a\times b=-b\times a$, so $-(S_iv_i)\times(XV_p)=(XV_p)\times(S_iv_i)$.
+Since also $(S_iv_i)\times(S_iv_i)=0$, we may add it to complete
+$XV_p+S_iv_i=V_i$:
+\begin{equation}
+  (XV_p)\times(S_iv_i)=(XV_p+S_iv_i)\times(S_iv_i)=V_i\times(S_iv_i)=c_i .
+\end{equation}
+
+\textbf{Step 4: result.}
+\begin{equation}
+  {}^{i}\!A_i={}^{i}\!X_p\,{}^{p}\!A_p+S_ia_i+{}^{i}\!V_i\times S_iv_i,
+\end{equation}
+which is equation~\eqref{eq:acceleration-recursion}. The last term, $c_i$,
+exists because the axes of frame $i$ rotate relative to those of $p$: a constant
+vector in $p$ has time-varying coordinates in $i$.
+\end{derivbox}
+
+\begin{derivbox}{Derivation F: spatial versus classical acceleration, and why world conversions apply to $A$}
+\textbf{A lemma on rotating frames.} If a vector has body-frame components $w(t)$
+and the body frame rotates with angular velocity $\omega$ (body axes), then its
+components in a fixed frame are $Rw$, and
+$\frac{d}{dt}(Rw)=\dot Rw+R\dot w=R(\skewmat{\omega}w+\dot w)$, because
+$R\transpose\dot R=\skewmat{\omega}$. Thus the derivative \emph{as seen from an
+inertial frame} of a vector with body components $w$ has body components
+$\dot w+\omega\times w$.
+
+\textbf{Classical acceleration.} The classical acceleration of the point at the
+body origin is the inertial derivative of its velocity. The velocity has body
+components $v$, so by the lemma the classical acceleration has body components
+$a_{\mathrm{cl}}=\dot v+\omega\times v$. The linear part of the spatial
+acceleration is only $\dot v$. Hence
+\begin{equation}
+  a_{\mathrm{cl}}=A_{\mathrm{lin}}+\omega\times v_{\mathrm{lin}} .
+\end{equation}
+
+\textbf{World conversions.} Let ${}^{W}\!X_i$ map body-$i$ motion into the world
+frame. Since $\frac{d}{dt}(X^{-1})=-X^{-1}\dot XX^{-1}$, Derivation~D applied to
+${}^{i}\!X_W$ gives $\frac{d}{dt}{}^{W}\!X_i={}^{W}\!X_i(V_i\times)$. Then
+\begin{equation}
+  \frac{d}{dt}\bigl({}^{W}\!X_iV_i\bigr)={}^{W}\!X_i\bigl(V_i\times V_i+A_i\bigr)={}^{W}\!X_iA_i,
+\end{equation}
+because $V\times V=0$. So the time derivative of the world-frame spatial velocity
+is obtained from the body-frame spatial acceleration by the \emph{same} motion
+transform as a velocity. That is why the conversions of the next subsection
+(rotate, and for \code{World} also shift the reference point) apply verbatim to
+accelerations.
+\end{derivbox}
+
+\begin{derivbox}{Derivation G: frame velocities and accelerations}
+A registered frame $F$ is rigidly fixed to body $B$ by a constant transform
+${}^{F}\!X_B$. Constant means its time derivative is zero, so differentiating
+${}^{F}\!V_F={}^{F}\!X_B{}^{B}\!V_B$ gives ${}^{F}\!A_F={}^{F}\!X_B{}^{B}\!A_B$ with no
+extra term. Note that ${}^{F}\!X_B$ includes the lever-arm block
+$-E\skewmat{r}$: a frame away from the body origin has a different linear
+velocity and acceleration even though it shares the angular part.
+\end{derivbox}
+
 \subsection{Local and \code{LocalWorldAligned} output}
 
 The workspace stores body and frame motions in their canonical local frames.
@@ -1315,6 +1833,29 @@ accelerations because they transform as motion vectors. The three conventions
 reference frames \code{LOCAL}, \code{LOCAL\_WORLD\_ALIGNED}, and \code{WORLD}
 of Pinocchio~\cite{carpentier2019,pinocchio}, against which they are tested.
 
+
+\paragraph{Derivation of the three output conventions.} Let ${}^{W}\!R_T$ and
+${}^{W}\!\mathbf{t}_T$ be the world pose of the target, and let
+$(\omega,v)$ be its local spatial motion (about the target origin, in target axes).
+\begin{enumerate}[leftmargin=2em]
+  \item \emph{Rotate the axes.} Both blocks are vectors, so only the components
+  change: $\omega_W={}^{W}\!R_T\omega$ and ${}^{W}\!R_Tv$. The reference point is
+  still the target origin. This is \code{LocalWorldAligned}.
+  \item \emph{Move the reference point.} The velocity of the body-fixed point
+  that is currently at the world origin follows from the lever-arm rule of
+  Derivation~A with $r=-{}^{W}\!\mathbf{t}_T$ (from the target origin to the world
+  origin):
+  \begin{equation}
+    v_O={}^{W}\!R_Tv+\omega_W\times(-{}^{W}\!\mathbf{t}_T)
+        ={}^{W}\!R_Tv+{}^{W}\!\mathbf{t}_T\times\omega_W,
+  \end{equation}
+  which is equation~\eqref{eq:world-origin-motion-output}. The angular part is
+  unchanged. This is \code{World}.
+\end{enumerate}
+The minus sign is easy to lose: the lever arm runs \emph{from the target to the
+new reference point}, and $-r\times\omega=r'\!\times\omega$ with $r'$ the
+opposite vector.
+
 \subsection{Cache-aware API}
 
 The separation into passes is mathematically important because it exposes
@@ -1334,8 +1875,84 @@ The target-specific query costs one fixed spatial transform. It does not loop
 over unrelated frames. Conversely, an all-frame update necessarily visits
 every registered frame.
 
+
+\begin{workedexample}{kinematics of the planar two-link arm}
+Configuration $q=(0,\pi/2)$, velocity $v=(1,0)$, acceleration $a=(2,0)$, zero root
+acceleration. The local transforms are ${}^{1}\!X_0=I_6$ and ${}^{2}\!X_1$ from
+Section~\ref{sec:xup-derivation}.
+
+\textbf{Poses.} Body~1 is at the origin with identity rotation. Body~2's origin
+is at $(1,0,0)$ and its rotation is $R_z(\pi/2)$, i.e.\ its $x$ axis is the world
+$y$ axis. The tip frame $T$ is at $(1,0,0)+R_z(\pi/2)(1,0,0)=(1,1,0)$.
+
+\textbf{Velocities.}
+\begin{align*}
+  V_1&={}^{1}\!X_0V_0+S\,v_1=(0,0,1;\,0,0,0),\\
+  V_2&={}^{2}\!X_1V_1+S\,v_2=(0,0,1;\,1,0,0)+0=(0,0,1;\,1,0,0).
+\end{align*}
+The tip frame is at $r=(1,0,0)$ in body-2 axes with parallel axes, so
+$V_T={}^{T}\!X_2V_2$: angular $(0,0,1)$, linear
+$(1,0,0)-r\times\omega=(1,0,0)-(0,-1,0)=(1,1,0)$. Check by hand: the tip is
+at world $(1,1)$ and rotates about the origin at $1\,$rad/s, so its world velocity is
+$\hat z\times(1,1,0)=(-1,1,0)$; in the tip axes (rotated by $\pi/2$) this is
+$(1,1,0)$. \checkmark
+
+\textbf{Accelerations.} $c_1=V_1\times S v_1=0$ and $c_2=V_2\times Sv_2=0$ (since
+$v_2=0$). Then
+\begin{align*}
+  A_1&=S\,a_1+c_1=(0,0,2;\,0,0,0),\\
+  A_2&={}^{2}\!X_1A_1+S\,a_2+c_2=(0,0,2;\,2,0,0),
+\end{align*}
+because $-E\skewmat{r}$ maps the angular acceleration $(0,0,2)$ to the linear part
+$(2,0,0)$. Body~2's origin accelerates tangentially at $2$ along its $x$ axis.
+
+\textbf{Spatial versus classical acceleration.} The classical acceleration of
+body~2's origin, in body-2 axes, is $A_{\mathrm{lin}}+\omega\times v_{\mathrm{lin}}
+=(2,0,0)+(0,0,1)\times(1,0,0)=(2,1,0)$. In world axes (rotate by $\pi/2$) this is
+$(-1,2,0)$: a tangential part $2$ along $+y$ and a centripetal part $1$ toward the pivot, exactly
+what $\ddot\theta\,r$ and $\dot\theta^2r$ predict. The spatial acceleration
+$(2,0,0)$ contains only the first of these.
+
+\textbf{World outputs of $V_2$.} With ${}^{W}\!R_2=R_z(\pi/2)$ and origin
+${}^{W}\!\mathbf{t}=(1,0,0)$: \code{LocalWorldAligned} gives
+$(0,0,1;\,0,1,0)$. \code{World} adds ${}^{W}\!\mathbf{t}\times\omega_W=(1,0,0)\times(0,0,1)=(0,-1,0)$
+to the linear part, giving $(0,0,1;\,0,0,0)$: the point of body~2 that coincides
+with the world origin is the fixed pivot of joint~1, and it does not move.
+\end{workedexample}
+
 \section{Geometric Jacobians}
 \label{sec:jacobians}
+
+\begin{ataglance}
+\textbf{Goal.} Given $q$ and a target (a body or a frame), produce the
+$6\times n_v$ matrix $J$ that maps joint velocities to the target's spatial
+velocity: $V_T=J\,v$.
+
+\textbf{Picture.} Each joint contributes one \emph{column} per degree of freedom:
+the motion the target would have if only that coordinate moved at unit speed and
+everything else were frozen. The total velocity is the sum of these contributions.
+Joints that are not ancestors of the target cannot move it, so their columns are
+zero: the Jacobian only ``sees'' the support path.
+
+\textbf{You need.} The velocity recursion, the local transforms, and the three
+output conventions of the previous section.
+
+\textbf{Results to remember.}
+\begin{enumerate}[leftmargin=2em,itemsep=1pt]
+  \item Local column of coordinate $k$ of joint $j$: ${}^{T}\!X_j\,{}^{j}\!S_{jk}$.
+  \item \code{LocalWorldAligned}: rotate the local column into world axes (keeps the
+  target origin). \code{World}: additionally move the reference point to the world origin.
+  \item The \code{World} column does not depend on the target at all; only its
+  \emph{selection} (support path) does.
+  \item $V_T=J\,v$ holds in every convention, provided velocity and Jacobian use
+  the same convention.
+\end{enumerate}
+
+\textbf{Typical mistakes.} Mixing conventions on the two sides of $V=Jv$;
+forgetting that a frame Jacobian uses the \emph{frame} origin, not the body
+origin; treating the Jacobian as $\partial(\text{position})/\partial q$ for the
+quaternion coordinates (it differentiates with respect to the tangent $v$).
+\end{ataglance}
 
 \subsection{Definition}
 
@@ -1362,6 +1979,53 @@ Only bodies on the path $T,p(T),p(p(T)),\ldots$ are visited. A direct
 support-path algorithm starts at the target with the identity transform,
 writes columns, then composes one $ {}^{i}\!X_{p(i)}$ while walking toward
 the root.
+
+\subsection{Derivation: the columns from the velocity recursion}
+\label{sec:jacobian-derivation}
+
+\paragraph{Step 1: unroll the recursion along the support path.} Let the
+support path of the target body $B$ be $j_1,j_2,\dots,j_m=B$, where $j_1$ is the
+child of the root and $j_{k}=p^{-1}(j_{k-1})$. The velocity recursion
+$V_{j_k}={}^{j_k}\!X_{j_{k-1}}V_{j_{k-1}}+S_{j_k}v_{j_k}$ with $V_{\mathrm{root}}=0$
+telescopes. Write ${}^{j_k}\!X_{j_l}:={}^{j_k}\!X_{j_{k-1}}\cdots{}^{j_{l+1}}\!X_{j_l}$
+for $l<k$ (the product of local transforms, which is the motion transform from
+$j_l$ to $j_k$) and ${}^{j_k}\!X_{j_k}=I$.
+
+\paragraph{Step 2: induction.} Claim:
+\begin{equation}
+  V_{j_k}=\sum_{l=1}^{k}{}^{j_k}\!X_{j_l}\,S_{j_l}v_{j_l}.
+  \label{eq:p2-jac-unroll}
+\end{equation}
+For $k=1$ the parent is the root, $V_{\mathrm{root}}=0$, so
+$V_{j_1}=S_{j_1}v_{j_1}$: true. If the claim holds for $k-1$, then
+\begin{equation}
+  V_{j_k}={}^{j_k}\!X_{j_{k-1}}\sum_{l=1}^{k-1}{}^{j_{k-1}}\!X_{j_l}S_{j_l}v_{j_l}
+  +S_{j_k}v_{j_k}
+  =\sum_{l=1}^{k-1}{}^{j_k}\!X_{j_l}S_{j_l}v_{j_l}+{}^{j_k}\!X_{j_k}S_{j_k}v_{j_k},
+\end{equation}
+using ${}^{j_k}\!X_{j_{k-1}}{}^{j_{k-1}}\!X_{j_l}={}^{j_k}\!X_{j_l}$. $\square$
+
+\paragraph{Step 3: read off the columns.} The right side of
+equation~\eqref{eq:p2-jac-unroll} is linear in the velocities $v$, so it equals
+$J\,v$ with one column ${}^{B}\!X_{j}S_{jk}$ per coordinate $k$ of each joint $j$
+on the path; every coordinate of a joint off the path is multiplied by zero. For a
+frame $F$ on body $B$, apply the fixed transform once more,
+${}^{F}\!V_F={}^{F}\!X_B{}^{B}\!V_B$, so the columns become
+${}^{F}\!X_B{}^{B}\!X_jS_{jk}={}^{F}\!X_jS_{jk}$: the same formula with $T=F$
+(equation~\eqref{eq:jacobian-local-column}).
+
+\paragraph{Why the algorithm walks from the target to the root.} The transform
+${}^{T}\!X_j$ is a product of local transforms from $j$ down to $T$. Starting at the
+target with the identity and, at each step toward the root, multiplying by one more
+${}^{i}\!X_{p(i)}$ on the \emph{right} accumulates exactly these products, so the
+columns can be written in one pass without ever forming the full tree.
+
+\paragraph{The Jacobian is a derivative.} Because $V_T=J\,v$ and $V_T$ is the body
+twist of the target pose, $J$ is the derivative of the target pose with respect to
+$q$ in the same right (body-frame) trivialization that defines $v$:
+$T^{-1}\dot T=\widehat{J\,v}$. This is why the Jacobian is $6\times n_v$ and
+not $6\times n_q$.
+
 
 \subsection{Local-world-aligned and world Jacobian columns}
 
@@ -1396,6 +2060,35 @@ Shifting the reference point to the world origin instead gives
 which does not depend on the target at all. This is Articulus'
 \code{ReferenceFrame::World}: world axes, world origin.
 
+\subsection{Derivation: changing the reference point of a column}
+\label{sec:jacobian-world-derivation}
+
+Let one local column, expressed in target axes at the target origin, be
+$(\omega_c,v_c)$.
+
+\paragraph{Step 1: rotate into world axes.} With ${}^{W}\!R_T$ the target
+rotation, $\omega=R\omega_c$ and $v_{T}=Rv_c$ are the column in world axes at the
+target origin $\mathbf o_T$. This is the \code{LocalWorldAligned} column.
+
+\paragraph{Step 2: change the point at which the velocity is measured.} A rigid
+motion with angular velocity $\omega$ gives the point at position $\mathbf q$ the
+velocity $v_{\mathbf q}=v_{\mathbf p}+\omega\times(\mathbf q-\mathbf p)$ relative to the velocity at
+$\mathbf p$. For the world origin $\mathbf q=0$ and $\mathbf p=\mathbf o_T$,
+\begin{equation}
+  v_O=v_T+\omega\times(0-\mathbf o_T)=v_T+\mathbf o_T\times\omega .
+\end{equation}
+This is the \code{World} column.
+
+\paragraph{Step 3: the same computation from the joint.} The column of a joint
+$j$ has, at the joint origin $\mathbf o_j$ and in world axes, the value
+$(\omega_j,v_j)$ where $v_j=0$ for a pure rotation (the axis passes through
+$\mathbf o_j$). Evaluating the previous formula with $\mathbf p=\mathbf o_j$ and
+$\mathbf q=\mathbf o_T$ gives equation~\eqref{eq:world-jacobian-column}:
+$v_T=v_j+\omega_j\times(\mathbf o_T-\mathbf o_j)=v_j+(\mathbf o_j-\mathbf o_T)\times\omega_j$,
+and with $\mathbf q=0$ it gives $v_O=v_j+\mathbf o_j\times\omega_j$, which involves
+only the joint and not the target: the \code{World} Jacobian column of a joint is
+the same for every target that lies below it.
+
 \subsection{Full-tree cache and target-specific assembly}
 
 After body poses exist, Articulus can cache one world-expressed motion column
@@ -1424,8 +2117,72 @@ with the translation shift included by the spatial transform. In
       \times{}^{W}\!\boldsymbol{\omega}_j.
 \end{equation}
 
+
+\begin{workedexample}{the tip Jacobian of the planar arm}
+Configuration $q=(0,\pi/2)$; target: the tip frame $T$ at world position
+$\mathbf o_T=(1,1,0)$ with axes parallel to body~2. Joint origins:
+$\mathbf o_1=0$, $\mathbf o_2=(1,0,0)$; both axes are $\hat z$.
+
+\textbf{Local columns} (${}^{T}\!X_jS$). Joint~2 sits one unit behind the tip along the tip
+$x$ axis; a unit rotation there moves the tip by $\hat z\times(1,0,0)\to$
+$(0,1,0)$ in tip axes. Joint~1, at the pivot, moves the tip with velocity
+$\hat z\times(1,1,0)=(-1,1,0)$ in world axes, which is $(1,1,0)$ in tip axes:
+\begin{equation}
+  J_{\mathrm{local}}=\begin{bmatrix}
+    0&0\\0&0\\1&1\\1&0\\1&1\\0&0\end{bmatrix}.
+\end{equation}
+Check with the velocity of the previous example, $v=(1,0)$: $J_{\mathrm{local}}v
+=(0,0,1;\,1,1,0)=V_T$. \checkmark
+
+\textbf{\code{LocalWorldAligned} columns} (rotate by $R_z(\pi/2)$): the linear parts
+become $(-1,1,0)$ and $(-1,0,0)$. Using the joint formula: joint~1 gives
+$(\mathbf o_1-\mathbf o_T)\times\hat z=(-1,-1,0)\times(0,0,1)=(-1,1,0)$; joint~2 gives
+$(\mathbf o_2-\mathbf o_T)\times\hat z=(0,-1,0)\times(0,0,1)=(-1,0,0)$. \checkmark
+
+\textbf{\code{World} columns}: $\mathbf o_j\times\hat z$, i.e.\ $(0,0,0)$ for joint~1
+and $(1,0,0)\times(0,0,1)=(0,-1,0)$ for joint~2:
+\begin{equation}
+  J_{\mathrm{world}}=\begin{bmatrix}
+    0&0\\0&0\\1&1\\0&0\\0&-1\\0&0\end{bmatrix}.
+\end{equation}
+For $v=(1,0)$ this gives $(0,0,1;\,0,0,0)$: the world-origin point of the tip's
+body does not move, consistent with the \code{World} output of the previous
+example.
+\end{workedexample}
+
 \section{RNEA: recursive Newton--Euler inverse dynamics}
 \label{sec:rnea}
+
+\begin{ataglance}
+\textbf{Goal.} Given a desired motion $(q,v,a)$, find the generalized forces
+$\tau$ that the joints must supply. This is \emph{inverse dynamics}.
+
+\textbf{Picture.} Newton's second law, body by body. To move a body along a
+prescribed trajectory a net wrench $IA+V\times^*IV$ must act on it. Gravity and
+external forces supply part of it; the rest must come from the joint that holds
+the body to its parent. That joint wrench is also transmitted onward to the
+body's own children (reversed by Newton's third law), so forces are accumulated
+\emph{from the leaves toward the root}, while motions are propagated \emph{from
+the root toward the leaves}: one forward and one backward sweep. Finally each joint
+supplies only the component of its wrench along its motion subspace, $\tau=S\transpose f$.
+
+\textbf{You need.} The kinematic recursions, the spatial inertia
+(equation~\eqref{eq:physical-inertia-action}), the dual cross product, and the
+force transform.
+
+\textbf{Results to remember.}
+\begin{enumerate}[leftmargin=2em,itemsep=1pt]
+  \item Body wrench: $F_i=I_iA_i+V_i\times^*I_iV_i-F_{\mathrm{ext},i}$.
+  \item Accumulate: $F_{p(i)}\mathrel{+}=({}^{i}\!X_{p(i)})\transpose F_i$; then $\tau_i=S_i\transpose F_i$.
+  \item Gravity enters as a fictitious root acceleration $A_0=(0,-g)$.
+  \item RNEA is affine in $a$ with slope $M(q)$.
+\end{enumerate}
+
+\textbf{Typical mistakes.} Using $\times$ where $\times^*$ is required; the sign of
+$g$ (the root accelerates \emph{opposite} to gravity); the sign of external forces
+(positive helps the body, so it is subtracted); transforming a force with the
+motion matrix instead of its transpose.
+\end{ataglance}
 
 \subsection{Problem statement}
 
@@ -1438,6 +2195,120 @@ The output has $n_v$ entries. External forces are supplied body-by-body and
 are expressed in the corresponding body frame. A positive external force
 helps the body; therefore it is subtracted from the internal force that must
 be generated by the joints.
+
+\subsection{Derivation: the spatial Newton--Euler equation}
+\label{sec:rnea-derivation-newton-euler}
+
+We derive that the net wrench needed to move one rigid body is
+$IA+V\times^*IV$ (equation~\eqref{eq:newton-euler-spatial}). Work in the body
+frame, at the body origin $O$. Let the body have mass $m$, center of mass $c$,
+rotational inertia $I_C$ about the center of mass (constant in the body frame),
+angular velocity $\omega$, and origin velocity $v$ (body components).
+
+\paragraph{Step 1: momentum.} The center of mass moves with $v_c=v+\omega\times c$,
+so the linear momentum is
+\begin{equation}
+  p=m(v+\omega\times c)=m(v-c\times\omega).
+\end{equation}
+The angular momentum about $C$ is $I_C\omega$; moving the reference point from
+$C$ to $O$ adds $c\times p$:
+\begin{equation}
+  L=I_C\omega+c\times p .
+\end{equation}
+Comparing with equation~\eqref{eq:physical-inertia-action} (with $\alpha\to\omega$,
+$a\to v$) shows $h=(L,p)=I\,V$: the \emph{spatial momentum} is the spatial
+inertia applied to the spatial velocity.
+
+\paragraph{Step 2: Newton's laws in an inertial frame.} For the net force $f$ and
+the net moment $n$ about the \emph{moving} point $O$,
+\begin{equation}
+  f=\left.\frac{dp}{dt}\right|_{\mathrm{in}},\qquad
+  n=\left.\frac{dL}{dt}\right|_{\mathrm{in}}+v_O\times p .
+\end{equation}
+The extra term appears because $O$ moves: writing $L=\sum(\mathbf x_k-\mathbf x_O)\times m_k\mathbf v_k$ and
+differentiating produces $-\mathbf v_O\times\sum m_k\mathbf v_k=-\mathbf v_O\times p$, which has to be
+moved to the other side. (If $O$ is the center of mass, or is at rest, $v_O\times p=0$.)
+
+\paragraph{Step 3: body components.} By the lemma of Derivation~F,
+$\frac{d}{dt}|_{\mathrm{in}}$ of a vector with body components $w$ has body
+components $\dot w+\omega\times w$. Applying it to $p$ and $L$, and noting that
+$v_O$ has body components $v$:
+\begin{equation}
+  f=\dot p+\omega\times p,\qquad n=\dot L+\omega\times L+v\times p .
+\end{equation}
+
+\paragraph{Step 4: identify the spatial form.} The right-hand sides split into a
+part with time derivatives and a part without:
+\begin{equation}
+  \twist{n}{f}=\twist{\dot L}{\dot p}+\twist{\omega\times L+v\times p}{\omega\times p}
+  =\dot h+V\times^*h,
+\end{equation}
+where the second term is exactly the dual cross product of
+equation~\eqref{eq:force-cross} applied to $h=(L,p)$. Since $I$ is constant in the
+body frame, $\dot h=I\dot V=IA$. Hence
+\begin{equation}
+  F=IA+V\times^*(IV).
+\end{equation}
+The two terms have simple meanings: $IA$ is the force needed to change the
+velocity components; $V\times^*IV$ is the force needed merely to keep the momentum
+constant while the body rotates (centripetal and gyroscopic effects).
+
+\subsection{Derivation: from body forces to joint forces}
+\label{sec:rnea-derivation-tree}
+
+\paragraph{Step 1: which forces act on body $i$.} Let $f_i^J$ be the wrench that the
+joint applies to body $i$ (through which its parent holds it), in body-$i$
+coordinates. By Newton's third law each child $c$ of $i$ receives $f_c^J$ from
+its own joint, so body $i$ receives $-f_c^J$ from that joint, re-expressed in
+$i$'s frame by the force transform (Derivation~B), $-({}^{c}\!X_i)\transpose f_c^J$.
+Together with external wrenches $F_{\mathrm{ext},i}$ the net wrench on body $i$ is
+\begin{equation}
+  IA+V\times^*IV=F_{\mathrm{ext},i}+f_i^J-\sum_{c\in\mathrm{children}(i)}({}^{c}\!X_i)\transpose f_c^J .
+\end{equation}
+
+\paragraph{Step 2: solve for the joint wrench.}
+\begin{equation}
+  f_i^J=\underbrace{I_iA_i+V_i\times^*I_iV_i-F_{\mathrm{ext},i}}_{F_i}
+        +\sum_{c}({}^{c}\!X_i)\transpose f_c^J .
+\end{equation}
+Starting at the leaves ($f_c^J$ known) and moving to the root, this is exactly the
+accumulation $F_{p(i)}\mathrel{+}=({}^{i}\!X_{p(i)})\transpose F_i$ of
+equation~\eqref{eq:rnea-force-accumulation}, where the accumulator of body $i$
+holds $f_i^J$ once all its children have been added.
+
+\paragraph{Step 3: from a joint wrench to a generalized force.} The joint applies
+$f_i^J$ to body $i$ while the joint velocity is $V_J=S_iv_i$; the power delivered
+is $f_i^J\cdot(S_iv_i)=(S_i\transpose f_i^J)\cdot v_i$. The generalized force
+$\tau_i$ is defined so that its power is $\tau_i\cdot v_i$. Equating,
+\begin{equation}
+  \tau_i=S_i\transpose f_i^J .
+\end{equation}
+The components of $f_i^J$ outside the range of $S_i$ are \emph{constraint forces}
+(they are exactly those the joint's rigid constraint supplies without doing
+work along the allowed motions), and $S\transpose$ removes them.
+
+\subsection{Derivation: gravity as a fictitious base acceleration}
+\label{sec:rnea-derivation-gravity}
+
+A body of mass $m$ with center of mass $c$ in a uniform gravitational field $g$
+(body components) feels the force $mg$ at $C$, i.e.\ the wrench
+$F_g=(c\times mg,\;mg)$ about $O$. It appears on the right-hand side of the
+balance in the previous subsection, so it is subtracted from $F_i$. Now give the
+whole tree an extra spatial acceleration $A_0=(0,-g)$, that is, a uniform linear
+acceleration $-g$ of the base with no rotation. Every body $i$ then acquires
+$X_{i0}A_0$. Because the angular part is zero, the lever-arm term of the
+transform vanishes and this is the pure linear acceleration $-g$ expressed in
+body-$i$ axes (below, $g$ denotes the gravity vector in those axes). The
+inertia acts on it as
+\begin{equation}
+  I\twist{0}{-g}=\twist{c\times(-mg)}{-mg}=-F_g ,
+\end{equation}
+using $f=m(a-c\times\alpha)$ with $\alpha=0$, $a=-g$ and $n=I_C\alpha+c\times f$.
+Since $A_0$ changes neither the velocities nor the $V\times^*$ term,
+$F_i=IA_i+V\times^*IV-F_{\mathrm{ext}}$ with the fictitious acceleration included equals the
+true force balance with gravity included. Therefore gravity can be handled by
+starting the forward pass with $A_0=(0,-g)$ instead of adding a force to every body.
+The sign is worth remembering: the root accelerates \emph{opposite} to gravity.
 
 \subsection{Forward pass}
 
@@ -1527,8 +2398,77 @@ body-major in scalar code and robot-fastest in batched code:
 \]
 where $i$ is body, $B$ is batch size, and $r$ is robot.
 
+
+\begin{workedexample}{gravity and inertia torques of the planar arm}
+Configuration $q=(0,\pi/2)$, $v=0$, so all $V$ and $c$ terms vanish. Gravity is
+$g=(0,-9.81,0)$, hence $A_0=(0,0,0;\,0,9.81,0)$ (the base accelerates upward).
+
+\textbf{Case 1: $a=0$ (static holding torques).}
+\begin{align*}
+  A_1&={}^{1}\!X_0A_0=(0;\,0,9.81,0),\\
+  A_2&={}^{2}\!X_1A_1=(0;\,9.81,0,0)
+\end{align*}
+(the vector $(0,9.81,0)$ has coordinates $(9.81,0,0)$ in body-2 axes). Body wrenches:
+$F_2=I_2A_2$ has $f=m(a-c\times\alpha)=(9.81,0,0)$ and
+$n=I_C\alpha+c\times f=(0.5,0,0)\times(9.81,0,0)=0$, so $F_2=(0;\,9.81,0,0)$ and
+$\tau_2=S\cdot F_2=0$. Body~1: $I_1A_1$ has $f=(0,9.81,0)$ and
+$n=c\times f=(0,0,4.905)$. Accumulating,
+$({}^{2}\!X_1)\transpose F_2$ has force $E\transpose f_2=(0,9.81,0)$ and moment
+$0+r\times f=(1,0,0)\times(0,9.81,0)=(0,0,9.81)$, so
+$F_1=I_1A_1+({}^{2}\!X_1)\transpose F_2=(0,0,14.715;\,0,19.62,0)$ and
+\begin{equation}
+  \tau=(14.715,\;0).
+\end{equation}
+Check with statics: joint~1 carries two weights $9.81$ at horizontal distances
+$0.5$ and $1$, i.e.\ $9.81(0.5+1)=14.715$; link~2's center of mass is directly above
+joint~2 at $q=(0,\pi/2)$, so its weight has no moment about joint~2. \checkmark
+
+\textbf{Case 2: $a=(1,0)$.} Now $A_1=S\cdot1+A_0=(0,0,1;\,0,9.81,0)$ and
+$A_2={}^{2}\!X_1A_1=(0,0,1;\,10.81,0,0)$. Then $F_2$ has $f=(10.81,0.5,0)$ and
+$n=(0,0,\tfrac1{12}+0.25)=(0,0,\tfrac13)$, so $\tau_2=\tfrac13$. For body~1,
+$I_1A_1$ has $f=(0,10.31,0)$ and $n_z=\tfrac1{12}+5.155$; the transmitted
+$({}^{2}\!X_1)\transpose F_2$ has moment $n_z=\tfrac13+10.81$. Adding,
+$\tau_1=16.3817$. This equals $Ma+h=(\tfrac53,\tfrac13)+(14.715,0)$ with the mass matrix
+of the CRBA example below: RNEA is affine in $a$ with slope $M$
+(equation~\eqref{eq:crba-equations-of-motion}).
+\end{workedexample}
+
 \section{ABA: articulated-body forward dynamics}
 \label{sec:aba}
+
+\begin{ataglance}
+\textbf{Goal.} Given $(q,v)$ and the applied generalized forces $\tau$, compute
+the accelerations $a$ that result. This is \emph{forward dynamics}.
+
+\textbf{Picture.} In RNEA the accelerations are known and the forces are the
+unknown. In ABA the accelerations are the unknown, and they are coupled through the
+whole tree: pushing on one link accelerates its neighbors. ABA untangles this
+coupling by working from the leaves toward the root. For every body it asks: ``if
+the joint of this body were free and everything below it responded optimally, how
+does the wrench transmitted from the parent depend on the body's acceleration?''
+The answer is an affine relation $f=I^Aa+p^A$, where $I^A$ is the
+\emph{articulated-body inertia}, the inertia the parent effectively feels, which is
+\emph{smaller} than the rigid inertia because the descendants can move out of the
+way. Once the relation is known, the joint's own acceleration can be solved for
+and eliminated, and the process repeats one level up. A final root-to-leaf pass
+recovers all accelerations.
+
+\textbf{You need.} RNEA's velocity pass and body force, spatial inertia, and the
+congruence transform $X\transpose IX$.
+
+\textbf{Results to remember.}
+\begin{enumerate}[leftmargin=2em,itemsep=1pt]
+  \item For each joint: $U=I^AS$, $D=S\transpose U$, $u=\tau-S\transpose p^A$.
+  \item Eliminate: $\bar I^A=I^A-UD^{-1}U\transpose$, $\bar p^A=p^A+\bar I^Ac+UD^{-1}u$, then add $X\transpose\bar I^AX$ and $X\transpose\bar p^A$ to the parent.
+  \item Recover: $a_i=D^{-1}(u-U\transpose a^{\mathrm{lock}}_i)$ where $a^{\mathrm{lock}}_i=X A_p+c_i$.
+  \item Cost $O(N_b)$; no $n_v\times n_v$ matrix is formed or inverted.
+\end{enumerate}
+
+\textbf{Typical mistakes.} Forgetting the bias term $\bar I^Ac$ in $\bar p^A$; using the
+composite (rigid) inertia in place of the articulated inertia; dividing by a $D$
+that is not positive (physically inconsistent model); reusing $u$ or $U$ after they
+were overwritten in the backward pass (the forward pass needs them).
+\end{ataglance}
 
 \subsection{Problem statement}
 
@@ -1547,6 +2487,102 @@ followed here is that of~\cite{featherstone2008}; the same elimination is a
 sparse factorization of $M$ in the spatial-operator view
 of~\cite{rodriguez1991,jain2011}, and the relation between elimination methods and
 the mass-matrix factorization is discussed in~\cite{featherstone2005,ascher1997}.
+
+\subsection{Derivation: why articulated inertia exists, and the elimination step}
+\label{sec:aba-derivation}
+
+The formulas of the following subsections (velocity and bias initialization,
+elimination of a joint, forward pass) are derived here from a single idea: the
+wrench a body receives through its joint is an \emph{affine function} of its own
+acceleration.
+
+\paragraph{Notation.} As in RNEA, let $f_i$ denote the wrench the joint applies to
+body $i$ (previously $f_i^J$). Let $a_i$ denote the spatial acceleration $A_i$ and
+$\ddot q_i$ the joint's generalized acceleration (the entries of $a$).
+The equations of body $i$ are (Section~\ref{sec:rnea-derivation-tree})
+\begin{align}
+  f_i&=I_ia_i+p_i+\sum_{c\in\mathrm{children}(i)}({}^{c}\!X_i)\transpose f_c,
+  &p_i&:=V_i\times^*I_iV_i-F_{\mathrm{ext},i},
+  \label{eq:p2-aba-body}\\
+  a_i&={}^{i}\!X_pa_p+c_i+S_i\ddot q_i,
+  &\tau_i&=S_i\transpose f_i .
+  \label{eq:p2-aba-joint}
+\end{align}
+The velocities, hence $p_i$ and $c_i$, are known from the first pass; the unknowns
+are $a_i$, $f_i$ and $\ddot q_i$.
+
+\paragraph{Claim (articulated-body relation).} For every body $i$ there are a
+symmetric matrix $I^A_i$ and a vector $p^A_i$, independent of the accelerations
+below body $i$, such that the wrench its joint applies obeys
+\begin{equation}
+  f_i=I^A_ia_i+p^A_i .
+  \label{eq:p2-aba-claim}
+\end{equation}
+($I^A_i$ is the \emph{articulated} inertia: the inertia of body $i$ together with
+everything below it, where all joints below $i$ are free to move.)
+
+\paragraph{Step 1: leaves.} A leaf has no children, so equation~\eqref{eq:p2-aba-body}
+is already of the claimed form with $I^A_i=I_i$ and $p^A_i=p_i$.
+
+\paragraph{Step 2: eliminate the joint of a child.} Suppose the claim holds for a
+child $c$ of $i$, $f_c=I^A_ca_c+p^A_c$. Write
+$a^{\mathrm{lock}}_c={}^{c}\!X_ia_i+c_c$ for the acceleration that $c$ would have if
+its joint did not accelerate, so $a_c=a^{\mathrm{lock}}_c+S_c\ddot q_c$. Define
+$U=I^A_cS_c$, $D=S_c\transpose U$ and $u=\tau_c-S_c\transpose p^A_c$. The joint
+equation $\tau_c=S_c\transpose f_c$ becomes
+\begin{equation}
+  \tau_c=S_c\transpose I^A_ca^{\mathrm{lock}}_c+S_c\transpose I^A_cS_c\,\ddot q_c+S_c\transpose p^A_c
+  =U\transpose a^{\mathrm{lock}}_c+D\ddot q_c+S_c\transpose p^A_c ,
+\end{equation}
+which can be solved for the joint acceleration,
+\begin{equation}
+  \ddot q_c=D^{-1}\bigl(u-U\transpose a^{\mathrm{lock}}_c\bigr).
+  \label{eq:p2-aba-qdd}
+\end{equation}
+This is equation~\eqref{eq:aba-forward-joint}. It exists when $D$ is invertible and
+says: the joint accelerates just enough for the applied force $\tau_c$ to balance
+what the rest of the subtree demands.
+
+\paragraph{Step 3: substitute back.} Insert $\ddot q_c$ into
+$f_c=I^A_c(a^{\mathrm{lock}}_c+S_c\ddot q_c)+p^A_c$:
+\begin{equation}
+  f_c=I^A_ca^{\mathrm{lock}}_c+p^A_c+UD^{-1}\bigl(u-U\transpose a^{\mathrm{lock}}_c\bigr)
+  =\bar I^A_c\,a^{\mathrm{lock}}_c+p^A_c+UD^{-1}u,
+  \qquad\bar I^A_c:=I^A_c-UD^{-1}U\transpose .
+\end{equation}
+Now use $a^{\mathrm{lock}}_c={}^{c}\!X_ia_i+c_c$ to express $f_c$ through the parent's
+acceleration:
+\begin{equation}
+  f_c=\bar I^A_c\,{}^{c}\!X_ia_i+\bar p^A_c,
+  \qquad\bar p^A_c:=p^A_c+\bar I^A_cc_c+UD^{-1}u .
+\end{equation}
+These are the reduced quantities of equation~\eqref{eq:aba-reduction}. The relation
+between $f_c$ and $a_i$ is again affine: eliminating the joint has removed the
+direction $S_c$ from the inertia (the rank of $\bar I^A_c$ drops by $d$).
+
+\paragraph{Step 4: fold the children into the parent.} Insert these expressions
+into the parent's body equation \eqref{eq:p2-aba-body}:
+\begin{equation}
+  f_i=I_ia_i+p_i+\sum_c({}^{c}\!X_i)\transpose\bigl(\bar I^A_c\,{}^{c}\!X_ia_i+\bar p^A_c\bigr)
+  =\Bigl(I_i+\sum_c({}^{c}\!X_i)\transpose\bar I^A_c\,{}^{c}\!X_i\Bigr)a_i
+   +\Bigl(p_i+\sum_c({}^{c}\!X_i)\transpose\bar p^A_c\Bigr).
+\end{equation}
+The bracketed quantities are $I^A_i$ and $p^A_i$, which proves the claim by
+induction and gives the parent-fold rules of equation~\eqref{eq:aba-parent-fold}.
+The congruence $X\transpose\bar IX$ arises because the child's relation is turned
+from ``$f_c$ versus $a_c$'' (child coordinates) into ``force on $i$ versus $a_i$''
+(parent coordinates) by $f\mapsto X\transpose f$ and $a\mapsto Xa$.
+
+\paragraph{Step 5: the recovery pass.} After the backward pass every $D$, $U$,
+$u$ is known. Starting from the root acceleration $a_0=(0,-g)$ and proceeding to
+the leaves, each body first computes $a^{\mathrm{lock}}_i={}^{i}\!X_pa_p+c_i$, then its
+joint acceleration from equation~\eqref{eq:p2-aba-qdd}, then
+$a_i=a^{\mathrm{lock}}_i+S_i\ddot q_i$, which is the input to its children.
+
+\paragraph{A remark on the sign of the subtraction.} The term $-UD^{-1}U\transpose$
+in $\bar I^A$ is why the articulated inertia is \emph{smaller} than the composite (rigid)
+inertia that CRBA uses: allowing the joint to move lets the body dodge part of the force.
+For a physically valid model, $I^A$ stays positive semidefinite and $D>0$.
 
 \subsection{Velocity and bias initialization}
 
@@ -1732,8 +2768,105 @@ $({}^{C}\!X_P)\transpose{}^{C}\!A\,{}^{C}\!X_P$, but it uses $3\times3$
 products and skew-matrix operations, preserves symmetry explicitly, and
 avoids unnecessary zero blocks.
 
+
+\paragraph{Derivation of the block formulas.} Write $R={}^{C}\!R_P$, $C=\skewmat{r}$,
+so that $X=\bigl[\begin{smallmatrix}R&0\\-RC&R\end{smallmatrix}\bigr]$ and, using
+$C\transpose=-C$,
+$X\transpose=\bigl[\begin{smallmatrix}R\transpose&(-RC)\transpose\\0&R\transpose\end{smallmatrix}\bigr]
+=\bigl[\begin{smallmatrix}R\transpose&CR\transpose\\0&R\transpose\end{smallmatrix}\bigr]$.
+\begin{enumerate}[leftmargin=2em]
+  \item Multiply on the right first:
+  \begin{equation}
+    AX=\begin{bmatrix}A_{\omega\omega}R-A_{v\omega}\transpose RC&A_{v\omega}\transpose R\\
+       A_{v\omega}R-A_{vv}RC&A_{vv}R\end{bmatrix}.
+  \end{equation}
+  \item Multiply on the left by $X\transpose$, block by block. With
+  $B_{\omega\omega}=R\transpose A_{\omega\omega}R$, $B_{v\omega}=R\transpose A_{v\omega}R$,
+  $B_{vv}=R\transpose A_{vv}R$:
+  \begin{align}
+    (X\transpose AX)_{11}&=R\transpose\bigl(A_{\omega\omega}R-A_{v\omega}\transpose RC\bigr)+CR\transpose\bigl(A_{v\omega}R-A_{vv}RC\bigr)\notag\\
+      &=B_{\omega\omega}-B_{v\omega}\transpose C+CB_{v\omega}-CB_{vv}C,\\
+    (X\transpose AX)_{12}&=R\transpose A_{v\omega}\transpose R+CR\transpose A_{vv}R=B_{v\omega}\transpose+CB_{vv},\\
+    (X\transpose AX)_{21}&=R\transpose\bigl(A_{v\omega}R-A_{vv}RC\bigr)=B_{v\omega}-B_{vv}C,\\
+    (X\transpose AX)_{22}&=R\transpose A_{vv}R=B_{vv}.
+  \end{align}
+  \item Finally $-B_{v\omega}\transpose C=(CB_{v\omega})\transpose$ because
+  $C\transpose=-C$, so the $(1,1)$ block is
+  $B_{\omega\omega}+CB_{v\omega}+(CB_{v\omega})\transpose-CB_{vv}C$: symmetric by
+  construction, and equal to the formula above.
+\end{enumerate}
+The cost is three $3\times3$ rotations of blocks and two products with the skew
+matrix $C$, instead of two $6\times6$ products.
+
+
+\begin{workedexample}{forward dynamics of the planar arm}
+Configuration $q=(0,\pi/2)$, $v=0$, $\tau=0$: the arm is released from a horizontal
+first link with a vertical second link and falls under gravity. With $v=0$ we have
+$c_i=0$ and $p_i=0$, and the gravity acts through $A_0=(0;\,0,9.81,0)$.
+
+\textbf{Backward pass, body 2 (leaf).} $I^A_2=I_2$, $p^A_2=0$, $U_2=I_2S=(0,0,\tfrac13;\,0,\tfrac12,0)$, $D_2=S\cdot U_2=\tfrac13$,
+$u_2=\tau_2-S\cdot p_2^A=0$. Then
+\begin{equation}
+  \bar I^A_2=I_2-U_2D_2^{-1}U_2\transpose,\qquad\bar p^A_2=0 .
+\end{equation}
+Notice that the entry of $\bar I^A_2$ corresponding to rotation about $z$ has become
+zero: after the joint is allowed to rotate, the body offers no resistance to
+rotation about the joint axis. The reduced inertia is folded into body~1:
+$I^A_1=I_1+({}^{2}\!X_1)\transpose\bar I^A_2\,{}^{2}\!X_1$, $p^A_1=0$.
+
+\textbf{Body 1.} $U_1=I^A_1S=(0,0,\tfrac43;\,0,\tfrac32,0)$ and
+$D_1=S\cdot U_1=\tfrac43$. This is the \emph{effective inertia at joint~1 when
+joint~2 is free}. It is smaller than the rigid value $\tfrac53$ that CRBA gives
+for the same joint: with $M=\bigl[\begin{smallmatrix}5/3&1/3\\1/3&1/3\end{smallmatrix}\bigr]$
+(computed in the CRBA example), a free joint~2 ($\tau_2=0$) has
+$M_{21}\ddot q_1+M_{22}\ddot q_2+h_2=0$ with $h_2=0$ here, i.e.\ $\ddot q_2=-M_{21}\ddot q_1/M_{22}$, so the first equation
+$M_{11}\ddot q_1+M_{12}\ddot q_2=\tau_1-h_1$ reads
+$(M_{11}-M_{12}^2/M_{22})\ddot q_1=\tfrac43\ddot q_1=\tau_1-h_1$. The elimination in ABA has
+found the same Schur complement without ever forming $M$.
+
+\textbf{Forward pass.} $a^{\mathrm{lock}}_1={}^{1}\!X_0A_0=(0;\,0,9.81,0)$ and
+$U_1\transpose a^{\mathrm{lock}}_1=\tfrac32\cdot9.81=14.715$, so
+\begin{equation}
+  \ddot q_1=D_1^{-1}(u_1-U_1\transpose a^{\mathrm{lock}}_1)=\tfrac34(0-14.715)=-11.036 .
+\end{equation}
+Body~2: $\ddot q_2=+11.036$ (from $\ddot q_2=-M_{21}\ddot q_1/M_{22}=-\tfrac{1/3}{1/3}\ddot q_1$).
+Consistency with the other algorithms: $M^{-1}=\bigl[\begin{smallmatrix}0.75&-0.75\\-0.75&3.75\end{smallmatrix}\bigr]$
+and the gravity torques computed by RNEA are $h=(14.715,0)$, so
+$a=M^{-1}(\tau-h)=(-11.036,\;11.036)$. \checkmark
+\end{workedexample}
+
 \section{CRBA: the joint-space mass matrix}
 \label{sec:crba}
+
+\begin{ataglance}
+\textbf{Goal.} Given only $q$, compute the joint-space mass matrix $M(q)$, the
+matrix with $\tau=M(q)a+h(q,v,\dots)$.
+
+\textbf{Picture.} $M_{jk}$ is ``the generalized force needed at joint $j$ to give
+joint $k$ a unit acceleration, with all velocities and gravity switched off''.
+Equivalently, $T=\tfrac12v\transpose Mv$ is the kinetic energy. Because a joint
+can only influence bodies below it, $M_{jk}\ne0$ only when one of the two joints is an
+ancestor of the other: the matrix inherits the sparsity of the tree. To fill it in,
+imagine \emph{welding} every joint below body $k$ (so the subtree becomes one rigid
+body of inertia $I^c_k$, the \emph{composite} inertia), pushing that rigid subtree
+along $S_k$ with unit acceleration, and reading off the wrench it needs; that wrench
+is then carried up toward the root, and each ancestor joint reads its component.
+
+\textbf{You need.} The spatial inertia, the force transform, and the unrolled
+velocity $V_i=\sum_j{}^{i}\!X_jS_jv_j$ of Section~\ref{sec:jacobian-derivation}.
+
+\textbf{Results to remember.}
+\begin{enumerate}[leftmargin=2em,itemsep=1pt]
+  \item Composite inertia: $I^c_i=I_i+\sum_c({}^{c}\!X_i)\transpose I^c_c{}^{c}\!X_i$ (nothing is subtracted, unlike ABA).
+  \item Diagonal: $M_{ii}=S_i\transpose I^c_iS_i$.
+  \item Off-diagonal: carry $F=I^c_iS_i$ up the ancestors with the force transform and dot with each ancestor's $S$.
+  \item Cost $O(N_b\cdot\bar d)$; $M$ is symmetric positive definite.
+\end{enumerate}
+
+\textbf{Typical mistakes.} Using the articulated inertia (the ABA quantity) instead
+of the composite inertia; transporting $F$ with the motion transform; filling only one
+triangle and forgetting the mirror; expecting $M$ to depend on $v$ or gravity.
+\end{ataglance}
 
 \subsection{Problem statement}
 
@@ -1761,6 +2894,75 @@ equation~\eqref{eq:crba-equations-of-motion},
 \end{equation}
 for any $v$ and any tangent basis vector $e_j$, with no discretization error:
 $h(q,v,\ldots)$ does not depend on $a$, so it cancels exactly.
+
+\subsection{Derivation: from kinetic energy to the composite-inertia algorithm}
+\label{sec:crba-derivation-p2}
+
+\paragraph{Step 1: kinetic energy and $M$.} The kinetic energy of the robot is the
+sum over bodies, $T=\tfrac12\sum_iV_i\transpose I_iV_i$ (each body's spatial inertia
+acting on its own spatial velocity). By definition of the mass matrix,
+$T=\tfrac12v\transpose M(q)v$, so $M$ is the Hessian of $T$ with respect to $v$.
+
+\paragraph{Step 2: express every $V_i$ through $v$.} From the unrolled recursion
+(equation~\eqref{eq:p2-jac-unroll}), with ${}^{i}\!X_j$ the transform from body $j$ to
+body $i$ along the tree and the sum over ancestors $j\preceq i$ (including $i$):
+\begin{equation}
+  V_i=\sum_{j\preceq i}{}^{i}\!X_jS_jv_j .
+\end{equation}
+
+\paragraph{Step 3: substitute.}
+\begin{equation}
+  T=\frac12\sum_i\sum_{j\preceq i}\sum_{k\preceq i}
+    v_j\transpose S_j\transpose({}^{i}\!X_j)\transpose I_i\,{}^{i}\!X_kS_kv_k .
+\end{equation}
+Reading off the coefficient of $v_j\transpose(\cdot)v_k$ gives
+\begin{equation}
+  M_{jk}=\sum_{i\succeq j,\;i\succeq k}S_j\transpose({}^{i}\!X_j)\transpose I_i\,{}^{i}\!X_kS_k,
+\end{equation}
+where $i$ ranges over the bodies that have \emph{both} $j$ and $k$ as ancestors. If
+neither of $j$, $k$ is an ancestor of the other, no body has both as ancestors, the
+sum is empty, and $M_{jk}=0$: the sparsity of $M$.
+
+\paragraph{Step 4: the case $j\preceq k$ (joint $j$ is an ancestor of, or equal to, $k$).}
+Then every body $i$ that has $k$ as an ancestor also has $j$, so $i$ ranges over the
+subtree of $k$. Transform through $k$: ${}^{i}\!X_j={}^{i}\!X_k\,{}^{k}\!X_j$, hence
+$({}^{i}\!X_j)\transpose=({}^{k}\!X_j)\transpose({}^{i}\!X_k)\transpose$ and
+\begin{equation}
+  M_{jk}=S_j\transpose({}^{k}\!X_j)\transpose
+  \underbrace{\Bigl[\sum_{i\in\mathrm{subtree}(k)}({}^{i}\!X_k)\transpose I_i\,{}^{i}\!X_k\Bigr]}_{I^c_k}S_k .
+\end{equation}
+The bracket is the \emph{composite inertia} $I^c_k$: the inertia of the whole
+subtree of $k$, seen as one rigid body and expressed about the origin of body $k$. Thus
+\begin{equation}
+  M_{jk}=S_j\transpose({}^{k}\!X_j)\transpose F_k,\qquad F_k:=I^c_kS_k .
+\end{equation}
+
+\paragraph{Step 5: the composite inertia recursion.} Split the subtree sum into
+$i=k$ and the subtrees of the children $c$ of $k$, and use
+${}^{i}\!X_k={}^{i}\!X_c\,{}^{c}\!X_k$:
+\begin{equation}
+  I^c_k=I_k+\sum_{c}({}^{c}\!X_k)\transpose\Bigl[\sum_{i\in\mathrm{subtree}(c)}({}^{i}\!X_c)\transpose I_i{}^{i}\!X_c\Bigr]{}^{c}\!X_k
+  =I_k+\sum_c({}^{c}\!X_k)\transpose I^c_c\,{}^{c}\!X_k ,
+\end{equation}
+equation~\eqref{eq:crba-composite}. It is the \emph{same} congruence as in ABA but
+without the $-UD^{-1}U\transpose$ correction, because here the joints below are held
+rigid instead of being free.
+
+\paragraph{Step 6: the ancestor chain.} For an ancestor $j$ of $k$ the transform
+${}^{k}\!X_j$ is a product of local transforms along the path from $j$ down to $k$.
+Its transpose is therefore the product of the individual force transforms in the
+\emph{opposite} order: starting with $F_k$ one applies $({}^{k}\!X_{p(k)})\transpose$, then
+the next one up, and so on. After each application the wrench is expressed in the frame
+of the next ancestor $j$, and $M_{jk}=S_j\transpose F$ reads off its component
+along the joint axis of $j$; that is the loop of equation~\eqref{eq:crba-ancestor-transform}.
+The interpretation is physical: $F_k$ is the wrench that the whole rigid subtree
+of $k$ demands for a unit acceleration along $S_k$, and each ancestor joint feels
+that wrench, transmitted up the chain exactly as in RNEA's backward pass.
+
+\paragraph{Step 7: symmetry and positivity.} Since $T>0$ for $v\ne0$ when all
+inertias are positive, $M$ is positive definite. The formula for $M_{jk}$ with
+$j\preceq k$ and the one for $M_{kj}$ obtained by exchanging the roles are transposes
+of each other, so it is enough to compute one and mirror it.
 
 \subsection{Composite inertia accumulation}
 
@@ -1869,6 +3071,33 @@ therefore only need half of their generic six-term expressions. The
 implementation classifies each column once, at model-build time, and skips
 the half that is already known to be zero rather than multiplying it out at
 every one of the $O(N_b\cdot\bar d)$ fill steps.
+
+
+\begin{workedexample}{the mass matrix of the planar arm}
+Configuration $q=(0,\pi/2)$. Only the $z$ components matter, so we track them.
+
+\textbf{Composite inertias.} $I^c_2=I_2$ (leaf) and
+$I^c_1=I_1+({}^{2}\!X_1)\transpose I_2\,{}^{2}\!X_1$.
+
+\textbf{Diagonal blocks.} $M_{22}=S\transpose I_2S=I_C+mc_x^2=\tfrac1{12}+\tfrac14=\tfrac13$.
+For $M_{11}$ use the parallel-axis theorem on the welded arm: link~1 about its
+joint contributes $\tfrac13$; link~2 (center of mass at $(1,\tfrac12)$, distance$^2$ $=\tfrac54$ from
+the pivot) contributes $\tfrac1{12}+\tfrac54=\tfrac43$. So $M_{11}=\tfrac53$.
+
+\textbf{Off-diagonal block.} $F_2=I_2S=(0,0,\tfrac13;\,0,\tfrac12,0)$. Carry it to
+the frame of body~1 with $({}^{2}\!X_1)\transpose$: force
+$E\transpose(0,\tfrac12,0)=(-\tfrac12,0,0)$ and moment $\tfrac13\hat z+r\times f
+=\tfrac13\hat z+(1,0,0)\times(-\tfrac12,0,0)=\tfrac13\hat z$. Reading off the
+$z$ component with $S_1$: $M_{12}=M_{21}=\tfrac13$. Hence
+\begin{equation}
+  M=\begin{bmatrix}5/3&1/3\\1/3&1/3\end{bmatrix},
+\end{equation}
+which agrees with the closed form for a planar two-link arm,
+$M_{11}=I_1+I_2+m_1c_1^2+m_2(\ell_1^2+c_2^2+2\ell_1c_2\cos q_2)$,
+$M_{12}=I_2+m_2(c_2^2+\ell_1c_2\cos q_2)$, $M_{22}=I_2+m_2c_2^2$ with $\cos q_2=0$.
+The RNEA check of the earlier example ($\tau_1=16.3817=\tfrac53\cdot1+14.715$)
+confirms $M_{11}$ and $M_{21}$ independently.
+\end{workedexample}
 
 \part{Articulus implementation}
 
