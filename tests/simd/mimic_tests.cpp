@@ -17,7 +17,7 @@ namespace articulus_test::simd_mimic
 
     // A tree with a 6-DoF joint between a leader and its follower, two overlapping clusters,
     // followers in sibling branches, and a leader that is not an ancestor of its follower.
-    template <class T> articulus::Model<T> make_test_model()
+    template <class T> articulus::Model<T> make_test_model(bool floating = false)
     {
         using articulus::JointModel;
         using articulus::SE3;
@@ -31,33 +31,41 @@ namespace articulus_test::simd_mimic
                 m, { cx, cy, T(0.05) }, articulus::Mat3<T>::identity() * T(0.02));
         };
         articulus::Model<T> model;
-        model.add_root();
-        model.add_body("j1", 0, JointModel<T>::revolute({ 0, 0, 1 }), place(0, 0, T(0.1)),
+        // With a floating base every body index shifts by one and the base carries the tree.
+        const int o = floating ? 1 : 0;
+        const auto P = [&](int p) { return p == 0 ? o : p + o; };
+        if (floating) {
+            model.add_free_floating_base("base", link(T(2.0), T(0.05), T(0.0)));
+        }
+        else {
+            model.add_root();
+        }
+        model.add_body("j1", P(0), JointModel<T>::revolute({0, 0, 1}), place(0, 0, T(0.1)),
             link(T(1.0), T(0.1), T(0.0)));
-        model.add_body("j2", 1, JointModel<T>::revolute({ 0, 1, 0 }), place(T(0.2), 0, 0),
+        model.add_body("j2", P(1), JointModel<T>::revolute({0, 1, 0}), place(T(0.2), 0, 0),
             link(T(0.9), T(0.0), T(0.1)));
         model.add_body(
-            "j3", 2, JointModel<T>::se3(), place(T(0.1), T(0.1), 0), link(T(0.7), T(0.05), T(0.0)));
-        model.add_body("j4", 3, JointModel<T>::revolute({ 1, 0, 0 }), place(T(0.1), 0, T(0.2)),
+            "j3", P(2), JointModel<T>::se3(), place(T(0.1), T(0.1), 0), link(T(0.7), T(0.05), T(0.0)));
+        model.add_body("j4", P(3), JointModel<T>::revolute({1, 0, 0}), place(T(0.1), 0, T(0.2)),
             link(T(0.6), T(0.0), T(0.05)));
-        model.add_mimic_body("f5", 4, JointModel<T>::prismatic({ 0, 0, 1 }),
-            place(0, T(0.1), T(0.1)), 1, T(0.8), T(-0.1), link(T(0.4), T(0.02), T(0.03)));
-        model.add_body("j6", 1, JointModel<T>::revolute({ 0, 1, 0 }), place(T(-0.2), 0, 0),
+        model.add_mimic_body("f5", P(4), JointModel<T>::prismatic({0, 0, 1}),
+            place(0, T(0.1), T(0.1)), 1 + o, T(0.8), T(-0.1), link(T(0.4), T(0.02), T(0.03)));
+        model.add_body("j6", P(1), JointModel<T>::revolute({0, 1, 0}), place(T(-0.2), 0, 0),
             link(T(0.8), T(0.0), T(0.1)));
-        model.add_mimic_body("f7", 6, JointModel<T>::revolute({ 0, 0, 1 }), place(0, T(0.2), 0), 4,
+        model.add_mimic_body("f7", P(6), JointModel<T>::revolute({0, 0, 1}), place(0, T(0.2), 0), 4 + o,
             T(-1.3), T(0.2), link(T(0.5), T(0.02), T(0.03)));
-        model.add_mimic_body("f8", 2, JointModel<T>::revolute({ 1, 0, 0 }),
-            place(T(0.1), 0, T(0.1)), 4, T(0.6), T(0.0), link(T(0.3), T(0.02), T(0.03)));
-        model.add_body("j9", 8, JointModel<T>::revolute({ 0, 1, 0 }), place(0, 0, T(0.2)),
+        model.add_mimic_body("f8", P(2), JointModel<T>::revolute({1, 0, 0}),
+            place(T(0.1), 0, T(0.1)), 4 + o, T(0.6), T(0.0), link(T(0.3), T(0.02), T(0.03)));
+        model.add_body("j9", P(8), JointModel<T>::revolute({0, 1, 0}), place(0, 0, T(0.2)),
             link(T(0.3), T(0.0), T(0.05)));
-        model.add_frame("tool", 9, place(T(0.1), 0, 0));
+        model.add_frame("tool", 9 + o, place(T(0.1), 0, 0));
         model.set_gravity({ T(0.4), T(-0.7), T(-9.6) });
         return model;
     }
 
-    template <class T, int Width> void test_matches_scalar(int threads)
+    template <class T, int Width> void test_matches_scalar(int threads, bool floating = false)
     {
-        const articulus::Model<T> model = make_test_model<T>();
+        const articulus::Model<T> model = make_test_model<T>(floating);
         const int batch_size = Width + 1;
         const int nq = model.nq();
         const int nv = model.nv();
@@ -213,6 +221,8 @@ namespace articulus_test::simd_mimic
         test_matches_scalar<double, articulus::simd::native_width_v<double>>(1);
         test_matches_scalar<double, articulus::simd::native_width_v<double>>(2);
         test_matches_scalar<double, 1>(1);
+        test_matches_scalar<float, articulus::simd::native_width_v<float>>(1, true);
+        test_matches_scalar<double, articulus::simd::native_width_v<double>>(2, true);
     }
 
 } // namespace articulus_test::simd_mimic

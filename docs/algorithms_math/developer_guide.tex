@@ -2814,12 +2814,15 @@ second call to the builder or by \code{independent\_copy}), evaluated at the exp
   algorithms; $\partial a/\partial\tau$ equals $M^{-1}$ and the ABA-derivative primal equals ABA.
 \end{itemize}
 The complex model has a six-DoF joint between a leader and its follower, two overlapping clusters, followers in sibling
-branches, a leader that is not an ancestor of its follower, and a follower of a follower. The Panda and Talos URDFs
-are checked with the same RNEA/ABA/$M^{-1}$ oracle (\code{tests/assets}), and the URDF loader tests cover a
-mimic declared before its source and the failure cases. SIMD and CUDA are compared with the scalar backend on the complex
-model (RNEA, ABA, CRBA, $M^{-1}$, velocities, a Jacobian, and the derivatives on SIMD; float and double, ragged packs,
-several threads). The tests \emph{do not} use randomly generated topologies, a floating base with mimic joints, or a bit-exact
-comparison with the previous code; non-mimic performance and results were compared with the benchmark suite.
+branches, a leader that is not an ancestor of its follower, and a follower of a follower. On top of the two hand-built
+models, \code{test\_random\_trees} generates 24 random nine-body trees (twelve with a fixed base, twelve under a floating
+base) with revolute, prismatic, continuous, SO(3), SE(3) and SE(2) joints, mimic followers of any earlier scalar body
+(chains included, sources not necessarily ancestors), and runs the full RNEA/ABA/$M^{-1}$/CRBA/derivative oracle on each.
+The Panda and Talos URDFs are checked with the RNEA/ABA/$M^{-1}$ oracle (\code{tests/assets}), and the URDF loader tests
+cover a mimic declared before its source and the failure cases. SIMD and CUDA are compared with the scalar backend on the
+complex model, with and without a floating base (RNEA, ABA, CRBA, $M^{-1}$, velocities, a Jacobian and the derivatives;
+float and double, ragged packs, several threads on SIMD). A bit-exact comparison of mimic-free models with the code before
+mimic support was not automated: non-mimic results and performance were compared with the benchmark suite.
 
 \subsection{Traps}
 \begin{itemize}[leftmargin=*,itemsep=1pt]

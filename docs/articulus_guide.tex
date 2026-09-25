@@ -3550,8 +3550,9 @@ constrained and with independent joints, and compared at random states and with 
   \item the mimic accessors return $\kappa q_s+\beta$, $\kappa v_s$, $\kappa a_s$ including chains.
 \end{itemize}
 The Panda and Talos assets add real gripper and hand clusters; SIMD and CUDA are compared with the scalar results.
-Randomly generated topologies and a bit-exact regression check of mimic-free models are not part of the suite (the latter
-is covered by the benchmark comparison). Derivations are in Section~\ref{sec:guide-mimic}.
+Randomly generated trees (fixed and floating base, all joint families) run the same checks, and SIMD and CUDA are also compared
+under a floating base. A bit-exact regression check of mimic-free models is not part of the suite (it is covered by the
+benchmark comparison). Derivations are in Section~\ref{sec:guide-mimic}.
 
 \subsection{Representation-changing transformations}
 
