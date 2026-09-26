@@ -406,6 +406,41 @@ if(ARTICULUS_BUILD_EXAMPLES)
     endif()
 endif()
 
+# The guided examples in examples/cpp (mirrored in examples/python): each one runs headless by default,
+# checks its own results, and takes --viewer to watch it in a browser when the viewer is built.
+if(ARTICULUS_BUILD_EXAMPLES AND TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
+    file(GLOB _articulus_guided_examples "${CMAKE_CURRENT_SOURCE_DIR}/examples/cpp/[0-9][0-9]_*.cpp")
+    list(SORT _articulus_guided_examples)
+    foreach(_source IN LISTS _articulus_guided_examples)
+        get_filename_component(_name "${_source}" NAME_WE)
+        add_executable(articulus_example_${_name} "${_source}")
+        articulus_track_public_headers(articulus_example_${_name})
+        target_include_directories(articulus_example_${_name} PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/examples")
+        target_compile_definitions(articulus_example_${_name} PRIVATE
+            ARTICULUS_EXAMPLE_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
+        target_link_libraries(articulus_example_${_name} PRIVATE articulus::urdf)
+        if(TARGET articulus_viewer)
+            target_compile_definitions(articulus_example_${_name} PRIVATE ARTICULUS_EXAMPLE_HAS_VIEWER=1)
+            target_link_libraries(articulus_example_${_name} PRIVATE articulus::viewer)
+        endif()
+        if(ARTICULUS_BUILD_TESTS)
+            add_test(NAME articulus_example_${_name} COMMAND articulus_example_${_name})
+        endif()
+    endforeach()
+    if(ARTICULUS_BUILD_TESTS)
+        # The variants of the examples that the default run does not exercise.
+        if(TARGET articulus_example_03_floating_base_simulation)
+            add_test(NAME articulus_example_03_floating_base_simulation_ground
+                COMMAND articulus_example_03_floating_base_simulation --support ground)
+        endif()
+        if(TARGET articulus_example_04_inverse_kinematics)
+            add_test(NAME articulus_example_04_inverse_kinematics_position_only
+                COMMAND articulus_example_04_inverse_kinematics --position-only --targets 3)
+        endif()
+    endif()
+endif()
+
 if(ARTICULUS_BUILD_TESTS)
     enable_testing()
 

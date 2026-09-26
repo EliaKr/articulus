@@ -76,6 +76,11 @@ The common exception taxonomy and invalid-input rules are in
 The step-by-step API guide with runnable CPU, SIMD, and CUDA examples is in
 [docs/usage.md](docs/usage.md).
 
+Seven guided examples, identical in C++ and Python, cover the basics, fixed- and floating-base
+simulation, inverse kinematics, inverse-dynamics control, gravity compensation, and whole-body control of a
+floating base; each checks its own results and can be watched in a browser with `--viewer`
+([docs/examples.md](docs/examples.md)).
+
 The mathematical derivations and their compact API mapping are in
 [docs/articulus_guide.pdf](docs/articulus_guide.pdf); the editable LaTeX source is
 [docs/articulus_guide.tex](docs/articulus_guide.tex).

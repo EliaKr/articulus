@@ -212,6 +212,20 @@ invalidated by an upload, raises `RuntimeError`. Body and frame indices are chec
 occupancy (`0`) or uses the given one. `cu.device_count()` and `cu.is_available()` report the devices. Not exposed yet:
 the configuration operations (`integrate`, `random_configuration`, ...) and frame-level motion downloads.
 
+## Viewer
+
+`arti.viz` (`None` when the package was built without `ARTICULUS_BUILD_VIEWER`; the wheel enables it) serves a live
+3D view to a browser:
+
+```python
+viewer = arti.viz.Viewer(model, "go2.urdf", port=8765)   # the URDF file supplies the meshes; port=0 picks a free port
+print(viewer.url)                                        # open it in a browser; viewer.connected_clients counts tabs
+viewer.update(q)                                         # or viewer.update_poses(arti.forward_kinematics(model, q))
+```
+
+Updates are dropped for slow tabs and cost nothing when no tab is connected, so calling `update` every simulation
+step is fine. The `examples/python` programs use it through `--viewer` ([examples.md](examples.md)).
+
 ## Cost
 
 Measured on the i7-10700K used for the benchmarks (Go2 with a floating base, 18 DoF, one call from Python):
@@ -230,7 +244,7 @@ matter more than the kernels: upload once, chain algorithms with `download=False
 
 ## Layout of the bindings
 
-`python/src/` holds the nanobind sources: `common.hpp` (the model wrapper, array helpers and `out=` handling),
+`python/src/` holds the nanobind sources (`viz.cpp` is the optional viewer module `_viz`): `common.hpp` (the model wrapper, array helpers and `out=` handling),
 `model.cpp` (joints, inertia, `Model`, `Workspace`), `urdf.cpp`, `scalar.cpp` (the scalar algorithms, instantiated for
 both precisions by one template) and `simd.cpp` (`articulus.batch`). To expose a new algorithm, add it to
 `bind_precision<T>` in `scalar.cpp` (and `bind_batch_precision<T>` in `simd.cpp`), then add a test that checks an

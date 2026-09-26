@@ -1,0 +1,72 @@
+# Guided examples
+
+`examples/cpp` and `examples/python` hold the same seven programs in both languages. Each one runs **headless by
+default**, prints a short table, and **checks its own results** (the exit status is non-zero if a check fails), so
+they double as integration tests. Add `--viewer` to watch a run in a browser, in real time.
+
+| # | Example | Robot | What it shows |
+|---|---|---|---|
+| 01 | `basics` | go2 (floating) | Load a URDF; forward kinematics, frame Jacobian and its time derivative, center of mass, RNEA/ABA/CRBA and their derivatives, each checked against an identity or a finite difference. |
+| 02 | `fixed_base_simulation` | panda | ABA + semi-implicit Euler; a damped swinging arm whose energy balance (kinetic + potential + dissipated) is verified. |
+| 03 | `floating_base_simulation` | go2 | A free base needs support. `--support gantry`: an external wrench on the base (weight support at the center of mass + a soft spring). `--support ground`: spring-damper penalty contacts with stiction at the feet, applied as generalized forces through the foot Jacobians, while the legs crouch under PD control. |
+| 04 | `inverse_kinematics` | panda | Newton-Raphson with damped least squares: pose error from the SO(3) logarithm, `frame_jacobian`, step with `integrate`, clamped to the joint limits. Quadratic convergence in about 6-12 iterations. |
+| 05 | `inverse_dynamics_control` | panda | Computed-torque control, `tau = RNEA(q, v, a_ref + Kp e + Kd de)`, with effort saturation and an unmodelled payload, against a plain PD controller. |
+| 06 | `gravity_compensation` | panda | `g(q) = RNEA(q, 0, 0)`: the arm floats without drift, coasts after a push, and is regulated to a target by PD on top of `g(q)`. |
+| 07 | `floating_base_control` | go2 | Whole-body ID on a free-flyer whose six base coordinates are actuated: `tau[:6]` is the base wrench, `tau[6:]` the leg torques; a 6D base trajectory with swinging legs, and a push the controller does not know about. |
+
+Numbers agree between the languages (the examples are line-for-line ports), which makes them a convenient
+cross-check of the bindings.
+
+## Running them
+
+C++ (the viewer needs `-DARTICULUS_BUILD_VIEWER=ON`; the URDF loader is required):
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DARTICULUS_BUILD_EXAMPLES=ON -DARTICULUS_BUILD_VIEWER=ON
+cmake --build build
+./build/articulus_example_04_inverse_kinematics
+./build/articulus_example_03_floating_base_simulation --support ground --viewer
+```
+
+Python (from a wheel built with the viewer, or from a development build tree with `PYTHONPATH`):
+
+```sh
+pip install .
+cd examples/python
+python 05_inverse_dynamics_control.py --payload 2.0
+python 07_floating_base_control.py --viewer
+```
+
+With `-DARTICULUS_BUILD_TESTS=ON` every C++ example is also a CTest test (`articulus_example_*`); the Python ones
+run under `pytest python/tests/test_examples.py`.
+
+## Common options
+
+`--robot NAME` (a1, g1, go2, panda, talos), `--seconds S`, `--dt S` (simulations), `--viewer`, `--port N` (0 picks
+a free port), `--wait S` (how long to wait for a browser tab before starting, 20 s), and example-specific ones,
+listed by `--help`. The C++ and Python programs accept the same names.
+
+With `--viewer` the example prints a URL, waits for a tab to connect, then runs paced to real time (the viewer
+never throttles a run that has no tab attached). The bundled robots have no mesh files (see `assets/README.md`),
+so bodies are drawn as axis triads; point the loader at a URDF with meshes to see the real geometry.
+
+## Notes on the design of the examples
+
+- **Models.** Fixed links are merged (they stay available as frames: `FL_foot`, `panda_ee`) and mimic joints are
+  enforced, as in every other example. Floating robots use `free_floating_base`: the configuration is
+  `(quaternion w x y z, position, joints)` and velocities, accelerations and torques are `(angular, linear,
+  joints)` with the base twist in the body frame.
+- **Time stepping.** Simulations use semi-implicit Euler (`v += dt a`, then `q = integrate(q, v, dt)`), which keeps
+  quaternions valid and the energy bounded; `dt = 1e-3`.
+- **Errors on the manifold.** Never subtract configurations: `difference(q, q_ref)` gives the tangent error that
+  feeds a PD law (examples 03, 06, 07) and `integrate` applies a step (04).
+- **External forces.** A wrench is `(moment, force)` in the body's own frame, one per body including the universe
+  (`external_forces[body]`); it is applied at the body origin (03 gantry, 05 payload, 07 push).
+- **Reference derivatives.** Inverse dynamics needs `a_ref`, so the reference must be twice differentiable
+  (example 07 uses a quintic ramp; a kinked reference produces an acceleration spike). Example 07 obtains `v_ref` and
+  `a_ref` by central differences of `difference`, which works for any reference on the manifold.
+- **Contacts (03 ground).** A penalty model, meant to illustrate external and generalized forces, not to be a
+  contact solver: normal spring-damper that never pulls, and a bristle-model friction spring that is dragged along
+  when it leaves the friction cone. Expect small chatter in the instantaneous force.
+- **The joint-space limit of `--viewer`.** Simulations show every step at 60 Hz at most; the physics is not paced by
+  the viewer's frame rate.

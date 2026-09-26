@@ -1,0 +1,310 @@
+// Shared helpers of the C++ examples: command line, robot loading, the optional browser viewer, and a
+// small pass/fail report. The examples themselves only use the public Articulus API.
+#pragma once
+
+#include "../urdf_assets.hpp"
+
+#include <articulus/articulus.hpp>
+#include <articulus/algorithm/aba_derivatives.hpp>
+#include <articulus/algorithm/derivative_workspace.hpp>
+#include <articulus/algorithm/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/rnea_derivatives.hpp>
+#include <articulus/io/urdf.hpp>
+
+#if defined(ARTICULUS_EXAMPLE_HAS_VIEWER)
+#include <articulus/viz/geometry.hpp>
+#include <articulus/viz/viewer.hpp>
+#endif
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
+
+namespace articulus::examples
+{
+
+    using Vec = std::vector<double>;
+
+    // ---- command line ------------------------------------------------------------------------------
+    // `--name value` options and `--flag` switches. Every example lists what it reads; finish() rejects
+    // anything else, so a typo is an error rather than a silently ignored option.
+    class Args
+    {
+    public:
+        Args(int argc, char** argv, std::string usage) : usage_(std::move(usage))
+        {
+            for (int i = 1; i < argc; ++i) {
+                const std::string token = argv[i];
+                if (token == "--help" || token == "-h") {
+                    std::cout << usage_
+                              << "\nCommon options: --robot NAME (a1, g1, go2, panda, talos), --seconds S,\n"
+                                 "  --viewer (watch it in a browser, in real time), --port N, --wait S\n"
+                                 "  (seconds to wait for a browser tab to connect).\n";
+                    std::exit(EXIT_SUCCESS);
+                }
+                if (token.rfind("--", 0) != 0) {
+                    throw std::invalid_argument("unexpected argument: " + token);
+                }
+                const std::string name = token.substr(2);
+                if (i + 1 < argc && std::string(argv[i + 1]).rfind("--", 0) != 0) {
+                    values_[name] = argv[++i];
+                } else {
+                    values_[name] = "true";
+                }
+            }
+        }
+
+        bool flag(const std::string& name) { return take(name) == "true"; }
+        double number(const std::string& name, double fallback)
+        {
+            const std::string value = take(name);
+            return value.empty() ? fallback : std::stod(value);
+        }
+        int integer(const std::string& name, int fallback)
+        {
+            const std::string value = take(name);
+            return value.empty() ? fallback : std::stoi(value);
+        }
+        std::string text(const std::string& name, const std::string& fallback)
+        {
+            const std::string value = take(name);
+            return value.empty() ? fallback : value;
+        }
+        void finish() const
+        {
+            if (!values_.empty()) {
+                throw std::invalid_argument("unknown option --" + values_.begin()->first + "\n" + usage_);
+            }
+        }
+
+    private:
+        std::string take(const std::string& name)
+        {
+            const auto found = values_.find(name);
+            if (found == values_.end()) {
+                return { };
+            }
+            const std::string value = found->second;
+            values_.erase(found);
+            return value;
+        }
+
+        std::string usage_;
+        std::map<std::string, std::string> values_;
+    };
+
+    // ---- robots ---------------------------------------------------------------------------------------
+    struct Robot
+    {
+        std::string name;
+        std::string urdf_path;
+        Model<double> model;
+    };
+
+    // Fixed links are merged (they stay available as frames); mimic joints are enforced.
+    inline Robot load_robot(const std::string& name, bool free_floating_base)
+    {
+        const UrdfAsset& asset = find_urdf_asset(name);
+        Robot robot;
+        robot.name = name;
+        robot.urdf_path = urdf_asset_path(asset);
+        urdf::UrdfOptions options;
+        options.constrain_mimic_joints = true;
+        options.free_floating_base = free_floating_base;
+        robot.model = urdf::load_file(robot.urdf_path, options);
+        return robot;
+    }
+
+    // A frame worth looking at on each bundled robot: the end effector, a foot, or a head.
+    inline std::string default_frame(const std::string& robot)
+    {
+        if (robot == "panda") {
+            return "panda_ee";
+        }
+        if (robot == "g1") {
+            return "head_link";
+        }
+        return robot == "talos" ? "left_sole_link" : "FL_foot";
+    }
+
+    inline int coordinate_of(const Model<double>& model, const std::string& body)
+    {
+        return model.q_index()[static_cast<std::size_t>(model.body_index(body))];
+    }
+
+    inline int velocity_index_of(const Model<double>& model, const std::string& body)
+    {
+        return model.v_index()[static_cast<std::size_t>(model.body_index(body))];
+    }
+
+    inline double norm(const Vec& x)
+    {
+        double sum = 0;
+        for (const double value : x) {
+            sum += value * value;
+        }
+        return std::sqrt(sum);
+    }
+
+    // ---- the optional viewer ---------------------------------------------------------------------------
+    // With --viewer the examples serve the robot to a browser and run in real time; without it they run as
+    // fast as possible and only print. show() is cheap to call every simulation step.
+    class Display
+    {
+    public:
+        Display(const Robot& robot, Args& args)
+        {
+            enabled_ = args.flag("viewer");
+            port_ = args.integer("port", 8765);
+            wait_ = args.number("wait", 20.0);
+            if (!enabled_) {
+                return;
+            }
+#if defined(ARTICULUS_EXAMPLE_HAS_VIEWER)
+            viz::ViewerOptions options;
+            options.port = port_;
+            viewer_ = std::make_unique<viz::Viewer>(robot.model,
+                viz::load_urdf_visual_geometry(robot.urdf_path, robot.model), options);
+            std::cout << "Viewer: open " << viewer_->url() << " in a browser (waiting up to " << wait_
+                      << " s for a tab to connect)\n";
+            const auto deadline = std::chrono::steady_clock::now()
+                + std::chrono::milliseconds(static_cast<long>(wait_ * 1000));
+            while (viewer_->connected_clients() == 0 && std::chrono::steady_clock::now() < deadline) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+            start_ = std::chrono::steady_clock::now();
+#else
+            (void)robot;
+            throw std::runtime_error("this build has no viewer (configure with -DARTICULUS_BUILD_VIEWER=ON)");
+#endif
+        }
+
+        bool enabled() const { return enabled_; }
+
+        // Shows configuration q at simulation time t (at most 60 frames per second) and sleeps so that
+        // the simulation runs in real time. `slowdown` > 1 plays it slower than real time.
+        void show(double t, const double* q, double slowdown = 1.0)
+        {
+#if defined(ARTICULUS_EXAMPLE_HAS_VIEWER)
+            if (!viewer_ || t - last_shown_ < 1.0 / 60.0) {
+                return;
+            }
+            last_shown_ = t;
+            viewer_->update(q);
+            std::this_thread::sleep_until(
+                start_ + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    std::chrono::duration<double>(t * slowdown)));
+#else
+            (void)t;
+            (void)q;
+            (void)slowdown;
+#endif
+        }
+
+        // Restarts the real-time clock (call before a new phase that starts at simulation time 0).
+        void restart()
+        {
+#if defined(ARTICULUS_EXAMPLE_HAS_VIEWER)
+            start_ = std::chrono::steady_clock::now();
+            last_shown_ = -1.0;
+#endif
+        }
+
+    private:
+        bool enabled_ { false };
+        int port_ { 8765 };
+        double wait_ { 20.0 };
+        double last_shown_ { -1.0 };
+#if defined(ARTICULUS_EXAMPLE_HAS_VIEWER)
+        std::unique_ptr<viz::Viewer> viewer_;
+        std::chrono::steady_clock::time_point start_;
+#endif
+    };
+
+    // ---- self-checks -----------------------------------------------------------------------------------
+    // The examples verify their own results (a non-zero exit status means one failed), so they double as
+    // integration tests.
+    class Report
+    {
+    public:
+        void check(bool ok, const std::string& what)
+        {
+            std::printf("  [%s] %s\n", ok ? " ok " : "FAIL", what.c_str());
+            failures_ += ok ? 0 : 1;
+        }
+        // check(|value| <= tolerance) with the numbers printed.
+        void small(double value, double tolerance, const std::string& what)
+        {
+            char text[160];
+            std::snprintf(text, sizeof text, "%s: %.3g (<= %.3g)", what.c_str(), value, tolerance);
+            check(std::isfinite(value) && std::abs(value) <= tolerance, text);
+        }
+        int finish() const
+        {
+            std::printf("%s\n", failures_ == 0 ? "all checks passed" : "SOME CHECKS FAILED");
+            return failures_ == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+        }
+
+    private:
+        int failures_ { 0 };
+    };
+
+    // ---- small dense linear algebra (the library has none of its own) -----------------------------------
+    // Solves the symmetric positive definite system A x = b (A is n x n, row-major) by Cholesky; A is
+    // overwritten. Used for the damped least-squares step of the inverse kinematics.
+    inline Vec solve_spd(std::vector<double> A, Vec b)
+    {
+        const std::size_t n = b.size();
+        for (std::size_t j = 0; j < n; ++j) {
+            for (std::size_t k = 0; k < j; ++k) {
+                A[j * n + j] -= A[j * n + k] * A[j * n + k];
+            }
+            if (A[j * n + j] <= 0) {
+                throw std::runtime_error("matrix is not positive definite");
+            }
+            A[j * n + j] = std::sqrt(A[j * n + j]);
+            for (std::size_t i = j + 1; i < n; ++i) {
+                for (std::size_t k = 0; k < j; ++k) {
+                    A[i * n + j] -= A[i * n + k] * A[j * n + k];
+                }
+                A[i * n + j] /= A[j * n + j];
+            }
+        }
+        for (std::size_t i = 0; i < n; ++i) { // L y = b
+            for (std::size_t k = 0; k < i; ++k) {
+                b[i] -= A[i * n + k] * b[k];
+            }
+            b[i] /= A[i * n + i];
+        }
+        for (std::size_t i = n; i-- > 0;) { // L^T x = y
+            for (std::size_t k = i + 1; k < n; ++k) {
+                b[i] -= A[k * n + i] * b[k];
+            }
+            b[i] /= A[i * n + i];
+        }
+        return b;
+    }
+
+    // One semi-implicit Euler step of the forward dynamics: a = ABA(q, v, tau), v += dt a, q += dt v.
+    // `external` (one wrench per body, or nullptr) is applied on top of tau.
+    inline void step_dynamics(const Model<double>& model, Workspace<double>& workspace, Vec& q, Vec& v,
+        const Vec& tau, double dt, const SpatialForce<double>* external = nullptr)
+    {
+        Vec a(v.size());
+        aba(model, workspace, q.data(), v.data(), tau.data(), external, a.data());
+        for (std::size_t i = 0; i < v.size(); ++i) {
+            v[i] += dt * a[i];
+        }
+        integrate(model, q.data(), v.data(), dt, q.data());
+    }
+
+} // namespace articulus::examples

@@ -825,3 +825,32 @@ Source: [`assets/pinocchio_algorithm_tests.cpp`](assets/pinocchio_algorithm_test
   are constrained in Articulus; Pinocchio keeps them independent, so its state is the expanded
   one and its matrices are folded onto the sources (`J_red = J_full G`). The test fails if no
   mimic joint was compared.
+
+## Guided examples
+
+Sources: [`../examples/cpp/`](../examples/cpp), [`../examples/python/`](../examples/python) (see
+[`../docs/examples.md`](../docs/examples.md)); Python driver:
+[`../python/tests/test_examples.py`](../python/tests/test_examples.py).
+
+Each example exits non-zero when one of its own checks fails; CTest runs the C++ executables
+(`articulus_example_<name>`) and pytest runs the Python scripts.
+
+- `01_basics` checks `RNEA(a) = M a + RNEA(0)` (CRBA against RNEA), `ABA(RNEA(a)) = a`,
+  `M M^-1 = I`, `J v` and `Jdot v` against finite differences of the frame pose and Jacobian, `Jcom v` against
+  the center-of-mass velocity and `d tau / d v` against finite differences on a floating-base robot.
+- `02_fixed_base_simulation` checks the energy balance of a damped swinging arm (kinetic + potential +
+  dissipated, relative to the initial energy) and finite state.
+- `03_floating_base_simulation` (`gantry` and `ground`) checks finiteness, that the body stays upright, that the
+  external-wrench support holds the base near its hover point, and that the penalty contacts carry the robot's
+  weight on average without the body collapsing.
+- `04_inverse_kinematics` (pose and `--position-only`) checks that every random reachable target converges to
+  1e-9 in fewer than 30 iterations on average.
+- `05_inverse_dynamics_control` checks the RMS tracking error with an unmodelled payload, that plain PD is at least
+  5x worse, and that the commanded torques stay within the effort limits.
+- `06_gravity_compensation` checks that `tau = g(q)` holds the arm with no drift (1e-9), that damping stops a
+  pushed arm, and that PD on top of `g(q)` reaches the target.
+- `07_floating_base_control` checks the RMS tracking error of the base position and orientation and of the legs
+  (including a push unknown to the controller) and the final error over all coordinates.
+- `test_example_passes_its_own_checks` (pytest) runs the nine Python invocations; `test_viewer_runs_in_real_time_without_a_browser`
+  checks the pacing of `--viewer` without a tab, and `test_viewer_serves_its_page_and_validates_input` the
+  `articulus.viz.Viewer` binding (page served, `update` / `update_poses` size validation).

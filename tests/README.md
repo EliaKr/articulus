@@ -24,6 +24,9 @@ the same as before, so a backend is still built and run as one CTest test.
 - `../python/tests/` contains the pytest suite of the Python bindings (model building, dynamics identities,
   finite-difference checks of the derivatives, batch-versus-scalar parity on SIMD and, when a device is present, CUDA, validation and `float32`); see
   `docs/python.md`.
+- `../examples/cpp/` and `../examples/python/` hold the guided examples ([docs/examples.md](../docs/examples.md)).
+  They verify their own results, so each C++ example is a CTest test (`articulus_example_*`, when examples and
+  tests are both enabled) and the Python ones run under `python/tests/test_examples.py`.
 - `pinocchio/` and `assets/pinocchio_algorithm_tests.cpp` contain comparison
   tests only; Pinocchio is not part of the ordinary library tests.
 - `structural/` contains the structural-error tests (model topology, names,
