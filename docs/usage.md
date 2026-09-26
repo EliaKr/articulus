@@ -10,40 +10,20 @@ The same model and numerical conventions are used by all three paths. The
 backend changes how independent robots are scheduled and where the workspace
 resides.
 
-## Build the examples
+## Guided examples
 
-The examples are optional and do not install any dependency:
+The runnable examples are in `examples/cpp` and `examples/python`, the same ten programs in both languages: the
+basics, fixed- and floating-base simulation, inverse kinematics, inverse-dynamics control, gravity compensation,
+whole-body control of a floating base, SIMD and CUDA batches, and a robot viewer. See
+[examples.md](examples.md) for what each shows and how to build and run them:
 
 ```sh
-cmake -S . -B build-examples \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DARTICULUS_BUILD_EXAMPLES=ON \
-  -DARTICULUS_BUILD_URDF=OFF
+cmake -S . -B build-examples -DCMAKE_BUILD_TYPE=Release -DARTICULUS_BUILD_EXAMPLES=ON   # add -DARTICULUS_BUILD_CUDA=ON for the GPU one
 cmake --build build-examples
+./build-examples/articulus_example_01_basics
 ```
 
-Run the scalar and SIMD examples with:
-
-```sh
-./build-examples/articulus_cpu_example
-./build-examples/articulus_simd_example
-```
-
-To build the CUDA example, enable CUDA during configuration. CMake uses the
-local GPU architecture automatically unless `CMAKE_CUDA_ARCHITECTURES` is set:
-
-```sh
-cmake -S . -B build-examples-cuda \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DARTICULUS_BUILD_EXAMPLES=ON \
-  -DARTICULUS_BUILD_CUDA=ON \
-  -DARTICULUS_BUILD_URDF=OFF
-cmake --build build-examples-cuda
-./build-examples-cuda/articulus_cuda_example
-```
-
-The example robot is deliberately small and self-contained. A real robot is
-normally created by the URDF target:
+Real robots are normally created by the URDF target:
 
 ```cpp
 const articulus::Model<double> model = articulus::urdf::load_file("robot.urdf");
@@ -81,24 +61,11 @@ velocity, and acceleration coordinates. Its Articulus configuration layout is
 
 ## Repository robot assets
 
-The repository includes URDF-only fixtures for A1, G1 (23 DoF), Go2, Panda,
-and Talos in `assets/urdf`. The example loads them through the same public
-parser API used by an application:
-
-```sh
-cmake -S . -B build-urdf-examples \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DARTICULUS_BUILD_EXAMPLES=ON \
-  -DARTICULUS_BUILD_URDF=ON
-cmake --build build-urdf-examples
-./build-urdf-examples/articulus_urdf_example --robot go2
-./build-urdf-examples/articulus_urdf_example --robot all --merge-fixed off
-```
-
-The example runs neutral configuration, FK, RNEA, and ABA for each selected
-robot. Fixed-connected links are merged by default and remain available as
-frames. No mesh files are bundled; visual and collision filenames stay in the
-URDF as metadata.
+The repository includes URDF fixtures for A1, G1 (23 DoF), Go2, Panda, and Talos in `assets/urdf`; the guided
+examples load them through the same public parser API used by an application (`01_basics --robot NAME` runs the
+kinematics and dynamics on any of them, `10_visualize_robot` shows them). Fixed-connected links are merged by
+default and remain available as frames. Mesh files, when present next to the URDFs, are used by the viewer only;
+the kinematics and dynamics ignore them.
 
 Panda and Talos contain URDF mimic declarations. By default they are rejected;
 `UrdfOptions::allow_mimic_joints` loads them as independent coordinates (the

@@ -1,0 +1,20 @@
+# Examples
+
+Ten guided examples, each in C++ (`cpp/`) and Python (`python/`) with the same structure and the same numbers:
+
+| # | Example | Topic |
+|---|---|---|
+| 01 | `basics` | kinematics, Jacobians, center of mass, RNEA/ABA/CRBA and derivatives, cross-checked |
+| 02 | `fixed_base_simulation` | ABA simulation of an arm, energy balance |
+| 03 | `floating_base_simulation` | a quadruped held up by an external wrench or by penalty ground contacts |
+| 04 | `inverse_kinematics` | Newton-Raphson with damped least squares |
+| 05 | `inverse_dynamics_control` | computed-torque control with an unmodelled payload |
+| 06 | `gravity_compensation` | `g(q) = RNEA(q, 0, 0)`, hold / push / regulate |
+| 07 | `floating_base_control` | whole-body inverse dynamics with an actuated free-flyer base |
+| 08 | `simd_batch` | many robots at once with packed SIMD |
+| 09 | `cuda_batch` | many robots at once on the GPU |
+| 10 | `visualize_robot` | animate and inspect a URDF in the browser |
+
+Every example runs headless, checks its own results (non-zero exit on failure) and, where it makes sense, takes
+`--viewer`. How to build and run them, the common options and the design notes are in
+[../docs/examples.md](../docs/examples.md). `common.hpp` / `common.py` hold the shared helpers.

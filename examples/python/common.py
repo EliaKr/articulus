@@ -27,6 +27,7 @@ def parse_args(description, robots=("go2",), seconds=6.0, dt=None, options=()):
     if dt is not None:
         parser.add_argument("--dt", type=float, default=dt, help="simulation time step [s]")
     parser.add_argument("--viewer", action="store_true", help="watch it in a browser, in real time")
+    parser.add_argument("--collision", action="store_true", help="with --viewer: show the collision geometry")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--wait", type=float, default=20.0, help="seconds to wait for a browser tab to connect")
     for name, kind, default, text in options:
@@ -69,7 +70,7 @@ class Display:
             return
         if arti.viz is None:
             sys.exit("this build of articulus has no viewer (build with ARTICULUS_BUILD_VIEWER=ON)")
-        self.viewer = arti.viz.Viewer(robot.model, robot.urdf_path, port=args.port)
+        self.viewer = arti.viz.Viewer(robot.model, robot.urdf_path, collision=args.collision, port=args.port)
         print(f"Viewer: open {self.viewer.url} in a browser (waiting up to {args.wait:g} s for a tab to connect)")
         deadline = time.monotonic() + args.wait
         while self.viewer.connected_clients == 0 and time.monotonic() < deadline:
@@ -142,3 +143,26 @@ def step_dynamics(model, workspace, q, v, tau, dt, external_forces=None):
     a = arti.aba(model, q, v, tau, external_forces=external_forces, workspace=workspace)
     v = v + dt * a
     return arti.integrate(model, q, v, dt), v
+
+
+def random_states(model, robots, seed=1):
+    """N random valid configurations with random velocities and accelerations, in the batch layout (the batch
+    is the LAST axis): q (nq, N), v and a (nv, N)."""
+    rng = np.random.default_rng(seed)
+    q = np.stack([arti.random_configuration(model, seed=seed * 100003 + i) for i in range(robots)], axis=1)
+    return q, rng.uniform(-1, 1, (model.nv, robots)), rng.uniform(-1, 1, (model.nv, robots))
+
+
+def scalar_reference(model, q, v, a, robot, frame):
+    """What the scalar algorithms give for one robot of the batch: (tau, M, J)."""
+    qi, vi, ai = q[:, robot], v[:, robot], a[:, robot]
+    return arti.rnea(model, qi, vi, ai), arti.crba(model, qi), arti.frame_jacobian(model, qi, frame)
+
+
+def seconds_per_call(repetitions, work):
+    """Average wall time of work() in seconds over `repetitions` runs (after one warm-up run)."""
+    work()
+    start = time.perf_counter()
+    for _ in range(repetitions):
+        work()
+    return (time.perf_counter() - start) / repetitions

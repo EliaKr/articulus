@@ -76,9 +76,10 @@ The common exception taxonomy and invalid-input rules are in
 The step-by-step API guide with runnable CPU, SIMD, and CUDA examples is in
 [docs/usage.md](docs/usage.md).
 
-Seven guided examples, identical in C++ and Python, cover the basics, fixed- and floating-base
-simulation, inverse kinematics, inverse-dynamics control, gravity compensation, and whole-body control of a
-floating base; each checks its own results and can be watched in a browser with `--viewer`
+Ten guided examples, identical in C++ and Python, cover the basics, fixed- and floating-base
+simulation, inverse kinematics, inverse-dynamics control, gravity compensation, whole-body control of a
+floating base, SIMD and CUDA batches, and a robot viewer; each checks its own results and can be watched in a
+browser with `--viewer`
 ([docs/examples.md](docs/examples.md)).
 
 The mathematical derivations and their compact API mapping are in
@@ -120,31 +121,20 @@ scripts/format.sh --check
 The formatter does not modify Markdown, CMake files, dependency caches, or
 build artifacts.
 
-Build the optional examples with:
+Build the optional examples (see [docs/examples.md](docs/examples.md); the CUDA one needs
+`-DARTICULUS_BUILD_CUDA=ON`, the browser viewer `-DARTICULUS_BUILD_VIEWER=ON`) with:
 
 ```sh
 cmake -S . -B build-examples \
   -DCMAKE_BUILD_TYPE=Release \
   -DARTICULUS_BUILD_EXAMPLES=ON \
-  -DARTICULUS_BUILD_URDF=OFF
-cmake --build build-examples
-./build-examples/articulus_cpu_example
-./build-examples/articulus_simd_example
-```
-
-Build the URDF robot example by enabling the private parser target:
-
-```sh
-cmake -S . -B build-urdf-examples \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DARTICULUS_BUILD_EXAMPLES=ON \
   -DARTICULUS_BUILD_URDF=ON
-cmake --build build-urdf-examples
-./build-urdf-examples/articulus_urdf_example --robot all
+cmake --build build-examples
+./build-examples/articulus_example_01_basics
 ```
 
 URDFs that omit a simulator-provided floating base can opt into one with
-`--free-floating-base on`, or directly through
+`free_floating_base` (the guided examples pass it for floating robots), or directly through
 `UrdfOptions::free_floating_base`. Programmatic models use
 `Model::add_free_floating_base(...)`.
 

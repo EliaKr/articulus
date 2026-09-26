@@ -361,65 +361,32 @@ if(ARTICULUS_BUILD_BENCHMARKS)
     endif()
 endif()
 
-if(ARTICULUS_BUILD_EXAMPLES)
-    add_executable(articulus_cpu_example examples/cpu_single_robot.cpp)
-    articulus_track_public_headers(articulus_cpu_example)
-    target_include_directories(articulus_cpu_example PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/examples")
-    target_link_libraries(articulus_cpu_example PRIVATE articulus)
-
-    add_executable(articulus_simd_example examples/simd_batch.cpp)
-    articulus_track_public_headers(articulus_simd_example)
-    target_include_directories(articulus_simd_example PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/examples")
-    target_link_libraries(articulus_simd_example PRIVATE articulus)
-
-    if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
-        add_executable(articulus_urdf_example examples/urdf_robots.cpp)
-        articulus_track_public_headers(articulus_urdf_example)
-        target_include_directories(articulus_urdf_example PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}/examples")
-        target_compile_definitions(articulus_urdf_example PRIVATE
-            ARTICULUS_EXAMPLE_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
-        target_link_libraries(articulus_urdf_example PRIVATE articulus::urdf)
-    endif()
-
-    if(TARGET articulus_cuda)
-        add_executable(articulus_cuda_example examples/cuda_batch.cu)
-        articulus_track_public_headers(articulus_cuda_example)
-        target_include_directories(articulus_cuda_example PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}/examples")
-        target_link_libraries(articulus_cuda_example PRIVATE articulus::cuda)
-        set_target_properties(articulus_cuda_example PROPERTIES
-            CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
-    endif()
-
-    if(TARGET articulus_viewer AND TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
-        add_executable(articulus_viewer_example examples/viewer_demo.cpp)
-        articulus_track_public_headers(articulus_viewer_example)
-        target_include_directories(articulus_viewer_example PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}/examples")
-        target_compile_definitions(articulus_viewer_example PRIVATE
-            ARTICULUS_EXAMPLE_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
-        target_link_libraries(articulus_viewer_example PRIVATE
-            articulus::viewer articulus::urdf)
-    endif()
-endif()
-
-# The guided examples in examples/cpp (mirrored in examples/python): each one runs headless by default,
-# checks its own results, and takes --viewer to watch it in a browser when the viewer is built.
+# The guided examples in examples/cpp (mirrored in examples/python; see docs/examples.md): each one runs
+# headless by default, checks its own results, and takes --viewer to watch it in a browser when the viewer is
+# built. The SIMD example is always built, the CUDA one when the CUDA backend is.
 if(ARTICULUS_BUILD_EXAMPLES AND TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
-    file(GLOB _articulus_guided_examples "${CMAKE_CURRENT_SOURCE_DIR}/examples/cpp/[0-9][0-9]_*.cpp")
+    file(GLOB _articulus_guided_examples CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/cpp/[0-9][0-9]_*.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/examples/cpp/[0-9][0-9]_*.cu")
     list(SORT _articulus_guided_examples)
     foreach(_source IN LISTS _articulus_guided_examples)
         get_filename_component(_name "${_source}" NAME_WE)
+        get_filename_component(_extension "${_source}" LAST_EXT)
+        if(_extension STREQUAL ".cu" AND NOT TARGET articulus_cuda)
+            continue()
+        endif()
         add_executable(articulus_example_${_name} "${_source}")
         articulus_track_public_headers(articulus_example_${_name})
         target_include_directories(articulus_example_${_name} PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}/examples")
+            "${CMAKE_CURRENT_SOURCE_DIR}/examples/cpp")
         target_compile_definitions(articulus_example_${_name} PRIVATE
             ARTICULUS_EXAMPLE_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
         target_link_libraries(articulus_example_${_name} PRIVATE articulus::urdf)
+        if(_extension STREQUAL ".cu")
+            target_link_libraries(articulus_example_${_name} PRIVATE articulus::cuda)
+            set_target_properties(articulus_example_${_name} PROPERTIES
+                CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+        endif()
         if(TARGET articulus_viewer)
             target_compile_definitions(articulus_example_${_name} PRIVATE ARTICULUS_EXAMPLE_HAS_VIEWER=1)
             target_link_libraries(articulus_example_${_name} PRIVATE articulus::viewer)

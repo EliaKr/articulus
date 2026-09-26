@@ -2,7 +2,7 @@
 // small pass/fail report. The examples themselves only use the public Articulus API.
 #pragma once
 
-#include "../urdf_assets.hpp"
+#include "urdf_assets.hpp"
 
 #include <articulus/articulus.hpp>
 #include <articulus/algorithm/aba_derivatives.hpp>
@@ -47,7 +47,7 @@ namespace articulus::examples
                 if (token == "--help" || token == "-h") {
                     std::cout << usage_
                               << "\nCommon options: --robot NAME (see the usage line for the supported ones), --seconds S,\n"
-                                 "  --viewer (watch it in a browser, in real time), --port N, --wait S\n"
+                                 "  --viewer (watch it in a browser, in real time; --collision shows the collision geometry), --port N, --wait S\n"
                                  "  (seconds to wait for a browser tab to connect).\n";
                     std::exit(EXIT_SUCCESS);
                 }
@@ -179,6 +179,7 @@ namespace articulus::examples
         Display(const Robot& robot, Args& args)
         {
             enabled_ = args.flag("viewer");
+            collision_ = args.flag("collision");
             port_ = args.integer("port", 8765);
             wait_ = args.number("wait", 20.0);
             if (!enabled_) {
@@ -188,7 +189,9 @@ namespace articulus::examples
             viz::ViewerOptions options;
             options.port = port_;
             viewer_ = std::make_unique<viz::Viewer>(robot.model,
-                viz::load_urdf_visual_geometry(robot.urdf_path, robot.model), options);
+                collision_ ? viz::load_urdf_collision_geometry(robot.urdf_path, robot.model)
+                          : viz::load_urdf_visual_geometry(robot.urdf_path, robot.model),
+                options);
             std::cout << "Viewer: open " << viewer_->url() << " in a browser (waiting up to " << wait_
                       << " s for a tab to connect)\n";
             const auto deadline = std::chrono::steady_clock::now()
@@ -242,6 +245,7 @@ namespace articulus::examples
 
     private:
         bool enabled_ { false };
+        bool collision_ { false }; // --collision: show the collision geometry instead of the visual meshes
         int port_ { 8765 };
         double wait_ { 20.0 };
         double last_shown_ { -1.0 };

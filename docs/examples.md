@@ -1,8 +1,8 @@
 # Guided examples
 
-`examples/cpp` and `examples/python` hold the same seven programs in both languages. Each one runs **headless by
+`examples/cpp` and `examples/python` hold the same ten programs in both languages. Each one runs **headless by
 default**, prints a short table, and **checks its own results** (the exit status is non-zero if a check fails), so
-they double as integration tests. Add `--viewer` to watch a run in a browser, in real time.
+they double as integration tests. Add `--viewer` to watch a run in a browser, in real time (the batch examples 08 and 09 have nothing to show).
 
 | # | Example | Robot | What it shows |
 |---|---|---|---|
@@ -13,18 +13,22 @@ they double as integration tests. Add `--viewer` to watch a run in a browser, in
 | 05 | `inverse_dynamics_control` | panda | Computed-torque control, `tau = RNEA(q, v, a_ref + Kp e + Kd de)`, with effort saturation and an unmodelled payload, against a plain PD controller. |
 | 06 | `gravity_compensation` | panda | `g(q) = RNEA(q, 0, 0)`: the arm floats without drift, coasts after a push, and is regulated to a target by PD on top of `g(q)`. |
 | 07 | `floating_base_control` | go2, a1 | Whole-body ID on a free-flyer whose six base coordinates are actuated: `tau[:6]` is the base wrench, `tau[6:]` the leg torques; a 6D base trajectory with swinging legs, and a push the controller does not know about. |
+| 08 | `simd_batch` | any (go2 default) | N robots at once with packed SIMD (`--robots`, `--threads`): RNEA, CRBA, a frame Jacobian and an ABA round trip on random states, checked against the scalar algorithms and timed against a scalar loop. |
+| 09 | `cuda_batch` | any (go2 default) | The same workload on the GPU: upload once, launch asynchronously, download what is needed; timings of the kernels and of the transfers. Needs a CUDA build and device (it reports and exits successfully without one). |
+| 10 | `visualize_robot` | any (go2 default) | Animate every joint of a robot (`--floating` adds a free base) and view it with `--viewer`; `--collision` shows the collision geometry. Use it to check that a URDF loads as intended. |
 
 Numbers agree between the languages (the examples are line-for-line ports), which makes them a convenient
 cross-check of the bindings.
 
 ## Running them
 
-C++ (the viewer needs `-DARTICULUS_BUILD_VIEWER=ON`; the URDF loader is required):
+C++ (the viewer needs `-DARTICULUS_BUILD_VIEWER=ON`, the CUDA example `-DARTICULUS_BUILD_CUDA=ON`; the URDF loader is required):
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DARTICULUS_BUILD_EXAMPLES=ON -DARTICULUS_BUILD_VIEWER=ON
 cmake --build build
 ./build/articulus_example_04_inverse_kinematics
+./build/articulus_example_08_simd_batch --robots 4096 --threads 4
 ./build/articulus_example_03_floating_base_simulation --support ground --viewer
 ```
 
@@ -35,6 +39,7 @@ pip install .
 cd examples/python
 python 05_inverse_dynamics_control.py --payload 2.0
 python 07_floating_base_control.py --viewer
+python 09_cuda_batch.py --robots 65536      # needs a wheel built with CUDA
 ```
 
 With `-DARTICULUS_BUILD_TESTS=ON` every C++ example is also a CTest test (`articulus_example_*`); the Python ones
@@ -42,7 +47,7 @@ run under `pytest python/tests/test_examples.py`.
 
 ## Common options
 
-`--robot NAME` (only the robots the example is written for, listed by `--help`: 01 any of the five, 02/04/05/06 panda, 03/07 go2 or a1; anything else is rejected), `--seconds S`, `--dt S` (simulations), `--viewer`, `--port N` (0 picks
+`--robot NAME` (only the robots the example is written for, listed by `--help`: 01, 08, 09 and 10 any of the five, 02/04/05/06 panda, 03/07 go2 or a1; anything else is rejected), `--seconds S`, `--dt S` (simulations), `--viewer`, `--port N` (0 picks
 a free port), `--wait S` (how long to wait for a browser tab before starting, 20 s), and example-specific ones,
 listed by `--help`. The C++ and Python programs accept the same names.
 

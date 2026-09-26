@@ -27,6 +27,11 @@ CASES = [
     ["03_floating_base_simulation.py", "--robot", "a1", "--support", "ground"],
     ["07_floating_base_control.py", "--robot", "a1"],
     ["01_basics.py", "--robot", "talos"],
+    ["08_simd_batch.py"],
+    ["08_simd_batch.py", "--robot", "panda", "--threads", "2", "--robots", "100"],   # a batch that is not a multiple of the SIMD width
+    ["09_cuda_batch.py"],
+    ["10_visualize_robot.py"],
+    ["10_visualize_robot.py", "--robot", "panda"],
 ]
 
 

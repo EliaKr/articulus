@@ -851,7 +851,12 @@ Each example exits non-zero when one of its own checks fails; CTest runs the C++
   pushed arm, and that PD on top of `g(q)` reaches the target.
 - `07_floating_base_control` checks the RMS tracking error of the base position and orientation and of the legs
   (including a push unknown to the controller) and the final error over all coordinates.
-- `test_example_passes_its_own_checks` (pytest) runs the nine Python invocations; `test_viewer_runs_in_real_time_without_a_browser`
+- `08_simd_batch` checks RNEA, CRBA and a frame Jacobian of sample robots of an N-robot batch against the scalar
+  algorithms, and that ABA inverts RNEA for every robot.
+- `09_cuda_batch` does the same on the GPU (and skips when there is no CUDA device).
+- `10_visualize_robot` checks that the animated configuration stays valid and finite while the joint limits are
+  applied.
+- `test_example_passes_its_own_checks` (pytest) runs the Python invocations (the CUDA one is skipped without a device); `test_viewer_runs_in_real_time_without_a_browser`
   checks the pacing of `--viewer` without a tab, and `test_viewer_serves_its_page_and_validates_input` the
   `articulus.viz.Viewer` binding (page served, `update` / `update_poses` size validation);
   `test_viewer_waits_until_a_tab_reports_its_meshes_loaded` drives the load handshake with a raw WebSocket tab
