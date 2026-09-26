@@ -12,7 +12,7 @@ int main(int argc, char** argv)
         Args args(argc, argv,
             "Usage: 02_fixed_base_simulation [--robot panda] [--seconds 6] [--dt 0.001] [--damping 0.3] "
             "[--viewer]");
-        const std::string name = args.text("robot", "panda");
+        const std::string name = args.robot({ "panda" });
         const double seconds = args.number("seconds", 6.0);
         const double dt = args.number("dt", 1e-3);
         const double damping = args.number("damping", 0.3); // N m s / rad on every joint

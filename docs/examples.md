@@ -6,13 +6,13 @@ they double as integration tests. Add `--viewer` to watch a run in a browser, in
 
 | # | Example | Robot | What it shows |
 |---|---|---|---|
-| 01 | `basics` | go2 (floating) | Load a URDF; forward kinematics, frame Jacobian and its time derivative, center of mass, RNEA/ABA/CRBA and their derivatives, each checked against an identity or a finite difference. |
+| 01 | `basics` | any (go2 default, floating) | Load a URDF; forward kinematics, frame Jacobian and its time derivative, center of mass, RNEA/ABA/CRBA and their derivatives, each checked against an identity or a finite difference. |
 | 02 | `fixed_base_simulation` | panda | ABA + semi-implicit Euler; a damped swinging arm whose energy balance (kinetic + potential + dissipated) is verified. |
-| 03 | `floating_base_simulation` | go2 | A free base needs support. `--support gantry`: an external wrench on the base (weight support at the center of mass + a soft spring). `--support ground`: spring-damper penalty contacts with stiction at the feet, applied as generalized forces through the foot Jacobians, while the legs crouch under PD control. |
+| 03 | `floating_base_simulation` | go2, a1 | A free base needs support. `--support gantry`: an external wrench on the base (weight support at the center of mass + a soft spring). `--support ground`: spring-damper penalty contacts with stiction at the feet, applied as generalized forces through the foot Jacobians, while the legs crouch under PD control. |
 | 04 | `inverse_kinematics` | panda | Newton-Raphson with damped least squares: pose error from the SO(3) logarithm, `frame_jacobian`, step with `integrate`, clamped to the joint limits. Quadratic convergence in about 6-12 iterations. |
 | 05 | `inverse_dynamics_control` | panda | Computed-torque control, `tau = RNEA(q, v, a_ref + Kp e + Kd de)`, with effort saturation and an unmodelled payload, against a plain PD controller. |
 | 06 | `gravity_compensation` | panda | `g(q) = RNEA(q, 0, 0)`: the arm floats without drift, coasts after a push, and is regulated to a target by PD on top of `g(q)`. |
-| 07 | `floating_base_control` | go2 | Whole-body ID on a free-flyer whose six base coordinates are actuated: `tau[:6]` is the base wrench, `tau[6:]` the leg torques; a 6D base trajectory with swinging legs, and a push the controller does not know about. |
+| 07 | `floating_base_control` | go2, a1 | Whole-body ID on a free-flyer whose six base coordinates are actuated: `tau[:6]` is the base wrench, `tau[6:]` the leg torques; a 6D base trajectory with swinging legs, and a push the controller does not know about. |
 
 Numbers agree between the languages (the examples are line-for-line ports), which makes them a convenient
 cross-check of the bindings.
@@ -42,7 +42,7 @@ run under `pytest python/tests/test_examples.py`.
 
 ## Common options
 
-`--robot NAME` (a1, g1, go2, panda, talos), `--seconds S`, `--dt S` (simulations), `--viewer`, `--port N` (0 picks
+`--robot NAME` (only the robots the example is written for, listed by `--help`: 01 any of the five, 02/04/05/06 panda, 03/07 go2 or a1; anything else is rejected), `--seconds S`, `--dt S` (simulations), `--viewer`, `--port N` (0 picks
 a free port), `--wait S` (how long to wait for a browser tab before starting, 20 s), and example-specific ones,
 listed by `--help`. The C++ and Python programs accept the same names.
 

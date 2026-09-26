@@ -12,7 +12,7 @@ import numpy as np
 import articulus as arti
 from common import Display, Report, coordinate_of, load_robot, parse_args, quaternion_from_rpy, step_dynamics
 
-args = parse_args("Whole-body inverse-dynamics control with an actuated floating base.", robot="go2", seconds=6.0, dt=1e-3,
+args = parse_args("Whole-body inverse-dynamics control with an actuated floating base.", robots=("go2", "a1"), seconds=6.0, dt=1e-3,
                   options=[("kp", float, 900.0, "position gain"),
                            ("push", float, 30.0, "sideways push on the base during t in [2, 3) [N]")])
 robot = load_robot(args.robot, True)
@@ -20,7 +20,7 @@ display = Display(robot, args)
 model, dt, kp = robot.model, args.dt, args.kp
 kd = 2.0 * np.sqrt(kp)
 nv = model.nv
-base = model.body_index("base")
+base = 1   # the free-floating base: the first body after the universe ("base" on go2, "trunk" on a1)
 legs = ["FL", "FR", "RL", "RR"]
 
 # Reference configuration at time t: a standing leg pose that swings, and a moving base.

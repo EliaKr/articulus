@@ -24,7 +24,7 @@ int main(int argc, char** argv)
         Args args(argc, argv,
             "Usage: 03_floating_base_simulation [--robot go2|a1] [--support gantry|ground] [--seconds 6]\n"
             "       [--dt 0.001] [--viewer]");
-        const std::string name = args.text("robot", "go2");
+        const std::string name = args.robot({ "go2", "a1" });
         const std::string support = args.text("support", "gantry");
         const double seconds = args.number("seconds", 6.0);
         const double dt = args.number("dt", 1e-3);
@@ -36,7 +36,7 @@ int main(int argc, char** argv)
         args.finish();
         const Model<double>& model = robot.model;
         const int nq = model.nq(), nv = model.nv();
-        const int base = model.body_index("base");
+        const int base = 1; // the free-floating base: the first body after the universe ("base" on go2, "trunk" on a1)
         const double weight = total_mass(model) * -model.gravity().z;
 
         // A standing pose (hips straight, thighs and calves flexed like a dog's); the feet are put on the

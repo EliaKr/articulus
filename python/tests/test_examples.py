@@ -24,6 +24,9 @@ CASES = [
     ["05_inverse_dynamics_control.py"],
     ["06_gravity_compensation.py"],
     ["07_floating_base_control.py"],
+    ["03_floating_base_simulation.py", "--robot", "a1", "--support", "ground"],
+    ["07_floating_base_control.py", "--robot", "a1"],
+    ["01_basics.py", "--robot", "talos"],
 ]
 
 
@@ -92,3 +95,8 @@ def test_viewer_waits_until_a_tab_reports_its_meshes_loaded(go2_path):
     assert viewer.wait_until_loaded(5.0)
     assert viewer.loaded_clients == 1
     tab.close()
+
+
+def test_an_example_rejects_robots_it_was_not_written_for():
+    result = run(["02_fixed_base_simulation.py", "--robot", "go2"])
+    assert result.returncode != 0 and "invalid choice" in result.stderr

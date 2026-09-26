@@ -33,7 +33,7 @@ int main(int argc, char** argv)
         Args args(argc, argv,
             "Usage: 07_floating_base_control [--robot go2|a1] [--seconds 6] [--kp 900] [--push 30]\n"
             "       [--dt 0.001] [--viewer]");
-        const std::string name = args.text("robot", "go2");
+        const std::string name = args.robot({ "go2", "a1" });
         const double seconds = args.number("seconds", 6.0);
         const double kp = args.number("kp", 900.0);
         const double kd = 2.0 * std::sqrt(kp);
@@ -44,7 +44,7 @@ int main(int argc, char** argv)
         args.finish();
         const Model<double>& model = robot.model;
         const int nq = model.nq(), nv = model.nv();
-        const int base = model.body_index("base");
+        const int base = 1; // the free-floating base: the first body after the universe ("base" on go2, "trunk" on a1)
 
         // Reference configuration at time t: a standing leg pose that swings, and a moving base.
         Vec q_stand(nq);

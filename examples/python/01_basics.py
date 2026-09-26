@@ -8,7 +8,7 @@ import numpy as np
 import articulus as arti
 from common import Report, default_frame, load_robot, parse_args
 
-args = parse_args("Basic Articulus operations, checked against each other.",
+args = parse_args("Basic Articulus operations, checked against each other.", robots=("go2", "a1", "g1", "talos", "panda"),
                   options=[("frame", str, None, "frame to query (default: a foot / end effector)"),
                            ("seed", int, 1, "random seed")])
 name = args.robot

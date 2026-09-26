@@ -11,8 +11,8 @@ using namespace articulus::examples;
 int main(int argc, char** argv)
 {
     try {
-        Args args(argc, argv, "Usage: 01_basics [--robot go2] [--frame NAME] [--seed N]");
-        const std::string name = args.text("robot", "go2");
+        Args args(argc, argv, "Usage: 01_basics [--robot go2|a1|g1|talos|panda] [--frame NAME] [--seed N]");
+        const std::string name = args.robot({ "go2", "a1", "g1", "talos", "panda" });
         const int seed = args.integer("seed", 1);
         const std::string frame_name = args.text("frame", default_frame(name));
         args.finish();

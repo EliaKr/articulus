@@ -11,7 +11,7 @@ import numpy as np
 import articulus as arti
 from common import Display, Report, load_robot, parse_args, step_dynamics
 
-args = parse_args("Inverse-dynamics control of a fixed-base arm.", robot="panda", seconds=6.0, dt=1e-3,
+args = parse_args("Inverse-dynamics control of a fixed-base arm.", robots=("panda",), seconds=6.0, dt=1e-3,
                   options=[("payload", float, 1.0, "payload mass [kg] unknown to the controller"),
                            ("kp", float, 400.0, "position gain")])
 robot = load_robot(args.robot, False)

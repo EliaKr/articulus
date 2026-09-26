@@ -13,7 +13,7 @@ int main(int argc, char** argv)
     try {
         Args args(argc, argv,
             "Usage: 06_gravity_compensation [--robot panda] [--kp 150] [--damping 8] [--dt 0.001] [--viewer]");
-        const std::string name = args.text("robot", "panda");
+        const std::string name = args.robot({ "panda" });
         const double kp = args.number("kp", 150.0);
         const double kd = 0.12 * kp; // damping ratio ~0.5 on the heavy joints, overdamped (and stable) on the light ones
         const double damping = args.number("damping", 8.0);

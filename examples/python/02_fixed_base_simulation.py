@@ -8,7 +8,7 @@ import numpy as np
 import articulus as arti
 from common import Display, Report, load_robot, parse_args, step_dynamics
 
-args = parse_args("Fixed-base simulation with ABA.", robot="panda", seconds=6.0, dt=1e-3,
+args = parse_args("Fixed-base simulation with ABA.", robots=("panda",), seconds=6.0, dt=1e-3,
                   options=[("damping", float, 0.3, "viscous damping on every joint [N m s / rad]")])
 robot = load_robot(args.robot, False)
 display = Display(robot, args)

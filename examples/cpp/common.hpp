@@ -46,7 +46,7 @@ namespace articulus::examples
                 const std::string token = argv[i];
                 if (token == "--help" || token == "-h") {
                     std::cout << usage_
-                              << "\nCommon options: --robot NAME (a1, g1, go2, panda, talos), --seconds S,\n"
+                              << "\nCommon options: --robot NAME (see the usage line for the supported ones), --seconds S,\n"
                                  "  --viewer (watch it in a browser, in real time), --port N, --wait S\n"
                                  "  (seconds to wait for a browser tab to connect).\n";
                     std::exit(EXIT_SUCCESS);
@@ -61,6 +61,21 @@ namespace articulus::examples
                     values_[name] = "true";
                 }
             }
+        }
+
+        // The --robot option: the first of `allowed` is the default, anything else is rejected (each example
+        // is written for specific robots: joint names, the payload link, ...).
+        std::string robot(const std::vector<std::string>& allowed)
+        {
+            const std::string name = text("robot", allowed.front());
+            if (std::find(allowed.begin(), allowed.end(), name) == allowed.end()) {
+                std::string list;
+                for (const std::string& option : allowed) {
+                    list += (list.empty() ? "" : ", ") + option;
+                }
+                throw std::invalid_argument("--robot " + name + " is not supported by this example (use: " + list + ")");
+            }
+            return name;
         }
 
         bool flag(const std::string& name) { return take(name) == "true"; }

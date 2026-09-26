@@ -17,11 +17,12 @@ ASSETS = {"a1": "a1/a1.urdf", "g1": "g1/g1_23dof.urdf", "go2": "go2/go2.urdf", "
           "talos": "talos/talos.urdf"}
 
 
-def parse_args(description, robot="go2", seconds=6.0, dt=None, options=()):
+def parse_args(description, robots=("go2",), seconds=6.0, dt=None, options=()):
     """The common options (--robot, --seconds, --viewer, --port, --wait) plus the example's own:
-    `options` is a sequence of (name, type_or_'flag', default, help)."""
+    `robots` lists the robots the example supports (the first is the default; each example is written for
+    specific ones: joint names, the payload link, ...); `options` is a sequence of (name, type_or_'flag', default, help)."""
     parser = argparse.ArgumentParser(description=description, formatter_class=argparse.ArgumentDefaultsHelpFormatter)
-    parser.add_argument("--robot", default=robot, choices=sorted(ASSETS))
+    parser.add_argument("--robot", default=robots[0], choices=list(robots))
     parser.add_argument("--seconds", type=float, default=seconds)
     if dt is not None:
         parser.add_argument("--dt", type=float, default=dt, help="simulation time step [s]")

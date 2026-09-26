@@ -10,7 +10,7 @@ import numpy as np
 import articulus as arti
 from common import Display, Report, load_robot, parse_args, step_dynamics
 
-args = parse_args("Gravity compensation of a fixed-base arm.", robot="panda", seconds=10.0, dt=1e-3,
+args = parse_args("Gravity compensation of a fixed-base arm.", robots=("panda",), seconds=10.0, dt=1e-3,
                   options=[("kp", float, 150.0, "regulation position gain"),
                            ("damping", float, 8.0, "joint damping during the push phase")])
 robot = load_robot(args.robot, False)

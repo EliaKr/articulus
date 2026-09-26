@@ -43,7 +43,7 @@ def solve_ik(model, workspace, frame, target, position_only, q, tolerance, max_i
     return q, max_iterations, error, False
 
 
-args = parse_args("Newton-Raphson inverse kinematics.", robot="panda",
+args = parse_args("Newton-Raphson inverse kinematics.", robots=("panda",),
                   options=[("frame", str, None, "frame to move (default: end effector / foot)"),
                            ("targets", int, 5, "number of random targets"),
                            ("position-only", "flag", False, "reach the position only"),

@@ -15,7 +15,7 @@ int main(int argc, char** argv)
         Args args(argc, argv,
             "Usage: 05_inverse_dynamics_control [--robot panda] [--seconds 6] [--payload 1.0] [--kp 400]\n"
             "       [--dt 0.001] [--viewer]");
-        const std::string name = args.text("robot", "panda");
+        const std::string name = args.robot({ "panda" });
         const double seconds = args.number("seconds", 6.0);
         const double payload = args.number("payload", 1.0); // kg, unknown to the controller
         const double kp = args.number("kp", 400.0);

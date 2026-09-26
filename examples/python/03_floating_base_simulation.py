@@ -14,7 +14,7 @@ import numpy as np
 import articulus as arti
 from common import Display, Report, coordinate_of, load_robot, parse_args, rotation_log, step_dynamics
 
-args = parse_args("Floating-base simulation with ABA.", robot="go2", seconds=6.0, dt=1e-3,
+args = parse_args("Floating-base simulation with ABA.", robots=("go2", "a1"), seconds=6.0, dt=1e-3,
                   options=[("support", str, "gantry", "gantry (external wrench) or ground (penalty contacts)")])
 if args.support not in ("gantry", "ground"):
     sys.exit("--support must be gantry or ground")
@@ -23,7 +23,7 @@ robot = load_robot(args.robot, True)
 display = Display(robot, args)
 model, dt = robot.model, args.dt
 nv = model.nv
-base = model.body_index("base")
+base = 1   # the free-floating base: the first body after the universe ("base" on go2, "trunk" on a1)
 weight = arti.total_mass(model) * -model.gravity[2]
 legs = ["FL", "FR", "RL", "RR"]
 LWA = arti.ReferenceFrame.LOCAL_WORLD_ALIGNED

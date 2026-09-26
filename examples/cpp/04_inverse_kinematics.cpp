@@ -98,7 +98,7 @@ int main(int argc, char** argv)
         Args args(argc, argv,
             "Usage: 04_inverse_kinematics [--robot panda] [--frame NAME] [--targets 5] [--position-only]\n"
             "       [--seed 3] [--viewer]");
-        const std::string name = args.text("robot", "panda");
+        const std::string name = args.robot({ "panda" });
         const std::string frame_name = args.text("frame", default_frame(name));
         const int targets = args.integer("targets", 5);
         const bool position_only = args.flag("position-only");
