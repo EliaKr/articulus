@@ -169,7 +169,7 @@ namespace articulus::viz
             pose_buffer(static_cast<std::size_t>(model.num_bodies())),
             mesh_root(compute_mesh_root(visuals)),
             server(options.port, build_scene_message(model, visuals, mesh_root),
-                build_file_resolver(mesh_root))
+                build_file_resolver(mesh_root, options.frontend_path))
         { }
 
         // Component-wise common prefix (not a raw string prefix, so
@@ -210,9 +210,10 @@ namespace articulus::viz
             return root.value_or(fs::current_path());
         }
 
-        static net::StaticFileResolver build_file_resolver(fs::path mesh_root)
+        static net::StaticFileResolver build_file_resolver(fs::path mesh_root, const std::string& frontend_path)
         {
-            auto frontend = read_file(frontend_html_path());
+            auto frontend = read_file(
+                frontend_path.empty() ? frontend_html_path() : fs::path(frontend_path));
             auto index_html = std::make_shared<std::string>(
                 frontend.value_or(std::string("<html><body>"
                                               "articulus viewer: could not find viewer.html"

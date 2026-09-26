@@ -63,6 +63,19 @@ if(ARTICULUS_BUILD_CUDA AND TARGET articulus_cuda)
     set(_articulus_python_cuda_built ON)
 endif()
 
+# The browser viewer (`articulus._viz`, exposed as `articulus.viz`): built when the viewer library is.
+if(TARGET articulus_viewer)
+    nanobind_add_module(_viz NB_STATIC src/viz.cpp)
+    target_link_libraries(_viz PRIVATE articulus_viewer)
+    target_compile_definitions(_viz PRIVATE ARTICULUS_ENABLE_RUNTIME_VALIDATION=1)
+    set_target_properties(_viz PROPERTIES
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/articulus")
+    configure_file("${PROJECT_SOURCE_DIR}/src/viz/frontend/viewer.html"
+        "${CMAKE_CURRENT_BINARY_DIR}/articulus/viewer.html" COPYONLY)
+    install(TARGETS _viz LIBRARY DESTINATION articulus)
+    install(FILES "${PROJECT_SOURCE_DIR}/src/viz/frontend/viewer.html" DESTINATION articulus)
+endif()
+
 # Type stubs (`_core.pyi`, and `batch`'s) for IDEs and type checkers.
 option(ARTICULUS_PYTHON_STUBS "Generate type stubs for the Python module" ON)
 if(ARTICULUS_PYTHON_STUBS)

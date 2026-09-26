@@ -31,6 +31,7 @@ ARTICULUS_BUILD_PYTHON = "ON"
 ARTICULUS_BUILD_TESTS = "OFF"
 ARTICULUS_BUILD_SIMD_TESTS = "OFF"
 ARTICULUS_BUILD_URDF = "ON"
+ARTICULUS_BUILD_VIEWER = "ON"   # the optional browser viewer (articulus.viz)
 # Fetch TinyXML2 and SLEEF when they are not found; pass -Ccmake.define.ARTICULUS_DEPENDENCY_MODE=PREBUILT
 # (and ARTICULUS_PREBUILT_PREFIX) to build offline against installed static libraries, and
 # -Ccmake.define.ARTICULUS_BUILD_CUDA=ON to also build the CUDA extension.

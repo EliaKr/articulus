@@ -20,4 +20,11 @@ try:  # the CUDA extension exists only when the package was built with CUDA
 except ImportError:  # pragma: no cover - depends on the build
     cuda = None
 
-__all__ = [name for name in dir(_core) if not name.startswith("_")] + ["batch", "cuda"]
+try:  # the viewer exists only when the package was built with ARTICULUS_BUILD_VIEWER
+    from . import _viz as viz
+
+    _sys.modules[__name__ + ".viz"] = viz
+except ImportError:  # pragma: no cover - depends on the build
+    viz = None
+
+__all__ = [name for name in dir(_core) if not name.startswith("_")] + ["batch", "cuda", "viz"]

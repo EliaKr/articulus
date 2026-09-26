@@ -5,6 +5,7 @@
 #include <articulus/viz/geometry.hpp>
 
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace articulus::viz
@@ -21,6 +22,10 @@ namespace articulus::viz
         // failure to launch a browser is not an error; the URL still works
         // if opened manually.
         bool open_browser { false };
+
+        // Path of the viewer.html page to serve. Empty uses the copy in the source tree that the library
+        // was built from (packaged builds, such as the Python wheel, ship the page and pass its path).
+        std::string frontend_path;
     };
 
     // A live, browser-based 3D view of a Model's forward kinematics, served
