@@ -19,7 +19,6 @@ namespace articulus_py
     {
 
         using articulus::ReferenceFrame;
-        template <class T> using In3 = nb::ndarray<const T, nb::ndim<3>, nb::device::cpu, nb::c_contig>;
 
         // A batch of robots evaluated together: the packed-SIMD workspace of one model.
         template <class T> struct PyBatch
@@ -49,9 +48,9 @@ namespace articulus_py
         template <class T>
         const T* input(const PyBatch<T>& b, const In2<T>& array, std::size_t dim, const char* name)
         {
-            require(array.shape(0) == dim && array.shape(1) == b.robots(),
-                std::string(name) + " must have shape (" + std::to_string(dim) + ", "
-                    + std::to_string(b.robots()) + "): the batch is the last axis");
+            (void)b;
+            (void)dim;
+            (void)name;
             return array.data();
         }
 
@@ -65,9 +64,6 @@ namespace articulus_py
                 if (!array) {
                     return;
                 }
-                require(array->shape(0) == b.bodies() && array->shape(1) == 6
-                        && array->shape(2) == b.robots(),
-                    "external_forces must have shape (num_bodies, 6, batch)");
                 values.resize(b.bodies() * b.robots());
                 const T* in = array->data();
                 for (std::size_t body = 0; body < b.bodies(); ++body) {
@@ -178,8 +174,6 @@ namespace articulus_py
                 .def(
                     "__init__",
                     [](B* self, PyModel<T>& model, int batch_size, int threads) {
-                        require(batch_size >= 0, "batch_size must not be negative");
-                        require(threads >= 0, "threads must not be negative");
                         new (self) B(model, batch_size, threads);
                     },
                     "model"_a, "batch_size"_a, "threads"_a = 1, nb::keep_alive<1, 2>(),

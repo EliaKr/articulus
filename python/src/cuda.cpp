@@ -20,7 +20,6 @@ namespace articulus_py
 
         namespace cu = articulus::cuda;
         using articulus::ReferenceFrame;
-        template <class T> using In3 = nb::ndarray<const T, nb::ndim<3>, nb::device::cpu, nb::c_contig>;
 
         void synchronize()
         {
@@ -106,13 +105,6 @@ namespace articulus_py
                 { static_cast<std::int64_t>(cols * batch), static_cast<std::int64_t>(batch), 1 }));
         }
 
-        template <class T> void check_input(const PyCudaBatch<T>& b, const In2<T>& a, std::size_t dim, const char* name)
-        {
-            require(a.shape(0) == dim && a.shape(1) == b.robots(),
-                std::string(name) + " must have shape (" + std::to_string(dim) + ", "
-                    + std::to_string(b.robots()) + "): the batch is the last axis");
-        }
-
         template <class T> void copy_into(std::vector<T>& target, const In2<T>& source)
         {
             std::copy(source.data(), source.data() + target.size(), target.begin());
@@ -185,8 +177,7 @@ namespace articulus_py
             cls.def(
                    "__init__",
                    [](B* self, DM& model, PyModel<T>& host, int batch_size, int threads_per_block) {
-                       require(batch_size >= 0, "batch_size must not be negative");
-                       new (self) B(model, batch_size, threads_per_block, host.model);
+                              new (self) B(model, batch_size, threads_per_block, host.model);
                    },
                    "device_model"_a, "model"_a, "batch_size"_a, "threads_per_block"_a = 0,
                    nb::keep_alive<1, 2>(),
@@ -198,18 +189,7 @@ namespace articulus_py
                     [](B& b, const std::optional<In2<T>>& q, const std::optional<In2<T>>& v,
                         const std::optional<In2<T>>& a, const std::optional<In2<T>>& tau,
                         bool release_gil) {
-                        if (q) {
-                            check_input(b, *q, b.nq(), "q");
-                        }
-                        if (v) {
-                            check_input(b, *v, b.nv(), "v");
-                        }
-                        if (a) {
-                            check_input(b, *a, b.nv(), "a");
-                        }
-                        if (tau) {
-                            check_input(b, *tau, b.nv(), "tau");
-                        }
+
                         run_native(b.mutex, release_gil, [&] {
                             if (q) {
                                 copy_into(b.state.q, *q);
@@ -238,9 +218,6 @@ namespace articulus_py
                 .def(
                     "upload_external_forces",
                     [](B& b, const In3<T>& forces, bool release_gil) {
-                        require(forces.shape(0) == b.bodies() && forces.shape(1) == 6
-                                && forces.shape(2) == b.robots(),
-                            "external forces must have shape (num_bodies, 6, batch)");
                         run_native(b.mutex, release_gil, [&] {
                             std::vector<articulus::SpatialForce<T>> values(b.bodies() * b.robots());
                             const T* in = forces.data();
@@ -456,20 +433,9 @@ namespace articulus_py
 
             // Jacobians and their time derivatives. Like the C++ API, a call reuses the poses (and
             // velocities) the batch already holds and otherwise computes them from the state.
-            const auto body_index = [](const B& b, int body) {
-                if (body < 0 || body >= b.model.bodies) {
-                    throw nb::index_error("body index out of range");
-                }
-            };
-            const auto frame_index = [](const B& b, int frame) {
-                if (frame < 0 || frame >= b.model.frames) {
-                    throw nb::index_error("frame index out of range");
-                }
-            };
             m.def(
                 "body_jacobian",
                 [=](B& b, int body, ReferenceFrame reference, bool download, bool release) -> nb::object {
-                    body_index(b, body);
                     launch(b, release, [&] { cu::body_jacobian(b.model.device, b.batch, body, reference); });
                     if (!download) {
                         return nb::none();
@@ -482,7 +448,6 @@ namespace articulus_py
             m.def(
                 "frame_jacobian",
                 [=](B& b, int frame, ReferenceFrame reference, bool download, bool release) -> nb::object {
-                    frame_index(b, frame);
                     launch(b, release, [&] { cu::frame_jacobian(b.model.device, b.batch, frame, reference); });
                     if (!download) {
                         return nb::none();
@@ -503,7 +468,6 @@ namespace articulus_py
             m.def(
                 "body_jacobian_time_derivative",
                 [=](B& b, int body, ReferenceFrame reference, bool download, bool release) -> nb::object {
-                    body_index(b, body);
                     launch(b, release, [&] {
                         cu::body_jacobian_time_derivative(b.model.device, b.batch, body, reference);
                     });
@@ -519,7 +483,6 @@ namespace articulus_py
             m.def(
                 "frame_jacobian_time_derivative",
                 [=](B& b, int frame, ReferenceFrame reference, bool download, bool release) -> nb::object {
-                    frame_index(b, frame);
                     launch(b, release, [&] {
                         cu::frame_jacobian_time_derivative(b.model.device, b.batch, frame, reference);
                     });

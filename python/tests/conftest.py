@@ -68,3 +68,7 @@ def random_state(model, seed=0):
 
 
 TREES = [(seed, floating, mimic) for seed in (1, 2, 3) for floating in (False, True) for mimic in (False, True)]
+
+
+needs_validation = pytest.mark.skipif(
+    not arti.has_runtime_validation, reason="needs a build with ARTICULUS_ENABLE_RUNTIME_VALIDATION=ON")

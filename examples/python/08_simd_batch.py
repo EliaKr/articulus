@@ -25,11 +25,10 @@ ws = batch.BatchWorkspace(model, N, threads=args.threads)
 print(f"{args.robot}: {N} robots, nv={nv}, {args.threads} thread(s)")
 
 # ---- results, checked against the scalar algorithms -----------------------------------------------------
-# The results are views of the workspace's own buffers (no copies): valid until the next call of the same
-# algorithm on this workspace, so .copy() what has to outlive it.
-tau = batch.rnea(ws, q, v, a).copy()       # (nv, N)
-M = batch.crba(ws, q).copy()               # (nv, nv, N)
-J = batch.frame_jacobian(ws, q, frame).copy()   # (6, nv, N), in the local frame
+# Every call returns a new array (a zero-copy view of the buffer the library wrote into).
+tau = batch.rnea(ws, q, v, a)              # (nv, N)
+M = batch.crba(ws, q)                      # (nv, nv, N)
+J = batch.frame_jacobian(ws, q, frame)     # (6, nv, N), in the local frame
 
 report = Report()
 worst = 0.0

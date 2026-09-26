@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 import articulus as arti
-from conftest import TREES, make_tree, random_state
+from conftest import TREES, make_tree, random_state, needs_validation
 
 
 @pytest.mark.parametrize("seed,floating,mimic", TREES)
@@ -125,31 +125,26 @@ def test_out_argument_and_workspace():
     with pytest.raises(ValueError):
         arti.body_jacobian(model, q, 1, out=np.empty((6, model.nv)))  # C order: wrong layout
     with pytest.raises(ValueError):
-        arti.rnea(model, q, v, a, out=np.empty(model.nv + 1))
-    with pytest.raises(ValueError):
         arti.rnea(model, q, v, a, out=np.empty(model.nv, dtype=np.float32))
     workspace = arti.Workspace(model)
     np.testing.assert_allclose(arti.crba(model, q, workspace=workspace), arti.crba(model, q))
     assert jac.flags["F_CONTIGUOUS"] and arti.body_jacobian(model, q, 1).flags["F_CONTIGUOUS"]
 
 
-def test_input_validation():
+def test_argument_conversion_errors():
+    """The bindings do no checking of their own (sizes are the caller's business, as in C++); what remains is the
+    conversion of the arguments."""
     model = make_tree(1, mimic=False)
     q, v, a = random_state(model)
-    with pytest.raises(ValueError, match="q has"):
-        arti.rnea(model, q[:-1], v, a)
-    with pytest.raises(ValueError, match="v has"):
-        arti.rnea(model, q, v[:-1], a)
     with pytest.raises(ValueError):
-        arti.rnea(model, q, v, a, external_forces=np.zeros((model.num_bodies, 5)))
-    with pytest.raises(ValueError):
-        arti.center_of_mass(model, q, a=a)  # a without v
-    with pytest.raises((IndexError, ValueError, RuntimeError)):
-        arti.body_jacobian(model, q, 99)
+        arti.center_of_mass(model, q, a=a)  # a without v: no such overload
     with pytest.raises(TypeError):
         arti.rnea(model, [0.0] * model.nq, v, a)  # lists are not arrays
+    with pytest.raises(ValueError):
+        arti.rnea(model, q, v, a, out=np.empty(model.nv, dtype=np.float32))  # wrong dtype for a float64 model
 
 
+@needs_validation
 def test_aba_reports_a_non_positive_inertia():
     model = arti.Model()
     model.add_root()
@@ -182,11 +177,11 @@ def test_cached_jacobians_and_derivatives(seed, floating, mimic):
     ws = arti.Workspace(model)
     assert not (ws.has_body_poses or ws.has_jacobians or ws.has_jacobian_rates)
 
-    # A query without its state fails.
-    with pytest.raises(RuntimeError):
-        arti.body_jacobian(model, last, workspace=ws)
-    with pytest.raises(RuntimeError):
-        arti.compute_jacobians(model, workspace=ws)
+    if arti.has_runtime_validation:  # a query without its state fails (a library check)
+        with pytest.raises(RuntimeError):
+            arti.body_jacobian(model, last, workspace=ws)
+        with pytest.raises(RuntimeError):
+            arti.compute_jacobians(model, workspace=ws)
 
     arti.forward_kinematics(model, q, workspace=ws)
     assert ws.has_body_poses and not ws.has_jacobians
@@ -203,10 +198,11 @@ def test_cached_jacobians_and_derivatives(seed, floating, mimic):
     arti.compute_jacobians(model, q, workspace=ws)         # the q overload
 
     # Time derivatives: the poses alone are not enough.
-    with pytest.raises(RuntimeError):
-        arti.body_jacobian_time_derivative(model, last, workspace=ws)
-    with pytest.raises(RuntimeError):
-        arti.compute_jacobians_time_derivative(model, workspace=ws)
+    if arti.has_runtime_validation:  # a library check, compiled out otherwise
+        with pytest.raises(RuntimeError):
+            arti.body_jacobian_time_derivative(model, last, workspace=ws)
+        with pytest.raises(RuntimeError):
+            arti.compute_jacobians_time_derivative(model, workspace=ws)
     arti.forward_velocities(model, q, v, workspace=ws)
     assert ws.has_body_velocities and not ws.has_jacobian_rates
     arti.compute_jacobians_time_derivative(model, workspace=ws)
@@ -244,3 +240,27 @@ def test_cached_functions_use_the_default_workspace():
     arti.forward_velocities(single, q32, v32)
     arti.compute_jacobians_time_derivative(single)
     assert arti.body_jacobian_time_derivative(single, last).dtype == np.float32
+
+
+def test_inputs_are_read_in_place_or_converted():
+    """C-contiguous arrays of the model's dtype are read in place (the fast path); other dtypes, strided views and
+    read-only arrays give the same answer; lists are rejected."""
+    model = make_tree(1, mimic=False)
+    q, v, a = random_state(model)
+    reference = arti.rnea(model, q, v, a)
+    np.testing.assert_allclose(arti.rnea(model, q.astype(np.float32), v, a), reference, rtol=1e-4, atol=1e-4)   # converted
+    padded = np.zeros(2 * model.nq)
+    padded[::2] = q
+    np.testing.assert_allclose(arti.rnea(model, padded[::2], v, a), reference)             # strided view: copied
+    frozen = q.copy()
+    frozen.flags.writeable = False
+    np.testing.assert_allclose(arti.rnea(model, frozen, v, a), reference)                  # read-only is fine
+    np.testing.assert_allclose(arti.rnea(model, memoryview(q), v, a), reference)            # any buffer of doubles
+    with pytest.raises(TypeError):
+        arti.rnea(model, q.tolist(), v, a)
+    out = np.empty(model.nv)
+    assert arti.rnea(model, q, v, a, out=out) is out
+    np.testing.assert_allclose(out, reference)
+    strided_out = np.empty(2 * model.nv)[::2]
+    with pytest.raises(ValueError):
+        arti.rnea(model, q, v, a, out=strided_out)   # an output must be contiguous: it is written in place

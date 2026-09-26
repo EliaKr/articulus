@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 
 import articulus as arti
-from conftest import TREES, make_tree
+from conftest import TREES, make_tree, needs_validation
 
 cu = arti.cuda
 pytestmark = pytest.mark.skipif(cu is None or not cu.is_available(), reason="no CUDA build or device")
@@ -95,11 +95,11 @@ def test_cuda_deferred_downloads_and_caches():
     count = 11
     device, b, q, v, a = make_batch(model, count, 3)
     last = model.num_bodies - 1
-    # Nothing has been computed yet.
-    with pytest.raises(RuntimeError):
-        b.download_mass_matrix()
-    with pytest.raises(RuntimeError):
-        b.download_center_of_mass_jacobian()
+    if arti.has_runtime_validation:  # nothing has been computed yet (a library check)
+        with pytest.raises(RuntimeError):
+            b.download_mass_matrix()
+        with pytest.raises(RuntimeError):
+            b.download_center_of_mass_jacobian()
     assert cu.rnea(b, download=False) is None       # results stay on the device
     tau = b.download_tau()
     np.testing.assert_allclose(tau, per_robot(lambda x, y, z: arti.rnea(model, x, y, z), q, v, a), atol=1e-8)
@@ -108,8 +108,9 @@ def test_cuda_deferred_downloads_and_caches():
     cu.forward_kinematics(b, download=False)
     assert b.download_body_poses().shape == (model.num_bodies, 4, 4, count)
     cu.center_of_mass(b, velocity=True, download=False)
-    with pytest.raises(RuntimeError):
-        b.download_center_of_mass_acceleration()     # only the requested level exists
+    if arti.has_runtime_validation:  # a library check, compiled out otherwise
+        with pytest.raises(RuntimeError):
+            b.download_center_of_mass_acceleration()     # only the requested level exists
     np.testing.assert_allclose(b.download_center_of_mass_velocity(),
                                per_robot(lambda x, y: arti.center_of_mass(model, x, y)[1], q, v), atol=1e-8)
 
@@ -122,8 +123,9 @@ def test_cuda_deferred_downloads_and_caches():
                                per_robot(lambda x, y: arti.center_of_mass_jacobian_time_derivative(model, x, y), q, v), atol=1e-8)
     v2 = -0.5 * v
     b.upload(v=v2)
-    with pytest.raises(RuntimeError):
-        b.download_center_of_mass_jacobian_time_derivative()   # invalidated by the new state
+    if arti.has_runtime_validation:  # a library check, compiled out otherwise
+        with pytest.raises(RuntimeError):
+            b.download_center_of_mass_jacobian_time_derivative()   # invalidated by the new state
     np.testing.assert_allclose(cu.body_jacobian_time_derivative(b, last),
                                per_robot(lambda x, y: arti.body_jacobian_time_derivative(model, x, y, last), q, v2), atol=1e-8)
 
@@ -138,25 +140,15 @@ def test_cuda_float32():
     assert cu.crba(b).dtype == np.float32 and cu.body_jacobian(b, 1).dtype == np.float32
 
 
-def test_cuda_validation():
+def test_cuda_argument_conversion_errors():
+    """No checking of sizes, shapes or indices (as in C++); what remains is the overload choice."""
     model = make_tree(1, mimic=False)
     device, b, q, v, a = make_batch(model, 5, 1)
-    with pytest.raises(ValueError, match="batch is the last axis"):
-        b.upload(q=q.T.copy())
-    with pytest.raises(ValueError, match="v must have shape"):
-        b.upload(v=v[:-1])
-    with pytest.raises(ValueError):
-        b.upload_external_forces(np.zeros((model.num_bodies, 5, 5)))
-    with pytest.raises(IndexError):
-        cu.body_jacobian(b, 99)
-    with pytest.raises(IndexError):
-        cu.frame_jacobian(b, 5)
     with pytest.raises(ValueError):
         cu.center_of_mass(b, acceleration=True)      # the acceleration needs the velocity
     with pytest.raises(ValueError):
-        cu.Batch(device, model, -1)
-    empty = cu.Batch(device, model, 0)
-    assert cu.rnea(empty).shape == (model.nv, 0)
+        cu.Batch(device, model, -1)                  # the C++ batch constructor rejects it
+
 
 
 def test_cuda_on_a_real_robot(go2_path):

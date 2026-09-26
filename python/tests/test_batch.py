@@ -3,7 +3,7 @@ import pytest
 
 import articulus as arti
 import articulus.batch as batch
-from conftest import TREES, make_tree
+from conftest import TREES, make_tree, needs_validation
 
 
 def states(model, count, seed=0):
@@ -91,8 +91,6 @@ def test_native_layout_is_used_in_place():
     assert batch.forward_velocities(ws, q, v).shape == (model.num_bodies, 6, 6)
     assert batch.center_of_mass(ws, q).shape == (3, 6)
     assert batch.forward_kinematics(ws, q).shape == (model.num_bodies, 4, 4, 6)
-    with pytest.raises(ValueError, match="batch is the last axis"):
-        batch.rnea(ws, q.T.copy(), v, a)  # (batch, nq) is not accepted
 
 
 def test_batch_cached_jacobians_and_derivatives():
@@ -103,11 +101,11 @@ def test_batch_cached_jacobians_and_derivatives():
     last = model.num_bodies - 1
     tol = dict(rtol=1e-9, atol=1e-9)
 
-    # Cached-state queries need their state.
-    with pytest.raises(RuntimeError):
-        batch.body_jacobian(ws, last)
-    with pytest.raises(RuntimeError):
-        batch.compute_jacobians(ws)
+    if arti.has_runtime_validation:  # cached-state queries need their state (a library check)
+        with pytest.raises(RuntimeError):
+            batch.body_jacobian(ws, last)
+        with pytest.raises(RuntimeError):
+            batch.compute_jacobians(ws)
     assert not ws.has_body_poses and not ws.has_jacobians and not ws.has_jacobian_rates
 
     batch.forward_kinematics(ws, q)
@@ -126,8 +124,9 @@ def test_batch_cached_jacobians_and_derivatives():
     assert ws.has_jacobians
 
     # Time derivatives: poses alone are not enough.
-    with pytest.raises(RuntimeError):
-        batch.body_jacobian_time_derivative(ws, last)
+    if arti.has_runtime_validation:  # a library check, compiled out otherwise
+        with pytest.raises(RuntimeError):
+            batch.body_jacobian_time_derivative(ws, last)
     batch.forward_velocities(ws, q, v)
     assert ws.has_body_velocities and not ws.has_jacobian_rates
     uncached = batch.body_jacobian_time_derivative(ws, last)    # from poses and velocities
@@ -187,24 +186,16 @@ def test_batch_float32_and_threads():
     np.testing.assert_allclose(batch.rnea(ws, q.astype(np.float64), v.astype(np.float64), a.astype(np.float64)), tau, rtol=1e-5, atol=1e-5)
 
 
-def test_batch_validation():
+def test_batch_argument_conversion_errors():
+    """No checking of sizes or shapes (as in C++); what remains is conversion and the C++ constructors' checks."""
     model = make_tree(1, mimic=False)
     ws = batch.BatchWorkspace(model, 4)
     q, v, a = states(model, 4)
-    with pytest.raises(ValueError, match="q must have shape"):
-        batch.rnea(ws, q[:, :3], v, a)
-    with pytest.raises(ValueError, match="v must have shape"):
-        batch.rnea(ws, q, v[:-1], a)
     with pytest.raises(ValueError):
-        batch.rnea(ws, q, v, a, external_forces=np.zeros((model.num_bodies, 5, 4)))
+        batch.center_of_mass(ws, q, a=a)   # a without v: no such overload
     with pytest.raises(ValueError):
-        batch.center_of_mass(ws, q, a=a)
-    with pytest.raises(ValueError):
-        batch.BatchWorkspace(model, -1)
-    with pytest.raises(Exception):
-        batch.body_jacobian(ws, q, 99)
-    empty = batch.BatchWorkspace(model, 0)
-    assert batch.rnea(empty, np.empty((model.nq, 0)), np.empty((model.nv, 0)), np.empty((model.nv, 0))).shape == (model.nv, 0)
+        batch.BatchWorkspace(model, -1)    # the C++ batch constructor rejects it
+
 
 
 def test_batch_keeps_the_model_alive():

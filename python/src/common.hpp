@@ -28,11 +28,42 @@ namespace articulus_py
     namespace nb = nanobind;
     using namespace nb::literals;
 
-    // Read-only, C-contiguous, host inputs (other dtypes and layouts are converted).
-    template <class T>
-    using In1 = nb::ndarray<const T, nb::ndim<1>, nb::device::cpu, nb::c_contig>;
-    template <class T>
-    using In2 = nb::ndarray<const T, nb::ndim<2>, nb::device::cpu, nb::c_contig>;
+    // A read-only, C-contiguous, host input array: a pointer and the shape. It is read through the buffer
+    // protocol when the argument already is a C-contiguous array of the model's dtype (numpy arrays are; this is
+    // the fast path: nanobind's own array import costs about 0.2 us per argument), and otherwise converted by
+    // nanobind (other dtypes and layouts are copied; lists are rejected). See the type_caster below.
+    template <class T, int Rank> struct FastIn
+    {
+        const T* pointer { nullptr };
+        std::size_t extents[Rank] {};
+
+        const T* data() const { return pointer; }
+        std::size_t shape(std::size_t axis) const { return extents[axis]; }
+        std::size_t ndim() const { return Rank; }
+        std::size_t size() const
+        {
+            std::size_t count = 1;
+            for (const std::size_t extent : extents) {
+                count *= extent;
+            }
+            return count;
+        }
+    };
+    template <class T> using In1 = FastIn<T, 1>;
+    template <class T> using In2 = FastIn<T, 2>;
+    template <class T> using In3 = FastIn<T, 3>;
+
+    // Whether a buffer-protocol format string ("d", "<d", "=f", ...) names the scalar type T.
+    template <class T> bool buffer_format_is(const char* format)
+    {
+        if (format == nullptr) {
+            return false;
+        }
+        if (*format == '<' || *format == '=' || *format == '@') {
+            ++format;
+        }
+        return format[0] == (std::is_same_v<T, double> ? 'd' : 'f') && format[1] == '\0';
+    }
     // Writable outputs of an `out=` argument (never converted: the caller's buffer is written).
     template <class T> using Out1 = nb::ndarray<T, nb::ndim<1>, nb::device::cpu, nb::c_contig>;
     template <class T> using Out2C = nb::ndarray<T, nb::ndim<2>, nb::device::cpu, nb::c_contig>;
@@ -194,6 +225,17 @@ namespace articulus_py
         nb::object object;
         T* data { };
         std::unique_ptr<Owned<T>> fresh;
+        Py_buffer view {};
+        bool holds_view { false };
+
+        Output(const Output&) = delete;
+        Output& operator=(const Output&) = delete;
+        ~Output()
+        {
+            if (holds_view) {
+                PyBuffer_Release(&view);
+            }
+        }
 
         // `shape` is the expected shape; `column_major` selects the layout of a fresh 2-D array.
         Output(const nb::object& out, std::vector<std::size_t> shape, const char* name,
@@ -215,6 +257,22 @@ namespace articulus_py
                 }
                 return;
             }
+            // Fast path: a writable buffer that already has the right layout and dtype.
+            if (PyObject_CheckBuffer(out.ptr())) {
+                const int layout = column_major ? PyBUF_F_CONTIGUOUS : PyBUF_C_CONTIGUOUS;
+                if (PyObject_GetBuffer(out.ptr(), &view, PyBUF_WRITABLE | PyBUF_FORMAT | layout) == 0) {
+                    if (view.ndim == static_cast<int>(shape.size())
+                        && view.itemsize == static_cast<Py_ssize_t>(sizeof(T)) && buffer_format_is<T>(view.format)) {
+                        holds_view = true;
+                        data = static_cast<T*>(view.buf);
+                        object = out;
+                        return;
+                    }
+                    PyBuffer_Release(&view);
+                } else {
+                    PyErr_Clear();
+                }
+            }
             Array array;
             try {
                 array = nb::cast<Array>(out, false);
@@ -222,11 +280,6 @@ namespace articulus_py
                 throw nb::value_error((std::string(name)
                     + " must be a writable, contiguous array of the model's dtype and layout")
                                           .c_str());
-            }
-            require(array.ndim() == shape.size(), std::string(name) + " has the wrong rank");
-            for (std::size_t axis = 0; axis < shape.size(); ++axis) {
-                require(array.shape(axis) == shape[axis],
-                    std::string(name) + " has the wrong shape");
             }
             data = array.data();
             object = out;
@@ -316,4 +369,70 @@ namespace articulus_py
         throw nb::value_error("reference must be 'local', 'local_world_aligned' or 'world'");
     }
 
+} // namespace articulus_py
+
+namespace nanobind::detail
+{
+    template <class T, int Rank> struct type_caster<articulus_py::FastIn<T, Rank>>
+    {
+        using Value = articulus_py::FastIn<T, Rank>;
+        using Fallback
+            = type_caster<ndarray<const T, ndim<Rank>, device::cpu, c_contig>>;
+        static constexpr auto Name = Fallback::Name;
+        template <typename T_> using Cast = movable_cast_t<T_>;
+        template <typename T_> static constexpr bool can_cast() { return true; }
+        explicit operator Value*() { return &value; }
+        explicit operator Value&() { return value; }
+        explicit operator Value&&() { return (Value&&) value; }
+
+        Value value;
+        Py_buffer view {};
+        bool holds_view { false };
+        Fallback fallback;
+
+        type_caster() = default;
+        type_caster(const type_caster&) = delete;
+        type_caster& operator=(const type_caster&) = delete;
+        // Casters live for the duration of the call, which runs with the GIL held around this destructor.
+        ~type_caster()
+        {
+            if (holds_view) {
+                PyBuffer_Release(&view);
+            }
+        }
+
+        bool from_python(handle src, uint8_t flags, cleanup_list* cleanup) noexcept
+        {
+            PyObject* object = src.ptr();
+            if (PyObject_CheckBuffer(object)) {
+                if (PyObject_GetBuffer(object, &view, PyBUF_C_CONTIGUOUS | PyBUF_FORMAT) == 0) {
+                    if (view.ndim == Rank && view.itemsize == static_cast<Py_ssize_t>(sizeof(T))
+                        && articulus_py::buffer_format_is<T>(view.format)) {
+                        holds_view = true;
+                        value.pointer = static_cast<const T*>(view.buf);
+                        for (int axis = 0; axis < Rank; ++axis) {
+                            value.extents[axis] = static_cast<std::size_t>(view.shape[axis]);
+                        }
+                        return true;
+                    }
+                    PyBuffer_Release(&view);
+                } else {
+                    PyErr_Clear(); // e.g. not contiguous: the fallback converts (copies) it
+                }
+            }
+            if (!fallback.from_python(src, flags, cleanup)) {
+                return false;
+            }
+            const auto& array = fallback.value;
+            value.pointer = array.data();
+            for (int axis = 0; axis < Rank; ++axis) {
+                value.extents[axis] = static_cast<std::size_t>(array.shape(axis));
+            }
+            return true;
+        }
+    };
+} // namespace nanobind::detail
+
+namespace articulus_py
+{
 } // namespace articulus_py

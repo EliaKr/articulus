@@ -260,19 +260,11 @@ namespace articulus_py
                 [](const Handle& self) { return real_array<T>(self.model.effort_limits()); })
             .def("inertia",
                 [](const Handle& self, int body) {
-                    if (body < 0 || body >= self.model.num_bodies()) {
-                        throw nb::index_error("body index out of range");
-                    }
-                    return self.model.inertia()[static_cast<std::size_t>(body)];
+                    return self.model.inertia().at(static_cast<std::size_t>(body)); // std::out_of_range -> IndexError
                 },
                 "body"_a)
             .def("joint_name",
-                [](const Handle& self, int body) {
-                    if (body < 0 || body >= self.model.num_bodies()) {
-                        throw nb::index_error("body index out of range");
-                    }
-                    return self.model.joint_info(body).name;
-                },
+                [](const Handle& self, int body) { return self.model.joint_info(body).name; },
                 "body"_a)
             .def(
                 "mimic_joints",

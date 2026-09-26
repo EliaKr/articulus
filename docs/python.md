@@ -26,8 +26,19 @@ With CUDA available, add `-DARTICULUS_BUILD_CUDA=ON` (or `-Ccmake.define.ARTICUL
 the `articulus._cuda` extension; a package built without it has `articulus.cuda = None`.
 
 The package files are copied next to the extension at configure time, so re-run CMake after editing
-`python/articulus/*.py`. The module is built with the library's runtime input validation **on**: Python callers pass
-arbitrary data, so wrong sizes and non-finite parameters raise instead of reading out of bounds.
+`python/articulus/*.py`.
+
+**The bindings do no checking of their own.** They behave exactly like the C++ API: array sizes, shapes, body and frame
+indices and workspace/model pairing are the caller's responsibility, and a wrong one is undefined behaviour, as it is
+in C++ (an array too short for the model is read out of bounds). What remains is the conversion of the arguments: numpy
+arrays of the model's dtype (other dtypes are converted, lists are rejected with `TypeError`), and the C++ library's own
+errors, which are mapped to exceptions. The library's optional runtime validation follows the project option
+`ARTICULUS_ENABLE_RUNTIME_VALIDATION`, off by default as in C++ builds; turn it on for debugging with
+`-Ccmake.define.ARTICULUS_ENABLE_RUNTIME_VALIDATION=ON` (pip) or `-DARTICULUS_ENABLE_RUNTIME_VALIDATION=ON`
+(CMake). It then catches, among others, a workspace of another model, non-finite parameters, an uncomputed cached
+state (`RuntimeError`) and a non-positive ABA inertia; `arti.has_runtime_validation` tells which build you have (the
+tests that need it are skipped without it). It does not make undersized arrays safe: the library only receives
+pointers.
 
 ## A tour
 
@@ -85,7 +96,7 @@ coordinates (`nq`, `nv` and every array exclude it); its columns are folded onto
 | Reference frames | `ReferenceFrame.LOCAL` (target axes and origin), `LOCAL_WORLD_ALIGNED` (world axes, target origin), `WORLD` (world axes and origin). |
 | Configuration vs tangent | `q` has `nq` entries (quaternions for SO(3)/SE(3)); `v`, `a`, `tau` and every derivative use the tangent, `nv` entries. Use `integrate` / `difference`, never `q + dq`. |
 | External forces | `(num_bodies, 6)`, moment then force, in each body's frame (the universe included). |
-| Errors | `ValueError` for bad sizes and arguments, `IndexError` for bad indices, `RuntimeError` for state errors (a second root, a non-positive ABA inertia, ...). |
+| Errors | The C++ library's exceptions: `ValueError` for invalid arguments (e.g. a malformed model), `IndexError` for `std::out_of_range`, `RuntimeError` for state errors (a second root, ...). Sizes and indices of the arrays passed to algorithms are not checked (see above). |
 | Fixed universe | Body 0 carries no mass in `total_mass`/`center_of_mass`; mass welded to it by fixed joints is not part of the moving robot (merge fixed joints when comparing with other libraries). |
 
 ## Workspaces and threads
@@ -131,7 +142,7 @@ arti.compute_jacobians_time_derivative(model, q, v, workspace=ws)
 The two `compute_*` functions build caches; the cached-state queries work without them (they then assemble
 from the poses and velocities), but with them each query only applies its target-dependent part, which is what
 pays off when many targets (every foot of a legged robot) are queried for one state. Rules, as in C++: a query on a
-workspace that lacks the state it needs raises `RuntimeError` (the derivatives need velocities, poses alone are not
+workspace that lacks the state it needs raises `RuntimeError` in a build with runtime validation (the derivatives need velocities, poses alone are not
 enough); recomputing the poses, velocities or accelerations invalidates the caches; `Workspace` exposes
 `has_body_poses`, `has_body_velocities`, `has_body_accelerations`, `has_jacobians` and `has_jacobian_rates` to inspect
 what it holds. `articulus.batch` has the same functions on a `BatchWorkspace`.
@@ -151,11 +162,11 @@ J = batch.frame_jacobian(ws, Q, foot)                             # (6, nv, batc
 **The batch is the last axis.** State arrays are `(dim, batch)`: `q` is `(nq, batch)`, `v`, `a` and `tau` are
 `(nv, batch)`. That is the library's own layout (coordinate-major, robot-fastest, so that one SIMD pack holds one
 coordinate of several robots), which makes the arrays C-contiguous and lets the bindings read inputs in place and
-return outputs as views of the library's buffers, with no packing or unpacking. (A robot-major `(batch, dim)` layout
+return outputs as zero-copy views of freshly allocated buffers (each call returns a new array), with no packing or unpacking. (A robot-major `(batch, dim)` layout
 would read more naturally, but every call would copy every input and output; for cheap algorithms that copy was
 as expensive as the algorithm itself. Use `Q = np.stack(qs, axis=1)` to build a batch, and `Q[:, i]` for robot `i`.)
 An array in another layout, such as a transposed `(batch, nq)` one, is a strided view: it is converted with a copy,
-and a wrong shape raises `ValueError` saying that the batch is the last axis.
+and the shape is not checked (the batch is the last axis).
 
 Outputs follow the same rule: matrices are `(n, n, batch)`, Jacobians `(rows, cols, batch)` (strided views),
 poses `(num_bodies, 4, 4, batch)` (converted from the library's pose structs, so this one is a copy), spatial
@@ -206,7 +217,7 @@ and the forward dynamics. Algorithms are asynchronous; `download=True` (the defa
 `download=False` returns `None` and leaves it on the device for the `batch.download_*` methods
 (`download_tau`, `download_accelerations`, `download_mass_matrix`, `download_jacobian`, `download_body_poses`, the
 center-of-mass ones, ...), and `cu.synchronize()` waits explicitly. Fetching a result that was not computed, or was
-invalidated by an upload, raises `RuntimeError`. Body and frame indices are checked (`IndexError`).
+invalidated by an upload, raises `RuntimeError`. Body and frame indices are not checked.
 
 `DeviceModel` is a snapshot of the model at construction. `Batch(..., threads_per_block=0)` chooses the block size by
 occupancy (`0`) or uses the given one. `cu.device_count()` and `cu.is_available()` report the devices. Not exposed yet:
@@ -231,16 +242,66 @@ step is fine. The `examples/python` programs use it through `--viewer` ([example
 
 ## Cost
 
-Measured on the i7-10700K used for the benchmarks (Go2 with a floating base, 18 DoF, one call from Python):
-`rnea` 2.5 µs with `out=` (2.9 µs without), `crba` 2.5 µs, `body_jacobian` 1.4 µs, `center_of_mass` 1.5 µs,
-`aba` 7 µs. That is the C++ algorithm plus about 1-1.5 µs of argument handling and validation, so the scalar calls
-are worth using for a few robots or for prototyping, and the batch calls are the way to evaluate many: 256 Go2
-robots take 235 µs for `rnea` (0.9 µs per robot), 407 µs for `crba` (1.6 µs), 88 µs for `body_jacobian` (0.34 µs),
-110 µs for `center_of_mass` (0.43 µs) and 70 µs for a cached Jacobian derivative (0.27 µs per robot); forward
-kinematics is 1.1 µs per robot because the poses are converted to 4x4 matrices. Use the C++ API directly when the
-last factor of two matters.
+Measured on the i7-10700K used for the benchmarks (Go2 with a floating base, 18 DoF), one call from Python
+without `out=`: `rnea` 1.4 µs, `crba` 1.5 µs, `frame_jacobian` 0.9 µs, `center_of_mass` 1.0 µs, `aba` 3.5 µs. That is the
+C++ algorithm plus a fixed cost per call of about 0.4-0.7 µs, so the
+scalar calls are worth using for a few robots or for prototyping, and the batch calls are the way to evaluate many: 256
+Go2 robots take 88 µs for `rnea` (0.34 µs per robot), 250 µs for `crba` (0.98 µs), 64 µs for `body_jacobian`
+(0.25 µs), 47 µs for `center_of_mass` (0.19 µs) and 55 µs for a cached Jacobian derivative (0.22 µs per robot);
+forward kinematics is 0.49 µs per robot because the poses are converted to 4x4 matrices. Use the C++ API directly when
+the last factor of two matters.
 
-On the RTX 3080, 4096 Go2 robots from Python take 171 µs for `rnea` on the device (42 ns per robot) and 363 µs when the
+Where the time goes, per call, against the C++ API (same machine, both compiled `-O3 -march=native`, no runtime
+validation; Go2, one robot, results written with `out=` and an explicit `workspace=`; the batch rows are per robot for
+1024 robots, serial):
+
+| Operation | C++ | Python | Difference |
+|---|---|---|---|
+| `rnea` | 0.70 µs | 1.12 µs | +0.42 |
+| `crba` | 0.84 µs | 1.10 µs | +0.26 |
+| `aba` | 2.58 µs | 3.00 µs | +0.42 |
+| `frame_jacobian` | 0.25 µs | 0.51 µs | +0.26 |
+| `center_of_mass` | 0.35 µs | 1.01 µs | +0.66 |
+| batch `rnea` (per robot) | 0.350 µs | 0.339 µs | -3 % |
+| batch `aba` | 1.175 µs | 1.171 µs | 0 % |
+| batch `crba` | 1.151 µs | 1.164 µs | +1 % |
+| batch `frame_jacobian` | 0.285 µs | 0.307 µs | +8 % |
+
+The difference of a scalar call is a constant, not proportional to the algorithm. A bare call costs 0.07 µs, and each
+array argument about 0.1 µs: a C-contiguous array of the model's dtype (which is what numpy gives you) is read in place
+through the buffer protocol, and only other dtypes, strided views and the like go through nanobind's slower conversion
+(which copies them). This is one shared conversion (`FastIn` and its type caster in `python/src/common.hpp`) used by
+every scalar, SIMD and CUDA function, and the same fast path reads a writable `out=` buffer. Omitting `out=` costs
+another 0.3 µs, the creation of the returned numpy array. For a batch the fixed cost (about 3 µs per call) is spread
+over the robots, so it disappears: the batch algorithms run at the C++ speed.
+
+History of the gap, for the record: the extension used to be compiled with `-Os` (nanobind appends it to Release
+builds), which made the algorithms themselves 1.5-3x slower (`NOMINSIZE` in `python/CMakeLists.txt` turns it off), and
+it forced the library's runtime validation on and checked every array size a second time, which cost another 0.1-0.2 µs
+per scalar call; before the buffer-protocol fast path every array argument cost about 0.2 µs.
+
+CUDA, kernels only (RTX 3080, 16384 Go2 robots, one launch as part of 20 back-to-back launches followed by one
+synchronization, `download=False`, so no transfers and no allocation), C++ against Python:
+
+| Algorithm | C++ | Python | Per robot |
+|---|---|---|---|
+| `rnea` | 431 µs | 424 µs | 26 ns |
+| `aba` | 1857 µs | 1855 µs | 113 ns |
+| `crba` | 627 µs | 625 µs | 38 ns |
+| `frame_jacobian` | 132 µs | 131 µs | 8 ns |
+| `center_of_mass` | 34.8 µs | 34.9 µs | 2.1 ns |
+| `forward_kinematics` | 146 µs | 145 µs | 9 ns |
+| `rnea_derivatives` | 4435 µs | 4443 µs | 271 ns |
+| `aba_derivatives` | 8751 µs | 8772 µs | 534 ns |
+
+The device time is the same in both languages, as it must be: the kernels are the same code. What differs is the host
+cost of issuing a launch, measured with 200 back-to-back launches: about 1.3 µs in C++ and 1.6-1.8 µs from Python
+(1.5-1.7 µs with `release_gil=False`), so Python launches cost about 0.4 µs more. That only matters when the kernel itself
+takes about that long: at 256 robots `center_of_mass` takes 6.4 µs of device time, still larger than either launch cost.
+Releasing the GIL costs about 0.1-0.2 µs per launch.
+
+Including transfers (the first version of this section, which times whole calls with their host allocations, so treat it as
+indicative), 4096 Go2 robots from Python take 151 µs for `rnea` on the device (37 ns per robot) and 363 µs when the
 result is downloaded (89 ns per robot), 722 µs for `aba` with the download, 2.6 ms for `crba` with the download (the
 download of 324 matrix entries per robot dominates), and 347 µs to upload `q`, `v` and `a`. Transfers therefore
 matter more than the kernels: upload once, chain algorithms with `download=False`, and download only what you need.

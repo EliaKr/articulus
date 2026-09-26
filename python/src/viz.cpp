@@ -66,15 +66,13 @@ namespace articulus_py
             .def(
                 "update",
                 [](PyViewer& self, const In1<double>& q) {
-                    require(q.size() == self.nq, "q must have nq entries");
                     self.viewer.update(q.data());
                 },
                 "q"_a, "Show the configuration q (nq entries).")
             .def(
                 "update_poses",
                 [](PyViewer& self, const Poses& poses) {
-                    require(poses.shape(0) == self.bodies && poses.shape(1) == 4 && poses.shape(2) == 4,
-                        "poses must have shape (num_bodies, 4, 4)");
+                    require(poses.shape(1) == 4 && poses.shape(2) == 4, "poses must have shape (n, 4, 4)");
                     std::vector<articulus::SE3<double>> values(poses.shape(0));
                     for (std::size_t i = 0; i < values.size(); ++i) {
                         const double* p = poses.data() + 16 * i;

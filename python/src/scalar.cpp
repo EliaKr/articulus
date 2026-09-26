@@ -17,15 +17,6 @@ namespace articulus_py
         template <class T> using Model = PyModel<T>;
         template <class T> using Workspace = PyWorkspace<T>;
 
-        template <class T> void check_q(const Model<T>& m, const In1<T>& q)
-        {
-            check_size(q, static_cast<std::size_t>(m.model.nq()), "q");
-        }
-        template <class T> void check_v(const Model<T>& m, const In1<T>& v, const char* name = "v")
-        {
-            check_size(v, static_cast<std::size_t>(m.model.nv()), name);
-        }
-
         template <class T> std::size_t bodies(const Model<T>& m)
         {
             return static_cast<std::size_t>(m.model.num_bodies());
@@ -39,25 +30,19 @@ namespace articulus_py
             return static_cast<std::size_t>(m.model.nv());
         }
 
-        // One body-local wrench (moment; force) per body, or none.
+        // One body-local wrench (moment; force) per body, or none. The array's rows are laid out exactly as
+        // SpatialForce<T> (torque then force, 6 contiguous scalars), so it is used in place.
         template <class T> struct ExternalForces
         {
-            std::vector<articulus::SpatialForce<T>> values;
+            static_assert(sizeof(articulus::SpatialForce<T>) == 6 * sizeof(T),
+                "SpatialForce must be six contiguous scalars");
             const articulus::SpatialForce<T>* data { nullptr };
 
-            ExternalForces(const Model<T>& m, const std::optional<In2<T>>& array)
+            ExternalForces(const Model<T>&, const std::optional<In2<T>>& array)
             {
-                if (!array) {
-                    return;
+                if (array) {
+                    data = reinterpret_cast<const articulus::SpatialForce<T>*>(array->data());
                 }
-                require(array->shape(0) == bodies(m) && array->shape(1) == 6,
-                    "external_forces must have shape (num_bodies, 6): moment then force per body");
-                values.resize(bodies(m));
-                for (std::size_t body = 0; body < values.size(); ++body) {
-                    const T* row = array->data() + 6 * body;
-                    values[body] = { { row[0], row[1], row[2] }, { row[3], row[4], row[5] } };
-                }
-                data = values.data();
             }
         };
 
@@ -134,7 +119,6 @@ namespace articulus_py
             m.def(
                 "is_configuration_valid",
                 [](Handle& h, const In1<T>& q, std::optional<T> tolerance) {
-                    check_q(h, q);
                     return tolerance ? articulus::is_configuration_valid(h.model, q.data(), *tolerance)
                                      : articulus::is_configuration_valid(h.model, q.data());
                 },
@@ -144,8 +128,6 @@ namespace articulus_py
             m.def(
                 "integrate",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, T dt, const nb::object& out) {
-                    check_q(h, q);
-                    check_v(h, v);
                     auto next = vector_output<T>(out, static_cast<std::size_t>(h.model.nq()));
                     articulus::integrate(h.model, q.data(), v.data(), dt, next.data);
                     return next.object;
@@ -155,8 +137,6 @@ namespace articulus_py
             m.def(
                 "interpolate",
                 [](Handle& h, const In1<T>& q0, const In1<T>& q1, T t, const nb::object& out) {
-                    check_q(h, q0);
-                    check_size(q1, static_cast<std::size_t>(h.model.nq()), "q1");
                     auto result = vector_output<T>(out, static_cast<std::size_t>(h.model.nq()));
                     articulus::interpolate(h.model, q0.data(), q1.data(), t, result.data);
                     return result.object;
@@ -166,8 +146,6 @@ namespace articulus_py
             m.def(
                 "difference",
                 [](Handle& h, const In1<T>& q0, const In1<T>& q1, const nb::object& out) {
-                    check_q(h, q0);
-                    check_size(q1, static_cast<std::size_t>(h.model.nq()), "q1");
                     auto v = vector_output<T>(out, nv(h));
                     articulus::difference(h.model, q0.data(), q1.data(), v.data);
                     return v.object;
@@ -177,8 +155,6 @@ namespace articulus_py
             m.def(
                 "distance",
                 [](Handle& h, const In1<T>& q0, const In1<T>& q1) {
-                    check_q(h, q0);
-                    check_size(q1, static_cast<std::size_t>(h.model.nq()), "q1");
                     return articulus::distance(h.model, q0.data(), q1.data());
                 },
                 "model"_a, "q0"_a, "q1"_a, "The geodesic distance between two configurations.");
@@ -187,7 +163,6 @@ namespace articulus_py
             m.def(
                 "forward_kinematics",
                 [](Handle& h, const In1<T>& q, W* workspace, const nb::object& out) {
-                    check_q(h, q);
                     std::vector<articulus::SE3<T>> poses(bodies(h));
                     articulus::forward_kinematics(
                         h.model, pick_workspace(h, workspace), q.data(), poses.data());
@@ -198,7 +173,6 @@ namespace articulus_py
             m.def(
                 "forward_frame_kinematics",
                 [](Handle& h, const In1<T>& q, W* workspace) {
-                    check_q(h, q);
                     std::vector<articulus::SE3<T>> body_poses(bodies(h)), frame_poses(frames(h));
                     articulus::forward_frame_kinematics(h.model, pick_workspace(h, workspace),
                         q.data(), body_poses.data(), frame_poses.data());
@@ -211,8 +185,6 @@ namespace articulus_py
                 "forward_velocities",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, ReferenceFrame reference,
                     W* workspace, const nb::object& out) {
-                    check_q(h, q);
-                    check_v(h, v);
                     std::vector<articulus::SpatialMotion<T>> motions(bodies(h));
                     articulus::forward_velocities(h.model, pick_workspace(h, workspace), q.data(),
                         v.data(), motions.data(), reference);
@@ -225,9 +197,6 @@ namespace articulus_py
                 "forward_accelerations",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
                     ReferenceFrame reference, W* workspace, const nb::object& out) {
-                    check_q(h, q);
-                    check_v(h, v);
-                    check_v(h, a, "a");
                     std::vector<articulus::SpatialMotion<T>> motions(bodies(h));
                     articulus::forward_accelerations(h.model, pick_workspace(h, workspace),
                         q.data(), v.data(), a.data(), motions.data(), reference);
@@ -241,8 +210,6 @@ namespace articulus_py
                 "forward_frame_velocities",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, ReferenceFrame reference,
                     W* workspace) {
-                    check_q(h, q);
-                    check_v(h, v);
                     std::vector<articulus::SpatialMotion<T>> body_motions(bodies(h)),
                         frame_motions(frames(h));
                     articulus::forward_frame_velocities(h.model, pick_workspace(h, workspace),
@@ -257,9 +224,6 @@ namespace articulus_py
                 "forward_frame_accelerations",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
                     ReferenceFrame reference, W* workspace) {
-                    check_q(h, q);
-                    check_v(h, v);
-                    check_v(h, a, "a");
                     std::vector<articulus::SpatialMotion<T>> body_motions(bodies(h)),
                         frame_motions(frames(h));
                     articulus::forward_frame_accelerations(h.model, pick_workspace(h, workspace),
@@ -278,7 +242,6 @@ namespace articulus_py
                 "body_jacobian",
                 [](Handle& h, const In1<T>& q, int body, ReferenceFrame reference, W* workspace,
                     const nb::object& out) {
-                    check_q(h, q);
                     auto jacobian = jacobian_output<T>(out, 6, nv(h));
                     articulus::body_jacobian(h.model, pick_workspace(h, workspace), q.data(), body,
                         jacobian.data, reference);
@@ -291,7 +254,6 @@ namespace articulus_py
                 "frame_jacobian",
                 [](Handle& h, const In1<T>& q, int frame, ReferenceFrame reference, W* workspace,
                     const nb::object& out) {
-                    check_q(h, q);
                     auto jacobian = jacobian_output<T>(out, 6, nv(h));
                     articulus::frame_jacobian(h.model, pick_workspace(h, workspace), q.data(), frame,
                         jacobian.data, reference);
@@ -303,8 +265,6 @@ namespace articulus_py
                 "body_jacobian_time_derivative",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, int body, ReferenceFrame reference,
                     W* workspace, const nb::object& out) {
-                    check_q(h, q);
-                    check_v(h, v);
                     auto jacobian = jacobian_output<T>(out, 6, nv(h));
                     articulus::body_jacobian_time_derivative(h.model, pick_workspace(h, workspace),
                         q.data(), v.data(), body, jacobian.data, reference);
@@ -317,8 +277,6 @@ namespace articulus_py
                 "frame_jacobian_time_derivative",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, int frame,
                     ReferenceFrame reference, W* workspace, const nb::object& out) {
-                    check_q(h, q);
-                    check_v(h, v);
                     auto jacobian = jacobian_output<T>(out, 6, nv(h));
                     articulus::frame_jacobian_time_derivative(h.model,
                         pick_workspace(h, workspace), q.data(), v.data(), frame, jacobian.data,
@@ -336,7 +294,6 @@ namespace articulus_py
                 "center_of_mass",
                 [](Handle& h, const In1<T>& q, const std::optional<In1<T>>& v,
                     const std::optional<In1<T>>& a, W* workspace) -> nb::object {
-                    check_q(h, q);
                     require(!a || v, "center_of_mass needs v when a is given");
                     articulus::Workspace<T>& ws = pick_workspace(h, workspace);
                     articulus::Vec3<T> com, vcom, acom;
@@ -352,12 +309,10 @@ namespace articulus_py
                         articulus::center_of_mass(h.model, ws, q.data(), &com);
                         return vec(com);
                     }
-                    check_v(h, *v);
                     if (!a) {
                         articulus::center_of_mass(h.model, ws, q.data(), v->data(), &com, &vcom);
                         return nb::make_tuple(vec(com), vec(vcom));
                     }
-                    check_v(h, *a, "a");
                     articulus::center_of_mass(
                         h.model, ws, q.data(), v->data(), a->data(), &com, &vcom, &acom);
                     return nb::make_tuple(vec(com), vec(vcom), vec(acom));
@@ -368,7 +323,6 @@ namespace articulus_py
             m.def(
                 "center_of_mass_jacobian",
                 [](Handle& h, const In1<T>& q, W* workspace, const nb::object& out) {
-                    check_q(h, q);
                     auto jacobian = jacobian_output<T>(out, 3, nv(h));
                     articulus::center_of_mass_jacobian(
                         h.model, pick_workspace(h, workspace), q.data(), jacobian.data);
@@ -380,8 +334,6 @@ namespace articulus_py
                 "center_of_mass_jacobian_time_derivative",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, W* workspace,
                     const nb::object& out) {
-                    check_q(h, q);
-                    check_v(h, v);
                     auto jacobian = jacobian_output<T>(out, 3, nv(h));
                     articulus::center_of_mass_jacobian_time_derivative(h.model,
                         pick_workspace(h, workspace), q.data(), v.data(), jacobian.data);
@@ -399,7 +351,6 @@ namespace articulus_py
             m.def(
                 "compute_jacobians",
                 [](Handle& h, const In1<T>& q, W* workspace) {
-                    check_q(h, q);
                     articulus::compute_jacobians(h.model, pick_workspace(h, workspace), q.data());
                 },
                 "model"_a, "q"_a, nb::kw_only(), "workspace"_a = none,
@@ -447,8 +398,6 @@ namespace articulus_py
             m.def(
                 "compute_jacobians_time_derivative",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, W* workspace) {
-                    check_q(h, q);
-                    check_v(h, v);
                     articulus::compute_jacobians_time_derivative(
                         h.model, pick_workspace(h, workspace), q.data(), v.data());
                 },
@@ -503,9 +452,6 @@ namespace articulus_py
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
                     const std::optional<In2<T>>& external_forces, W* workspace,
                     const nb::object& out) {
-                    check_q(h, q);
-                    check_v(h, v);
-                    check_v(h, a, "a");
                     ExternalForces<T> external(h, external_forces);
                     auto tau = vector_output<T>(out, nv(h));
                     articulus::rnea(h.model, pick_workspace(h, workspace), q.data(), v.data(),
@@ -521,9 +467,6 @@ namespace articulus_py
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& tau,
                     const std::optional<In2<T>>& external_forces, W* workspace,
                     const nb::object& out) {
-                    check_q(h, q);
-                    check_v(h, v);
-                    check_v(h, tau, "tau");
                     ExternalForces<T> external(h, external_forces);
                     auto a = vector_output<T>(out, nv(h));
                     articulus::aba(h.model, pick_workspace(h, workspace), q.data(), v.data(),
@@ -537,7 +480,6 @@ namespace articulus_py
             m.def(
                 "crba",
                 [](Handle& h, const In1<T>& q, W* workspace, const nb::object& out) {
-                    check_q(h, q);
                     auto mass = matrix_output<T>(out, nv(h), nv(h));
                     articulus::crba(h.model, pick_workspace(h, workspace), q.data(), mass.data);
                     return mass.object;
@@ -547,7 +489,6 @@ namespace articulus_py
             m.def(
                 "mass_matrix_inverse",
                 [](Handle& h, const In1<T>& q, W* workspace, const nb::object& out) {
-                    check_q(h, q);
                     auto inverse = matrix_output<T>(out, nv(h), nv(h));
                     articulus::mass_matrix_inverse(
                         h.model, pick_workspace(h, workspace), q.data(), inverse.data);
@@ -559,9 +500,6 @@ namespace articulus_py
                 "rnea_derivatives",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
                     const std::optional<In2<T>>& external_forces, W* workspace) {
-                    check_q(h, q);
-                    check_v(h, v);
-                    check_v(h, a, "a");
                     ExternalForces<T> external(h, external_forces);
                     auto dq = matrix_output<T>(nb::none(), nv(h), nv(h));
                     auto dv = matrix_output<T>(nb::none(), nv(h), nv(h));
@@ -578,9 +516,6 @@ namespace articulus_py
                 "aba_derivatives",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& tau,
                     const std::optional<In2<T>>& external_forces, W* workspace) {
-                    check_q(h, q);
-                    check_v(h, v);
-                    check_v(h, tau, "tau");
                     ExternalForces<T> external(h, external_forces);
                     auto dq = matrix_output<T>(nb::none(), nv(h), nv(h));
                     auto dv = matrix_output<T>(nb::none(), nv(h), nv(h));

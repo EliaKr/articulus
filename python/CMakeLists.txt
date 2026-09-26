@@ -14,16 +14,19 @@ if(NOT nanobind_DIR)
 endif()
 find_package(nanobind CONFIG REQUIRED)
 
+# NOMINSIZE: nanobind otherwise appends -Os to Release builds, which made the algorithms run 1.5-3x slower
+# than the same code compiled by C++ (-O3); the library is the point of this module, not a small binary.
 nanobind_add_module(_core
     NB_STATIC
+    NOMINSIZE NOSTRIP
     src/module.cpp
     src/model.cpp
     src/urdf.cpp
     src/scalar.cpp
     src/simd.cpp)
 target_link_libraries(_core PRIVATE articulus)
-# Python callers pass arbitrary data: keep the library's input validation on.
-target_compile_definitions(_core PRIVATE ARTICULUS_ENABLE_RUNTIME_VALIDATION=1)
+# No extra checking: the bindings behave like the C++ API (the library's runtime validation follows the
+# project option ARTICULUS_ENABLE_RUNTIME_VALIDATION, off by default, exactly as in C++ builds).
 if(TARGET articulus_urdf)
     target_link_libraries(_core PRIVATE articulus_urdf)
     target_compile_definitions(_core PRIVATE ARTICULUS_PYTHON_HAS_URDF=1)
@@ -38,25 +41,11 @@ foreach(_file IN LISTS _articulus_python_files)
     configure_file("${_file}" "${CMAKE_CURRENT_BINARY_DIR}/articulus/${_name}" COPYONLY)
 endforeach()
 
-# The CUDA extension (`articulus._cuda`): built when the CUDA backend is enabled. It links a copy of the
-# CUDA backend compiled with runtime validation (Python callers pass arbitrary data) and shares the Model
-# type with `_core` through nanobind's type registry.
+# The CUDA extension (`articulus._cuda`): built when the CUDA backend is enabled; it links that backend and
+# shares the Model type with `_core` through nanobind's type registry.
 if(ARTICULUS_BUILD_CUDA AND TARGET articulus_cuda)
-    set(_python_cuda_sources ${_articulus_cuda_sources})
-    list(TRANSFORM _python_cuda_sources PREPEND "${PROJECT_SOURCE_DIR}/")
-    add_library(articulus_python_cuda_backend STATIC ${_python_cuda_sources})
-    target_compile_features(articulus_python_cuda_backend PUBLIC cxx_std_17)
-    set_target_properties(articulus_python_cuda_backend PROPERTIES
-        CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON POSITION_INDEPENDENT_CODE ON)
-    target_compile_options(articulus_python_cuda_backend PUBLIC
-        $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
-    target_compile_definitions(articulus_python_cuda_backend PRIVATE
-        ARTICULUS_ENABLE_RUNTIME_VALIDATION=1)
-    target_link_libraries(articulus_python_cuda_backend PUBLIC articulus CUDA::cudart)
-
-    nanobind_add_module(_cuda NB_STATIC src/cuda.cpp)
-    target_link_libraries(_cuda PRIVATE articulus_python_cuda_backend)
-    target_compile_definitions(_cuda PRIVATE ARTICULUS_ENABLE_RUNTIME_VALIDATION=1)
+    nanobind_add_module(_cuda NB_STATIC NOMINSIZE src/cuda.cpp)
+    target_link_libraries(_cuda PRIVATE articulus_cuda)
     set_target_properties(_cuda PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/articulus")
     install(TARGETS _cuda LIBRARY DESTINATION articulus)
@@ -67,7 +56,6 @@ endif()
 if(TARGET articulus_viewer)
     nanobind_add_module(_viz NB_STATIC src/viz.cpp)
     target_link_libraries(_viz PRIVATE articulus_viewer)
-    target_compile_definitions(_viz PRIVATE ARTICULUS_ENABLE_RUNTIME_VALIDATION=1)
     set_target_properties(_viz PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/articulus")
     configure_file("${PROJECT_SOURCE_DIR}/src/viz/frontend/viewer.html"

@@ -857,7 +857,7 @@ Each example exits non-zero when one of its own checks fails; CTest runs the C++
 - `10_visualize_robot` checks that the animated configuration stays valid and finite while the joint limits are
   applied.
 - `test_example_passes_its_own_checks` (pytest) runs the Python invocations (the CUDA one is skipped without a device); `test_viewer_runs_in_real_time_without_a_browser`
-  checks the pacing of `--viewer` without a tab, and `test_viewer_serves_its_page_and_validates_input` the
+  checks the pacing of `--viewer` without a tab, and `test_viewer_serves_its_page_and_converts_poses` the
   `articulus.viz.Viewer` binding (page served, `update` / `update_poses` size validation);
   `test_viewer_waits_until_a_tab_reports_its_meshes_loaded` drives the load handshake with a raw WebSocket tab
   and a GET of `/ready` (`wait_until_loaded` is false with no tab and while loading, true after the report).

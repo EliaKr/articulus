@@ -6,6 +6,7 @@ import subprocess
 import sys
 import time
 
+import numpy as np
 import pytest
 
 import articulus as arti
@@ -62,7 +63,7 @@ def test_viewer_runs_in_real_time_without_a_browser():
 
 
 @pytest.mark.skipif(arti.viz is None, reason="built without the viewer")
-def test_viewer_serves_its_page_and_validates_input(go2_path):
+def test_viewer_serves_its_page_and_converts_poses(go2_path):
     import urllib.request
 
     model = arti.load_urdf(go2_path)
@@ -72,9 +73,7 @@ def test_viewer_serves_its_page_and_validates_input(go2_path):
     viewer.update(arti.neutral(model))
     viewer.update_poses(arti.forward_kinematics(model, arti.neutral(model)))
     with pytest.raises(ValueError):
-        viewer.update(arti.neutral(model)[:-1])
-    with pytest.raises(ValueError):
-        viewer.update_poses(arti.forward_kinematics(model, arti.neutral(model))[:-1])
+        viewer.update_poses(np.zeros((model.num_bodies, 3, 3)))   # not 4x4 matrices
 
 
 @pytest.mark.skipif(arti.viz is None, reason="built without the viewer")

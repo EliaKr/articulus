@@ -19,6 +19,9 @@ NB_MODULE(_core, m)
         .value("LOCAL_WORLD_ALIGNED", articulus::ReferenceFrame::LocalWorldAligned)
         .value("WORLD", articulus::ReferenceFrame::World);
 
+    // Whether the library was built with its optional runtime input validation (ARTICULUS_ENABLE_RUNTIME_VALIDATION).
+    m.attr("has_runtime_validation") = static_cast<bool>(ARTICULUS_ENABLE_RUNTIME_VALIDATION);
+
     auto model64 = bind_model<double>(m, "");
     auto model32 = bind_model<float>(m, "32");
     bind_conversions(model64, model32);
