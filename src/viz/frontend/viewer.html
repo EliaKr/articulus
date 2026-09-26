@@ -10,10 +10,20 @@
     font: 12px/1.4 monospace; color: #c8ccd4; background: rgba(0,0,0,0.35);
     padding: 4px 8px; border-radius: 4px; pointer-events: none;
   }
+  #loading {
+    position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 12px;
+    background: #14161a; color: #c8ccd4; font: 14px/1.4 monospace;
+    transition: opacity 0.4s;
+  }
+  #loading.done { opacity: 0; pointer-events: none; }
+  #bar { width: min(320px, 70vw); height: 6px; background: #22252b; border-radius: 3px; overflow: hidden; }
+  #fill { height: 100%; width: 0; background: #7ea6ff; transition: width 0.15s; }
 </style>
 </head>
 <body>
 <div id="status">connecting...</div>
+<div id="loading"><div id="loading-text">connecting...</div><div id="bar"><div id="fill"></div></div></div>
 <script type="importmap">
 {
   "imports": {
@@ -30,6 +40,38 @@ import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { ColladaLoader } from "three/addons/loaders/ColladaLoader.js";
 
 const statusEl = document.getElementById("status");
+const loadingEl = document.getElementById("loading");
+const loadingText = document.getElementById("loading-text");
+const loadingFill = document.getElementById("fill");
+
+// Mesh loading progress. Every mesh counts once, whether it loads or fails; when all are done the overlay
+// fades out and the page tells the server (GET /ready), which is what lets a waiting simulation start.
+let meshesTotal = 0;
+let meshesDone = 0;
+let sceneId = 0;
+
+function showProgress() {
+  loadingText.textContent = meshesTotal === 0
+    ? "building scene..." : `loading meshes ${meshesDone} / ${meshesTotal}`;
+  loadingFill.style.width = `${meshesTotal === 0 ? 0 : (100 * meshesDone) / meshesTotal}%`;
+}
+
+function meshFinished(id) {
+  if (id !== sceneId) {
+    return; // a mesh of a scene that has since been replaced
+  }
+  ++meshesDone;
+  showProgress();
+  if (meshesDone >= meshesTotal) {
+    finishLoading();
+  }
+}
+
+function finishLoading() {
+  loadingFill.style.width = "100%";
+  loadingEl.classList.add("done");
+  fetch("/ready", { cache: "no-store" }).catch(() => {});
+}
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(window.devicePixelRatio);
@@ -90,7 +132,7 @@ function materialFor(shape) {
   });
 }
 
-function addShape(group, shape) {
+function addShape(group, shape, id) {
   const holder = new THREE.Group();
   applyOrigin(holder, shape.origin);
   group.add(holder);
@@ -124,10 +166,12 @@ function addShape(group, shape) {
     const onLoaded = (object3d) => {
       object3d.scale.multiply(new THREE.Vector3(shape.scale[0], shape.scale[1], shape.scale[2]));
       holder.add(object3d);
+      meshFinished(id);
     };
     const onError = (error) => {
       console.warn("articulus viewer: could not load mesh", shape.url, error);
       holder.add(new THREE.AxesHelper(0.05));
+      meshFinished(id);
     };
     if (extension === "glb" || extension === "gltf") {
       gltfLoader.load(shape.url, (gltf) => onLoaded(gltf.scene), undefined, onError);
@@ -162,6 +206,16 @@ function buildScene(message) {
   for (const group of bodyGroups) {
     scene.remove(group);
   }
+  const id = ++sceneId;
+  meshesTotal = 0;
+  meshesDone = 0;
+  for (const body of message.bodies) {
+    for (const shape of body.shapes) {
+      meshesTotal += shape.kind === "mesh" ? 1 : 0;
+    }
+  }
+  loadingEl.classList.remove("done");
+  showProgress();
   bodyGroups = message.bodies.map((body) => {
     const group = new THREE.Group();
     group.name = body.name;
@@ -169,13 +223,16 @@ function buildScene(message) {
       addPlaceholderAxes(group);
     } else {
       for (const shape of body.shapes) {
-        addShape(group, shape);
+        addShape(group, shape, id);
       }
     }
     scene.add(group);
     return group;
   });
   statusEl.textContent = `connected - ${bodyGroups.length} bodies`;
+  if (meshesTotal === 0) {
+    finishLoading();
+  }
 }
 
 function applyFrame(message) {

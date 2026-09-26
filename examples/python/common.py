@@ -73,6 +73,10 @@ class Display:
         deadline = time.monotonic() + args.wait
         while self.viewer.connected_clients == 0 and time.monotonic() < deadline:
             time.sleep(0.05)
+        if self.viewer.connected_clients > 0:   # stall until the page has loaded every mesh
+            print("Viewer: tab connected, waiting for its meshes to load...")
+            if not self.viewer.wait_until_loaded(60.0):
+                print("Viewer: the page did not finish loading; continuing")
         self.start = time.monotonic()
 
     @property

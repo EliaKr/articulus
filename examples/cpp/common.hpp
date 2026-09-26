@@ -181,6 +181,12 @@ namespace articulus::examples
             while (viewer_->connected_clients() == 0 && std::chrono::steady_clock::now() < deadline) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
             }
+            if (viewer_->connected_clients() > 0) { // stall until the page has loaded every mesh
+                std::cout << "Viewer: tab connected, waiting for its meshes to load...\n";
+                if (!viewer_->wait_until_loaded(60.0)) {
+                    std::cout << "Viewer: the page did not finish loading; continuing\n";
+                }
+            }
             start_ = std::chrono::steady_clock::now();
 #else
             (void)robot;

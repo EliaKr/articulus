@@ -5,6 +5,8 @@
 
 #include "net/ws_server.hpp"
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -13,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <sstream>
+#include <thread>
 #include <unordered_map>
 
 namespace articulus::viz
@@ -160,6 +163,8 @@ namespace articulus::viz
         Workspace<double> workspace;
         std::vector<SE3<double>> pose_buffer;
         fs::path mesh_root;
+        // Tabs that finished loading their meshes report it with a GET of /ready.
+        std::shared_ptr<std::atomic<int>> loaded { std::make_shared<std::atomic<int>>(0) };
         net::HttpWsServer server;
 
         Impl(const Model<double>& model_, std::vector<BodyVisuals> visuals,
@@ -169,7 +174,7 @@ namespace articulus::viz
             pose_buffer(static_cast<std::size_t>(model.num_bodies())),
             mesh_root(compute_mesh_root(visuals)),
             server(options.port, build_scene_message(model, visuals, mesh_root),
-                build_file_resolver(mesh_root, options.frontend_path))
+                build_file_resolver(mesh_root, options.frontend_path, loaded))
         { }
 
         // Component-wise common prefix (not a raw string prefix, so
@@ -210,7 +215,8 @@ namespace articulus::viz
             return root.value_or(fs::current_path());
         }
 
-        static net::StaticFileResolver build_file_resolver(fs::path mesh_root, const std::string& frontend_path)
+        static net::StaticFileResolver build_file_resolver(fs::path mesh_root, const std::string& frontend_path,
+            std::shared_ptr<std::atomic<int>> loaded)
         {
             auto frontend = read_file(
                 frontend_path.empty() ? frontend_html_path() : fs::path(frontend_path));
@@ -219,8 +225,14 @@ namespace articulus::viz
                                               "articulus viewer: could not find viewer.html"
                                               "</body></html>")));
             auto root = std::make_shared<MeshRoot>(MeshRoot { std::move(mesh_root) });
-            return [index_html, root](
+            return [index_html, root, loaded](
                        const std::string& path, std::string& body, std::string& content_type) {
+                if (path == "/ready") {
+                    ++*loaded;
+                    body = "ok";
+                    content_type = "text/plain";
+                    return true;
+                }
                 if (path == "/" || path == "/index.html") {
                     body = *index_html;
                     content_type = "text/html; charset=utf-8";
@@ -386,6 +398,25 @@ namespace articulus::viz
         }
         message += "]}";
         impl_->server.broadcast(message);
+    }
+
+    int Viewer::loaded_clients() const { return impl_->loaded->load(); }
+
+    bool Viewer::wait_until_loaded(double timeout_seconds) const
+    {
+        const auto deadline = std::chrono::steady_clock::now()
+            + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(timeout_seconds));
+        while (true) {
+            const int connected = impl_->server.connected_clients();
+            if (connected > 0 && impl_->loaded->load() >= connected) {
+                return true;
+            }
+            if (std::chrono::steady_clock::now() >= deadline) {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
     }
 
     int Viewer::port() const { return impl_->server.port(); }

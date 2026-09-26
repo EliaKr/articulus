@@ -223,6 +223,9 @@ print(viewer.url)                                        # open it in a browser;
 viewer.update(q)                                         # or viewer.update_poses(arti.forward_kinematics(model, q))
 ```
 
+While a tab loads the meshes it shows a progress bar and reports back when done: `viewer.loaded_clients` counts the
+tabs that finished, and `viewer.wait_until_loaded(timeout=60.0)` blocks (with the GIL released) until every connected tab
+has, so a simulation does not start before the robot is visible (it returns `False` on timeout or with no tab).
 Updates are dropped for slow tabs and cost nothing when no tab is connected, so calling `update` every simulation
 step is fine. The `examples/python` programs use it through `--viewer` ([examples.md](examples.md)).
 

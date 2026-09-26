@@ -87,6 +87,16 @@ namespace articulus_py
                 "poses"_a, "Show world poses (num_bodies, 4, 4), e.g. from forward_kinematics.")
             .def_prop_ro("port", [](PyViewer& self) { return self.viewer.port(); })
             .def_prop_ro("url", [](PyViewer& self) { return self.viewer.url(); })
+            .def_prop_ro("loaded_clients", [](PyViewer& self) { return self.viewer.loaded_clients(); },
+                "Tabs that have finished loading the meshes (the page shows a progress bar meanwhile).")
+            .def(
+                "wait_until_loaded",
+                [](PyViewer& self, double timeout) {
+                    nb::gil_scoped_release release;
+                    return self.viewer.wait_until_loaded(timeout);
+                },
+                "timeout"_a = 60.0,
+                "Block until every connected tab has loaded its meshes; False on timeout or when no tab is connected.")
             .def_prop_ro("connected_clients", [](PyViewer& self) { return self.viewer.connected_clients(); });
     }
 

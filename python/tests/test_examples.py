@@ -67,3 +67,28 @@ def test_viewer_serves_its_page_and_validates_input(go2_path):
         viewer.update(arti.neutral(model)[:-1])
     with pytest.raises(ValueError):
         viewer.update_poses(arti.forward_kinematics(model, arti.neutral(model))[:-1])
+
+
+@pytest.mark.skipif(arti.viz is None, reason="built without the viewer")
+def test_viewer_waits_until_a_tab_reports_its_meshes_loaded(go2_path):
+    """A tab connects (websocket), and the page later reports GET /ready when its meshes are loaded."""
+    import base64
+    import socket
+    import threading
+    import urllib.request
+
+    viewer = arti.viz.Viewer(arti.load_urdf(go2_path), go2_path, port=0)
+    assert not viewer.wait_until_loaded(0.2)            # no tab at all
+    key = base64.b64encode(os.urandom(16)).decode()
+    tab = socket.create_connection(("localhost", viewer.port))
+    tab.sendall((f"GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                 f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+    deadline = time.monotonic() + 5
+    while viewer.connected_clients == 0 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert viewer.connected_clients == 1 and viewer.loaded_clients == 0
+    assert not viewer.wait_until_loaded(0.2)            # connected but still loading
+    threading.Timer(0.3, lambda: urllib.request.urlopen(viewer.url + "ready").read()).start()
+    assert viewer.wait_until_loaded(5.0)
+    assert viewer.loaded_clients == 1
+    tab.close()

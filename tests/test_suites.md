@@ -853,4 +853,6 @@ Each example exits non-zero when one of its own checks fails; CTest runs the C++
   (including a push unknown to the controller) and the final error over all coordinates.
 - `test_example_passes_its_own_checks` (pytest) runs the nine Python invocations; `test_viewer_runs_in_real_time_without_a_browser`
   checks the pacing of `--viewer` without a tab, and `test_viewer_serves_its_page_and_validates_input` the
-  `articulus.viz.Viewer` binding (page served, `update` / `update_poses` size validation).
+  `articulus.viz.Viewer` binding (page served, `update` / `update_poses` size validation);
+  `test_viewer_waits_until_a_tab_reports_its_meshes_loaded` drives the load handshake with a raw WebSocket tab
+  and a GET of `/ready` (`wait_until_loaded` is false with no tab and while loading, true after the report).
