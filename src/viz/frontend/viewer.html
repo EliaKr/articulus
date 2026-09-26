@@ -19,11 +19,15 @@
   #loading.done { opacity: 0; pointer-events: none; }
   #bar { width: min(320px, 70vw); height: 6px; background: #22252b; border-radius: 3px; overflow: hidden; }
   #fill { height: 100%; width: 0; background: #7ea6ff; transition: width 0.15s; }
+  .logo { background: #fff; border-radius: 12px; display: block; }
+  #badge { position: fixed; top: 8px; right: 8px; z-index: 10; height: 48px; opacity: 0.9; pointer-events: none; }
+  #loading .logo { height: 110px; margin-bottom: 8px; }
 </style>
 </head>
 <body>
 <div id="status">connecting...</div>
-<div id="loading"><div id="loading-text">connecting...</div><div id="bar"><div id="fill"></div></div></div>
+<img id="badge" class="logo" src="/logo.png" alt="Articulus" onerror="this.remove()" />
+<div id="loading"><img class="logo" src="/logo.png" alt="" onerror="this.remove()" /><div id="loading-text">connecting...</div><div id="bar"><div id="fill"></div></div></div>
 <script type="importmap">
 {
   "imports": {

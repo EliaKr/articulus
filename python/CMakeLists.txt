@@ -72,8 +72,11 @@ if(TARGET articulus_viewer)
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/articulus")
     configure_file("${PROJECT_SOURCE_DIR}/src/viz/frontend/viewer.html"
         "${CMAKE_CURRENT_BINARY_DIR}/articulus/viewer.html" COPYONLY)
+    configure_file("${PROJECT_SOURCE_DIR}/src/viz/frontend/logo.png"
+        "${CMAKE_CURRENT_BINARY_DIR}/articulus/logo.png" COPYONLY)
     install(TARGETS _viz LIBRARY DESTINATION articulus)
-    install(FILES "${PROJECT_SOURCE_DIR}/src/viz/frontend/viewer.html" DESTINATION articulus)
+    install(FILES "${PROJECT_SOURCE_DIR}/src/viz/frontend/viewer.html"
+        "${PROJECT_SOURCE_DIR}/src/viz/frontend/logo.png" DESTINATION articulus)
 endif()
 
 # Type stubs (`_core.pyi`, and `batch`'s) for IDEs and type checkers.
