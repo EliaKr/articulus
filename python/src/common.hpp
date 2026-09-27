@@ -218,6 +218,27 @@ namespace articulus_py
             { static_cast<std::int64_t>(b * c), static_cast<std::int64_t>(c), 1 }));
     }
 
+    // numpy.empty(shape, dtype, order) with the module's functions cached (leaked on purpose: they must outlive
+    // interpreter finalization order problems).
+    template <class T> nb::object new_numpy_array(const std::vector<std::size_t>& shape, bool column_major)
+    {
+        static nb::object* empty = new nb::object(nb::module_::import_("numpy").attr("empty"));
+        static nb::object* dtype
+            = new nb::object(nb::module_::import_("numpy").attr(std::is_same_v<T, double> ? "float64" : "float32"));
+        static nb::object* c_order = new nb::object(nb::str("C"));
+        static nb::object* f_order = new nb::object(nb::str("F"));
+        nb::object dimensions = nb::steal(PyTuple_New(static_cast<Py_ssize_t>(shape.size())));
+        for (std::size_t axis = 0; axis < shape.size(); ++axis) {
+            PyTuple_SET_ITEM(dimensions.ptr(), static_cast<Py_ssize_t>(axis), PyLong_FromSize_t(shape[axis]));
+        }
+        PyObject* arguments[3] = { dimensions.ptr(), dtype->ptr(), (column_major ? f_order : c_order)->ptr() };
+        PyObject* result = PyObject_Vectorcall(empty->ptr(), arguments, 3, nullptr);
+        if (result == nullptr) {
+            throw nb::python_error();
+        }
+        return nb::steal(result);
+    }
+
     // An output array: the caller's `out=` buffer (checked) or a new one. `Array` fixes the layout
     // (Out1 / Out2C / Out2F / Out3C).
     template <class T, class Array> struct Output
@@ -246,15 +267,15 @@ namespace articulus_py
                 count *= extent;
             }
             if (out.is_none()) {
-                fresh = std::make_unique<Owned<T>>(count);
-                data = fresh->data();
-                if (shape.size() == 1) {
-                    object = make_vector(*fresh, shape[0]);
-                } else if (shape.size() == 2) {
-                    object = make_matrix(*fresh, shape[0], shape[1], column_major);
-                } else {
-                    object = make_tensor(*fresh, shape[0], shape[1], shape[2]);
+                // A new numpy array made by numpy.empty: cheaper than wrapping a C++ buffer (no capsule, no
+                // DLPack round trip). Its data pointer stays valid as long as `object` lives.
+                object = new_numpy_array<T>(shape, column_major);
+                Py_buffer raw;
+                if (PyObject_GetBuffer(object.ptr(), &raw, PyBUF_ANY_CONTIGUOUS) != 0) {
+                    throw nb::python_error(); // the Python error (set by the failed call) is propagated
                 }
+                data = static_cast<T*>(raw.buf);
+                PyBuffer_Release(&raw);
                 return;
             }
             // Fast path: a writable buffer that already has the right layout and dtype.

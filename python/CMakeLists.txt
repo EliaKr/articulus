@@ -18,7 +18,7 @@ find_package(nanobind CONFIG REQUIRED)
 # than the same code compiled by C++ (-O3); the library is the point of this module, not a small binary.
 nanobind_add_module(_core
     NB_STATIC
-    NOMINSIZE NOSTRIP
+    NOMINSIZE
     src/module.cpp
     src/model.cpp
     src/urdf.cpp

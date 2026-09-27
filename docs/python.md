@@ -243,7 +243,7 @@ step is fine. The `examples/python` programs use it through `--viewer` ([example
 ## Cost
 
 Measured on the i7-10700K used for the benchmarks (Go2 with a floating base, 18 DoF), one call from Python
-without `out=`: `rnea` 1.4 µs, `crba` 1.5 µs, `frame_jacobian` 0.9 µs, `center_of_mass` 1.0 µs, `aba` 3.5 µs. That is the
+without `out=`: `rnea` 1.3 µs, `crba` 1.2 µs, `frame_jacobian` 0.7 µs, `center_of_mass` 0.9 µs, `aba` 3.2 µs. That is the
 C++ algorithm plus a fixed cost per call of about 0.4-0.7 µs, so the
 scalar calls are worth using for a few robots or for prototyping, and the batch calls are the way to evaluate many: 256
 Go2 robots take 88 µs for `rnea` (0.34 µs per robot), 250 µs for `crba` (0.98 µs), 64 µs for `body_jacobian`
@@ -272,7 +272,7 @@ array argument about 0.1 µs: a C-contiguous array of the model's dtype (which i
 through the buffer protocol, and only other dtypes, strided views and the like go through nanobind's slower conversion
 (which copies them). This is one shared conversion (`FastIn` and its type caster in `python/src/common.hpp`) used by
 every scalar, SIMD and CUDA function, and the same fast path reads a writable `out=` buffer. Omitting `out=` costs
-another 0.3 µs, the creation of the returned numpy array. For a batch the fixed cost (about 3 µs per call) is spread
+another 0.12 µs, the creation of the returned numpy array (through `numpy.empty`; wrapping a C++ buffer cost 0.3 µs). For a batch the fixed cost (about 3 µs per call) is spread
 over the robots, so it disappears: the batch algorithms run at the C++ speed.
 
 History of the gap, for the record: the extension used to be compiled with `-Os` (nanobind appends it to Release
