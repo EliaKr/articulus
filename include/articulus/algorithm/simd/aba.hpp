@@ -28,6 +28,43 @@
 namespace articulus::simd
 {
 
+    namespace detail
+    {
+
+        // Dispatch on whether the model has mimic joints, matching the `_impl<HasMimic>`
+        // pattern used by rnea_pass/kinematics/jacobian: HasMimic = true runs the
+        // constraint-embedding recursion of algorithm/detail/core/aba_mimic.hpp, HasMimic =
+        // false the plain elimination.
+        template <bool HasMimic, class T, int Width>
+        void aba_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* v,
+            const T* tau, const SpatialForce<T>* external_forces, T* a,
+            const SpatialMotion<Pack<T, Width>>& root_acceleration)
+        {
+            if constexpr (HasMimic) {
+                // Constraint-embedding ABA (algorithm/detail/core/aba_mimic.hpp).
+                auto& storage = workspace.mimic_storage();
+                workspace.parallel_for(
+                    workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+                        DynamicsContext<T, Width, true> context { model, workspace, v, nullptr,
+                            packed_robot, external_forces, nullptr, tau, a };
+                        context.mimic_storage = &storage;
+                        context.slot = worker;
+                        articulus::detail::algorithm_core::forward_velocities(context);
+                        articulus::detail::algorithm_core::aba_clustered(
+                            context, root_acceleration);
+                    });
+            } else {
+                workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+                    DynamicsContext<T, Width> context { model, workspace, v, nullptr, packed_robot,
+                        external_forces, nullptr, tau, a };
+                    articulus::detail::algorithm_core::forward_velocities(context);
+                    articulus::detail::algorithm_core::aba(context, root_acceleration);
+                });
+            }
+        }
+
+    } // namespace detail
+
     // clang-format off
     /** @brief Compute forward dynamics for every independent batch environment. */
     // clang-format on
@@ -57,28 +94,13 @@ namespace articulus::simd
         const P gravity_x(model.gravity().x);
         const P gravity_y(model.gravity().y);
         const P gravity_z(model.gravity().z);
-        if (workspace.has_mimic()) {
-            // Constraint-embedding ABA (algorithm/detail/core/aba_mimic.hpp).
-            auto& storage = workspace.mimic_storage();
-            workspace.parallel_for(
-                workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-                    detail::DynamicsContext<T, Width, true> context { model, workspace, v, nullptr,
-                        packed_robot, external_forces, nullptr, tau, a };
-                    context.mimic_storage = &storage;
-                    context.slot = worker;
-                    articulus::detail::algorithm_core::forward_velocities(context);
-                    articulus::detail::algorithm_core::aba_clustered(
-                        context, SpatialMotion<P> { { }, { -gravity_x, -gravity_y, -gravity_z } });
-                });
-            return;
+        const SpatialMotion<P> root_acceleration { { }, { -gravity_x, -gravity_y, -gravity_z } };
+        if (model.num_mimic_joints() > 0) {
+            detail::aba_pass<true>(model, workspace, v, tau, external_forces, a, root_acceleration);
+        } else {
+            detail::aba_pass<false>(
+                model, workspace, v, tau, external_forces, a, root_acceleration);
         }
-        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-            detail::DynamicsContext<T, Width> context { model, workspace, v, nullptr, packed_robot,
-                external_forces, nullptr, tau, a };
-            articulus::detail::algorithm_core::forward_velocities(context);
-            articulus::detail::algorithm_core::aba(
-                context, SpatialMotion<P> { { }, { -gravity_x, -gravity_y, -gravity_z } });
-        });
     }
 
     // clang-format off

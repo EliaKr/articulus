@@ -24,6 +24,45 @@
 namespace articulus::simd
 {
 
+    namespace detail
+    {
+
+        // Dispatch on whether the model has mimic joints, matching the `_impl<HasMimic>`
+        // pattern used by rnea_pass/kinematics/jacobian: HasMimic = true runs the
+        // constraint-embedding recursion of algorithm/detail/core/mass_matrix_inverse_mimic.hpp,
+        // HasMimic = false the plain one.
+        template <bool HasMimic, class T, int Width, class Storage>
+        void mass_matrix_inverse_pass(
+            const Model<T>& model, Workspace<T, Width>& workspace, T* Minv, Storage& storage)
+        {
+            if constexpr (HasMimic) {
+                auto& clusters = workspace.mimic_storage();
+                workspace.parallel_for(
+                    workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+                        DynamicsContext<T, Width> context { model, workspace, nullptr, nullptr,
+                            packed_robot, nullptr, nullptr, nullptr, nullptr };
+                        context.storage = &storage;
+                        context.mimic_storage = &clusters;
+                        context.slot = worker;
+                        articulus::detail::algorithm_core::mass_matrix_inverse_clustered(
+                            context, Minv);
+                        context.poison_matrix(Minv);
+                    });
+            } else {
+                workspace.parallel_for(
+                    workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+                        DynamicsContext<T, Width> context { model, workspace, nullptr, nullptr,
+                            packed_robot, nullptr, nullptr, nullptr, nullptr };
+                        context.storage = &storage;
+                        context.slot = worker;
+                        articulus::detail::algorithm_core::mass_matrix_inverse(context, Minv);
+                        context.poison_matrix(Minv);
+                    });
+            }
+        }
+
+    } // namespace detail
+
     // Position-only, like the scalar backend: velocity, tau and external
     // forces never enter Minv.
     template <bool Validate, class T, int Width>
@@ -46,28 +85,11 @@ namespace articulus::simd
         detail::compute_dynamics_kinematics(model, workspace, q);
         auto& storage = workspace.minv_storage();
 
-        if (workspace.has_mimic()) {
-            auto& clusters = workspace.mimic_storage();
-            workspace.parallel_for(
-                workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-                    detail::DynamicsContext<T, Width> context { model, workspace, nullptr, nullptr,
-                        packed_robot, nullptr, nullptr, nullptr, nullptr };
-                    context.storage = &storage;
-                    context.mimic_storage = &clusters;
-                    context.slot = worker;
-                    articulus::detail::algorithm_core::mass_matrix_inverse_clustered(context, Minv);
-                    context.poison_matrix(Minv);
-                });
-            return;
+        if (model.num_mimic_joints() > 0) {
+            detail::mass_matrix_inverse_pass<true>(model, workspace, Minv, storage);
+        } else {
+            detail::mass_matrix_inverse_pass<false>(model, workspace, Minv, storage);
         }
-        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-            detail::DynamicsContext<T, Width> context { model, workspace, nullptr, nullptr,
-                packed_robot, nullptr, nullptr, nullptr, nullptr };
-            context.storage = &storage;
-            context.slot = worker;
-            articulus::detail::algorithm_core::mass_matrix_inverse(context, Minv);
-            context.poison_matrix(Minv);
-        });
     }
 
     // clang-format off

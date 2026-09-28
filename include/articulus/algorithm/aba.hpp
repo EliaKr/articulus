@@ -33,26 +33,10 @@ namespace articulus
     namespace detail
     {
 
-        template <class T>
-        void compute_aba(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,
-            const T* tau, const SpatialForce<T>* external_forces, T* a)
-        {
-            compute_dynamics_kinematics(model, q, workspace);
-            compute_velocities(model, workspace, v);
-
-            DynamicsContext<T> context { model, v, nullptr, workspace.Xup.data(),
-                workspace.v.data(), workspace.a.data(), workspace.c.data(),
-                workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
-                external_forces, nullptr, tau, a, workspace.articulated_inertia.data(),
-                workspace.articulated_U.data(), workspace.articulated_bias.data(),
-                workspace.articulated_D_factor.data(),
-                workspace.articulated_D_inverse_scalar.data(), workspace.articulated_u.data() };
-            algorithm_core::aba(context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
-        }
-
         // ABA for a model with mimic joints: the constraint-embedding recursion
         // of algorithm/detail/core/aba_mimic.hpp on the public state.
-        // Kinematics and velocities (compute_dynamics_kinematics, compute_velocities) must be done.
+        // Kinematics and velocities (compute_dynamics_kinematics, compute_velocities) must be
+        // done. Also called directly by aba_derivatives.hpp, which has already done both.
         template <class T>
         void run_aba_mimic(const ModelView<T>& model, Workspace<T>& workspace, const T* v,
             const T* tau, const SpatialForce<T>* external_forces, T* a)
@@ -78,13 +62,39 @@ namespace articulus
                 context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
         }
 
+        // Dispatch on whether the model has mimic joints, matching the `_impl<HasMimic>`
+        // pattern used by rnea_impl/kinematics/jacobian: HasMimic = true calls the
+        // constraint-embedding recursion above, HasMimic = false the plain elimination.
+        // Kinematics and velocities must already be computed (see aba_entry below).
+        template <bool HasMimic, class T>
+        void aba_impl(const ModelView<T>& model, Workspace<T>& workspace, const T* v, const T* tau,
+            const SpatialForce<T>* external_forces, T* a)
+        {
+            if constexpr (HasMimic) {
+                run_aba_mimic(model, workspace, v, tau, external_forces, a);
+            } else {
+                DynamicsContext<T> context { model, v, nullptr, workspace.Xup.data(),
+                    workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                    workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
+                    external_forces, nullptr, tau, a, workspace.articulated_inertia.data(),
+                    workspace.articulated_U.data(), workspace.articulated_bias.data(),
+                    workspace.articulated_D_factor.data(),
+                    workspace.articulated_D_inverse_scalar.data(), workspace.articulated_u.data() };
+                algorithm_core::aba(context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+            }
+        }
+
         template <class T>
-        void compute_aba_mimic(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
-            const T* v, const T* tau, const SpatialForce<T>* external_forces, T* a)
+        void aba_entry(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,
+            const T* tau, const SpatialForce<T>* external_forces, T* a)
         {
             compute_dynamics_kinematics(model, q, workspace);
             compute_velocities(model, workspace, v);
-            run_aba_mimic(model, workspace, v, tau, external_forces, a);
+            if (model.nmimic > 0) {
+                aba_impl<true>(model, workspace, v, tau, external_forces, a);
+            } else {
+                aba_impl<false>(model, workspace, v, tau, external_forces, a);
+            }
         }
 
     } // namespace detail
@@ -163,11 +173,7 @@ namespace articulus
         detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a output");
 #endif
         workspace.invalidate_body_state();
-        if (model.nmimic > 0) {
-            detail::compute_aba_mimic(model, workspace, q, v, tau, external_forces, a);
-            return;
-        }
-        detail::compute_aba(model, workspace, q, v, tau, external_forces, a);
+        detail::aba_entry(model, workspace, q, v, tau, external_forces, a);
     }
 
     // clang-format off

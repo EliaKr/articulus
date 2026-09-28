@@ -27,9 +27,31 @@ namespace articulus::simd
     namespace detail
     {
 
-        // Mimic models: CRBA of the tree layout projected onto the independent coordinates.
-        template <class T, int Width>
-        void crba_mimic(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, T* M);
+        // Position-only, like the scalar backend: CRBA does not need v. Dispatch on whether
+        // the model has mimic joints, matching the `_impl<HasMimic>` pattern used by
+        // rnea_impl/kinematics/jacobian: HasMimic = true runs the plain algorithm on the
+        // tree-expanded model (CRBA of a model with mimic joints: M_r = G^T M_tree G) and
+        // projects the result onto the public coordinates; HasMimic = false runs it directly.
+        template <bool HasMimic, class T, int Width>
+        void crba_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, T* M)
+        {
+            if constexpr (HasMimic) {
+                auto& tree = workspace.tree_state();
+                mimic_expand_positions(model, workspace, q, tree.q.data());
+                crba_pass<false>(workspace.tree_model(), workspace.tree_workspace(), tree.q.data(),
+                    tree.dense_a.data());
+                mimic_project_matrix(model, workspace, tree.dense_a.data(), M);
+            } else {
+                workspace.invalidate_body_state();
+                detail::compute_dynamics_kinematics(model, workspace, q);
+
+                workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
+                    detail::DynamicsContext<T, Width> context { model, workspace, nullptr, nullptr,
+                        packed_robot, nullptr, nullptr, nullptr, nullptr };
+                    articulus::detail::algorithm_core::crba_world(context, M);
+                });
+            }
+        }
 
         // Position-only, like the scalar backend: CRBA does not need v.
         template <bool Validate, class T, int Width>
@@ -47,28 +69,11 @@ namespace articulus::simd
 #else
             (void)Validate;
 #endif
-            if (workspace.has_mimic()) {
-                crba_mimic(model, workspace, q, M);
-                return;
+            if (model.num_mimic_joints() > 0) {
+                crba_pass<true>(model, workspace, q, M);
+            } else {
+                crba_pass<false>(model, workspace, q, M);
             }
-            workspace.invalidate_body_state();
-            detail::compute_dynamics_kinematics(model, workspace, q);
-
-            workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-                detail::DynamicsContext<T, Width> context { model, workspace, nullptr, nullptr,
-                    packed_robot, nullptr, nullptr, nullptr, nullptr };
-                articulus::detail::algorithm_core::crba_world(context, M);
-            });
-        }
-
-        template <class T, int Width>
-        void crba_mimic(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, T* M)
-        {
-            auto& tree = workspace.tree_state();
-            mimic_expand_positions(model, workspace, q, tree.q.data());
-            crba_impl<false>(workspace.tree_model(), workspace.tree_workspace(), tree.q.data(),
-                tree.dense_a.data());
-            mimic_project_matrix(model, workspace, tree.dense_a.data(), M);
         }
 
     } // namespace detail
