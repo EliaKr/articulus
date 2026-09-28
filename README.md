@@ -365,7 +365,7 @@ Joint configuration storage uses one unwrapped scalar for revolute/hinge joints,
 one principal-angle scalar for continuous rotation and `SO(2)`, one scalar for
 prismatic and screw joints; `(translation[3])` for 3D translation; `(rotation,
 translation)` for cylindrical joints;
-`(translation[2], angle)` for `SE(2)`; a unit quaternion in `(w, x, y, z)`
+`(angle, translation[2])` for `SE(2)`; a unit quaternion in `(w, x, y, z)`
 order for `SO(3)`; and
 `(quaternion[w,x,y,z], translation[3])` for `SE(3)`. Tangent storage uses the
 matching scalar, linear, or angular-plus-linear layouts; in particular,

@@ -270,10 +270,18 @@ Rules for algorithm authors:
 - **Never assume a body owns coordinates.** Test `is_mimic` and take the
   position/rate from `mimic_position`/`mimic_rate` on the source.
 - **Structure is data, dispatch is a template flag.** Contexts carry
-  `HasMimic` (default `false`). Public wrappers are `_impl<HasMimic>` with one
-  runtime `model.nmimic > 0` test, so mimic-free models compile to the same
-  code as before. CUDA shared kernels test `nmimic` at run time and only the
-  mimic instantiations pay for it.
+  `HasMimic` (default `false`). Public wrappers are `_impl<HasMimic>` (or, for
+  ABA/CRBA/Minv, an equivalently-shaped runtime branch between differently
+  named functions, e.g. `compute_aba`/`compute_aba_mimic`) with one runtime
+  `model.nmimic > 0`/`workspace.has_mimic()` test, so mimic-free models
+  compile to the same code as before. On CUDA this dispatch currently only
+  reaches the ABA and Minv kernels (`nmimic` selects the kernel instantiation
+  at launch time, uniform across a warp, and only the mimic instantiation
+  pays for it) and CRBA (which always runs the plain algorithm on the tree
+  layout instead); the RNEA, kinematics, and Jacobian CUDA kernels are
+  presently always launched as the `HasMimic = true` instantiation, so they
+  do not yet get this optimization the way their scalar/SIMD counterparts do.
+  Closing that gap is open work (see "Backends" in `docs/core.md`).
 - **Reduced dynamics.** Kinematics, RNEA and Jacobians evaluate the mimic body
   at implied $(q,v,a)$ and project torque with $\tau_s \mathrel{+}= \kappa
   s_m^\top f_m$. ABA and $M^{-1}$ use constraint embedding (cluster =

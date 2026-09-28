@@ -224,12 +224,11 @@ The currently supported concrete families are:
 | --- | --- | --- | --- |
 | fixed | none | none | `(0, 0)` |
 | revolute / hinge | scalar, unwrapped | scalar | `(1, 1)` |
-| continuous rotation | principal scalar angle | scalar angular rate | `(1, 1)` |
+| continuous rotation / SO(2) | principal scalar angle | scalar angular rate | `(1, 1)` |
 | prismatic / translational | scalar | scalar linear rate | `(1, 1)` |
 | 3D translation / R3 | `translation[3]` | `linear[3]` | `(3, 3)` |
 | screw | scalar | scalar | `(1, 1)` |
 | cylindrical | `(rotation, translation)` | `(angular, linear)` | `(2, 2)` |
-| SO(2) | principal scalar angle | scalar angular rate | `(1, 1)` |
 | SO(3) / spherical | quaternion `[w,x,y,z]` | `angular[3]` | `(4, 3)` |
 | SE(2) / planar | `(angle, translation_x, translation_y)` | `(angular_z, linear_x, linear_y)` | `(3, 3)` |
 | SE(3) / free | `(quaternion[w,x,y,z], translation[3])` | `(angular[3], linear[3])` | `(7, 6)` |
@@ -759,6 +758,13 @@ backends, with the same public layout (mimic joints add no coordinates):
   workspace / batch for it (`Workspace::tree_workspace()`, `Batch::mimic_tree_batch()`); the
   public state is expanded into it and the result projected back with one thread per
   environment.
-- The scalar backend selects the mimic branches at compile time (`HasMimic`), so models
-  without mimic joints run code that never tests for them; SIMD does the same. The CUDA
-  contexts test `model.nmimic` at run time (uniform across a warp).
+- The scalar and SIMD backends select the mimic branches at compile time (`HasMimic`), so a
+  model without mimic joints runs code that never tests for them. On CUDA this is currently
+  uneven across algorithm families: the ABA and Minv kernels runtime-select between compiled
+  `HasMimic` instantiations the same way (`model.nmimic > 0` chooses the kernel, uniform
+  across a warp), and CRBA always runs the plain algorithm on the tree layout regardless of
+  `nmimic` (see above), but the RNEA, kinematics, and Jacobian CUDA kernels are currently
+  compiled and launched as `HasMimic = true` unconditionally, so every call pays the
+  per-body mimic check even for mimic-free models. Closing that gap - giving RNEA,
+  kinematics, and Jacobian the same `nmimic`-selected instantiations ABA and Minv already
+  have - is open work, not yet done.

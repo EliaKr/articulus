@@ -17,8 +17,13 @@ they double as integration tests. Add `--viewer` to watch a run in a browser, in
 | 09 | `cuda_batch` | any (go2 default) | The same workload on the GPU: upload once, launch asynchronously, download what is needed; timings of the kernels and of the transfers. Needs a CUDA build and device (it reports and exits successfully without one). |
 | 10 | `visualize_robot` | any (go2 default) | Animate every joint of a robot (`--floating` adds a free base) and view it with `--viewer`; `--collision` shows the collision geometry. Use it to check that a URDF loads as intended. |
 
-Numbers agree between the languages (the examples are line-for-line ports), which makes them a convenient
-cross-check of the bindings.
+The examples are line-for-line ports, and every quantity that comes from a shared C++ binding with the same
+seed (for example `q` from `random_configuration`) agrees between the languages bit for bit, which makes those
+values a convenient cross-check of the bindings. Some examples also draw auxiliary values (for example `v`/`a` in
+`01_basics`, or repeated per-target samples in `04_inverse_kinematics`) from each language's own native random
+generator (`std::mt19937_64` in C++, `numpy.random.default_rng` in Python); those draws are not the same sequence
+across languages, so the two runs are not expected to print identical numbers end to end for the same `--seed`.
+Each language's own checks are self-contained and pass independently either way.
 
 ## Running them
 

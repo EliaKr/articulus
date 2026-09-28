@@ -5,8 +5,36 @@
  * @file jacobian.hpp
  * @brief Packed CPU SIMD body/frame geometric Jacobians.
  *
- * Outputs use column-major Jacobian entries with environment-fastest batch
- * storage.
+ * @details
+ * @math
+ * Same equations as the scalar Jacobians (`articulus::body_jacobian`), evaluated on `Width`
+ * independent robots per pack. For a target body or frame @f$T@f$,
+ * @f[ {}^{T}V_T=J_T(q)\,v, \qquad {}^{T}J_{T,k}={}^{T}X_j\;{}^{j}S_k @f]
+ * for a coordinate @f$k@f$ of the joint body @f$j@f$ on the target's support path; columns off
+ * the support path are zero.
+ *
+ * @frames
+ * `ReferenceFrame::Local`, `LocalWorldAligned`, and `World` have the same meaning as the
+ * scalar Jacobians (see `articulus::body_jacobian`'s `@frames`).
+ *
+ * @impl
+ * The `Workspace`-only overloads read cached body poses; the `q` overloads walk each robot's
+ * support path only and never touch unrelated branches. `compute_jacobians` caches one
+ * world-expressed column block per joint per robot so later target queries only apply the
+ * target-origin shift. `Batch`/`BatchView` overloads reuse cached body poses when available and
+ * otherwise compute the support-path kinematics from the batch's resident `q`.
+ *
+ * @complexity @f$O(L)@f$ per target for support-path depth @f$L@f$ (plus the support-path
+ * kinematics for the `q` overloads); @f$O(N_b)@f$ for the cache. Each robot's work runs
+ * independently across packed lanes.
+ *
+ * @layout Column-major, environment-fastest: `output[(6 * column + row) * batch_size + robot]`.
+ *
+ * @failure An unknown `ReferenceFrame` or out-of-range body/frame index throws
+ * `std::invalid_argument`/`std::out_of_range` when `ARTICULUS_ENABLE_RUNTIME_VALIDATION` is on;
+ * with it off, an invalid index is a violated precondition (undefined behavior).
+ *
+ * @see articulus::body_jacobian
  */
 // clang-format on
 
@@ -104,6 +132,15 @@ namespace articulus::simd
 
     } // namespace detail
 
+    // clang-format off
+    /**
+     * @brief Compute and cache one world-expressed motion-subspace block per joint, for every
+     * robot, from body poses already in the workspace.
+     * @impl A subsequent target-only `body_jacobian`/`frame_jacobian` query transforms only the
+     * requested support path. A no-op if the cache is already valid.
+     * @complexity @f$O(N_b)@f$ per robot.
+     */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void compute_jacobians(const Model<T>& model, Workspace<T, Width>& workspace)
     {
@@ -120,6 +157,9 @@ namespace articulus::simd
         workspace.mark_jacobians();
     }
 
+    // clang-format off
+    /** @brief `compute_jacobians`, computing body poses from `q` first. */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void compute_jacobians(const Model<T>& model, Workspace<T, Width>& workspace, const T* q)
     {
@@ -127,6 +167,9 @@ namespace articulus::simd
         compute_jacobians(model, workspace);
     }
 
+    // clang-format off
+    /** @brief `compute_jacobians` over a `Batch`'s resident `q` and workspace. */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void compute_jacobians(const Model<T>& model, Batch<T, Width>& batch)
     {
@@ -136,6 +179,9 @@ namespace articulus::simd
         compute_jacobians(model, batch.workspace());
     }
 
+    // clang-format off
+    /** @brief `compute_jacobians` over a `BatchView`'s referenced `q` and workspace. */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void compute_jacobians(const Model<T>& model, BatchView<T, Width>& batch)
     {
@@ -145,6 +191,14 @@ namespace articulus::simd
         compute_jacobians(model, batch.workspace());
     }
 
+    // clang-format off
+    /**
+     * @brief Body Jacobian of `body`, from body poses already in the workspace.
+     * @layout See the file-level `@layout`.
+     * @failure See the file-level `@failure`; additionally throws `std::logic_error` when body
+     * poses have not been computed.
+     */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void body_jacobian(const Model<T>& model, Workspace<T, Width>& workspace, int body, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -163,6 +217,13 @@ namespace articulus::simd
             model, workspace, static_cast<const T*>(nullptr), body, -1, output, reference, false);
     }
 
+    // clang-format off
+    /**
+     * @brief Body Jacobian of `body`, computing the support-path kinematics from `q` first.
+     * @impl Walks only `body`'s support path; does not populate a complete body-pose cache.
+     * @layout See the file-level `@layout`.
+     */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void body_jacobian(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, int body,
         T* output, ReferenceFrame reference = ReferenceFrame::Local)
@@ -180,6 +241,14 @@ namespace articulus::simd
         detail::compute_target_jacobian(model, workspace, q, body, -1, output, reference, true);
     }
 
+    // clang-format off
+    /**
+     * @brief Frame Jacobian of `frame`, from body poses already in the workspace.
+     * @layout See the file-level `@layout`.
+     * @failure See the file-level `@failure`; additionally throws `std::logic_error` when body
+     * poses have not been computed.
+     */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void frame_jacobian(const Model<T>& model, Workspace<T, Width>& workspace, int frame, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -198,6 +267,13 @@ namespace articulus::simd
             model, workspace, static_cast<const T*>(nullptr), -1, frame, output, reference, false);
     }
 
+    // clang-format off
+    /**
+     * @brief Frame Jacobian of `frame`, computing the support-path kinematics from `q` first.
+     * @impl Walks only `frame`'s parent body's support path.
+     * @layout See the file-level `@layout`.
+     */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void frame_jacobian(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         int frame, T* output, ReferenceFrame reference = ReferenceFrame::Local)
@@ -215,6 +291,14 @@ namespace articulus::simd
         detail::compute_target_jacobian(model, workspace, q, -1, frame, output, reference, true);
     }
 
+    // clang-format off
+    /**
+     * @brief Body Jacobian of `body` for every robot in `batch`, into a caller-owned buffer.
+     * @impl Reuses `batch`'s cached body poses when available, otherwise computes the
+     * support-path kinematics from the batch's resident `q`.
+     * @layout See the file-level `@layout`.
+     */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void body_jacobian(const Model<T>& model, Batch<T, Width>& batch, int body, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -232,6 +316,10 @@ namespace articulus::simd
         body_jacobian(model, batch.workspace(), body, output, reference);
     }
 
+    // clang-format off
+    /** @brief Frame Jacobian of `frame` for every robot in `batch`, into a caller-owned buffer;
+     * see the `body_jacobian` `Batch` overload above for caching/layout behavior. */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void frame_jacobian(const Model<T>& model, Batch<T, Width>& batch, int frame, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -250,6 +338,13 @@ namespace articulus::simd
         frame_jacobian(model, batch.workspace(), frame, output, reference);
     }
 
+    // clang-format off
+    /**
+     * @brief Body Jacobian of `body` for every robot in `batch`, written into and cached on the
+     * batch itself instead of a caller-owned buffer; retrieve it with `Batch::download_jacobian`.
+     * @layout See the file-level `@layout`.
+     */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void body_jacobian(
         const Model<T>& model, Batch<T, Width>& batch, int body, ReferenceFrame reference)
@@ -269,12 +364,20 @@ namespace articulus::simd
         batch.mark_jacobian();
     }
 
+    // clang-format off
+    /** @brief `body_jacobian(model, batch, body, ReferenceFrame::Local)`. */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void body_jacobian(const Model<T>& model, Batch<T, Width>& batch, int body)
     {
         body_jacobian(model, batch, body, ReferenceFrame::Local);
     }
 
+    // clang-format off
+    /** @brief Frame Jacobian of `frame` for every robot in `batch`, cached on the batch; see the
+     * `body_jacobian` overload above for the caching behavior. Retrieve with
+     * `Batch::download_jacobian`. */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void frame_jacobian(
         const Model<T>& model, Batch<T, Width>& batch, int frame, ReferenceFrame reference)
@@ -294,12 +397,21 @@ namespace articulus::simd
         batch.mark_jacobian();
     }
 
+    // clang-format off
+    /** @brief `frame_jacobian(model, batch, frame, ReferenceFrame::Local)`. */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void frame_jacobian(const Model<T>& model, Batch<T, Width>& batch, int frame)
     {
         frame_jacobian(model, batch, frame, ReferenceFrame::Local);
     }
 
+    // clang-format off
+    /**
+     * @brief Body Jacobian of `body` for every robot referenced by `batch`, into a caller-owned
+     * buffer; same caching/layout behavior as the `Batch` overload above.
+     */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void body_jacobian(const Model<T>& model, BatchView<T, Width>& batch, int body, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
@@ -317,6 +429,12 @@ namespace articulus::simd
         body_jacobian(model, batch.workspace(), body, output, reference);
     }
 
+    // clang-format off
+    /**
+     * @brief Frame Jacobian of `frame` for every robot referenced by `batch`, into a
+     * caller-owned buffer; same caching/layout behavior as the `Batch` overload above.
+     */
+    // clang-format on
     template <class T, int Width = native_width_v<T>>
     void frame_jacobian(const Model<T>& model, BatchView<T, Width>& batch, int frame, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)

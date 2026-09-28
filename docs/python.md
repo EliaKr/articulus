@@ -308,8 +308,10 @@ matter more than the kernels: upload once, chain algorithms with `download=False
 
 ## Layout of the bindings
 
-`python/src/` holds the nanobind sources (`viz.cpp` is the optional viewer module `_viz`): `common.hpp` (the model wrapper, array helpers and `out=` handling),
+`python/src/` holds the nanobind sources (`viz.cpp` is the optional viewer module `_viz`; `cuda.cpp` is the optional
+`articulus._cuda` extension described above): `common.hpp` (the model wrapper, array helpers and `out=` handling),
 `model.cpp` (joints, inertia, `Model`, `Workspace`), `urdf.cpp`, `scalar.cpp` (the scalar algorithms, instantiated for
 both precisions by one template) and `simd.cpp` (`articulus.batch`). To expose a new algorithm, add it to
-`bind_precision<T>` in `scalar.cpp` (and `bind_batch_precision<T>` in `simd.cpp`), then add a test that checks an
+`bind_precision<T>` in `scalar.cpp` (and `bind_batch_precision<T>` in `simd.cpp`, and `bind_cuda_precision<T>` in
+`cuda.cpp` when the algorithm has a CUDA backend), then add a test that checks an
 identity or a finite difference in `python/tests`. The type stubs `_core.pyi` are generated at build time.

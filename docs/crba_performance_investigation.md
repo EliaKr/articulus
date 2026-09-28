@@ -341,13 +341,14 @@ The star-vs-chain depth-isolation experiment and the `perf`-based instruction
 counting were done with standalone scratch programs, not part of the
 repository.
 
-To reproduce the "Explored but not adopted" comparisons: SIMD's choice
-between `crba_rigid` and `crba_subtree` is the one call in
-`include/articulus/algorithm/simd/crba.hpp`'s `crba_impl`; swapping it is
-enough to reproduce the SIMD table above (the subtree-storage plumbing in
-`batch/simd/workspace.hpp` and `algorithm/simd/detail/dynamics_context.hpp`
-would need to be re-added first - it was reverted along with the algorithm
-choice). The `SpatialMatrix6`-accumulator attempt is not reproducible from a
+To reproduce the "Explored but not adopted" comparisons: at the time of that experiment, SIMD's choice
+between `crba_rigid` and `crba_subtree` was the one call in
+`include/articulus/algorithm/simd/crba.hpp`'s `crba_impl`. Since the world-frame algorithm landed (see the
+"Update" section above), that call site unconditionally calls `crba_world` instead, so reproducing the
+`crba_rigid`-vs-`crba_subtree` table now needs both the subtree-storage plumbing in
+`batch/simd/workspace.hpp` and `algorithm/simd/detail/dynamics_context.hpp` (re-added first - it was reverted
+along with the algorithm choice) and a `crba_rigid` call site re-added alongside `crba_world`. The
+`SpatialMatrix6`-accumulator attempt is not reproducible from a
 single call site the same way; it touched
 `accumulate_composite_rigid_body_inertia` and `fill_mass_matrix_subtree`/
 `fill_mass_matrix_rigid` in `detail/core/crba.hpp`, the `crba_composite_inertia`
