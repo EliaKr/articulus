@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/mimic_tree.hpp>
 #include <articulus/batch/cuda/batch.hpp>
 
 #include "launch.hpp"
@@ -7,7 +8,10 @@
 // CRBA and the derivatives of a model with mimic joints run on the batch of the model's tree layout
 // (Batch::mimic_tree_batch(): every mimic joint an ordinary coordinate) and the dense result is
 // projected onto the independent coordinates, out[map(i)][map(j)] += w(i) w(j) dense[i][j]
-// (algorithm/detail/mimic_tree.hpp). One thread per environment, arrays in the batch layout.
+// (algorithm/detail/mimic_tree.hpp). One thread per environment, arrays in the batch layout. The
+// per-body/per-row arithmetic is the same as the scalar backend's
+// (articulus::detail::mimic_expand_body_position/_rate/mimic_project_row); this file only adds
+// the one-thread-per-environment kernel launch.
 namespace articulus::cuda::detail
 {
 
@@ -21,46 +25,17 @@ namespace articulus::cuda::detail
         if (env >= batch) {
             return;
         }
+        const std::size_t stride = static_cast<std::size_t>(batch);
+        const std::size_t e = static_cast<std::size_t>(env);
         for (int body = 0; body < model.njoints; ++body) {
-            const int source = model.mimic_source[body];
-            if (source >= 0) {
-                const T k = model.mimic_multiplier[body];
-                if (q != nullptr) {
-                    tree_q[static_cast<std::size_t>(model.tree_q_index[body]) * batch + env]
-                        = k * q[static_cast<std::size_t>(model.q_index[source]) * batch + env]
-                        + model.mimic_offset[body];
-                }
-                const std::size_t tree_v_slot
-                    = static_cast<std::size_t>(model.tree_v_index[body]) * batch + env;
-                const std::size_t source_v_slot
-                    = static_cast<std::size_t>(model.v_index[source]) * batch + env;
-                if (v != nullptr) {
-                    tree_v[tree_v_slot] = k * v[source_v_slot];
-                }
-                if (a != nullptr) {
-                    tree_a[tree_v_slot] = k * a[source_v_slot];
-                }
-                continue;
+            if (q != nullptr) {
+                articulus::detail::mimic_expand_body_position(model, body, q, tree_q, stride, e);
             }
-            if (q != nullptr && model.q_index[body] >= 0) {
-                for (int c = 0; c < model.joint_nq[body]; ++c) {
-                    tree_q[static_cast<std::size_t>(model.tree_q_index[body] + c) * batch + env]
-                        = q[static_cast<std::size_t>(model.q_index[body] + c) * batch + env];
-                }
+            if (v != nullptr) {
+                articulus::detail::mimic_expand_body_rate(model, body, v, tree_v, stride, e);
             }
-            if (model.v_index[body] >= 0) {
-                for (int c = 0; c < model.joint_nv[body]; ++c) {
-                    const std::size_t to
-                        = static_cast<std::size_t>(model.tree_v_index[body] + c) * batch + env;
-                    const std::size_t from
-                        = static_cast<std::size_t>(model.v_index[body] + c) * batch + env;
-                    if (v != nullptr) {
-                        tree_v[to] = v[from];
-                    }
-                    if (a != nullptr) {
-                        tree_a[to] = a[from];
-                    }
-                }
+            if (a != nullptr) {
+                articulus::detail::mimic_expand_body_rate(model, body, a, tree_a, stride, e);
             }
         }
     }
@@ -76,17 +51,14 @@ namespace articulus::cuda::detail
         }
         const int n = model.nv;
         const int nt = model.tree_nv;
+        const std::size_t stride = static_cast<std::size_t>(batch);
+        const std::size_t e = static_cast<std::size_t>(env);
         for (int entry = 0; entry < n * n; ++entry) {
-            out[static_cast<std::size_t>(entry) * batch + env] = T(0);
+            out[static_cast<std::size_t>(entry) * stride + e] = T(0);
         }
         for (int i = 0; i < nt; ++i) {
-            const int row = layout.tree_map[i];
-            const T wi = layout.tree_weight[i];
-            for (int j = 0; j < nt; ++j) {
-                out[(static_cast<std::size_t>(row) * n + layout.tree_map[j]) * batch + env] += wi
-                    * layout.tree_weight[j]
-                    * dense[(static_cast<std::size_t>(i) * nt + j) * batch + env];
-            }
+            articulus::detail::mimic_project_row(layout.tree_map, layout.tree_weight, i, nt,
+                dense + static_cast<std::size_t>(i) * nt * stride, out, n, stride, e);
         }
     }
 

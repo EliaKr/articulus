@@ -2,6 +2,10 @@
 
 #include <articulus/algorithm/detail/mimic.hpp>
 #include <articulus/algorithm/workspace.hpp>
+#include <articulus/config.hpp>
+
+#include <cstddef>
+#include <cstdint>
 
 // CRBA and the derivatives of a model with mimic joints run the plain algorithm
 // on the expanded ("tree") state and project the dense result onto the
@@ -11,36 +15,99 @@
 namespace articulus::detail
 {
 
-    // Tree-layout q from the public q: independent joints are copied, mimic
+    // Shared, host/device-compatible core of the scalar (this file), SIMD
+    // (algorithm/simd/detail/mimic_tree.hpp), and CUDA (src/cuda/detail/mimic_tree.hpp)
+    // mimic-tree expansion and projection: the arithmetic for one body (or one tree-coordinate
+    // pair) at one (stride, env) slot of a coordinate-major, environment-fastest array. `stride
+    // = 1, env = 0` is the single-robot case; `stride = batch_size, env = 0 .. batch_size - 1`
+    // is the batched case (SIMD's host loop, or one CUDA device thread per environment). Only
+    // the loop that calls these per body/pair, and how that loop is scheduled (a serial host
+    // loop, a batch-wide host loop, or one thread per environment), differs per backend.
+
+    // Tree-layout q of one body: independent joints copy the public q, mimic joints get
+    // kappa * q_source + beta.
+    template <class T>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void mimic_expand_body_position(const ModelView<T>& model,
+        int body, const T* q, T* tree_q, std::size_t stride, std::size_t env)
+    {
+        if (is_mimic(model, body)) {
+            tree_q[static_cast<std::size_t>(model.tree_q_index[body]) * stride + env]
+                = model.mimic_multiplier[body]
+                    * q[static_cast<std::size_t>(model.q_index[model.mimic_source[body]]) * stride
+                        + env]
+                + model.mimic_offset[body];
+        } else if (model.q_index[body] >= 0) {
+            // Per-coordinate, not a bulk copy: correct for any (stride, env), including the
+            // batched case, but for a multi-coordinate joint (SO(3)/SE(3), nq > 1) this is one
+            // strided write per coordinate instead of one contiguous std::copy_n covering the
+            // whole joint. SIMD's own version (algorithm/simd/detail/mimic_tree.hpp) used to
+            // do that contiguous copy for this case before this function was shared; if that
+            // ever matters again, it would need to be reintroduced as a batch-only fast path
+            // here (env == 0 with stride == batch_size), not undone by de-sharing this
+            // function.
+            for (int c = 0; c < model.joint_nq[body]; ++c) {
+                tree_q[static_cast<std::size_t>(model.tree_q_index[body] + c) * stride + env]
+                    = q[static_cast<std::size_t>(model.q_index[body] + c) * stride + env];
+            }
+        }
+    }
+
+    // Tree-layout rate (velocity or acceleration) of one body: independent joints copy the
+    // public rate, mimic joints get kappa * x_source.
+    template <class T>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void mimic_expand_body_rate(const ModelView<T>& model,
+        int body, const T* x, T* tree_x, std::size_t stride, std::size_t env)
+    {
+        if (is_mimic(model, body)) {
+            tree_x[static_cast<std::size_t>(model.tree_v_index[body]) * stride + env]
+                = model.mimic_multiplier[body]
+                * x[static_cast<std::size_t>(model.v_index[model.mimic_source[body]]) * stride
+                    + env];
+        } else if (model.v_index[body] >= 0) {
+            // Per-coordinate, not a bulk copy - same trade-off as mimic_expand_body_position
+            // above for a multi-coordinate joint.
+            for (int c = 0; c < model.joint_nv[body]; ++c) {
+                tree_x[static_cast<std::size_t>(model.tree_v_index[body] + c) * stride + env]
+                    = x[static_cast<std::size_t>(model.v_index[body] + c) * stride + env];
+            }
+        }
+    }
+
+    // One tree row i's contribution to out = G^T dense G: out[map(i)][map(j)] +=
+    // weight(i) weight(j) dense[i][j] for every j. `dense_row` already points at row i (offset
+    // by the caller, so the i-invariant weight(i) and the row base are computed once per i, not
+    // once per (i, j), matching what a hand-written triple loop would hoist).
+    template <class T>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void mimic_project_row(const std::int32_t* map,
+        const T* weight, int i, int nt, const T* dense_row, T* out, int n, std::size_t stride,
+        std::size_t env)
+    {
+        const T wi = weight[i];
+        const int target_row = map[i];
+        for (int j = 0; j < nt; ++j) {
+            out[(static_cast<std::size_t>(target_row) * n + map[j]) * stride + env]
+                += wi * weight[j] * dense_row[static_cast<std::size_t>(j) * stride + env];
+        }
+    }
+
+    // Tree-layout q from the public q, for one robot: independent joints are copied, mimic
     // joints get kappa q_s + beta.
     template <class T> void mimic_expand_positions(const ModelView<T>& model, const T* q, T* tree_q)
     {
         for (int body = 0; body < model.njoints; ++body) {
-            if (is_mimic(model, body)) {
-                tree_q[model.tree_q_index[body]] = mimic_position(model, body, q);
-            } else if (model.q_index[body] >= 0) {
-                for (int c = 0; c < model.joint_nq[body]; ++c) {
-                    tree_q[model.tree_q_index[body] + c] = q[model.q_index[body] + c];
-                }
-            }
+            mimic_expand_body_position(model, body, q, tree_q, 1, 0);
         }
     }
 
-    // Tree-layout rate (velocity or acceleration): mimic joints get kappa x_s.
+    // Tree-layout rate (velocity or acceleration), for one robot: mimic joints get kappa x_s.
     template <class T> void mimic_expand_rates(const ModelView<T>& model, const T* x, T* tree_x)
     {
         for (int body = 0; body < model.njoints; ++body) {
-            if (is_mimic(model, body)) {
-                tree_x[model.tree_v_index[body]] = mimic_rate(model, body, x);
-            } else if (model.v_index[body] >= 0) {
-                for (int c = 0; c < model.joint_nv[body]; ++c) {
-                    tree_x[model.tree_v_index[body] + c] = x[model.v_index[body] + c];
-                }
-            }
+            mimic_expand_body_rate(model, body, x, tree_x, 1, 0);
         }
     }
 
-    // out (n x n) = G^T dense (nt x nt) G.
+    // out (n x n) = G^T dense (nt x nt) G, for one robot.
     template <class T>
     void mimic_project_matrix(const Workspace<T>& workspace, int n, int nt, const T* dense, T* out)
     {
@@ -50,13 +117,8 @@ namespace articulus::detail
             out[i] = T(0);
         }
         for (int i = 0; i < nt; ++i) {
-            T* row = out + static_cast<std::size_t>(map[static_cast<std::size_t>(i)]) * n;
-            const T wi = weight[static_cast<std::size_t>(i)];
-            const T* source = dense + static_cast<std::size_t>(i) * nt;
-            for (int j = 0; j < nt; ++j) {
-                row[map[static_cast<std::size_t>(j)]]
-                    += wi * weight[static_cast<std::size_t>(j)] * source[j];
-            }
+            mimic_project_row(map.data(), weight.data(), i, nt,
+                dense + static_cast<std::size_t>(i) * nt, out, n, 1, 0);
         }
     }
 
