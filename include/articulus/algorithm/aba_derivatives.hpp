@@ -36,6 +36,17 @@ namespace articulus
         // its (contiguous) row k. Each output column c is
         //   -sum_k dtau[k][c] * Minv[k][:]
         // over those rows k.
+        // This accumulation is hand-vectorized independently on all three backends (here, and
+        // in algorithm/simd/aba_derivatives.hpp and src/cuda/derivatives.cu's own
+        // negated_sparse_products), not shared through algorithm/detail/core the way the rest
+        // of the library's recursions are. That is deliberate, not drift: each backend spends
+        // its available vector width on a different axis. Scalar has a genuinely free axis
+        // across one robot's nv row dimension and uses it below with raw AVX2/FMA intrinsics.
+        // SIMD's Pack<T, Width> has already spent that width covering Width robots, so its
+        // "blocking" is register budgeting for scalar accumulators of packed values, not SIMD
+        // width; CUDA has neither axis (one robot per thread) and instead unrolls with
+        // #pragma unroll over a batch-strided accessor. None of the three forms generalizes to
+        // the others without losing the optimization it exists for.
         template <class T>
         void negated_sparse_products(const ModelView<T>& model, const Workspace<T>& workspace,
             const T* Minv, const T* dtau_q, const T* dtau_v, T* out_q, T* out_v)
@@ -96,6 +107,54 @@ namespace articulus
                                 _mm256_store_pd(result_v + 4 * i, acc_v[i]);
                             }
                             const int count = nv - start < 16 ? nv - start : 16;
+                            for (int w = 0; w < count; ++w) {
+                                out_q[(start + w) * nv + column] = -result_q[w];
+                                out_v[(start + w) * nv + column] = -result_v[w];
+                            }
+                        }
+                        continue;
+                    } else if constexpr (std::is_same_v<T, float>) {
+                        // Same structure as the double path above, at float width: 32 result
+                        // rows at a time (still 4 vector accumulators per matrix, each now
+                        // holding 8 floats instead of 4 doubles).
+                        for (int start = 0; start < nv; start += 32) {
+                            __m256i mask[4];
+                            for (int i = 0; i < 4; ++i) {
+                                const int valid = nv - (start + 8 * i);
+                                const int lanes = valid < 0 ? 0 : (valid > 8 ? 8 : valid);
+                                mask[i] = _mm256_setr_epi32(lanes > 0 ? -1 : 0, lanes > 1 ? -1 : 0,
+                                    lanes > 2 ? -1 : 0, lanes > 3 ? -1 : 0, lanes > 4 ? -1 : 0,
+                                    lanes > 5 ? -1 : 0, lanes > 6 ? -1 : 0, lanes > 7 ? -1 : 0);
+                            }
+                            __m256 acc_q[4] = { _mm256_setzero_ps(), _mm256_setzero_ps(),
+                                _mm256_setzero_ps(), _mm256_setzero_ps() };
+                            __m256 acc_v[4] = { _mm256_setzero_ps(), _mm256_setzero_ps(),
+                                _mm256_setzero_ps(), _mm256_setzero_ps() };
+                            const auto accumulate = [&](int k) {
+                                const __m256 value_q
+                                    = _mm256_broadcast_ss(dtau_q + k * nv + column);
+                                const __m256 value_v
+                                    = _mm256_broadcast_ss(dtau_v + k * nv + column);
+                                const float* row = Minv + k * nv + start;
+                                for (int i = 0; i < 4; ++i) {
+                                    const __m256 m = _mm256_maskload_ps(row + 8 * i, mask[i]);
+                                    acc_q[i] = _mm256_fmadd_ps(value_q, m, acc_q[i]);
+                                    acc_v[i] = _mm256_fmadd_ps(value_v, m, acc_v[i]);
+                                }
+                            };
+                            for (int idx = ancestor_begin; idx < ancestor_end; ++idx) {
+                                accumulate(ancestor_columns[idx]);
+                            }
+                            for (int idx = subtree_begin; idx < subtree_end; ++idx) {
+                                accumulate(subtree_columns[idx]);
+                            }
+                            alignas(32) float result_q[32];
+                            alignas(32) float result_v[32];
+                            for (int i = 0; i < 4; ++i) {
+                                _mm256_store_ps(result_q + 8 * i, acc_q[i]);
+                                _mm256_store_ps(result_v + 8 * i, acc_v[i]);
+                            }
+                            const int count = nv - start < 32 ? nv - start : 32;
                             for (int w = 0; w < count; ++w) {
                                 out_q[(start + w) * nv + column] = -result_q[w];
                                 out_v[(start + w) * nv + column] = -result_v[w];

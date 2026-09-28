@@ -586,6 +586,32 @@ conventions and fixes propagate across backends. Backend-specific code should
 be limited to storage movement, launch/worker scheduling, validation, and
 operations that genuinely require a backend primitive.
 
+Two hot-path exceptions are deliberately outside `algorithm/detail/core`,
+because they are exactly the "operations that genuinely require a backend
+primitive" carve-out above:
+
+* CRBA's ancestor-walk-versus-world-frame choice (`docs/crba_performance_investigation.md`):
+  the scalar/SIMD and CUDA recursions use different mathematical formulations
+  of the same result, chosen per backend because the faster one measured
+  differently on each.
+* `negated_sparse_products` (the `da/dx = -M^{-1} d\tau/dx` sparse chain-rule
+  step of `aba_derivatives`/`simd::aba_derivatives`/`cuda::aba_derivatives`,
+  in `algorithm/aba_derivatives.hpp`, `algorithm/simd/aba_derivatives.hpp`,
+  and `src/cuda/derivatives.cu`): the loop nest and the ancestor/subtree
+  sparsity pattern are identical on all three backends, but each spends its
+  available vector width on a different axis (scalar has a free row axis and
+  uses raw AVX2/FMA intrinsics for both `float` and `double`; SIMD's
+  `Pack<T, Width>` has already spent that width on packing robots, so its
+  blocking is register budgeting, not SIMD width; CUDA has neither axis and
+  unrolls with `#pragma unroll` over a batch-strided accessor instead). None
+  of the three forms generalizes to the others without losing the
+  optimization it exists for; each site's comment cross-references the other
+  two so this reads as intentional, not as drift.
+
+When a piece of backend-specific code looks like accidental duplication,
+check whether it is actually this kind of case before merging it: real
+duplication should still be merged into the shared core.
+
 ## 7. Adding a new joint
 
 A new joint is a model-level feature, not only a new `struct`. Use this order.

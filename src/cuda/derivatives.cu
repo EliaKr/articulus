@@ -25,6 +25,13 @@ namespace articulus::cuda
         // over the structural nonzeros of dtau (see the scalar backend in
         // algorithm/aba_derivatives.hpp). Eight result rows at a time keep the
         // sixteen accumulators in registers across the k loop.
+        //
+        // This is intentionally not shared with the scalar or SIMD (algorithm/simd/
+        // aba_derivatives.hpp) versions of the same accumulation: each backend spends its
+        // available vector width on a different axis. Here, there is neither a free row axis
+        // (one robot per thread) nor a Pack<T, Width> lane axis, so the `Rows` unrolling below
+        // is left to the compiler (#pragma unroll) rather than explicit intrinsics, and reads
+        // go through the batch-strided context.element() accessor instead of flat pointers.
         template <class T, bool HasMimic>
         __device__ void negated_sparse_products(
             detail::DynamicsContext<T, HasMimic>& context, const T* minv, T* ddq_dq, T* ddq_dv)

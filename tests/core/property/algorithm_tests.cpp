@@ -916,10 +916,140 @@ namespace articulus_test::property_algorithm
             "ABA derivatives left a stale value after failing");
     }
 
+    // aba_derivatives()'s sparse chain-rule step (negated_sparse_products,
+    // algorithm/aba_derivatives.hpp) has a hand-written AVX2/FMA fast path for both `float`
+    // and `double`; test_analytical_derivatives() above only ever instantiates T = double,
+    // and its chain/branch models are narrower than either fast path's row-block width, so
+    // neither fast path's masked tail (the case where a block only partially fills, e.g. the
+    // last block of a model whose nv is not a multiple of the block width) was exercised by
+    // any existing test. This checks aba_derivatives() in float on a 40-joint chain: wide
+    // enough that the float path's 32-row blocking crosses a block boundary (one full block,
+    // one partial/masked block), against central finite differences of aba(), plus a
+    // Minv * M = I cross-check of ddq_dtau against the same RNEA-column mass-matrix oracle
+    // test_analytical_derivatives() uses.
+    void test_aba_derivatives_float_wide_chain()
+    {
+        using T = float;
+        constexpr int n = 40;
+        articulus::Model<T> chain;
+        chain.add_root();
+        int parent = 0;
+        std::mt19937 rng(0x51de41f2u);
+        std::uniform_real_distribution<T> angle(-0.4F, 0.4F);
+        for (int i = 0; i < n; ++i) {
+            const articulus::Vec3<T> axis = i % 3 == 0
+                ? articulus::Vec3<T> { 1, 0, 0 }
+                : (i % 3 == 1 ? articulus::Vec3<T> { 0, 1, 0 } : articulus::Vec3<T> { 0, 0, 1 });
+            const auto inertia = articulus::SpatialInertia<T>::from_com(T(1) + T(0.1) * T(i),
+                { T(0.05), T(0.02), T(0.01) }, articulus::Mat3<T>::identity());
+            articulus::SE3<T> placement = articulus::SE3<T>::identity();
+            placement.translation = { T(0.1), T(0), T(0.05) };
+            parent = chain.add_body("link" + std::to_string(i), parent,
+                articulus::JointModel<T>::revolute(axis), placement, inertia);
+        }
+        chain.set_gravity({ T(0.7), T(-3.2), T(-9.1) });
+
+        const int nv = chain.nv();
+        std::vector<T> q(static_cast<std::size_t>(nv));
+        std::vector<T> v(static_cast<std::size_t>(nv));
+        std::vector<T> tau(static_cast<std::size_t>(nv));
+        for (auto& value : q) {
+            value = angle(rng);
+        }
+        for (auto& value : v) {
+            value = angle(rng);
+        }
+        for (auto& value : tau) {
+            value = angle(rng);
+        }
+
+        articulus::Workspace<T> workspace(chain);
+        articulus::DerivativeWorkspace<T> derivatives(chain);
+        std::vector<T> ddq_dq(static_cast<std::size_t>(nv) * nv);
+        std::vector<T> ddq_dv(static_cast<std::size_t>(nv) * nv);
+        std::vector<T> ddq_dtau(static_cast<std::size_t>(nv) * nv);
+        articulus::aba_derivatives(chain, workspace, derivatives, q.data(), v.data(), tau.data(),
+            ddq_dq.data(), ddq_dv.data(), ddq_dtau.data());
+
+        const T epsilon = articulus::math::constants<T>::finite_difference_step;
+        articulus::Workspace<T> plus_workspace(chain);
+        articulus::Workspace<T> minus_workspace(chain);
+        std::vector<T> a_plus(static_cast<std::size_t>(nv));
+        std::vector<T> a_minus(static_cast<std::size_t>(nv));
+        std::vector<T> a_v_plus(static_cast<std::size_t>(nv));
+        std::vector<T> a_v_minus(static_cast<std::size_t>(nv));
+        for (int column = 0; column < nv; ++column) {
+            std::vector<T> q_plus = q;
+            std::vector<T> q_minus = q;
+            q_plus[static_cast<std::size_t>(column)] += epsilon;
+            q_minus[static_cast<std::size_t>(column)] -= epsilon;
+            articulus::aba(
+                chain, plus_workspace, q_plus.data(), v.data(), tau.data(), a_plus.data());
+            articulus::aba(
+                chain, minus_workspace, q_minus.data(), v.data(), tau.data(), a_minus.data());
+
+            std::vector<T> v_plus = v;
+            std::vector<T> v_minus = v;
+            v_plus[static_cast<std::size_t>(column)] += epsilon;
+            v_minus[static_cast<std::size_t>(column)] -= epsilon;
+            articulus::aba(
+                chain, plus_workspace, q.data(), v_plus.data(), tau.data(), a_v_plus.data());
+            articulus::aba(
+                chain, minus_workspace, q.data(), v_minus.data(), tau.data(), a_v_minus.data());
+
+            for (int row = 0; row < nv; ++row) {
+                const T fd_dq = (a_plus[static_cast<std::size_t>(row)]
+                                    - a_minus[static_cast<std::size_t>(row)])
+                    / (T(2) * epsilon);
+                expect_near(ddq_dq[static_cast<std::size_t>(row) * nv + column], fd_dq, T(5e-2),
+                    "aba_derivatives ddq_dq (float, wide chain)");
+                const T fd_dv = (a_v_plus[static_cast<std::size_t>(row)]
+                                    - a_v_minus[static_cast<std::size_t>(row)])
+                    / (T(2) * epsilon);
+                expect_near(ddq_dv[static_cast<std::size_t>(row) * nv + column], fd_dv, T(5e-2),
+                    "aba_derivatives ddq_dv (float, wide chain)");
+            }
+        }
+
+        // ddq_dtau = Minv: cross-check it inverts the mass matrix built from RNEA columns
+        // (M e_j = RNEA(q,0,e_j) - RNEA(q,0,0)), the same oracle
+        // test_analytical_derivatives() uses above.
+        std::vector<T> mass_matrix(static_cast<std::size_t>(nv) * nv);
+        std::vector<T> zero_v(static_cast<std::size_t>(nv), T(0));
+        std::vector<T> basis(static_cast<std::size_t>(nv));
+        std::vector<T> tau_column(static_cast<std::size_t>(nv));
+        std::vector<T> tau_baseline(static_cast<std::size_t>(nv));
+        articulus::rnea(
+            chain, workspace, q.data(), zero_v.data(), basis.data(), tau_baseline.data());
+        for (int column = 0; column < nv; ++column) {
+            std::fill(basis.begin(), basis.end(), T(0));
+            basis[static_cast<std::size_t>(column)] = T(1);
+            articulus::rnea(
+                chain, workspace, q.data(), zero_v.data(), basis.data(), tau_column.data());
+            for (int row = 0; row < nv; ++row) {
+                mass_matrix[static_cast<std::size_t>(row) * nv + column]
+                    = tau_column[static_cast<std::size_t>(row)]
+                    - tau_baseline[static_cast<std::size_t>(row)];
+            }
+        }
+        for (int row = 0; row < nv; ++row) {
+            for (int column = 0; column < nv; ++column) {
+                T sum { };
+                for (int k = 0; k < nv; ++k) {
+                    sum += ddq_dtau[static_cast<std::size_t>(row) * nv + k]
+                        * mass_matrix[static_cast<std::size_t>(k) * nv + column];
+                }
+                expect_near(sum, row == column ? T(1) : T(0), T(2e-2),
+                    "aba_derivatives ddq_dtau (float, wide chain) inverts M");
+            }
+        }
+    }
+
     void run()
     {
         test_model_algorithms_and_edges();
         test_analytical_derivatives();
+        test_aba_derivatives_float_wide_chain();
         test_inverse_failure_policy();
     }
 

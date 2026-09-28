@@ -37,6 +37,14 @@ namespace articulus::simd
         // robot, exploiting the same structure as the scalar backend: column c
         // of dtau is nonzero only on the ancestor and subtree rows of its
         // body, and Minv is symmetric so its column k is its row k.
+        //
+        // This is intentionally not shared with the scalar (algorithm/aba_derivatives.hpp) or
+        // CUDA (src/cuda/derivatives.cu) versions of the same accumulation: each backend spends
+        // its available vector width on a different axis. Here, Pack<T, Width> has already
+        // spent the width covering Width robots, so the `Rows` blocking below is register
+        // budgeting for scalar accumulators of packed values, not SIMD width - unlike the
+        // scalar backend, which has a free axis across one robot's nv row dimension and uses it
+        // with raw AVX2/FMA intrinsics instead.
         template <class T, int Width>
         void negated_sparse_products(DynamicsContext<T, Width>& context, T* ddq_dq, T* ddq_dv)
         {
