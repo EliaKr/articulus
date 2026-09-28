@@ -18,6 +18,20 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
+            detail::KinematicsContext<T, false> context { model, workspace, q, env };
+            articulus::detail::algorithm_core::forward_kinematics(context);
+        }
+
+        // Same as forward_kinematics_kernel, but with mimic-joint resolution compiled in;
+        // separate so the plain kernel keeps its register budget.
+        template <class T>
+        __global__ void forward_kinematics_mimic_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
             detail::KinematicsContext<T, true> context { model, workspace, q, env };
             articulus::detail::algorithm_core::forward_kinematics(context);
         }
@@ -41,6 +55,21 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
+            detail::KinematicsContext<T, false> context { model, workspace, q, env };
+            articulus::detail::algorithm_core::forward_kinematics(context);
+            detail::DynamicsContext<T, false> motion_context { model, workspace, v, nullptr, env };
+            articulus::detail::algorithm_core::forward_velocities(motion_context);
+        }
+
+        // Same as forward_velocities_kernel, but with mimic-joint resolution compiled in.
+        template <class T>
+        __global__ void forward_velocities_mimic_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* v)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
             detail::KinematicsContext<T, true> context { model, workspace, q, env };
             articulus::detail::algorithm_core::forward_kinematics(context);
             detail::DynamicsContext<T, true> motion_context { model, workspace, v, nullptr, env };
@@ -49,6 +78,22 @@ namespace articulus::cuda
 
         template <class T>
         __global__ void forward_accelerations_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* v, const T* a)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+            detail::KinematicsContext<T, false> context { model, workspace, q, env };
+            articulus::detail::algorithm_core::forward_kinematics(context);
+            detail::DynamicsContext<T, false> motion_context { model, workspace, v, a, env };
+            articulus::detail::algorithm_core::forward_velocities(motion_context);
+            articulus::detail::algorithm_core::forward_accelerations(motion_context);
+        }
+
+        // Same as forward_accelerations_kernel, but with mimic-joint resolution compiled in.
+        template <class T>
+        __global__ void forward_accelerations_mimic_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* v, const T* a)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
@@ -121,16 +166,19 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
+        const bool mimic = model.view().nmimic > 0;
+        const auto kernel
+            = mimic ? forward_kinematics_mimic_kernel<T> : forward_kinematics_kernel<T>;
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_forward_kinematics_threads_ == 0) {
-                batch.automatic_forward_kinematics_threads_ = detail::automatic_threads_per_block(
-                    forward_kinematics_kernel<T>, batch.batch_size());
+                batch.automatic_forward_kinematics_threads_
+                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
             }
             block_size = batch.automatic_forward_kinematics_threads_;
         }
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        forward_kinematics_kernel<<<blocks, block_size, 0, stream>>>(
+        kernel<<<blocks, block_size, 0, stream>>>(
             model.view(), batch.workspace_view(), batch.q_data());
         detail::check(cudaGetLastError(), "forward_kinematics kernel launch");
         batch.mark_body_poses();
@@ -180,16 +228,19 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
+        const bool mimic = model.view().nmimic > 0;
+        const auto kernel
+            = mimic ? forward_velocities_mimic_kernel<T> : forward_velocities_kernel<T>;
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_forward_velocities_threads_ == 0) {
-                batch.automatic_forward_velocities_threads_ = detail::automatic_threads_per_block(
-                    forward_velocities_kernel<T>, batch.batch_size());
+                batch.automatic_forward_velocities_threads_
+                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
             }
             block_size = batch.automatic_forward_velocities_threads_;
         }
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        forward_velocities_kernel<<<blocks, block_size, 0, stream>>>(
+        kernel<<<blocks, block_size, 0, stream>>>(
             model.view(), batch.workspace_view(), batch.q_data(), batch.v_data());
         detail::check(cudaGetLastError(), "forward_velocities kernel launch");
         batch.mark_body_velocities();
@@ -272,17 +323,19 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
+        const bool mimic = model.view().nmimic > 0;
+        const auto kernel
+            = mimic ? forward_accelerations_mimic_kernel<T> : forward_accelerations_kernel<T>;
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_forward_accelerations_threads_ == 0) {
                 batch.automatic_forward_accelerations_threads_
-                    = detail::automatic_threads_per_block(
-                        forward_accelerations_kernel<T>, batch.batch_size());
+                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
             }
             block_size = batch.automatic_forward_accelerations_threads_;
         }
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        forward_accelerations_kernel<<<blocks, block_size, 0, stream>>>(
+        kernel<<<blocks, block_size, 0, stream>>>(
             model.view(), batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data());
         detail::check(cudaGetLastError(), "forward_accelerations kernel launch");
         batch.mark_body_accelerations();

@@ -19,7 +19,11 @@ namespace articulus::cuda
             output[2 * static_cast<std::size_t>(batch_size) + env] = value.z;
         }
 
-        template <class T>
+        // HasMimic selects whether mimic-joint resolution is compiled in, same as the other
+        // kernel families (rnea_kernel/rnea_mimic_kernel, etc.); here it is a template
+        // parameter rather than a second named kernel because it must also propagate into
+        // prepare_motion_state and CenterOfMassContext.
+        template <class T, bool HasMimic>
         __global__ void center_of_mass_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* a, int level, bool poses, bool velocities,
             bool accelerations, T* com, T* com_velocity, T* com_acceleration)
@@ -28,9 +32,10 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            detail::prepare_motion_state(
+            detail::prepare_motion_state<T, HasMimic>(
                 model, workspace, q, v, a, env, poses, velocities, accelerations);
-            detail::CenterOfMassContext<T> context { model, workspace, q, env, false, false };
+            detail::CenterOfMassContext<T, HasMimic> context { model, workspace, q, env, false,
+                false };
             Vec3<T> position { }, velocity { }, acceleration { };
             using articulus::detail::algorithm_core::center_of_mass_state;
             if (level == 0) {
@@ -52,7 +57,7 @@ namespace articulus::cuda
             }
         }
 
-        template <class T>
+        template <class T, bool HasMimic>
         __global__ void com_jacobian_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, bool poses, bool velocities, bool cached, bool cached_rates,
             bool derivative, T* output)
@@ -61,10 +66,10 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            detail::prepare_motion_state(model, workspace, q, v, static_cast<const T*>(nullptr),
-                env, poses, velocities, false);
-            detail::CenterOfMassContext<T> context { model, workspace, q, env, cached && !poses,
-                cached_rates && !poses && !velocities };
+            detail::prepare_motion_state<T, HasMimic>(model, workspace, q, v,
+                static_cast<const T*>(nullptr), env, poses, velocities, false);
+            detail::CenterOfMassContext<T, HasMimic> context { model, workspace, q, env,
+                cached && !poses, cached_rates && !poses && !velocities };
             if (derivative) {
                 articulus::detail::algorithm_core::compute_com_jacobian_derivative(context, output);
             } else {
@@ -91,18 +96,21 @@ namespace articulus::cuda
         const bool poses = !batch.has_body_poses();
         const bool velocities = level >= 1 && (poses || !batch.body_velocities_valid_);
         const bool accelerations = level >= 2 && (poses || !batch.body_accelerations_valid_);
+        const bool mimic = model.view().nmimic > 0;
+        const auto kernel
+            = mimic ? center_of_mass_kernel<T, true> : center_of_mass_kernel<T, false>;
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_center_of_mass_threads_ == 0) {
-                batch.automatic_center_of_mass_threads_ = detail::automatic_threads_per_block(
-                    center_of_mass_kernel<T>, batch.batch_size());
+                batch.automatic_center_of_mass_threads_
+                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
             }
             block_size = batch.automatic_center_of_mass_threads_;
         }
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        center_of_mass_kernel<<<blocks, block_size, 0, stream>>>(model.view(),
-            batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data(), level, poses,
-            velocities, accelerations, batch.com_, batch.com_velocity_, batch.com_acceleration_);
+        kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
+            batch.q_data(), batch.v_data(), batch.a_data(), level, poses, velocities, accelerations,
+            batch.com_, batch.com_velocity_, batch.com_acceleration_);
         detail::check(cudaGetLastError(), "center_of_mass kernel launch");
         if (accelerations) {
             batch.mark_body_accelerations();
@@ -132,16 +140,18 @@ namespace articulus::cuda
         batch.ensure_center_of_mass_storage();
         batch.ensure_jacobian_storage();
         const bool poses = !batch.has_body_poses();
+        const bool mimic = model.view().nmimic > 0;
+        const auto kernel = mimic ? com_jacobian_kernel<T, true> : com_jacobian_kernel<T, false>;
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_center_of_mass_threads_ == 0) {
-                batch.automatic_center_of_mass_threads_ = detail::automatic_threads_per_block(
-                    com_jacobian_kernel<T>, batch.batch_size());
+                batch.automatic_center_of_mass_threads_
+                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
             }
             block_size = batch.automatic_center_of_mass_threads_;
         }
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        com_jacobian_kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
+        kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
             batch.q_data(), batch.v_data(), poses, false, batch.has_jacobians(), false, false,
             batch.com_jacobian_);
         detail::check(cudaGetLastError(), "center_of_mass_jacobian kernel launch");
@@ -165,16 +175,18 @@ namespace articulus::cuda
         batch.ensure_jacobian_storage();
         const bool poses = !batch.has_body_poses();
         const bool velocities = poses || !batch.body_velocities_valid_;
+        const bool mimic = model.view().nmimic > 0;
+        const auto kernel = mimic ? com_jacobian_kernel<T, true> : com_jacobian_kernel<T, false>;
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_center_of_mass_threads_ == 0) {
-                batch.automatic_center_of_mass_threads_ = detail::automatic_threads_per_block(
-                    com_jacobian_kernel<T>, batch.batch_size());
+                batch.automatic_center_of_mass_threads_
+                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
             }
             block_size = batch.automatic_center_of_mass_threads_;
         }
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        com_jacobian_kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
+        kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
             batch.q_data(), batch.v_data(), poses, velocities, batch.has_jacobians(),
             batch.has_jacobian_rates(), true, batch.com_jacobian_derivative_);
         detail::check(cudaGetLastError(), "center_of_mass_jacobian_time_derivative kernel launch");

@@ -11,7 +11,11 @@ namespace articulus::cuda
     namespace
     {
 
-        template <class T>
+        // HasMimic selects whether mimic-joint resolution is compiled in, same as the other
+        // kernel families; here it is a template parameter (rather than a second named kernel)
+        // because it must also propagate into prepare_motion_state and
+        // JacobianDerivativeContext.
+        template <class T, bool HasMimic>
         __global__ void target_jacobian_derivative_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, const T* q, const T* v, int target_body,
             int target_frame, ReferenceFrame reference, bool poses, bool velocities, bool cached,
@@ -21,15 +25,15 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            detail::prepare_motion_state(model, workspace, q, v, static_cast<const T*>(nullptr),
-                env, poses, velocities, false);
-            detail::JacobianDerivativeContext<T> context { model, workspace, q, env,
+            detail::prepare_motion_state<T, HasMimic>(model, workspace, q, v,
+                static_cast<const T*>(nullptr), env, poses, velocities, false);
+            detail::JacobianDerivativeContext<T, HasMimic> context { model, workspace, q, env,
                 cached && !poses, cached_rates && !poses && !velocities };
             articulus::detail::algorithm_core::compute_target_jacobian_derivative(
                 context, target_body, target_frame, output, reference);
         }
 
-        template <class T>
+        template <class T, bool HasMimic>
         __global__ void joint_jacobian_rates_kernel(ModelView<T> model,
             BatchWorkspaceView<T> workspace, const T* q, const T* v, bool poses, bool velocities,
             bool cached)
@@ -38,9 +42,10 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            detail::prepare_motion_state(model, workspace, q, v, static_cast<const T*>(nullptr),
-                env, poses, velocities, false);
-            detail::JacobianDerivativeContext<T> context { model, workspace, q, env, false, false };
+            detail::prepare_motion_state<T, HasMimic>(model, workspace, q, v,
+                static_cast<const T*>(nullptr), env, poses, velocities, false);
+            detail::JacobianDerivativeContext<T, HasMimic> context { model, workspace, q, env,
+                false, false };
             if (!cached || poses) {
                 articulus::detail::algorithm_core::compute_joint_jacobians(context);
             }
@@ -58,20 +63,21 @@ namespace articulus::cuda
         batch.ensure_jacobian_rate_storage();
         const bool poses = !batch.has_body_poses();
         const bool velocities = poses || !batch.body_velocities_valid_;
+        const bool mimic = model.view().nmimic > 0;
+        const auto kernel = mimic ? target_jacobian_derivative_kernel<T, true>
+                                  : target_jacobian_derivative_kernel<T, false>;
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_jacobian_time_derivative_threads_ == 0) {
                 batch.automatic_jacobian_time_derivative_threads_
-                    = detail::automatic_threads_per_block(
-                        target_jacobian_derivative_kernel<T>, batch.batch_size());
+                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
             }
             block_size = batch.automatic_jacobian_time_derivative_threads_;
         }
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        target_jacobian_derivative_kernel<<<blocks, block_size, 0, stream>>>(model.view(),
-            batch.workspace_view(), batch.q_data(), batch.v_data(), target_body, target_frame,
-            reference, poses, velocities, batch.has_jacobians(), batch.has_jacobian_rates(),
-            batch.jacobian_derivative_);
+        kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
+            batch.q_data(), batch.v_data(), target_body, target_frame, reference, poses, velocities,
+            batch.has_jacobians(), batch.has_jacobian_rates(), batch.jacobian_derivative_);
         detail::check(cudaGetLastError(), "Jacobian time derivative kernel launch");
         if (velocities) {
             batch.mark_body_velocities();
@@ -93,19 +99,20 @@ namespace articulus::cuda
         batch.ensure_jacobian_rate_storage();
         const bool poses = !batch.has_body_poses();
         const bool velocities = poses || !batch.body_velocities_valid_;
+        const bool mimic = model.view().nmimic > 0;
+        const auto kernel
+            = mimic ? joint_jacobian_rates_kernel<T, true> : joint_jacobian_rates_kernel<T, false>;
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_jacobian_time_derivative_threads_ == 0) {
                 batch.automatic_jacobian_time_derivative_threads_
-                    = detail::automatic_threads_per_block(
-                        joint_jacobian_rates_kernel<T>, batch.batch_size());
+                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
             }
             block_size = batch.automatic_jacobian_time_derivative_threads_;
         }
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        joint_jacobian_rates_kernel<<<blocks, block_size, 0, stream>>>(model.view(),
-            batch.workspace_view(), batch.q_data(), batch.v_data(), poses, velocities,
-            batch.has_jacobians());
+        kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
+            batch.q_data(), batch.v_data(), poses, velocities, batch.has_jacobians());
         detail::check(cudaGetLastError(), "compute_jacobians_time_derivative kernel launch");
         if (velocities) {
             batch.mark_body_velocities();

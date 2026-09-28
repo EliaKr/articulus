@@ -277,14 +277,12 @@ Rules for algorithm authors:
   true` instantiation calls a genuinely different core recursion (constraint
   embedding for ABA/Minv, the tree-model projection for CRBA) rather than the
   same recursion the `HasMimic = false` instantiation uses. On CUDA this
-  dispatch currently only reaches the ABA and Minv kernels (`nmimic` selects
-  the kernel instantiation at launch time, uniform across a warp, and only
-  the mimic instantiation pays for it) and CRBA (which always runs the plain
-  algorithm on the tree layout instead); the RNEA, kinematics, and Jacobian
-  CUDA kernels are presently always launched as the `HasMimic = true`
-  instantiation, so they do not yet get this optimization the way their
-  scalar/SIMD counterparts do. Closing that gap is open work (see "Backends"
-  in `docs/core.md`).
+  dispatch reaches every kernel family this way (`nmimic` selects the kernel
+  instantiation at launch time, uniform across a warp, and only the mimic
+  instantiation pays for it): ABA, Minv, RNEA, forward-kinematics/velocities/
+  accelerations, Jacobian, center-of-mass, and Jacobian time derivatives.
+  CRBA is the one exception, running the plain algorithm on the tree layout
+  regardless of `nmimic` (see "Backends" in `docs/core.md`).
 - **Reduced dynamics.** Kinematics, RNEA and Jacobians evaluate the mimic body
   at implied $(q,v,a)$ and project torque with $\tau_s \mathrel{+}= \kappa
   s_m^\top f_m$. ABA and $M^{-1}$ use constraint embedding (cluster =

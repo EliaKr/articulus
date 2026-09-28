@@ -21,6 +21,25 @@ namespace articulus::cuda
                 return;
             }
 
+            detail::KinematicsContext<T, false> context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(context);
+            detail::DynamicsContext<T, false> motion_context { model, workspace, v, a, env,
+                external_forces, tau };
+            articulus::detail::algorithm_core::rnea(
+                motion_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+        }
+
+        // Same as rnea_kernel, but with mimic-joint resolution compiled in; separate so the
+        // plain kernel keeps its register budget (mirrors aba_kernel/aba_mimic_kernel).
+        template <class T>
+        __global__ void rnea_mimic_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
+            const T* q, const T* v, const T* a, const SpatialForce<T>* external_forces, T* tau)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
             detail::KinematicsContext<T, true> context { model, workspace, q, env };
             articulus::detail::algorithm_core::compute_transforms(context);
             detail::DynamicsContext<T, true> motion_context { model, workspace, v, a, env,
@@ -39,16 +58,18 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
+        const bool mimic = model.view().nmimic > 0;
+        const auto kernel = mimic ? rnea_mimic_kernel<T> : rnea_kernel<T>;
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_rnea_threads_ == 0) {
                 batch.automatic_rnea_threads_
-                    = detail::automatic_threads_per_block(rnea_kernel<T>, batch.batch_size());
+                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
             }
             block_size = batch.automatic_rnea_threads_;
         }
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        rnea_kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
+        kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
             batch.q_data(), batch.v_data(), batch.a_data(), batch.external_forces_device(),
             batch.tau_data());
         detail::check(cudaGetLastError(), "rnea kernel launch");

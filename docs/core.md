@@ -759,12 +759,11 @@ backends, with the same public layout (mimic joints add no coordinates):
   public state is expanded into it and the result projected back with one thread per
   environment.
 - The scalar and SIMD backends select the mimic branches at compile time (`HasMimic`), so a
-  model without mimic joints runs code that never tests for them. On CUDA this is currently
-  uneven across algorithm families: the ABA and Minv kernels runtime-select between compiled
-  `HasMimic` instantiations the same way (`model.nmimic > 0` chooses the kernel, uniform
-  across a warp), and CRBA always runs the plain algorithm on the tree layout regardless of
-  `nmimic` (see above), but the RNEA, kinematics, and Jacobian CUDA kernels are currently
-  compiled and launched as `HasMimic = true` unconditionally, so every call pays the
-  per-body mimic check even for mimic-free models. Closing that gap - giving RNEA,
-  kinematics, and Jacobian the same `nmimic`-selected instantiations ABA and Minv already
-  have - is open work, not yet done.
+  model without mimic joints runs code that never tests for them. CUDA does the same,
+  uniformly across algorithm families: the ABA, Minv, RNEA, forward-kinematics/velocities/
+  accelerations, Jacobian, center-of-mass, and Jacobian-time-derivative kernels each
+  runtime-select between two compiled `HasMimic` instantiations (`model.nmimic > 0` chooses
+  the kernel/instantiation once per launch, uniform across a warp), so a mimic-free model
+  never pays the per-body mimic check. CRBA is the one exception by design (see above): it
+  always runs the plain algorithm on the tree layout regardless of `nmimic`, since that is a
+  different mechanism entirely, not a `HasMimic`-templated kernel.
