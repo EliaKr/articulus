@@ -144,7 +144,9 @@ namespace articulus
                 compute_dynamics_kinematics(model, q, workspace);
                 compute_velocities(model, workspace, v);
                 run_aba_mimic(model, workspace, v, tau, external_forces, a_output);
-                mass_matrix_inverse_unchecked(model, workspace, q, ddq_dtau, true);
+                // Already known to be the mimic path here, so dispatch to it directly rather
+                // than through mass_matrix_inverse_entry's runtime model.nmimic check.
+                mass_matrix_inverse_impl<true>(model, workspace, q, ddq_dtau, true);
                 rnea_derivatives_mimic(model, workspace, derivatives, q, v, a_output,
                     external_forces, tree.reduced_a.data(), tree.reduced_b.data(), true);
             } catch (...) {

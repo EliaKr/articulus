@@ -22,47 +22,20 @@ namespace articulus
     namespace detail
     {
 
-        // Dispatch on whether the model has mimic joints, matching the `_impl<HasMimic>`
-        // pattern used by rnea_impl/kinematics/jacobian: HasMimic = true calls the
-        // constraint-embedding recursion (algorithm/detail/core/mass_matrix_inverse_mimic.hpp),
-        // HasMimic = false the plain one. `geometry_ready` is forwarded only to the mimic
-        // path, matching mass_matrix_inverse_clustered's signature (see
-        // mass_matrix_inverse_unchecked below).
-        template <bool HasMimic, class T>
-        bool mass_matrix_inverse_impl(const ModelView<T>&, Workspace<T>& workspace,
-            DynamicsContext<T>& context, T* Minv, bool geometry_ready)
-        {
-            if constexpr (HasMimic) {
-                auto& clusters = workspace.mimic_aba;
-                context.mimic_ub_data = clusters.ub.data();
-                context.mimic_ustar_data = clusters.ustar.data();
-                context.mimic_dacc_data = clusters.dacc.data();
-                context.mimic_dstar_data = clusters.dstar.data();
-                context.mimic_eacc_data = clusters.eacc.data();
-                context.mimic_estar_data = clusters.estar.data();
-                context.mimic_value_data = clusters.value.data();
-                context.mimic_tmp_data = clusters.tmp.data();
-                context.mimic_sq_offset_data = clusters.sq_offset.data();
-                auto& minv = workspace.mimic_minv;
-                context.mimic_minv_e_data = minv.e.data();
-                context.mimic_minv_y_data = minv.y.data();
-                context.mimic_minv_e_offset_data = minv.e_offset.data();
-                context.mimic_minv_start_data = minv.start.data();
-                return algorithm_core::mass_matrix_inverse_clustered(context, Minv, geometry_ready);
-            } else {
-                return algorithm_core::mass_matrix_inverse(context, Minv);
-            }
-        }
-
         // Minv(q) is position-only, like crba()'s M(q): velocity, tau, and
         // external forces never enter Featherstone's Table 6.5 recursion, so
         // they are held at zero here rather than exposed as parameters.
+        // Dispatch on whether the model has mimic joints, matching the `_impl<HasMimic>`
+        // pattern used by rnea_impl/kinematics/jacobian: HasMimic = true calls the
+        // constraint-embedding recursion (algorithm/detail/core/mass_matrix_inverse_mimic.hpp),
+        // HasMimic = false the plain one.
         // `geometry_ready` (mimic models only): the cluster ABA has just run on this
         // workspace, so kinematics and the position-only articulated-body quantities
         // it leaves behind (U, D, the open-variable blocks) are reused. Also called
-        // directly by aba_derivatives.hpp with geometry_ready = true.
-        template <class T>
-        void mass_matrix_inverse_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
+        // directly (HasMimic = true, geometry_ready = true) by aba_derivatives.hpp, which is
+        // already inside its own mimic branch and has already run the cluster ABA there.
+        template <bool HasMimic, class T>
+        void mass_matrix_inverse_impl(const ModelView<T>& model, Workspace<T>& workspace,
             const T* q, T* Minv, bool geometry_ready = false)
         {
             if (!geometry_ready) {
@@ -93,11 +66,28 @@ namespace articulus
             context.minv_world_u_data = workspace.minv_world_u_data();
             context.minv_world_udinv_data = workspace.minv_world_udinv_data();
             try {
-                const bool succeeded = model.nmimic > 0
-                    ? mass_matrix_inverse_impl<true>(
-                          model, workspace, context, Minv, geometry_ready)
-                    : mass_matrix_inverse_impl<false>(
-                          model, workspace, context, Minv, geometry_ready);
+                bool succeeded;
+                if constexpr (HasMimic) {
+                    auto& clusters = workspace.mimic_aba;
+                    context.mimic_ub_data = clusters.ub.data();
+                    context.mimic_ustar_data = clusters.ustar.data();
+                    context.mimic_dacc_data = clusters.dacc.data();
+                    context.mimic_dstar_data = clusters.dstar.data();
+                    context.mimic_eacc_data = clusters.eacc.data();
+                    context.mimic_estar_data = clusters.estar.data();
+                    context.mimic_value_data = clusters.value.data();
+                    context.mimic_tmp_data = clusters.tmp.data();
+                    context.mimic_sq_offset_data = clusters.sq_offset.data();
+                    auto& minv = workspace.mimic_minv;
+                    context.mimic_minv_e_data = minv.e.data();
+                    context.mimic_minv_y_data = minv.y.data();
+                    context.mimic_minv_e_offset_data = minv.e_offset.data();
+                    context.mimic_minv_start_data = minv.start.data();
+                    succeeded = algorithm_core::mass_matrix_inverse_clustered(
+                        context, Minv, geometry_ready);
+                } else {
+                    succeeded = algorithm_core::mass_matrix_inverse(context, Minv);
+                }
                 if (!succeeded) {
                     context.handle_aba_failure(0);
                 }
@@ -107,6 +97,17 @@ namespace articulus
                 std::fill(Minv, Minv + static_cast<std::size_t>(model.nv) * model.nv,
                     std::numeric_limits<T>::quiet_NaN());
                 throw;
+            }
+        }
+
+        template <class T>
+        void mass_matrix_inverse_entry(
+            const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* Minv)
+        {
+            if (model.nmimic > 0) {
+                mass_matrix_inverse_impl<true>(model, workspace, q, Minv);
+            } else {
+                mass_matrix_inverse_impl<false>(model, workspace, q, Minv);
             }
         }
 
@@ -177,7 +178,7 @@ namespace articulus
         detail::require_buffer(Minv,
             static_cast<std::size_t>(model.nv) * static_cast<std::size_t>(model.nv), "Minv output");
 #endif
-        detail::mass_matrix_inverse_unchecked(model, workspace, q, Minv);
+        detail::mass_matrix_inverse_entry(model, workspace, q, Minv);
     }
 
     // clang-format off
@@ -195,7 +196,7 @@ namespace articulus
             static_cast<std::size_t>(model.nv()) * static_cast<std::size_t>(model.nv()),
             "Minv output");
 #endif
-        detail::mass_matrix_inverse_unchecked(model.view(), workspace, q, Minv);
+        detail::mass_matrix_inverse_entry(model.view(), workspace, q, Minv);
     }
 
 } // namespace articulus
