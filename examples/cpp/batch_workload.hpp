@@ -1,5 +1,5 @@
-// The workload shared by the SIMD and CUDA batch examples: N random states of one robot, and the scalar
-// reference results for any single robot of the batch.
+// The workload shared by the SIMD and CUDA batch examples: N random states of one robot, and the
+// scalar reference results for any single robot of the batch.
 #pragma once
 
 #include "common.hpp"
@@ -33,7 +33,8 @@ namespace articulus::examples
     // What the scalar algorithms give for one robot of the batch.
     struct Reference
     {
-        Vec tau, M, J; // torques (nv), mass matrix (nv x nv, row-major), frame Jacobian (6 x nv, column-major)
+        Vec tau, M, J; // torques (nv), mass matrix (nv x nv, row-major), frame Jacobian (6 x nv,
+                       // column-major)
     };
 
     inline Reference scalar_reference(const Model<double>& model, Workspace<double>& workspace,
@@ -55,10 +56,11 @@ namespace articulus::examples
         return reference;
     }
 
-    // Largest absolute difference between what the batch computed for `robot` and the scalar reference.
-    // Batch outputs: tau[c * N + r]; mass matrix M[(i * nv + j) * N + r]; Jacobian J[(6 * col + row) * N + r].
-    inline double worst_error(const Reference& reference, const Vec& tau, const Vec& M, const Vec& J,
-        int robots, int robot)
+    // Largest absolute difference between what the batch computed for `robot` and the scalar
+    // reference. Batch outputs: tau[c * N + r]; mass matrix M[(i * nv + j) * N + r]; Jacobian J[(6
+    // * col + row) * N + r].
+    inline double worst_error(const Reference& reference, const Vec& tau, const Vec& M,
+        const Vec& J, int robots, int robot)
     {
         double worst = 0;
         for (std::size_t i = 0; i < reference.tau.size(); ++i) {
@@ -73,7 +75,8 @@ namespace articulus::examples
         return worst;
     }
 
-    // Average wall time of `work()` in microseconds over `repetitions` runs (after one warm-up run).
+    // Average wall time of `work()` in microseconds over `repetitions` runs (after one warm-up
+    // run).
     template <class Function> double microseconds(int repetitions, Function&& work)
     {
         work();
@@ -81,7 +84,8 @@ namespace articulus::examples
         for (int i = 0; i < repetitions; ++i) {
             work();
         }
-        return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count()
+        return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start)
+                   .count()
             / repetitions;
     }
 

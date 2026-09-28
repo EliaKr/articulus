@@ -25,14 +25,16 @@ namespace articulus_test::simd_center_of_mass
         const SimdBatchState<T> state(model, batch_size, seed);
 
         articulus::simd::Workspace<T, Width> workspace(model, batch_size);
-        std::vector<articulus::Vec3<T>> com(static_cast<std::size_t>(batch_size)), vcom(com), acom(com);
-        std::vector<T> jacobian(static_cast<std::size_t>(3) * nv * batch_size), derivative(jacobian);
+        std::vector<articulus::Vec3<T>> com(static_cast<std::size_t>(batch_size)), vcom(com),
+            acom(com);
+        std::vector<T> jacobian(static_cast<std::size_t>(3) * nv * batch_size),
+            derivative(jacobian);
         articulus::simd::center_of_mass(model, workspace, state.packed_q.data(),
             state.packed_v.data(), state.packed_a.data(), com.data(), vcom.data(), acom.data());
         articulus::simd::center_of_mass_jacobian(
             model, workspace, state.packed_q.data(), jacobian.data());
-        articulus::simd::center_of_mass_jacobian_time_derivative(model, workspace,
-            state.packed_q.data(), state.packed_v.data(), derivative.data());
+        articulus::simd::center_of_mass_jacobian_time_derivative(
+            model, workspace, state.packed_q.data(), state.packed_v.data(), derivative.data());
 
         // The overloads with fewer outputs agree with the full one.
         std::vector<articulus::Vec3<T>> com_only(com.size()), com2(com.size()), vcom2(com.size());
@@ -56,8 +58,8 @@ namespace articulus_test::simd_center_of_mass
         for (int robot = 0; robot < batch_size; ++robot) {
             const auto r = static_cast<std::size_t>(robot);
             articulus::Vec3<T> c, vc, ac;
-            articulus::center_of_mass(
-                model, scalar, state.q[r].data(), state.v[r].data(), state.a[r].data(), &c, &vc, &ac);
+            articulus::center_of_mass(model, scalar, state.q[r].data(), state.v[r].data(),
+                state.a[r].data(), &c, &vc, &ac);
             const std::string label = name + " robot " + std::to_string(robot);
             for (int i = 0; i < 3; ++i) {
                 expect_near(com[r][i], c[i], tolerance, label + " COM");
@@ -88,10 +90,11 @@ namespace articulus_test::simd_center_of_mass
     {
         for (const bool floating : { false, true }) {
             for (unsigned seed = 1; seed <= 4; ++seed) {
-                const auto tree = random_tree::make_random_tree(
-                    50 * seed + (floating ? 3 : 0), floating, 8);
+                const auto tree
+                    = random_tree::make_random_tree(50 * seed + (floating ? 3 : 0), floating, 8);
                 for (const bool constrained : { false, true }) {
-                    const articulus::Model<double> model = random_tree::build_random(tree, constrained);
+                    const articulus::Model<double> model
+                        = random_tree::build_random(tree, constrained);
                     const std::string name = std::string("Width ") + std::to_string(Width)
                         + (floating ? " floating " : " fixed ") + (constrained ? "mimic " : "free ")
                         + std::to_string(seed);

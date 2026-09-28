@@ -238,16 +238,21 @@ namespace articulus_test::simd_errors
             },
             "SIMD COM Jacobian derivative with poses only is not a valid operation");
         expect_throws_as<std::logic_error>(
-            [&] { articulus::simd::body_jacobian_time_derivative(model, workspace, 1, matrix.data()); },
+            [&] {
+                articulus::simd::body_jacobian_time_derivative(model, workspace, 1, matrix.data());
+            },
             "SIMD body Jacobian derivative with poses only is not a valid operation");
         expect_throws_as<std::logic_error>(
-            [&] { articulus::simd::frame_jacobian_time_derivative(model, workspace, 0, matrix.data()); },
+            [&] {
+                articulus::simd::frame_jacobian_time_derivative(model, workspace, 0, matrix.data());
+            },
             "SIMD frame Jacobian derivative with poses only is not a valid operation");
 
         articulus::simd::Workspace<T, width> fresh(model, batch_size);
         expect_throws_as<std::logic_error>(
             [&] { articulus::simd::body_jacobian_time_derivative(model, fresh, 1, matrix.data()); },
-            "SIMD body Jacobian derivative from an uninitialized workspace is not a valid operation");
+            "SIMD body Jacobian derivative from an uninitialized workspace is not a valid "
+            "operation");
         expect_throws_as<std::invalid_argument>(
             [&] {
                 articulus::simd::body_jacobian_time_derivative(
@@ -346,8 +351,8 @@ namespace articulus_test::simd_errors
             "new SIMD velocities do not invalidate the rate cache");
 
         // The valid calls still work after all the rejections.
-        articulus::simd::center_of_mass(model, workspace, q.data(), v.data(), a.data(), com.data(),
-            vcom.data(), acom.data());
+        articulus::simd::center_of_mass(
+            model, workspace, q.data(), v.data(), a.data(), com.data(), vcom.data(), acom.data());
         articulus::simd::center_of_mass_jacobian_time_derivative(model, workspace, matrix.data());
         articulus::simd::body_jacobian_time_derivative(model, workspace, 1, matrix.data());
         articulus::simd::frame_jacobian_time_derivative(model, workspace, 0, matrix.data());

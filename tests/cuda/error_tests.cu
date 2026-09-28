@@ -31,171 +31,167 @@ namespace
 using articulus_test::expect;
 using articulus_test::expect_throws_as;
 
-    // Center of mass, its Jacobian and the Jacobian time derivatives: invalid arguments, results
-    // that were not computed (or were invalidated by a new state), and a device model that does
-    // not own the batch.
-    static void run_center_of_mass_error_tests()
-    {
-        using T = float;
-        using articulus::ReferenceFrame;
-        const auto model = make_model<T>();
-        articulus::cuda::DeviceModel<T> device_model(model);
-        const int batch_size = 2;
-        articulus::cuda::Batch<T> batch(device_model, batch_size);
-        articulus::BatchState<T> state(model, batch_size);
-        batch.upload_state(state);
-        const auto bad_reference = static_cast<ReferenceFrame>(255);
-        const auto sync = [] { articulus::cuda::detail::check(cudaDeviceSynchronize(), "sync"); };
+// Center of mass, its Jacobian and the Jacobian time derivatives: invalid arguments, results
+// that were not computed (or were invalidated by a new state), and a device model that does
+// not own the batch.
+static void run_center_of_mass_error_tests()
+{
+    using T = float;
+    using articulus::ReferenceFrame;
+    const auto model = make_model<T>();
+    articulus::cuda::DeviceModel<T> device_model(model);
+    const int batch_size = 2;
+    articulus::cuda::Batch<T> batch(device_model, batch_size);
+    articulus::BatchState<T> state(model, batch_size);
+    batch.upload_state(state);
+    const auto bad_reference = static_cast<ReferenceFrame>(255);
+    const auto sync = [] { articulus::cuda::detail::check(cudaDeviceSynchronize(), "sync"); };
 
-        // Arguments.
-        expect_throws_as<std::invalid_argument>(
-            [&] { articulus::cuda::center_of_mass(device_model, batch, -1, nullptr); },
-            "CUDA COM accepts a negative level");
-        expect_throws_as<std::invalid_argument>(
-            [&] { articulus::cuda::center_of_mass(device_model, batch, 3, nullptr); },
-            "CUDA COM accepts a level past the acceleration");
-        expect_throws_as<std::invalid_argument>(
-            [&] {
-                articulus::cuda::body_jacobian_time_derivative(device_model, batch, 1, bad_reference);
-            },
-            "CUDA body Jacobian derivative accepts an invalid reference frame");
-        expect_throws_as<std::invalid_argument>(
-            [&] {
-                articulus::cuda::frame_jacobian_time_derivative(
-                    device_model, batch, 0, bad_reference);
-            },
-            "CUDA frame Jacobian derivative accepts an invalid reference frame");
-        expect_throws_as<std::out_of_range>(
-            [&] { articulus::cuda::body_jacobian_time_derivative(device_model, batch, -1); },
-            "CUDA body Jacobian derivative accepts a negative index");
-        expect_throws_as<std::out_of_range>(
-            [&] { articulus::cuda::body_jacobian_time_derivative(device_model, batch, 2); },
-            "CUDA body Jacobian derivative accepts an index past the last body");
-        expect_throws_as<std::out_of_range>(
-            [&] { articulus::cuda::frame_jacobian_time_derivative(device_model, batch, 1); },
-            "CUDA frame Jacobian derivative accepts an invalid index");
+    // Arguments.
+    expect_throws_as<std::invalid_argument>(
+        [&] { articulus::cuda::center_of_mass(device_model, batch, -1, nullptr); },
+        "CUDA COM accepts a negative level");
+    expect_throws_as<std::invalid_argument>(
+        [&] { articulus::cuda::center_of_mass(device_model, batch, 3, nullptr); },
+        "CUDA COM accepts a level past the acceleration");
+    expect_throws_as<std::invalid_argument>(
+        [&] {
+            articulus::cuda::body_jacobian_time_derivative(device_model, batch, 1, bad_reference);
+        },
+        "CUDA body Jacobian derivative accepts an invalid reference frame");
+    expect_throws_as<std::invalid_argument>(
+        [&] {
+            articulus::cuda::frame_jacobian_time_derivative(device_model, batch, 0, bad_reference);
+        },
+        "CUDA frame Jacobian derivative accepts an invalid reference frame");
+    expect_throws_as<std::out_of_range>(
+        [&] { articulus::cuda::body_jacobian_time_derivative(device_model, batch, -1); },
+        "CUDA body Jacobian derivative accepts a negative index");
+    expect_throws_as<std::out_of_range>(
+        [&] { articulus::cuda::body_jacobian_time_derivative(device_model, batch, 2); },
+        "CUDA body Jacobian derivative accepts an index past the last body");
+    expect_throws_as<std::out_of_range>(
+        [&] { articulus::cuda::frame_jacobian_time_derivative(device_model, batch, 1); },
+        "CUDA frame Jacobian derivative accepts an invalid index");
 
-        // A batch that belongs to another device model.
-        auto other_model = make_model<T>();
-        articulus::cuda::DeviceModel<T> other_device_model(other_model);
-        expect_throws_as<std::invalid_argument>(
-            [&] { articulus::cuda::center_of_mass(other_device_model, batch); },
-            "CUDA COM accepts a batch from another device model");
-        expect_throws_as<std::invalid_argument>(
-            [&] { articulus::cuda::center_of_mass_jacobian(other_device_model, batch); },
-            "CUDA COM Jacobian accepts a batch from another device model");
-        expect_throws_as<std::invalid_argument>(
-            [&] { articulus::cuda::center_of_mass_jacobian_time_derivative(other_device_model, batch); },
-            "CUDA COM Jacobian derivative accepts a batch from another device model");
-        expect_throws_as<std::invalid_argument>(
-            [&] { articulus::cuda::body_jacobian_time_derivative(other_device_model, batch, 1); },
-            "CUDA body Jacobian derivative accepts a batch from another device model");
-        expect_throws_as<std::invalid_argument>(
-            [&] { articulus::cuda::frame_jacobian_time_derivative(other_device_model, batch, 0); },
-            "CUDA frame Jacobian derivative accepts a batch from another device model");
-        expect_throws_as<std::invalid_argument>(
-            [&] { articulus::cuda::compute_jacobians_time_derivative(other_device_model, batch); },
-            "CUDA rate cache accepts a batch from another device model");
+    // A batch that belongs to another device model.
+    auto other_model = make_model<T>();
+    articulus::cuda::DeviceModel<T> other_device_model(other_model);
+    expect_throws_as<std::invalid_argument>(
+        [&] { articulus::cuda::center_of_mass(other_device_model, batch); },
+        "CUDA COM accepts a batch from another device model");
+    expect_throws_as<std::invalid_argument>(
+        [&] { articulus::cuda::center_of_mass_jacobian(other_device_model, batch); },
+        "CUDA COM Jacobian accepts a batch from another device model");
+    expect_throws_as<std::invalid_argument>(
+        [&] {
+            articulus::cuda::center_of_mass_jacobian_time_derivative(other_device_model, batch);
+        },
+        "CUDA COM Jacobian derivative accepts a batch from another device model");
+    expect_throws_as<std::invalid_argument>(
+        [&] { articulus::cuda::body_jacobian_time_derivative(other_device_model, batch, 1); },
+        "CUDA body Jacobian derivative accepts a batch from another device model");
+    expect_throws_as<std::invalid_argument>(
+        [&] { articulus::cuda::frame_jacobian_time_derivative(other_device_model, batch, 0); },
+        "CUDA frame Jacobian derivative accepts a batch from another device model");
+    expect_throws_as<std::invalid_argument>(
+        [&] { articulus::cuda::compute_jacobians_time_derivative(other_device_model, batch); },
+        "CUDA rate cache accepts a batch from another device model");
 
-        // Nothing has been computed yet.
-        std::vector<T> vector_output(static_cast<std::size_t>(3) * batch_size);
-        std::vector<T> com_matrix(static_cast<std::size_t>(3) * model.nv() * batch_size);
-        std::vector<T> matrix(static_cast<std::size_t>(6) * model.nv() * batch_size);
-        expect_throws_as<std::logic_error>([&] { batch.download_center_of_mass(vector_output); },
-            "CUDA COM download before computation is not rejected");
-        expect_throws_as<std::logic_error>(
-            [&] { batch.download_center_of_mass_velocity(vector_output); },
-            "CUDA COM velocity download before computation is not rejected");
-        expect_throws_as<std::logic_error>(
-            [&] { batch.download_center_of_mass_acceleration(vector_output); },
-            "CUDA COM acceleration download before computation is not rejected");
-        expect_throws_as<std::logic_error>(
-            [&] { batch.download_center_of_mass_jacobian(com_matrix); },
-            "CUDA COM Jacobian download before computation is not rejected");
-        expect_throws_as<std::logic_error>(
-            [&] { batch.download_center_of_mass_jacobian_time_derivative(com_matrix); },
-            "CUDA COM Jacobian derivative download before computation is not rejected");
-        expect_throws_as<std::logic_error>(
-            [&] { batch.download_jacobian_time_derivative(matrix); },
-            "CUDA Jacobian derivative download before computation is not rejected");
+    // Nothing has been computed yet.
+    std::vector<T> vector_output(static_cast<std::size_t>(3) * batch_size);
+    std::vector<T> com_matrix(static_cast<std::size_t>(3) * model.nv() * batch_size);
+    std::vector<T> matrix(static_cast<std::size_t>(6) * model.nv() * batch_size);
+    expect_throws_as<std::logic_error>([&] { batch.download_center_of_mass(vector_output); },
+        "CUDA COM download before computation is not rejected");
+    expect_throws_as<std::logic_error>(
+        [&] { batch.download_center_of_mass_velocity(vector_output); },
+        "CUDA COM velocity download before computation is not rejected");
+    expect_throws_as<std::logic_error>(
+        [&] { batch.download_center_of_mass_acceleration(vector_output); },
+        "CUDA COM acceleration download before computation is not rejected");
+    expect_throws_as<std::logic_error>([&] { batch.download_center_of_mass_jacobian(com_matrix); },
+        "CUDA COM Jacobian download before computation is not rejected");
+    expect_throws_as<std::logic_error>(
+        [&] { batch.download_center_of_mass_jacobian_time_derivative(com_matrix); },
+        "CUDA COM Jacobian derivative download before computation is not rejected");
+    expect_throws_as<std::logic_error>([&] { batch.download_jacobian_time_derivative(matrix); },
+        "CUDA Jacobian derivative download before computation is not rejected");
 
-        // Only the requested level is available.
-        articulus::cuda::center_of_mass(device_model, batch);
-        sync();
-        batch.download_center_of_mass(vector_output);
-        expect_throws_as<std::logic_error>(
-            [&] { batch.download_center_of_mass_velocity(vector_output); },
-            "CUDA COM velocity is available after a position-only computation");
-        articulus::cuda::center_of_mass_velocity(device_model, batch);
-        sync();
-        batch.download_center_of_mass_velocity(vector_output);
-        expect_throws_as<std::logic_error>(
-            [&] { batch.download_center_of_mass_acceleration(vector_output); },
-            "CUDA COM acceleration is available after a velocity computation");
+    // Only the requested level is available.
+    articulus::cuda::center_of_mass(device_model, batch);
+    sync();
+    batch.download_center_of_mass(vector_output);
+    expect_throws_as<std::logic_error>(
+        [&] { batch.download_center_of_mass_velocity(vector_output); },
+        "CUDA COM velocity is available after a position-only computation");
+    articulus::cuda::center_of_mass_velocity(device_model, batch);
+    sync();
+    batch.download_center_of_mass_velocity(vector_output);
+    expect_throws_as<std::logic_error>(
+        [&] { batch.download_center_of_mass_acceleration(vector_output); },
+        "CUDA COM acceleration is available after a velocity computation");
 
-        // Downloads reject buffers of the wrong size.
-        std::vector<T> short_vector(static_cast<std::size_t>(3) * batch_size - 1);
-        expect_throws_as<std::invalid_argument>(
-            [&] { batch.download_center_of_mass(short_vector); },
-            "CUDA COM download accepts a buffer of the wrong size");
-        articulus::cuda::center_of_mass_jacobian(device_model, batch);
-        sync();
-        std::vector<T> short_matrix(com_matrix.size() - 1);
-        expect_throws_as<std::invalid_argument>(
-            [&] { batch.download_center_of_mass_jacobian(short_matrix); },
-            "CUDA COM Jacobian download accepts a buffer of the wrong size");
-        articulus::cuda::body_jacobian_time_derivative(device_model, batch, 1);
-        sync();
-        std::vector<T> short_derivative(matrix.size() - 1);
-        expect_throws_as<std::invalid_argument>(
-            [&] { batch.download_jacobian_time_derivative(short_derivative); },
-            "CUDA Jacobian derivative download accepts a buffer of the wrong size");
+    // Downloads reject buffers of the wrong size.
+    std::vector<T> short_vector(static_cast<std::size_t>(3) * batch_size - 1);
+    expect_throws_as<std::invalid_argument>([&] { batch.download_center_of_mass(short_vector); },
+        "CUDA COM download accepts a buffer of the wrong size");
+    articulus::cuda::center_of_mass_jacobian(device_model, batch);
+    sync();
+    std::vector<T> short_matrix(com_matrix.size() - 1);
+    expect_throws_as<std::invalid_argument>(
+        [&] { batch.download_center_of_mass_jacobian(short_matrix); },
+        "CUDA COM Jacobian download accepts a buffer of the wrong size");
+    articulus::cuda::body_jacobian_time_derivative(device_model, batch, 1);
+    sync();
+    std::vector<T> short_derivative(matrix.size() - 1);
+    expect_throws_as<std::invalid_argument>(
+        [&] { batch.download_jacobian_time_derivative(short_derivative); },
+        "CUDA Jacobian derivative download accepts a buffer of the wrong size");
 
-        // The position Jacobian stays valid when only the velocities are computed, and the
-        // velocity-dependent results survive until the state changes.
-        batch.download_center_of_mass_jacobian(com_matrix);
-        batch.download_jacobian_time_derivative(matrix);
+    // The position Jacobian stays valid when only the velocities are computed, and the
+    // velocity-dependent results survive until the state changes.
+    batch.download_center_of_mass_jacobian(com_matrix);
+    batch.download_jacobian_time_derivative(matrix);
 
-        // The joint-rate cache is built from the batch state and dropped with the poses or a new state.
-        expect(!batch.has_jacobian_rates(), "CUDA rate cache exists before it was computed");
-        articulus::cuda::compute_jacobians_time_derivative(device_model, batch);
-        sync();
-        expect(batch.has_jacobians() && batch.has_jacobian_rates(),
-            "CUDA rate cache did not build both caches");
-        articulus::cuda::forward_kinematics(device_model, batch);
-        expect(!batch.has_jacobian_rates(), "CUDA rate cache survives new poses");
-        articulus::cuda::compute_jacobians_time_derivative(device_model, batch);
-        sync();
-        batch.upload_state(state);
-        expect(!batch.has_jacobian_rates(), "CUDA rate cache survives a new state");
-        articulus::cuda::center_of_mass_velocity(device_model, batch);
-        sync();
-        articulus::cuda::body_jacobian_time_derivative(device_model, batch, 1);
-        sync();
-        batch.download_jacobian_time_derivative(matrix);
-        articulus::cuda::center_of_mass(device_model, batch);
-        sync();
+    // The joint-rate cache is built from the batch state and dropped with the poses or a new state.
+    expect(!batch.has_jacobian_rates(), "CUDA rate cache exists before it was computed");
+    articulus::cuda::compute_jacobians_time_derivative(device_model, batch);
+    sync();
+    expect(batch.has_jacobians() && batch.has_jacobian_rates(),
+        "CUDA rate cache did not build both caches");
+    articulus::cuda::forward_kinematics(device_model, batch);
+    expect(!batch.has_jacobian_rates(), "CUDA rate cache survives new poses");
+    articulus::cuda::compute_jacobians_time_derivative(device_model, batch);
+    sync();
+    batch.upload_state(state);
+    expect(!batch.has_jacobian_rates(), "CUDA rate cache survives a new state");
+    articulus::cuda::center_of_mass_velocity(device_model, batch);
+    sync();
+    articulus::cuda::body_jacobian_time_derivative(device_model, batch, 1);
+    sync();
+    batch.download_jacobian_time_derivative(matrix);
+    articulus::cuda::center_of_mass(device_model, batch);
+    sync();
 
-        // New poses invalidate every result, a new state too.
-        articulus::cuda::forward_kinematics(device_model, batch);
-        expect_throws_as<std::logic_error>([&] { batch.download_center_of_mass(vector_output); },
-            "CUDA COM survives a recomputation of the poses");
-        expect_throws_as<std::logic_error>(
-            [&] { batch.download_center_of_mass_jacobian(com_matrix); },
-            "CUDA COM Jacobian survives a recomputation of the poses");
-        expect_throws_as<std::logic_error>(
-            [&] { batch.download_jacobian_time_derivative(matrix); },
-            "CUDA Jacobian derivative survives a recomputation of the poses");
-        articulus::cuda::center_of_mass_acceleration(device_model, batch);
-        sync();
-        batch.download_center_of_mass_acceleration(vector_output);
-        batch.upload_state(state);
-        expect_throws_as<std::logic_error>(
-            [&] { batch.download_center_of_mass_acceleration(vector_output); },
-            "CUDA COM acceleration survives a new state");
-        expect_throws_as<std::logic_error>([&] { batch.download_center_of_mass(vector_output); },
-            "CUDA COM survives a new state");
-    }
+    // New poses invalidate every result, a new state too.
+    articulus::cuda::forward_kinematics(device_model, batch);
+    expect_throws_as<std::logic_error>([&] { batch.download_center_of_mass(vector_output); },
+        "CUDA COM survives a recomputation of the poses");
+    expect_throws_as<std::logic_error>([&] { batch.download_center_of_mass_jacobian(com_matrix); },
+        "CUDA COM Jacobian survives a recomputation of the poses");
+    expect_throws_as<std::logic_error>([&] { batch.download_jacobian_time_derivative(matrix); },
+        "CUDA Jacobian derivative survives a recomputation of the poses");
+    articulus::cuda::center_of_mass_acceleration(device_model, batch);
+    sync();
+    batch.download_center_of_mass_acceleration(vector_output);
+    batch.upload_state(state);
+    expect_throws_as<std::logic_error>(
+        [&] { batch.download_center_of_mass_acceleration(vector_output); },
+        "CUDA COM acceleration survives a new state");
+    expect_throws_as<std::logic_error>(
+        [&] { batch.download_center_of_mass(vector_output); }, "CUDA COM survives a new state");
+}
 
 void run_cuda_error_tests()
 {

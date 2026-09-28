@@ -21,24 +21,22 @@ namespace articulus_py
         namespace cu = articulus::cuda;
         using articulus::ReferenceFrame;
 
-        void synchronize()
-        {
-            cu::detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
-        }
+        void synchronize() { cu::detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize"); }
 
         // The device copy of a model.
         template <class T> struct PyDeviceModel
         {
             cu::DeviceModel<T> device;
             int nq, nv, bodies, frames;
+
             explicit PyDeviceModel(PyModel<T>& model) :
                 device(model.model),
                 nq(model.model.nq()),
                 nv(model.model.nv()),
                 bodies(model.model.num_bodies()),
                 frames(model.model.num_frames())
-            {
-            }
+            { }
+
             PyDeviceModel(const PyDeviceModel&) = delete;
             PyDeviceModel& operator=(const PyDeviceModel&) = delete;
         };
@@ -58,8 +56,8 @@ namespace articulus_py
                 batch_size(size),
                 batch(device_model.device, size, cu::LaunchConfig { threads_per_block }),
                 state(host_model, size)
-            {
-            }
+            { }
+
             PyCudaBatch(const PyCudaBatch&) = delete;
             PyCudaBatch& operator=(const PyCudaBatch&) = delete;
             std::size_t robots() const { return static_cast<std::size_t>(batch_size); }
@@ -73,23 +71,25 @@ namespace articulus_py
         {
             std::vector<Elem>* values;
             nb::capsule owner;
+
             explicit Downloaded(std::size_t count) : values(new std::vector<Elem>(count))
             {
-                owner = nb::capsule(values, [](void* p) noexcept {
-                    delete static_cast<std::vector<Elem>*>(p);
-                });
+                owner = nb::capsule(
+                    values, [](void* p) noexcept { delete static_cast<std::vector<Elem>*>(p); });
             }
         };
 
-        template <class T> nb::object rows_by_batch(Downloaded<T>& d, std::size_t rows, std::size_t batch)
+        template <class T>
+        nb::object rows_by_batch(Downloaded<T>& d, std::size_t rows, std::size_t batch)
         {
-            return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<2>>(
-                d.values->data(), { rows, batch }, d.owner));
+            return nb::cast(
+                nb::ndarray<nb::numpy, T, nb::ndim<2>>(d.values->data(), { rows, batch }, d.owner));
         }
 
         // Entry (r, c) of robot k at (rows * c + r) * batch + k: (rows, cols, batch) strided view.
         template <class T>
-        nb::object column_major_batch(Downloaded<T>& d, std::size_t rows, std::size_t cols, std::size_t batch)
+        nb::object column_major_batch(
+            Downloaded<T>& d, std::size_t rows, std::size_t cols, std::size_t batch)
         {
             return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.values->data(),
                 { rows, cols, batch }, d.owner,
@@ -98,7 +98,8 @@ namespace articulus_py
 
         // Entry (r, c) of robot k at (r * cols + c) * batch + k: C-contiguous (rows, cols, batch).
         template <class T>
-        nb::object row_major_batch(Downloaded<T>& d, std::size_t rows, std::size_t cols, std::size_t batch)
+        nb::object row_major_batch(
+            Downloaded<T>& d, std::size_t rows, std::size_t cols, std::size_t batch)
         {
             return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.values->data(),
                 { rows, cols, batch }, d.owner,
@@ -115,7 +116,7 @@ namespace articulus_py
             std::vector<articulus::SE3<T>> poses(b.bodies() * b.robots());
             run_native(b.mutex, release, [&] { b.batch.download_body_poses(poses); });
             Owned<T> buffer(b.bodies() * 16 * b.robots());
-            std::array<T, 16> matrix {};
+            std::array<T, 16> matrix { };
             for (std::size_t body = 0; body < b.bodies(); ++body) {
                 for (std::size_t robot = 0; robot < b.robots(); ++robot) {
                     write_se3(poses[body * b.robots() + robot], matrix.data());
@@ -126,7 +127,8 @@ namespace articulus_py
             }
             return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<4>>(buffer.data(),
                 { b.bodies(), 4, 4, b.robots() }, buffer.owner,
-                { static_cast<std::int64_t>(16 * b.robots()), static_cast<std::int64_t>(4 * b.robots()),
+                { static_cast<std::int64_t>(16 * b.robots()),
+                    static_cast<std::int64_t>(4 * b.robots()),
                     static_cast<std::int64_t>(b.robots()), 1 }));
         }
 
@@ -134,7 +136,8 @@ namespace articulus_py
         nb::object download_motions(
             PyCudaBatch<T>& b, bool accelerations, ReferenceFrame reference, bool release)
         {
-            static_assert(sizeof(articulus::SpatialMotion<T>) == 6 * sizeof(T), "SpatialMotion layout");
+            static_assert(
+                sizeof(articulus::SpatialMotion<T>) == 6 * sizeof(T), "SpatialMotion layout");
             Downloaded<articulus::SpatialMotion<T>> d(b.bodies() * b.robots());
             run_native(b.mutex, release, [&] {
                 if (accelerations) {
@@ -144,9 +147,9 @@ namespace articulus_py
                 }
             });
             const auto batch = static_cast<std::int64_t>(b.robots());
-            return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(
-                reinterpret_cast<T*>(d.values->data()), { b.bodies(), 6, b.robots() }, d.owner,
-                { 6 * batch, 1, 6 }));
+            return nb::cast(
+                nb::ndarray<nb::numpy, T, nb::ndim<3>>(reinterpret_cast<T*>(d.values->data()),
+                    { b.bodies(), 6, b.robots() }, d.owner, { 6 * batch, 1, 6 }));
         }
 
         template <class T> void bind_cuda_precision(nb::module_& m, const char* suffix)
@@ -156,32 +159,37 @@ namespace articulus_py
             const auto none = nb::none();
             const ReferenceFrame local = ReferenceFrame::Local;
             const auto name = [&](const char* base) { return std::string(base) + suffix; };
-            // Every call that launches, transfers or waits has a keyword-only `release_gil` (default
-            // True): the GIL is released while the native work runs so other Python threads proceed.
-            // A batch is used by one thread at a time; a lock only keeps concurrent misuse from crashing.
-            const auto sync = [](B& b, bool release) {
-                run_native(b.mutex, release, [] { synchronize(); });
-            };
+            // Every call that launches, transfers or waits has a keyword-only `release_gil`
+            // (default True): the GIL is released while the native work runs so other Python
+            // threads proceed. A batch is used by one thread at a time; a lock only keeps
+            // concurrent misuse from crashing.
+            const auto sync
+                = [](B& b, bool release) { run_native(b.mutex, release, [] { synchronize(); }); };
 
             nb::class_<DM>(m, name("DeviceModel").c_str(),
-                "A model copied to the GPU. It is a snapshot: later changes to the host Model are not seen.")
+                "A model copied to the GPU. It is a snapshot: later changes to the host Model are "
+                "not seen.")
                 .def(nb::init<PyModel<T>&>(), "model"_a)
                 .def_prop_ro("nq", [](const DM& self) { return self.nq; })
                 .def_prop_ro("nv", [](const DM& self) { return self.nv; });
 
             nb::class_<B> cls(m, name("Batch").c_str(),
-                "A batch of robots resident on the GPU. Arrays have the batch as their LAST axis: q is "
-                "(nq, batch), v and tau (nv, batch). Upload the state, run algorithms (asynchronous until a "
-                "download or synchronize()), and download results. Calls that transfer, launch or wait take "
+                "A batch of robots resident on the GPU. Arrays have the batch as their LAST axis: "
+                "q is "
+                "(nq, batch), v and tau (nv, batch). Upload the state, run algorithms "
+                "(asynchronous until a "
+                "download or synchronize()), and download results. Calls that transfer, launch or "
+                "wait take "
                 "release_gil=True: the GIL is released meanwhile (use one batch per thread).");
             cls.def(
                    "__init__",
                    [](B* self, DM& model, PyModel<T>& host, int batch_size, int threads_per_block) {
-                              new (self) B(model, batch_size, threads_per_block, host.model);
+                       new (self) B(model, batch_size, threads_per_block, host.model);
                    },
                    "device_model"_a, "model"_a, "batch_size"_a, "threads_per_block"_a = 0,
                    nb::keep_alive<1, 2>(),
-                   "`model` is the host Model the DeviceModel was made from (for the state dimensions). "
+                   "`model` is the host Model the DeviceModel was made from (for the state "
+                   "dimensions). "
                    "threads_per_block: 0 = choose by occupancy.")
                 .def_prop_ro("batch_size", [](const B& self) { return self.batch_size; })
                 .def(
@@ -189,7 +197,6 @@ namespace articulus_py
                     [](B& b, const std::optional<In2<T>>& q, const std::optional<In2<T>>& v,
                         const std::optional<In2<T>>& a, const std::optional<In2<T>>& tau,
                         bool release_gil) {
-
                         run_native(b.mutex, release_gil, [&] {
                             if (q) {
                                 copy_into(b.state.q, *q);
@@ -213,7 +220,8 @@ namespace articulus_py
                     },
                     "q"_a = none, "v"_a = none, "a"_a = none, "tau"_a = none, nb::kw_only(),
                     "release_gil"_a = true,
-                    "Upload the given arrays; the others keep their last uploaded values (zero at first). "
+                    "Upload the given arrays; the others keep their last uploaded values (zero at "
+                    "first). "
                     "Uploading q, v or a invalidates the computed state.")
                 .def(
                     "upload_external_forces",
@@ -235,11 +243,10 @@ namespace articulus_py
                     },
                     "forces"_a, nb::kw_only(), "release_gil"_a = true,
                     "Body-local wrenches (moment, force) of shape (num_bodies, 6, batch).")
-                .def(
-                    "clear_external_forces", [](B& b) { b.batch.clear_external_forces(); });
+                .def("clear_external_forces", [](B& b) { b.batch.clear_external_forces(); });
 
-            // ---- result fetchers: allocate (GIL), download (native, GIL released), wrap (GIL) ----
-            // Each raises RuntimeError if its result was not computed.
+            // ---- result fetchers: allocate (GIL), download (native, GIL released), wrap (GIL)
+            // ---- Each raises RuntimeError if its result was not computed.
             const auto fetch_tau = [](B& b, bool release) {
                 Downloaded<T> d(b.state.tau.size());
                 run_native(b.mutex, release, [&] {
@@ -263,7 +270,8 @@ namespace articulus_py
             };
             const auto fetch_minv = [](B& b, bool release) {
                 Downloaded<T> d(b.nv() * b.nv() * b.robots());
-                run_native(b.mutex, release, [&] { b.batch.download_mass_matrix_inverse(*d.values); });
+                run_native(
+                    b.mutex, release, [&] { b.batch.download_mass_matrix_inverse(*d.values); });
                 return row_major_batch(d, b.nv(), b.nv(), b.robots());
             };
             const auto fetch_jac = [](B& b, bool release) {
@@ -279,8 +287,8 @@ namespace articulus_py
             };
             const auto fetch_com_jac = [](B& b, bool release) {
                 Downloaded<T> d(3 * b.nv() * b.robots());
-                run_native(b.mutex, release,
-                    [&] { b.batch.download_center_of_mass_jacobian(*d.values); });
+                run_native(
+                    b.mutex, release, [&] { b.batch.download_center_of_mass_jacobian(*d.values); });
                 return column_major_batch(d, 3, b.nv(), b.robots());
             };
             const auto fetch_com_jdot = [](B& b, bool release) {
@@ -296,8 +304,8 @@ namespace articulus_py
             };
             const auto fetch_vcom = [](B& b, bool release) {
                 Downloaded<T> d(3 * b.robots());
-                run_native(b.mutex, release,
-                    [&] { b.batch.download_center_of_mass_velocity(*d.values); });
+                run_native(
+                    b.mutex, release, [&] { b.batch.download_center_of_mass_velocity(*d.values); });
                 return rows_by_batch(d, 3, b.robots());
             };
             const auto fetch_acom = [](B& b, bool release) {
@@ -317,16 +325,24 @@ namespace articulus_py
             // Downloads as methods of the batch (results kept on the device by download=False).
             const auto download_method = [&](const char* method, auto fetch, const char* doc) {
                 cls.def(
-                    method, [=](B& b, bool release) { sync(b, release); return fetch(b, release); },
+                    method,
+                    [=](B& b, bool release) {
+                        sync(b, release);
+                        return fetch(b, release);
+                    },
                     nb::kw_only(), "release_gil"_a = true, doc);
             };
-            download_method("download_tau", fetch_tau, "Joint torques of the last rnea, (nv, batch).");
+            download_method(
+                "download_tau", fetch_tau, "Joint torques of the last rnea, (nv, batch).");
             download_method("download_accelerations", fetch_acc,
                 "Accelerations of the last aba / aba_derivatives, (nv, batch).");
             download_method("download_mass_matrix", fetch_mass, "Mass matrices, (nv, nv, batch).");
-            download_method("download_mass_matrix_inverse", fetch_minv, "Inverse mass matrices, (nv, nv, batch).");
-            download_method("download_rnea_derivatives", fetch_rnea_derivatives, "(dtau/dq, dtau/dv).");
-            download_method("download_jacobian", fetch_jac, "The last body/frame Jacobian, (6, nv, batch).");
+            download_method("download_mass_matrix_inverse", fetch_minv,
+                "Inverse mass matrices, (nv, nv, batch).");
+            download_method(
+                "download_rnea_derivatives", fetch_rnea_derivatives, "(dtau/dq, dtau/dv).");
+            download_method(
+                "download_jacobian", fetch_jac, "The last body/frame Jacobian, (6, nv, batch).");
             download_method("download_jacobian_time_derivative", fetch_jdot,
                 "The last Jacobian time derivative, (6, nv, batch).");
             download_method("download_center_of_mass", fetch_com, "(3, batch).");
@@ -374,15 +390,23 @@ namespace articulus_py
                     },
                     "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true, doc);
             };
-            simple("rnea", [](B& b) { cu::rnea(b.model.device, b.batch); }, fetch_tau,
-                "Inverse dynamics (uses q, v, a and any uploaded external forces): torques (nv, batch).");
-            simple("aba", [](B& b) { cu::aba(b.model.device, b.batch); }, fetch_acc,
-                "Forward dynamics (uses q, v, tau and any external forces): accelerations (nv, batch).");
-            simple("crba", [](B& b) { cu::crba(b.model.device, b.batch); }, fetch_mass,
+            simple(
+                "rnea", [](B& b) { cu::rnea(b.model.device, b.batch); }, fetch_tau,
+                "Inverse dynamics (uses q, v, a and any uploaded external forces): torques (nv, "
+                "batch).");
+            simple(
+                "aba", [](B& b) { cu::aba(b.model.device, b.batch); }, fetch_acc,
+                "Forward dynamics (uses q, v, tau and any external forces): accelerations (nv, "
+                "batch).");
+            simple(
+                "crba", [](B& b) { cu::crba(b.model.device, b.batch); }, fetch_mass,
                 "Mass matrices, (nv, nv, batch).");
-            simple("mass_matrix_inverse", [](B& b) { cu::mass_matrix_inverse(b.model.device, b.batch); },
-                fetch_minv, "Inverse mass matrices, (nv, nv, batch).");
-            simple("rnea_derivatives", [](B& b) { cu::rnea_derivatives(b.model.device, b.batch); },
+            simple(
+                "mass_matrix_inverse",
+                [](B& b) { cu::mass_matrix_inverse(b.model.device, b.batch); }, fetch_minv,
+                "Inverse mass matrices, (nv, nv, batch).");
+            simple(
+                "rnea_derivatives", [](B& b) { cu::rnea_derivatives(b.model.device, b.batch); },
                 fetch_rnea_derivatives, "(dtau/dq, dtau/dv), each (nv, nv, batch).");
             m.def(
                 "aba_derivatives",
@@ -392,8 +416,8 @@ namespace articulus_py
                         return nb::none();
                     }
                     sync(b, release);
-                    Downloaded<T> dq(b.nv() * b.nv() * b.robots()), dv(b.nv() * b.nv() * b.robots()),
-                        dtau(b.nv() * b.nv() * b.robots());
+                    Downloaded<T> dq(b.nv() * b.nv() * b.robots()),
+                        dv(b.nv() * b.nv() * b.robots()), dtau(b.nv() * b.nv() * b.robots());
                     run_native(b.mutex, release, [&] {
                         b.batch.download_aba_derivatives(*dq.values, *dv.values, *dtau.values);
                     });
@@ -403,7 +427,8 @@ namespace articulus_py
                 },
                 "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true,
                 "(da/dq, da/dv, da/dtau, a): each matrix (nv, nv, batch), a (nv, batch).");
-            simple("forward_kinematics", [](B& b) { cu::forward_kinematics(b.model.device, b.batch); },
+            simple(
+                "forward_kinematics", [](B& b) { cu::forward_kinematics(b.model.device, b.batch); },
                 [](B& b, bool release) { return download_poses(b, release); },
                 "Body poses, (num_bodies, 4, 4, batch).");
             m.def(
@@ -435,8 +460,10 @@ namespace articulus_py
             // velocities) the batch already holds and otherwise computes them from the state.
             m.def(
                 "body_jacobian",
-                [=](B& b, int body, ReferenceFrame reference, bool download, bool release) -> nb::object {
-                    launch(b, release, [&] { cu::body_jacobian(b.model.device, b.batch, body, reference); });
+                [=](B& b, int body, ReferenceFrame reference, bool download,
+                    bool release) -> nb::object {
+                    launch(b, release,
+                        [&] { cu::body_jacobian(b.model.device, b.batch, body, reference); });
                     if (!download) {
                         return nb::none();
                     }
@@ -447,8 +474,10 @@ namespace articulus_py
                 "release_gil"_a = true, "Body Jacobians, (6, nv, batch).");
             m.def(
                 "frame_jacobian",
-                [=](B& b, int frame, ReferenceFrame reference, bool download, bool release) -> nb::object {
-                    launch(b, release, [&] { cu::frame_jacobian(b.model.device, b.batch, frame, reference); });
+                [=](B& b, int frame, ReferenceFrame reference, bool download,
+                    bool release) -> nb::object {
+                    launch(b, release,
+                        [&] { cu::frame_jacobian(b.model.device, b.batch, frame, reference); });
                     if (!download) {
                         return nb::none();
                     }
@@ -463,11 +492,14 @@ namespace articulus_py
                     launch(b, release, [&] { cu::compute_jacobians(b.model.device, b.batch); });
                 },
                 "batch"_a, nb::kw_only(), "release_gil"_a = true,
-                "Cache the world-frame columns of every joint on the device (computing the poses first if "
-                "needed); later body_jacobian / frame_jacobian calls only transform the support path.");
+                "Cache the world-frame columns of every joint on the device (computing the poses "
+                "first if "
+                "needed); later body_jacobian / frame_jacobian calls only transform the support "
+                "path.");
             m.def(
                 "body_jacobian_time_derivative",
-                [=](B& b, int body, ReferenceFrame reference, bool download, bool release) -> nb::object {
+                [=](B& b, int body, ReferenceFrame reference, bool download,
+                    bool release) -> nb::object {
                     launch(b, release, [&] {
                         cu::body_jacobian_time_derivative(b.model.device, b.batch, body, reference);
                     });
@@ -479,12 +511,15 @@ namespace articulus_py
                 },
                 "batch"_a, "body"_a, "reference"_a = local, "download"_a = true, nb::kw_only(),
                 "release_gil"_a = true,
-                "Time derivative of the body Jacobians, (6, nv, batch); uses q and v of the batch.");
+                "Time derivative of the body Jacobians, (6, nv, batch); uses q and v of the "
+                "batch.");
             m.def(
                 "frame_jacobian_time_derivative",
-                [=](B& b, int frame, ReferenceFrame reference, bool download, bool release) -> nb::object {
+                [=](B& b, int frame, ReferenceFrame reference, bool download,
+                    bool release) -> nb::object {
                     launch(b, release, [&] {
-                        cu::frame_jacobian_time_derivative(b.model.device, b.batch, frame, reference);
+                        cu::frame_jacobian_time_derivative(
+                            b.model.device, b.batch, frame, reference);
                     });
                     if (!download) {
                         return nb::none();
@@ -501,18 +536,23 @@ namespace articulus_py
                         [&] { cu::compute_jacobians_time_derivative(b.model.device, b.batch); });
                 },
                 "batch"_a, nb::kw_only(), "release_gil"_a = true,
-                "Cache every joint column and its time derivative (from the batch's q and v); later "
-                "Jacobian-derivative calls (any target, and the center of mass) reuse it while the state "
+                "Cache every joint column and its time derivative (from the batch's q and v); "
+                "later "
+                "Jacobian-derivative calls (any target, and the center of mass) reuse it while the "
+                "state "
                 "is unchanged.");
-            simple("center_of_mass_jacobian",
+            simple(
+                "center_of_mass_jacobian",
                 [](B& b) { cu::center_of_mass_jacobian(b.model.device, b.batch); }, fetch_com_jac,
                 "Center-of-mass Jacobians, (3, nv, batch).");
-            simple("center_of_mass_jacobian_time_derivative",
+            simple(
+                "center_of_mass_jacobian_time_derivative",
                 [](B& b) { cu::center_of_mass_jacobian_time_derivative(b.model.device, b.batch); },
                 fetch_com_jdot, "Time derivative of the center-of-mass Jacobians, (3, nv, batch).");
             m.def(
                 "center_of_mass",
-                [=](B& b, bool velocity, bool acceleration, bool download, bool release) -> nb::object {
+                [=](B& b, bool velocity, bool acceleration, bool download,
+                    bool release) -> nb::object {
                     require(!acceleration || velocity, "the acceleration needs the velocity too");
                     launch(b, release, [&] {
                         if (acceleration) {
@@ -528,7 +568,8 @@ namespace articulus_py
                     }
                     sync(b, release);
                     if (acceleration) {
-                        return nb::make_tuple(fetch_com(b, release), fetch_vcom(b, release), fetch_acom(b, release));
+                        return nb::make_tuple(
+                            fetch_com(b, release), fetch_vcom(b, release), fetch_acom(b, release));
                     }
                     if (velocity) {
                         return nb::make_tuple(fetch_com(b, release), fetch_vcom(b, release));
@@ -537,7 +578,8 @@ namespace articulus_py
                 },
                 "batch"_a, nb::kw_only(), "velocity"_a = false, "acceleration"_a = false,
                 "download"_a = true, "release_gil"_a = true,
-                "World center of mass (3, batch): com, (com, velocity) with velocity=True, or (com, "
+                "World center of mass (3, batch): com, (com, velocity) with velocity=True, or "
+                "(com, "
                 "velocity, classical acceleration) with acceleration=True.");
         }
 
@@ -545,7 +587,8 @@ namespace articulus_py
 
     void bind_cuda(nb::module_& m)
     {
-        m.def("device_count",
+        m.def(
+            "device_count",
             [] {
                 int count = 0;
                 return cudaGetDeviceCount(&count) == cudaSuccess ? count : 0;
@@ -577,6 +620,7 @@ NB_MODULE(_cuda, m)
 {
     namespace nb = nanobind;
     nb::module_::import_("articulus._core"); // the Model and ReferenceFrame types live there
-    m.doc() = "Articulus CUDA batch algorithms (GPU-resident batches; the batch is the last array axis).";
+    m.doc() = "Articulus CUDA batch algorithms (GPU-resident batches; the batch is the last array "
+              "axis).";
     articulus_py::bind_cuda(m);
 }

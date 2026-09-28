@@ -120,8 +120,8 @@ namespace articulus_test::scalar_jacobian
         // Time derivative of every body and frame Jacobian, in every reference convention:
         // against central differences of the Jacobian along q(t) = integrate(q, t v), against
         // the cached-state overload, and (Local) against the spatial acceleration.
-        void check_time_derivatives(const articulus::Model<double>& model, unsigned seed,
-            const std::string& name)
+        void check_time_derivatives(
+            const articulus::Model<double>& model, unsigned seed, const std::string& name)
         {
             using T = double;
             using articulus::ReferenceFrame;

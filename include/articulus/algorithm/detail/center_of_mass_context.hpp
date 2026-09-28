@@ -24,19 +24,21 @@ namespace articulus::detail
             const SpatialMotion<T>* a, T* subtree_mass, Vec3<T>* subtree_moment,
             Vec3<T>* subtree_moment_rate) :
             base { model, q, xup, pose, joint_jacobian, cached_jacobians, v, joint_rates,
+
                 cached_joint_rates },
+
             a_data(a),
             subtree_mass_data(subtree_mass),
             subtree_moment_data(subtree_moment),
             subtree_moment_rate_data(subtree_moment_rate)
-        {
-        }
+        { }
 
         ARTICULUS_HD T mass(int body) const { return this->model.inertia[body].mass; }
         ARTICULUS_HD Vec3<T> center(int body) const { return this->model.inertia[body].center; }
         ARTICULUS_HD SpatialMotion<T> acceleration(int body) const { return a_data[body]; }
         ARTICULUS_HD T& subtree_mass(int body) { return subtree_mass_data[body]; }
         ARTICULUS_HD Vec3<T>& subtree_moment(int body) { return subtree_moment_data[body]; }
+
         ARTICULUS_HD Vec3<T>& subtree_moment_rate(int body)
         {
             return subtree_moment_rate_data[body];

@@ -18,8 +18,7 @@ namespace articulus::simd::detail
         JacobianDerivativeContext(
             const Model<T>& model, Workspace<T, Width>& workspace, int packed_robot) :
             base { model, workspace, nullptr, packed_robot }
-        {
-        }
+        { }
 
         bool has_jacobian_rates() const { return this->workspace.has_jacobian_rates(); }
 

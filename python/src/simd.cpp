@@ -29,11 +29,9 @@ namespace articulus_py
             articulus::simd::Workspace<T, width> workspace;
 
             PyBatch(PyModel<T>& model, int batch, int threads) :
-                handle(model),
-                batch_size(batch),
-                workspace(model.model, batch, threads)
-            {
-            }
+                handle(model), batch_size(batch), workspace(model.model, batch, threads)
+            { }
+
             PyBatch(const PyBatch&) = delete;
             PyBatch& operator=(const PyBatch&) = delete;
             std::mutex mutex; // serializes concurrent use of this workspace (see run_native)
@@ -41,7 +39,11 @@ namespace articulus_py
             const articulus::Model<T>& model() const { return handle.model; }
             std::size_t nq() const { return static_cast<std::size_t>(handle.model.nq()); }
             std::size_t nv() const { return static_cast<std::size_t>(handle.model.nv()); }
-            std::size_t bodies() const { return static_cast<std::size_t>(handle.model.num_bodies()); }
+
+            std::size_t bodies() const
+            {
+                return static_cast<std::size_t>(handle.model.num_bodies());
+            }
         };
 
         // A (dim, batch) input, used in place.
@@ -59,6 +61,7 @@ namespace articulus_py
         {
             std::vector<articulus::SpatialForce<T>> values;
             const articulus::SpatialForce<T>* data { nullptr };
+
             BatchForces(const PyBatch<T>& b, const std::optional<In3<T>>& array)
             {
                 if (!array) {
@@ -84,10 +87,12 @@ namespace articulus_py
         {
             Owned<T> buffer;
             nb::object object;
+
             VecOut(const PyBatch<T>& b, std::size_t dim) : buffer(dim * b.robots())
             {
                 object = make_matrix(buffer, dim, b.robots(), false);
             }
+
             T* data() { return buffer.data(); }
         };
 
@@ -97,6 +102,7 @@ namespace articulus_py
         {
             Owned<T> buffer;
             nb::object object;
+
             MatOut(const PyBatch<T>& b, std::size_t rows, std::size_t cols, bool row_major) :
                 buffer(rows * cols * b.robots())
             {
@@ -108,19 +114,23 @@ namespace articulus_py
                         static_cast<std::int64_t>(rows) * batch, 1);
                 }
             }
+
             T* data() { return buffer.data(); }
         };
 
         template <class T> struct MotionOut
         {
-            static_assert(sizeof(articulus::SpatialMotion<T>) == 6 * sizeof(T), "SpatialMotion layout");
+            static_assert(
+                sizeof(articulus::SpatialMotion<T>) == 6 * sizeof(T), "SpatialMotion layout");
             Owned<T> buffer;
             nb::object object;
+
             MotionOut(const PyBatch<T>& b, std::size_t count) : buffer(count * 6 * b.robots())
             {
                 const auto batch = static_cast<std::int64_t>(b.robots());
                 object = make_strided3(buffer, count, 6, b.robots(), 6 * batch, 1, 6);
             }
+
             articulus::SpatialMotion<T>* data()
             {
                 return reinterpret_cast<articulus::SpatialMotion<T>*>(buffer.data());
@@ -132,19 +142,25 @@ namespace articulus_py
             static_assert(sizeof(articulus::Vec3<T>) == 3 * sizeof(T), "Vec3 layout");
             Owned<T> buffer;
             nb::object object;
+
             explicit Vec3Out(const PyBatch<T>& b) : buffer(3 * b.robots())
             {
                 object = nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<2>>(
                     buffer.data(), { 3, b.robots() }, buffer.owner, { 1, 3 }));
             }
-            articulus::Vec3<T>* data() { return reinterpret_cast<articulus::Vec3<T>*>(buffer.data()); }
+
+            articulus::Vec3<T>* data()
+            {
+                return reinterpret_cast<articulus::Vec3<T>*>(buffer.data());
+            }
         };
 
-        template <class T> nb::object poses_out(const PyBatch<T>& b, const std::vector<articulus::SE3<T>>& poses)
+        template <class T>
+        nb::object poses_out(const PyBatch<T>& b, const std::vector<articulus::SE3<T>>& poses)
         {
             const std::size_t bodies = b.bodies();
             Owned<T> buffer(bodies * 16 * b.robots());
-            std::array<T, 16> matrix {};
+            std::array<T, 16> matrix { };
             for (std::size_t body = 0; body < bodies; ++body) {
                 for (std::size_t robot = 0; robot < b.robots(); ++robot) {
                     write_se3(poses[body * b.robots() + robot], matrix.data());
@@ -155,7 +171,8 @@ namespace articulus_py
             }
             return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<4>>(buffer.data(),
                 { bodies, 4, 4, b.robots() }, buffer.owner,
-                { static_cast<std::int64_t>(16 * b.robots()), static_cast<std::int64_t>(4 * b.robots()),
+                { static_cast<std::int64_t>(16 * b.robots()),
+                    static_cast<std::int64_t>(4 * b.robots()),
                     static_cast<std::int64_t>(b.robots()), 1 }));
         }
 
@@ -167,10 +184,13 @@ namespace articulus_py
             const ReferenceFrame local = ReferenceFrame::Local;
 
             nb::class_<B>(sub, (std::string("BatchWorkspace") + suffix).c_str(),
-                "A batch of robots of one model evaluated together with packed SIMD. Arrays have the "
-                "batch as their LAST axis (q is (nq, batch), v and tau are (nv, batch)): the library's "
+                "A batch of robots of one model evaluated together with packed SIMD. Arrays have "
+                "the "
+                "batch as their LAST axis (q is (nq, batch), v and tau are (nv, batch)): the "
+                "library's "
                 "native layout, used in place and returned as views. The workspace also holds the "
-                "cached state (poses, velocities, joint Jacobians) used by the cached-state functions.")
+                "cached state (poses, velocities, joint Jacobians) used by the cached-state "
+                "functions.")
                 .def(
                     "__init__",
                     [](B* self, PyModel<T>& model, int batch_size, int threads) {
@@ -179,16 +199,20 @@ namespace articulus_py
                     "model"_a, "batch_size"_a, "threads"_a = 1, nb::keep_alive<1, 2>(),
                     "threads: 1 = serial, N = that many threads, 0 = hardware concurrency.")
                 .def_prop_ro("batch_size", [](const B& self) { return self.batch_size; })
-                .def_prop_ro("simd_width", [](const B&) { return B::width; },
+                .def_prop_ro(
+                    "simd_width", [](const B&) { return B::width; },
                     "Robots per SIMD pack for this precision.")
-                .def_prop_ro("has_body_poses", [](const B& self) { return self.workspace.has_body_poses(); })
+                .def_prop_ro(
+                    "has_body_poses", [](const B& self) { return self.workspace.has_body_poses(); })
                 .def_prop_ro("has_body_velocities",
                     [](const B& self) { return self.workspace.has_body_velocities(); })
                 .def_prop_ro("has_body_accelerations",
                     [](const B& self) { return self.workspace.has_body_accelerations(); })
-                .def_prop_ro("has_jacobians", [](const B& self) { return self.workspace.has_jacobians(); },
+                .def_prop_ro(
+                    "has_jacobians", [](const B& self) { return self.workspace.has_jacobians(); },
                     "Whether the joint Jacobian cache (compute_jacobians) is valid.")
-                .def_prop_ro("has_jacobian_rates",
+                .def_prop_ro(
+                    "has_jacobian_rates",
                     [](const B& self) { return self.workspace.has_jacobian_rates(); },
                     "Whether the cache of joint-column time derivatives is valid.");
 
@@ -203,37 +227,42 @@ namespace articulus_py
                     });
                     return poses_out(b, poses);
                 },
-                "workspace"_a, "q"_a,
-                nb::kw_only(), "release_gil"_a = true,
-                "World poses, shape (num_bodies, 4, 4, batch); also caches the poses in the workspace.");
+                "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true,
+                "World poses, shape (num_bodies, 4, 4, batch); also caches the poses in the "
+                "workspace.");
             sub.def(
                 "forward_velocities",
-                [](B& b, const In2<T>& q, const In2<T>& v, ReferenceFrame reference, bool release_gil) {
+                [](B& b, const In2<T>& q, const In2<T>& v, ReferenceFrame reference,
+                    bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     MotionOut<T> out(b, b.bodies());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::forward_velocities(b.model(), b.workspace, pq, pv, out.data(), reference);
+                        simd::forward_velocities(
+                            b.model(), b.workspace, pq, pv, out.data(), reference);
                     });
                     return out.object;
                 },
-                "workspace"_a, "q"_a, "v"_a, "reference"_a = local,
-                nb::kw_only(), "release_gil"_a = true,
-                "Body spatial velocities, shape (num_bodies, 6, batch); caches poses and velocities.");
+                "workspace"_a, "q"_a, "v"_a, "reference"_a = local, nb::kw_only(),
+                "release_gil"_a = true,
+                "Body spatial velocities, shape (num_bodies, 6, batch); caches poses and "
+                "velocities.");
             sub.def(
                 "forward_accelerations",
-                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, ReferenceFrame reference, bool release_gil) {
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a,
+                    ReferenceFrame reference, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* pa = input(b, a, b.nv(), "a");
                     MotionOut<T> out(b, b.bodies());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::forward_accelerations(b.model(), b.workspace, pq, pv, pa, out.data(), reference);
+                        simd::forward_accelerations(
+                            b.model(), b.workspace, pq, pv, pa, out.data(), reference);
                     });
                     return out.object;
                 },
-                "workspace"_a, "q"_a, "v"_a, "a"_a, "reference"_a = local,
-                nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q"_a, "v"_a, "a"_a, "reference"_a = local, nb::kw_only(),
+                "release_gil"_a = true,
                 "Body spatial accelerations, shape (num_bodies, 6, batch).");
 
             // ---- Jacobians: from q, and from the cached state ------------------------------
@@ -241,31 +270,31 @@ namespace articulus_py
                 "compute_jacobians",
                 [](B& b, const In2<T>& q, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
-                    run_native(b.mutex, release_gil, [&] {
-                        simd::compute_jacobians(b.model(), b.workspace, pq);
-                    });
+                    run_native(b.mutex, release_gil,
+                        [&] { simd::compute_jacobians(b.model(), b.workspace, pq); });
                 },
-                "workspace"_a, "q"_a,
-                nb::kw_only(), "release_gil"_a = true,
-                "Compute the poses and cache the world-frame columns of every joint in the workspace.");
+                "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true,
+                "Compute the poses and cache the world-frame columns of every joint in the "
+                "workspace.");
             sub.def(
                 "compute_jacobians",
                 [](B& b, bool release_gil) { simd::compute_jacobians(b.model(), b.workspace); },
-                "workspace"_a,
-                nb::kw_only(), "release_gil"_a = true,
-                "Cache the joint columns from the poses already in the workspace (forward_kinematics).");
+                "workspace"_a, nb::kw_only(), "release_gil"_a = true,
+                "Cache the joint columns from the poses already in the workspace "
+                "(forward_kinematics).");
             sub.def(
                 "body_jacobian",
                 [](B& b, const In2<T>& q, int body, ReferenceFrame reference, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     MatOut<T> out(b, 6, b.nv(), false);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::body_jacobian(b.model(), b.workspace, pq, body, out.data(), reference);
+                        simd::body_jacobian(
+                            b.model(), b.workspace, pq, body, out.data(), reference);
                     });
                     return out.object;
                 },
-                "workspace"_a, "q"_a, "body"_a, "reference"_a = local,
-                nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q"_a, "body"_a, "reference"_a = local, nb::kw_only(),
+                "release_gil"_a = true,
                 "Body Jacobians, shape (6, nv, batch): computes only the body's support path.");
             sub.def(
                 "body_jacobian",
@@ -276,9 +305,10 @@ namespace articulus_py
                     });
                     return out.object;
                 },
-                "workspace"_a, "body"_a, "reference"_a = local,
-                nb::kw_only(), "release_gil"_a = true,
-                "Body Jacobians from the cached state: needs the poses (forward_kinematics) and uses the "
+                "workspace"_a, "body"_a, "reference"_a = local, nb::kw_only(),
+                "release_gil"_a = true,
+                "Body Jacobians from the cached state: needs the poses (forward_kinematics) and "
+                "uses the "
                 "joint cache when compute_jacobians was called.");
             sub.def(
                 "frame_jacobian",
@@ -286,13 +316,13 @@ namespace articulus_py
                     const T* pq = input(b, q, b.nq(), "q");
                     MatOut<T> out(b, 6, b.nv(), false);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::frame_jacobian(b.model(), b.workspace, pq, frame, out.data(), reference);
+                        simd::frame_jacobian(
+                            b.model(), b.workspace, pq, frame, out.data(), reference);
                     });
                     return out.object;
                 },
-                "workspace"_a, "q"_a, "frame"_a, "reference"_a = local,
-                nb::kw_only(), "release_gil"_a = true,
-                "Frame Jacobians, shape (6, nv, batch).");
+                "workspace"_a, "q"_a, "frame"_a, "reference"_a = local, nb::kw_only(),
+                "release_gil"_a = true, "Frame Jacobians, shape (6, nv, batch).");
             sub.def(
                 "frame_jacobian",
                 [](B& b, int frame, ReferenceFrame reference, bool release_gil) {
@@ -302,9 +332,8 @@ namespace articulus_py
                     });
                     return out.object;
                 },
-                "workspace"_a, "frame"_a, "reference"_a = local,
-                nb::kw_only(), "release_gil"_a = true,
-                "Frame Jacobians from the cached state.");
+                "workspace"_a, "frame"_a, "reference"_a = local, nb::kw_only(),
+                "release_gil"_a = true, "Frame Jacobians from the cached state.");
             sub.def(
                 "center_of_mass_jacobian",
                 [](B& b, const In2<T>& q, bool release_gil) {
@@ -315,20 +344,17 @@ namespace articulus_py
                     });
                     return out.object;
                 },
-                "workspace"_a, "q"_a,
-                nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true,
                 "Center-of-mass Jacobians, shape (3, nv, batch).");
             sub.def(
                 "center_of_mass_jacobian",
                 [](B& b, bool release_gil) {
                     MatOut<T> out(b, 3, b.nv(), false);
-                    run_native(b.mutex, release_gil, [&] {
-                        simd::center_of_mass_jacobian(b.model(), b.workspace, out.data());
-                    });
+                    run_native(b.mutex, release_gil,
+                        [&] { simd::center_of_mass_jacobian(b.model(), b.workspace, out.data()); });
                     return out.object;
                 },
-                "workspace"_a,
-                nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, nb::kw_only(), "release_gil"_a = true,
                 "Center-of-mass Jacobians from the cached state (needs the poses).");
 
             // ---- Jacobian time derivatives: from (q, v), and from the cached state ---------
@@ -341,69 +367,74 @@ namespace articulus_py
                         simd::compute_jacobians_time_derivative(b.model(), b.workspace, pq, pv);
                     });
                 },
-                "workspace"_a, "q"_a, "v"_a,
-                nb::kw_only(), "release_gil"_a = true,
-                "Compute the poses and velocities, then cache every joint column and its time derivative.");
+                "workspace"_a, "q"_a, "v"_a, nb::kw_only(), "release_gil"_a = true,
+                "Compute the poses and velocities, then cache every joint column and its time "
+                "derivative.");
             sub.def(
                 "compute_jacobians_time_derivative",
-                [](B& b, bool release_gil) { simd::compute_jacobians_time_derivative(b.model(), b.workspace); },
-                "workspace"_a,
-                nb::kw_only(), "release_gil"_a = true,
+                [](B& b, bool release_gil) {
+                    simd::compute_jacobians_time_derivative(b.model(), b.workspace);
+                },
+                "workspace"_a, nb::kw_only(), "release_gil"_a = true,
                 "The same from the poses and velocities already in the workspace.");
             sub.def(
                 "body_jacobian_time_derivative",
-                [](B& b, const In2<T>& q, const In2<T>& v, int body, ReferenceFrame reference, bool release_gil) {
+                [](B& b, const In2<T>& q, const In2<T>& v, int body, ReferenceFrame reference,
+                    bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     MatOut<T> out(b, 6, b.nv(), false);
                     run_native(b.mutex, release_gil, [&] {
                         simd::body_jacobian_time_derivative(
-                        b.model(), b.workspace, pq, pv, body, out.data(), reference);
+                            b.model(), b.workspace, pq, pv, body, out.data(), reference);
                     });
                     return out.object;
                 },
-                "workspace"_a, "q"_a, "v"_a, "body"_a, "reference"_a = local,
-                nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q"_a, "v"_a, "body"_a, "reference"_a = local, nb::kw_only(),
+                "release_gil"_a = true,
                 "Time derivative of the body Jacobians, shape (6, nv, batch).");
             sub.def(
                 "body_jacobian_time_derivative",
                 [](B& b, int body, ReferenceFrame reference, bool release_gil) {
                     MatOut<T> out(b, 6, b.nv(), false);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::body_jacobian_time_derivative(b.model(), b.workspace, body, out.data(), reference);
+                        simd::body_jacobian_time_derivative(
+                            b.model(), b.workspace, body, out.data(), reference);
                     });
                     return out.object;
                 },
-                "workspace"_a, "body"_a, "reference"_a = local,
-                nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "body"_a, "reference"_a = local, nb::kw_only(),
+                "release_gil"_a = true,
                 "From the cached state: needs poses and velocities; uses the joint-rate cache when "
                 "compute_jacobians_time_derivative was called.");
             sub.def(
                 "frame_jacobian_time_derivative",
-                [](B& b, const In2<T>& q, const In2<T>& v, int frame, ReferenceFrame reference, bool release_gil) {
+                [](B& b, const In2<T>& q, const In2<T>& v, int frame, ReferenceFrame reference,
+                    bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     MatOut<T> out(b, 6, b.nv(), false);
                     run_native(b.mutex, release_gil, [&] {
                         simd::frame_jacobian_time_derivative(
-                        b.model(), b.workspace, pq, pv, frame, out.data(), reference);
+                            b.model(), b.workspace, pq, pv, frame, out.data(), reference);
                     });
                     return out.object;
                 },
-                "workspace"_a, "q"_a, "v"_a, "frame"_a, "reference"_a = local,
-                nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q"_a, "v"_a, "frame"_a, "reference"_a = local, nb::kw_only(),
+                "release_gil"_a = true,
                 "Time derivative of the frame Jacobians, shape (6, nv, batch).");
             sub.def(
                 "frame_jacobian_time_derivative",
                 [](B& b, int frame, ReferenceFrame reference, bool release_gil) {
                     MatOut<T> out(b, 6, b.nv(), false);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::frame_jacobian_time_derivative(b.model(), b.workspace, frame, out.data(), reference);
+                        simd::frame_jacobian_time_derivative(
+                            b.model(), b.workspace, frame, out.data(), reference);
                     });
                     return out.object;
                 },
-                "workspace"_a, "frame"_a, "reference"_a = local,
-                nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "frame"_a, "reference"_a = local, nb::kw_only(),
+                "release_gil"_a = true,
                 "From the cached state (see body_jacobian_time_derivative).");
             sub.def(
                 "center_of_mass_jacobian_time_derivative",
@@ -412,24 +443,24 @@ namespace articulus_py
                     const T* pv = input(b, v, b.nv(), "v");
                     MatOut<T> out(b, 3, b.nv(), false);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::center_of_mass_jacobian_time_derivative(b.model(), b.workspace, pq, pv, out.data());
+                        simd::center_of_mass_jacobian_time_derivative(
+                            b.model(), b.workspace, pq, pv, out.data());
                     });
                     return out.object;
                 },
-                "workspace"_a, "q"_a, "v"_a,
-                nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q"_a, "v"_a, nb::kw_only(), "release_gil"_a = true,
                 "Time derivative of the center-of-mass Jacobians, shape (3, nv, batch).");
             sub.def(
                 "center_of_mass_jacobian_time_derivative",
                 [](B& b, bool release_gil) {
                     MatOut<T> out(b, 3, b.nv(), false);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::center_of_mass_jacobian_time_derivative(b.model(), b.workspace, out.data());
+                        simd::center_of_mass_jacobian_time_derivative(
+                            b.model(), b.workspace, out.data());
                     });
                     return out.object;
                 },
-                "workspace"_a,
-                nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, nb::kw_only(), "release_gil"_a = true,
                 "From the cached state (needs poses and velocities).");
 
             // ---- center of mass ------------------------------------------------------------
@@ -441,28 +472,29 @@ namespace articulus_py
                     const T* pq = input(b, q, b.nq(), "q");
                     Vec3Out<T> com(b), vcom(b), acom(b);
                     if (!v) {
-                        run_native(b.mutex, release_gil, [&] {
-                            simd::center_of_mass(b.model(), b.workspace, pq, com.data());
-                        });
+                        run_native(b.mutex, release_gil,
+                            [&] { simd::center_of_mass(b.model(), b.workspace, pq, com.data()); });
                         return com.object;
                     }
                     const T* pv = input(b, *v, b.nv(), "v");
                     if (!a) {
                         run_native(b.mutex, release_gil, [&] {
-                            simd::center_of_mass(b.model(), b.workspace, pq, pv, com.data(), vcom.data());
+                            simd::center_of_mass(
+                                b.model(), b.workspace, pq, pv, com.data(), vcom.data());
                         });
                         return nb::make_tuple(com.object, vcom.object);
                     }
                     const T* pa = input(b, *a, b.nv(), "a");
                     run_native(b.mutex, release_gil, [&] {
-                        simd::center_of_mass(
-                        b.model(), b.workspace, pq, pv, pa, com.data(), vcom.data(), acom.data());
+                        simd::center_of_mass(b.model(), b.workspace, pq, pv, pa, com.data(),
+                            vcom.data(), acom.data());
                     });
                     return nb::make_tuple(com.object, vcom.object, acom.object);
                 },
-                "workspace"_a, "q"_a, "v"_a = none, "a"_a = none,
-                nb::kw_only(), "release_gil"_a = true,
-                "Center of mass, shape (3, batch): com, (com, velocity) or (com, velocity, classical "
+                "workspace"_a, "q"_a, "v"_a = none, "a"_a = none, nb::kw_only(),
+                "release_gil"_a = true,
+                "Center of mass, shape (3, batch): com, (com, velocity) or (com, velocity, "
+                "classical "
                 "acceleration).");
 
             // ---- dynamics ------------------------------------------------------------------
@@ -498,20 +530,17 @@ namespace articulus_py
                     return a.object;
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "external_forces"_a = none,
-                "release_gil"_a = true,
-                "Forward dynamics, shape (nv, batch).");
+                "release_gil"_a = true, "Forward dynamics, shape (nv, batch).");
             sub.def(
                 "crba",
                 [](B& b, const In2<T>& q, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     MatOut<T> mass(b, b.nv(), b.nv(), true);
-                    run_native(b.mutex, release_gil, [&] {
-                        simd::crba(b.model(), b.workspace, pq, mass.data());
-                    });
+                    run_native(b.mutex, release_gil,
+                        [&] { simd::crba(b.model(), b.workspace, pq, mass.data()); });
                     return mass.object;
                 },
-                "workspace"_a, "q"_a,
-                nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true,
                 "Mass matrices, shape (nv, nv, batch).");
             sub.def(
                 "mass_matrix_inverse",
@@ -523,8 +552,7 @@ namespace articulus_py
                     });
                     return inverse.object;
                 },
-                "workspace"_a, "q"_a,
-                nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true,
                 "Inverse mass matrices, shape (nv, nv, batch).");
             sub.def(
                 "rnea_derivatives",
@@ -536,14 +564,13 @@ namespace articulus_py
                     BatchForces<T> external(b, external_forces);
                     MatOut<T> dq(b, b.nv(), b.nv(), true), dv(b, b.nv(), b.nv(), true);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::rnea_derivatives(
-                        b.model(), b.workspace, pq, pv, pa, external.data, dq.data(), dv.data());
+                        simd::rnea_derivatives(b.model(), b.workspace, pq, pv, pa, external.data,
+                            dq.data(), dv.data());
                     });
                     return nb::make_tuple(dq.object, dv.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "external_forces"_a = none,
-                "release_gil"_a = true,
-                "(dtau/dq, dtau/dv), each (nv, nv, batch).");
+                "release_gil"_a = true, "(dtau/dq, dtau/dv), each (nv, nv, batch).");
             sub.def(
                 "aba_derivatives",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau,
@@ -557,7 +584,7 @@ namespace articulus_py
                     VecOut<T> a(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
                         simd::aba_derivatives(b.model(), b.workspace, pq, pv, ptau, external.data,
-                        dq.data(), dv.data(), dtau.data(), a.data());
+                            dq.data(), dv.data(), dtau.data(), a.data());
                     });
                     return nb::make_tuple(dq.object, dv.object, dtau.object, a.object);
                 },
@@ -572,13 +599,11 @@ namespace articulus_py
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     VecOut<T> next(b, b.nq());
-                    run_native(b.mutex, release_gil, [&] {
-                        simd::integrate(b.model(), b.workspace, pq, pv, dt, next.data());
-                    });
+                    run_native(b.mutex, release_gil,
+                        [&] { simd::integrate(b.model(), b.workspace, pq, pv, dt, next.data()); });
                     return next.object;
                 },
-                "workspace"_a, "q"_a, "v"_a, "dt"_a,
-                nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q"_a, "v"_a, "dt"_a, nb::kw_only(), "release_gil"_a = true,
                 "Integrate every robot along v, shape (nq, batch).");
             sub.def(
                 "interpolate",
@@ -591,8 +616,7 @@ namespace articulus_py
                     });
                     return result.object;
                 },
-                "workspace"_a, "q0"_a, "q1"_a, "alpha"_a,
-                nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q0"_a, "q1"_a, "alpha"_a, nb::kw_only(), "release_gil"_a = true,
                 "Geodesic interpolation, shape (nq, batch).");
             sub.def(
                 "distance",
@@ -600,27 +624,25 @@ namespace articulus_py
                     const T* p0 = input(b, q0, b.nq(), "q0");
                     const T* p1 = input(b, q1, b.nq(), "q1");
                     Owned<T> out(b.robots());
-                    run_native(b.mutex, release_gil, [&] {
-                        simd::distance(b.model(), b.workspace, p0, p1, out.data());
-                    });
+                    run_native(b.mutex, release_gil,
+                        [&] { simd::distance(b.model(), b.workspace, p0, p1, out.data()); });
                     return make_vector(out, b.robots());
                 },
-                "workspace"_a, "q0"_a, "q1"_a,
-                nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q0"_a, "q1"_a, nb::kw_only(), "release_gil"_a = true,
                 "Geodesic distance of every robot, shape (batch,).");
             sub.def(
                 "random_configuration",
                 [](B& b, std::optional<std::uint64_t> seed, T unbounded_range, bool release_gil) {
                     VecOut<T> q(b, b.nq());
-                    std::mt19937_64 generator(seed ? *seed : std::random_device {}());
+                    std::mt19937_64 generator(seed ? *seed : std::random_device { }());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::random_configuration(b.model(), b.workspace, generator, q.data(), unbounded_range);
+                        simd::random_configuration(
+                            b.model(), b.workspace, generator, q.data(), unbounded_range);
                     });
                     return q.object;
                 },
                 "workspace"_a, nb::kw_only(), "seed"_a = none, "unbounded_range"_a = T(1),
-                "release_gil"_a = true,
-                "Random valid configurations, shape (nq, batch).");
+                "release_gil"_a = true, "Random valid configurations, shape (nq, batch).");
             sub.def(
                 "is_configuration_valid",
                 [](B& b, const In2<T>& q, bool release_gil) {
@@ -631,8 +653,7 @@ namespace articulus_py
                     });
                     return make_bool_vector(valid);
                 },
-                "workspace"_a, "q"_a,
-                nb::kw_only(), "release_gil"_a = true,
+                "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true,
                 "Validity of every robot's configuration, shape (batch,), bool.");
         }
 

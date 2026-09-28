@@ -1,8 +1,9 @@
-// Whole-body inverse-dynamics control of a floating-base robot whose six base degrees of freedom are
-// actuated (a free-flyer, like a hovering platform or a robot whose base is driven by a virtual
+// Whole-body inverse-dynamics control of a floating-base robot whose six base degrees of freedom
+// are actuated (a free-flyer, like a hovering platform or a robot whose base is driven by a virtual
 // actuator). One RNEA call over all nv coordinates gives the torques for the legs and the six base
 // "torques" (a wrench on the base) that realize the commanded accelerations:
-//     a_cmd = a_ref + Kp e + Kd (v_ref - v),   e = difference(q, q_ref)  (a tangent vector),   tau = RNEA(q, v, a_cmd).
+//     a_cmd = a_ref + Kp e + Kd (v_ref - v),   e = difference(q, q_ref)  (a tangent vector),   tau
+//     = RNEA(q, v, a_cmd).
 // The base follows a 6D trajectory (a circle with a sway in roll and yaw) while the legs swing; a
 // sideways push, unknown to the controller, hits the base for one second.
 #include "common.hpp"
@@ -31,7 +32,8 @@ int main(int argc, char** argv)
 {
     try {
         Args args(argc, argv,
-            "Usage: 07_floating_base_control [--robot go2|a1] [--seconds 6] [--kp 900] [--push 30]\n"
+            "Usage: 07_floating_base_control [--robot go2|a1] [--seconds 6] [--kp 900] [--push "
+            "30]\n"
             "       [--dt 0.001] [--viewer]");
         const std::string name = args.robot({ "go2", "a1" });
         const double seconds = args.number("seconds", 6.0);
@@ -44,7 +46,8 @@ int main(int argc, char** argv)
         args.finish();
         const Model<double>& model = robot.model;
         const int nq = model.nq(), nv = model.nv();
-        const int base = 1; // the free-floating base: the first body after the universe ("base" on go2, "trunk" on a1)
+        const int base = 1; // the free-floating base: the first body after the universe ("base" on
+                            // go2, "trunk" on a1)
 
         // Reference configuration at time t: a standing leg pose that swings, and a moving base.
         Vec q_stand(nq);
@@ -56,19 +59,23 @@ int main(int argc, char** argv)
         }
         const auto q_ref = [&](double t) {
             Vec q = q_stand;
-            // A smooth (twice differentiable) ramp from 0 to 1 over the first second: the reference must be
-            // smooth enough for its acceleration to exist.
+            // A smooth (twice differentiable) ramp from 0 to 1 over the first second: the reference
+            // must be smooth enough for its acceleration to exist.
             const double u = std::clamp(t, 0.0, 1.0);
             const double ramp = u * u * u * (10 - 15 * u + 6 * u * u);
             const double angle = 2 * pi * 0.5 * t;
             q[4] = 0.15 * ramp * std::cos(angle); // position: a circle at height 0.5 m
             q[5] = 0.15 * ramp * std::sin(angle);
             q[6] = 0.5 + 0.05 * ramp * std::sin(2 * angle);
-            quaternion_from_rpy(0.12 * ramp * std::sin(2 * pi * 0.7 * t), 0.0, 0.4 * ramp * std::sin(2 * pi * 0.3 * t), q.data());
+            quaternion_from_rpy(0.12 * ramp * std::sin(2 * pi * 0.7 * t), 0.0,
+                0.4 * ramp * std::sin(2 * pi * 0.3 * t), q.data());
             for (int i = 0; i < 4; ++i) {
-                const double phase = 2 * pi * t + ((i == 0 || i == 3) ? 0.0 : pi); // diagonal pairs in opposition
-                q[coordinate_of(model, std::string(legs[i]) + "_thigh")] += 0.3 * ramp * std::sin(phase);
-                q[coordinate_of(model, std::string(legs[i]) + "_calf")] -= 0.3 * ramp * (1 - std::cos(phase));
+                const double phase
+                    = 2 * pi * t + ((i == 0 || i == 3) ? 0.0 : pi); // diagonal pairs in opposition
+                q[coordinate_of(model, std::string(legs[i]) + "_thigh")]
+                    += 0.3 * ramp * std::sin(phase);
+                q[coordinate_of(model, std::string(legs[i]) + "_calf")]
+                    -= 0.3 * ramp * (1 - std::cos(phase));
             }
             return q;
         };
@@ -94,7 +101,8 @@ int main(int argc, char** argv)
         };
 
         Vec q = q_ref(0.0), v(nv, 0.0), tau(nv), a_cmd(nv), e(nv);
-        q[6] -= 0.15; // start below the reference and move the yaw off, so there is something to correct
+        q[6] -= 0.15; // start below the reference and move the yaw off, so there is something to
+                      // correct
         {
             const Vec r = q_ref(0.0);
             quaternion_from_rpy(0.1, -0.1, 0.2, q.data());
@@ -104,24 +112,29 @@ int main(int argc, char** argv)
         std::vector<SpatialForce<double>> external(model.num_bodies());
         std::vector<SE3<double>> poses(model.num_bodies());
 
-        double position_error_squared = 0, leg_error_squared = 0, orientation_error_squared = 0, weight_support = 0;
+        double position_error_squared = 0, leg_error_squared = 0, orientation_error_squared = 0,
+               weight_support = 0;
         long samples = 0;
         double worst_after_push = 0;
-        std::printf("%s: base actuated through the first 6 coordinates, ID control over nv=%d, push %.0f N\n",
+        std::printf("%s: base actuated through the first 6 coordinates, ID control over nv=%d, "
+                    "push %.0f N\n",
             name.c_str(), nv, push);
-        std::printf("%6s %14s %14s %16s\n", "t [s]", "|base pos err|", "|base rot err|", "base force [N]");
+        std::printf(
+            "%6s %14s %14s %16s\n", "t [s]", "|base pos err|", "|base rot err|", "base force [N]");
         const int steps = static_cast<int>(seconds / dt);
         for (int step = 0; step <= steps; ++step) {
             const double t = step * dt;
             display.show(t, q.data());
 
             const Vec qr = q_ref(t), vr = v_ref(t), ar = a_ref(t);
-            difference(model, q.data(), qr.data(), e.data()); // [rotation error (body frame); position error (body frame)]
+            difference(model, q.data(), qr.data(),
+                e.data()); // [rotation error (body frame); position error (body frame)]
             for (int i = 0; i < nv; ++i) {
                 a_cmd[i] = ar[i] + kp * e[i] + kd * (vr[i] - v[i]);
             }
             rnea(model, controller, q.data(), v.data(), a_cmd.data(), tau.data());
-            // tau[0..5] is the wrench the base actuator must deliver; tau[6..] are the leg joint torques.
+            // tau[0..5] is the wrench the base actuator must deliver; tau[6..] are the leg joint
+            // torques.
 
             // Plant: the same dynamics plus the push (unknown to the controller).
             forward_kinematics(model, plant, q.data(), poses.data());
@@ -145,7 +158,8 @@ int main(int argc, char** argv)
             }
             weight_support = norm({ tau[3], tau[4], tau[5] });
             if (step % std::max(1, steps / 6) == 0) {
-                std::printf("%6.2f %14.2e %14.2e %16.1f\n", t, position_error, orientation_error, weight_support);
+                std::printf("%6.2f %14.2e %14.2e %16.1f\n", t, position_error, orientation_error,
+                    weight_support);
             }
         }
 
@@ -155,7 +169,8 @@ int main(int argc, char** argv)
         Vec e_end(nv);
         const Vec q_end_ref = q_ref((steps + 1) * dt); // the state after the last step
         difference(model, q.data(), q_end_ref.data(), e_end.data());
-        std::printf("RMS error after 1 s: base position %.2e m, base orientation %.2e rad, legs %.2e rad\n",
+        std::printf(
+            "RMS error after 1 s: base position %.2e m, base orientation %.2e rad, legs %.2e rad\n",
             rms_position, rms_orientation, rms_legs);
         std::printf("largest position error during the push: %.2e m\n", worst_after_push);
         Report report;

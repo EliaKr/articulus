@@ -23,8 +23,9 @@ namespace articulus::viz
         // if opened manually.
         bool open_browser { false };
 
-        // Path of the viewer.html page to serve. Empty uses the copy in the source tree that the library
-        // was built from (packaged builds, such as the Python wheel, ship the page and pass its path).
+        // Path of the viewer.html page to serve. Empty uses the copy in the source tree that the
+        // library was built from (packaged builds, such as the Python wheel, ship the page and pass
+        // its path).
         std::string frontend_path;
     };
 
@@ -61,10 +62,10 @@ namespace articulus::viz
         // forward kinematics again - e.g. to reuse an existing Workspace.
         void update_poses(const std::vector<SE3<double>>& body_poses);
 
-        // Number of browser tabs that have finished loading the scene's meshes (each tab reports once per
-        // load), and a wait until every connected tab has. The page shows a progress bar while it loads;
-        // waiting keeps a simulation from starting before the robot is visible. Returns false on timeout
-        // or when no tab is connected by then.
+        // Number of browser tabs that have finished loading the scene's meshes (each tab reports
+        // once per load), and a wait until every connected tab has. The page shows a progress bar
+        // while it loads; waiting keeps a simulation from starting before the robot is visible.
+        // Returns false on timeout or when no tab is connected by then.
         int loaded_clients() const;
         bool wait_until_loaded(double timeout_seconds) const;
 

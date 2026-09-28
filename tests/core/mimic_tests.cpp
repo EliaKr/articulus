@@ -689,20 +689,21 @@ namespace articulus_test::scalar_mimic
         check_crba_and_derivatives(model, full, "complex mimic model");
     }
 
-    using random_tree::RandomTree;
     using random_tree::build_random;
     using random_tree::make_random_tree;
+    using random_tree::RandomTree;
 
     void test_random_trees()
     {
         int with_mimics = 0;
-        for (const bool floating : {false, true}) {
+        for (const bool floating : { false, true }) {
             for (unsigned seed = 1; seed <= 12; ++seed) {
-                const RandomTree tree = make_random_tree(100 * seed + (floating ? 7 : 0), floating, 9);
+                const RandomTree tree
+                    = make_random_tree(100 * seed + (floating ? 7 : 0), floating, 9);
                 const Model<T> model = build_random(tree, true);
                 const Model<T> full = build_random(tree, false);
-                const std::string name = std::string("random tree ") + (floating ? "floating " : "fixed ")
-                    + std::to_string(seed);
+                const std::string name = std::string("random tree ")
+                    + (floating ? "floating " : "fixed ") + std::to_string(seed);
                 expect(model.num_bodies() == full.num_bodies(), name + " bodies");
                 if (model.num_mimic_joints() == 0) {
                     continue;

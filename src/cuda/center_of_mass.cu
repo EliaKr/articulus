@@ -28,7 +28,8 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            detail::prepare_motion_state(model, workspace, q, v, a, env, poses, velocities, accelerations);
+            detail::prepare_motion_state(
+                model, workspace, q, v, a, env, poses, velocities, accelerations);
             detail::CenterOfMassContext<T> context { model, workspace, q, env, false, false };
             Vec3<T> position { }, velocity { }, acceleration { };
             using articulus::detail::algorithm_core::center_of_mass_state;
@@ -60,8 +61,8 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            detail::prepare_motion_state(model, workspace, q, v, static_cast<const T*>(nullptr), env, poses,
-                velocities, false);
+            detail::prepare_motion_state(model, workspace, q, v, static_cast<const T*>(nullptr),
+                env, poses, velocities, false);
             detail::CenterOfMassContext<T> context { model, workspace, q, env, cached && !poses,
                 cached_rates && !poses && !velocities };
             if (derivative) {
@@ -101,8 +102,7 @@ namespace articulus::cuda
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
         center_of_mass_kernel<<<blocks, block_size, 0, stream>>>(model.view(),
             batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data(), level, poses,
-            velocities, accelerations, batch.com_, batch.com_velocity_,
-            batch.com_acceleration_);
+            velocities, accelerations, batch.com_, batch.com_velocity_, batch.com_acceleration_);
         detail::check(cudaGetLastError(), "center_of_mass kernel launch");
         if (accelerations) {
             batch.mark_body_accelerations();
@@ -121,8 +121,7 @@ namespace articulus::cuda
     }
 
     template <class T>
-    void center_of_mass_jacobian(
-        const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
+    void center_of_mass_jacobian(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
@@ -142,9 +141,9 @@ namespace articulus::cuda
             block_size = batch.automatic_center_of_mass_threads_;
         }
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        com_jacobian_kernel<<<blocks, block_size, 0, stream>>>(model.view(),
-            batch.workspace_view(), batch.q_data(), batch.v_data(), poses, false,
-            batch.has_jacobians(), false, false, batch.com_jacobian_);
+        com_jacobian_kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
+            batch.q_data(), batch.v_data(), poses, false, batch.has_jacobians(), false, false,
+            batch.com_jacobian_);
         detail::check(cudaGetLastError(), "center_of_mass_jacobian kernel launch");
         if (poses) {
             batch.mark_body_poses();
@@ -175,9 +174,9 @@ namespace articulus::cuda
             block_size = batch.automatic_center_of_mass_threads_;
         }
         const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        com_jacobian_kernel<<<blocks, block_size, 0, stream>>>(model.view(),
-            batch.workspace_view(), batch.q_data(), batch.v_data(), poses, velocities,
-            batch.has_jacobians(), batch.has_jacobian_rates(), true, batch.com_jacobian_derivative_);
+        com_jacobian_kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
+            batch.q_data(), batch.v_data(), poses, velocities, batch.has_jacobians(),
+            batch.has_jacobian_rates(), true, batch.com_jacobian_derivative_);
         detail::check(cudaGetLastError(), "center_of_mass_jacobian_time_derivative kernel launch");
         if (velocities) {
             batch.mark_body_velocities();
@@ -185,7 +184,8 @@ namespace articulus::cuda
         batch.com_jacobian_derivative_valid_ = true;
     }
 
-    template void center_of_mass<float>(const DeviceModel<float>&, Batch<float>&, int, cudaStream_t);
+    template void center_of_mass<float>(
+        const DeviceModel<float>&, Batch<float>&, int, cudaStream_t);
     template void center_of_mass<double>(
         const DeviceModel<double>&, Batch<double>&, int, cudaStream_t);
     template void center_of_mass_jacobian<float>(

@@ -1,5 +1,5 @@
-// Computed-torque (inverse dynamics) control of a fixed-base arm. Every control step asks RNEA for the
-// torques that produce the commanded acceleration,
+// Computed-torque (inverse dynamics) control of a fixed-base arm. Every control step asks RNEA for
+// the torques that produce the commanded acceleration,
 //     a_cmd = a_ref + Kp (q_ref - q) + Kd (v_ref - v),      tau = RNEA(q, v, a_cmd),
 // which cancels gravity, Coriolis and the inertia coupling, so each joint behaves like the same
 // well-damped second-order system. The plant carries an unmodelled payload; a plain joint PD
@@ -13,7 +13,8 @@ int main(int argc, char** argv)
 {
     try {
         Args args(argc, argv,
-            "Usage: 05_inverse_dynamics_control [--robot panda] [--seconds 6] [--payload 1.0] [--kp 400]\n"
+            "Usage: 05_inverse_dynamics_control [--robot panda] [--seconds 6] [--payload 1.0] "
+            "[--kp 400]\n"
             "       [--dt 0.001] [--viewer]");
         const std::string name = args.robot({ "panda" });
         const double seconds = args.number("seconds", 6.0);
@@ -26,17 +27,22 @@ int main(int argc, char** argv)
         args.finish();
         const Model<double>& model = robot.model;
         const int nq = model.nq(), nv = model.nv();
-        const int carrier = model.num_bodies() - (name == "panda" ? 3 : 1); // panda_link7: holds the payload
+        const int carrier
+            = model.num_bodies() - (name == "panda" ? 3 : 1); // panda_link7: holds the payload
 
-        // Reference: every joint follows a sinusoid around the neutral configuration (all of the panda's
-        // joints are scalar, so q and v are the same size and q_ref = q0 + offset).
+        // Reference: every joint follows a sinusoid around the neutral configuration (all of the
+        // panda's joints are scalar, so q and v are the same size and q_ref = q0 + offset).
         Vec q0(nq);
         neutral(model, q0.data());
         const double omega = 2.0;
         const auto amplitude = [&](int i) { return i < 7 ? 0.35 : 0.0; };
-        const auto q_ref = [&](double t, int i) { return q0[i] + amplitude(i) * std::sin(omega * t + 0.5 * i); };
-        const auto v_ref = [&](double t, int i) { return amplitude(i) * omega * std::cos(omega * t + 0.5 * i); };
-        const auto a_ref = [&](double t, int i) { return -amplitude(i) * omega * omega * std::sin(omega * t + 0.5 * i); };
+        const auto q_ref
+            = [&](double t, int i) { return q0[i] + amplitude(i) * std::sin(omega * t + 0.5 * i); };
+        const auto v_ref
+            = [&](double t, int i) { return amplitude(i) * omega * std::cos(omega * t + 0.5 * i); };
+        const auto a_ref = [&](double t, int i) {
+            return -amplitude(i) * omega * omega * std::sin(omega * t + 0.5 * i);
+        };
 
         struct Run
         {
@@ -53,12 +59,14 @@ int main(int argc, char** argv)
             run.v.assign(nv, 0.0);
             run.tau.assign(nv, 0.0);
         }
-        Workspace<double> controller_workspace(model), plant_workspace(model), poses_workspace(model);
+        Workspace<double> controller_workspace(model), plant_workspace(model),
+            poses_workspace(model);
         std::vector<SpatialForce<double>> load(model.num_bodies());
         std::vector<SE3<double>> poses(model.num_bodies());
         Vec a_cmd(nv);
 
-        std::printf("%s: tracking sinusoids (amplitude 0.35 rad, %.1f rad/s), payload %.1f kg not modelled\n",
+        std::printf("%s: tracking sinusoids (amplitude 0.35 rad, %.1f rad/s), payload %.1f kg not "
+                    "modelled\n",
             name.c_str(), omega, payload);
         std::printf("%6s %18s %18s\n", "t [s]", "|e| inverse dyn.", "|e| plain PD");
         const int steps = static_cast<int>(seconds / dt);
@@ -77,7 +85,8 @@ int main(int argc, char** argv)
                     for (int i = 0; i < nv; ++i) {
                         a_cmd[i] = a_ref(t, i) + kp * e[i] + kd * ed[i];
                     }
-                    rnea(model, controller_workspace, run.q.data(), run.v.data(), a_cmd.data(), run.tau.data());
+                    rnea(model, controller_workspace, run.q.data(), run.v.data(), a_cmd.data(),
+                        run.tau.data());
                 } else {
                     for (int i = 0; i < nv; ++i) {
                         run.tau[i] = kp * e[i] + kd * ed[i];
@@ -87,15 +96,17 @@ int main(int argc, char** argv)
                 for (int i = 0; i < nv; ++i) {
                     const double limit = model.effort_limits()[i];
                     if (t > 1.0) { // (the start-up transient may saturate)
-                        run.max_torque_ratio = std::max(run.max_torque_ratio, std::abs(run.tau[i]) / limit);
+                        run.max_torque_ratio
+                            = std::max(run.max_torque_ratio, std::abs(run.tau[i]) / limit);
                     }
                     run.tau[i] = std::clamp(run.tau[i], -limit, limit);
                 }
-                // The payload's weight acts on the carrier link: a force in the world frame, given to the
-                // dynamics as a wrench (moment, force) in that body's frame.
+                // The payload's weight acts on the carrier link: a force in the world frame, given
+                // to the dynamics as a wrench (moment, force) in that body's frame.
                 forward_kinematics(model, poses_workspace, run.q.data(), poses.data());
                 std::fill(load.begin(), load.end(), SpatialForce<double>());
-                load[carrier].force = poses[carrier].rotation.inverse().act(model.gravity() * payload);
+                load[carrier].force
+                    = poses[carrier].rotation.inverse().act(model.gravity() * payload);
                 step_dynamics(model, plant_workspace, run.q, run.v, run.tau, dt, load.data());
 
                 error_norm[r] = norm(e);
@@ -111,12 +122,15 @@ int main(int argc, char** argv)
 
         const double rms_id = std::sqrt(runs[0].squared_error / runs[0].samples);
         const double rms_pd = std::sqrt(runs[1].squared_error / runs[1].samples);
-        std::printf("RMS tracking error after 1 s: inverse dynamics %.2e rad, plain PD %.2e rad\n", rms_id, rms_pd);
-        std::printf("largest torque / effort limit after 1 s: %.2f (inverse dynamics)\n", runs[0].max_torque_ratio);
+        std::printf("RMS tracking error after 1 s: inverse dynamics %.2e rad, plain PD %.2e rad\n",
+            rms_id, rms_pd);
+        std::printf("largest torque / effort limit after 1 s: %.2f (inverse dynamics)\n",
+            runs[0].max_torque_ratio);
         Report report;
         report.small(rms_id, 2e-2, "inverse-dynamics RMS tracking error [rad]");
         report.check(rms_pd > 5.0 * rms_id, "plain PD is at least 5x worse than inverse dynamics");
-        report.check(runs[0].max_torque_ratio < 1.0, "the commanded torques stay within the effort limits");
+        report.check(
+            runs[0].max_torque_ratio < 1.0, "the commanded torques stay within the effort limits");
         return report.finish();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

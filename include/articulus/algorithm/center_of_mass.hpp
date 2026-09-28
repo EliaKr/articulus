@@ -55,10 +55,10 @@ namespace articulus
             CenterOfMassContext<T, HasMimic> context { model, nullptr, workspace.Xup.data(),
                 workspace.pose.data(), workspace.joint_jacobian.data(), false, workspace.v.data(),
                 workspace.joint_jacobian_rate.data(), false, workspace.a.data(),
-                workspace.com_subtree_mass.data(),
-                workspace.com_subtree_moment.data(), workspace.com_subtree_moment_rate.data() };
-            algorithm_core::center_of_mass_state<decltype(context), WithVelocity,
-                WithAcceleration>(context, *com, velocity, acceleration);
+                workspace.com_subtree_mass.data(), workspace.com_subtree_moment.data(),
+                workspace.com_subtree_moment_rate.data() };
+            algorithm_core::center_of_mass_state<decltype(context), WithVelocity, WithAcceleration>(
+                context, *com, velocity, acceleration);
         }
 
         template <bool HasMimic, class T>
@@ -67,8 +67,9 @@ namespace articulus
             CenterOfMassContext<T, HasMimic> context { model, nullptr, workspace.Xup.data(),
                 workspace.pose.data(), workspace.joint_jacobian.data(), workspace.has_jacobians(),
                 workspace.v.data(), workspace.joint_jacobian_rate.data(),
-                workspace.has_jacobian_rates(), workspace.a.data(), workspace.com_subtree_mass.data(),
-                workspace.com_subtree_moment.data(), workspace.com_subtree_moment_rate.data() };
+                workspace.has_jacobian_rates(), workspace.a.data(),
+                workspace.com_subtree_mass.data(), workspace.com_subtree_moment.data(),
+                workspace.com_subtree_moment_rate.data() };
             algorithm_core::compute_com_jacobian(context, output);
         }
 
@@ -79,13 +80,14 @@ namespace articulus
             CenterOfMassContext<T, HasMimic> context { model, nullptr, workspace.Xup.data(),
                 workspace.pose.data(), workspace.joint_jacobian.data(), workspace.has_jacobians(),
                 workspace.v.data(), workspace.joint_jacobian_rate.data(),
-                workspace.has_jacobian_rates(), workspace.a.data(), workspace.com_subtree_mass.data(),
-                workspace.com_subtree_moment.data(), workspace.com_subtree_moment_rate.data() };
+                workspace.has_jacobian_rates(), workspace.a.data(),
+                workspace.com_subtree_mass.data(), workspace.com_subtree_moment.data(),
+                workspace.com_subtree_moment_rate.data() };
             algorithm_core::compute_com_jacobian_derivative(context, output);
         }
 
-        template <class T> void compute_com_jacobian(
-            const ModelView<T>& model, Workspace<T>& workspace, T* output)
+        template <class T>
+        void compute_com_jacobian(const ModelView<T>& model, Workspace<T>& workspace, T* output)
         {
             if (model.nmimic > 0) {
                 com_jacobian_impl<true>(model, workspace, output);
@@ -94,7 +96,8 @@ namespace articulus
             }
         }
 
-        template <class T> void compute_com_jacobian_derivative(
+        template <class T>
+        void compute_com_jacobian_derivative(
             const ModelView<T>& model, Workspace<T>& workspace, T* output)
         {
             if (model.nmimic > 0) {
@@ -224,8 +227,7 @@ namespace articulus
      */
     // clang-format on
     template <class T>
-    void center_of_mass(
-        const Model<T>& model, Workspace<T>& workspace, const T* q, Vec3<T>* com)
+    void center_of_mass(const Model<T>& model, Workspace<T>& workspace, const T* q, Vec3<T>* com)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
@@ -279,7 +281,8 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::require_body_poses(workspace, 1);
-        detail::require_buffer(output, static_cast<std::size_t>(3) * model.nv, "COM Jacobian output");
+        detail::require_buffer(
+            output, static_cast<std::size_t>(3) * model.nv, "COM Jacobian output");
 #endif
         detail::compute_com_jacobian(model, workspace, output);
     }
@@ -297,7 +300,8 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-        detail::require_buffer(output, static_cast<std::size_t>(3) * model.nv, "COM Jacobian output");
+        detail::require_buffer(
+            output, static_cast<std::size_t>(3) * model.nv, "COM Jacobian output");
 #endif
         detail::compute_kinematics(model, q, workspace);
         workspace.mark_body_poses();
@@ -322,7 +326,8 @@ namespace articulus
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::require_body_velocities(workspace, 1);
-        detail::require_buffer(output, static_cast<std::size_t>(3) * model.nv, "COM Jacobian output");
+        detail::require_buffer(
+            output, static_cast<std::size_t>(3) * model.nv, "COM Jacobian output");
 #endif
         detail::compute_com_jacobian_derivative(model, workspace, output);
     }
@@ -334,14 +339,15 @@ namespace articulus
      */
     // clang-format on
     template <class T>
-    void center_of_mass_jacobian_time_derivative(const ModelView<T>& model,
-        Workspace<T>& workspace, const T* q, const T* v, T* output)
+    void center_of_mass_jacobian_time_derivative(
+        const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v, T* output)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
         detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
         detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
-        detail::require_buffer(output, static_cast<std::size_t>(3) * model.nv, "COM Jacobian output");
+        detail::require_buffer(
+            output, static_cast<std::size_t>(3) * model.nv, "COM Jacobian output");
 #endif
         detail::compute_kinematics(model, q, workspace);
         detail::compute_velocities(model, workspace, v);

@@ -35,8 +35,8 @@ namespace articulus::simd
                     WithVelocity, WithAcceleration>(context, position, &velocity, &acceleration);
                 const int base = packed_robot * Width;
                 for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-                    com[base + lane] = { position.x.lane(lane), position.y.lane(lane),
-                        position.z.lane(lane) };
+                    com[base + lane]
+                        = { position.x.lane(lane), position.y.lane(lane), position.z.lane(lane) };
                     if constexpr (WithVelocity) {
                         vcom[base + lane] = { velocity.x.lane(lane), velocity.y.lane(lane),
                             velocity.z.lane(lane) };
@@ -116,8 +116,8 @@ namespace articulus::simd
 
     // Center of mass of every robot for the configurations `q` (computes the body poses).
     template <class T, int Width = native_width_v<T>>
-    void center_of_mass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        Vec3<T>* com)
+    void center_of_mass(
+        const Model<T>& model, Workspace<T, Width>& workspace, const T* q, Vec3<T>* com)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_fk_buffers(model, workspace, q);
@@ -162,8 +162,7 @@ namespace articulus::simd
 
     // Center-of-mass Jacobian from the body poses already in `workspace`.
     template <class T, int Width = native_width_v<T>>
-    void center_of_mass_jacobian(
-        const Model<T>& model, Workspace<T, Width>& workspace, T* output)
+    void center_of_mass_jacobian(const Model<T>& model, Workspace<T, Width>& workspace, T* output)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
@@ -206,8 +205,8 @@ namespace articulus::simd
 
     // Time derivative of the COM Jacobian for `(q, v)` (computes poses and velocities).
     template <class T, int Width = native_width_v<T>>
-    void center_of_mass_jacobian_time_derivative(const Model<T>& model,
-        Workspace<T, Width>& workspace, const T* q, const T* v, T* output)
+    void center_of_mass_jacobian_time_derivative(
+        const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v, T* output)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_velocity_buffers(model, workspace, q, v);

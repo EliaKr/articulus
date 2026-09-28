@@ -46,7 +46,8 @@ namespace articulus::simd
             int target_body, int target_frame, T* output, ReferenceFrame reference)
         {
             workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-                JacobianDerivativeContext<T, Width, HasMimic> context { model, workspace, packed_robot };
+                JacobianDerivativeContext<T, Width, HasMimic> context { model, workspace,
+                    packed_robot };
                 articulus::detail::algorithm_core::compute_target_jacobian_derivative(
                     context, target_body, target_frame, output, reference);
             });
@@ -70,7 +71,8 @@ namespace articulus::simd
         void validate_derivative_target(const Model<T>& model, const Workspace<T, Width>& workspace,
             int target_body, int target_frame, const T* output, ReferenceFrame reference)
         {
-            validate_target_jacobian(model, workspace, target_body, target_frame, output, reference);
+            validate_target_jacobian(
+                model, workspace, target_body, target_frame, output, reference);
         }
 #endif
 
@@ -116,8 +118,7 @@ namespace articulus::simd
     template <class T, class BatchType>
     void compute_jacobians_time_derivative(const Model<T>& model, BatchType& batch)
     {
-        compute_jacobians_time_derivative(
-            model, batch.workspace(), batch.q_data(), batch.v_data());
+        compute_jacobians_time_derivative(model, batch.workspace(), batch.q_data(), batch.v_data());
     }
 
     // Time derivative of a body's Jacobian from cached poses and velocities.
@@ -182,8 +183,8 @@ namespace articulus::simd
 
     // Batch and BatchView overloads: the state comes from the batch.
     template <class T, class BatchType>
-    void body_jacobian_time_derivative(const Model<T>& model, BatchType& batch, int body,
-        T* output, ReferenceFrame reference = ReferenceFrame::Local)
+    void body_jacobian_time_derivative(const Model<T>& model, BatchType& batch, int body, T* output,
+        ReferenceFrame reference = ReferenceFrame::Local)
     {
         body_jacobian_time_derivative(
             model, batch.workspace(), batch.q_data(), batch.v_data(), body, output, reference);

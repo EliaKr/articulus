@@ -1,7 +1,7 @@
-// Many robots at once on the CPU with packed SIMD. A batch stores N robots coordinate-major (q[coordinate * N +
-// robot]), so one SIMD register holds one coordinate of several robots and the same algorithm runs on all of
-// them. Here: RNEA, CRBA, a frame Jacobian and an ABA round trip on N random states, checked against the scalar
-// algorithms and timed against a scalar loop.
+// Many robots at once on the CPU with packed SIMD. A batch stores N robots coordinate-major
+// (q[coordinate * N + robot]), so one SIMD register holds one coordinate of several robots and the
+// same algorithm runs on all of them. Here: RNEA, CRBA, a frame Jacobian and an ABA round trip on N
+// random states, checked against the scalar algorithms and timed against a scalar loop.
 #include "batch_workload.hpp"
 
 #include <articulus/simd.hpp>
@@ -13,7 +13,8 @@ int main(int argc, char** argv)
 {
     try {
         Args args(argc, argv,
-            "Usage: 08_simd_batch [--robot go2|a1|g1|talos|panda] [--robots 1024] [--threads 1] [--frame NAME]\n"
+            "Usage: 08_simd_batch [--robot go2|a1|g1|talos|panda] [--robots 1024] [--threads 1] "
+            "[--frame NAME]\n"
             "       [--repetitions 20]");
         const std::string name = args.robot({ "go2", "a1", "g1", "talos", "panda" });
         const int robots = args.integer("robots", 1024);
@@ -30,15 +31,17 @@ int main(int argc, char** argv)
         const BatchState<double> state = random_states(model, robots, 1);
         simd::Batch<double> batch(model, robots, threads);
         batch.upload_state(state);
-        std::printf("%s: %d robots, nv=%d, SIMD width %d doubles, %d thread(s)\n", name.c_str(), robots, nv,
-            simd::native_width_v<double>, threads);
+        std::printf("%s: %d robots, nv=%d, SIMD width %d doubles, %d thread(s)\n", name.c_str(),
+            robots, nv, simd::native_width_v<double>, threads);
 
-        // ---- results, checked against the scalar algorithms ---------------------------------------------
+        // ---- results, checked against the scalar algorithms
+        // ---------------------------------------------
         BatchState<double> result(model, robots);
-        Vec M(static_cast<std::size_t>(nv) * nv * robots), J(static_cast<std::size_t>(6) * nv * robots);
-        simd::rnea(model, batch);                  // tau = RNEA(q, v, a) for every robot
+        Vec M(static_cast<std::size_t>(nv) * nv * robots),
+            J(static_cast<std::size_t>(6) * nv * robots);
+        simd::rnea(model, batch); // tau = RNEA(q, v, a) for every robot
         batch.download_tau(result);
-        simd::crba(model, batch, M.data());        // mass matrices, row-major, robot fastest
+        simd::crba(model, batch, M.data()); // mass matrices, row-major, robot fastest
         simd::frame_jacobian(model, batch, frame); // Jacobians (in the local frame) of one frame
         batch.download_jacobian(J);
 
@@ -49,10 +52,12 @@ int main(int argc, char** argv)
             const Reference reference = scalar_reference(model, workspace, state, sample, frame);
             worst = std::max(worst, worst_error(reference, result.tau, M, J, robots, sample));
         }
-        report.small(worst, 1e-9, "RNEA, CRBA and Jacobian of 3 sample robots match the scalar algorithms");
+        report.small(
+            worst, 1e-9, "RNEA, CRBA and Jacobian of 3 sample robots match the scalar algorithms");
 
-        // ABA is the inverse of RNEA: feeding the torques back must give the accelerations we started from.
-        simd::aba(model, batch);                   // reads the batch's q, v and the tau just computed
+        // ABA is the inverse of RNEA: feeding the torques back must give the accelerations we
+        // started from.
+        simd::aba(model, batch); // reads the batch's q, v and the tau just computed
         batch.download_accelerations(result);
         double roundtrip = 0;
         for (int c = 0; c < nv; ++c) {
@@ -62,7 +67,8 @@ int main(int argc, char** argv)
         }
         report.small(roundtrip, 1e-7, "ABA(RNEA(a)) = a for every robot");
 
-        // ---- speed: the batch against a loop of scalar calls ---------------------------------------------
+        // ---- speed: the batch against a loop of scalar calls
+        // ---------------------------------------------
         const int scalar_robots = std::min(robots, 256);
         Vec q(model.nq()), v(nv), a(nv), tau(nv);
         const auto scalar_loop = [&] {
@@ -78,9 +84,11 @@ int main(int argc, char** argv)
             }
         };
         const double scalar_us = microseconds(repetitions, scalar_loop) / scalar_robots;
-        const double batch_us = microseconds(repetitions, [&] { simd::rnea(model, batch); }) / robots;
+        const double batch_us
+            = microseconds(repetitions, [&] { simd::rnea(model, batch); }) / robots;
         const double aba_us = microseconds(repetitions, [&] { simd::aba(model, batch); }) / robots;
-        std::printf("RNEA per robot: scalar %.3f us, SIMD batch %.3f us (%.1fx); ABA per robot: %.3f us\n",
+        std::printf(
+            "RNEA per robot: scalar %.3f us, SIMD batch %.3f us (%.1fx); ABA per robot: %.3f us\n",
             scalar_us, batch_us, scalar_us / batch_us, aba_us);
         return report.finish();
     } catch (const std::exception& error) {

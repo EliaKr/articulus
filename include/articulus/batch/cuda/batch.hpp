@@ -846,8 +846,8 @@ namespace articulus::cuda
 
         void download_center_of_mass_acceleration(std::vector<T>& output) const
         {
-            download_center_of_mass_buffer(
-                com_acceleration_, 3, com_acceleration_valid_, output, "center-of-mass acceleration");
+            download_center_of_mass_buffer(com_acceleration_, 3, com_acceleration_valid_, output,
+                "center-of-mass acceleration");
         }
 
         void download_center_of_mass_jacobian(std::vector<T>& output) const
@@ -1668,13 +1668,15 @@ namespace articulus::cuda
         template <class U>
         friend void center_of_mass(const DeviceModel<U>&, Batch<U>&, int, cudaStream_t);
         template <class U>
-        friend void compute_jacobians_time_derivative(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        friend void compute_jacobians_time_derivative(
+            const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void target_jacobian_derivative_launch(
             const DeviceModel<U>&, Batch<U>&, int, int, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void center_of_mass_jacobian(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
-        template <class U> friend void center_of_mass_jacobian_time_derivative(
+        template <class U>
+        friend void center_of_mass_jacobian_time_derivative(
             const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void body_jacobian_time_derivative(

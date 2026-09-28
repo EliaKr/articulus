@@ -71,7 +71,8 @@ namespace articulus::detail::algorithm_core
     //   World:              dJ = ds/dt
     //   LocalWorldAligned:  J = (w, v0 + w x p_T),  so
     //                       dJ = (dw, dv0 + dw x p_T + w x dp_T),  dp_T = v0_T + w_T x p_T
-    //   Local:              J = X s with X the world-to-target transform, dX/dt s = -V_T x (X s), so
+    //   Local:              J = X s with X the world-to-target transform, dX/dt s = -V_T x (X s),
+    //   so
     //                       dJ = X (ds/dt) - V_T^{local} x J
     // (V_T is the target body's world-origin velocity; a frame moves with its body.)
     template <class Context>

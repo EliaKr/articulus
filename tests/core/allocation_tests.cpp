@@ -125,9 +125,8 @@ namespace articulus_test::scalar_allocations
             {
                 articulus::Vec3<T> com, vcom, acom;
                 std::vector<T> com_jacobian(static_cast<std::size_t>(3) * nv);
-                report.check("center_of_mass", [&] {
-                    articulus::center_of_mass(model, workspace, q.data(), &com);
-                });
+                report.check("center_of_mass",
+                    [&] { articulus::center_of_mass(model, workspace, q.data(), &com); });
                 report.check("center_of_mass velocity", [&] {
                     articulus::center_of_mass(model, workspace, q.data(), v.data(), &com, &vcom);
                 });

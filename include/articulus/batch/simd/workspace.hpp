@@ -590,10 +590,8 @@ namespace articulus::simd
         // Center-of-mass scratch, one entry per body and packed robot (body_index).
         pack_type* com_subtree_mass_data() { return com_subtree_mass_.data(); }
         Vec3<pack_type>* com_subtree_moment_data() { return com_subtree_moment_.data(); }
-        Vec3<pack_type>* com_subtree_moment_rate_data()
-        {
-            return com_subtree_moment_rate_.data();
-        }
+
+        Vec3<pack_type>* com_subtree_moment_rate_data() { return com_subtree_moment_rate_.data(); }
 
         // Time derivative of every cached joint column (same layout), see
         // compute_jacobians_time_derivative.

@@ -71,8 +71,8 @@ namespace
                 for (int robot = 0; robot < batch_size; ++robot) {
                     const auto r = static_cast<std::size_t>(robot);
                     if (is_frame) {
-                        articulus::frame_jacobian_time_derivative(model, scalar,
-                            data.q[r].data(), data.v[r].data(), index, expected.data(), reference);
+                        articulus::frame_jacobian_time_derivative(model, scalar, data.q[r].data(),
+                            data.v[r].data(), index, expected.data(), reference);
                     } else {
                         articulus::body_jacobian_time_derivative(model, scalar, data.q[r].data(),
                             data.v[r].data(), index, expected.data(), reference);
@@ -80,8 +80,8 @@ namespace
                     for (std::size_t i = 0; i < expected.size(); ++i) {
                         const std::string label = name + (is_frame ? " frame " : " body ")
                             + std::to_string(index) + " robot " + std::to_string(robot);
-                        expect_near(packed[i * batch_size + robot], expected[i], tolerance,
-                            label + " dJ");
+                        expect_near(
+                            packed[i * batch_size + robot], expected[i], tolerance, label + " dJ");
                         expect_near(rate_packed[i * batch_size + robot], expected[i], tolerance,
                             label + " rate-cached dJ");
                     }
@@ -104,8 +104,8 @@ namespace
             cached_batch.download_jacobian_time_derivative(rate_packed);
             for (int robot = 0; robot < batch_size; ++robot) {
                 const auto r = static_cast<std::size_t>(robot);
-                articulus::body_jacobian_time_derivative(model, scalar, other.q[r].data(),
-                    other.v[r].data(), last, expected.data());
+                articulus::body_jacobian_time_derivative(
+                    model, scalar, other.q[r].data(), other.v[r].data(), last, expected.data());
                 for (std::size_t i = 0; i < expected.size(); ++i) {
                     expect_near(rate_packed[i * batch_size + robot], expected[i], tolerance,
                         name + (rebuild ? " rebuilt" : " stale") + " CUDA rate cache");

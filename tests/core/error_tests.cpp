@@ -251,7 +251,9 @@ namespace articulus_test::scalar_errors
             [&] { articulus::center_of_mass_jacobian(model, workspace, null_input, matrix); },
             "COM Jacobian accepts a null configuration");
         expect_throws_as<std::invalid_argument>(
-            [&] { articulus::center_of_mass_jacobian(model, workspace, q, static_cast<T*>(nullptr)); },
+            [&] {
+                articulus::center_of_mass_jacobian(model, workspace, q, static_cast<T*>(nullptr));
+            },
             "COM Jacobian accepts a null output");
         expect_throws_as<std::logic_error>(
             [&] { articulus::center_of_mass_jacobian(model, workspace, matrix); },
@@ -284,14 +286,12 @@ namespace articulus_test::scalar_errors
             "body Jacobian derivative from an uninitialized workspace is not a valid operation");
         expect_throws_as<std::invalid_argument>(
             [&] {
-                articulus::body_jacobian_time_derivative(
-                    model, fresh, null_input, v, 1, matrix);
+                articulus::body_jacobian_time_derivative(model, fresh, null_input, v, 1, matrix);
             },
             "body Jacobian derivative accepts a null configuration");
         expect_throws_as<std::invalid_argument>(
             [&] {
-                articulus::body_jacobian_time_derivative(
-                    model, fresh, q, null_input, 1, matrix);
+                articulus::body_jacobian_time_derivative(model, fresh, q, null_input, 1, matrix);
             },
             "body Jacobian derivative accepts a null velocity");
         expect_throws_as<std::invalid_argument>(
@@ -329,8 +329,7 @@ namespace articulus_test::scalar_errors
             "COM accepts a workspace from another model");
         expect_throws_as<std::invalid_argument>(
             [&] {
-                articulus::body_jacobian_time_derivative(
-                    model, other_workspace, q, v, 1, matrix);
+                articulus::body_jacobian_time_derivative(model, other_workspace, q, v, 1, matrix);
             },
             "body Jacobian derivative accepts a workspace from another model");
 
@@ -346,14 +345,12 @@ namespace articulus_test::scalar_errors
             "rate cache with poses only is not a valid operation");
         expect_throws_as<std::invalid_argument>(
             [&] {
-                articulus::compute_jacobians_time_derivative(
-                    model, rate_workspace, null_input, v);
+                articulus::compute_jacobians_time_derivative(model, rate_workspace, null_input, v);
             },
             "rate cache accepts a null configuration");
         expect_throws_as<std::invalid_argument>(
             [&] {
-                articulus::compute_jacobians_time_derivative(
-                    model, rate_workspace, q, null_input);
+                articulus::compute_jacobians_time_derivative(model, rate_workspace, q, null_input);
             },
             "rate cache accepts a null velocity");
         expect_throws_as<std::invalid_argument>(

@@ -21,17 +21,20 @@ namespace articulus_py
         {
             return static_cast<std::size_t>(m.model.num_bodies());
         }
+
         template <class T> std::size_t frames(const Model<T>& m)
         {
             return static_cast<std::size_t>(m.model.num_frames());
         }
+
         template <class T> std::size_t nv(const Model<T>& m)
         {
             return static_cast<std::size_t>(m.model.nv());
         }
 
-        // One body-local wrench (moment; force) per body, or none. The array's rows are laid out exactly as
-        // SpatialForce<T> (torque then force, 6 contiguous scalars), so it is used in place.
+        // One body-local wrench (moment; force) per body, or none. The array's rows are laid out
+        // exactly as SpatialForce<T> (torque then force, 6 contiguous scalars), so it is used in
+        // place.
         template <class T> struct ExternalForces
         {
             static_assert(sizeof(articulus::SpatialForce<T>) == 6 * sizeof(T),
@@ -57,9 +60,8 @@ namespace articulus_py
         }
 
         template <class T>
-        nb::object motions_to_array(
-            const std::vector<articulus::SpatialMotion<T>>& motions, const nb::object& out,
-            std::size_t count)
+        nb::object motions_to_array(const std::vector<articulus::SpatialMotion<T>>& motions,
+            const nb::object& out, std::size_t count)
         {
             auto output = matrix_output<T>(out, count, 6);
             for (std::size_t i = 0; i < count; ++i) {
@@ -108,7 +110,7 @@ namespace articulus_py
                 [](Handle& h, std::optional<std::uint64_t> seed, T unbounded_range,
                     const nb::object& out) {
                     auto q = vector_output<T>(out, static_cast<std::size_t>(h.model.nq()));
-                    std::mt19937_64 generator(seed ? *seed : std::random_device {}());
+                    std::mt19937_64 generator(seed ? *seed : std::random_device { }());
                     articulus::random_configuration(h.model, generator, q.data, unbounded_range);
                     return q.object;
                 },
@@ -119,8 +121,9 @@ namespace articulus_py
             m.def(
                 "is_configuration_valid",
                 [](Handle& h, const In1<T>& q, std::optional<T> tolerance) {
-                    return tolerance ? articulus::is_configuration_valid(h.model, q.data(), *tolerance)
-                                     : articulus::is_configuration_valid(h.model, q.data());
+                    return tolerance
+                        ? articulus::is_configuration_valid(h.model, q.data(), *tolerance)
+                        : articulus::is_configuration_valid(h.model, q.data());
                 },
                 "model"_a, "q"_a, nb::kw_only(), "tolerance"_a = none,
                 "Whether q lies on the configuration manifold (unit quaternions, ...) and within "
@@ -214,8 +217,7 @@ namespace articulus_py
                         frame_motions(frames(h));
                     articulus::forward_frame_velocities(h.model, pick_workspace(h, workspace),
                         q.data(), v.data(), body_motions.data(), frame_motions.data(), reference);
-                    return nb::make_tuple(
-                        motions_to_array<T>(body_motions, nb::none(), bodies(h)),
+                    return nb::make_tuple(motions_to_array<T>(body_motions, nb::none(), bodies(h)),
                         motions_to_array<T>(frame_motions, nb::none(), frames(h)));
                 },
                 "model"_a, "q"_a, "v"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
@@ -229,8 +231,7 @@ namespace articulus_py
                     articulus::forward_frame_accelerations(h.model, pick_workspace(h, workspace),
                         q.data(), v.data(), a.data(), body_motions.data(), frame_motions.data(),
                         reference);
-                    return nb::make_tuple(
-                        motions_to_array<T>(body_motions, nb::none(), bodies(h)),
+                    return nb::make_tuple(motions_to_array<T>(body_motions, nb::none(), bodies(h)),
                         motions_to_array<T>(frame_motions, nb::none(), frames(h)));
                 },
                 "model"_a, "q"_a, "v"_a, "a"_a, "reference"_a = ReferenceFrame::Local,
@@ -255,12 +256,13 @@ namespace articulus_py
                 [](Handle& h, const In1<T>& q, int frame, ReferenceFrame reference, W* workspace,
                     const nb::object& out) {
                     auto jacobian = jacobian_output<T>(out, 6, nv(h));
-                    articulus::frame_jacobian(h.model, pick_workspace(h, workspace), q.data(), frame,
-                        jacobian.data, reference);
+                    articulus::frame_jacobian(h.model, pick_workspace(h, workspace), q.data(),
+                        frame, jacobian.data, reference);
                     return jacobian.object;
                 },
                 "model"_a, "q"_a, "frame"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
-                "workspace"_a = none, "out"_a = none, "The (6, nv) Jacobian of a registered frame.");
+                "workspace"_a = none, "out"_a = none,
+                "The (6, nv) Jacobian of a registered frame.");
             m.def(
                 "body_jacobian_time_derivative",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, int body, ReferenceFrame reference,
@@ -275,20 +277,18 @@ namespace articulus_py
                 "Time derivative of the body Jacobian: d(J v)/dt = J a + dJ v.");
             m.def(
                 "frame_jacobian_time_derivative",
-                [](Handle& h, const In1<T>& q, const In1<T>& v, int frame,
-                    ReferenceFrame reference, W* workspace, const nb::object& out) {
+                [](Handle& h, const In1<T>& q, const In1<T>& v, int frame, ReferenceFrame reference,
+                    W* workspace, const nb::object& out) {
                     auto jacobian = jacobian_output<T>(out, 6, nv(h));
-                    articulus::frame_jacobian_time_derivative(h.model,
-                        pick_workspace(h, workspace), q.data(), v.data(), frame, jacobian.data,
-                        reference);
+                    articulus::frame_jacobian_time_derivative(h.model, pick_workspace(h, workspace),
+                        q.data(), v.data(), frame, jacobian.data, reference);
                     return jacobian.object;
                 },
                 "model"_a, "q"_a, "v"_a, "frame"_a, "reference"_a = ReferenceFrame::Local,
                 nb::kw_only(), "workspace"_a = none, "out"_a = none,
                 "Time derivative of the frame Jacobian.");
             m.def(
-                "total_mass",
-                [](Handle& h) { return articulus::total_mass(h.model); }, "model"_a,
+                "total_mass", [](Handle& h) { return articulus::total_mass(h.model); }, "model"_a,
                 "Total mass of the moving bodies (the fixed universe is excluded).");
             m.def(
                 "center_of_mass",
@@ -335,13 +335,12 @@ namespace articulus_py
                 [](Handle& h, const In1<T>& q, const In1<T>& v, W* workspace,
                     const nb::object& out) {
                     auto jacobian = jacobian_output<T>(out, 3, nv(h));
-                    articulus::center_of_mass_jacobian_time_derivative(h.model,
-                        pick_workspace(h, workspace), q.data(), v.data(), jacobian.data);
+                    articulus::center_of_mass_jacobian_time_derivative(
+                        h.model, pick_workspace(h, workspace), q.data(), v.data(), jacobian.data);
                     return jacobian.object;
                 },
                 "model"_a, "q"_a, "v"_a, nb::kw_only(), "workspace"_a = none, "out"_a = none,
                 "Time derivative of the center-of-mass Jacobian: com acceleration = J a + dJ v.");
-
 
             // ---- cached state: Jacobian caches and cached-state queries --------------------
             // These mirror the C++ overloads that read the workspace instead of recomputing from q:
@@ -354,7 +353,8 @@ namespace articulus_py
                     articulus::compute_jacobians(h.model, pick_workspace(h, workspace), q.data());
                 },
                 "model"_a, "q"_a, nb::kw_only(), "workspace"_a = none,
-                "Compute the body poses for q and cache the world-frame column of every joint, so later "
+                "Compute the body poses for q and cache the world-frame column of every joint, so "
+                "later "
                 "cached-state Jacobian queries only transform the requested support path.");
             m.def(
                 "compute_jacobians",
@@ -362,10 +362,12 @@ namespace articulus_py
                     articulus::compute_jacobians(h.model, pick_workspace(h, workspace));
                 },
                 "model"_a, nb::kw_only(), "workspace"_a = none,
-                "Cache the joint columns from the poses already in the workspace (forward_kinematics).");
+                "Cache the joint columns from the poses already in the workspace "
+                "(forward_kinematics).");
             m.def(
                 "body_jacobian",
-                [](Handle& h, int body, ReferenceFrame reference, W* workspace, const nb::object& out) {
+                [](Handle& h, int body, ReferenceFrame reference, W* workspace,
+                    const nb::object& out) {
                     auto jacobian = jacobian_output<T>(out, 6, nv(h));
                     articulus::body_jacobian(
                         h.model, pick_workspace(h, workspace), body, jacobian.data, reference);
@@ -373,11 +375,13 @@ namespace articulus_py
                 },
                 "model"_a, "body"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
                 "workspace"_a = none, "out"_a = none,
-                "Body Jacobian from the cached state: needs the poses (forward_kinematics) and uses the "
+                "Body Jacobian from the cached state: needs the poses (forward_kinematics) and "
+                "uses the "
                 "joint cache when compute_jacobians was called.");
             m.def(
                 "frame_jacobian",
-                [](Handle& h, int frame, ReferenceFrame reference, W* workspace, const nb::object& out) {
+                [](Handle& h, int frame, ReferenceFrame reference, W* workspace,
+                    const nb::object& out) {
                     auto jacobian = jacobian_output<T>(out, 6, nv(h));
                     articulus::frame_jacobian(
                         h.model, pick_workspace(h, workspace), frame, jacobian.data, reference);
@@ -402,20 +406,25 @@ namespace articulus_py
                         h.model, pick_workspace(h, workspace), q.data(), v.data());
                 },
                 "model"_a, "q"_a, "v"_a, nb::kw_only(), "workspace"_a = none,
-                "Compute the poses and velocities for (q, v), then cache every joint column and its time "
-                "derivative: later cached-state derivative queries (any target, and the center of mass) "
+                "Compute the poses and velocities for (q, v), then cache every joint column and "
+                "its time "
+                "derivative: later cached-state derivative queries (any target, and the center of "
+                "mass) "
                 "only apply the target-dependent part. Worth it when several targets are queried.");
             m.def(
                 "compute_jacobians_time_derivative",
                 [](Handle& h, W* workspace) {
-                    articulus::compute_jacobians_time_derivative(h.model, pick_workspace(h, workspace));
+                    articulus::compute_jacobians_time_derivative(
+                        h.model, pick_workspace(h, workspace));
                 },
                 "model"_a, nb::kw_only(), "workspace"_a = none,
-                "The same from the poses and velocities already in the workspace (forward_velocities). "
+                "The same from the poses and velocities already in the workspace "
+                "(forward_velocities). "
                 "Recomputing poses, velocities or accelerations invalidates the caches.");
             m.def(
                 "body_jacobian_time_derivative",
-                [](Handle& h, int body, ReferenceFrame reference, W* workspace, const nb::object& out) {
+                [](Handle& h, int body, ReferenceFrame reference, W* workspace,
+                    const nb::object& out) {
                     auto jacobian = jacobian_output<T>(out, 6, nv(h));
                     articulus::body_jacobian_time_derivative(
                         h.model, pick_workspace(h, workspace), body, jacobian.data, reference);
@@ -427,14 +436,16 @@ namespace articulus_py
                 "compute_jacobians_time_derivative was called.");
             m.def(
                 "frame_jacobian_time_derivative",
-                [](Handle& h, int frame, ReferenceFrame reference, W* workspace, const nb::object& out) {
+                [](Handle& h, int frame, ReferenceFrame reference, W* workspace,
+                    const nb::object& out) {
                     auto jacobian = jacobian_output<T>(out, 6, nv(h));
                     articulus::frame_jacobian_time_derivative(
                         h.model, pick_workspace(h, workspace), frame, jacobian.data, reference);
                     return jacobian.object;
                 },
                 "model"_a, "frame"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
-                "workspace"_a = none, "out"_a = none, "From the cached state (see body_jacobian_time_derivative).");
+                "workspace"_a = none, "out"_a = none,
+                "From the cached state (see body_jacobian_time_derivative).");
             m.def(
                 "center_of_mass_jacobian_time_derivative",
                 [](Handle& h, W* workspace, const nb::object& out) {

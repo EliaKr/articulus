@@ -11,20 +11,20 @@ namespace articulus_py
     {
 #if defined(ARTICULUS_PYTHON_HAS_URDF)
         (void)model64;
-        const auto options_from = [](bool merge_fixed_joints, bool add_visual_frames,
-                                      bool add_collision_frames, bool add_inertial_frames,
-                                      bool allow_mimic_joints, bool constrain_mimic_joints,
-                                      bool free_floating_base) {
-            articulus::urdf::UrdfOptions options;
-            options.merge_fixed_joints = merge_fixed_joints;
-            options.add_visual_frames = add_visual_frames;
-            options.add_collision_frames = add_collision_frames;
-            options.add_inertial_frames = add_inertial_frames;
-            options.allow_mimic_joints = allow_mimic_joints;
-            options.constrain_mimic_joints = constrain_mimic_joints;
-            options.free_floating_base = free_floating_base;
-            return options;
-        };
+        const auto options_from
+            = [](bool merge_fixed_joints, bool add_visual_frames, bool add_collision_frames,
+                  bool add_inertial_frames, bool allow_mimic_joints, bool constrain_mimic_joints,
+                  bool free_floating_base) {
+                  articulus::urdf::UrdfOptions options;
+                  options.merge_fixed_joints = merge_fixed_joints;
+                  options.add_visual_frames = add_visual_frames;
+                  options.add_collision_frames = add_collision_frames;
+                  options.add_inertial_frames = add_inertial_frames;
+                  options.allow_mimic_joints = allow_mimic_joints;
+                  options.constrain_mimic_joints = constrain_mimic_joints;
+                  options.free_floating_base = free_floating_base;
+                  return options;
+              };
         // The keyword arguments mirror articulus::urdf::UrdfOptions.
         m.def(
             "parse_urdf",
@@ -43,9 +43,9 @@ namespace articulus_py
             "Build a float64 Model from URDF text (see UrdfOptions for the keyword arguments).");
         m.def(
             "load_urdf",
-            [options_from](const std::string& path, bool merge_fixed_joints,
-                bool add_visual_frames, bool add_collision_frames, bool add_inertial_frames,
-                bool allow_mimic_joints, bool constrain_mimic_joints, bool free_floating_base) {
+            [options_from](const std::string& path, bool merge_fixed_joints, bool add_visual_frames,
+                bool add_collision_frames, bool add_inertial_frames, bool allow_mimic_joints,
+                bool constrain_mimic_joints, bool free_floating_base) {
                 return std::make_unique<PyModel<double>>(articulus::urdf::load_file(path,
                     options_from(merge_fixed_joints, add_visual_frames, add_collision_frames,
                         add_inertial_frames, allow_mimic_joints, constrain_mimic_joints,

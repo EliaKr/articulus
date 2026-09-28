@@ -26,8 +26,7 @@ namespace articulus::detail::algorithm_core
 
     // World velocity of the COM point of body `i` (body-local motion `v`, COM `c`).
     template <class Context>
-    ARTICULUS_HD Vec3<typename Context::value_type> com_point_velocity(
-        Context& context, int body)
+    ARTICULUS_HD Vec3<typename Context::value_type> com_point_velocity(Context& context, int body)
     {
         const auto velocity = context.velocity(body);
         return context.pose(body).rotation.act(
@@ -41,8 +40,8 @@ namespace articulus::detail::algorithm_core
     // where (w, v) is the body's spatial velocity, (alpha, A) its spatial acceleration and c the
     // COM in the body frame; the world values rotate these by the body orientation.
     template <class Context, bool WithVelocity, bool WithAcceleration>
-    ARTICULUS_HD void center_of_mass_state(Context& context, Vec3<typename Context::value_type>& com,
-        Vec3<typename Context::value_type>* com_velocity,
+    ARTICULUS_HD void center_of_mass_state(Context& context,
+        Vec3<typename Context::value_type>& com, Vec3<typename Context::value_type>* com_velocity,
         Vec3<typename Context::value_type>* com_acceleration)
     {
         using value_type = typename Context::value_type;
@@ -66,8 +65,7 @@ namespace articulus::detail::algorithm_core
                 if constexpr (WithAcceleration) {
                     const auto acceleration = context.acceleration(body);
                     const vec3 point_acceleration = acceleration.linear
-                        + motion.angular.cross(motion.linear)
-                        + acceleration.angular.cross(center)
+                        + motion.angular.cross(motion.linear) + acceleration.angular.cross(center)
                         + motion.angular.cross(motion.angular.cross(center));
                     acceleration_moment += pose.rotation.act(point_acceleration) * mass;
                 }

@@ -1,14 +1,14 @@
-// Shared helpers of the C++ examples: command line, robot loading, the optional browser viewer, and a
-// small pass/fail report. The examples themselves only use the public Articulus API.
+// Shared helpers of the C++ examples: command line, robot loading, the optional browser viewer, and
+// a small pass/fail report. The examples themselves only use the public Articulus API.
 #pragma once
 
 #include "urdf_assets.hpp"
 
-#include <articulus/articulus.hpp>
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/derivative_workspace.hpp>
 #include <articulus/algorithm/mass_matrix_inverse.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
+#include <articulus/articulus.hpp>
 #include <articulus/io/urdf.hpp>
 
 #if defined(ARTICULUS_EXAMPLE_HAS_VIEWER)
@@ -34,9 +34,10 @@ namespace articulus::examples
 
     using Vec = std::vector<double>;
 
-    // ---- command line ------------------------------------------------------------------------------
-    // `--name value` options and `--flag` switches. Every example lists what it reads; finish() rejects
-    // anything else, so a typo is an error rather than a silently ignored option.
+    // ---- command line
+    // ------------------------------------------------------------------------------
+    // `--name value` options and `--flag` switches. Every example lists what it reads; finish()
+    // rejects anything else, so a typo is an error rather than a silently ignored option.
     class Args
     {
     public:
@@ -46,8 +47,10 @@ namespace articulus::examples
                 const std::string token = argv[i];
                 if (token == "--help" || token == "-h") {
                     std::cout << usage_
-                              << "\nCommon options: --robot NAME (see the usage line for the supported ones), --seconds S,\n"
-                                 "  --viewer (watch it in a browser, in real time; --collision shows the collision geometry), --port N, --wait S\n"
+                              << "\nCommon options: --robot NAME (see the usage line for the "
+                                 "supported ones), --seconds S,\n"
+                                 "  --viewer (watch it in a browser, in real time; --collision "
+                                 "shows the collision geometry), --port N, --wait S\n"
                                  "  (seconds to wait for a browser tab to connect).\n";
                     std::exit(EXIT_SUCCESS);
                 }
@@ -63,8 +66,8 @@ namespace articulus::examples
             }
         }
 
-        // The --robot option: the first of `allowed` is the default, anything else is rejected (each example
-        // is written for specific robots: joint names, the payload link, ...).
+        // The --robot option: the first of `allowed` is the default, anything else is rejected
+        // (each example is written for specific robots: joint names, the payload link, ...).
         std::string robot(const std::vector<std::string>& allowed)
         {
             const std::string name = text("robot", allowed.front());
@@ -73,31 +76,37 @@ namespace articulus::examples
                 for (const std::string& option : allowed) {
                     list += (list.empty() ? "" : ", ") + option;
                 }
-                throw std::invalid_argument("--robot " + name + " is not supported by this example (use: " + list + ")");
+                throw std::invalid_argument(
+                    "--robot " + name + " is not supported by this example (use: " + list + ")");
             }
             return name;
         }
 
         bool flag(const std::string& name) { return take(name) == "true"; }
+
         double number(const std::string& name, double fallback)
         {
             const std::string value = take(name);
             return value.empty() ? fallback : std::stod(value);
         }
+
         int integer(const std::string& name, int fallback)
         {
             const std::string value = take(name);
             return value.empty() ? fallback : std::stoi(value);
         }
+
         std::string text(const std::string& name, const std::string& fallback)
         {
             const std::string value = take(name);
             return value.empty() ? fallback : value;
         }
+
         void finish() const
         {
             if (!values_.empty()) {
-                throw std::invalid_argument("unknown option --" + values_.begin()->first + "\n" + usage_);
+                throw std::invalid_argument(
+                    "unknown option --" + values_.begin()->first + "\n" + usage_);
             }
         }
 
@@ -117,7 +126,8 @@ namespace articulus::examples
         std::map<std::string, std::string> values_;
     };
 
-    // ---- robots ---------------------------------------------------------------------------------------
+    // ---- robots
+    // ---------------------------------------------------------------------------------------
     struct Robot
     {
         std::string name;
@@ -170,9 +180,10 @@ namespace articulus::examples
         return std::sqrt(sum);
     }
 
-    // ---- the optional viewer ---------------------------------------------------------------------------
-    // With --viewer the examples serve the robot to a browser and run in real time; without it they run as
-    // fast as possible and only print. show() is cheap to call every simulation step.
+    // ---- the optional viewer
+    // --------------------------------------------------------------------------- With --viewer the
+    // examples serve the robot to a browser and run in real time; without it they run as fast as
+    // possible and only print. show() is cheap to call every simulation step.
     class Display
     {
     public:
@@ -190,13 +201,14 @@ namespace articulus::examples
             options.port = port_;
             viewer_ = std::make_unique<viz::Viewer>(robot.model,
                 collision_ ? viz::load_urdf_collision_geometry(robot.urdf_path, robot.model)
-                          : viz::load_urdf_visual_geometry(robot.urdf_path, robot.model),
+                           : viz::load_urdf_visual_geometry(robot.urdf_path, robot.model),
                 options);
-            std::cout << "Viewer: open " << viewer_->url() << " in a browser (waiting up to " << wait_
-                      << " s for a tab to connect)\n";
+            std::cout << "Viewer: open " << viewer_->url() << " in a browser (waiting up to "
+                      << wait_ << " s for a tab to connect)\n";
             const auto deadline = std::chrono::steady_clock::now()
                 + std::chrono::milliseconds(static_cast<long>(wait_ * 1000));
-            while (viewer_->connected_clients() == 0 && std::chrono::steady_clock::now() < deadline) {
+            while (
+                viewer_->connected_clients() == 0 && std::chrono::steady_clock::now() < deadline) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
             }
             if (viewer_->connected_clients() > 0) { // stall until the page has loaded every mesh
@@ -208,14 +220,15 @@ namespace articulus::examples
             start_ = std::chrono::steady_clock::now();
 #else
             (void)robot;
-            throw std::runtime_error("this build has no viewer (configure with -DARTICULUS_BUILD_VIEWER=ON)");
+            throw std::runtime_error(
+                "this build has no viewer (configure with -DARTICULUS_BUILD_VIEWER=ON)");
 #endif
         }
 
         bool enabled() const { return enabled_; }
 
-        // Shows configuration q at simulation time t (at most 60 frames per second) and sleeps so that
-        // the simulation runs in real time. `slowdown` > 1 plays it slower than real time.
+        // Shows configuration q at simulation time t (at most 60 frames per second) and sleeps so
+        // that the simulation runs in real time. `slowdown` > 1 plays it slower than real time.
         void show(double t, const double* q, double slowdown = 1.0)
         {
 #if defined(ARTICULUS_EXAMPLE_HAS_VIEWER)
@@ -224,8 +237,8 @@ namespace articulus::examples
             }
             last_shown_ = t;
             viewer_->update(q);
-            std::this_thread::sleep_until(
-                start_ + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+            std::this_thread::sleep_until(start_
+                + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                     std::chrono::duration<double>(t * slowdown)));
 #else
             (void)t;
@@ -245,7 +258,9 @@ namespace articulus::examples
 
     private:
         bool enabled_ { false };
-        bool collision_ { false }; // --collision: show the collision geometry instead of the visual meshes
+        bool collision_ {
+            false
+        }; // --collision: show the collision geometry instead of the visual meshes
         int port_ { 8765 };
         double wait_ { 20.0 };
         double last_shown_ { -1.0 };
@@ -255,9 +270,10 @@ namespace articulus::examples
 #endif
     };
 
-    // ---- self-checks -----------------------------------------------------------------------------------
-    // The examples verify their own results (a non-zero exit status means one failed), so they double as
-    // integration tests.
+    // ---- self-checks
+    // ----------------------------------------------------------------------------------- The
+    // examples verify their own results (a non-zero exit status means one failed), so they double
+    // as integration tests.
     class Report
     {
     public:
@@ -266,6 +282,7 @@ namespace articulus::examples
             std::printf("  [%s] %s\n", ok ? " ok " : "FAIL", what.c_str());
             failures_ += ok ? 0 : 1;
         }
+
         // check(|value| <= tolerance) with the numbers printed.
         void small(double value, double tolerance, const std::string& what)
         {
@@ -273,6 +290,7 @@ namespace articulus::examples
             std::snprintf(text, sizeof text, "%s: %.3g (<= %.3g)", what.c_str(), value, tolerance);
             check(std::isfinite(value) && std::abs(value) <= tolerance, text);
         }
+
         int finish() const
         {
             std::printf("%s\n", failures_ == 0 ? "all checks passed" : "SOME CHECKS FAILED");
@@ -283,9 +301,10 @@ namespace articulus::examples
         int failures_ { 0 };
     };
 
-    // ---- small dense linear algebra (the library has none of its own) -----------------------------------
-    // Solves the symmetric positive definite system A x = b (A is n x n, row-major) by Cholesky; A is
-    // overwritten. Used for the damped least-squares step of the inverse kinematics.
+    // ---- small dense linear algebra (the library has none of its own)
+    // ----------------------------------- Solves the symmetric positive definite system A x = b (A
+    // is n x n, row-major) by Cholesky; A is overwritten. Used for the damped least-squares step of
+    // the inverse kinematics.
     inline Vec solve_spd(std::vector<double> A, Vec b)
     {
         const std::size_t n = b.size();
@@ -319,10 +338,10 @@ namespace articulus::examples
         return b;
     }
 
-    // One semi-implicit Euler step of the forward dynamics: a = ABA(q, v, tau), v += dt a, q += dt v.
-    // `external` (one wrench per body, or nullptr) is applied on top of tau.
-    inline void step_dynamics(const Model<double>& model, Workspace<double>& workspace, Vec& q, Vec& v,
-        const Vec& tau, double dt, const SpatialForce<double>* external = nullptr)
+    // One semi-implicit Euler step of the forward dynamics: a = ABA(q, v, tau), v += dt a, q += dt
+    // v. `external` (one wrench per body, or nullptr) is applied on top of tau.
+    inline void step_dynamics(const Model<double>& model, Workspace<double>& workspace, Vec& q,
+        Vec& v, const Vec& tau, double dt, const SpatialForce<double>* external = nullptr)
     {
         Vec a(v.size());
         aba(model, workspace, q.data(), v.data(), tau.data(), external, a.data());

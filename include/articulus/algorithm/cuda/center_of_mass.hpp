@@ -23,7 +23,8 @@ namespace articulus::cuda
     // Center of mass; `level` 0 computes the position, 1 adds the velocity (needs `v`),
     // 2 adds the classical acceleration (needs `a`).
     template <class T>
-    void center_of_mass(const DeviceModel<T>& model, Batch<T>& batch, int level, cudaStream_t stream);
+    void center_of_mass(
+        const DeviceModel<T>& model, Batch<T>& batch, int level, cudaStream_t stream);
 
     template <class T> inline void center_of_mass(const DeviceModel<T>& model, Batch<T>& batch)
     {

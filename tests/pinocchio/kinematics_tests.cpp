@@ -247,7 +247,7 @@ namespace articulus_test::pinocchio_kinematics
                     3e-10, (label + " frame Jacobian differs from Pinocchio").c_str());
             }
             {
-                pinocchio_com::Comparison comparison { model, pin_model, {}, {}, {}, {}, 1e-9 };
+                pinocchio_com::Comparison comparison { model, pin_model, { }, { }, { }, { }, 1e-9 };
                 for (std::size_t i = 0; i < chain.pin_joints.size(); ++i) {
                     comparison.bodies.push_back({ static_cast<int>(i + 1), chain.pin_joints[i] });
                 }
@@ -389,8 +389,8 @@ namespace articulus_test::pinocchio_kinematics
             }
 
             {
-                pinocchio_com::Comparison comparison {
-                    articulus_model, pinocchio_model, {}, {}, {}, {}, 1e-8 };
+                pinocchio_com::Comparison comparison { articulus_model, pinocchio_model, { }, { },
+                    { }, { }, 1e-8 };
                 for (const char* link : articulus_test::go2_actuated_links) {
                     comparison.bodies.push_back({ articulus_model.body_index(link),
                         pinocchio_model.getJointId(std::string(link) + "_joint") });

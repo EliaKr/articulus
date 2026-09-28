@@ -1,5 +1,6 @@
-// Gravity compensation of a fixed-base arm. RNEA with zero velocity and acceleration returns exactly the
-// joint torques that hold the arm still against gravity, g(q) = RNEA(q, 0, 0). Three phases:
+// Gravity compensation of a fixed-base arm. RNEA with zero velocity and acceleration returns
+// exactly the joint torques that hold the arm still against gravity, g(q) = RNEA(q, 0, 0). Three
+// phases:
 //   1. hold: tau = g(q) alone keeps the arm where it is (it floats: no stiffness, no drift);
 //   2. push: a velocity kick moves the floating arm, joint damping lets it coast to a stop;
 //   3. regulate: PD toward a target on top of the gravity term (tau = g(q) + Kp e - Kd v).
@@ -12,10 +13,12 @@ int main(int argc, char** argv)
 {
     try {
         Args args(argc, argv,
-            "Usage: 06_gravity_compensation [--robot panda] [--kp 150] [--damping 8] [--dt 0.001] [--viewer]");
+            "Usage: 06_gravity_compensation [--robot panda] [--kp 150] [--damping 8] [--dt 0.001] "
+            "[--viewer]");
         const std::string name = args.robot({ "panda" });
         const double kp = args.number("kp", 150.0);
-        const double kd = 0.12 * kp; // damping ratio ~0.5 on the heavy joints, overdamped (and stable) on the light ones
+        const double kd = 0.12 * kp; // damping ratio ~0.5 on the heavy joints, overdamped (and
+                                     // stable) on the light ones
         const double damping = args.number("damping", 8.0);
         const double dt = args.number("dt", 1e-3);
         Robot robot = load_robot(name, false);
@@ -36,7 +39,8 @@ int main(int argc, char** argv)
 
         Workspace<double> workspace(model), plant(model);
         Vec g(nv);
-        const auto gravity_torque = [&] { rnea(model, workspace, q.data(), zero.data(), zero.data(), g.data()); };
+        const auto gravity_torque
+            = [&] { rnea(model, workspace, q.data(), zero.data(), zero.data(), g.data()); };
         gravity_torque();
         std::printf("%s: gravity torques at the start (N m):", name.c_str());
         for (int i = 0; i < 7; ++i) {
@@ -79,8 +83,12 @@ int main(int argc, char** argv)
                 error_end = norm(e);
             }
             if (step % (steps / 9) == 0) {
-                std::printf("t=%4.1f s  %-8s |v| = %.4f rad/s, |q - q_target| = %.4f\n", t, phase, norm(v),
-                    [&] { Vec e(nv); difference(model, q.data(), q_target.data(), e.data()); return norm(e); }());
+                std::printf("t=%4.1f s  %-8s |v| = %.4f rad/s, |q - q_target| = %.4f\n", t, phase,
+                    norm(v), [&] {
+                        Vec e(nv);
+                        difference(model, q.data(), q_target.data(), e.data());
+                        return norm(e);
+                    }());
             }
             step_dynamics(model, plant, q, v, tau, dt);
         }

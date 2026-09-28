@@ -28,18 +28,20 @@ namespace articulus_py
     namespace nb = nanobind;
     using namespace nb::literals;
 
-    // A read-only, C-contiguous, host input array: a pointer and the shape. It is read through the buffer
-    // protocol when the argument already is a C-contiguous array of the model's dtype (numpy arrays are; this is
-    // the fast path: nanobind's own array import costs about 0.2 us per argument), and otherwise converted by
-    // nanobind (other dtypes and layouts are copied; lists are rejected). See the type_caster below.
+    // A read-only, C-contiguous, host input array: a pointer and the shape. It is read through the
+    // buffer protocol when the argument already is a C-contiguous array of the model's dtype (numpy
+    // arrays are; this is the fast path: nanobind's own array import costs about 0.2 us per
+    // argument), and otherwise converted by nanobind (other dtypes and layouts are copied; lists
+    // are rejected). See the type_caster below.
     template <class T, int Rank> struct FastIn
     {
         const T* pointer { nullptr };
-        std::size_t extents[Rank] {};
+        std::size_t extents[Rank] { };
 
         const T* data() const { return pointer; }
         std::size_t shape(std::size_t axis) const { return extents[axis]; }
         std::size_t ndim() const { return Rank; }
+
         std::size_t size() const
         {
             std::size_t count = 1;
@@ -64,6 +66,7 @@ namespace articulus_py
         }
         return format[0] == (std::is_same_v<T, double> ? 'd' : 'f') && format[1] == '\0';
     }
+
     // Writable outputs of an `out=` argument (never converted: the caller's buffer is written).
     template <class T> using Out1 = nb::ndarray<T, nb::ndim<1>, nb::device::cpu, nb::c_contig>;
     template <class T> using Out2C = nb::ndarray<T, nb::ndim<2>, nb::device::cpu, nb::c_contig>;
@@ -112,7 +115,8 @@ namespace articulus_py
     {
         articulus::Workspace<T> workspace;
         articulus::DerivativeWorkspace<T> derivatives;
-        explicit PyWorkspace(PyModel<T>& model) : workspace(model.model), derivatives(model.model) { }
+        explicit PyWorkspace(PyModel<T>& model) : workspace(model.model), derivatives(model.model)
+        { }
         PyWorkspace(const PyWorkspace&) = delete;
         PyWorkspace& operator=(const PyWorkspace&) = delete;
     };
@@ -124,16 +128,19 @@ namespace articulus_py
     }
 
     template <class T>
-    articulus::DerivativeWorkspace<T>& pick_derivatives(PyModel<T>& model, PyWorkspace<T>* workspace)
+    articulus::DerivativeWorkspace<T>& pick_derivatives(
+        PyModel<T>& model, PyWorkspace<T>* workspace)
     {
         return workspace != nullptr ? workspace->derivatives : model.default_derivatives();
     }
 
-    // Runs native code that touches no Python object. With `release_gil` the GIL is released around it,
-    // so other Python threads run meanwhile. `mutex` serializes concurrent use of one batch object: it
-    // is taken only after the GIL is released, so a thread waiting for it never holds the GIL that the
-    // running thread needs to finish (no deadlock). Exceptions propagate after the GIL is reacquired.
-    template <class Function> void run_native(std::mutex& mutex, bool release_gil, Function&& function)
+    // Runs native code that touches no Python object. With `release_gil` the GIL is released around
+    // it, so other Python threads run meanwhile. `mutex` serializes concurrent use of one batch
+    // object: it is taken only after the GIL is released, so a thread waiting for it never holds
+    // the GIL that the running thread needs to finish (no deadlock). Exceptions propagate after the
+    // GIL is reacquired.
+    template <class Function>
+    void run_native(std::mutex& mutex, bool release_gil, Function&& function)
     {
         if (release_gil) {
             nb::gil_scoped_release release;
@@ -165,17 +172,17 @@ namespace articulus_py
     {
         std::vector<T>* storage { };
         nb::capsule owner;
+
         explicit Owned(std::size_t count) : storage(new std::vector<T>(count))
         {
-            owner = nb::capsule(storage, [](void* pointer) noexcept {
-                delete static_cast<std::vector<T>*>(pointer);
-            });
+            owner = nb::capsule(storage,
+                [](void* pointer) noexcept { delete static_cast<std::vector<T>*>(pointer); });
         }
+
         T* data() { return storage->data(); }
     };
 
-    template <class T>
-    nb::object make_vector(Owned<T>& buffer, std::size_t n)
+    template <class T> nb::object make_vector(Owned<T>& buffer, std::size_t n)
     {
         return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<1>>(buffer.data(), { n }, buffer.owner));
     }
@@ -186,7 +193,8 @@ namespace articulus_py
         for (std::size_t i = 0; i < values.size(); ++i) {
             data[i] = values[i] != 0;
         }
-        nb::capsule owner(data, [](void* pointer) noexcept { delete[] static_cast<bool*>(pointer); });
+        nb::capsule owner(
+            data, [](void* pointer) noexcept { delete[] static_cast<bool*>(pointer); });
         return nb::cast(nb::ndarray<nb::numpy, bool, nb::ndim<1>>(data, { values.size() }, owner));
     }
 
@@ -214,24 +222,26 @@ namespace articulus_py
     nb::object make_tensor(Owned<T>& buffer, std::size_t a, std::size_t b, std::size_t c)
     {
         return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(buffer.data(), { a, b, c },
-            buffer.owner,
-            { static_cast<std::int64_t>(b * c), static_cast<std::int64_t>(c), 1 }));
+            buffer.owner, { static_cast<std::int64_t>(b * c), static_cast<std::int64_t>(c), 1 }));
     }
 
-    // numpy.empty(shape, dtype, order) with the module's functions cached (leaked on purpose: they must outlive
-    // interpreter finalization order problems).
-    template <class T> nb::object new_numpy_array(const std::vector<std::size_t>& shape, bool column_major)
+    // numpy.empty(shape, dtype, order) with the module's functions cached (leaked on purpose: they
+    // must outlive interpreter finalization order problems).
+    template <class T>
+    nb::object new_numpy_array(const std::vector<std::size_t>& shape, bool column_major)
     {
         static nb::object* empty = new nb::object(nb::module_::import_("numpy").attr("empty"));
-        static nb::object* dtype
-            = new nb::object(nb::module_::import_("numpy").attr(std::is_same_v<T, double> ? "float64" : "float32"));
+        static nb::object* dtype = new nb::object(
+            nb::module_::import_("numpy").attr(std::is_same_v<T, double> ? "float64" : "float32"));
         static nb::object* c_order = new nb::object(nb::str("C"));
         static nb::object* f_order = new nb::object(nb::str("F"));
         nb::object dimensions = nb::steal(PyTuple_New(static_cast<Py_ssize_t>(shape.size())));
         for (std::size_t axis = 0; axis < shape.size(); ++axis) {
-            PyTuple_SET_ITEM(dimensions.ptr(), static_cast<Py_ssize_t>(axis), PyLong_FromSize_t(shape[axis]));
+            PyTuple_SET_ITEM(
+                dimensions.ptr(), static_cast<Py_ssize_t>(axis), PyLong_FromSize_t(shape[axis]));
         }
-        PyObject* arguments[3] = { dimensions.ptr(), dtype->ptr(), (column_major ? f_order : c_order)->ptr() };
+        PyObject* arguments[3]
+            = { dimensions.ptr(), dtype->ptr(), (column_major ? f_order : c_order)->ptr() };
         PyObject* result = PyObject_Vectorcall(empty->ptr(), arguments, 3, nullptr);
         if (result == nullptr) {
             throw nb::python_error();
@@ -246,11 +256,12 @@ namespace articulus_py
         nb::object object;
         T* data { };
         std::unique_ptr<Owned<T>> fresh;
-        Py_buffer view {};
+        Py_buffer view { };
         bool holds_view { false };
 
         Output(const Output&) = delete;
         Output& operator=(const Output&) = delete;
+
         ~Output()
         {
             if (holds_view) {
@@ -267,12 +278,14 @@ namespace articulus_py
                 count *= extent;
             }
             if (out.is_none()) {
-                // A new numpy array made by numpy.empty: cheaper than wrapping a C++ buffer (no capsule, no
-                // DLPack round trip). Its data pointer stays valid as long as `object` lives.
+                // A new numpy array made by numpy.empty: cheaper than wrapping a C++ buffer (no
+                // capsule, no DLPack round trip). Its data pointer stays valid as long as `object`
+                // lives.
                 object = new_numpy_array<T>(shape, column_major);
                 Py_buffer raw;
                 if (PyObject_GetBuffer(object.ptr(), &raw, PyBUF_ANY_CONTIGUOUS) != 0) {
-                    throw nb::python_error(); // the Python error (set by the failed call) is propagated
+                    throw nb::python_error(); // the Python error (set by the failed call) is
+                                              // propagated
                 }
                 data = static_cast<T*>(raw.buf);
                 PyBuffer_Release(&raw);
@@ -281,9 +294,11 @@ namespace articulus_py
             // Fast path: a writable buffer that already has the right layout and dtype.
             if (PyObject_CheckBuffer(out.ptr())) {
                 const int layout = column_major ? PyBUF_F_CONTIGUOUS : PyBUF_C_CONTIGUOUS;
-                if (PyObject_GetBuffer(out.ptr(), &view, PyBUF_WRITABLE | PyBUF_FORMAT | layout) == 0) {
+                if (PyObject_GetBuffer(out.ptr(), &view, PyBUF_WRITABLE | PyBUF_FORMAT | layout)
+                    == 0) {
                     if (view.ndim == static_cast<int>(shape.size())
-                        && view.itemsize == static_cast<Py_ssize_t>(sizeof(T)) && buffer_format_is<T>(view.format)) {
+                        && view.itemsize == static_cast<Py_ssize_t>(sizeof(T))
+                        && buffer_format_is<T>(view.format)) {
                         holds_view = true;
                         data = static_cast<T*>(view.buf);
                         object = out;
@@ -300,15 +315,15 @@ namespace articulus_py
             } catch (const nb::cast_error&) {
                 throw nb::value_error((std::string(name)
                     + " must be a writable, contiguous array of the model's dtype and layout")
-                                          .c_str());
+                        .c_str());
             }
             data = array.data();
             object = out;
         }
     };
 
-    template <class T> Output<T, Out1<T>> vector_output(const nb::object& out, std::size_t n,
-        const char* name = "out")
+    template <class T>
+    Output<T, Out1<T>> vector_output(const nb::object& out, std::size_t n, const char* name = "out")
     {
         return Output<T, Out1<T>>(out, { n }, name);
     }
@@ -350,8 +365,8 @@ namespace articulus_py
         require(value.shape(1) == 4 && (value.shape(0) == 4 || value.shape(0) == 3),
             std::string(name) + " must be a 4x4 (or 3x4) homogeneous matrix");
         const T* m = value.data();
-        return { articulus::SO3<T>(articulus::Mat3<T> { m[0], m[1], m[2], m[4], m[5], m[6], m[8],
-                     m[9], m[10] }),
+        return { articulus::SO3<T>(
+                     articulus::Mat3<T> { m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10] }),
             { m[3], m[7], m[11] } };
     }
 
@@ -397,24 +412,25 @@ namespace nanobind::detail
     template <class T, int Rank> struct type_caster<articulus_py::FastIn<T, Rank>>
     {
         using Value = articulus_py::FastIn<T, Rank>;
-        using Fallback
-            = type_caster<ndarray<const T, ndim<Rank>, device::cpu, c_contig>>;
+        using Fallback = type_caster<ndarray<const T, ndim<Rank>, device::cpu, c_contig>>;
         static constexpr auto Name = Fallback::Name;
         template <typename T_> using Cast = movable_cast_t<T_>;
         template <typename T_> static constexpr bool can_cast() { return true; }
         explicit operator Value*() { return &value; }
         explicit operator Value&() { return value; }
-        explicit operator Value&&() { return (Value&&) value; }
+        explicit operator Value&&() { return (Value&&)value; }
 
         Value value;
-        Py_buffer view {};
+        Py_buffer view { };
         bool holds_view { false };
         Fallback fallback;
 
         type_caster() = default;
         type_caster(const type_caster&) = delete;
         type_caster& operator=(const type_caster&) = delete;
-        // Casters live for the duration of the call, which runs with the GIL held around this destructor.
+
+        // Casters live for the duration of the call, which runs with the GIL held around this
+        // destructor.
         ~type_caster()
         {
             if (holds_view) {

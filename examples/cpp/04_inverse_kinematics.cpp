@@ -1,7 +1,7 @@
-// Inverse kinematics by Newton-Raphson. To reach a target pose, repeat: measure the pose error e of a
-// frame, solve  J dq = e  with the frame Jacobian in a damped least-squares sense, and move the
-// configuration along dq on the manifold (integrate). The Jacobian comes straight from Articulus; the
-// error uses the SO(3) logarithm, so orientation errors are proper rotation vectors.
+// Inverse kinematics by Newton-Raphson. To reach a target pose, repeat: measure the pose error e of
+// a frame, solve  J dq = e  with the frame Jacobian in a damped least-squares sense, and move the
+// configuration along dq on the manifold (integrate). The Jacobian comes straight from Articulus;
+// the error uses the SO(3) logarithm, so orientation errors are proper rotation vectors.
 #include "common.hpp"
 
 #include <random>
@@ -18,8 +18,9 @@ namespace
         bool converged { false };
     };
 
-    // Moves `q` so that `frame` reaches `target`. Returns the iterations used and the final error norm.
-    // `on_iteration(q, error)` is called after every update (used for printing and for the viewer).
+    // Moves `q` so that `frame` reaches `target`. Returns the iterations used and the final error
+    // norm. `on_iteration(q, error)` is called after every update (used for printing and for the
+    // viewer).
     template <class Callback>
     Result solve_ik(const Model<double>& model, Workspace<double>& workspace, int frame,
         const SE3<double>& target, bool position_only, Vec& q, double tolerance, int max_iterations,
@@ -27,7 +28,8 @@ namespace
     {
         const int nv = model.nv();
         const int rows = position_only ? 3 : 6;
-        const double damping = 1e-3; // Levenberg-Marquardt: keeps the step bounded near singularities
+        const double damping
+            = 1e-3; // Levenberg-Marquardt: keeps the step bounded near singularities
         std::vector<SE3<double>> frames(model.num_frames());
         SE3<double>* const no_bodies = nullptr;
         Vec J(6 * nv), dq(nv);
@@ -50,8 +52,9 @@ namespace
                 return result;
             }
 
-            // World-axes Jacobian of the frame origin, rows: angular 0-2, linear 3-5 (column-major).
-            // The poses are already in the workspace, so this only builds the support path.
+            // World-axes Jacobian of the frame origin, rows: angular 0-2, linear 3-5
+            // (column-major). The poses are already in the workspace, so this only builds the
+            // support path.
             frame_jacobian(model, workspace, frame, J.data(), ReferenceFrame::LocalWorldAligned);
             const int first_row = position_only ? 3 : 0;
             const auto entry = [&](int row, int column) { return J[6 * column + first_row + row]; };
@@ -96,7 +99,8 @@ int main(int argc, char** argv)
 {
     try {
         Args args(argc, argv,
-            "Usage: 04_inverse_kinematics [--robot panda] [--frame NAME] [--targets 5] [--position-only]\n"
+            "Usage: 04_inverse_kinematics [--robot panda] [--frame NAME] [--targets 5] "
+            "[--position-only]\n"
             "       [--seed 3] [--viewer]");
         const std::string name = args.robot({ "panda" });
         const std::string frame_name = args.text("frame", default_frame(name));
@@ -119,21 +123,22 @@ int main(int argc, char** argv)
         Report report;
         int converged = 0, total_iterations = 0;
         double display_time = 0;
-        std::printf("%s, frame '%s', %s target, damped least squares (lambda = 1e-3)\n", name.c_str(),
-            frame_name.c_str(), position_only ? "position" : "pose");
+        std::printf("%s, frame '%s', %s target, damped least squares (lambda = 1e-3)\n",
+            name.c_str(), frame_name.c_str(), position_only ? "position" : "pose");
         for (int target = 0; target < targets; ++target) {
             // A reachable target: the pose of the frame at a random configuration (kept near the
-            // neutral one so that plain Newton-Raphson from the neutral configuration is a fair test).
+            // neutral one so that plain Newton-Raphson from the neutral configuration is a fair
+            // test).
             random_configuration(model, rng, q_random.data());
             interpolate(model, q_start.data(), q_random.data(), 0.7, q_goal.data());
             forward_frame_kinematics(model, scratch, q_goal.data(), no_bodies, frames.data());
             const SE3<double> goal = frames[frame];
 
             q = q_start;
-            std::printf("target %d: (%.3f, %.3f, %.3f)\n", target, goal.translation.x, goal.translation.y,
-                goal.translation.z);
-            const Result result = solve_ik(model, workspace, frame, goal, position_only, q, 1e-9, 100,
-                [&](const Vec& current, double error) {
+            std::printf("target %d: (%.3f, %.3f, %.3f)\n", target, goal.translation.x,
+                goal.translation.y, goal.translation.z);
+            const Result result = solve_ik(model, workspace, frame, goal, position_only, q, 1e-9,
+                100, [&](const Vec& current, double error) {
                     if (target == 0) {
                         std::printf("    error %.3e\n", error);
                     }
@@ -143,10 +148,14 @@ int main(int argc, char** argv)
             converged += result.converged ? 1 : 0;
             total_iterations += result.iterations;
             std::printf("  -> %s after %d iterations, error %.2e\n",
-                result.converged ? "converged" : "did NOT converge", result.iterations, result.error);
+                result.converged ? "converged" : "did NOT converge", result.iterations,
+                result.error);
         }
-        report.check(converged == targets, std::to_string(converged) + "/" + std::to_string(targets) + " targets reached (tolerance 1e-9)");
-        report.check(total_iterations / std::max(1, targets) < 30, "quadratic convergence: fewer than 30 iterations per target on average");
+        report.check(converged == targets,
+            std::to_string(converged) + "/" + std::to_string(targets)
+                + " targets reached (tolerance 1e-9)");
+        report.check(total_iterations / std::max(1, targets) < 30,
+            "quadratic convergence: fewer than 30 iterations per target on average");
         return report.finish();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

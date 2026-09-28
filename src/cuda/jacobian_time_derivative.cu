@@ -21,10 +21,10 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            detail::prepare_motion_state(model, workspace, q, v, static_cast<const T*>(nullptr), env, poses,
-                velocities, false);
-            detail::JacobianDerivativeContext<T> context { model, workspace, q, env, cached && !poses,
-                cached_rates && !poses && !velocities };
+            detail::prepare_motion_state(model, workspace, q, v, static_cast<const T*>(nullptr),
+                env, poses, velocities, false);
+            detail::JacobianDerivativeContext<T> context { model, workspace, q, env,
+                cached && !poses, cached_rates && !poses && !velocities };
             articulus::detail::algorithm_core::compute_target_jacobian_derivative(
                 context, target_body, target_frame, output, reference);
         }
@@ -38,8 +38,8 @@ namespace articulus::cuda
             if (env >= workspace.batch_size) {
                 return;
             }
-            detail::prepare_motion_state(model, workspace, q, v, static_cast<const T*>(nullptr), env, poses,
-                velocities, false);
+            detail::prepare_motion_state(model, workspace, q, v, static_cast<const T*>(nullptr),
+                env, poses, velocities, false);
             detail::JacobianDerivativeContext<T> context { model, workspace, q, env, false, false };
             if (!cached || poses) {
                 articulus::detail::algorithm_core::compute_joint_jacobians(context);
@@ -61,8 +61,9 @@ namespace articulus::cuda
         int block_size = batch.launch_config().threads_per_block;
         if (block_size == LaunchConfig::automatic) {
             if (batch.automatic_jacobian_time_derivative_threads_ == 0) {
-                batch.automatic_jacobian_time_derivative_threads_ = detail::automatic_threads_per_block(
-                    target_jacobian_derivative_kernel<T>, batch.batch_size());
+                batch.automatic_jacobian_time_derivative_threads_
+                    = detail::automatic_threads_per_block(
+                        target_jacobian_derivative_kernel<T>, batch.batch_size());
             }
             block_size = batch.automatic_jacobian_time_derivative_threads_;
         }

@@ -215,13 +215,15 @@ namespace articulus::viz
             return root.value_or(fs::current_path());
         }
 
-        static net::StaticFileResolver build_file_resolver(fs::path mesh_root, const std::string& frontend_path,
-            std::shared_ptr<std::atomic<int>> loaded)
+        static net::StaticFileResolver build_file_resolver(fs::path mesh_root,
+            const std::string& frontend_path, std::shared_ptr<std::atomic<int>> loaded)
         {
-            const fs::path page = frontend_path.empty() ? frontend_html_path() : fs::path(frontend_path);
+            const fs::path page
+                = frontend_path.empty() ? frontend_html_path() : fs::path(frontend_path);
             auto frontend = read_file(page);
             // The logo shown by the page sits next to it.
-            auto logo = std::make_shared<std::optional<std::string>>(read_file(page.parent_path() / "logo.png"));
+            auto logo = std::make_shared<std::optional<std::string>>(
+                read_file(page.parent_path() / "logo.png"));
             auto index_html = std::make_shared<std::string>(
                 frontend.value_or(std::string("<html><body>"
                                               "articulus viewer: could not find viewer.html"

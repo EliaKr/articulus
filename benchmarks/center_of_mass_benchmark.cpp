@@ -31,8 +31,8 @@
 // COM-JacDot-cached) that read the joint Jacobian and joint-rate caches that JacDotTree builds.
 // Pinocchio has no single-target time-variation call, so its BodyJacDot / FrameJacDot rows are
 // computeJointJacobiansTimeVariation (the whole tree) plus the getter, its COM-JacDot row is
-// computeCentroidalMapTimeVariation (which also computes the angular rows), and its "-cached" rows are the
-// getters alone; compare rows of the same kind only.
+// computeCentroidalMapTimeVariation (which also computes the angular rows), and its "-cached" rows
+// are the getters alone; compare rows of the same kind only.
 namespace
 {
 
@@ -84,8 +84,8 @@ namespace
             }
             for (int column = 0; column < model.joint_models()[body].nv(); ++column) {
                 const auto& m = ws.joint_jacobian_rate[static_cast<std::size_t>(body) * 6 + column];
-                for (const T x : { m.angular.x, m.angular.y, m.angular.z, m.linear.x, m.linear.y,
-                         m.linear.z }) {
+                for (const T x :
+                    { m.angular.x, m.angular.y, m.angular.z, m.linear.x, m.linear.y, m.linear.z }) {
                     sum += static_cast<double>(x + x * x);
                 }
             }
@@ -103,9 +103,10 @@ namespace
                 continue;
             }
             for (int column = 0; column < model.joint_models()[body].nv(); ++column) {
-                const auto& m = ws.joint_jacobian_rate_data()[ws.joint_jacobian_index(body, column, 0)];
-                for (const auto& lanes : { m.angular.x, m.angular.y, m.angular.z, m.linear.x,
-                         m.linear.y, m.linear.z }) {
+                const auto& m
+                    = ws.joint_jacobian_rate_data()[ws.joint_jacobian_index(body, column, 0)];
+                for (const auto& lanes :
+                    { m.angular.x, m.angular.y, m.angular.z, m.linear.x, m.linear.y, m.linear.z }) {
                     const double x = static_cast<double>(lanes.lane(0));
                     sum += x + x * x;
                 }
@@ -122,8 +123,8 @@ namespace
         const BenchmarkOptions& options, Compute compute, EndToEnd end_to_end, Checksum checksum)
     {
         double sink = 0.0;
-        const double compute_ns = articulus::benchmarks::time_host(
-            compute, options.warmup, options.iterations, sink);
+        const double compute_ns
+            = articulus::benchmarks::time_host(compute, options.warmup, options.iterations, sink);
         articulus::benchmarks::print_result(
             backend, robots, "compute", algorithm, compute_ns, checksum());
         const double end_to_end_ns = articulus::benchmarks::time_host(
@@ -137,8 +138,8 @@ namespace
         const BenchmarkOptions& options, Compute compute, Checksum checksum)
     {
         double sink = 0.0;
-        const double compute_ns = articulus::benchmarks::time_host(
-            compute, options.warmup, options.iterations, sink);
+        const double compute_ns
+            = articulus::benchmarks::time_host(compute, options.warmup, options.iterations, sink);
         articulus::benchmarks::print_result(
             backend, robots, "compute", algorithm, compute_ns, checksum());
     }
@@ -160,11 +161,10 @@ namespace
         std::vector<T> com_jacobian(3 * nv), com_derivative(3 * nv), jacobian(6 * nv);
 
         const auto reset = [&] { work = input; };
-        const auto checksum_com = [&] {
-            return vec_sum(com) + vec_sum(vcom) + vec_sum(acom);
-        };
+        const auto checksum_com = [&] { return vec_sum(com) + vec_sum(vcom) + vec_sum(acom); };
 
-        host_row("CPU", 1, "COM", options,
+        host_row(
+            "CPU", 1, "COM", options,
             [&] {
                 articulus::center_of_mass(model, workspace, work.q.data(), &com);
                 return vec_sum(com);
@@ -175,7 +175,8 @@ namespace
                 return vec_sum(com);
             },
             [&] { return vec_sum(com); });
-        host_row("CPU", 1, "COM-state", options,
+        host_row(
+            "CPU", 1, "COM-state", options,
             [&] {
                 articulus::center_of_mass(model, workspace, work.q.data(), work.v.data(),
                     work.a.data(), &com, &vcom, &acom);
@@ -188,7 +189,8 @@ namespace
                 return vec_sum(acom);
             },
             checksum_com);
-        host_row("CPU", 1, "COM-Jac", options,
+        host_row(
+            "CPU", 1, "COM-Jac", options,
             [&] {
                 articulus::center_of_mass_jacobian(
                     model, workspace, work.q.data(), com_jacobian.data());
@@ -201,7 +203,8 @@ namespace
                 return first_entry(com_jacobian);
             },
             [&] { return articulus::benchmarks::checksum_entries(com_jacobian); });
-        host_row("CPU", 1, "COM-JacDot", options,
+        host_row(
+            "CPU", 1, "COM-JacDot", options,
             [&] {
                 articulus::center_of_mass_jacobian_time_derivative(
                     model, workspace, work.q.data(), work.v.data(), com_derivative.data());
@@ -216,7 +219,8 @@ namespace
             [&] { return articulus::benchmarks::checksum_entries(com_derivative); });
 
         const auto body_row = [&](const char* algorithm, ReferenceFrame reference) {
-            host_row("CPU", 1, algorithm, options,
+            host_row(
+                "CPU", 1, algorithm, options,
                 [&] {
                     articulus::body_jacobian_time_derivative(model, workspace, work.q.data(),
                         work.v.data(), targets.body, jacobian.data(), reference);
@@ -231,7 +235,8 @@ namespace
                 [&] { return articulus::benchmarks::checksum_entries(jacobian); });
         };
         const auto frame_row = [&](const char* algorithm, ReferenceFrame reference) {
-            host_row("CPU", 1, algorithm, options,
+            host_row(
+                "CPU", 1, algorithm, options,
                 [&] {
                     articulus::frame_jacobian_time_derivative(model, workspace, work.q.data(),
                         work.v.data(), targets.frame, jacobian.data(), reference);
@@ -250,7 +255,8 @@ namespace
         frame_row("FrameJacDot-L", ReferenceFrame::Local);
         frame_row("FrameJacDot-W", ReferenceFrame::LocalWorldAligned);
 
-        host_row("CPU", 1, "JacDotTree", options,
+        host_row(
+            "CPU", 1, "JacDotTree", options,
             [&] {
                 articulus::compute_jacobians_time_derivative(
                     model, workspace, work.q.data(), work.v.data());
@@ -272,21 +278,24 @@ namespace
         // the target-dependent part (the support-path FK and velocity pass are not included).
         articulus::compute_jacobians_time_derivative(
             model, workspace, input.q.data(), input.v.data());
-        compute_row("CPU", 1, "BodyJacDot-L-cached", options,
+        compute_row(
+            "CPU", 1, "BodyJacDot-L-cached", options,
             [&] {
                 articulus::body_jacobian_time_derivative(
                     model, workspace, targets.body, jacobian.data(), ReferenceFrame::Local);
                 return first_entry(jacobian);
             },
             [&] { return articulus::benchmarks::checksum_entries(jacobian); });
-        compute_row("CPU", 1, "FrameJacDot-L-cached", options,
+        compute_row(
+            "CPU", 1, "FrameJacDot-L-cached", options,
             [&] {
                 articulus::frame_jacobian_time_derivative(
                     model, workspace, targets.frame, jacobian.data(), ReferenceFrame::Local);
                 return first_entry(jacobian);
             },
             [&] { return articulus::benchmarks::checksum_entries(jacobian); });
-        compute_row("CPU", 1, "COM-JacDot-cached", options,
+        compute_row(
+            "CPU", 1, "COM-JacDot-cached", options,
             [&] {
                 articulus::center_of_mass_jacobian_time_derivative(
                     model, workspace, com_derivative.data());
@@ -320,15 +329,14 @@ namespace
             return sum;
         };
         const auto checksum_matrix = [&](const std::vector<T>& values, std::size_t rows) {
-            return articulus::benchmarks::checksum_entries(
-                values.data(), rows * nv, batch_robots);
+            return articulus::benchmarks::checksum_entries(values.data(), rows * nv, batch_robots);
         };
         const auto upload = [&] { batch.upload_state(source); };
 
-        host_row("SIMD", robots, "COM", options,
+        host_row(
+            "SIMD", robots, "COM", options,
             [&] {
-                articulus::simd::center_of_mass(
-                    model, workspace, source.q.data(), com.data());
+                articulus::simd::center_of_mass(model, workspace, source.q.data(), com.data());
                 return vec_sum(com[0]);
             },
             [&] {
@@ -343,20 +351,21 @@ namespace
                 }
                 return sum;
             });
-        host_row("SIMD", robots, "COM-state", options,
+        host_row(
+            "SIMD", robots, "COM-state", options,
             [&] {
-                articulus::simd::center_of_mass(model, workspace, source.q.data(),
-                    source.v.data(), source.a.data(), com.data(), vcom.data(), acom.data());
+                articulus::simd::center_of_mass(model, workspace, source.q.data(), source.v.data(),
+                    source.a.data(), com.data(), vcom.data(), acom.data());
                 return vec_sum(acom[0]);
             },
             [&] {
                 upload();
-                articulus::simd::center_of_mass(
-                    model, batch, com.data(), vcom.data(), acom.data());
+                articulus::simd::center_of_mass(model, batch, com.data(), vcom.data(), acom.data());
                 return vec_sum(acom[0]);
             },
             checksum_vectors);
-        host_row("SIMD", robots, "COM-Jac", options,
+        host_row(
+            "SIMD", robots, "COM-Jac", options,
             [&] {
                 articulus::simd::center_of_mass_jacobian(
                     model, workspace, source.q.data(), com_jacobian.data());
@@ -369,10 +378,11 @@ namespace
                 return first_entry(com_jacobian);
             },
             [&] { return checksum_matrix(com_jacobian, 3); });
-        host_row("SIMD", robots, "COM-JacDot", options,
+        host_row(
+            "SIMD", robots, "COM-JacDot", options,
             [&] {
-                articulus::simd::center_of_mass_jacobian_time_derivative(model, workspace,
-                    source.q.data(), source.v.data(), com_derivative.data());
+                articulus::simd::center_of_mass_jacobian_time_derivative(
+                    model, workspace, source.q.data(), source.v.data(), com_derivative.data());
                 return first_entry(com_derivative);
             },
             [&] {
@@ -384,11 +394,11 @@ namespace
             [&] { return checksum_matrix(com_derivative, 3); });
 
         const auto body_row = [&](const char* algorithm, ReferenceFrame reference) {
-            host_row("SIMD", robots, algorithm, options,
+            host_row(
+                "SIMD", robots, algorithm, options,
                 [&] {
                     articulus::simd::body_jacobian_time_derivative(model, workspace,
-                        source.q.data(), source.v.data(), targets.body, jacobian.data(),
-                        reference);
+                        source.q.data(), source.v.data(), targets.body, jacobian.data(), reference);
                     return first_entry(jacobian);
                 },
                 [&] {
@@ -400,7 +410,8 @@ namespace
                 [&] { return checksum_matrix(jacobian, 6); });
         };
         const auto frame_row = [&](const char* algorithm, ReferenceFrame reference) {
-            host_row("SIMD", robots, algorithm, options,
+            host_row(
+                "SIMD", robots, algorithm, options,
                 [&] {
                     articulus::simd::frame_jacobian_time_derivative(model, workspace,
                         source.q.data(), source.v.data(), targets.frame, jacobian.data(),
@@ -420,7 +431,8 @@ namespace
         frame_row("FrameJacDot-L", ReferenceFrame::Local);
         frame_row("FrameJacDot-W", ReferenceFrame::LocalWorldAligned);
 
-        host_row("SIMD", robots, "JacDotTree", options,
+        host_row(
+            "SIMD", robots, "JacDotTree", options,
             [&] {
                 articulus::simd::compute_jacobians_time_derivative(
                     model, workspace, source.q.data(), source.v.data());
@@ -437,21 +449,24 @@ namespace
 
         articulus::simd::compute_jacobians_time_derivative(
             model, workspace, source.q.data(), source.v.data());
-        compute_row("SIMD", robots, "BodyJacDot-L-cached", options,
+        compute_row(
+            "SIMD", robots, "BodyJacDot-L-cached", options,
             [&] {
                 articulus::simd::body_jacobian_time_derivative(
                     model, workspace, targets.body, jacobian.data(), ReferenceFrame::Local);
                 return first_entry(jacobian);
             },
             [&] { return checksum_matrix(jacobian, 6); });
-        compute_row("SIMD", robots, "FrameJacDot-L-cached", options,
+        compute_row(
+            "SIMD", robots, "FrameJacDot-L-cached", options,
             [&] {
                 articulus::simd::frame_jacobian_time_derivative(
                     model, workspace, targets.frame, jacobian.data(), ReferenceFrame::Local);
                 return first_entry(jacobian);
             },
             [&] { return checksum_matrix(jacobian, 6); });
-        compute_row("SIMD", robots, "COM-JacDot-cached", options,
+        compute_row(
+            "SIMD", robots, "COM-JacDot-cached", options,
             [&] {
                 articulus::simd::center_of_mass_jacobian_time_derivative(
                     model, workspace, com_derivative.data());
@@ -479,8 +494,8 @@ namespace
         const pinocchio::SE3 frame_pose(
             Eigen::AngleAxisd(0.18, Eigen::Vector3d::UnitZ()).toRotationMatrix(),
             Eigen::Vector3d(0.12, -0.04, 0.08));
-        const pinocchio::FrameIndex frame = pinocchio_model.addFrame(pinocchio::Frame(
-            "articulus_benchmark_tool", body, frame_pose, pinocchio::OP_FRAME));
+        const pinocchio::FrameIndex frame = pinocchio_model.addFrame(
+            pinocchio::Frame("articulus_benchmark_tool", body, frame_pose, pinocchio::OP_FRAME));
         return { body, frame };
     }
 
@@ -493,8 +508,7 @@ namespace
         double sink = 0.0;
         const double time = articulus::benchmarks::time_host(
             std::move(function), options.warmup, options.iterations, sink);
-        articulus::benchmarks::print_result(
-            "Pinocchio", 1, "compute", algorithm, time, checksum());
+        articulus::benchmarks::print_result("Pinocchio", 1, "compute", algorithm, time, checksum());
     }
 
     void benchmark_pinocchio(const BenchmarkOptions& options, const char* label,

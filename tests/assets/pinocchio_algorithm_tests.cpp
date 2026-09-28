@@ -410,8 +410,8 @@ namespace articulus_test::assets_pinocchio
             label + " dimensions");
         mimic_joints_compared += model.num_mimic_joints();
 
-        pinocchio_com::Comparison comparison { model, pin_model, {}, {},
-            std::vector<int>(static_cast<std::size_t>(model.nv())), {}, 1e-8 };
+        pinocchio_com::Comparison comparison { model, pin_model, { }, { },
+            std::vector<int>(static_cast<std::size_t>(model.nv())), { }, 1e-8 };
         std::vector<JointMap> mapping;
         std::vector<std::pair<pinocchio::JointIndex, articulus::MimicJoint<double>>> mimic_pins;
         for (int body = 1; body < model.num_bodies(); ++body) {
@@ -464,7 +464,8 @@ namespace articulus_test::assets_pinocchio
                 const int nq = model.joint_models()[joint.body].nq();
                 const int nv = model.joint_models()[joint.body].nv();
                 if (floating && joint.body == 1 && nv == 6) {
-                    // (w, x, y, z, t) -> (t, x, y, z, w) and (angular, linear) -> (linear, angular).
+                    // (w, x, y, z, t) -> (t, x, y, z, w) and (angular, linear) -> (linear,
+                    // angular).
                     for (int c = 0; c < 3; ++c) {
                         pin_q[pin_qi + c] = q[static_cast<std::size_t>(qi + 4 + c)];
                         pin_q[pin_qi + 3 + c] = q[static_cast<std::size_t>(qi + 1 + c)];
@@ -487,10 +488,13 @@ namespace articulus_test::assets_pinocchio
                 const int source_v = model.v_index()[mimic.source_body];
                 pin_q[pin_model.idx_qs[joint]]
                     = mimic.multiplier * q[static_cast<std::size_t>(source_q)] + mimic.offset;
-                pin_v[pin_model.idx_vs[joint]] = mimic.multiplier * v[static_cast<std::size_t>(source_v)];
-                pin_a[pin_model.idx_vs[joint]] = mimic.multiplier * a[static_cast<std::size_t>(source_v)];
+                pin_v[pin_model.idx_vs[joint]]
+                    = mimic.multiplier * v[static_cast<std::size_t>(source_v)];
+                pin_a[pin_model.idx_vs[joint]]
+                    = mimic.multiplier * a[static_cast<std::size_t>(source_v)];
             }
-            check(comparison, q, v, a, pin_q, pin_v, pin_a, label + " " + std::to_string(iteration));
+            check(
+                comparison, q, v, a, pin_q, pin_v, pin_a, label + " " + std::to_string(iteration));
         }
     }
 
@@ -511,10 +515,9 @@ namespace articulus_test::assets_pinocchio
         for_each_expanded_state(asset, floating,
             [](const pinocchio_com::Comparison& comparison, const std::vector<double>& q,
                 const std::vector<double>& v, const std::vector<double>&,
-                const Eigen::VectorXd& pin_q, const Eigen::VectorXd& pin_v,
-                const Eigen::VectorXd&, const std::string& label) {
-                pinocchio_com::compare_jacobian_derivatives(
-                    comparison, q, v, pin_q, pin_v, label);
+                const Eigen::VectorXd& pin_q, const Eigen::VectorXd& pin_v, const Eigen::VectorXd&,
+                const std::string& label) {
+                pinocchio_com::compare_jacobian_derivatives(comparison, q, v, pin_q, pin_v, label);
             });
     }
 

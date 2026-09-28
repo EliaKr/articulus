@@ -18,8 +18,7 @@ namespace articulus::simd::detail
         CenterOfMassContext(
             const Model<T>& model, Workspace<T, Width>& workspace, int packed_robot) :
             base { model, workspace, packed_robot }
-        {
-        }
+        { }
 
         value_type mass(int body) const
         {

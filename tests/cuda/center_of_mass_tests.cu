@@ -52,7 +52,8 @@ namespace
         std::vector<T> com_again(com.size());
         batch.download_center_of_mass(com_again);
 
-        std::vector<T> jacobian(static_cast<std::size_t>(3) * nv * batch_size), derivative(jacobian);
+        std::vector<T> jacobian(static_cast<std::size_t>(3) * nv * batch_size),
+            derivative(jacobian);
         articulus::cuda::center_of_mass_jacobian(device_model, batch);
         articulus::cuda::center_of_mass_jacobian_time_derivative(device_model, batch);
         sync();
@@ -74,8 +75,8 @@ namespace
         for (int robot = 0; robot < batch_size; ++robot) {
             const auto r = static_cast<std::size_t>(robot);
             articulus::Vec3<T> c, vc, ac;
-            articulus::center_of_mass(model, scalar, data.q[r].data(), data.v[r].data(),
-                data.a[r].data(), &c, &vc, &ac);
+            articulus::center_of_mass(
+                model, scalar, data.q[r].data(), data.v[r].data(), data.a[r].data(), &c, &vc, &ac);
             const std::string label = name + " robot " + std::to_string(robot);
             for (int i = 0; i < 3; ++i) {
                 const std::size_t at = static_cast<std::size_t>(i) * batch_size + robot;
@@ -91,7 +92,8 @@ namespace
             for (std::size_t entry = 0; entry < j.size(); ++entry) {
                 const std::size_t at = entry * batch_size + robot;
                 expect_near(jacobian[at], j[entry], tolerance, label + " COM Jacobian");
-                expect_near(derivative[at], dj[entry], tolerance, label + " COM Jacobian derivative");
+                expect_near(
+                    derivative[at], dj[entry], tolerance, label + " COM Jacobian derivative");
             }
         }
     }

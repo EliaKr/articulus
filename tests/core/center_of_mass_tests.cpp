@@ -106,18 +106,21 @@ namespace articulus_test::scalar_center_of_mass
             constexpr T tolerance = 2e-6;
 
             Workspace<T> workspace(model), other(model);
-            expect_near(articulus::total_mass(model), [&] {
-                T m = 0;
-                for (int i = 1; i < model.num_bodies(); ++i) {
-                    m += model.inertia()[i].mass;
-                }
-                return m;
-            }(), 1e-13, name + " total mass");
+            expect_near(
+                articulus::total_mass(model),
+                [&] {
+                    T m = 0;
+                    for (int i = 1; i < model.num_bodies(); ++i) {
+                        m += model.inertia()[i].mass;
+                    }
+                    return m;
+                }(),
+                1e-13, name + " total mass");
 
             // Position, velocity and acceleration.
             Vec3<T> com, vcom, acom;
-            articulus::center_of_mass(model, workspace, q.data(), v.data(), a.data(), &com, &vcom,
-                &acom);
+            articulus::center_of_mass(
+                model, workspace, q.data(), v.data(), a.data(), &com, &vcom, &acom);
             expect_vec_near(com, brute_force_com(model, other, q.data()), 1e-12, name + " COM");
             Vec3<T> com_only;
             articulus::center_of_mass(model, workspace, q.data(), &com_only);
@@ -131,7 +134,8 @@ namespace articulus_test::scalar_center_of_mass
             Vec3<T> com_plus, com_minus;
             articulus::center_of_mass(model, workspace, q_plus.data(), &com_plus);
             articulus::center_of_mass(model, workspace, q_minus.data(), &com_minus);
-            expect_vec_near(vcom, (com_plus - com_minus) / (2 * h), tolerance, name + " vcom vs FD");
+            expect_vec_near(
+                vcom, (com_plus - com_minus) / (2 * h), tolerance, name + " vcom vs FD");
 
             std::vector<T> v_plus(v), v_minus(v);
             for (int i = 0; i < nv; ++i) {
@@ -173,8 +177,8 @@ namespace articulus_test::scalar_center_of_mass
             articulus::center_of_mass_jacobian(model, workspace, q_plus.data(), J_plus.data());
             articulus::center_of_mass_jacobian(model, workspace, q_minus.data(), J_minus.data());
             for (std::size_t i = 0; i < J.size(); ++i) {
-                expect_near(dJ[i], (J_plus[i] - J_minus[i]) / (2 * h), tolerance,
-                    name + " dJ vs FD (COM)");
+                expect_near(
+                    dJ[i], (J_plus[i] - J_minus[i]) / (2 * h), tolerance, name + " dJ vs FD (COM)");
             }
 
             // A cached joint-Jacobian block must give the same result.
@@ -193,7 +197,8 @@ namespace articulus_test::scalar_center_of_mass
             std::vector<T> dJ_rates(J.size());
             articulus::center_of_mass_jacobian_time_derivative(model, rates, dJ_rates.data());
             for (std::size_t i = 0; i < J.size(); ++i) {
-                expect_near(dJ[i], dJ_rates[i], 1e-13, name + " rate-cached COM Jacobian derivative");
+                expect_near(
+                    dJ[i], dJ_rates[i], 1e-13, name + " rate-cached COM Jacobian derivative");
             }
         }
 
@@ -212,7 +217,6 @@ namespace articulus_test::scalar_center_of_mass
                 }
             }
         }
-
 
     } // namespace
 

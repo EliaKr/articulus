@@ -270,9 +270,8 @@ namespace articulus_test::simd_jacobian
                 for (int robot = 0; robot < batch_size; ++robot) {
                     const auto r = static_cast<std::size_t>(robot);
                     if (is_frame) {
-                        articulus::frame_jacobian_time_derivative(model, scalar,
-                            state.q[r].data(), state.v[r].data(), index, expected.data(),
-                            reference);
+                        articulus::frame_jacobian_time_derivative(model, scalar, state.q[r].data(),
+                            state.v[r].data(), index, expected.data(), reference);
                     } else {
                         articulus::body_jacobian_time_derivative(model, scalar, state.q[r].data(),
                             state.v[r].data(), index, expected.data(), reference);
@@ -319,8 +318,8 @@ namespace articulus_test::simd_jacobian
     {
         for (const bool floating : { false, true }) {
             for (unsigned seed = 1; seed <= 3; ++seed) {
-                const auto tree = random_tree::make_random_tree(
-                    50 * seed + (floating ? 3 : 0), floating, 8);
+                const auto tree
+                    = random_tree::make_random_tree(50 * seed + (floating ? 3 : 0), floating, 8);
                 for (const bool constrained : { false, true }) {
                     const articulus::Model<double> model
                         = random_tree::build_random(tree, constrained);

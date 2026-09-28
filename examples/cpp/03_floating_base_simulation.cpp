@@ -1,12 +1,17 @@
-// Simulating a floating-base robot (a quadruped) with forward dynamics. The free base has 6 unactuated
-// degrees of freedom, so something must hold the robot up. Two ways, chosen with --support:
+// Simulating a floating-base robot (a quadruped) with forward dynamics. The free base has 6
+// unactuated degrees of freedom, so something must hold the robot up. Two ways, chosen with
+// --support:
 //
-//   gantry  an external wrench on the base body (a virtual crane: gravity support at the center of mass
-//           plus a soft spring-damper to a hover pose) while the legs swing freely under joint PD control;
+//   gantry  an external wrench on the base body (a virtual crane: gravity support at the center of
+//   mass
+//           plus a soft spring-damper to a hover pose) while the legs swing freely under joint PD
+//           control;
 //   ground  spring-damper contacts at the four feet on the plane z = 0 (applied through the foot
-//           Jacobians as generalized forces) while the legs crouch and stand under joint PD control.
+//           Jacobians as generalized forces) while the legs crouch and stand under joint PD
+//           control.
 //
-// Either way the joints are driven by PD + gravity feed-forward, and ABA integrates the whole system.
+// Either way the joints are driven by PD + gravity feed-forward, and ABA integrates the whole
+// system.
 #include "common.hpp"
 
 using namespace articulus;
@@ -22,7 +27,8 @@ int main(int argc, char** argv)
 {
     try {
         Args args(argc, argv,
-            "Usage: 03_floating_base_simulation [--robot go2|a1] [--support gantry|ground] [--seconds 6]\n"
+            "Usage: 03_floating_base_simulation [--robot go2|a1] [--support gantry|ground] "
+            "[--seconds 6]\n"
             "       [--dt 0.001] [--viewer]");
         const std::string name = args.robot({ "go2", "a1" });
         const std::string support = args.text("support", "gantry");
@@ -36,11 +42,13 @@ int main(int argc, char** argv)
         args.finish();
         const Model<double>& model = robot.model;
         const int nq = model.nq(), nv = model.nv();
-        const int base = 1; // the free-floating base: the first body after the universe ("base" on go2, "trunk" on a1)
+        const int base = 1; // the free-floating base: the first body after the universe ("base" on
+                            // go2, "trunk" on a1)
         const double weight = total_mass(model) * -model.gravity().z;
 
-        // A standing pose (hips straight, thighs and calves flexed like a dog's); the feet are put on the
-        // ground (z = 0) for the ground mode, or the robot is lifted to hover for the gantry.
+        // A standing pose (hips straight, thighs and calves flexed like a dog's); the feet are put
+        // on the ground (z = 0) for the ground mode, or the robot is lifted to hover for the
+        // gantry.
         Vec q_stand(nq);
         neutral(model, q_stand.data());
         for (int i = 0; i < 4; ++i) {
@@ -60,8 +68,8 @@ int main(int argc, char** argv)
         q_stand[6] = support == "ground" ? stand_height : 0.6;
         const Vec3<double> hold { q_stand[4], q_stand[5], q_stand[6] };
 
-        // Joint references: the gantry lets the legs swing (diagonal pairs in opposition); the ground
-        // mode bobs the body by flexing all thighs and calves together.
+        // Joint references: the gantry lets the legs swing (diagonal pairs in opposition); the
+        // ground mode bobs the body by flexing all thighs and calves together.
         const auto reference = [&](double t) {
             Vec q_ref = q_stand;
             for (int i = 0; i < 4; ++i) {
@@ -71,7 +79,8 @@ int main(int argc, char** argv)
                     const double phase = (i == 0 || i == 3) ? 0.0 : pi;
                     const double swing = std::sin(2 * pi * t + phase);
                     q_ref[thigh] += 0.3 * swing;
-                    q_ref[calf] -= 0.6 * std::max(0.0, swing); // flex the knee while the leg moves forward
+                    q_ref[calf]
+                        -= 0.6 * std::max(0.0, swing); // flex the knee while the leg moves forward
                 } else {
                     const double crouch = 0.5 * (1 - std::cos(2 * pi * 0.5 * t));
                     q_ref[thigh] += 0.2 * crouch;
@@ -87,25 +96,30 @@ int main(int argc, char** argv)
         std::vector<SpatialForce<double>> external(model.num_bodies());
         std::vector<SE3<double>> body_poses(model.num_bodies());
         const double kp = 200.0, kd = 5.0; // leg joint PD
-        const double contact_k = 8000.0, contact_d = 500.0, contact_friction = 0.8, contact_stiction = 8000.0, contact_sticking_damping = 80.0;
-        // Friction is a spring anchored where each foot last stuck to the ground (bristle model): it holds the
-        // foot still, and when the spring force exceeds the friction cone the anchor slides with the foot.
+        const double contact_k = 8000.0, contact_d = 500.0, contact_friction = 0.8,
+                     contact_stiction = 8000.0, contact_sticking_damping = 80.0;
+        // Friction is a spring anchored where each foot last stuck to the ground (bristle model):
+        // it holds the foot still, and when the spring force exceeds the friction cone the anchor
+        // slides with the foot.
         double anchor[4][2] = { };
         bool touching[4] = { false, false, false, false };
-        int airborne_steps[4] = { 0, 0, 0, 0 }; // a foot must stay off the ground for 20 ms to lose its anchor
+        int airborne_steps[4]
+            = { 0, 0, 0, 0 }; // a foot must stay off the ground for 20 ms to lose its anchor
         Vec J(6 * nv);
 
         double mean_force = 0, mean_samples = 0, min_height = 1e9, min_uprightness = 1;
         double max_drift = 0;
         std::printf("%s, support: %s, %.1f kg (weight %.1f N)\n", name.c_str(), support.c_str(),
             weight / -model.gravity().z, weight);
-        std::printf("%6s %22s %10s %14s\n", "t [s]", "base position [m]", "upright", "contact fz [N]");
+        std::printf(
+            "%6s %22s %10s %14s\n", "t [s]", "base position [m]", "upright", "contact fz [N]");
         const int steps = static_cast<int>(seconds / dt);
         for (int step = 0; step <= steps; ++step) {
             const double t = step * dt;
             display.show(t, q.data());
 
-            forward_frame_kinematics(model, workspace, q.data(), body_poses.data(), frame_poses.data());
+            forward_frame_kinematics(
+                model, workspace, q.data(), body_poses.data(), frame_poses.data());
             const SE3<double>& base_pose = body_poses[base];
             const Vec q_ref = reference(t);
             Vec q_error(nv);
@@ -118,25 +132,31 @@ int main(int argc, char** argv)
 
             double contact_fz = 0;
             if (support == "gantry") {
-                // Support force at the center of mass + spring-damper of the base to the hover pose,
-                // expressed as one wrench on the base body (moment, force in the body frame).
+                // Support force at the center of mass + spring-damper of the base to the hover
+                // pose, expressed as one wrench on the base body (moment, force in the body frame).
                 Vec3<double> com;
                 center_of_mass(model, workspace, q.data(), &com);
                 const Vec3<double> velocity = base_pose.rotation.act({ v[3], v[4], v[5] });
-                const Vec3<double> force = Vec3<double> { 0, 0, weight } + (hold - base_pose.translation) * 1000.0
-                    - velocity * 100.0;
-                const Vec3<double> tilt = base_pose.rotation.inverse().log(); // body -> upright, in the body frame
-                const Vec3<double> moment_body = base_pose.rotation.inverse().act((com - base_pose.translation).cross(force))
+                const Vec3<double> force = Vec3<double> { 0, 0, weight }
+                    + (hold - base_pose.translation) * 1000.0 - velocity * 100.0;
+                const Vec3<double> tilt
+                    = base_pose.rotation.inverse().log(); // body -> upright, in the body frame
+                const Vec3<double> moment_body
+                    = base_pose.rotation.inverse().act((com - base_pose.translation).cross(force))
                     + tilt * 40.0 - Vec3<double> { v[0], v[1], v[2] } * 4.0;
-                external[base] = SpatialForce<double>(moment_body, base_pose.rotation.inverse().act(force));
+                external[base]
+                    = SpatialForce<double>(moment_body, base_pose.rotation.inverse().act(force));
             } else {
-                // Ground contacts: normal spring-damper (never pulling), regularized Coulomb friction.
+                // Ground contacts: normal spring-damper (never pulling), regularized Coulomb
+                // friction.
                 for (int i = 0; i < 4; ++i) {
                     const Vec3<double>& p = frame_poses[feet[i]].translation;
-                    frame_jacobian(model, workspace, feet[i], J.data(), ReferenceFrame::LocalWorldAligned);
+                    frame_jacobian(
+                        model, workspace, feet[i], J.data(), ReferenceFrame::LocalWorldAligned);
                     Vec3<double> velocity { 0, 0, 0 };
                     for (int k = 0; k < nv; ++k) {
-                        velocity += Vec3<double> { J[6 * k + 3], J[6 * k + 4], J[6 * k + 5] } * v[k];
+                        velocity
+                            += Vec3<double> { J[6 * k + 3], J[6 * k + 4], J[6 * k + 5] } * v[k];
                     }
                     if (p.z >= 0) {
                         touching[i] = touching[i] && ++airborne_steps[i] < 20;
@@ -149,10 +169,13 @@ int main(int argc, char** argv)
                         anchor[i][1] = p.y;
                     }
                     const double normal = std::max(0.0, contact_k * -p.z - contact_d * velocity.z);
-                    double tx = -contact_stiction * (p.x - anchor[i][0]) - contact_sticking_damping * velocity.x;
-                    double ty = -contact_stiction * (p.y - anchor[i][1]) - contact_sticking_damping * velocity.y;
+                    double tx = -contact_stiction * (p.x - anchor[i][0])
+                        - contact_sticking_damping * velocity.x;
+                    double ty = -contact_stiction * (p.y - anchor[i][1])
+                        - contact_sticking_damping * velocity.y;
                     const double limit = contact_friction * normal, magnitude = std::hypot(tx, ty);
-                    if (magnitude > limit && magnitude > 0) { // slipping: clamp and drag the anchor along
+                    if (magnitude > limit
+                        && magnitude > 0) { // slipping: clamp and drag the anchor along
                         tx *= limit / magnitude;
                         ty *= limit / magnitude;
                         anchor[i][0] = p.x + tx / contact_stiction;
@@ -166,8 +189,9 @@ int main(int argc, char** argv)
             }
             if (step % std::max(1, steps / 6) == 0) {
                 const double upright = base_pose.rotation.act({ 0, 0, 1 }).z;
-                std::printf("%6.2f  (%6.3f %6.3f %6.3f) %10.3f %14.1f\n", t, base_pose.translation.x,
-                    base_pose.translation.y, base_pose.translation.z, upright, contact_fz);
+                std::printf("%6.2f  (%6.3f %6.3f %6.3f) %10.3f %14.1f\n", t,
+                    base_pose.translation.x, base_pose.translation.y, base_pose.translation.z,
+                    upright, contact_fz);
             }
             min_height = std::min(min_height, base_pose.translation.z);
             min_uprightness = std::min(min_uprightness, base_pose.rotation.act({ 0, 0, 1 }).z);
@@ -180,8 +204,10 @@ int main(int argc, char** argv)
         }
 
         Report report;
-        report.check(std::all_of(q.begin(), q.end(), [](double x) { return std::isfinite(x); }), "the state stayed finite");
-        report.check(min_uprightness > 0.9, "the robot stayed upright (body z axis within 25 degrees of vertical)");
+        report.check(std::all_of(q.begin(), q.end(), [](double x) { return std::isfinite(x); }),
+            "the state stayed finite");
+        report.check(min_uprightness > 0.9,
+            "the robot stayed upright (body z axis within 25 degrees of vertical)");
         if (support == "gantry") {
             report.small(max_drift, 0.08, "base stayed within reach of the hover point [m]");
         } else {

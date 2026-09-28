@@ -19,17 +19,21 @@ namespace articulus::cuda::detail
             bool cached_jacobians_input, bool cached_rates_input) :
             base { model_view, workspace_view, q_input, env, cached_jacobians_input,
                 cached_rates_input }
-        {
-        }
+
+        { }
 
         __device__ T mass(int body) const { return this->model.inertia[body].mass; }
         __device__ Vec3<T> center(int body) const { return this->model.inertia[body].center; }
+
         __device__ SpatialMotion<T> acceleration(int body) const
         {
             return this->workspace.a[this->at(body)];
         }
 
-        __device__ T& subtree_mass(int body) { return this->workspace.com_subtree_mass[this->at(body)]; }
+        __device__ T& subtree_mass(int body)
+        {
+            return this->workspace.com_subtree_mass[this->at(body)];
+        }
 
         __device__ Vec3<T>& subtree_moment(int body)
         {
@@ -44,16 +48,15 @@ namespace articulus::cuda::detail
         __device__ void clear_com_jacobian(T* output) const
         {
             for (int i = 0; i < 3 * this->model.nv; ++i) {
-                output[static_cast<std::size_t>(i) * this->workspace.batch_size
-                    + this->environment]
+                output[static_cast<std::size_t>(i) * this->workspace.batch_size + this->environment]
                     = T(0);
             }
         }
 
         __device__ void add_com_column(T* output, int column, const Vec3<T>& value) const
         {
-            const std::size_t index = static_cast<std::size_t>(3 * column)
-                    * this->workspace.batch_size
+            const std::size_t index
+                = static_cast<std::size_t>(3 * column) * this->workspace.batch_size
                 + this->environment;
             output[index] += value.x;
             output[index + this->workspace.batch_size] += value.y;

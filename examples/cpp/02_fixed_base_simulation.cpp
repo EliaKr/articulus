@@ -1,6 +1,7 @@
 // Simulating a fixed-base robot: forward dynamics with the articulated-body algorithm (ABA) and
-// semi-implicit Euler integration. The arm is released from a raised pose and swings under gravity with
-// viscous joint damping; the mechanical energy balance (kinetic + potential + dissipated) is checked.
+// semi-implicit Euler integration. The arm is released from a raised pose and swings under gravity
+// with viscous joint damping; the mechanical energy balance (kinetic + potential + dissipated) is
+// checked.
 #include "common.hpp"
 
 using namespace articulus;
@@ -10,7 +11,8 @@ int main(int argc, char** argv)
 {
     try {
         Args args(argc, argv,
-            "Usage: 02_fixed_base_simulation [--robot panda] [--seconds 6] [--dt 0.001] [--damping 0.3] "
+            "Usage: 02_fixed_base_simulation [--robot panda] [--seconds 6] [--dt 0.001] [--damping "
+            "0.3] "
             "[--viewer]");
         const std::string name = args.robot({ "panda" });
         const double seconds = args.number("seconds", 6.0);
@@ -48,14 +50,16 @@ int main(int argc, char** argv)
         const double initial_energy = energy();
         double dissipated = 0;
         double peak_speed = 0;
-        std::printf("%s (%d DoF, %.2f kg), dt=%g s, damping %g\n", name.c_str(), nv, mass, dt, damping);
+        std::printf(
+            "%s (%d DoF, %.2f kg), dt=%g s, damping %g\n", name.c_str(), nv, mass, dt, damping);
         std::printf("%6s %12s %12s\n", "t [s]", "energy [J]", "|v|max [rad/s]");
         const int steps = static_cast<int>(seconds / dt);
         for (int step = 0; step <= steps; ++step) {
             const double t = step * dt;
             display.show(t, q.data());
             if (step % (steps / 6 == 0 ? 1 : steps / 6) == 0) {
-                std::printf("%6.2f %12.4f %12.3f\n", t, energy(), *std::max_element(v.begin(), v.end()));
+                std::printf(
+                    "%6.2f %12.4f %12.3f\n", t, energy(), *std::max_element(v.begin(), v.end()));
             }
             for (int i = 0; i < nv; ++i) {
                 tau[i] = -damping * v[i];
@@ -66,10 +70,11 @@ int main(int argc, char** argv)
         }
 
         Report report;
-        std::printf("energy: initial %.4f J, final %.4f J, dissipated by damping %.4f J\n", initial_energy,
-            energy(), dissipated);
-        report.small((energy() + dissipated - initial_energy) / std::max(1.0, std::abs(initial_energy)), 2e-2,
-            "energy balance  E(T) + dissipated - E(0)  (relative)");
+        std::printf("energy: initial %.4f J, final %.4f J, dissipated by damping %.4f J\n",
+            initial_energy, energy(), dissipated);
+        report.small(
+            (energy() + dissipated - initial_energy) / std::max(1.0, std::abs(initial_energy)),
+            2e-2, "energy balance  E(T) + dissipated - E(0)  (relative)");
         report.check(peak_speed > 0.1, "the arm actually moved");
         report.check(std::all_of(q.begin(), q.end(), [](double x) { return std::isfinite(x); }),
             "the state stayed finite (joint limits are not enforced by the dynamics)");

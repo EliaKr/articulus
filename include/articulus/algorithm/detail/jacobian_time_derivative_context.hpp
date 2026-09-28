@@ -20,12 +20,12 @@ namespace articulus::detail
         JacobianDerivativeContext(const ModelView<T>& model, const T* q, SpatialTransform<T>* xup,
             SE3<T>* pose, SpatialMotion<T>* joint_jacobian, bool cached_jacobians,
             const SpatialMotion<T>* v, SpatialMotion<T>* joint_rates, bool cached_joint_rates) :
+
             base { model, q, xup, pose, joint_jacobian, cached_jacobians },
             v_data(v),
             rate_data(joint_rates),
             cached_rates(cached_joint_rates)
-        {
-        }
+        { }
 
         ARTICULUS_HD bool has_jacobian_rates() const { return cached_rates; }
 

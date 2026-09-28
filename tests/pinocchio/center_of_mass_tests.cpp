@@ -21,7 +21,8 @@ namespace articulus_test::pinocchio_center_of_mass
         std::mt19937_64 generator(0x51a3c7ULL);
         const pinocchio_chain::RandomChain chain = pinocchio_chain::make_random_chain(generator);
         const int nv = chain.model.nv();
-        pinocchio_com::Comparison comparison { chain.model, chain.pin_model, {}, {}, {}, {}, 1e-9 };
+        pinocchio_com::Comparison comparison { chain.model, chain.pin_model, { }, { }, { }, { },
+            1e-9 };
 
         std::vector<double> q(static_cast<std::size_t>(chain.model.nq()));
         std::vector<double> v(static_cast<std::size_t>(nv)), a(static_cast<std::size_t>(nv));
@@ -58,7 +59,7 @@ namespace articulus_test::pinocchio_center_of_mass
         pinocchio::urdf::buildModelFromXML(contents.str(), pin_model);
         expect(model.nv() == pin_model.nv, "Go2 dimensions differ");
 
-        pinocchio_com::Comparison comparison { model, pin_model, {}, {}, {}, {}, 1e-9 };
+        pinocchio_com::Comparison comparison { model, pin_model, { }, { }, { }, { }, 1e-9 };
 
         std::mt19937_64 generator(0x9e3779b9ULL);
         std::uniform_real_distribution<double> u(-2.0, 2.0);
@@ -77,8 +78,8 @@ namespace articulus_test::pinocchio_center_of_mass
                 pin_v[i] = v[static_cast<std::size_t>(i)];
                 pin_a[i] = a[static_cast<std::size_t>(i)];
             }
-            pinocchio_com::compare_center_of_mass(comparison, q, v, a, pin_q, pin_v, pin_a,
-                "Go2 " + std::to_string(iteration));
+            pinocchio_com::compare_center_of_mass(
+                comparison, q, v, a, pin_q, pin_v, pin_a, "Go2 " + std::to_string(iteration));
         }
     }
 

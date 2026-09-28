@@ -64,7 +64,8 @@ namespace articulus_test::pinocchio_com
     inline Eigen::MatrixXd fold_mimics(const Comparison& c, Eigen::MatrixXd matrix)
     {
         for (const MimicColumn& mimic : c.mimics) {
-            matrix.col(pin_column(c, mimic.source_column)) += mimic.multiplier * matrix.col(mimic.pin_column);
+            matrix.col(pin_column(c, mimic.source_column))
+                += mimic.multiplier * matrix.col(mimic.pin_column);
         }
         return matrix;
     }
@@ -106,8 +107,8 @@ namespace articulus_test::pinocchio_com
         pinocchio::Data data(c.pin_model);
 
         // Mass and COM state.
-        expect_near(articulus::total_mass(c.model), pinocchio::computeTotalMass(c.pin_model),
-            1e-12, label + " total mass differs from Pinocchio");
+        expect_near(articulus::total_mass(c.model), pinocchio::computeTotalMass(c.pin_model), 1e-12,
+            label + " total mass differs from Pinocchio");
         articulus::Vec3<double> com, vcom, acom;
         articulus::center_of_mass(
             c.model, workspace, q.data(), v.data(), a.data(), &com, &vcom, &acom);
@@ -141,7 +142,6 @@ namespace articulus_test::pinocchio_com
                     label + " COM Jacobian derivative differs from Pinocchio");
             }
         }
-
     }
 
     inline void compare_jacobian_derivatives(const Comparison& c, const std::vector<double>& q,
@@ -171,8 +171,8 @@ namespace articulus_test::pinocchio_com
                 Eigen::MatrixXd expected = Eigen::MatrixXd::Zero(6, c.pin_model.nv);
                 pinocchio::getJointJacobianTimeVariation(
                     c.pin_model, data, body.pin_joint, pair.pin_reference, expected);
-                articulus::body_jacobian_time_derivative(
-                    c.model, workspace, q.data(), v.data(), body.body, block.data(), pair.reference);
+                articulus::body_jacobian_time_derivative(c.model, workspace, q.data(), v.data(),
+                    body.body, block.data(), pair.reference);
                 expect_matrix_near(c, block, expected,
                     label + " " + pair.name + " body Jacobian derivative differs from Pinocchio");
             }
@@ -180,14 +180,12 @@ namespace articulus_test::pinocchio_com
                 Eigen::MatrixXd expected = Eigen::MatrixXd::Zero(6, c.pin_model.nv);
                 pinocchio::getFrameJacobianTimeVariation(
                     c.pin_model, data, frame.pin_frame, pair.pin_reference, expected);
-                articulus::frame_jacobian_time_derivative(
-                    c.model, workspace, q.data(), v.data(), frame.frame, block.data(),
-                    pair.reference);
+                articulus::frame_jacobian_time_derivative(c.model, workspace, q.data(), v.data(),
+                    frame.frame, block.data(), pair.reference);
                 expect_matrix_near(c, block, expected,
                     label + " " + pair.name + " frame Jacobian derivative differs from Pinocchio");
             }
         }
     }
-
 
 } // namespace articulus_test::pinocchio_com
