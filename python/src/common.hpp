@@ -14,6 +14,7 @@
 #include <nanobind/stl/unique_ptr.h>
 #include <nanobind/stl/vector.h>
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <mutex>
@@ -389,6 +390,29 @@ namespace articulus_py
         out[13] = 0;
         out[14] = 0;
         out[15] = 1;
+    }
+
+    // Packs one SE3 per (body, robot), body-major, into a (bodies, 4, 4, robots) array of
+    // homogeneous matrices: the batch-last layout the Python API returns poses in, for both the
+    // SIMD and CUDA backends.
+    template <class T>
+    nb::object pack_poses(
+        std::size_t bodies, std::size_t robots, const std::vector<articulus::SE3<T>>& poses)
+    {
+        Owned<T> buffer(bodies * 16 * robots);
+        std::array<T, 16> matrix { };
+        for (std::size_t body = 0; body < bodies; ++body) {
+            for (std::size_t robot = 0; robot < robots; ++robot) {
+                write_se3(poses[body * robots + robot], matrix.data());
+                for (std::size_t e = 0; e < 16; ++e) {
+                    buffer.data()[(body * 16 + e) * robots + robot] = matrix[e];
+                }
+            }
+        }
+        return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<4>>(buffer.data(),
+            { bodies, 4, 4, robots }, buffer.owner,
+            { static_cast<std::int64_t>(16 * robots), static_cast<std::int64_t>(4 * robots),
+                static_cast<std::int64_t>(robots), 1 }));
     }
 
     inline articulus::ReferenceFrame to_reference(const std::string& name)

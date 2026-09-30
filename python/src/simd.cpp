@@ -145,8 +145,7 @@ namespace articulus_py
 
             explicit Vec3Out(const PyBatch<T>& b) : buffer(3 * b.robots())
             {
-                object = nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<2>>(
-                    buffer.data(), { 3, b.robots() }, buffer.owner, { 1, 3 }));
+                object = make_matrix(buffer, 3, b.robots(), /* column_major */ true);
             }
 
             articulus::Vec3<T>* data()
@@ -158,22 +157,7 @@ namespace articulus_py
         template <class T>
         nb::object poses_out(const PyBatch<T>& b, const std::vector<articulus::SE3<T>>& poses)
         {
-            const std::size_t bodies = b.bodies();
-            Owned<T> buffer(bodies * 16 * b.robots());
-            std::array<T, 16> matrix { };
-            for (std::size_t body = 0; body < bodies; ++body) {
-                for (std::size_t robot = 0; robot < b.robots(); ++robot) {
-                    write_se3(poses[body * b.robots() + robot], matrix.data());
-                    for (std::size_t e = 0; e < 16; ++e) {
-                        buffer.data()[(body * 16 + e) * b.robots() + robot] = matrix[e];
-                    }
-                }
-            }
-            return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<4>>(buffer.data(),
-                { bodies, 4, 4, b.robots() }, buffer.owner,
-                { static_cast<std::int64_t>(16 * b.robots()),
-                    static_cast<std::int64_t>(4 * b.robots()),
-                    static_cast<std::int64_t>(b.robots()), 1 }));
+            return pack_poses(b.bodies(), b.robots(), poses);
         }
 
         template <class T> void bind_batch_precision(nb::module_& sub, const char* suffix)

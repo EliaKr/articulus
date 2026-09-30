@@ -4,8 +4,6 @@
 
 #include <cuda_runtime_api.h>
 
-#include <array>
-
 // The CUDA batch API. Same conventions as `articulus.batch`: the batch is the LAST axis of every
 // array ((dim, batch), which is the device layout). State is uploaded from numpy arrays into
 // device memory, algorithms run there, and results are either downloaded (`download=True`, the
@@ -66,43 +64,30 @@ namespace articulus_py
             std::size_t bodies() const { return static_cast<std::size_t>(model.bodies); }
         };
 
-        // A std::vector<Elem> filled by a download, exposed as an array without a second copy.
-        template <class Elem> struct Downloaded
-        {
-            std::vector<Elem>* values;
-            nb::capsule owner;
-
-            explicit Downloaded(std::size_t count) : values(new std::vector<Elem>(count))
-            {
-                owner = nb::capsule(
-                    values, [](void* p) noexcept { delete static_cast<std::vector<Elem>*>(p); });
-            }
-        };
-
         template <class T>
-        nb::object rows_by_batch(Downloaded<T>& d, std::size_t rows, std::size_t batch)
+        nb::object rows_by_batch(Owned<T>& d, std::size_t rows, std::size_t batch)
         {
             return nb::cast(
-                nb::ndarray<nb::numpy, T, nb::ndim<2>>(d.values->data(), { rows, batch }, d.owner));
+                nb::ndarray<nb::numpy, T, nb::ndim<2>>(d.data(), { rows, batch }, d.owner));
         }
 
         // Entry (r, c) of robot k at (rows * c + r) * batch + k: (rows, cols, batch) strided view.
         template <class T>
         nb::object column_major_batch(
-            Downloaded<T>& d, std::size_t rows, std::size_t cols, std::size_t batch)
+            Owned<T>& d, std::size_t rows, std::size_t cols, std::size_t batch)
         {
-            return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.values->data(),
-                { rows, cols, batch }, d.owner,
+            return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), { rows, cols, batch },
+                d.owner,
                 { static_cast<std::int64_t>(batch), static_cast<std::int64_t>(rows * batch), 1 }));
         }
 
         // Entry (r, c) of robot k at (r * cols + c) * batch + k: C-contiguous (rows, cols, batch).
         template <class T>
         nb::object row_major_batch(
-            Downloaded<T>& d, std::size_t rows, std::size_t cols, std::size_t batch)
+            Owned<T>& d, std::size_t rows, std::size_t cols, std::size_t batch)
         {
-            return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.values->data(),
-                { rows, cols, batch }, d.owner,
+            return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(d.data(), { rows, cols, batch },
+                d.owner,
                 { static_cast<std::int64_t>(cols * batch), static_cast<std::int64_t>(batch), 1 }));
         }
 
@@ -115,21 +100,7 @@ namespace articulus_py
         {
             std::vector<articulus::SE3<T>> poses(b.bodies() * b.robots());
             run_native(b.mutex, release, [&] { b.batch.download_body_poses(poses); });
-            Owned<T> buffer(b.bodies() * 16 * b.robots());
-            std::array<T, 16> matrix { };
-            for (std::size_t body = 0; body < b.bodies(); ++body) {
-                for (std::size_t robot = 0; robot < b.robots(); ++robot) {
-                    write_se3(poses[body * b.robots() + robot], matrix.data());
-                    for (std::size_t e = 0; e < 16; ++e) {
-                        buffer.data()[(body * 16 + e) * b.robots() + robot] = matrix[e];
-                    }
-                }
-            }
-            return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<4>>(buffer.data(),
-                { b.bodies(), 4, 4, b.robots() }, buffer.owner,
-                { static_cast<std::int64_t>(16 * b.robots()),
-                    static_cast<std::int64_t>(4 * b.robots()),
-                    static_cast<std::int64_t>(b.robots()), 1 }));
+            return pack_poses(b.bodies(), b.robots(), poses);
         }
 
         template <class T>
@@ -138,18 +109,17 @@ namespace articulus_py
         {
             static_assert(
                 sizeof(articulus::SpatialMotion<T>) == 6 * sizeof(T), "SpatialMotion layout");
-            Downloaded<articulus::SpatialMotion<T>> d(b.bodies() * b.robots());
+            Owned<articulus::SpatialMotion<T>> d(b.bodies() * b.robots());
             run_native(b.mutex, release, [&] {
                 if (accelerations) {
-                    b.batch.download_body_accelerations(*d.values, reference);
+                    b.batch.download_body_accelerations(*d.storage, reference);
                 } else {
-                    b.batch.download_body_velocities(*d.values, reference);
+                    b.batch.download_body_velocities(*d.storage, reference);
                 }
             });
             const auto batch = static_cast<std::int64_t>(b.robots());
-            return nb::cast(
-                nb::ndarray<nb::numpy, T, nb::ndim<3>>(reinterpret_cast<T*>(d.values->data()),
-                    { b.bodies(), 6, b.robots() }, d.owner, { 6 * batch, 1, 6 }));
+            return nb::cast(nb::ndarray<nb::numpy, T, nb::ndim<3>>(reinterpret_cast<T*>(d.data()),
+                { b.bodies(), 6, b.robots() }, d.owner, { 6 * batch, 1, 6 }));
         }
 
         template <class T> void bind_cuda_precision(nb::module_& m, const char* suffix)
@@ -248,76 +218,76 @@ namespace articulus_py
             // ---- result fetchers: allocate (GIL), download (native, GIL released), wrap (GIL)
             // ---- Each raises RuntimeError if its result was not computed.
             const auto fetch_tau = [](B& b, bool release) {
-                Downloaded<T> d(b.state.tau.size());
+                Owned<T> d(b.state.tau.size());
                 run_native(b.mutex, release, [&] {
                     b.batch.download_tau(b.state);
-                    *d.values = b.state.tau;
+                    *d.storage = b.state.tau;
                 });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
             const auto fetch_acc = [](B& b, bool release) {
-                Downloaded<T> d(b.state.a.size());
+                Owned<T> d(b.state.a.size());
                 run_native(b.mutex, release, [&] {
                     b.batch.download_accelerations(b.state);
-                    *d.values = b.state.a;
+                    *d.storage = b.state.a;
                 });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
             const auto fetch_mass = [](B& b, bool release) {
-                Downloaded<T> d(b.nv() * b.nv() * b.robots());
-                run_native(b.mutex, release, [&] { b.batch.download_mass_matrix(*d.values); });
+                Owned<T> d(b.nv() * b.nv() * b.robots());
+                run_native(b.mutex, release, [&] { b.batch.download_mass_matrix(*d.storage); });
                 return row_major_batch(d, b.nv(), b.nv(), b.robots());
             };
             const auto fetch_minv = [](B& b, bool release) {
-                Downloaded<T> d(b.nv() * b.nv() * b.robots());
+                Owned<T> d(b.nv() * b.nv() * b.robots());
                 run_native(
-                    b.mutex, release, [&] { b.batch.download_mass_matrix_inverse(*d.values); });
+                    b.mutex, release, [&] { b.batch.download_mass_matrix_inverse(*d.storage); });
                 return row_major_batch(d, b.nv(), b.nv(), b.robots());
             };
             const auto fetch_jac = [](B& b, bool release) {
-                Downloaded<T> d(6 * b.nv() * b.robots());
-                run_native(b.mutex, release, [&] { b.batch.download_jacobian(*d.values); });
+                Owned<T> d(6 * b.nv() * b.robots());
+                run_native(b.mutex, release, [&] { b.batch.download_jacobian(*d.storage); });
                 return column_major_batch(d, 6, b.nv(), b.robots());
             };
             const auto fetch_jdot = [](B& b, bool release) {
-                Downloaded<T> d(6 * b.nv() * b.robots());
+                Owned<T> d(6 * b.nv() * b.robots());
                 run_native(b.mutex, release,
-                    [&] { b.batch.download_jacobian_time_derivative(*d.values); });
+                    [&] { b.batch.download_jacobian_time_derivative(*d.storage); });
                 return column_major_batch(d, 6, b.nv(), b.robots());
             };
             const auto fetch_com_jac = [](B& b, bool release) {
-                Downloaded<T> d(3 * b.nv() * b.robots());
-                run_native(
-                    b.mutex, release, [&] { b.batch.download_center_of_mass_jacobian(*d.values); });
+                Owned<T> d(3 * b.nv() * b.robots());
+                run_native(b.mutex, release,
+                    [&] { b.batch.download_center_of_mass_jacobian(*d.storage); });
                 return column_major_batch(d, 3, b.nv(), b.robots());
             };
             const auto fetch_com_jdot = [](B& b, bool release) {
-                Downloaded<T> d(3 * b.nv() * b.robots());
+                Owned<T> d(3 * b.nv() * b.robots());
                 run_native(b.mutex, release,
-                    [&] { b.batch.download_center_of_mass_jacobian_time_derivative(*d.values); });
+                    [&] { b.batch.download_center_of_mass_jacobian_time_derivative(*d.storage); });
                 return column_major_batch(d, 3, b.nv(), b.robots());
             };
             const auto fetch_com = [](B& b, bool release) {
-                Downloaded<T> d(3 * b.robots());
-                run_native(b.mutex, release, [&] { b.batch.download_center_of_mass(*d.values); });
+                Owned<T> d(3 * b.robots());
+                run_native(b.mutex, release, [&] { b.batch.download_center_of_mass(*d.storage); });
                 return rows_by_batch(d, 3, b.robots());
             };
             const auto fetch_vcom = [](B& b, bool release) {
-                Downloaded<T> d(3 * b.robots());
-                run_native(
-                    b.mutex, release, [&] { b.batch.download_center_of_mass_velocity(*d.values); });
+                Owned<T> d(3 * b.robots());
+                run_native(b.mutex, release,
+                    [&] { b.batch.download_center_of_mass_velocity(*d.storage); });
                 return rows_by_batch(d, 3, b.robots());
             };
             const auto fetch_acom = [](B& b, bool release) {
-                Downloaded<T> d(3 * b.robots());
+                Owned<T> d(3 * b.robots());
                 run_native(b.mutex, release,
-                    [&] { b.batch.download_center_of_mass_acceleration(*d.values); });
+                    [&] { b.batch.download_center_of_mass_acceleration(*d.storage); });
                 return rows_by_batch(d, 3, b.robots());
             };
             const auto fetch_rnea_derivatives = [](B& b, bool release) {
-                Downloaded<T> dq(b.nv() * b.nv() * b.robots()), dv(b.nv() * b.nv() * b.robots());
+                Owned<T> dq(b.nv() * b.nv() * b.robots()), dv(b.nv() * b.nv() * b.robots());
                 run_native(b.mutex, release,
-                    [&] { b.batch.download_rnea_derivatives(*dq.values, *dv.values); });
+                    [&] { b.batch.download_rnea_derivatives(*dq.storage, *dv.storage); });
                 return nb::make_tuple(row_major_batch(dq, b.nv(), b.nv(), b.robots()),
                     row_major_batch(dv, b.nv(), b.nv(), b.robots()));
             };
@@ -416,10 +386,10 @@ namespace articulus_py
                         return nb::none();
                     }
                     sync(b, release);
-                    Downloaded<T> dq(b.nv() * b.nv() * b.robots()),
-                        dv(b.nv() * b.nv() * b.robots()), dtau(b.nv() * b.nv() * b.robots());
+                    Owned<T> dq(b.nv() * b.nv() * b.robots()), dv(b.nv() * b.nv() * b.robots()),
+                        dtau(b.nv() * b.nv() * b.robots());
                     run_native(b.mutex, release, [&] {
-                        b.batch.download_aba_derivatives(*dq.values, *dv.values, *dtau.values);
+                        b.batch.download_aba_derivatives(*dq.storage, *dv.storage, *dtau.storage);
                     });
                     return nb::make_tuple(row_major_batch(dq, b.nv(), b.nv(), b.robots()),
                         row_major_batch(dv, b.nv(), b.nv(), b.robots()),
