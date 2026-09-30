@@ -310,19 +310,6 @@ namespace articulus::cuda
             output[environment] = valid ? 1 : 0;
         }
 
-        template <class T, class Kernel>
-        int configuration_block_size(Batch<T>& batch, int& cached, Kernel kernel)
-        {
-            int block_size = batch.launch_config().threads_per_block;
-            if (block_size == LaunchConfig::automatic) {
-                if (cached == 0) {
-                    cached = detail::automatic_threads_per_block(kernel, batch.batch_size());
-                }
-                block_size = cached;
-            }
-            return block_size;
-        }
-
     } // namespace
 
     template <class T>
@@ -341,11 +328,9 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        const int block_size = configuration_block_size(
-            batch, batch.automatic_configuration_integrate_threads_, integrate_kernel<T>);
-        integrate_kernel<<<detail::blocks_for(batch.batch_size(), block_size), block_size, 0,
-            stream>>>(view, batch.batch_size(), q, v, dt, q_next);
-        detail::check(cudaGetLastError(), "integrate kernel launch");
+        detail::launch_kernel(batch, integrate_kernel<T>,
+            batch.automatic_configuration_integrate_threads_, stream, "integrate kernel launch",
+            view, batch.batch_size(), q, v, dt, q_next);
     }
 
     template <class T>
@@ -366,11 +351,9 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        const int block_size = configuration_block_size(
-            batch, batch.automatic_configuration_interpolate_threads_, interpolate_kernel<T>);
-        interpolate_kernel<<<detail::blocks_for(batch.batch_size(), block_size), block_size, 0,
-            stream>>>(view, batch.batch_size(), q_from, q_to, alpha, q_interpolated);
-        detail::check(cudaGetLastError(), "interpolate kernel launch");
+        detail::launch_kernel(batch, interpolate_kernel<T>,
+            batch.automatic_configuration_interpolate_threads_, stream, "interpolate kernel launch",
+            view, batch.batch_size(), q_from, q_to, alpha, q_interpolated);
     }
 
     template <class T>
@@ -390,11 +373,9 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        const int block_size = configuration_block_size(
-            batch, batch.automatic_configuration_difference_threads_, difference_kernel<T>);
-        difference_kernel<<<detail::blocks_for(batch.batch_size(), block_size), block_size, 0,
-            stream>>>(view, batch.batch_size(), q_from, q_to, v);
-        detail::check(cudaGetLastError(), "difference kernel launch");
+        detail::launch_kernel(batch, difference_kernel<T>,
+            batch.automatic_configuration_difference_threads_, stream, "difference kernel launch",
+            view, batch.batch_size(), q_from, q_to, v);
     }
 
     template <class T>
@@ -414,11 +395,9 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        const int block_size = configuration_block_size(
-            batch, batch.automatic_configuration_distance_threads_, distance_kernel<T>);
-        distance_kernel<<<detail::blocks_for(batch.batch_size(), block_size), block_size, 0,
-            stream>>>(view, batch.batch_size(), q_from, q_to, output);
-        detail::check(cudaGetLastError(), "distance kernel launch");
+        detail::launch_kernel(batch, distance_kernel<T>,
+            batch.automatic_configuration_distance_threads_, stream, "distance kernel launch", view,
+            batch.batch_size(), q_from, q_to, output);
     }
 
     template <class T>
@@ -433,11 +412,8 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        const int block_size = configuration_block_size(
-            batch, batch.automatic_configuration_zero_threads_, zero_kernel<T>);
-        zero_kernel<<<detail::blocks_for(batch.batch_size(), block_size), block_size, 0, stream>>>(
-            view, batch.batch_size(), q);
-        detail::check(cudaGetLastError(), "zero configuration kernel launch");
+        detail::launch_kernel(batch, zero_kernel<T>, batch.automatic_configuration_zero_threads_,
+            stream, "zero configuration kernel launch", view, batch.batch_size(), q);
     }
 
     template <class T>
@@ -452,11 +428,9 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        const int block_size = configuration_block_size(
-            batch, batch.automatic_configuration_neutral_threads_, neutral_kernel<T>);
-        neutral_kernel<<<detail::blocks_for(batch.batch_size(), block_size), block_size, 0,
-            stream>>>(view, batch.batch_size(), q);
-        detail::check(cudaGetLastError(), "neutral configuration kernel launch");
+        detail::launch_kernel(batch, neutral_kernel<T>,
+            batch.automatic_configuration_neutral_threads_, stream,
+            "neutral configuration kernel launch", view, batch.batch_size(), q);
     }
 
     template <class T>
@@ -473,11 +447,10 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        const int block_size = configuration_block_size(
-            batch, batch.automatic_configuration_random_threads_, random_configuration_kernel<T>);
-        random_configuration_kernel<<<detail::blocks_for(batch.batch_size(), block_size),
-            block_size, 0, stream>>>(view, batch.batch_size(), seed, unbounded_range, q);
-        detail::check(cudaGetLastError(), "random configuration kernel launch");
+        detail::launch_kernel(batch, random_configuration_kernel<T>,
+            batch.automatic_configuration_random_threads_, stream,
+            "random configuration kernel launch", view, batch.batch_size(), seed, unbounded_range,
+            q);
     }
 
     template <class T>
@@ -496,11 +469,9 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        const int block_size = configuration_block_size(
-            batch, batch.automatic_configuration_valid_threads_, configuration_validity_kernel<T>);
-        configuration_validity_kernel<<<detail::blocks_for(batch.batch_size(), block_size),
-            block_size, 0, stream>>>(view, batch.batch_size(), q, tolerance, output);
-        detail::check(cudaGetLastError(), "configuration validity kernel launch");
+        detail::launch_kernel(batch, configuration_validity_kernel<T>,
+            batch.automatic_configuration_valid_threads_, stream,
+            "configuration validity kernel launch", view, batch.batch_size(), q, tolerance, output);
     }
 
     template void integrate<float>(const DeviceModel<float>&, Batch<float>&, const float*,

@@ -222,19 +222,10 @@ namespace articulus::cuda
             batch.mark_rnea_derivatives();
             return;
         }
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (batch.automatic_rnea_derivatives_threads_ == 0) {
-                batch.automatic_rnea_derivatives_threads_ = detail::automatic_threads_per_block(
-                    rnea_derivatives_kernel<T>, batch.batch_size());
-            }
-            block_size = batch.automatic_rnea_derivatives_threads_;
-        }
-        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        rnea_derivatives_kernel<<<blocks, block_size, 0, stream>>>(model.view(),
-            batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data(),
+        detail::launch_kernel(batch, rnea_derivatives_kernel<T>,
+            batch.automatic_rnea_derivatives_threads_, stream, "RNEA derivatives kernel launch",
+            model.view(), batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data(),
             batch.external_forces_device(), batch.dtau_dq_, batch.dtau_dv_);
-        detail::check(cudaGetLastError(), "RNEA derivatives kernel launch");
         const bool keep_minv = batch.minv_valid_;
         const bool keep_aba = batch.aba_derivatives_valid_;
         batch.invalidate_computed_state();
@@ -260,18 +251,9 @@ namespace articulus::cuda
         }
         const auto kernel
             = mimic ? mass_matrix_inverse_mimic_kernel<T> : mass_matrix_inverse_kernel<T>;
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (batch.automatic_mass_matrix_inverse_threads_ == 0) {
-                batch.automatic_mass_matrix_inverse_threads_
-                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
-            }
-            block_size = batch.automatic_mass_matrix_inverse_threads_;
-        }
-        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        kernel<<<blocks, block_size, 0, stream>>>(
-            model.view(), batch.workspace_view(), batch.q_data(), batch.minv_);
-        detail::check(cudaGetLastError(), "Minv kernel launch");
+        detail::launch_kernel(batch, kernel, batch.automatic_mass_matrix_inverse_threads_, stream,
+            "Minv kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
+            batch.minv_);
         const bool keep_rnea = batch.rnea_derivatives_valid_;
         const bool keep_aba = batch.aba_derivatives_valid_;
         batch.invalidate_computed_state();
@@ -304,21 +286,12 @@ namespace articulus::cuda
             batch.mark_mass_matrix_inverse();
             return;
         }
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (batch.automatic_aba_derivatives_threads_ == 0) {
-                batch.automatic_aba_derivatives_threads_ = detail::automatic_threads_per_block(
-                    aba_derivatives_kernel<T>, batch.batch_size());
-            }
-            block_size = batch.automatic_aba_derivatives_threads_;
-        }
-        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
         // dtau/dq and dtau/dv are scratch here (overwriting any RNEA result).
-        aba_derivatives_kernel<<<blocks, block_size, 0, stream>>>(model.view(),
-            batch.workspace_view(), batch.q_data(), batch.v_data(), batch.tau_data(),
+        detail::launch_kernel(batch, aba_derivatives_kernel<T>,
+            batch.automatic_aba_derivatives_threads_, stream, "ABA derivatives kernel launch",
+            model.view(), batch.workspace_view(), batch.q_data(), batch.v_data(), batch.tau_data(),
             batch.external_forces_device(), batch.a_data(), batch.dtau_dq_, batch.dtau_dv_,
             batch.ddq_dq_, batch.ddq_dv_, batch.minv_);
-        detail::check(cudaGetLastError(), "ABA derivatives kernel launch");
         batch.invalidate_computed_state();
         batch.mark_generalized_accelerations();
         batch.mark_aba_derivatives();

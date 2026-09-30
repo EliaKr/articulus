@@ -169,18 +169,9 @@ namespace articulus::cuda
         const bool mimic = model.view().nmimic > 0;
         const auto kernel
             = mimic ? forward_kinematics_mimic_kernel<T> : forward_kinematics_kernel<T>;
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (batch.automatic_forward_kinematics_threads_ == 0) {
-                batch.automatic_forward_kinematics_threads_
-                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
-            }
-            block_size = batch.automatic_forward_kinematics_threads_;
-        }
-        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        kernel<<<blocks, block_size, 0, stream>>>(
-            model.view(), batch.workspace_view(), batch.q_data());
-        detail::check(cudaGetLastError(), "forward_kinematics kernel launch");
+        detail::launch_kernel(batch, kernel, batch.automatic_forward_kinematics_threads_, stream,
+            "forward_kinematics kernel launch", model.view(), batch.workspace_view(),
+            batch.q_data());
         batch.mark_body_poses();
     }
 
@@ -197,18 +188,9 @@ namespace articulus::cuda
         batch.require_body_poses();
 #endif
         batch.ensure_frame_pose_storage();
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (batch.automatic_update_frames_threads_ == 0) {
-                batch.automatic_update_frames_threads_ = detail::automatic_threads_per_block(
-                    update_frames_kernel<T>, batch.batch_size());
-            }
-            block_size = batch.automatic_update_frames_threads_;
-        }
-        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        update_frames_kernel<<<blocks, block_size, 0, stream>>>(
+        detail::launch_kernel(batch, update_frames_kernel<T>,
+            batch.automatic_update_frames_threads_, stream, "update_frames kernel launch",
             model.view(), batch.workspace_view());
-        detail::check(cudaGetLastError(), "update_frames kernel launch");
         batch.mark_frame_poses();
     }
 
@@ -231,18 +213,9 @@ namespace articulus::cuda
         const bool mimic = model.view().nmimic > 0;
         const auto kernel
             = mimic ? forward_velocities_mimic_kernel<T> : forward_velocities_kernel<T>;
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (batch.automatic_forward_velocities_threads_ == 0) {
-                batch.automatic_forward_velocities_threads_
-                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
-            }
-            block_size = batch.automatic_forward_velocities_threads_;
-        }
-        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        kernel<<<blocks, block_size, 0, stream>>>(
-            model.view(), batch.workspace_view(), batch.q_data(), batch.v_data());
-        detail::check(cudaGetLastError(), "forward_velocities kernel launch");
+        detail::launch_kernel(batch, kernel, batch.automatic_forward_velocities_threads_, stream,
+            "forward_velocities kernel launch", model.view(), batch.workspace_view(),
+            batch.q_data(), batch.v_data());
         batch.mark_body_velocities();
     }
 
@@ -258,19 +231,9 @@ namespace articulus::cuda
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.require_body_velocities();
 #endif
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (batch.automatic_update_frame_velocities_threads_ == 0) {
-                batch.automatic_update_frame_velocities_threads_
-                    = detail::automatic_threads_per_block(
-                        update_frame_velocities_kernel<T>, batch.batch_size());
-            }
-            block_size = batch.automatic_update_frame_velocities_threads_;
-        }
-        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        update_frame_velocities_kernel<<<blocks, block_size, 0, stream>>>(
-            model.view(), batch.workspace_view());
-        detail::check(cudaGetLastError(), "update_frame_velocities kernel launch");
+        detail::launch_kernel(batch, update_frame_velocities_kernel<T>,
+            batch.automatic_update_frame_velocities_threads_, stream,
+            "update_frame_velocities kernel launch", model.view(), batch.workspace_view());
         batch.mark_frame_velocities();
     }
 
@@ -291,19 +254,9 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (batch.automatic_update_frame_velocities_threads_ == 0) {
-                batch.automatic_update_frame_velocities_threads_
-                    = detail::automatic_threads_per_block(
-                        frame_velocity_kernel<T>, batch.batch_size());
-            }
-            block_size = batch.automatic_update_frame_velocities_threads_;
-        }
-        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        frame_velocity_kernel<<<blocks, block_size, 0, stream>>>(
-            model.view(), batch.workspace_view(), frame);
-        detail::check(cudaGetLastError(), "frame_velocity kernel launch");
+        detail::launch_kernel(batch, frame_velocity_kernel<T>,
+            batch.automatic_update_frame_velocities_threads_, stream,
+            "frame_velocity kernel launch", model.view(), batch.workspace_view(), frame);
         batch.mark_frame_velocity_target(frame);
     }
 
@@ -326,18 +279,9 @@ namespace articulus::cuda
         const bool mimic = model.view().nmimic > 0;
         const auto kernel
             = mimic ? forward_accelerations_mimic_kernel<T> : forward_accelerations_kernel<T>;
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (batch.automatic_forward_accelerations_threads_ == 0) {
-                batch.automatic_forward_accelerations_threads_
-                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
-            }
-            block_size = batch.automatic_forward_accelerations_threads_;
-        }
-        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        kernel<<<blocks, block_size, 0, stream>>>(
-            model.view(), batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data());
-        detail::check(cudaGetLastError(), "forward_accelerations kernel launch");
+        detail::launch_kernel(batch, kernel, batch.automatic_forward_accelerations_threads_, stream,
+            "forward_accelerations kernel launch", model.view(), batch.workspace_view(),
+            batch.q_data(), batch.v_data(), batch.a_data());
         batch.mark_body_accelerations();
     }
 
@@ -354,19 +298,9 @@ namespace articulus::cuda
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.require_body_accelerations();
 #endif
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (batch.automatic_update_frame_accelerations_threads_ == 0) {
-                batch.automatic_update_frame_accelerations_threads_
-                    = detail::automatic_threads_per_block(
-                        update_frame_accelerations_kernel<T>, batch.batch_size());
-            }
-            block_size = batch.automatic_update_frame_accelerations_threads_;
-        }
-        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        update_frame_accelerations_kernel<<<blocks, block_size, 0, stream>>>(
-            model.view(), batch.workspace_view());
-        detail::check(cudaGetLastError(), "update_frame_accelerations kernel launch");
+        detail::launch_kernel(batch, update_frame_accelerations_kernel<T>,
+            batch.automatic_update_frame_accelerations_threads_, stream,
+            "update_frame_accelerations kernel launch", model.view(), batch.workspace_view());
         batch.mark_frame_accelerations();
     }
 
@@ -387,19 +321,9 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (batch.automatic_update_frame_accelerations_threads_ == 0) {
-                batch.automatic_update_frame_accelerations_threads_
-                    = detail::automatic_threads_per_block(
-                        frame_acceleration_kernel<T>, batch.batch_size());
-            }
-            block_size = batch.automatic_update_frame_accelerations_threads_;
-        }
-        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        frame_acceleration_kernel<<<blocks, block_size, 0, stream>>>(
-            model.view(), batch.workspace_view(), frame);
-        detail::check(cudaGetLastError(), "frame_acceleration kernel launch");
+        detail::launch_kernel(batch, frame_acceleration_kernel<T>,
+            batch.automatic_update_frame_accelerations_threads_, stream,
+            "frame_acceleration kernel launch", model.view(), batch.workspace_view(), frame);
         batch.mark_frame_acceleration_target(frame);
     }
 

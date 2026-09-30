@@ -66,19 +66,10 @@ namespace articulus::cuda
         const bool mimic = model.view().nmimic > 0;
         const auto kernel = mimic ? target_jacobian_derivative_kernel<T, true>
                                   : target_jacobian_derivative_kernel<T, false>;
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (batch.automatic_jacobian_time_derivative_threads_ == 0) {
-                batch.automatic_jacobian_time_derivative_threads_
-                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
-            }
-            block_size = batch.automatic_jacobian_time_derivative_threads_;
-        }
-        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
+        detail::launch_kernel(batch, kernel, batch.automatic_jacobian_time_derivative_threads_,
+            stream, "Jacobian time derivative kernel launch", model.view(), batch.workspace_view(),
             batch.q_data(), batch.v_data(), target_body, target_frame, reference, poses, velocities,
             batch.has_jacobians(), batch.has_jacobian_rates(), batch.jacobian_derivative_);
-        detail::check(cudaGetLastError(), "Jacobian time derivative kernel launch");
         if (velocities) {
             batch.mark_body_velocities();
         }
@@ -102,18 +93,10 @@ namespace articulus::cuda
         const bool mimic = model.view().nmimic > 0;
         const auto kernel
             = mimic ? joint_jacobian_rates_kernel<T, true> : joint_jacobian_rates_kernel<T, false>;
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (batch.automatic_jacobian_time_derivative_threads_ == 0) {
-                batch.automatic_jacobian_time_derivative_threads_
-                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
-            }
-            block_size = batch.automatic_jacobian_time_derivative_threads_;
-        }
-        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
-            batch.q_data(), batch.v_data(), poses, velocities, batch.has_jacobians());
-        detail::check(cudaGetLastError(), "compute_jacobians_time_derivative kernel launch");
+        detail::launch_kernel(batch, kernel, batch.automatic_jacobian_time_derivative_threads_,
+            stream, "compute_jacobians_time_derivative kernel launch", model.view(),
+            batch.workspace_view(), batch.q_data(), batch.v_data(), poses, velocities,
+            batch.has_jacobians());
         if (velocities) {
             batch.mark_body_velocities();
         }

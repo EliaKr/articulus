@@ -96,27 +96,24 @@ namespace articulus::cuda::detail
     void expand_mimic_state(const ModelView<T>& model, int batch, const T* q, const T* v,
         const T* a, T* tree_q, T* tree_v, T* tree_a, cudaStream_t stream)
     {
-        mimic_expand_kernel<<<blocks_for(batch, mimic_block_size), mimic_block_size, 0, stream>>>(
-            model, batch, q, v, a, tree_q, tree_v, tree_a);
-        check(cudaGetLastError(), "mimic expand kernel launch");
+        launch_kernel(batch, mimic_block_size, mimic_expand_kernel<T>, stream,
+            "mimic expand kernel launch", model, batch, q, v, a, tree_q, tree_v, tree_a);
     }
 
     template <class T>
     void project_mimic_matrix(const ModelView<T>& model, const MimicLayout<T>& layout, int batch,
         const T* dense, T* out, cudaStream_t stream)
     {
-        mimic_project_kernel<<<blocks_for(batch, mimic_block_size), mimic_block_size, 0, stream>>>(
-            model, layout, batch, dense, out);
-        check(cudaGetLastError(), "mimic projection kernel launch");
+        launch_kernel(batch, mimic_block_size, mimic_project_kernel<T>, stream,
+            "mimic projection kernel launch", model, layout, batch, dense, out);
     }
 
     template <class T>
     void mimic_chain_rule(int n, int batch, const T* minv, const T* dtau_dq, const T* dtau_dv,
         T* ddq_dq, T* ddq_dv, cudaStream_t stream)
     {
-        mimic_chain_rule_kernel<<<blocks_for(batch, mimic_block_size), mimic_block_size, 0,
-            stream>>>(n, batch, minv, dtau_dq, dtau_dv, ddq_dq, ddq_dv);
-        check(cudaGetLastError(), "mimic chain rule kernel launch");
+        launch_kernel(batch, mimic_block_size, mimic_chain_rule_kernel<T>, stream,
+            "mimic chain rule kernel launch", n, batch, minv, dtau_dq, dtau_dv, ddq_dq, ddq_dv);
     }
 
 } // namespace articulus::cuda::detail

@@ -99,19 +99,10 @@ namespace articulus::cuda
         const bool mimic = model.view().nmimic > 0;
         const auto kernel
             = mimic ? center_of_mass_kernel<T, true> : center_of_mass_kernel<T, false>;
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (batch.automatic_center_of_mass_threads_ == 0) {
-                batch.automatic_center_of_mass_threads_
-                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
-            }
-            block_size = batch.automatic_center_of_mass_threads_;
-        }
-        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
-            batch.q_data(), batch.v_data(), batch.a_data(), level, poses, velocities, accelerations,
-            batch.com_, batch.com_velocity_, batch.com_acceleration_);
-        detail::check(cudaGetLastError(), "center_of_mass kernel launch");
+        detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_threads_, stream,
+            "center_of_mass kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
+            batch.v_data(), batch.a_data(), level, poses, velocities, accelerations, batch.com_,
+            batch.com_velocity_, batch.com_acceleration_);
         if (accelerations) {
             batch.mark_body_accelerations();
         } else if (velocities) {
@@ -142,19 +133,10 @@ namespace articulus::cuda
         const bool poses = !batch.has_body_poses();
         const bool mimic = model.view().nmimic > 0;
         const auto kernel = mimic ? com_jacobian_kernel<T, true> : com_jacobian_kernel<T, false>;
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (batch.automatic_center_of_mass_threads_ == 0) {
-                batch.automatic_center_of_mass_threads_
-                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
-            }
-            block_size = batch.automatic_center_of_mass_threads_;
-        }
-        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
+        detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_threads_, stream,
+            "center_of_mass_jacobian kernel launch", model.view(), batch.workspace_view(),
             batch.q_data(), batch.v_data(), poses, false, batch.has_jacobians(), false, false,
             batch.com_jacobian_);
-        detail::check(cudaGetLastError(), "center_of_mass_jacobian kernel launch");
         if (poses) {
             batch.mark_body_poses();
         }
@@ -177,19 +159,11 @@ namespace articulus::cuda
         const bool velocities = poses || !batch.body_velocities_valid_;
         const bool mimic = model.view().nmimic > 0;
         const auto kernel = mimic ? com_jacobian_kernel<T, true> : com_jacobian_kernel<T, false>;
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (batch.automatic_center_of_mass_threads_ == 0) {
-                batch.automatic_center_of_mass_threads_
-                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
-            }
-            block_size = batch.automatic_center_of_mass_threads_;
-        }
-        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
-            batch.q_data(), batch.v_data(), poses, velocities, batch.has_jacobians(),
-            batch.has_jacobian_rates(), true, batch.com_jacobian_derivative_);
-        detail::check(cudaGetLastError(), "center_of_mass_jacobian_time_derivative kernel launch");
+        detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_threads_, stream,
+            "center_of_mass_jacobian_time_derivative kernel launch", model.view(),
+            batch.workspace_view(), batch.q_data(), batch.v_data(), poses, velocities,
+            batch.has_jacobians(), batch.has_jacobian_rates(), true,
+            batch.com_jacobian_derivative_);
         if (velocities) {
             batch.mark_body_velocities();
         }

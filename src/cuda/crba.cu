@@ -61,18 +61,9 @@ namespace articulus::cuda
             batch.mark_mass_matrix();
             return;
         }
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (batch.automatic_crba_threads_ == 0) {
-                batch.automatic_crba_threads_
-                    = detail::automatic_threads_per_block(crba_kernel<T>, batch.batch_size());
-            }
-            block_size = batch.automatic_crba_threads_;
-        }
-        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        crba_kernel<<<blocks, block_size, 0, stream>>>(
-            model.view(), batch.workspace_view(), batch.q_data(), batch.mass_matrix_device());
-        detail::check(cudaGetLastError(), "CRBA kernel launch");
+        detail::launch_kernel(batch, crba_kernel<T>, batch.automatic_crba_threads_, stream,
+            "CRBA kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
+            batch.mass_matrix_device());
         batch.invalidate_computed_state();
         batch.mark_mass_matrix();
     }

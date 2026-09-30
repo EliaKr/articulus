@@ -67,19 +67,9 @@ namespace articulus::cuda
             batch.ensure_mimic_cluster_storage();
         }
         const auto kernel = mimic ? aba_mimic_kernel<T> : aba_kernel<T>;
-        int block_size = batch.launch_config().threads_per_block;
-        if (block_size == LaunchConfig::automatic) {
-            if (batch.automatic_aba_threads_ == 0) {
-                batch.automatic_aba_threads_
-                    = detail::automatic_threads_per_block(kernel, batch.batch_size());
-            }
-            block_size = batch.automatic_aba_threads_;
-        }
-        const int blocks = detail::blocks_for(batch.batch_size(), block_size);
-        kernel<<<blocks, block_size, 0, stream>>>(model.view(), batch.workspace_view(),
-            batch.q_data(), batch.v_data(), batch.tau_data(), batch.external_forces_device(),
-            batch.a_data());
-        detail::check(cudaGetLastError(), "ABA kernel launch");
+        detail::launch_kernel(batch, kernel, batch.automatic_aba_threads_, stream,
+            "ABA kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
+            batch.v_data(), batch.tau_data(), batch.external_forces_device(), batch.a_data());
         batch.invalidate_computed_state();
         batch.mark_generalized_accelerations();
     }

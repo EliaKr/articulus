@@ -1,8 +1,11 @@
 #pragma once
 
+#include <articulus/batch/cuda/batch.hpp>
+
 #include <cuda_runtime.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace articulus::cuda::detail
 {
@@ -44,6 +47,39 @@ namespace articulus::cuda::detail
             warp_size, round_up_to_warp((batch_size + minimum_grid_size - 1) / minimum_grid_size));
         const int batch_limited_block = std::max(warp_size, round_up_to_warp(batch_size));
         return std::min(occupancy_block_size, std::min(grid_limited_block, batch_limited_block));
+    }
+
+    // Block size (batch.launch_config(), falling back to automatic_threads_per_block and
+    // automatic_threads_cache when set to LaunchConfig::automatic), grid size (blocks_for), launch,
+    // and error check, in one call. automatic_threads_cache is a caller-owned cache (normally one
+    // of Batch<T>'s private automatic_*_threads_ fields, passed by the friend wrapper function
+    // that has access to it) so the occupancy query runs at most once per Batch instance.
+    template <class T, class Kernel, class... Args>
+    void launch_kernel(const Batch<T>& batch, Kernel kernel, int& automatic_threads_cache,
+        cudaStream_t stream, const char* error_message, Args&&... args)
+    {
+        int block_size = batch.launch_config().threads_per_block;
+        if (block_size == LaunchConfig::automatic) {
+            if (automatic_threads_cache == 0) {
+                automatic_threads_cache = automatic_threads_per_block(kernel, batch.batch_size());
+            }
+            block_size = automatic_threads_cache;
+        }
+        const int blocks = blocks_for(batch.batch_size(), block_size);
+        kernel<<<blocks, block_size, 0, stream>>>(std::forward<Args>(args)...);
+        check(cudaGetLastError(), error_message);
+    }
+
+    // Same launch/error-check combinator as above, for internal kernels launched with a fixed
+    // block size instead of a Batch's launch_config()/occupancy policy (e.g. the mimic-tree
+    // expand/project kernels, which have no Batch to read a policy or cache from).
+    template <class Kernel, class... Args>
+    void launch_kernel(int batch_size, int block_size, Kernel kernel, cudaStream_t stream,
+        const char* error_message, Args&&... args)
+    {
+        kernel<<<blocks_for(batch_size, block_size), block_size, 0, stream>>>(
+            std::forward<Args>(args)...);
+        check(cudaGetLastError(), error_message);
     }
 
 } // namespace articulus::cuda::detail
