@@ -88,7 +88,7 @@ of the wrong size.
 
 ## ABA positive definiteness
 
-ABA eliminates each joint through its joint-space inertia `D = S^T I^A S`, which
+ABA eliminates each joint through its joint-space inertia $D=S^TI^AS$, which
 must be positive. Testing it costs a comparison (or a pivot check) per joint on
 every call, so like every other per-call check it is enabled by
 `ARTICULUS_ENABLE_RUNTIME_VALIDATION` and compiled out by default. With
@@ -103,14 +103,14 @@ this is a numerical property of a state, not a structural one.
 fixed unit. Eliminating a child leaves round-off of about `eps` times that
 child's unreduced inertia even when the exact `D` is zero (for example a
 massless body followed by a collinear joint), so `Model` stores, for every body,
-a floor of `128 eps` times a bound on the unreduced inertia of everything below
+a floor of $128\,\varepsilon$ times a bound on the unreduced inertia of everything below
 it along the joint axes. Consequences:
 
-- A light link is valid in every scalar type. A finger with `Izz = 1e-7` works in
+- A light link is valid in every scalar type. A finger with $I_{zz}=10^{-7}$ works in
   float, and a heavy trunk does not raise the floor of its light branches.
 - A singular model is rejected at any inertia magnitude, in float and double.
 - Multi-DoF joints are also required to keep every Cholesky pivot above
-  `128 eps` times the largest entry of their own block.
+  $128\,\varepsilon$ times the largest entry of their own block.
 
 The bound uses the fixed link offsets along the path and ignores translation
 added by prismatic, screw, cylindrical, planar and free joints. That can only

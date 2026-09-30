@@ -146,53 +146,53 @@ SpatialForce  = [torque; force]
 Twist6        = [angular; linear]
 ```
 
-This is also the row ordering of Articulus Jacobians. A Jacobian is `6 x nv`,
-column-major, with rows `0..2` angular and rows `3..5` linear.
+This is also the row ordering of Articulus Jacobians. A Jacobian is $6\times n_v$,
+column-major, with rows $0$--$2$ angular and rows $3$--$5$ linear.
 
 ## Manifolds and trivialization
 
 The group operations use ordinary left-to-right composition. Manifold
-differences are relative motions from `q_from` to `q_to`:
+differences are relative motions from $q_{\mathrm{from}}$ to $q_{\mathrm{to}}$:
 
-```text
-delta = q_from^-1 * q_to
-```
+$$
+\Delta=q_{\mathrm{from}}^{-1}q_{\mathrm{to}}.
+$$
 
-and the logarithm of `delta` is returned in the tangent layout of that manifold.
+The logarithm of $\Delta$ is returned in the tangent layout of that manifold.
 
 Joint integration uses a right increment for group-valued joints:
 
-```text
-q_next = q * exp(v * dt)
-```
+$$
+q_{\mathrm{next}}=q\,\exp(v\,dt).
+$$
 
 The tangent is expressed in the joint’s current/body coordinates. `SE(2)` and
 `SE(3)` use their corresponding group exponential and logarithm, including the
 translational Jacobian coupling. Scalar translational joints are additive.
 
 For `SO(3)` and `SE(3)` joints the increment is a quaternion product, so the
-result stays on the same sign of the quaternion as the input: `q_next` tends to
-`q`, not to `-q`, as `dt` goes to zero, a trajectory never flips sign, and a
-configuration stored as `-q` stays stored as `-q`. Scalar, SIMD and CUDA agree on
-this, coefficient for coefficient, so raw `q` values can be compared or logged
+result stays on the same sign of the quaternion as the input: $q_{\mathrm{next}}$ tends to
+$q$, not to $-q$, as $dt$ goes to zero, a trajectory never flips sign, and a
+configuration stored as $-q$ stays stored as $-q$. Scalar, SIMD and CUDA agree on
+this, coefficient for coefficient, so raw $q$ values can be compared or logged
 across backends. (`SE3` integration once converted a rotation matrix back to a
 quaternion, which picks an arbitrary sign and disagreed with SIMD on the sign in
 about 40% of random states.) The stored norm does not drift: each call
 normalizes its input, so the result is unit to within a few eps. `SE3`
-integration is `t + R(q) J(w) p` for the translation with `J` applied directly,
+integration is $t+R(q)J(\omega)p$ for the translation with $J$ applied directly,
 and shares one half-angle sine/cosine with the quaternion increment.
 
 `SO(2)` logarithms and the `ContinuousRotationJoint` scalar configuration are
-principal angles in `[-pi, pi]`. A continuous joint can therefore be integrated
+principal angles in $[-\pi,\pi]$. A continuous joint can therefore be integrated
 through any number of turns without an unbounded stored configuration; crossing
 the branch cut changes the stored representative, while `difference` returns
 the shortest principal relative angle. `RevoluteJoint` remains an unwrapped
 scalar joint for applications that need an accumulated angle.
 
-`SO(3)` joint configurations are unit quaternions in `(w, x, y, z)` order. The
+`SO(3)` joint configurations are unit quaternions in $(w,x,y,z)$ order. The
 input quaternion is normalized when consumed by a pose or integration operation.
 The quaternion sign ambiguity is handled by the logarithm choosing the
-non-negative scalar representative, so `q` and `-q` denote the same rotation.
+non-negative scalar representative, so $q$ and $-q$ denote the same rotation.
 `Quaternion::log` uses `atan2` and a small-angle Taylor expansion. `SO3::log`
 operates directly on the matrix: it uses the antisymmetric part and `atan2` in
 the regular case, a Taylor expansion near identity, and diagonal-based axis
@@ -200,13 +200,14 @@ recovery near pi. `SE3::log` applies the corresponding inverse translational
 Jacobian, so rotational and translational components remain coupled correctly.
 
 The `SE(3)`/`SE(2)` exponentials, logarithms and the `SO(3)` Jacobians never
-evaluate `1 - cos(theta)` directly, because it cancels for small angles (about
+evaluate $1-\cos(\theta)$ directly, because it cancels for small angles (about
 200 float eps near 1.7 degrees, and up to ~7e4 double eps at 1e-3 rad). They use
-the half-angle forms `1 - cos(theta) = 2 sin^2(theta/2)`, `sin(theta) = 2
-sin(theta/2) cos(theta/2)`, and `(theta/2) cot(theta/2)` for the inverse
+the half-angle forms $1-\cos(\theta)=2\sin^2(\theta/2)$,
+$\sin(\theta)=2\sin(\theta/2)\cos(\theta/2)$, and
+$(\theta/2)\cot(\theta/2)$ for the inverse
 Jacobian, with a Taylor expansion only below the small-angle cutoff. Every one of
 them stays within about 3 eps of a long-double reference at all angles in
-`(0, pi]`, for `float` and `double`, in the scalar, SIMD and CUDA backends. The
+$(0,\pi]$, for `float` and `double`, in the scalar, SIMD and CUDA backends. The
 exponential and the left Jacobian share one sine/cosine (`SO3::exp_coefficients`),
 and `SE3::exp` applies the Jacobian to the translation without forming the
 matrix.
@@ -220,7 +221,7 @@ there is no public joint-type enum and no run-time type switch in the core.
 
 The currently supported concrete families are:
 
-| Joint | `q` layout | `v`/`a` layout | `(nq, nv)` |
+| Joint | $q$ layout | $v$/$a$ layout | $(n_q,n_v)$ |
 | --- | --- | --- | --- |
 | fixed | none | none | `(0, 0)` |
 | revolute / hinge | scalar, unwrapped | scalar | `(1, 1)` |
@@ -235,13 +236,13 @@ The currently supported concrete families are:
 
 The `SE2<T>` value type itself still stores its rotation object followed by
 its translation object; the angle-first order above is the flat joint
-configuration layout exposed through `q`.
+configuration layout exposed through $q$.
 
 `Model` concatenates joint coordinates in body insertion order. Parent indices
 must precede child indices. `q_index()[body]` and `v_index()[body]` identify the
 start of the body’s local configuration and tangent ranges; fixed joints have
 index `-1`. A model’s `nq()` and `nv()` are the sums of the selected joints’
-dimensions. `a` uses exactly the same layout as `v`.
+dimensions. $a$ uses exactly the same layout as $v$.
 
 `Model::add_root()` creates the fixed universe/body-zero convention used by
 fixed-base models. `Model::add_free_floating_base()` creates that universe and
@@ -309,9 +310,9 @@ The CPU algorithms are:
   caches one world-expressed motion-subspace block per joint; later body/frame
   queries transform only the requested support path. This follows the compact
   full-tree cache used by established rigid-body algorithms and avoids
-  materializing a full `6 x nv` matrix for every body.
+  materializing a full $6\times n_v$ matrix for every body.
 * `rnea(model, workspace, q, v, a, tau)` performs recursive Newton-Euler inverse
-  dynamics. It computes joint torques in concatenated `v`/`a` order.
+  dynamics. It computes joint torques in concatenated $v$/$a$ order.
 * `rnea(model, workspace, q, v, a, external_forces, tau)` additionally accepts
   one `SpatialForce<T>` per body, including the root. Each force is expressed
   in its body frame and is treated as an applied external wrench; pass `nullptr`
@@ -321,27 +322,30 @@ The CPU algorithms are:
   uses the same body-local wrench convention as RNEA. ABA uses a dense small
   joint-space solve, supporting every currently built-in joint with up to six
   velocity coordinates; singular joint-space inertia is reported as an error.
-* `crba(model, workspace, q, M)` computes the dense `nv x nv` joint-space mass
+* `crba(model, workspace, q, M)` computes the dense $n_v\times n_v$ joint-space mass
   matrix (row-major) with the composite rigid-body algorithm. It reads only
-  `q`: `M` does not depend on `v`, `a`, `tau`, or external forces. Unlike
+  $q$: $M$ does not depend on $v$, $a$, $\tau$, or external forces. Unlike
   RNEA/ABA, which visit every body once, CRBA also walks every body's
   ancestors, so its cost scales with tree depth as well as body count; see
   [docs/crba_performance_investigation.md](crba_performance_investigation.md).
 
-* `mass_matrix_inverse(model, workspace, q, Minv)` computes `M(q)^-1` (dense,
-  row-major, `nv x nv`) from ABA's articulated-body quantities with Featherstone's
+* `mass_matrix_inverse(model, workspace, q, Minv)` computes $M(q)^{-1}$ (dense,
+  row-major, $n_v\times n_v$) from ABA's articulated-body quantities with Featherstone's
   efficient recursion; it is position-only like `crba`.
 * `rnea_derivatives(model, workspace, derivatives, q, v, a[, external_forces],
-  dtau_dq, dtau_dv)` computes the analytical `d tau / d q` and `d tau / d v`
-  (dense, row-major, `nv x nv`; `d tau / d a` is `M`). The `q` derivative is
-  taken along the local tangent directions `v` uses: every joint's motion subspace
+  dtau_dq, dtau_dv)` computes the analytical $\partial\tau/\partial q$ and
+  $\partial\tau/\partial v$ (dense, row-major, $n_v\times n_v$;
+  $\partial\tau/\partial a=M$). The $q$ derivative is taken along the local
+  tangent directions $v$ uses: every joint's motion subspace
   is configuration-independent and manifold joints use right/body-local
   trivialization, so no extra manifold Jacobian is needed. External forces are
   constant in their body frames. `aba_derivatives(model, workspace, derivatives,
   q, v, tau[, external_forces], ddq_dq, ddq_dv, ddq_dtau[, a])` returns
-  `d a / d q`, `d a / d v` and `d a / d tau = M^-1` for the acceleration `aba`
-  produces, computed in one fused traversal (the chain rule `d a / d x = -M^-1
-  d tau / d x` evaluated at that acceleration). Both use a
+  $\partial a/\partial q$, $\partial a/\partial v$ and
+  $\partial a/\partial\tau=M^{-1}$ for the acceleration `aba` produces,
+  computed in one fused traversal (the chain rule
+  $\partial a/\partial x=-M^{-1}\partial\tau/\partial x$ evaluated at that
+  acceleration). Both use a
   `DerivativeWorkspace<T>` (header `algorithm/derivative_workspace.hpp`) that,
   like `Workspace<T>`, is created once per model. The recursions run in the world
   frame - see `algorithm/detail/core/rnea_derivatives.hpp` for the derivation.
@@ -357,7 +361,7 @@ overloads can validate dimensions and null pointers, but cannot verify owning
 object identity or raw-pointer capacity; the owning `Model` overloads add those
 checks where applicable.
 
-Configuration-space algorithms operate on the model's concatenated `q` and `v`
+Configuration-space algorithms operate on the model's concatenated $q$ and $v$
 arrays without a workspace:
 
 * `integrate(model, q, v, dt, q_next)` applies each joint's manifold-aware
@@ -365,7 +369,7 @@ arrays without a workspace:
 * `difference(model, q_from, q_to, v)` returns the shortest/local tangent from
   `q_from` to `q_to` in concatenated `v` order.
 * `interpolate(model, q_from, q_to, alpha, q_interpolated)` follows that
-  manifold path; values of `alpha` outside `[0, 1]` extrapolate.
+  manifold path; values of $\alpha$ outside $[0,1]$ extrapolate.
 * `distance(model, q_from, q_to)` is the Euclidean norm of the concatenated
   manifold difference.
 * `zero(model, q)` writes the zero state in each joint representation. Scalar
@@ -390,23 +394,24 @@ arrays without a workspace:
 derivations are in the guide (Section "Center of mass and Jacobian time derivatives"); the points that matter
 when using or extending them are:
 
-- All COM quantities are in the world frame. The universe (body 0) carries no mass, so mass
+- All COM quantities are in the world frame. The universe (body $0$) carries no mass, so mass
   welded to it is excluded, as in Pinocchio; an unmerged fixed-joint body hanging from the
   universe is an ordinary body and is counted.
-- The COM Jacobian is `3 x nv` (`J[3 * k + r]`). With the subtree mass `m_j` and moment
-  `mu_j = sum m_i p_i` and the world-origin joint column `(w, v0)`, column `k` is
-  `(m_j v0 + w x mu_j) / M`, gathered in one backward pass.
-- A world-origin column moves as `ds/dt = V_j x s`, with `V_j` the world-origin velocity of the
+- The COM Jacobian is $3\times n_v$ (`J[3 * k + r]`). With subtree mass $m_j$ and moment
+  $\mu_j=\sum_i m_i p_i$ and world-origin joint column $s_k=(\omega_k,v_{0,k})$, column
+  $k$ is $(m_jv_{0,k}+\omega_k\times\mu_j)/M$, gathered in one backward pass.
+- A world-origin column moves as $\dot{s}_k=V_j\times s_k$, with $V_j$ the world-origin velocity of the
   joint's body. The body/frame derivative uses `dJ = ds/dt` for `World`, the product rule with
-  the target origin velocity for `LocalWorldAligned`, and `(V_j - V_T)^T x J^T` for `Local`. In
-  every convention `J a + dJ v` is the derivative of `J v` for `dq/dt = v`.
+  the target-origin velocity for `LocalWorldAligned`, and
+  $\dot J_k^T=({}^{T}\!V_j-{}^{T}\!V_T)\times J_k^T$ for `Local`. In every
+  convention $J a+\dot Jv=d(Jv)/dt$ for $\dot q=v$.
 - Mimic joints: a mimic body's column, scaled by its multiplier, is added to its source's, so the
   results have the public `nv` columns.
-- The overloads taking `(q, v)` compute the poses and velocities. The overloads without them read
+- The overloads taking $(q,v)$ compute the poses and velocities. The overloads without them read
   the workspace and require valid poses (COM Jacobian) or valid poses and velocities (every
   derivative), and a valid joint-Jacobian cache is reused.
 - `compute_jacobians_time_derivative` is the counterpart of `compute_jacobians`: it caches the
-  world column `s` and its rate `ds/dt = V_j x s` for every joint (`Workspace::joint_jacobian_rate`,
+  world column $s_k$ and its rate $\dot{s}_k=V_j\times s_k$ for every joint (`Workspace::joint_jacobian_rate`,
   the SIMD workspace's and the CUDA batch's equivalents), building the Jacobian cache first. The
   derivative queries that read the workspace, and the COM Jacobian derivative, use it when valid and
   otherwise compute the cross product per column; both caches are dropped together by any new poses,

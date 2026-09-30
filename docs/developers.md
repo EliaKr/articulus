@@ -284,8 +284,8 @@ Rules for algorithm authors:
   CRBA is the one exception, running the plain algorithm on the tree layout
   regardless of `nmimic` (see "Backends" in `docs/core.md`).
 - **Reduced dynamics.** Kinematics, RNEA and Jacobians evaluate the mimic body
-  at implied $(q,v,a)$ and project torque with $\tau_s \mathrel{+}= \kappa
-  s_m^\top f_m$. ABA and $M^{-1}$ use constraint embedding (cluster =
+  at implied $(q,v,a)$ and project torque with $\tau_s \mathrel{+}= \kappa s_m^\top f_m$. ABA and $M^{-1}$
+  use constraint embedding (cluster =
   source + followers, open variable carried to the LCA). CRBA and the
   derivatives run on the independent-joint *tree* model
   (`Model::independent_copy`, `tree_coordinate_map`) and project with $G$.
@@ -356,7 +356,7 @@ the world origin. For Jacobians, `World` columns are the world-origin joint colu
 ### 5.2 Manifolds and trivialization
 
 Group composition is ordinary left-to-right composition. The difference from
-`q_from` to `q_to` is:
+$q_{from}$ to $q_{to}$ is:
 
 $$
 \Delta = q_{from}^{-1}q_{to},
@@ -364,7 +364,7 @@ $$
 v = \log(\Delta).
 $$
 
-and the logarithm of `delta` is returned in the joint tangent layout.
+and the logarithm of $\Delta$ is returned in the joint tangent layout.
 
 Integration uses a right/body-local increment for group-valued joints:
 
@@ -377,9 +377,9 @@ coordinate frame of derivatives and the meaning of an angular tangent. New
 manifold code must preserve this convention in scalar, SIMD, and CUDA paths.
 
 Revolute joints are unwrapped Euclidean scalars. Continuous rotation and SO(2)
-coordinates are principal angles in `[-pi, pi]`. SO(3) and SE(3) use unit
-quaternions in `(w,x,y,z)` order. Quaternion sign is not a physical state:
-`q` and `-q` represent the same rotation, but integration preserves the local
+coordinates are principal angles in $[-\pi, \pi]$. SO(3) and SE(3) use unit
+quaternions in $\left[w, x, y, z\right]$ order. Quaternion sign is not a physical state:
+$q$ and $-q$ represent the same rotation, but integration preserves the local
 representative so a trajectory does not flip signs merely because it crossed a
 conversion boundary.
 
@@ -427,11 +427,11 @@ $$
 $$
 
 ABA computes the inverse relation without forming a dense mass matrix. It
-reduces each body's articulated inertia, forms the joint-space block `D`, and
+reduces each body's articulated inertia, forms the joint-space block $D$, and
 propagates the acceleration solution forward. One-DoF joints use a scalar
 inverse; multi-DoF joints use a small Cholesky factor (at most 6 by 6).
 
-CRBA computes `M(q)` by composite inertias and subtree column propagation. It
+CRBA computes $M(q)$ by composite inertias and subtree column propagation. It
 is dense in its output, but the recursion exploits the tree: a body contributes
 only to its own subtree and ancestors. The inverse mass matrix is not obtained
 by factoring the dense CRBA result; its dedicated Featherstone recursion is
@@ -441,7 +441,7 @@ faster and preserves the articulated-body structure.
 
 RNEA derivatives are closed-form analytical derivatives, not finite differences
 or automatic differentiation. The derivative with respect to configuration is
-taken along the same local tangent directions used by `v`. Consequently the
+taken along the same local tangent directions used by $v$. Consequently the
 outputs are $n_v\times n_v$, even for quaternion or SE(3) joints with
 $n_q\ne n_v$.
 
@@ -455,21 +455,107 @@ $$
 $$
 
 but evaluate the RNEA derivatives at the acceleration produced by the given
-`(q, v, tau)`. The implementation fuses the primal ABA, derivative quantities,
+$\left[q, v, \tau\right]$. The implementation fuses the primal ABA, derivative quantities,
 and inverse-mass work so callers requesting the primal acceleration do not pay
 for a second independent traversal.
 
 ### 5.5 Center of mass and Jacobian time derivatives
 
-Everything is in the world frame and the universe (body 0) carries no mass. The COM Jacobian
-column of a joint is `(m_sub v0 + w x mu_sub) / M` for its world-origin column `(w, v0)`; a world
-column moves as `ds/dt = V_body x s`; and the body/frame derivative is `ds/dt` (`World`), the
-product rule with the target-origin velocity (`LocalWorldAligned`), or
-`(V_j - V_T)^T x J^T` (`Local`), where `V_T^T` is the velocity *at the target origin in target
-axes* (the transform of the world-origin velocity, not a rotation of its linear part). Mimic
-columns are added, scaled, to the source's column. The code is in
-`algorithm/detail/core/{center_of_mass,jacobian_time_derivative}.hpp`; see the guide
-(`docs/algorithms_math`, "Center of mass and Jacobian time derivatives") for the derivations.
+All quantities in this subsection use world axes unless a target frame is shown.
+The universe (body $0$) is fixed and contributes no mass. For body $i$, the
+world position of its link COM is
+
+$$
+p_i = {}^{W}\!t_i + {}^{W}\!R_i c_i,
+\qquad
+M = \sum_{i \ge 1} m_i,
+\qquad
+p_{\mathrm{com}} = \frac{1}{M}\sum_{i \ge 1} m_i p_i.
+$$
+
+The state pass in `core/center_of_mass.hpp` computes the corresponding velocity
+and *classical* acceleration by rotating each body's point velocity and point
+acceleration into the world frame before taking the mass-weighted mean. It does
+not use the spatial acceleration directly and does not add a gravity offset.
+
+For a joint column of body $j$, let
+
+$$
+s_k = (\omega_k, v_{0,k}),
+\qquad
+m_j = \sum_{i \in \operatorname{sub}(j)}m_i,
+\qquad
+\mu_j = \sum_{i \in \operatorname{sub}(j)}m_i p_i.
+$$
+
+Because that column moves every point in the subtree,
+
+$$
+J_{\mathrm{com},k}
+  = \frac{m_j v_{0,k} + \omega_k \times \mu_j}{M}.
+$$
+
+The implementation obtains $m_j$ and $\mu_j$ in one reverse body pass, then
+assembles the $3 \times n_v$ column-major output. Mimic-body columns are
+multiplied by the mimic multiplier and accumulated into the source column.
+
+For the time derivative, a world-origin joint column moves according to
+
+$$
+\dot{s}_k = V_j \times s_k,
+\qquad
+\dot{\mu}_j = \sum_{i \in \operatorname{sub}(j)}m_i\dot p_i,
+$$
+
+so the assembled COM-Jacobian derivative is
+
+$$
+\dot J_{\mathrm{com},k}
+ = \frac{m_j\dot v_{0,k} + \dot\omega_k \times \mu_j
+    + \omega_k \times \dot\mu_j}{M}.
+$$
+
+`subtree_moment_rate` stores $\dot\mu_j$; `world_column_rate` either reads
+the cached rate or evaluates $V_j \times s_k$. Thus the code implements
+
+$$
+\ddot p_{\mathrm{com}}
+ = J_{\mathrm{com}}a + \dot J_{\mathrm{com}}v.
+$$
+
+For body and frame Jacobians, `core/jacobian_time_derivative.hpp` uses the
+same world column rate and then differentiates the selected reference
+convention. With target origin $p_T$ and target world-origin velocity
+$V_T=(\omega_T,v_T)$:
+
+$$
+\begin{aligned}
+\text{World:}\quad &\dot J_k = \dot s_k,\\\\
+\text{LocalWorldAligned:}\quad
+ &J_k = (\omega_k, v_{0,k}+\omega_k\times p_T),\\\\
+ &\dot J_k = (\dot\omega_k,
+      \dot v_{0,k}+\dot\omega_k\times p_T
+      +\omega_k\times\dot p_T),\\\\
+ &\dot p_T = v_T+\omega_T\times p_T,\\\\
+\text{Local:}\quad
+ &J_k^T = {}^{T}\!X_Ws_k,\\\\
+ &\dot J_k^T = {}^{T}\!X_W\dot s_k
+      - {}^{T}\!V_T\times J_k^T
+    = ({}^{T}\!V_j-{}^{T}\!V_T)\times J_k^T.
+\end{aligned}
+$$
+
+Here ${}^{T}\!V_T$ is the target velocity *at the target origin and expressed
+in target axes*. In the implementation it is `target_velocity_local`, obtained
+by applying the world-to-target spatial transform to the target body's
+world-origin velocity; it is not merely a rotation of the linear component.
+All three conventions satisfy $d(Jv)/dt = Ja+\dot Jv$.
+
+The derivations are in the Articulus Guide, Section "Center of mass and
+Jacobian time derivatives". The workspace overloads require valid poses for
+the COM Jacobian and valid poses plus velocities for every derivative; a
+valid joint-Jacobian cache is reused, and
+`compute_jacobians_time_derivative` additionally caches $\dot s_k$.
 
 ### 5.6 Python bindings
 
@@ -548,7 +634,7 @@ the specialization cannot silently change the model.
 
 ### 6.6 Use a small joint solve rather than a general dense solve
 
-**Naive approach:** assemble `M(q)` and call a general-purpose matrix solver
+**Naive approach:** assemble $M(q)$ and call a general-purpose matrix solver
 for ABA every step.
 
 **Articulus choice:** articulated-body elimination keeps the solve local to
@@ -594,7 +680,7 @@ primitive" carve-out above:
   the scalar/SIMD and CUDA recursions use different mathematical formulations
   of the same result, chosen per backend because the faster one measured
   differently on each.
-* `negated_sparse_products` (the `da/dx = -M^{-1} d\tau/dx` sparse chain-rule
+* `negated_sparse_products` (the $\frac{da}{dx} = -M^{-1}\frac{d\tau}{dx}$ sparse chain-rule
   step of `aba_derivatives`/`simd::aba_derivatives`/`cuda::aba_derivatives`,
   in `algorithm/aba_derivatives.hpp`, `algorithm/simd/aba_derivatives.hpp`,
   and `src/cuda/derivatives.cu`): the loop nest and the ancestor/subtree
@@ -622,8 +708,8 @@ Write down:
 
 * configuration dimension and flat layout;
 * tangent/velocity dimension and flat layout;
-* pose `XJ(q)`;
-* motion `S(q) v` or constant subspace columns;
+* pose $X_J(q)$;
+* motion $S(q)\,v$ or constant subspace columns;
 * neutral/identity representation;
 * integration convention $q\,\exp(v\,dt)$ for group joints;
 * difference convention $\log(q_{from}^{-1}q_{to})$;
@@ -794,8 +880,7 @@ workspace is constructed.
 The dependency direction is:
 
 ```text
-body poses -> body velocities -> body accelerations
-      \-> joint Jacobian cache
+body poses -> body velocities -> body accelerations -> joint Jacobian cache
 ```
 
 The center-of-mass and Jacobian-derivative routines are consumers of this chain: the COM Jacobian
@@ -920,14 +1005,14 @@ sections. Use them in this order after the `@brief`/`@param` block:
 
 | Alias | Content |
 | --- | --- |
-| `@math` | The equations the routine evaluates (Doxygen `\f$..\f$` / `\f[..\f]`). |
-| `@frames` | Frame, sign, and coordinate conventions of inputs and outputs. |
-| `@impl` | Short implementation notes: pass structure, scratch, why a fast path is valid. |
-| `@complexity` | Cost in bodies, `nv`, and depth. |
-| `@hint` | Practical advice: preconditions, when to prefer another routine. |
-| `@layout` | Array shapes and strides (e.g. coordinate-major/environment-fastest). |
-| `@failure` | What happens on singular input; note what is gated by `ARTICULUS_ENABLE_RUNTIME_VALIDATION`. |
-| `@guide{anchor}` | Link to the matching section of the Articulus Guide PDF. |
+| <tt>\@math</tt> | The equations the routine evaluates (Doxygen `\f$...\f$` / `\f[...\f]`). |
+| <tt>\@frames</tt> | Frame, sign, and coordinate conventions of inputs and outputs. |
+| <tt>\@impl</tt> | Short implementation notes: pass structure, scratch, why a fast path is valid. |
+| <tt>\@complexity</tt> | Cost in bodies, `nv`, and depth. |
+| <tt>\@hint</tt> | Practical advice: preconditions, when to prefer another routine. |
+| <tt>\@layout</tt> | Array shapes and strides (e.g. coordinate-major/environment-fastest). |
+| <tt>\@failure</tt> | What happens on singular input; note what is gated by `ARTICULUS_ENABLE_RUNTIME_VALIDATION`. |
+| <tt>\@guide{anchor}</tt> | Link to the matching section of the Articulus Guide PDF. |
 
 Backend overloads (SIMD/CUDA) should carry the layout and failure notes and
 point to the scalar routine with `@see` for the derivation instead of

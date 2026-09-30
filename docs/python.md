@@ -82,7 +82,7 @@ follower = model.add_mimic_body("finger", upper, arti.Joint.prismatic(np.array([
 
 Joint families: `Joint.revolute`, `continuous`, `prismatic`, `screw`, `cylindrical`, `translation3`, `so2`, `so3`,
 `se2`, `se3`, `fixed`. `add_free_floating_base()` adds the universe and an SE(3) base. A mimic joint owns no
-coordinates (`nq`, `nv` and every array exclude it); its columns are folded onto its source.
+coordinates ($n_q$, $n_v$ and every array exclude it); its columns are folded onto its source.
 
 ## Conventions
 
@@ -92,12 +92,12 @@ coordinates (`nq`, `nv` and every array exclude it); its columns are folded onto
 | Returned arrays | New arrays, or the `out=` buffer when given (it must have the exact dtype, shape and layout, and is returned). |
 | Spatial vectors, Jacobian rows | `[angular; linear]`. Spatial accelerations are the derivative of the spatial velocity, not the classical acceleration (the center-of-mass acceleration is the classical one). |
 | Poses | `(…, 4, 4)` homogeneous matrices. Inputs may also be `(3, 4)`. |
-| Jacobians | `(6, nv)` (or `(3, nv)`), returned Fortran-ordered (the library's native column-major layout). |
+| Jacobians | $(6,n_v)$ (or $(3,n_v)$), returned Fortran-ordered (the library's native column-major layout). |
 | Reference frames | `ReferenceFrame.LOCAL` (target axes and origin), `LOCAL_WORLD_ALIGNED` (world axes, target origin), `WORLD` (world axes and origin). |
-| Configuration vs tangent | `q` has `nq` entries (quaternions for SO(3)/SE(3)); `v`, `a`, `tau` and every derivative use the tangent, `nv` entries. Use `integrate` / `difference`, never `q + dq`. |
+| Configuration vs tangent | $q$ has $n_q$ entries (quaternions for SO(3)/SE(3)); $v$, $a$, $\tau$ and every derivative use the tangent, $n_v$ entries. Use `integrate` / `difference`, never $q+\delta q$. |
 | External forces | `(num_bodies, 6)`, moment then force, in each body's frame (the universe included). |
 | Errors | The C++ library's exceptions: `ValueError` for invalid arguments (e.g. a malformed model), `IndexError` for `std::out_of_range`, `RuntimeError` for state errors (a second root, ...). Sizes and indices of the arrays passed to algorithms are not checked (see above). |
-| Fixed universe | Body 0 carries no mass in `total_mass`/`center_of_mass`; mass welded to it by fixed joints is not part of the moving robot (merge fixed joints when comparing with other libraries). |
+| Fixed universe | Body $0$ carries no mass in `total_mass`/`center_of_mass`; mass welded to it by fixed joints is not part of the moving robot (merge fixed joints when comparing with other libraries). |
 
 ## Workspaces and threads
 

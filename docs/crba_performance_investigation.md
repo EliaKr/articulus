@@ -65,7 +65,7 @@ pair:
   are computed once
   (`compute_world_frame`, `algorithm/detail/core/world_frame.hpp`);
 - the composite inertia is accumulated in origin-referenced form (mass, first
-  moment `h = m c`, inertia about the origin), which is purely additive - summing a
+  moment $h=mc$, inertia about the origin), which is purely additive - summing a
   child into its parent is 13 adds, no division;
 - the mass matrix is
   $M_{ij}=\langle S_{W,i},I^c_{W,j}S_{W,j}\rangle$ for $i$ an ancestor of
@@ -144,7 +144,7 @@ fixed-joint-mid-chain check.
 - **Cache misses / branch mispredictions**: `perf stat` showed <0.1% miss
   rates for both Articulus and Pinocchio. Not the cause.
 - **`apply_force_to_parent`'s implementation**: a hand-fused rewrite
-  (computing `E^T * v` directly instead of materializing `E.transpose()`
+  (computing $E^Tv$ directly instead of materializing `E.transpose()`
   first) measured identically to the original, confirming GCC already
   generates near-optimal code for it. `Xup` is generically dense for real
   URDF joints regardless of axis alignment (the fixed parent-to-joint offset
@@ -178,8 +178,8 @@ joint type in this library except `ScrewJoint` has each `motion_subspace()`
 column purely angular *or* purely linear, never both - true regardless of
 axis direction (not just X/Y/Z-aligned axes, unlike the existing
 `AxisKind`). Classified once per `(body, column)` at model-build time
-(`SubspaceKind` in `spatial/motion.hpp`) and used to skip the always-zero half
-of both the `F = Ic * S` multiply and the dot products in CRBA's diagonal
+  (`SubspaceKind` in `spatial/motion.hpp`) and used to skip the always-zero half
+  of both the $F=I_cS$ multiply and the dot products in CRBA's diagonal
 block and ancestor walk (`inertia_mul_typed`/`rigid_inertia_mul_typed`/
 `motion_force_dot_typed`).
 

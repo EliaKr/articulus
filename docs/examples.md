@@ -10,16 +10,16 @@ they double as integration tests. Add `--viewer` to watch a run in a browser, in
 | 02 | `fixed_base_simulation` | panda | ABA + semi-implicit Euler; a damped swinging arm whose energy balance (kinetic + potential + dissipated) is verified. |
 | 03 | `floating_base_simulation` | go2, a1 | A free base needs support. `--support gantry`: an external wrench on the base (weight support at the center of mass + a soft spring). `--support ground`: spring-damper penalty contacts with stiction at the feet, applied as generalized forces through the foot Jacobians, while the legs crouch under PD control. |
 | 04 | `inverse_kinematics` | panda | Newton-Raphson with damped least squares: pose error from the SO(3) logarithm, `frame_jacobian`, step with `integrate`, clamped to the joint limits. Quadratic convergence in about 6-12 iterations. |
-| 05 | `inverse_dynamics_control` | panda | Computed-torque control, `tau = RNEA(q, v, a_ref + Kp e + Kd de)`, with effort saturation and an unmodelled payload, against a plain PD controller. |
-| 06 | `gravity_compensation` | panda | `g(q) = RNEA(q, 0, 0)`: the arm floats without drift, coasts after a push, and is regulated to a target by PD on top of `g(q)`. |
-| 07 | `floating_base_control` | go2, a1 | Whole-body ID on a free-flyer whose six base coordinates are actuated: `tau[:6]` is the base wrench, `tau[6:]` the leg torques; a 6D base trajectory with swinging legs, and a push the controller does not know about. |
+| 05 | `inverse_dynamics_control` | panda | Computed-torque control, $\tau=\operatorname{RNEA}(q,v,a_{\mathrm{ref}}+K_p e+K_d\dot e)$, with effort saturation and an unmodelled payload, against a plain PD controller. |
+| 06 | `gravity_compensation` | panda | $g(q)=\operatorname{RNEA}(q,0,0)$: the arm floats without drift, coasts after a push, and is regulated to a target by PD on top of $g(q)$. |
+| 07 | `floating_base_control` | go2, a1 | Whole-body ID on a free-flyer whose six base coordinates are actuated: $\tau_{0:6}$ is the base wrench and $\tau_{6:}$ the leg torques; a 6D base trajectory with swinging legs, and a push the controller does not know about. |
 | 08 | `simd_batch` | any (go2 default) | N robots at once with packed SIMD (`--robots`, `--threads`): RNEA, CRBA, a frame Jacobian and an ABA round trip on random states, checked against the scalar algorithms and timed against a scalar loop. |
 | 09 | `cuda_batch` | any (go2 default) | The same workload on the GPU: upload once, launch asynchronously, download what is needed; timings of the kernels and of the transfers. Needs a CUDA build and device (it reports and exits successfully without one). |
 | 10 | `visualize_robot` | any (go2 default) | Animate every joint of a robot (`--floating` adds a free base) and view it with `--viewer`; `--collision` shows the collision geometry. Use it to check that a URDF loads as intended. |
 
 The examples are line-for-line ports, and every quantity that comes from a shared C++ binding with the same
-seed (for example `q` from `random_configuration`) agrees between the languages bit for bit, which makes those
-values a convenient cross-check of the bindings. Some examples also draw auxiliary values (for example `v`/`a` in
+seed (for example $q$ from `random_configuration`) agrees between the languages bit for bit, which makes those
+values a convenient cross-check of the bindings. Some examples also draw auxiliary values (for example $v$/$a$ in
 `01_basics`, or repeated per-target samples in `04_inverse_kinematics`) from each language's own native random
 generator (`std::mt19937_64` in C++, `numpy.random.default_rng` in Python); those draws are not the same sequence
 across languages, so the two runs are not expected to print identical numbers end to end for the same `--seed`.
@@ -67,9 +67,11 @@ axis triads (see `assets/README.md`).
   enforced, as in every other example. Floating robots use `free_floating_base`: the configuration is
   `(quaternion w x y z, position, joints)` and velocities, accelerations and torques are `(angular, linear,
   joints)` with the base twist in the body frame.
-- **Time stepping.** Simulations use semi-implicit Euler (`v += dt a`, then `q = integrate(q, v, dt)`), which keeps
-  quaternions valid and the energy bounded; `dt = 1e-3`.
-- **Errors on the manifold.** Never subtract configurations: `difference(q, q_ref)` gives the tangent error that
+- **Time stepping.** Simulations use semi-implicit Euler ($v\mathrel{+}=dt\,a$, then
+  $q=\operatorname{integrate}(q,v,dt)$), which keeps quaternions valid and the
+  energy bounded; $dt=10^{-3}$.
+- **Errors on the manifold.** Never subtract configurations:
+  $\operatorname{difference}(q,q_{\mathrm{ref}})$ gives the tangent error that
   feeds a PD law (examples 03, 06, 07) and `integrate` applies a step (04).
 - **External forces.** A wrench is `(moment, force)` in the body's own frame, one per body including the universe
   (`external_forces[body]`); it is applied at the body origin (03 gantry, 05 payload, 07 push).

@@ -117,10 +117,10 @@ The host runs therefore use:
   and cast, so both use the same inertias and geometry up to rounding).
 
 **Input states.** By default (`--state fixed`, used for every published number) all robots
-in a batch share one named pose (`neutral`, or `standing`/`crouched` for Go2) as `q`, while
-`v`, `a` and `tau` are deterministic sinusoids whose phase depends on the robot index
-(`v = 0.2 cos(0.4 (i+1) - s)`, `a = 0.1 sin(0.3 (i+1) + s)`, `tau = 0.15 cos(0.2 (i+1) + s)`
-with `s = (robot + 1) / (batch + 1)`); the single-robot CPU and Pinocchio runs use a batch of
+in a batch share one named pose (`neutral`, or `standing`/`crouched` for Go2) as $q$, while
+$v$, $a$ and $\tau$ are deterministic sinusoids whose phase depends on the robot index
+($v=0.2\cos(0.4(i+1)-s)$, $a=0.1\sin(0.3(i+1)+s)$, $\tau=0.15\cos(0.2(i+1)+s)$
+with $s=(\text{robot}+1)/(\text{batch}+1)$); the single-robot CPU and Pinocchio runs use a batch of
 1, so their `s` differs from robot 0 of a batched run. `--state random [--seed N]` instead
 gives every robot its own random configuration (valid on the manifolds and within joint
 limits) and `v`, `a`, `tau` uniform in `[-1, 1]`. A robot's random state depends only on
@@ -132,7 +132,7 @@ and `fixed` mode agree within run-to-run noise (a few percent). `run_benchmarks.
 `--state` and `--seed`.
 
 **Checksums** are taken over the whole output of each algorithm (RNEA torques, ABA
-accelerations, CRBA/`Minv` matrices, the derivative matrices), as the sum of `x + x^2` over
+accelerations, CRBA/`Minv` matrices, the derivative matrices), as the sum of $x+x^2$ over
 every entry, computed once after the timed loop. A plain sum over all entries does not depend
 on how the DoFs are ordered (Talos's joints are numbered differently in the two libraries), so
 Articulus CPU, SIMD and Pinocchio checksums agree to about 13 digits on every model in
@@ -221,10 +221,10 @@ post-change sweep.
 ## Multi-step simulation
 
 This benchmark reports the average cost per simulation step of a
-`steps`-step rollout: each step runs a control law that produces `tau`
+`steps`-step rollout: each step runs a control law that produces $\tau$
 (RNEA-based, scenario-dependent, see below), forward dynamics with ABA,
-updates velocity with `v_next = v + dt * a`, and integrates the configuration
-with `v_next`. The initial state is reset before each timed rollout; reset
+updates velocity with $v_{\mathrm{next}}=v+dt\,a$, and integrates the configuration
+with $v_{\mathrm{next}}$. The initial state is reset before each timed rollout; reset
 time is excluded. Fixed links are merged (`--merge-fixed on`).
 
 Like RNEA/ABA/CRBA/kinematics, it reports a CPU scalar, CPU-loop, and SIMD
@@ -241,7 +241,7 @@ The three scenarios are:
 
 - `fixed-gravity-comp`: zero-velocity RNEA gravity compensation followed by ABA;
 - `fixed-pid-sine`: a 0.5 Hz, 0.01 rad joint-space sinusoid with conservative
-  PID correction (`kp=5, kd=1`, clamped to `±2`) and gravity feedforward. The
+  PID correction ($K_p=5$, $K_d=1$, clamped to $\pm2$) and gravity feedforward. The
   amplitude is deliberately tiny: it keeps every backend inside a
   checksum-matching regime rather than exercising large velocity-dependent
   (Coriolis/centrifugal) terms much harder than `fixed-gravity-comp` already
@@ -369,7 +369,7 @@ this report, and the second one matters for how to read the old numbers:
 - **Scalar CPU CRBA is now a world-frame algorithm.** Composite inertias are summed in
   origin-referenced form (mass, first moment, inertia about the origin), which is plain
   addition, and every mass-matrix entry is one 6-term dot product
-  $\langle S_{W,i}, I^c_{W,j}S_{W,j}\rangle$ (i an ancestor of j) of world-frame quantities, so nothing
+  $\langle S_{W,i}, I^c_{W,j}S_{W,j}\rangle$ ($i$ an ancestor of $j$) of world-frame quantities, so nothing
   is transformed per (body, column) pair.
 
 Against the fair baseline the scalar CPU CRBA is now 0.97x-1.22x of Pinocchio's time

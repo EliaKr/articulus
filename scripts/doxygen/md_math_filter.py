@@ -16,7 +16,9 @@ INLINE_CODE = re.compile(r'(`+)(?:.+?)\1')
 # `$ {}^P T_C$` (a space after the opening dollar is used on GitHub to keep the parser
 # from treating it as text) or `$x$`; the body must look like math.
 INLINE_MATH = re.compile(r'(?<![\\$])\$(?!\$)\s?([^$\n]+?)\$(?![\d$])')
-MATH_HINT = re.compile(r'[\\^_{}=<>+\-*/]|^[A-Za-z]$|^[A-Za-z]\w?$')
+MATH_HINT = re.compile(
+    r'[\\^_{}=<>+\-*/]|^[A-Za-z]$|^[A-Za-z]\w?$|^\d+(?:\.\d+)?$'
+)
 
 
 PDF_LINK = re.compile(r'\[([^\]]+)\]\(([^)\s]+\.pdf)\)')

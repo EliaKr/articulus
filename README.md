@@ -383,14 +383,14 @@ configuration or tangent dimensions. `Model::add_frame` takes a `frame -> body`
 pose. `forward_kinematics` computes bodies only, `update_frames` updates frame
 poses from already-computed body poses, and `forward_frame_kinematics` computes
 both. Jacobians use the `[angular; linear]` ordering and are
-returned as 6 x nv column-major matrices. CPU Jacobians use `Workspace`, which
+returned as $6\times n_v$ column-major matrices. CPU Jacobians use `Workspace`, which
 also owns the Jacobian propagation scratch memory; CUDA
 batch Jacobian storage is allocated only when a batched Jacobian is requested.
 `compute_jacobians_time_derivative` caches the joint columns and their rates for repeated
-derivative queries. The center-of-mass Jacobian is 3 x nv in the same layout. `body_jacobian_time_derivative`,
+derivative queries. The center-of-mass Jacobian is $3\times n_v$ in the same layout. `body_jacobian_time_derivative`,
 `frame_jacobian_time_derivative` and `center_of_mass_jacobian_time_derivative` return the
-total time derivative of those Jacobians for `dq/dt = v`, so `J a + dJ v` is the
-acceleration of the velocity `J v` in the same reference convention (for `Local`, the spatial
+total time derivative of those Jacobians for $\dot q=v$, so $Ja+\dot Jv$ is the
+acceleration of the velocity $Jv$ in the same reference convention (for `Local`, the spatial
 acceleration).
 
 For motion queries, `frame_velocity` and `frame_acceleration` compute one

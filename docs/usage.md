@@ -141,9 +141,9 @@ articulus::rnea(model, workspace, q, v, a, external, tau);
 articulus::aba(model, workspace, q, v, tau, external, acceleration);
 ```
 
-`crba` computes the dense joint-space mass matrix `M(q)` such that
-`tau = M(q) * a + h(q, v, ...)`. Unlike `rnea`/`aba` it only reads `q`; it does
-not need `v`, `a`, `tau`, or external forces:
+`crba` computes the dense joint-space mass matrix $M(q)$ such that
+$\tau=M(q)a+h(q,v,\ldots)$. Unlike `rnea`/`aba` it only reads $q$; it does
+not need $v$, $a$, $\tau$, or external forces:
 
 ```cpp
 std::vector<double> M(model.nv() * model.nv());
@@ -157,7 +157,7 @@ scales with tree depth as well as body count; see
 
 ### Center of mass and Jacobian time derivatives
 
-`total_mass` and `center_of_mass` work in the world frame; the universe (body 0) carries no
+`total_mass` and `center_of_mass` work in the world frame; the universe (body $0$) carries no
 mass, so mass rigidly welded to it (the root link of a fixed-base URDF, or fixed-joint
 children merged into it) is not counted. The velocity and acceleration are optional
 overloads, and the acceleration is the *classical* one (no gravity offset):
@@ -171,9 +171,9 @@ articulus::center_of_mass(model, workspace, q, v, &com, &vcom);       // + veloc
 articulus::center_of_mass(model, workspace, q, v, a, &com, &vcom, &acom);
 ```
 
-The COM Jacobian is `3 x nv`, column-major (`J[3 * k + r]`), and mimic joints are folded
+The COM Jacobian is $3\times n_v$, column-major (`J[3 * k + r]`), and mimic joints are folded
 into their sources' columns. Its derivative and those of the body and frame Jacobians
-satisfy `J a + dJ v` = acceleration of `J v` in the same convention:
+satisfy $Ja+\dot Jv=d(Jv)/dt$ in the same convention:
 
 ```cpp
 std::vector<double> Jcom(3 * model.nv()), dJcom(3 * model.nv()), dJ(6 * model.nv());
@@ -225,19 +225,19 @@ std::vector<double> Minv(nv * nv);
 articulus::mass_matrix_inverse(model, workspace, q, Minv.data());
 ```
 
-* `rnea_derivatives` returns `d tau / d q` and `d tau / d v` at the given
-  `(q, v, a)`. (`d tau / d a` is the mass matrix `M(q)` from `crba`.)
-* `mass_matrix_inverse` returns `M(q)^-1` directly from the articulated-body
+* `rnea_derivatives` returns $\partial\tau/\partial q$ and $\partial\tau/\partial v$ at
+  the given $(q,v,a)$. ($\partial\tau/\partial a$ is the mass matrix $M(q)$ from `crba`.)
+* `mass_matrix_inverse` returns $M(q)^{-1}$ directly from the articulated-body
   quantities (Featherstone's efficient recursion); it never factorizes or
   solves against a dense `M`.
-* `aba_derivatives` returns `d a / d q`, `d a / d v` and `d a / d tau`
-  (`= M^-1`) for the acceleration `aba` would produce, in one fused traversal;
+* `aba_derivatives` returns $\partial a/\partial q$, $\partial a/\partial v$ and
+  $\partial a/\partial\tau=M^{-1}$ for the acceleration `aba` would produce, in one fused traversal;
   pass an optional trailing `double* a` to also receive that acceleration.
-* All matrices are dense, row-major, `nv x nv`. The derivative with respect to
-  `q` is taken along the same local tangent directions `v` lives in (every
+* All matrices are dense, row-major, $n_v\times n_v$. The derivative with respect to
+  $q$ is taken along the same local tangent directions $v$ lives in (every
   joint's motion subspace is configuration-independent and manifold joints use
-  the body-local perturbation `q * exp(dq)`), so it is `nv x nv` even for
-  joints with `nq != nv`. Both `rnea_derivatives` and `aba_derivatives` accept
+  the body-local perturbation $q\,\exp(\delta q)$), so it is $n_v\times n_v$ even for
+  joints with $n_q\ne n_v$. Both `rnea_derivatives` and `aba_derivatives` accept
   the same optional body-frame `external_forces` array as `rnea`/`aba`; the
   forces are treated as constant in their body frames.
 * `DerivativeWorkspace` is a per-model scratch object like `Workspace` (it is

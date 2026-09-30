@@ -18,6 +18,8 @@ INPUT                 = include/articulus \
                         docs/developers.md \
                         docs/core.md \
                         docs/usage.md \
+                        docs/examples.md \
+                        docs/python.md \
                         docs/errors.md \
                         docs/benchmarks.md \
                         docs/crba_performance_investigation.md
@@ -37,7 +39,11 @@ EXCLUDE_PATTERNS      = */detail/*
 
 USE_MDFILE_AS_MAINPAGE = docs/developers.md
 MARKDOWN_SUPPORT       = YES
-AUTOLINK_SUPPORT       = YES
+MARKDOWN_STRICT        = YES
+# Do not infer links from ordinary prose/code paths. File paths in the Markdown
+# are descriptive unless they are written as explicit Markdown links; this
+# avoids generated links to pages that are not part of this documentation set.
+AUTOLINK_SUPPORT       = NO
 BUILTIN_STL_SUPPORT    = YES
 TYPEDEF_HIDES_STRUCT   = YES
 OPTIMIZE_OUTPUT_FOR_C  = NO
