@@ -121,26 +121,10 @@ namespace articulus::simd
         mass_matrix_inverse_impl<true>(model, workspace, q, Minv);
     }
 
-    // clang-format off
-    /**
-     * @overload
-     * @brief `mass_matrix_inverse` on a `Batch`: reads `q` from the batch's own packed storage.
-     */
-    // clang-format on
-    template <class T, int Width = native_width_v<T>>
-    void mass_matrix_inverse(const Model<T>& model, Batch<T, Width>& batch, T* Minv)
-    {
-        mass_matrix_inverse_impl<false>(model, batch.workspace(), batch.q_data(), Minv);
-    }
-
-    // clang-format off
-    /**
-     * @overload
-     * @brief `mass_matrix_inverse` on a `BatchView` over caller-owned state (no copy; `q`).
-     */
-    // clang-format on
-    template <class T, int Width = native_width_v<T>>
-    void mass_matrix_inverse(const Model<T>& model, BatchView<T, Width>& batch, T* Minv)
+    // Batch and BatchView overloads: q comes from the batch's own packed storage (a Batch's own
+    // copy, or a BatchView's caller-owned state; no copy).
+    template <class T, class BatchType>
+    void mass_matrix_inverse(const Model<T>& model, BatchType& batch, T* Minv)
     {
         mass_matrix_inverse_impl<false>(model, batch.workspace(), batch.q_data(), Minv);
     }

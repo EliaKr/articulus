@@ -167,23 +167,10 @@ namespace articulus::simd
         compute_jacobians(model, workspace);
     }
 
-    // clang-format off
-    /** @brief `compute_jacobians` over a `Batch`'s resident `q` and workspace. */
-    // clang-format on
-    template <class T, int Width = native_width_v<T>>
-    void compute_jacobians(const Model<T>& model, Batch<T, Width>& batch)
-    {
-        if (!batch.workspace().has_body_poses()) {
-            forward_kinematics(model, batch.workspace(), batch.q_data());
-        }
-        compute_jacobians(model, batch.workspace());
-    }
-
-    // clang-format off
-    /** @brief `compute_jacobians` over a `BatchView`'s referenced `q` and workspace. */
-    // clang-format on
-    template <class T, int Width = native_width_v<T>>
-    void compute_jacobians(const Model<T>& model, BatchView<T, Width>& batch)
+    // Batch and BatchView overloads: q comes from the batch's own packed storage (a Batch's own
+    // copy, or a BatchView's caller-owned state; no copy).
+    template <class T, class BatchType>
+    void compute_jacobians(const Model<T>& model, BatchType& batch)
     {
         if (!batch.workspace().has_body_poses()) {
             forward_kinematics(model, batch.workspace(), batch.q_data());
@@ -293,14 +280,15 @@ namespace articulus::simd
 
     // clang-format off
     /**
-     * @brief Body Jacobian of `body` for every robot in `batch`, into a caller-owned buffer.
+     * @brief Body Jacobian of `body` for every robot in `batch` (a `Batch` or `BatchView`), into
+     * a caller-owned buffer.
      * @impl Reuses `batch`'s cached body poses when available, otherwise computes the
      * support-path kinematics from the batch's resident `q`.
      * @layout See the file-level `@layout`.
      */
     // clang-format on
-    template <class T, int Width = native_width_v<T>>
-    void body_jacobian(const Model<T>& model, Batch<T, Width>& batch, int body, T* output,
+    template <class T, class BatchType>
+    void body_jacobian(const Model<T>& model, BatchType& batch, int body, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
         if (!batch.workspace().has_body_poses()) {
@@ -317,11 +305,12 @@ namespace articulus::simd
     }
 
     // clang-format off
-    /** @brief Frame Jacobian of `frame` for every robot in `batch`, into a caller-owned buffer;
-     * see the `body_jacobian` `Batch` overload above for caching/layout behavior. */
+    /** @brief Frame Jacobian of `frame` for every robot in `batch` (a `Batch` or `BatchView`),
+     * into a caller-owned buffer; see the `body_jacobian` overload above for caching/layout
+     * behavior. */
     // clang-format on
-    template <class T, int Width = native_width_v<T>>
-    void frame_jacobian(const Model<T>& model, Batch<T, Width>& batch, int frame, T* output,
+    template <class T, class BatchType>
+    void frame_jacobian(const Model<T>& model, BatchType& batch, int frame, T* output,
         ReferenceFrame reference = ReferenceFrame::Local)
     {
         if (!batch.workspace().has_body_poses()) {
@@ -404,53 +393,6 @@ namespace articulus::simd
     void frame_jacobian(const Model<T>& model, Batch<T, Width>& batch, int frame)
     {
         frame_jacobian(model, batch, frame, ReferenceFrame::Local);
-    }
-
-    // clang-format off
-    /**
-     * @brief Body Jacobian of `body` for every robot referenced by `batch`, into a caller-owned
-     * buffer; same caching/layout behavior as the `Batch` overload above.
-     */
-    // clang-format on
-    template <class T, int Width = native_width_v<T>>
-    void body_jacobian(const Model<T>& model, BatchView<T, Width>& batch, int body, T* output,
-        ReferenceFrame reference = ReferenceFrame::Local)
-    {
-        if (!batch.workspace().has_body_poses()) {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            detail::validate_target_jacobian(model, batch.workspace(), body, -1, output, reference);
-            articulus::detail::require_buffer(batch.q_data(),
-                static_cast<std::size_t>(model.nq()) * batch.workspace().batch_size(), "q input");
-#endif
-            detail::compute_target_jacobian(
-                model, batch.workspace(), batch.q_data(), body, -1, output, reference, true);
-            return;
-        }
-        body_jacobian(model, batch.workspace(), body, output, reference);
-    }
-
-    // clang-format off
-    /**
-     * @brief Frame Jacobian of `frame` for every robot referenced by `batch`, into a
-     * caller-owned buffer; same caching/layout behavior as the `Batch` overload above.
-     */
-    // clang-format on
-    template <class T, int Width = native_width_v<T>>
-    void frame_jacobian(const Model<T>& model, BatchView<T, Width>& batch, int frame, T* output,
-        ReferenceFrame reference = ReferenceFrame::Local)
-    {
-        if (!batch.workspace().has_body_poses()) {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            detail::validate_target_jacobian(
-                model, batch.workspace(), -1, frame, output, reference);
-            articulus::detail::require_buffer(batch.q_data(),
-                static_cast<std::size_t>(model.nq()) * batch.workspace().batch_size(), "q input");
-#endif
-            detail::compute_target_jacobian(
-                model, batch.workspace(), batch.q_data(), -1, frame, output, reference, true);
-            return;
-        }
-        frame_jacobian(model, batch.workspace(), frame, output, reference);
     }
 
 } // namespace articulus::simd

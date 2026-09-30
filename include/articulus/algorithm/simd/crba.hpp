@@ -101,26 +101,9 @@ namespace articulus::simd
         detail::crba_impl<true>(model, workspace, q, M);
     }
 
-    // clang-format off
-    /**
-     * @overload
-     * @brief `crba` on a `Batch`: reads `q` from the batch's own packed storage.
-     */
-    // clang-format on
-    template <class T, int Width = native_width_v<T>>
-    void crba(const Model<T>& model, Batch<T, Width>& batch, T* M)
-    {
-        detail::crba_impl<false>(model, batch.workspace(), batch.q_data(), M);
-    }
-
-    // clang-format off
-    /**
-     * @overload
-     * @brief `crba` on a `BatchView` over caller-owned state (no copy; `q`).
-     */
-    // clang-format on
-    template <class T, int Width = native_width_v<T>>
-    void crba(const Model<T>& model, BatchView<T, Width>& batch, T* M)
+    // Batch and BatchView overloads: q comes from the batch's own packed storage (a Batch's own
+    // copy, or a BatchView's caller-owned state; no copy).
+    template <class T, class BatchType> void crba(const Model<T>& model, BatchType& batch, T* M)
     {
         detail::crba_impl<false>(model, batch.workspace(), batch.q_data(), M);
     }

@@ -140,28 +140,10 @@ namespace articulus::simd
             dtau_dq, dtau_dv);
     }
 
-    // clang-format off
-    /**
-     * @overload
-     * @brief `rnea_derivatives` on a `Batch`: reads `q`, `v`, `a`, and the external wrenches from
-     * the batch's own packed storage.
-     */
-    // clang-format on
-    template <class T, int Width = native_width_v<T>>
-    void rnea_derivatives(const Model<T>& model, Batch<T, Width>& batch, T* dtau_dq, T* dtau_dv)
-    {
-        rnea_derivatives_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(),
-            batch.a_data(), batch.external_forces_data(), dtau_dq, dtau_dv);
-    }
-
-    // clang-format off
-    /**
-     * @overload
-     * @brief `rnea_derivatives` on a `BatchView` over caller-owned state (no copy; `q`, `v`, `a`,).
-     */
-    // clang-format on
-    template <class T, int Width = native_width_v<T>>
-    void rnea_derivatives(const Model<T>& model, BatchView<T, Width>& batch, T* dtau_dq, T* dtau_dv)
+    // Batch and BatchView overloads: q, v, a, and the external wrenches come from the batch's
+    // own packed storage (a Batch's own copy, or a BatchView's caller-owned state; no copy).
+    template <class T, class BatchType>
+    void rnea_derivatives(const Model<T>& model, BatchType& batch, T* dtau_dq, T* dtau_dv)
     {
         rnea_derivatives_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(),
             batch.a_data(), batch.external_forces_data(), dtau_dq, dtau_dv);

@@ -369,6 +369,8 @@ namespace articulus::simd
 
         template <class U, int W> friend void aba(const Model<U>&, Batch<U, W>&);
         template <class U, int W>
+        friend void aba_derivatives(const Model<U>&, Batch<U, W>&, U*, U*, U*);
+        template <class U, int W>
         friend void body_jacobian(const Model<U>&, Batch<U, W>&, int, ReferenceFrame);
         template <class U, int W>
         friend void frame_jacobian(const Model<U>&, Batch<U, W>&, int, ReferenceFrame);

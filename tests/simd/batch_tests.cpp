@@ -1,6 +1,8 @@
 #include <articulus/algorithm/aba.hpp>
+#include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 #include <articulus/algorithm/rnea.hpp>
+#include <articulus/algorithm/simd/aba_derivatives.hpp>
 #include <articulus/simd.hpp>
 
 #include <cmath>
@@ -186,6 +188,53 @@ namespace articulus_test::simd_batch
             for (int coordinate = 0; coordinate < nv; ++coordinate) {
                 expect_near(aba_output.a_at(coordinate)[environment], expected_a[coordinate],
                     tolerance, "SIMD Batch ABA mismatch");
+            }
+        }
+
+        // aba_derivatives(model, Batch&, ...) used to fail to compile if ever instantiated: its
+        // trailing batch.mark_generalized_accelerations() call is private and, unlike aba's own
+        // Batch overload, was missing a friend grant in batch.hpp. Exercise it here so that gap
+        // stays caught.
+        batch.upload_tau(input);
+        std::vector<T> ddq_dq(static_cast<std::size_t>(nv) * nv * batch_size),
+            ddq_dv(static_cast<std::size_t>(nv) * nv * batch_size),
+            ddq_dtau(static_cast<std::size_t>(nv) * nv * batch_size);
+        articulus::simd::aba_derivatives(
+            model, batch, ddq_dq.data(), ddq_dv.data(), ddq_dtau.data());
+        articulus::DerivativeWorkspace<T> scalar_derivatives(model);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            std::vector<T> q_lane(static_cast<std::size_t>(nq));
+            std::vector<T> v_lane(static_cast<std::size_t>(nv));
+            std::vector<T> tau_lane(static_cast<std::size_t>(nv));
+            std::vector<T> expected_ddq(static_cast<std::size_t>(nv) * nv);
+            std::vector<T> expected_ddv(static_cast<std::size_t>(nv) * nv);
+            std::vector<T> expected_ddtau(static_cast<std::size_t>(nv) * nv);
+            std::vector<articulus::SpatialForce<T>> external_lane(
+                static_cast<std::size_t>(model.num_bodies()));
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                q_lane[coordinate] = input.q_at(coordinate)[environment];
+            }
+            for (int coordinate = 0; coordinate < nv; ++coordinate) {
+                v_lane[coordinate] = input.v_at(coordinate)[environment];
+                tau_lane[coordinate] = input.tau_at(coordinate)[environment];
+            }
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                external_lane[body]
+                    = external[static_cast<std::size_t>(body) * batch_size + environment];
+            }
+            articulus::aba_derivatives(model, reference_workspace, scalar_derivatives,
+                q_lane.data(), v_lane.data(), tau_lane.data(), external_lane.data(),
+                expected_ddq.data(), expected_ddv.data(), expected_ddtau.data());
+            for (int entry = 0; entry < nv * nv; ++entry) {
+                expect_near(ddq_dq[static_cast<std::size_t>(entry) * batch_size + environment],
+                    expected_ddq[static_cast<std::size_t>(entry)], tolerance,
+                    "SIMD Batch ABA derivatives ddq_dq mismatch");
+                expect_near(ddq_dv[static_cast<std::size_t>(entry) * batch_size + environment],
+                    expected_ddv[static_cast<std::size_t>(entry)], tolerance,
+                    "SIMD Batch ABA derivatives ddq_dv mismatch");
+                expect_near(ddq_dtau[static_cast<std::size_t>(entry) * batch_size + environment],
+                    expected_ddtau[static_cast<std::size_t>(entry)], tolerance,
+                    "SIMD Batch ABA derivatives ddq_dtau mismatch");
             }
         }
 

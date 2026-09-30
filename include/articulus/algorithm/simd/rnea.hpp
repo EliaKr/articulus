@@ -121,28 +121,9 @@ namespace articulus::simd
         rnea(model, workspace, q, v, a, static_cast<const SpatialForce<T>*>(nullptr), tau);
     }
 
-    // clang-format off
-    /**
-     * @overload
-     * @brief `rnea` on a `Batch`: reads `q`, `v`, `a`, and the external wrenches from the batch's
-     * own packed storage.
-     */
-    // clang-format on
-    template <class T, int Width = native_width_v<T>>
-    void rnea(const Model<T>& model, Batch<T, Width>& batch)
-    {
-        rnea_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.a_data(),
-            batch.external_forces_data(), batch.tau_data());
-    }
-
-    // clang-format off
-    /**
-     * @overload
-     * @brief `rnea` on a `BatchView` over caller-owned state (no copy; `q`, `v`, `a`,).
-     */
-    // clang-format on
-    template <class T, int Width = native_width_v<T>>
-    void rnea(const Model<T>& model, BatchView<T, Width>& batch)
+    // Batch and BatchView overloads: q, v, a, and the external wrenches come from the batch's
+    // own packed storage (a Batch's own copy, or a BatchView's caller-owned state; no copy).
+    template <class T, class BatchType> void rnea(const Model<T>& model, BatchType& batch)
     {
         rnea_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.a_data(),
             batch.external_forces_data(), batch.tau_data());
