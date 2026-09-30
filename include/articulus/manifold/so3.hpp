@@ -146,8 +146,9 @@ namespace articulus
             const T x = axis.x;
             const T y = axis.y;
             const T z = axis.z;
-            const T sine = math::sin(angle);
-            const T cosine = math::cos(angle);
+            T sine;
+            T cosine;
+            math::sincos(angle, sine, cosine);
             const T one_minus_cosine = T(1) - cosine;
             return SO3(Mat3<T> {
                 cosine + x * x * one_minus_cosine,

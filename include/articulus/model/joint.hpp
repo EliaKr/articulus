@@ -62,7 +62,12 @@ namespace articulus
     {
         ARTICULUS_HD int nq() const { return 0; }
         ARTICULUS_HD int nv() const { return 0; }
-        ARTICULUS_HD SE3<T> pose(const T*) const { return SE3<T>::identity(); }
+
+        template <class P = T> ARTICULUS_HD SE3<P> pose(const P*) const
+        {
+            return SE3<P>::identity();
+        }
+
         ARTICULUS_HD SpatialMotion<T> motion(const T*) const { return { }; }
         ARTICULUS_HD SpatialMotion<T> motion_subspace(int) const { return { }; }
         ARTICULUS_HD void integrate(const T*, const T*, T, T*) const { }
@@ -110,9 +115,11 @@ namespace articulus
         ARTICULUS_HD int nq() const { return 1; }
         ARTICULUS_HD int nv() const { return 1; }
 
-        ARTICULUS_HD SE3<T> pose(const T* q) const
+        template <class P = T> ARTICULUS_HD SE3<P> pose(const P* q) const
         {
-            return { SO3<T>::from_unit_axis_angle(axis, q[0]), Vec3<T> { } };
+            return { SO3<P>::from_unit_axis_angle(
+                         Vec3<P> { P(axis.x), P(axis.y), P(axis.z) }, q[0]),
+                Vec3<P> { } };
         }
 
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
@@ -179,9 +186,11 @@ namespace articulus
         ARTICULUS_HD int nq() const { return 1; }
         ARTICULUS_HD int nv() const { return 1; }
 
-        ARTICULUS_HD SE3<T> pose(const T* q) const
+        template <class P = T> ARTICULUS_HD SE3<P> pose(const P* q) const
         {
-            return { SO3<T>::from_unit_axis_angle(axis, q[0]), Vec3<T> { } };
+            return { SO3<P>::from_unit_axis_angle(
+                         Vec3<P> { P(axis.x), P(axis.y), P(axis.z) }, q[0]),
+                Vec3<P> { } };
         }
 
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
@@ -233,7 +242,11 @@ namespace articulus
 
         ARTICULUS_HD int nq() const { return 1; }
         ARTICULUS_HD int nv() const { return 1; }
-        ARTICULUS_HD SE3<T> pose(const T* q) const { return { SO3<T>::identity(), axis * q[0] }; }
+
+        template <class P = T> ARTICULUS_HD SE3<P> pose(const P* q) const
+        {
+            return { SO3<P>::identity(), Vec3<P> { P(axis.x), P(axis.y), P(axis.z) } * q[0] };
+        }
 
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
         {
@@ -280,9 +293,9 @@ namespace articulus
         ARTICULUS_HD int nq() const { return 3; }
         ARTICULUS_HD int nv() const { return 3; }
 
-        ARTICULUS_HD SE3<T> pose(const T* q) const
+        template <class P = T> ARTICULUS_HD SE3<P> pose(const P* q) const
         {
-            return { SO3<T>::identity(), { q[0], q[1], q[2] } };
+            return { SO3<P>::identity(), { q[0], q[1], q[2] } };
         }
 
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
@@ -356,9 +369,11 @@ namespace articulus
         ARTICULUS_HD int nq() const { return 1; }
         ARTICULUS_HD int nv() const { return 1; }
 
-        ARTICULUS_HD SE3<T> pose(const T* q) const
+        template <class P = T> ARTICULUS_HD SE3<P> pose(const P* q) const
         {
-            return { SO3<T>::from_unit_axis_angle(axis, q[0]), axis * (pitch * q[0]) };
+            const Vec3<P> promoted_axis { P(axis.x), P(axis.y), P(axis.z) };
+            return { SO3<P>::from_unit_axis_angle(promoted_axis, q[0]),
+                promoted_axis * (P(pitch) * q[0]) };
         }
 
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
@@ -413,9 +428,10 @@ namespace articulus
         ARTICULUS_HD int nq() const { return 2; }
         ARTICULUS_HD int nv() const { return 2; }
 
-        ARTICULUS_HD SE3<T> pose(const T* q) const
+        template <class P = T> ARTICULUS_HD SE3<P> pose(const P* q) const
         {
-            return { SO3<T>::from_unit_axis_angle(axis, q[0]), axis * q[1] };
+            const Vec3<P> promoted_axis { P(axis.x), P(axis.y), P(axis.z) };
+            return { SO3<P>::from_unit_axis_angle(promoted_axis, q[0]), promoted_axis * q[1] };
         }
 
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
@@ -467,9 +483,9 @@ namespace articulus
         ARTICULUS_HD int nq() const { return 1; }
         ARTICULUS_HD int nv() const { return 1; }
 
-        ARTICULUS_HD SE3<T> pose(const T* q) const
+        template <class P = T> ARTICULUS_HD SE3<P> pose(const P* q) const
         {
-            return { SO3<T>(Mat3<T>::rotation_z(q[0])), Vec3<T> { } };
+            return { SO3<P>(Mat3<P>::rotation_z(q[0])), Vec3<P> { } };
         }
 
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
@@ -518,6 +534,11 @@ namespace articulus
         ARTICULUS_HD int nq() const { return 4; }
         ARTICULUS_HD int nv() const { return 3; }
 
+        // Not templated on the value type like the other joints' pose(): quaternion
+        // normalization branches on a condition (near-zero norm) that is a per-lane Mask, not a
+        // bool, for the SIMD backend, so it cannot share this scalar ternary; see
+        // simd::detail::packed_quaternion_normalized (simd/manifold.hpp), which selects per-lane
+        // instead of branching.
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
             return { SO3<T>(Quaternion<T> { q[0], q[1], q[2], q[3] }), Vec3<T> { } };
@@ -603,11 +624,14 @@ namespace articulus
         ARTICULUS_HD int nq() const { return 3; }
         ARTICULUS_HD int nv() const { return 3; }
 
-        ARTICULUS_HD SE3<T> pose(const T* q) const
+        template <class P = T> ARTICULUS_HD SE3<P> pose(const P* q) const
         {
-            const Mat3<T> canonical_rotation = Mat3<T>::rotation_z(q[0]);
-            return { SO3<T>(basis * canonical_rotation * basis.transpose()),
-                basis * Vec3<T> { q[1], q[2], T(0) } };
+            const Mat3<P> promoted_basis { P(basis.v[0]), P(basis.v[1]), P(basis.v[2]),
+                P(basis.v[3]), P(basis.v[4]), P(basis.v[5]), P(basis.v[6]), P(basis.v[7]),
+                P(basis.v[8]) };
+            const Mat3<P> canonical_rotation = Mat3<P>::rotation_z(q[0]);
+            return { SO3<P>(promoted_basis * canonical_rotation * promoted_basis.transpose()),
+                promoted_basis * Vec3<P> { q[1], q[2], P(0) } };
         }
 
         ARTICULUS_HD SpatialMotion<T> motion(const T* v) const
@@ -702,6 +726,7 @@ namespace articulus
         ARTICULUS_HD int nq() const { return 7; }
         ARTICULUS_HD int nv() const { return 6; }
 
+        // Not templated on the value type; see SO3Joint::pose above.
         ARTICULUS_HD SE3<T> pose(const T* q) const
         {
             return { SO3<T>(Quaternion<T> { q[0], q[1], q[2], q[3] }), { q[4], q[5], q[6] } };

@@ -70,4 +70,13 @@ namespace articulus::math
         return detail::adl_sqrt(value);
     }
 
+    // Scalar counterpart of simd::sincos (simd/pack.hpp), so formulas shared between the
+    // scalar and SIMD backends (e.g. SO3::from_unit_axis_angle, Mat3::rotation_z) can call one
+    // sincos overload regardless of T.
+    template <class T> ARTICULUS_HD ARTICULUS_FORCEINLINE void sincos(T value, T& sine, T& cosine)
+    {
+        sine = sin(value);
+        cosine = cos(value);
+    }
+
 } // namespace articulus::math

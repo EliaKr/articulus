@@ -63,8 +63,9 @@ namespace articulus
 
         ARTICULUS_HD static Mat3 rotation_z(T angle)
         {
-            const T c = math::cos(angle);
-            const T s = math::sin(angle);
+            T s;
+            T c;
+            math::sincos(angle, s, c);
             return { c, -s, T(0), s, c, T(0), T(0), T(0), T(1) };
         }
 

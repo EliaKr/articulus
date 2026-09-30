@@ -555,8 +555,10 @@ namespace articulus::math
         } else
 #endif
         {
-            sine = sin(value);
-            cosine = cos(value);
+            // Qualified: an unqualified call here would also find simd::sin/cos (the ADL
+            // forwarders below) via argument-dependent lookup, ambiguous with these two.
+            sine = math::sin(value);
+            cosine = math::cos(value);
         }
     }
 
@@ -579,3 +581,33 @@ namespace articulus::math
     }
 
 } // namespace articulus::math
+
+namespace articulus::simd
+{
+
+    // ADL-visible forwarders to math::sin/cos/sincos's Pack overloads just above. A formula
+    // shared with the scalar backend (e.g. SO3::from_unit_axis_angle, Mat3::rotation_z) calls
+    // math::sin/math::cos/math::sincos as a *qualified* name, so for a template parsed before
+    // this header exists (anything outside algorithm/simd/*), the candidate set for that
+    // qualified call is fixed to what was visible at that earlier point and never sees the Pack
+    // overloads above. Its generic fallback (math::detail::adl_sin/adl_cos, math::sincos's own
+    // body) calls sin/cos *unqualified*, which is argument-dependent lookup and so is resolved
+    // at instantiation time against Pack's own namespace (this one) instead - these forwarders
+    // are what that lookup finds for a Pack<T, Width> argument, regardless of include order.
+    template <class T, int Width> Pack<T, Width> sin(const Pack<T, Width>& value)
+    {
+        return math::sin(value);
+    }
+
+    template <class T, int Width> Pack<T, Width> cos(const Pack<T, Width>& value)
+    {
+        return math::cos(value);
+    }
+
+    template <class T, int Width>
+    void sincos(const Pack<T, Width>& value, Pack<T, Width>& sine, Pack<T, Width>& cosine)
+    {
+        math::sincos(value, sine, cosine);
+    }
+
+} // namespace articulus::simd

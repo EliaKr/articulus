@@ -42,85 +42,29 @@ namespace articulus::simd::detail
         return { P(axis.x) * angle, P(axis.y) * angle, P(axis.z) * angle };
     }
 
-    template <class T, int Width>
-    SO3<SimdPack<T, Width>> pack_axis_angle(const Vec3<T>& axis, SimdPack<T, Width> angle)
-    {
-        using P = SimdPack<T, Width>;
-        const P x(axis.x);
-        const P y(axis.y);
-        const P z(axis.z);
-        P sine;
-        P cosine;
-        math::sincos(angle, sine, cosine);
-        const P one_minus_cosine = P(T(1)) - cosine;
-        return SO3<P>(Mat3<P> {
-            cosine + x * x * one_minus_cosine,
-            x * y * one_minus_cosine - z * sine,
-            x * z * one_minus_cosine + y * sine,
-            y * x * one_minus_cosine + z * sine,
-            cosine + y * y * one_minus_cosine,
-            y * z * one_minus_cosine - x * sine,
-            z * x * one_minus_cosine - y * sine,
-            z * y * one_minus_cosine + x * sine,
-            cosine + z * z * one_minus_cosine,
-        });
-    }
-
-    template <class T, int Width> SO3<SimdPack<T, Width>> pack_rotation_z(SimdPack<T, Width> angle)
-    {
-        using P = SimdPack<T, Width>;
-        P sine;
-        P cosine;
-        math::sincos(angle, sine, cosine);
-        return SO3<P>(
-            Mat3<P> { cosine, -sine, P(T(0)), sine, cosine, P(T(0)), P(T(0)), P(T(0)), P(T(1)) });
-    }
-
+    // Every joint's pose(q) formula lives once, as a template on the value type (model/joint.hpp),
+    // shared between the scalar (P = T) and SIMD (P = Pack<T, Width>) backends; see
+    // simd::sin/cos/sincos (simd/pack.hpp) for how the SO3::from_unit_axis_angle/Mat3::rotation_z
+    // formulas it calls resolve to the Pack-specialized (SLEEF, when available) trig for P.
+    // The two quaternion joints are the exception: their pose() is not templated (see the
+    // comment on SO3Joint::pose, model/joint.hpp), so they still get their SIMD-specific,
+    // per-lane-select quaternion normalization here instead.
     template <class T, int Width, class Joint>
     SE3<SimdPack<T, Width>> packed_joint_pose(const Joint& joint, const SimdPack<T, Width>* q)
     {
         using P = SimdPack<T, Width>;
-        using PackedVec3 = Vec3<P>;
-
-        if constexpr (std::is_same_v<Joint, FixedJoint<T>>) {
+        if constexpr (std::is_same_v<Joint, SO3Joint<T>>) {
             (void)joint;
-            (void)q;
-            return SE3<P>::identity();
-        } else if constexpr (std::is_same_v<Joint, RevoluteJoint<T>>
-            || std::is_same_v<Joint, ContinuousRotationJoint<T>>) {
-            return { pack_axis_angle<T, Width>(joint.axis, q[0]), PackedVec3 { } };
-        } else if constexpr (std::is_same_v<Joint, PrismaticJoint<T>>) {
-            return { SO3<P>::identity(),
-                PackedVec3 {
-                    P(joint.axis.x) * q[0], P(joint.axis.y) * q[0], P(joint.axis.z) * q[0] } };
-        } else if constexpr (std::is_same_v<Joint, Translation3Joint<T>>) {
-            return { SO3<P>::identity(), PackedVec3 { q[0], q[1], q[2] } };
-        } else if constexpr (std::is_same_v<Joint, ScrewJoint<T>>) {
-            return { pack_axis_angle<T, Width>(joint.axis, q[0]),
-                PackedVec3 { P(joint.axis.x) * (P(joint.pitch) * q[0]),
-                    P(joint.axis.y) * (P(joint.pitch) * q[0]),
-                    P(joint.axis.z) * (P(joint.pitch) * q[0]) } };
-        } else if constexpr (std::is_same_v<Joint, CylindricalJoint<T>>) {
-            return { pack_axis_angle<T, Width>(joint.axis, q[0]),
-                PackedVec3 {
-                    P(joint.axis.x) * q[1], P(joint.axis.y) * q[1], P(joint.axis.z) * q[1] } };
-        } else if constexpr (std::is_same_v<Joint, SO2Joint<T>>) {
-            return { pack_rotation_z<T, Width>(q[0]), PackedVec3 { } };
-        } else if constexpr (std::is_same_v<Joint, SO3Joint<T>>) {
             return { SO3<P>(packed_quaternion_matrix(
                          PackedQuaternion<T, Width> { q[0], q[1], q[2], q[3] })),
-                PackedVec3 { } };
-        } else if constexpr (std::is_same_v<Joint, SE2Joint<T>>) {
-            const Mat3<P> basis = pack_matrix<T, Width>(joint.basis);
-            const Mat3<P> canonical_rotation = pack_rotation_z<T, Width>(q[0]).matrix();
-            return { SO3<P>(basis * canonical_rotation * basis.transpose()),
-                basis * PackedVec3 { q[1], q[2], P(T(0)) } };
+                Vec3<P> { } };
         } else if constexpr (std::is_same_v<Joint, SE3Joint<T>>) {
+            (void)joint;
             return { SO3<P>(packed_quaternion_matrix(
                          PackedQuaternion<T, Width> { q[0], q[1], q[2], q[3] })),
-                PackedVec3 { q[4], q[5], q[6] } };
+                Vec3<P> { q[4], q[5], q[6] } };
         } else {
-            static_assert(std::is_same_v<Joint, FixedJoint<T>>, "Unhandled SIMD FK joint");
+            return joint.pose(q);
         }
     }
 
