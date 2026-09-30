@@ -218,6 +218,7 @@ namespace articulus::cuda
             d_joint_info_ = detail::allocate<JointInfoView<T>>(njoints_);
             const articulus::detail::SubtreeColumns subtree
                 = articulus::detail::build_subtree_columns(model);
+            subtree_total_ = subtree.offset.back();
             const std::size_t ancestor_total
                 = static_cast<std::size_t>(host.ancestor_column_offset[njoints_]);
             d_ancestor_column_offset_ = detail::allocate<std::int32_t>(njoints_ + 1);
@@ -317,6 +318,10 @@ namespace articulus::cuda
         const DeviceModel* tree_model() const { return tree_.get(); }
         // Host copy of the model's layout sizes (Batch allocates the cluster scratch from them).
         int mimic_tree_nv() const { return tree_nv_; }
+        // Total subtree-column count (last entry of the CSR offset array uploaded as
+        // subtree_column_offset): computed host-side in the constructor, so Batch's lazy Minv
+        // scratch allocation can read it directly instead of a device round trip.
+        int subtree_column_total() const { return subtree_total_; }
         const std::vector<FrameModelView<T>>& host_frames() const { return host_frames_; }
 
     private:
@@ -405,6 +410,7 @@ namespace articulus::cuda
         MimicLayout<T> layout_ { };
         std::unique_ptr<DeviceModel> tree_;
         int tree_nv_ { };
+        int subtree_total_ { };
         int njoints_ { };
         int nframes_ { };
         std::vector<FrameModelView<T>> host_frames_;
@@ -1393,10 +1399,9 @@ namespace articulus::cuda
             const std::size_t batch = static_cast<std::size_t>(batch_size_);
             const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
             const std::size_t nv = static_cast<std::size_t>(model_.nv);
-            std::int32_t subtree_total = 0;
-            detail::check(cudaMemcpy(&subtree_total, model_.subtree_column_offset + model_.njoints,
-                              sizeof(std::int32_t), cudaMemcpyDeviceToHost),
-                "cudaMemcpy subtree size D2H");
+            // Host-derived: DeviceModel already computed this building the CSR table it uploaded
+            // as subtree_column_offset, so this avoids a synchronous device round trip here.
+            const int subtree_total = model_owner_->subtree_column_total();
             world_transform_ = detail::allocate_zeroed<SpatialTransform<T>>(bodies * batch);
             world_subspace_ = detail::allocate_zeroed<SpatialMotion<T>>(nv * batch);
             subtree_force_ = detail::allocate_zeroed<SpatialForce<T>>(
