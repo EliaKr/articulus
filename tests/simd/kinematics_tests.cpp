@@ -58,6 +58,98 @@ namespace articulus_test::simd_kinematics
                 T(0.3) * scale } };
     }
 
+    // Screw, cylindrical, and translation3 joints have no coverage elsewhere in the SIMD test
+    // suite (unlike revolute/prismatic/so2/so3/se2/se3, which make_test_model above already
+    // exercises): their pose() shares algorithm/simd/detail/kinematics.hpp's packed_joint_pose
+    // dispatcher with the scalar backend (model/joint.hpp), so a bug in that shared formula, or
+    // in how it resolves Pack-typed trig (see simd::sin/cos/sincos, simd/pack.hpp), would
+    // otherwise go undetected for these three joint types.
+    template <class T> articulus::Model<T> make_screw_cylindrical_model()
+    {
+        articulus::Model<T> model;
+        model.add_root();
+        int parent = 0;
+        parent = model.add_body("screw", parent,
+            articulus::JointModel<T>::screw(
+                articulus::Vec3<T> { T(0.3), T(0.5), T(0.81) }.normalized(), T(0.12)),
+            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.1))),
+                { T(0.2), T(0.1), T(-0.05) } },
+            make_test_inertia<T>(T(1)));
+        parent = model.add_body("cylindrical", parent,
+            articulus::JointModel<T>::cylindrical(
+                articulus::Vec3<T> { T(-0.4), T(0.6), T(0.69) }.normalized()),
+            { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(T(-0.15))),
+                { T(0.4), T(-0.1), T(0.2) } },
+            make_test_inertia<T>(T(1.2)));
+        parent = model.add_body("translation3", parent, articulus::JointModel<T>::translation3(),
+            { articulus::SO3<T>(articulus::Mat3<T>::rotation_z(T(0.2))),
+                { T(-0.1), T(0.3), T(0.15) } },
+            make_test_inertia<T>(T(0.8)));
+        model.add_frame("tool", parent,
+            { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(T(-0.35))),
+                { T(-0.15), T(0.25), T(0.1) } });
+        return model;
+    }
+
+    template <class T, int Width> void test_screw_cylindrical_translation_fk()
+    {
+        const articulus::Model<T> model = make_screw_cylindrical_model<T>();
+        constexpr int batch_size = 2 * Width + 1;
+        const int nq = model.nq();
+
+        std::vector<T> q(static_cast<std::size_t>(nq) * batch_size);
+        articulus::Workspace<T> reference_workspace(model);
+        std::vector<articulus::SE3<T>> expected_bodies(
+            static_cast<std::size_t>(model.num_bodies()) * batch_size);
+        std::vector<articulus::SE3<T>> expected_frames(
+            static_cast<std::size_t>(model.num_frames()) * batch_size);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            std::vector<T> q_lane(static_cast<std::size_t>(nq));
+            const T scale = T(environment + 1);
+            q_lane[0] = T(0.15) * scale; // screw angle
+            q_lane[1] = T(0.2) * scale; // cylindrical angle
+            q_lane[2] = T(-0.1) * scale; // cylindrical translation
+            q_lane[3] = T(0.05) * scale; // translation3 x
+            q_lane[4] = T(-0.08) * scale; // translation3 y
+            q_lane[5] = T(0.03) * scale; // translation3 z
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                q[static_cast<std::size_t>(coordinate) * batch_size + environment]
+                    = q_lane[coordinate];
+            }
+            std::vector<articulus::SE3<T>> body_poses(static_cast<std::size_t>(model.num_bodies()));
+            std::vector<articulus::SE3<T>> frame_poses(
+                static_cast<std::size_t>(model.num_frames()));
+            articulus::forward_frame_kinematics(
+                model, reference_workspace, q_lane.data(), body_poses.data(), frame_poses.data());
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                expected_bodies[static_cast<std::size_t>(body) * batch_size + environment]
+                    = body_poses[body];
+            }
+            for (int frame = 0; frame < model.num_frames(); ++frame) {
+                expected_frames[static_cast<std::size_t>(frame) * batch_size + environment]
+                    = frame_poses[frame];
+            }
+        }
+
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
+        std::vector<articulus::SE3<T>> actual_bodies(
+            static_cast<std::size_t>(model.num_bodies()) * batch_size);
+        std::vector<articulus::SE3<T>> actual_frames(
+            static_cast<std::size_t>(model.num_frames()) * batch_size);
+        articulus::simd::forward_frame_kinematics(
+            model, workspace, q.data(), actual_bodies.data(), actual_frames.data());
+
+        const T tolerance = std::is_same_v<T, float> ? T(5e-5) : T(2e-12);
+        for (std::size_t index = 0; index < actual_bodies.size(); ++index) {
+            expect_pose_near(actual_bodies[index], expected_bodies[index], tolerance,
+                "SIMD screw/cylindrical/translation3 FK body pose mismatch");
+        }
+        for (std::size_t index = 0; index < actual_frames.size(); ++index) {
+            expect_pose_near(actual_frames[index], expected_frames[index], tolerance,
+                "SIMD screw/cylindrical/translation3 FK frame pose mismatch");
+        }
+    }
+
     template <class T> articulus::Model<T> make_free_floating_model()
     {
         articulus::Model<T> model;
@@ -683,6 +775,9 @@ namespace articulus_test::simd_kinematics
         test_world_reference_frame<float, articulus::simd::native_width_v<float>>();
         test_world_reference_frame<float, 1>();
         test_world_reference_frame<double, articulus::simd::native_width_v<double>>();
+        test_screw_cylindrical_translation_fk<float, articulus::simd::native_width_v<float>>();
+        test_screw_cylindrical_translation_fk<float, 1>();
+        test_screw_cylindrical_translation_fk<double, articulus::simd::native_width_v<double>>();
     }
 
 } // namespace articulus_test::simd_kinematics
