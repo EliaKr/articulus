@@ -198,7 +198,10 @@ timing; Bard's `update_kinematics()` and all transfers/conversions are also
 outside the timed regions. `--floating-base` enables the same floating-base
 model in both libraries, `--threads` controls Articulus SIMD workers, and
 `--torch-threads` controls Bard's CPU PyTorch thread count. CUDA rows use
-automatic Articulus launch selection and keep results on the device.
+automatic Articulus launch selection and keep results on the device. With
+`--backend all`, each row also performs an untimed checksum/max-difference
+check against Bard; the Jacobian's spatial-row ordering is normalized before
+comparison.
 
 The dependency resolver defaults to `AUTO`. It searches for installed CMake
 packages and accepts only static TinyXML2, Boost, Pinocchio, and SLEEF targets

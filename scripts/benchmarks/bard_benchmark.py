@@ -188,6 +188,69 @@ def time_operation(
     return 1.0e6 * (time.perf_counter() - start) / iterations
 
 
+def bard_output(operation: str, output) -> np.ndarray:
+    """Convert Bard's batch-first result to Articulus' batch-last convention."""
+    result = output.detach().cpu().numpy()
+    if operation == "Jacobian":
+        # Bard uses [linear; angular] spatial rows, while Articulus uses [angular; linear].
+        return np.transpose(result[:, [3, 4, 5, 0, 1, 2], :], (1, 2, 0))
+    if operation in ("RNEA", "ABA"):
+        return np.transpose(result, (1, 0))
+    if operation == "CRBA":
+        return np.transpose(result, (1, 2, 0))
+    raise ValueError(f"unknown operation: {operation}")
+
+
+def checksum(array: np.ndarray) -> float:
+    return float(np.sum(np.asarray(array, dtype=np.float64), dtype=np.float64))
+
+
+def compare_outputs(
+    model_name: str,
+    backend: str,
+    device: str,
+    precision: str,
+    robots: int,
+    operation: str,
+    bard_result: np.ndarray | None,
+    articulus_result: np.ndarray,
+) -> None:
+    actual = np.asarray(articulus_result)
+    actual_checksum = checksum(actual)
+    if bard_result is None:
+        print(
+            "CHECK "
+            f"model={model_name} backend={backend} device={device} precision={precision} "
+            f"robots={robots} operation={operation} checksum={actual_checksum:.9g}"
+        )
+        return
+
+    expected = np.asarray(bard_result)
+    if expected.shape != actual.shape:
+        raise RuntimeError(
+            f"{model_name} {operation}: Bard shape {expected.shape} differs from "
+            f"Articulus shape {actual.shape}"
+        )
+    difference = float(np.max(np.abs(expected.astype(np.float64) - actual.astype(np.float64))))
+    if precision == "float":
+        matches = np.allclose(expected, actual, rtol=2.0e-4, atol=2.0e-3)
+    else:
+        matches = np.allclose(expected, actual, rtol=1.0e-8, atol=1.0e-9)
+    status = "ok" if matches else "mismatch"
+    print(
+        "CHECK "
+        f"model={model_name} backend={backend} device={device} precision={precision} "
+        f"robots={robots} operation={operation} "
+        f"bard_checksum={checksum(expected):.9g} articulus_checksum={actual_checksum:.9g} "
+        f"max_abs_diff={difference:.9g} status={status}"
+    )
+    if not matches:
+        raise RuntimeError(
+            f"{model_name} {operation}: Bard and Articulus results differ "
+            f"(max_abs_diff={difference:g})"
+        )
+
+
 def print_result(
     model: str,
     backend: str,
@@ -216,7 +279,7 @@ def run_bard(
     path: Path,
     precision: str,
     device: str,
-) -> None:
+) -> dict[int, dict[str, np.ndarray]]:
     dtype, np_dtype = precision_types(torch, precision)
     articulus_model = articulus.load_urdf(
         str(path),
@@ -235,6 +298,7 @@ def run_bard(
             f"{model_name}: Bard dimensions ({model.nq}, {model.nv}) differ from "
             f"Articulus ({articulus_model.nq}, {articulus_model.nv})"
         )
+    results = {}
     with torch.inference_mode():
         for robots in args.robots:
             states = make_states(articulus, articulus_model, robots, np_dtype, args.seed, torch)
@@ -253,6 +317,7 @@ def run_bard(
                 "ABA": lambda: bard.aba(model, data, states.tau_batch),
                 "CRBA": lambda: bard.crba(model, data),
             }
+            results[robots] = {}
             for operation in OPERATIONS:
                 prepare(operation in ("RNEA", "ABA"))
                 elapsed = time_operation(
@@ -272,10 +337,19 @@ def run_bard(
                     operation,
                     elapsed,
                 )
+                prepare(operation in ("RNEA", "ABA"))
+                results[robots][operation] = bard_output(operation, operations[operation]())
+    return results
 
 
 def run_articulus_simd(
-    args, torch, articulus, model_name: str, path: Path, precision: str
+    args,
+    torch,
+    articulus,
+    model_name: str,
+    path: Path,
+    precision: str,
+    bard_results: dict[int, dict[str, np.ndarray]] | None,
 ) -> None:
     _, np_dtype = precision_types(torch, precision)
     model64 = articulus.load_urdf(
@@ -314,10 +388,27 @@ def run_articulus_simd(
                 operation,
                 elapsed,
             )
+            result = operations[operation]()
+            compare_outputs(
+                model_name,
+                "Articulus-SIMD",
+                "cpu",
+                precision,
+                robots,
+                operation,
+                None if bard_results is None else bard_results[robots][operation],
+                result,
+            )
 
 
 def run_articulus_cuda(
-    args, torch, articulus, model_name: str, path: Path, precision: str
+    args,
+    torch,
+    articulus,
+    model_name: str,
+    path: Path,
+    precision: str,
+    bard_results: dict[int, dict[str, np.ndarray]] | None,
 ) -> None:
     if articulus.cuda is None or not articulus.cuda.is_available():
         return
@@ -349,6 +440,11 @@ def run_articulus_cuda(
             "CRBA": lambda: articulus.cuda.crba(batch, download=False),
         }
         for operation in OPERATIONS:
+            if operation == "ABA":
+                # RNEA writes its torque result into the CUDA batch. Restore the independent ABA
+                # input before timing so operation order cannot affect either timing or checks.
+                batch.upload(tau=states.tau_soa)
+                articulus.cuda.synchronize()
             elapsed = time_operation(
                 operations[operation],
                 args.warmup,
@@ -365,6 +461,27 @@ def run_articulus_cuda(
                 model.nv,
                 operation,
                 elapsed,
+            )
+            if operation == "ABA":
+                batch.upload(tau=states.tau_soa)
+                articulus.cuda.synchronize()
+            if operation == "Jacobian":
+                result = articulus.cuda.frame_jacobian(batch, frame)
+            elif operation == "RNEA":
+                result = articulus.cuda.rnea(batch)
+            elif operation == "ABA":
+                result = articulus.cuda.aba(batch)
+            else:
+                result = articulus.cuda.crba(batch)
+            compare_outputs(
+                model_name,
+                "Articulus-CUDA",
+                "cuda",
+                precision,
+                robots,
+                operation,
+                None if bard_results is None else bard_results[robots][operation],
+                result,
             )
 
 
@@ -386,14 +503,29 @@ def main() -> None:
         for precision in requested_precisions(args.precision):
             if "bard" in backends:
                 if args.device in ("cpu", "both"):
-                    run_bard(args, torch, bard, articulus, model_name, path, precision, "cpu")
+                    bard_results = run_bard(
+                        args, torch, bard, articulus, model_name, path, precision, "cpu"
+                    )
+                else:
+                    bard_results = None
                 if args.device in ("cuda", "both") and torch.cuda.is_available():
-                    run_bard(args, torch, bard, articulus, model_name, path, precision, "cuda")
+                    cuda_bard_results = run_bard(
+                        args, torch, bard, articulus, model_name, path, precision, "cuda"
+                    )
+                else:
+                    cuda_bard_results = None
+            else:
+                bard_results = None
+                cuda_bard_results = None
             if "articulus" in backends:
                 if args.device in ("cpu", "both"):
-                    run_articulus_simd(args, torch, articulus, model_name, path, precision)
+                    run_articulus_simd(
+                        args, torch, articulus, model_name, path, precision, bard_results
+                    )
                 if args.device in ("cuda", "both"):
-                    run_articulus_cuda(args, torch, articulus, model_name, path, precision)
+                    run_articulus_cuda(
+                        args, torch, articulus, model_name, path, precision, cuda_bard_results
+                    )
 
 
 if __name__ == "__main__":

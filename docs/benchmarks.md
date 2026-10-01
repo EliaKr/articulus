@@ -33,7 +33,9 @@ RNEA, ABA, and CRBA. Bard's `update_kinematics()` and all NumPy/Torch and
 host/device layout conversions are performed before timing; each timed region
 contains one algorithm call and does not download outputs. Bard does not support
 the mimic joints present in the Panda and Talos assets, so those models are
-intentionally excluded.
+intentionally excluded. With both backends enabled, the script also performs
+untimed checksum and maximum-difference checks, including the necessary
+linear/angular Jacobian row-order conversion.
 
 The main report tables are produced by two scripts (see "Reproducing" at the end),
 run with the scripts' own defaults:
