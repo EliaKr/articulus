@@ -1,6 +1,7 @@
 #include <articulus/articulus.hpp>
 
 #include <articulus/algorithm/aba_derivatives.hpp>
+#include <articulus/algorithm/crba_jvp.hpp>
 #include <articulus/algorithm/mass_matrix_inverse.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
@@ -1279,6 +1280,60 @@ namespace articulus_test::property_algorithm
         }
     }
 
+    // crba_jvp() computes M(q).x directly; cross-check against two
+    // independent EXACT (not finite-difference) oracles, since M is linear
+    // in x so there is no approximation to tolerate: crba()'s own assembled
+    // matrix times x, and RNEA's affinity in its acceleration argument
+    // (M(q)e = rnea(q, 0, e) - rnea(q, 0, 0)).
+    void test_crba_jvp()
+    {
+        using T = double;
+        Random random(0x3d2f9b17ULL);
+
+        const auto check = [&](const articulus::Model<T>& model) {
+            const int nv = model.nv();
+            const int nq = model.nq();
+            std::vector<T> q(static_cast<std::size_t>(nq));
+            articulus::random_configuration(model, random.generator, q.data());
+            std::vector<T> x(static_cast<std::size_t>(nv));
+            for (auto& value : x) {
+                value = random.uniform(-1.0, 1.0);
+            }
+
+            articulus::Workspace<T> workspace(model);
+            articulus::JvpWorkspace<T> jvp(model);
+            std::vector<T> Mx(static_cast<std::size_t>(nv));
+            articulus::crba_jvp(model, workspace, jvp, q.data(), x.data(), Mx.data());
+
+            std::vector<T> M(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
+            articulus::crba(model, workspace, q.data(), M.data());
+            for (int row = 0; row < nv; ++row) {
+                T expected { };
+                for (int column = 0; column < nv; ++column) {
+                    expected += M[static_cast<std::size_t>(row) * static_cast<std::size_t>(nv)
+                                    + static_cast<std::size_t>(column)]
+                        * x[static_cast<std::size_t>(column)];
+                }
+                expect_near(Mx[static_cast<std::size_t>(row)], expected, T(1e-9),
+                    "crba_jvp vs crba() matrix-vector product");
+            }
+
+            std::vector<T> zero(static_cast<std::size_t>(nv), T(0));
+            std::vector<T> tau_x(static_cast<std::size_t>(nv));
+            std::vector<T> tau_zero(static_cast<std::size_t>(nv));
+            articulus::rnea(model, workspace, q.data(), zero.data(), x.data(), tau_x.data());
+            articulus::rnea(model, workspace, q.data(), zero.data(), zero.data(), tau_zero.data());
+            for (int row = 0; row < nv; ++row) {
+                const std::size_t r = static_cast<std::size_t>(row);
+                expect_near(Mx[r], tau_x[r] - tau_zero[r], T(1e-9),
+                    "crba_jvp vs RNEA affinity in acceleration");
+            }
+        };
+
+        check(make_scalar_chain());
+        check(make_jvp_test_model());
+    }
+
     void run()
     {
         test_model_algorithms_and_edges();
@@ -1286,6 +1341,7 @@ namespace articulus_test::property_algorithm
         test_aba_derivatives_float_wide_chain();
         test_inverse_failure_policy();
         test_rnea_jvp();
+        test_crba_jvp();
     }
 
 } // namespace articulus_test::property_algorithm

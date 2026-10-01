@@ -2,6 +2,7 @@
 #include "benchmark_common.hpp"
 
 #include <articulus/algorithm/crba.hpp>
+#include <articulus/algorithm/crba_jvp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/simd.hpp>
@@ -132,6 +133,46 @@ namespace
                   << full_time / jvp_time
                   << "x, max |rnea_jvp - (full+matvec)| = " << std::scientific << max_difference
                   << std::defaultfloat << '\n';
+
+        // crba_jvp(): M(q).x directly, without assembling M -- the same
+        // comparison as above, specialized to the (dq=0, dv=0, da=x)
+        // direction RNEA is affine in.
+        articulus::JvpWorkspace<T> crba_jvp_workspace(model);
+        std::vector<T> Mx_jvp(static_cast<std::size_t>(nv));
+        const double crba_jvp_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::crba_jvp(
+                    model, workspace, crba_jvp_workspace, q.data(), da.data(), Mx_jvp.data());
+                return static_cast<double>(Mx_jvp.empty() ? T(0) : Mx_jvp[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(Mx_jvp);
+        articulus::benchmarks::print_result(
+            "CPU", 1, "compute", "CRBA-jvp", crba_jvp_time, checksum);
+
+        std::vector<T> Mx_full(static_cast<std::size_t>(nv));
+        const double crba_full_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::crba(model, workspace, q.data(), M.data());
+                simd_matvec(M.data(), da.data(), Mx_full.data(), nv);
+                return static_cast<double>(Mx_full.empty() ? T(0) : Mx_full[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(Mx_full);
+        articulus::benchmarks::print_result(
+            "CPU", 1, "compute", "CRBA+matvec", crba_full_time, checksum);
+
+        double crba_max_difference = 0.0;
+        for (int i = 0; i < nv; ++i) {
+            const double difference
+                = std::abs(static_cast<double>(Mx_jvp[static_cast<std::size_t>(i)])
+                    - static_cast<double>(Mx_full[static_cast<std::size_t>(i)]));
+            crba_max_difference = std::max(crba_max_difference, difference);
+        }
+        std::cout << "  speed-up (CRBA+matvec / crba_jvp) = " << std::fixed << std::setprecision(2)
+                  << crba_full_time / crba_jvp_time
+                  << "x, max |crba_jvp - (CRBA+matvec)| = " << std::scientific
+                  << crba_max_difference << std::defaultfloat << '\n';
     }
 
     template <class T> void run_arm_precision(const BenchmarkOptions& options)
