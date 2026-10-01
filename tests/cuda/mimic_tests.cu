@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/batched_external_forces.hpp"
 using articulus_test::expect_near;
 
 namespace
@@ -78,8 +79,7 @@ namespace
         articulus::Workspace<T> workspace(model);
         articulus::DerivativeWorkspace<T> derivatives(model);
         articulus::BatchState<T> state(model, batch_size);
-        std::vector<articulus::SpatialForce<T>> external(
-            static_cast<std::size_t>(bodies) * batch_size);
+        std::vector<T> external(static_cast<std::size_t>(6) * bodies * batch_size);
 
         std::vector<articulus::SE3<T>> e_pose(static_cast<std::size_t>(bodies) * batch_size);
         std::vector<T> e_jacobian(static_cast<std::size_t>(6) * nv * batch_size);
@@ -109,8 +109,8 @@ namespace
             external_env[static_cast<std::size_t>(bodies - 1)]
                 = { { T(0.3), T(-0.2), T(0.1) }, { T(1.0), T(0.5), T(-0.7) } };
             for (int body = 0; body < bodies; ++body) {
-                external[static_cast<std::size_t>(body) * batch_size + environment]
-                    = external_env[static_cast<std::size_t>(body)];
+                articulus_test::set_batched_external_force(external, body, batch_size, environment,
+                    external_env[static_cast<std::size_t>(body)]);
             }
 
             std::vector<articulus::SE3<T>> pose(static_cast<std::size_t>(bodies));

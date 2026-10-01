@@ -14,7 +14,7 @@ namespace articulus::cuda
 
         template <class T>
         __global__ void aba_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q,
-            const T* v, const T* tau, const SpatialForce<T>* external_forces, T* a)
+            const T* v, const T* tau, const T* external_forces, T* a)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -35,7 +35,7 @@ namespace articulus::cuda
         // kernel keeps its register budget.
         template <class T>
         __global__ void aba_mimic_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
-            const T* q, const T* v, const T* tau, const SpatialForce<T>* external_forces, T* a)
+            const T* q, const T* v, const T* tau, const T* external_forces, T* a)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {

@@ -197,17 +197,7 @@ namespace articulus_py
                     "upload_external_forces",
                     [](B& b, const In3<T>& forces, bool release_gil) {
                         run_native(b.mutex, release_gil, [&] {
-                            std::vector<articulus::SpatialForce<T>> values(b.bodies() * b.robots());
-                            const T* in = forces.data();
-                            for (std::size_t body = 0; body < b.bodies(); ++body) {
-                                for (std::size_t robot = 0; robot < b.robots(); ++robot) {
-                                    const auto at = [&](std::size_t k) {
-                                        return in[(body * 6 + k) * b.robots() + robot];
-                                    };
-                                    values[body * b.robots() + robot]
-                                        = { { at(0), at(1), at(2) }, { at(3), at(4), at(5) } };
-                                }
-                            }
+                            std::vector<T> values(forces.data(), forces.data() + forces.size());
                             b.batch.upload_external_forces(values);
                         });
                     },

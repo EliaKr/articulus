@@ -643,8 +643,8 @@ namespace articulus::cuda
             }
             other.ensure_external_force_storage();
             detail::check(cudaMemcpyAsync(other.external_forces_, external_forces_,
-                              static_cast<std::size_t>(model_.njoints) * batch_size_
-                                  * sizeof(SpatialForce<T>),
+                              static_cast<std::size_t>(6) * model_.njoints * batch_size_
+                                  * sizeof(T),
                               cudaMemcpyDeviceToDevice, stream),
                 "cudaMemcpyAsync external forces D2D");
         }
@@ -670,12 +670,14 @@ namespace articulus::cuda
         T* tau_data() { return tau_; }
         const T* tau_data() const { return tau_; }
 
-        // Forces are body-major with environment-fastest storage:
-        // forces[body * batch_size + environment]. They are expressed in the
+        // Forces use body/component/environment-fastest storage:
+        // forces[(body * 6 + component) * batch_size + environment]. Components
+        // are torque x/y/z followed by force x/y/z. They are expressed in the
         // corresponding body frame, including the root at body zero.
-        void upload_external_forces(const std::vector<SpatialForce<T>>& forces)
+        void upload_external_forces(const std::vector<T>& forces)
         {
-            const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
+            const std::size_t count
+                = static_cast<std::size_t>(6) * model_.njoints * batch_size_;
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (forces.size() != count) {
                 throw std::invalid_argument("CUDA external-force input has an incorrect size");
@@ -1078,7 +1080,7 @@ namespace articulus::cuda
         T* articulated_D_inverse_scalar_ { };
         T* articulated_u_ { };
         SpatialInertia<T>* crba_composite_inertia_ { };
-        SpatialForce<T>* external_forces_ { };
+        T* external_forces_ { };
         bool has_external_forces_ { false };
         SE3<T>* frame_pose_ { };
         SpatialMotion<T>* joint_jacobian_ { };
@@ -1182,12 +1184,12 @@ namespace articulus::cuda
         void ensure_external_force_storage()
         {
             if (external_forces_ == nullptr) {
-                external_forces_ = detail::allocate<SpatialForce<T>>(
-                    static_cast<std::size_t>(model_.njoints) * batch_size_);
+                external_forces_ = detail::allocate<T>(
+                    static_cast<std::size_t>(6) * model_.njoints * batch_size_);
             }
         }
 
-        const SpatialForce<T>* external_forces_device() const
+        const T* external_forces_device() const
         {
             return has_external_forces_ ? external_forces_ : nullptr;
         }

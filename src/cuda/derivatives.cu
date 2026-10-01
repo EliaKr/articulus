@@ -88,7 +88,7 @@ namespace articulus::cuda
 
         template <class T>
         __global__ void rnea_derivatives_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
-            const T* q, const T* v, const T* a, const SpatialForce<T>* external_forces, T* dtau_dq,
+            const T* q, const T* v, const T* a, const T* external_forces, T* dtau_dq,
             T* dtau_dv)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
@@ -153,7 +153,7 @@ namespace articulus::cuda
 
         template <class T>
         __global__ void aba_derivatives_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
-            const T* q, const T* v, const T* tau, const SpatialForce<T>* external_forces, T* a,
+            const T* q, const T* v, const T* tau, const T* external_forces, T* a,
             T* dtau_dq, T* dtau_dv, T* ddq_dq, T* ddq_dv, T* ddq_dtau)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);

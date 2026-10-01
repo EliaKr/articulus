@@ -14,7 +14,7 @@ namespace articulus::cuda
 
         template <class T>
         __global__ void rnea_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q,
-            const T* v, const T* a, const SpatialForce<T>* external_forces, T* tau)
+            const T* v, const T* a, const T* external_forces, T* tau)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -33,7 +33,7 @@ namespace articulus::cuda
         // plain kernel keeps its register budget (mirrors aba_kernel/aba_mimic_kernel).
         template <class T>
         __global__ void rnea_mimic_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
-            const T* q, const T* v, const T* a, const SpatialForce<T>* external_forces, T* tau)
+            const T* q, const T* v, const T* a, const T* external_forces, T* tau)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {

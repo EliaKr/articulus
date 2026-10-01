@@ -145,7 +145,8 @@ length `model.nq()` per robot; `v`, `a`, and `tau` have length `model.nv()` per
 robot. Configuration, tangent, velocity, acceleration, and force layouts are
 defined by the joint type in [core.md](core.md).
 
-For SIMD external wrenches, use component-major, robot-fastest storage:
+For batched SIMD and CUDA external wrenches, use component-major, robot-fastest
+storage:
 
 ```text
 external_forces[(body * 6 + component) * batch_size + robot]

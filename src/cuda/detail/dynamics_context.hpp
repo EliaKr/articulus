@@ -22,7 +22,9 @@ namespace articulus::cuda::detail
         const T* v_input;
         const T* a_input;
         int environment;
-        const SpatialForce<T>* external_forces;
+        // Optional body/component/environment SoA forces:
+        // external_forces[(body * 6 + component) * batch_size + environment].
+        const T* external_forces;
         T* tau_output;
         const T* tau_input;
         T* acceleration_output;
@@ -446,10 +448,16 @@ namespace articulus::cuda::detail
 
         __device__ SpatialForce<T> external_force(int body) const
         {
-            return external_forces != nullptr
-                ? external_forces[static_cast<std::size_t>(body) * workspace.batch_size
-                      + environment]
-                : SpatialForce<T> { };
+            if (external_forces == nullptr) {
+                return SpatialForce<T> { };
+            }
+            const std::size_t first_component = static_cast<std::size_t>(body) * 6;
+            return { { external_forces[(first_component + 0) * workspace.batch_size + environment],
+                         external_forces[(first_component + 1) * workspace.batch_size + environment],
+                         external_forces[(first_component + 2) * workspace.batch_size + environment] },
+                { external_forces[(first_component + 3) * workspace.batch_size + environment],
+                    external_forces[(first_component + 4) * workspace.batch_size + environment],
+                    external_forces[(first_component + 5) * workspace.batch_size + environment] } };
         }
 
         // Mimic hooks (see core/rnea.hpp project_mimic_torques).

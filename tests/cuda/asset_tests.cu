@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/batched_external_forces.hpp"
 #include "../support/robot_assets.hpp"
 
 namespace
@@ -40,8 +41,7 @@ namespace
         const T jacobian_tolerance = std::is_same_v<T, float> ? T(5e-3) : T(5e-10);
 
         articulus::BatchState<T> source(model, batch_size);
-        std::vector<articulus::SpatialForce<T>> external(
-            static_cast<std::size_t>(body_count) * batch_size);
+        std::vector<T> external(static_cast<std::size_t>(6) * body_count * batch_size);
         std::mt19937_64 generator(asset.name == "go2" ? 0x61f2a9c3ULL : 0xa13d7e29ULL);
         for (int environment = 0; environment < batch_size; ++environment) {
             const std::vector<T> q = environment == 0
@@ -60,10 +60,10 @@ namespace
                     = T(0.06) * std::sin(T(coordinate + 1) * T(0.19) + scale);
             }
             for (int body = 0; body < body_count; ++body) {
-                external[static_cast<std::size_t>(body) * batch_size + environment]
-                    = { { T(0.0008) * scale * T(body + 1), T(-0.0005) * scale,
-                            T(0.0003) * T(body + 1) },
-                          { T(-0.001) * scale, T(0.0007) * T(body + 1), T(0.0004) } };
+                articulus_test::set_batched_external_force(external, body, batch_size, environment,
+                    { { T(0.0008) * scale * T(body + 1), T(-0.0005) * scale,
+                          T(0.0003) * T(body + 1) },
+                        { T(-0.001) * scale, T(0.0007) * T(body + 1), T(0.0004) } });
             }
             articulus_test::expect(articulus::is_configuration_valid(model, q.data()),
                 std::string(asset.name) + " CUDA asset configuration is invalid");
@@ -163,7 +163,8 @@ namespace
             }
             for (int body = 0; body < body_count; ++body) {
                 environment_external[body]
-                    = external[static_cast<std::size_t>(body) * batch_size + environment];
+                    = articulus_test::get_batched_external_force(
+                        external, body, batch_size, environment);
             }
 
             std::vector<articulus::SE3<T>> expected_body_poses(

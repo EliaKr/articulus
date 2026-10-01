@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/batched_external_forces.hpp"
 using articulus_test::expect;
 using articulus_test::expect_motion_near;
 using articulus_test::expect_near;
@@ -52,8 +53,8 @@ template <class T> void test_cuda_kinematics_and_rnea()
     const T pose_tolerance = std::is_same_v<T, float> ? T(2e-5) : T(2e-12);
     const T jacobian_tolerance = std::is_same_v<T, float> ? T(3e-4) : T(3e-12);
     articulus::BatchState<T> host_state(model, batch_size);
-    std::vector<articulus::SpatialForce<T>> external_forces(
-        static_cast<std::size_t>(model.num_bodies()) * batch_size);
+    std::vector<T> external_forces(
+        static_cast<std::size_t>(6) * model.num_bodies() * batch_size);
     for (int env = 0; env < batch_size; ++env) {
         const T scale = T(env);
         const auto ball_rotation = articulus::Quaternion<T>::exp(
@@ -76,10 +77,10 @@ template <class T> void test_cuda_kinematics_and_rnea()
             host_state.a_at(coordinate)[env]
                 = -T(0.015) * (T(coordinate) - T(4)) + T(0.0005) * scale;
         }
-        external_forces[static_cast<std::size_t>(1) * batch_size + env]
-            = { { T(0.02) * scale, -T(0.01), T(0.015) }, { T(0.1), -T(0.04), T(0.03) } };
-        external_forces[static_cast<std::size_t>(2) * batch_size + env]
-            = { { -T(0.03), T(0.025) * scale, T(0.01) }, { -T(0.05), T(0.02), T(0.06) } };
+        articulus_test::set_batched_external_force(external_forces, 1, batch_size, env,
+            { { T(0.02) * scale, -T(0.01), T(0.015) }, { T(0.1), -T(0.04), T(0.03) } });
+        articulus_test::set_batched_external_force(external_forces, 2, batch_size, env,
+            { { -T(0.03), T(0.025) * scale, T(0.01) }, { -T(0.05), T(0.02), T(0.06) } });
     }
 
     articulus::cuda::DeviceModel<T> device_model(model);
@@ -485,7 +486,8 @@ template <class T> void test_cuda_kinematics_and_rnea()
         articulus::SpatialForce<T> external_force_at_body[3] { };
         for (int body = 0; body < model.num_bodies(); ++body) {
             external_force_at_body[body]
-                = external_forces[static_cast<std::size_t>(body) * batch_size + env];
+                = articulus_test::get_batched_external_force(
+                    external_forces, body, batch_size, env);
         }
         std::vector<articulus::SpatialMotion<T>> expected_body_velocities(model.num_bodies());
         std::vector<articulus::SpatialMotion<T>> expected_world_body_velocities(model.num_bodies());
@@ -643,7 +645,8 @@ template <class T> void test_cuda_kinematics_and_rnea()
         articulus::SpatialForce<T> external_force_at_body[3] { };
         for (int body = 0; body < model.num_bodies(); ++body) {
             external_force_at_body[body]
-                = external_forces[static_cast<std::size_t>(body) * batch_size + env];
+                = articulus_test::get_batched_external_force(
+                    external_forces, body, batch_size, env);
         }
         T expected_a[9] { };
         articulus::aba(model, host_workspace, q, v, tau, external_force_at_body, expected_a);

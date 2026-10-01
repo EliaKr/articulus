@@ -822,13 +822,6 @@ namespace
     }
 
     template <class T>
-    articulus::SpatialForce<T> cast_force(const articulus::SpatialForce<double>& f)
-    {
-        return { { T(f.torque.x), T(f.torque.y), T(f.torque.z) },
-            { T(f.force.x), T(f.force.y), T(f.force.z) } };
-    }
-
-    template <class T>
     void run_cuda_simulation_model(const Options& options,
         const articulus::benchmarks::SimulationScenario& scenario, const char* label,
         const articulus::Model<double>& host_model_double, std::string_view pose,
@@ -859,13 +852,20 @@ namespace
         batch.upload_state(source);
 
         if (!external_forces.empty()) {
-            std::vector<articulus::SpatialForce<T>> replicated(
-                static_cast<std::size_t>(host_model.num_bodies()) * stride);
-            for (int robot = 0; robot < options.robots; ++robot) {
-                for (int body = 0; body < host_model.num_bodies(); ++body) {
-                    replicated[static_cast<std::size_t>(body) * stride
-                        + static_cast<std::size_t>(robot)]
-                        = cast_force<T>(external_forces[static_cast<std::size_t>(body)]);
+            std::vector<T> replicated(
+                static_cast<std::size_t>(6) * host_model.num_bodies() * stride);
+            for (int body = 0; body < host_model.num_bodies(); ++body) {
+                const auto& force = external_forces[static_cast<std::size_t>(body)];
+                const std::size_t body_offset
+                    = static_cast<std::size_t>(body) * 6 * stride;
+                for (int robot = 0; robot < options.robots; ++robot) {
+                    const std::size_t robot_offset = static_cast<std::size_t>(robot);
+                    replicated[body_offset + 0 * stride + robot_offset] = T(force.torque.x);
+                    replicated[body_offset + 1 * stride + robot_offset] = T(force.torque.y);
+                    replicated[body_offset + 2 * stride + robot_offset] = T(force.torque.z);
+                    replicated[body_offset + 3 * stride + robot_offset] = T(force.force.x);
+                    replicated[body_offset + 4 * stride + robot_offset] = T(force.force.y);
+                    replicated[body_offset + 5 * stride + robot_offset] = T(force.force.z);
                 }
             }
             batch.upload_external_forces(replicated);

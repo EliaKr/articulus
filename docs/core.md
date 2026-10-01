@@ -451,9 +451,11 @@ FK; a query after it uses the compact cache and transforms only the requested
 support path. The same resident-q behavior is used by the SIMD batch facade.
 Full `forward_kinematics` remains available when all body poses are needed.
 
-CUDA RNEA consumes optional external forces uploaded through
-`Batch::upload_external_forces()`. The input is body-major with
-environment-fastest storage: `forces[body * batch_size + environment]`.
+CUDA and SIMD RNEA/ABA consume optional external forces uploaded through
+`Batch::upload_external_forces()`. The input uses component-major,
+environment-fastest storage, shared by both backends:
+`forces[(body * 6 + component) * batch_size + environment]`, with torque
+components followed by force components.
 `Batch::clear_external_forces()` restores the no-external-force behavior.
 `Batch::upload_tau()` supplies generalized forces to ABA, and
 `Batch::download_accelerations()` retrieves its generalized acceleration output
@@ -567,8 +569,8 @@ of the body recursion. A workspace must not be used by overlapping algorithm
 calls.
 
 CPU SIMD RNEA and ABA reuse that same workspace. Generalized `q`, `v`, `a`,
-and `tau` arrays use the degree-of-freedom-major layout above, while external
-forces use component-major, robot-fastest storage:
+and `tau` arrays use the degree-of-freedom-major layout above, as do external
+forces, which use component-major, robot-fastest storage:
 `external[(body * 6 + component) * batch_size + robot]`. RNEA writes batched `tau`,
 and ABA writes batched `a`; both algorithms express external forces in their
 corresponding body frames. `simd::crba` reuses the same workspace but reads
