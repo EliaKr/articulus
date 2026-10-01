@@ -11,24 +11,11 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/batched_external_forces.hpp"
 
 namespace articulus_test::simd_mimic
 {
-
-    template <class T>
-    void set_external_force(std::vector<T>& forces, int body, int batch_size, int environment,
-        const articulus::SpatialForce<T>& force)
-    {
-        const auto index = [&](int component) {
-            return (static_cast<std::size_t>(body) * 6 + component) * batch_size + environment;
-        };
-        forces[index(0)] = force.torque.x;
-        forces[index(1)] = force.torque.y;
-        forces[index(2)] = force.torque.z;
-        forces[index(3)] = force.force.x;
-        forces[index(4)] = force.force.y;
-        forces[index(5)] = force.force.z;
-    }
+    using articulus_test::set_batched_external_force;
 
     // A tree with a 6-DoF joint between a leader and its follower, two overlapping clusters,
     // followers in sibling branches, and a leader that is not an ancestor of its follower.
@@ -127,7 +114,7 @@ namespace articulus_test::simd_mimic
                 tau[static_cast<std::size_t>(dof) * batch_size + environment] = tau_env[dof];
             }
             for (int body = 0; body < bodies; ++body) {
-                set_external_force(external, body, batch_size, environment,
+                set_batched_external_force(external, body, batch_size, environment,
                     external_env[static_cast<std::size_t>(body)]);
             }
 
