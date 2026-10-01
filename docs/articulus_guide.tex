@@ -2625,12 +2625,15 @@ equation~\eqref{eq:rnea-torque} is one dot product of a six-vector with the
 torque/force pair. There is no reason to construct a $6\times1$ matrix.
 
 If no external-force pointer is supplied, the subtraction is omitted. If it
-is supplied, the root may also carry a wrench. The external-force array is
-body-major in scalar code and robot-fastest in batched code:
+is supplied, the root may also carry a wrench. The scalar API accepts one
+body-local \code{SpatialForce<T>} per body. The batched SIMD and CUDA APIs use
+the same six scalar components in a body/component/robot-fastest structure of
+arrays layout:
 \[
-  F_{\mathrm{ext}}[iB+r],
+  F_{\mathrm{ext}}[(6i+c)B+r],
 \]
-where $i$ is body, $B$ is batch size, and $r$ is robot.
+where $i$ is body, $B$ is batch size, and $r$ is robot. Components
+$c=0,1,2$ are torque $(x,y,z)$ and $c=3,4,5$ are force $(x,y,z)$.
 
 
 \begin{workedexample}{gravity and inertia torques of the planar arm}
@@ -3527,6 +3530,14 @@ The preferred host batch layout is structure-of-arrays:
   q[\text{coordinate}\cdot B+\text{robot}].
   \label{eq:batch-layout}
 \end{equation}
+The same coordinate-major layout is used for $v$, $a$, and $\tau$. External
+wrenches use a six-component body-major structure of arrays with the same
+robot-fastest dimension:
+\begin{equation}
+  F_{\mathrm{ext}}[(6\cdot\text{body}+\text{component})\cdot B+\text{robot}],
+  \qquad \text{component}=\text{torque }x,y,z,\text{ then force }x,y,z.
+  \label{eq:batch-external-force-layout}
+\end{equation}
 Loading one coordinate for a SIMD group is therefore contiguous. Full groups
 use one vector load/store; the final short group uses a temporary lane array
 and stores only valid lanes. When there are several packed groups, the SIMD
@@ -3559,7 +3570,11 @@ workspace arrays use robot-fastest storage, so neighboring threads access
 neighboring environments for the same body, coordinate, or joint column.
 The robot model is uploaded once to device memory; each batch owns device
 storage for $q$, $v$, $a$, $\tau$, transforms, motions, forces, and ABA
-scratch.
+scratch. The public state arrays use the coordinate-major layout
+$\code{value}[\text{coordinate}\cdot B+\text{env}]$, matching SIMD. The
+external-force buffer uses the same component-major convention as SIMD,
+$F_{\mathrm{ext}}[(6i+c)B+\text{env}]$, with torque components followed by
+force components.
 
 The target-frame velocity and acceleration kernels use the same core operation
 with a fixed frame index. A kernel thread writes one selected frame value for
@@ -3826,9 +3841,10 @@ check at $q=0$ is not sufficient: a wrongly placed joint pivot is invisible ther
 
 For the same model, state, and pose, scalar CPU, SIMD, and CUDA should agree
 within precision-dependent tolerances. The comparison must account for layout:
-scalar arrays are joint-major, SIMD/CUDA arrays are coordinate-major with
-robot-fastest lanes. Compare after unpacking to a common body/frame and
-coordinate order. Independent implementations such as Pinocchio~\cite{carpentier2019,pinocchio} are useful as
+scalar state arrays are per-robot, SIMD/CUDA $q$, $v$, $a$, and $\tau$ arrays
+are coordinate-major with robot-fastest lanes, and batched external wrenches
+are component-major with robot-fastest lanes. Compare after unpacking to a
+common body/frame and coordinate order. Independent implementations such as Pinocchio~\cite{carpentier2019,pinocchio} are useful as
 an external reference, but internal backend parity should be checked even
 when an external reference is unavailable.
 

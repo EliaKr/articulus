@@ -3142,6 +3142,11 @@ $\partial a/\partial q$, $\partial a/\partial v$) follow the same rule with the
 matrix entry as the slow index,
 $\code{out}[(\text{row}\cdot n_v+\text{column})\cdot B+\text{robot}]$, on both SIMD and
 CUDA; the CUDA batch keeps them on the device until they are explicitly downloaded.
+The batched state arrays $q$, $v$, $a$, and $\tau$ use
+$\code{value}[\text{coordinate}\cdot B+\text{robot}]$. External wrenches use
+the same robot-fastest SoA convention on both backends:
+$\code{external}[(\text{body}\cdot6+\text{component})\cdot B+\text{robot}]$,
+with torque $(x,y,z)$ followed by force $(x,y,z)$.
 
 \section{Configuration and manifold algorithms}
 \label{sec:guide-configuration}

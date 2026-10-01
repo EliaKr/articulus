@@ -204,12 +204,19 @@ parallel decomposition changes, but their semantic layout does not.
 Backend & Parallel unit & Primary storage view & Main overhead\\
 \midrule
 Scalar CPU & one robot, one tree & contiguous per-robot vectors & none beyond fixed-size arithmetic\\
-SIMD CPU & one SIMD lane per robot & coordinate-major SoA & packing groups and tail handling\\
+SIMD CPU & one SIMD lane per robot & coordinate/component-major SoA & packing groups and tail handling\\
 Threaded SIMD & one packed group per worker & SoA groups & worker scheduling\\
-CUDA & one thread per robot & robot-fastest batch arrays & launch and device memory traffic\\
+CUDA & one thread per robot & coordinate/component-major, environment-fastest SoA & launch and device memory traffic\\
 \bottomrule
 \end{tabular}
 \end{center}
+
+For both batched backends, $q$, $v$, $a$, and $\tau$ use
+\code{value[coordinate * batch\_size + robot]}. External wrenches use the
+shared six-component body-major layout
+\code{external[(body * 6 + component) * batch\_size + robot]}, with torque
+$(x,y,z)$ followed by force $(x,y,z)$. The scalar API retains one
+body-local \code{SpatialForce<T>} per body.
 
 For SIMD, "packed arithmetic" means that an addition or multiplication is
 performed on the same coordinate across several robots at once. It does not

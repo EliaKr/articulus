@@ -205,7 +205,7 @@ $\partial a/\partial v$, $\partial a/\partial\tau=M^{-1}$, in one fused pass\\
 \end{tabular}
 \end{center}
 
-Both dynamics calls accept an optional array of one body-local
+The scalar dynamics calls accept an optional array of one body-local
 \code{SpatialForce<T>} per body, including the universe body. With no force
 array, the external-force term is omitted. The sign convention is the one in
 equation~\eqref{eq:rnea-body-force}: a positive applied external wrench
@@ -347,4 +347,7 @@ body/frame-major, robot-fastest storage. Thus a scalar call and a batch call
 have the same $q$, $v$, $a$, Jacobian, RNEA, ABA, CRBA, inverse-mass-matrix, and
 derivative meaning; only execution
 parallelism and storage location differ. The detailed batch mapping is given
-in Section~\ref{sec:hotpaths}.
+in Section~\ref{sec:hotpaths}. Batched SIMD and CUDA dynamics calls accept
+external wrenches in the shared body/component/robot-fastest layout
+\code{external[(body * 6 + component) * batch\_size + robot]}, with torque
+$(x,y,z)$ components followed by force $(x,y,z)$ components.
