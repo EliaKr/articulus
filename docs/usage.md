@@ -145,10 +145,10 @@ length `model.nq()` per robot; `v`, `a`, and `tau` have length `model.nv()` per
 robot. Configuration, tangent, velocity, acceleration, and force layouts are
 defined by the joint type in [core.md](core.md).
 
-For external wrenches, use body-major storage:
+For SIMD external wrenches, use component-major, robot-fastest storage:
 
 ```text
-external_forces[body * batch_size + robot]
+external_forces[(body * 6 + component) * batch_size + robot]
 ```
 
 Each wrench is expressed in the corresponding body frame, including body zero
@@ -475,11 +475,13 @@ roughly 10-50% between 4,096 and 65,536 robots. See
 [SIMD batch-size scaling](benchmarks.md#simd-batch-size-scaling-single-core).
 For thousands of robots, prefer CUDA.
 
-External forces use the same layout on SIMD and CUDA:
+CUDA and SIMD use different external-force storage because CUDA retains the
+array-of-`SpatialForce` upload API while SIMD uses component-major storage for
+contiguous vector loads:
 
 ```cpp
-std::vector<articulus::SpatialForce<float>> external(
-    static_cast<std::size_t>(model.num_bodies()) * robots);
+std::vector<float> external(
+    static_cast<std::size_t>(6) * model.num_bodies() * robots);
 batch.upload_external_forces(external);
 articulus::simd::rnea(model, batch);
 batch.clear_external_forces();

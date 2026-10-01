@@ -126,7 +126,7 @@ namespace articulus::simd
     // coordinates, and da/dx = -Minv dtau/dx.
     template <class T, int Width>
     void aba_derivatives_mimic(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* tau, const SpatialForce<T>* external_forces, T* ddq_dq, T* ddq_dv,
+        const T* v, const T* tau, const T* external_forces, T* ddq_dq, T* ddq_dv,
         T* ddq_dtau, T* a)
     {
         auto& tree = workspace.tree_state();
@@ -165,7 +165,7 @@ namespace articulus::simd
 
     template <bool Validate, class T, int Width>
     void aba_derivatives_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* tau, const SpatialForce<T>* external_forces, T* ddq_dq, T* ddq_dv,
+        const T* v, const T* tau, const T* external_forces, T* ddq_dq, T* ddq_dv,
         T* ddq_dtau, T* a)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -226,7 +226,8 @@ namespace articulus::simd
      * @param q Configurations, `q[coordinate * batch_size + env]`.
      * @param v Velocities, same layout as `a`.
      * @param tau Applied generalized forces, same layout.
-     * @param external_forces Optional body-local wrenches, or `nullptr`.
+     * @param external_forces Optional body-local wrenches laid out as
+     * `F[(body * 6 + component) * batch_size + env]`, or `nullptr`.
      * @param ddq_dq Output @f$\partial a/\partial q@f$, `[(row * nv + column) * batch_size + env]`.
      * @param ddq_dv Output @f$\partial a/\partial v@f$, same layout.
      * @param ddq_dtau Output @f$\partial a/\partial\tau=M^{-1}@f$, same layout.
@@ -242,7 +243,7 @@ namespace articulus::simd
     // clang-format on
     template <class T, int Width = native_width_v<T>>
     void aba_derivatives(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* tau, const SpatialForce<T>* external_forces, T* ddq_dq, T* ddq_dv,
+        const T* v, const T* tau, const T* external_forces, T* ddq_dq, T* ddq_dv,
         T* ddq_dtau, T* a = nullptr)
     {
         aba_derivatives_impl<true>(
@@ -260,8 +261,8 @@ namespace articulus::simd
     void aba_derivatives(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* tau, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a = nullptr)
     {
-        aba_derivatives(model, workspace, q, v, tau, static_cast<const SpatialForce<T>*>(nullptr),
-            ddq_dq, ddq_dv, ddq_dtau, a);
+        aba_derivatives(model, workspace, q, v, tau, static_cast<const T*>(nullptr), ddq_dq,
+            ddq_dv, ddq_dtau, a);
     }
 
     // The Batch overloads write the primal accelerations to the batch's own

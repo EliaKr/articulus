@@ -26,14 +26,15 @@ namespace articulus::simd
      *
      * The view borrows `q`, `v`, `a`, `tau`, and optional external-force
      * storage. It either owns a reusable SIMD workspace or borrows one supplied
-     * by the caller. State uses the `BatchState` coordinate-major layout.
+     * by the caller. All scalar arrays, including external forces, use
+     * coordinate/component-major storage with the environment fastest.
      */
     // clang-format on
     template <class T, int Width = native_width_v<T>> class BatchView
     {
     public:
         BatchView(const Model<T>& model, int batch_size, T* q, T* v, T* a, T* tau,
-            const SpatialForce<T>* external_forces = nullptr, int threads = 1) :
+            const T* external_forces = nullptr, int threads = 1) :
             model_(&model),
             batch_size_(checked_batch_size(batch_size)),
             q_(q),
@@ -48,7 +49,7 @@ namespace articulus::simd
         }
 
         BatchView(const Model<T>& model, Workspace<T, Width>& workspace, int batch_size, T* q, T* v,
-            T* a, T* tau, const SpatialForce<T>* external_forces = nullptr) :
+            T* a, T* tau, const T* external_forces = nullptr) :
             model_(&model),
             batch_size_(checked_batch_size(batch_size)),
             q_(q),
@@ -97,14 +98,14 @@ namespace articulus::simd
         T* tau_data() { return tau_; }
         const T* tau_data() const { return tau_; }
 
-        void set_external_forces(const SpatialForce<T>* external_forces)
+        void set_external_forces(const T* external_forces)
         {
             external_forces_ = external_forces;
         }
 
         void clear_external_forces() { external_forces_ = nullptr; }
 
-        const SpatialForce<T>* external_forces_data() const { return external_forces_; }
+        const T* external_forces_data() const { return external_forces_; }
 
     private:
         const Model<T>* model_ { };
@@ -113,7 +114,7 @@ namespace articulus::simd
         T* v_ { };
         T* a_ { };
         T* tau_ { };
-        const SpatialForce<T>* external_forces_ { };
+        const T* external_forces_ { };
         std::unique_ptr<Workspace<T, Width>> owned_workspace_;
         Workspace<T, Width>* workspace_ { };
 
@@ -175,7 +176,7 @@ namespace articulus::simd
             state_(model, batch_size),
             workspace_(model, batch_size, threads),
             jacobian_(static_cast<std::size_t>(6) * model.nv() * batch_size),
-            external_forces_(static_cast<std::size_t>(model.num_bodies()) * batch_size)
+            external_forces_(static_cast<std::size_t>(6) * model.num_bodies() * batch_size)
         { }
 
         Batch(const Batch&) = delete;
@@ -265,16 +266,17 @@ namespace articulus::simd
             output = jacobian_;
         }
 
-        void upload_external_forces(const std::vector<SpatialForce<T>>& forces)
+        void upload_external_forces(const std::vector<T>& forces)
         {
             const std::size_t expected
-                = static_cast<std::size_t>(model_->num_bodies()) * batch_size();
+                = static_cast<std::size_t>(6) * model_->num_bodies() * batch_size();
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (forces.size() != expected) {
                 throw std::invalid_argument("SIMD external-force input has an incorrect size");
             }
 #endif
-            // The buffer was sized at construction, so this copy does not allocate.
+            // forces[(body * 6 + component) * batch_size() + robot]. The buffer was sized at
+            // construction, so this copy does not allocate.
             external_forces_ = forces;
             has_external_forces_ = expected != 0;
             generalized_accelerations_valid_ = false;
@@ -286,7 +288,7 @@ namespace articulus::simd
             generalized_accelerations_valid_ = false;
         }
 
-        const SpatialForce<T>* external_forces_data() const
+        const T* external_forces_data() const
         {
             return has_external_forces_ ? external_forces_.data() : nullptr;
         }
@@ -362,7 +364,7 @@ namespace articulus::simd
         BatchState<T> state_;
         Workspace<T, Width> workspace_;
         std::vector<T> jacobian_;
-        std::vector<SpatialForce<T>> external_forces_;
+        std::vector<T> external_forces_;
         bool jacobian_valid_ { false };
         bool has_external_forces_ { false };
         bool generalized_accelerations_valid_ { false };

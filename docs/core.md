@@ -568,7 +568,8 @@ calls.
 
 CPU SIMD RNEA and ABA reuse that same workspace. Generalized `q`, `v`, `a`,
 and `tau` arrays use the degree-of-freedom-major layout above, while external
-forces use `external[body * batch_size + robot]`. RNEA writes batched `tau`,
+forces use component-major, robot-fastest storage:
+`external[(body * 6 + component) * batch_size + robot]`. RNEA writes batched `tau`,
 and ABA writes batched `a`; both algorithms express external forces in their
 corresponding body frames. `simd::crba` reuses the same workspace but reads
 only `q` and, unlike RNEA/ABA, has no dedicated `Batch` output field: pass a

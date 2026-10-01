@@ -18,6 +18,32 @@
 namespace articulus_test::simd_batch
 {
 
+    template <class T>
+    void set_external_force(std::vector<T>& forces, int body, int batch_size, int environment,
+        const articulus::SpatialForce<T>& force)
+    {
+        const auto index = [&](int component) {
+            return (static_cast<std::size_t>(body) * 6 + component) * batch_size + environment;
+        };
+        forces[index(0)] = force.torque.x;
+        forces[index(1)] = force.torque.y;
+        forces[index(2)] = force.torque.z;
+        forces[index(3)] = force.force.x;
+        forces[index(4)] = force.force.y;
+        forces[index(5)] = force.force.z;
+    }
+
+    template <class T>
+    articulus::SpatialForce<T> get_external_force(
+        const std::vector<T>& forces, int body, int batch_size, int environment)
+    {
+        const auto index = [&](int component) {
+            return (static_cast<std::size_t>(body) * 6 + component) * batch_size + environment;
+        };
+        return { { forces[index(0)], forces[index(1)], forces[index(2)] },
+            { forces[index(3)], forces[index(4)], forces[index(5)] } };
+    }
+
     template <class T> articulus::Model<T> make_test_model()
     {
         articulus::Model<T> model;
@@ -107,8 +133,7 @@ namespace articulus_test::simd_batch
         const int nq = model.nq();
         const int nv = model.nv();
         articulus::BatchState<T> input(model, batch_size);
-        std::vector<articulus::SpatialForce<T>> external(
-            static_cast<std::size_t>(model.num_bodies()) * batch_size);
+        std::vector<T> external(static_cast<std::size_t>(model.num_bodies()) * 6 * batch_size);
         for (int environment = 0; environment < batch_size; ++environment) {
             const T scale = T(environment + 1);
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
@@ -120,9 +145,9 @@ namespace articulus_test::simd_batch
                 input.tau_at(coordinate)[environment] = T(0.03) * scale * T(coordinate - 1);
             }
             for (int body = 0; body < model.num_bodies(); ++body) {
-                external[static_cast<std::size_t>(body) * batch_size + environment]
-                    = { { T(0.01) * scale, T(-0.02) * T(body + 1), T(0.03) },
-                          { T(-0.015) * scale, T(0.01), T(0.02) * T(body + 1) } };
+                set_external_force(external, body, batch_size, environment,
+                    { { T(0.01) * scale, T(-0.02) * T(body + 1), T(0.03) },
+                        { T(-0.015) * scale, T(0.01), T(0.02) * T(body + 1) } });
             }
         }
 
@@ -150,8 +175,7 @@ namespace articulus_test::simd_batch
                 a_lane[coordinate] = input.a_at(coordinate)[environment];
             }
             for (int body = 0; body < model.num_bodies(); ++body) {
-                external_lane[body]
-                    = external[static_cast<std::size_t>(body) * batch_size + environment];
+                external_lane[body] = get_external_force(external, body, batch_size, environment);
             }
             articulus::rnea(model, reference_workspace, q_lane.data(), v_lane.data(), a_lane.data(),
                 external_lane.data(), expected_tau.data());
@@ -180,8 +204,7 @@ namespace articulus_test::simd_batch
                 tau_lane[coordinate] = input.tau_at(coordinate)[environment];
             }
             for (int body = 0; body < model.num_bodies(); ++body) {
-                external_lane[body]
-                    = external[static_cast<std::size_t>(body) * batch_size + environment];
+                external_lane[body] = get_external_force(external, body, batch_size, environment);
             }
             articulus::aba(model, reference_workspace, q_lane.data(), v_lane.data(),
                 tau_lane.data(), external_lane.data(), expected_a.data());
@@ -219,8 +242,7 @@ namespace articulus_test::simd_batch
                 tau_lane[coordinate] = input.tau_at(coordinate)[environment];
             }
             for (int body = 0; body < model.num_bodies(); ++body) {
-                external_lane[body]
-                    = external[static_cast<std::size_t>(body) * batch_size + environment];
+                external_lane[body] = get_external_force(external, body, batch_size, environment);
             }
             articulus::aba_derivatives(model, reference_workspace, scalar_derivatives,
                 q_lane.data(), v_lane.data(), tau_lane.data(), external_lane.data(),

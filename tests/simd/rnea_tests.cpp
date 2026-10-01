@@ -16,6 +16,21 @@
 namespace articulus_test::simd_rnea
 {
 
+    template <class T>
+    void set_external_force(std::vector<T>& forces, int body, int batch_size, int environment,
+        const articulus::SpatialForce<T>& force)
+    {
+        const auto index = [&](int component) {
+            return (static_cast<std::size_t>(body) * 6 + component) * batch_size + environment;
+        };
+        forces[index(0)] = force.torque.x;
+        forces[index(1)] = force.torque.y;
+        forces[index(2)] = force.torque.z;
+        forces[index(3)] = force.force.x;
+        forces[index(4)] = force.force.y;
+        forces[index(5)] = force.force.z;
+    }
+
     template <class T> articulus::Model<T> make_test_model()
     {
         articulus::Model<T> model;
@@ -112,8 +127,7 @@ namespace articulus_test::simd_rnea
         std::vector<T> v(static_cast<std::size_t>(nv) * batch_size);
         std::vector<T> accelerations(static_cast<std::size_t>(nv) * batch_size);
         std::vector<T> tau(static_cast<std::size_t>(nv) * batch_size);
-        std::vector<articulus::SpatialForce<T>> external(
-            static_cast<std::size_t>(model.num_bodies()) * batch_size);
+        std::vector<T> external(static_cast<std::size_t>(model.num_bodies()) * 6 * batch_size);
         std::vector<T> expected_tau(tau.size());
         std::vector<T> expected_accelerations(accelerations.size());
         articulus::Workspace<T> reference_workspace(model);
@@ -151,8 +165,7 @@ namespace articulus_test::simd_rnea
                 external_lane[body]
                     = { { T(0.01) * scale * T(body + 1), T(-0.015) * T(body + 1), T(0.02) },
                           { T(-0.012) * scale, T(0.009) * T(body + 1), T(0.006) } };
-                external[static_cast<std::size_t>(body) * batch_size + environment]
-                    = external_lane[body];
+                set_external_force(external, body, batch_size, environment, external_lane[body]);
             }
             for (int coordinate = 0; coordinate < nq; ++coordinate) {
                 q[static_cast<std::size_t>(coordinate) * batch_size + environment]

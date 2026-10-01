@@ -5,7 +5,6 @@
 #include <articulus/algorithm/simd/detail/kinematics.hpp>
 #include <articulus/algorithm/simd/detail/kinematics_context.hpp>
 
-#include <array>
 #include <cstddef>
 #include <stdexcept>
 #include <type_traits>
@@ -99,7 +98,7 @@ namespace articulus::simd::detail
 
     template <class T, int Width>
     SpatialForce<Pack<T, Width>> load_external_force(
-        const SpatialForce<T>* source, int body, int batch_size, int base);
+        const T* source, int body, int batch_size, int base);
 
     template <class T, int Width>
     SpatialMotion<Pack<T, Width>> packed_joint_subspace(const JointModelView<T>& joint, int column)
@@ -125,27 +124,15 @@ namespace articulus::simd::detail
 
     template <class T, int Width>
     SpatialForce<Pack<T, Width>> load_external_force(
-        const SpatialForce<T>* source, int body, int batch_size, int base)
+        const T* source, int body, int batch_size, int base)
     {
-        using P = Pack<T, Width>;
-        std::array<T, Width> torque_x { };
-        std::array<T, Width> torque_y { };
-        std::array<T, Width> torque_z { };
-        std::array<T, Width> force_x { };
-        std::array<T, Width> force_y { };
-        std::array<T, Width> force_z { };
-        for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
-            const SpatialForce<T>& value
-                = source[static_cast<std::size_t>(body) * batch_size + base + lane];
-            torque_x[static_cast<std::size_t>(lane)] = value.torque.x;
-            torque_y[static_cast<std::size_t>(lane)] = value.torque.y;
-            torque_z[static_cast<std::size_t>(lane)] = value.torque.z;
-            force_x[static_cast<std::size_t>(lane)] = value.force.x;
-            force_y[static_cast<std::size_t>(lane)] = value.force.y;
-            force_z[static_cast<std::size_t>(lane)] = value.force.z;
-        }
-        return { { P::load(torque_x.data()), P::load(torque_y.data()), P::load(torque_z.data()) },
-            { P::load(force_x.data()), P::load(force_y.data()), P::load(force_z.data()) } };
+        const int first_component = body * 6;
+        return { { load_coordinate<T, Width>(source, first_component, batch_size, base),
+                     load_coordinate<T, Width>(source, first_component + 1, batch_size, base),
+                     load_coordinate<T, Width>(source, first_component + 2, batch_size, base) },
+            { load_coordinate<T, Width>(source, first_component + 3, batch_size, base),
+                load_coordinate<T, Width>(source, first_component + 4, batch_size, base),
+                load_coordinate<T, Width>(source, first_component + 5, batch_size, base) } };
     }
 
     template <class T, int Width> Pack<T, Width> packed_abs(Pack<T, Width> value)

@@ -70,10 +70,24 @@ def test_batch_matches_scalar(seed, floating, mimic, count):
     for got, k in ((ddq, 0), (ddv, 1), (ddtau, 2), (acc, 3)):
         np.testing.assert_allclose(got, np.stack([s[k] for s in sd], axis=-1), **tol)
 
+    # SIMD external forces use component-major, robot-fastest storage: (num_bodies, 6, batch).
     forces = np.random.default_rng(seed).uniform(-1, 1, (model.num_bodies, 6, count))
     tau_ext = batch.rnea(ws, q, v, a, external_forces=forces)
-    np.testing.assert_allclose(tau_ext, per_robot(lambda x, y, z, f: arti.rnea(model, x, y, z, external_forces=f), q, v, a, forces), **tol)
+    np.testing.assert_allclose(
+        tau_ext,
+        per_robot(lambda x, y, z, f: arti.rnea(model, x, y, z, external_forces=f),
+            q, v, a, forces),
+        **tol)
     np.testing.assert_allclose(batch.aba(ws, q, v, tau_ext, external_forces=forces), a, atol=1e-8)
+
+    # The direct native view must observe caller mutations.
+    forces *= -0.5
+    tau_updated = batch.rnea(ws, q, v, a, external_forces=forces)
+    np.testing.assert_allclose(
+        tau_updated,
+        per_robot(lambda x, y, z, f: arti.rnea(model, x, y, z, external_forces=f),
+            q, v, a, forces),
+        **tol)
 
 
 def test_native_layout_is_used_in_place():

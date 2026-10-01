@@ -34,8 +34,7 @@ namespace articulus_test::simd_assets
         const T jacobian_tolerance = std::is_same_v<T, float> ? T(5e-3) : T(5e-10);
 
         articulus::BatchState<T> source(model, batch_size);
-        std::vector<articulus::SpatialForce<T>> external(
-            static_cast<std::size_t>(body_count) * batch_size);
+        std::vector<T> external(static_cast<std::size_t>(body_count) * 6 * batch_size);
         std::mt19937_64 generator(asset.name == "go2" ? 0x6f2a4c91ULL : 0x2a7d1193ULL);
         for (int environment = 0; environment < batch_size; ++environment) {
             const std::vector<T> q = environment == 0
@@ -54,10 +53,16 @@ namespace articulus_test::simd_assets
                     = T(0.06) * std::sin(T(coordinate + 1) * T(0.19) + scale);
             }
             for (int body = 0; body < body_count; ++body) {
-                external[static_cast<std::size_t>(body) * batch_size + environment]
-                    = { { T(0.0008) * scale * T(body + 1), T(-0.0005) * scale,
-                            T(0.0003) * T(body + 1) },
-                          { T(-0.001) * scale, T(0.0007) * T(body + 1), T(0.0004) } };
+                const auto index = [&](int component) {
+                    return (static_cast<std::size_t>(body) * 6 + component) * batch_size
+                        + environment;
+                };
+                external[index(0)] = T(0.0008) * scale * T(body + 1);
+                external[index(1)] = T(-0.0005) * scale;
+                external[index(2)] = T(0.0003) * T(body + 1);
+                external[index(3)] = T(-0.001) * scale;
+                external[index(4)] = T(0.0007) * T(body + 1);
+                external[index(5)] = T(0.0004);
             }
             articulus_test::expect(articulus::is_configuration_valid(model, q.data()),
                 std::string(asset.name) + " SIMD asset configuration is invalid");
@@ -140,8 +145,13 @@ namespace articulus_test::simd_assets
                 tau[static_cast<std::size_t>(coordinate)] = source.tau_at(coordinate)[environment];
             }
             for (int body = 0; body < body_count; ++body) {
+                const auto index = [&](int component) {
+                    return (static_cast<std::size_t>(body) * 6 + component) * batch_size
+                        + environment;
+                };
                 environment_external[body]
-                    = external[static_cast<std::size_t>(body) * batch_size + environment];
+                    = { { external[index(0)], external[index(1)], external[index(2)] },
+                        { external[index(3)], external[index(4)], external[index(5)] } };
             }
 
             std::vector<articulus::SE3<T>> expected_body_poses(

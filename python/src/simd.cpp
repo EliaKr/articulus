@@ -20,6 +20,16 @@ namespace articulus_py
 
         using articulus::ReferenceFrame;
 
+        // SIMD external forces use the same component-major, robot-fastest layout as q, v, a and
+        // tau: external_forces[(body * 6 + component) * batch + robot]. A C-contiguous NumPy
+        // array with shape (body, 6, batch) is therefore passed to the kernels without a
+        // transpose or an intermediate buffer.
+        template <class T>
+        const T* external_forces_data(const std::optional<In3<T>>& array)
+        {
+            return array ? array->data() : nullptr;
+        }
+
         // A batch of robots evaluated together: the packed-SIMD workspace of one model.
         template <class T> struct PyBatch
         {
@@ -55,32 +65,6 @@ namespace articulus_py
             (void)name;
             return array.data();
         }
-
-        // Body-local wrenches (num_bodies, 6, batch) -> SpatialForce [body * batch + robot].
-        template <class T> struct BatchForces
-        {
-            std::vector<articulus::SpatialForce<T>> values;
-            const articulus::SpatialForce<T>* data { nullptr };
-
-            BatchForces(const PyBatch<T>& b, const std::optional<In3<T>>& array)
-            {
-                if (!array) {
-                    return;
-                }
-                values.resize(b.bodies() * b.robots());
-                const T* in = array->data();
-                for (std::size_t body = 0; body < b.bodies(); ++body) {
-                    for (std::size_t robot = 0; robot < b.robots(); ++robot) {
-                        const auto at = [&](std::size_t k) {
-                            return in[(body * 6 + k) * b.robots() + robot];
-                        };
-                        values[body * b.robots() + robot]
-                            = { { at(0), at(1), at(2) }, { at(3), at(4), at(5) } };
-                    }
-                }
-                data = values.data();
-            }
-        };
 
         // (dim, batch) output owning its buffer.
         template <class T> struct VecOut
@@ -489,16 +473,17 @@ namespace articulus_py
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* pa = input(b, a, b.nv(), "a");
-                    BatchForces<T> external(b, external_forces);
                     VecOut<T> tau(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::rnea(b.model(), b.workspace, pq, pv, pa, external.data, tau.data());
+                        simd::rnea(b.model(), b.workspace, pq, pv, pa,
+                            external_forces_data(external_forces), tau.data());
                     });
                     return tau.object;
                 },
                 "workspace"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "external_forces"_a = none,
                 "release_gil"_a = true,
-                "Inverse dynamics, shape (nv, batch). external_forces: (num_bodies, 6, batch).");
+                "Inverse dynamics, shape (nv, batch). external_forces: (num_bodies, 6, batch), "
+                "matching the native C++ SIMD component-major layout.");
             sub.def(
                 "aba",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau,
@@ -506,10 +491,10 @@ namespace articulus_py
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* ptau = input(b, tau, b.nv(), "tau");
-                    BatchForces<T> external(b, external_forces);
                     VecOut<T> a(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::aba(b.model(), b.workspace, pq, pv, ptau, external.data, a.data());
+                        simd::aba(b.model(), b.workspace, pq, pv, ptau,
+                            external_forces_data(external_forces), a.data());
                     });
                     return a.object;
                 },
@@ -545,11 +530,10 @@ namespace articulus_py
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* pa = input(b, a, b.nv(), "a");
-                    BatchForces<T> external(b, external_forces);
                     MatOut<T> dq(b, b.nv(), b.nv(), true), dv(b, b.nv(), b.nv(), true);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::rnea_derivatives(b.model(), b.workspace, pq, pv, pa, external.data,
-                            dq.data(), dv.data());
+                        simd::rnea_derivatives(b.model(), b.workspace, pq, pv, pa,
+                            external_forces_data(external_forces), dq.data(), dv.data());
                     });
                     return nb::make_tuple(dq.object, dv.object);
                 },
@@ -562,13 +546,13 @@ namespace articulus_py
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* ptau = input(b, tau, b.nv(), "tau");
-                    BatchForces<T> external(b, external_forces);
                     MatOut<T> dq(b, b.nv(), b.nv(), true), dv(b, b.nv(), b.nv(), true),
                         dtau(b, b.nv(), b.nv(), true);
                     VecOut<T> a(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::aba_derivatives(b.model(), b.workspace, pq, pv, ptau, external.data,
-                            dq.data(), dv.data(), dtau.data(), a.data());
+                        simd::aba_derivatives(b.model(), b.workspace, pq, pv, ptau,
+                            external_forces_data(external_forces), dq.data(), dv.data(),
+                            dtau.data(), a.data());
                     });
                     return nb::make_tuple(dq.object, dv.object, dtau.object, a.object);
                 },

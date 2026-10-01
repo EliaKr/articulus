@@ -5,8 +5,9 @@
  * @file rnea.hpp
  * @brief Packed CPU SIMD inverse dynamics.
  *
- * Generalized arrays are coordinate-major/environment-fastest; external
- * wrenches are body-major/environment-fastest and body-local.
+ * Generalized arrays and external wrenches are coordinate-major/environment-fastest;
+ * external wrenches are body-local and indexed as
+ * `external_forces[(body * 6 + component) * batch_size + env]`.
  *
  * @details
  * The equations are exactly those of the scalar `articulus::rnea` (Newton--Euler forward pass,
@@ -31,7 +32,7 @@ namespace articulus::simd
 
         template <bool HasMimic, class T, int Width>
         void rnea_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* v,
-            const T* a, const SpatialForce<T>* external_forces, T* tau,
+            const T* a, const T* external_forces, T* tau,
             const SpatialMotion<Pack<T, Width>>& root_acceleration)
         {
             workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
@@ -45,7 +46,7 @@ namespace articulus::simd
 
     template <bool Validate, class T, int Width>
     void rnea_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-        const T* a, const SpatialForce<T>* external_forces, T* tau)
+        const T* a, const T* external_forces, T* tau)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if constexpr (Validate) {
@@ -91,18 +92,17 @@ namespace articulus::simd
      * @param q Configurations, `q[coordinate * batch_size + env]`, length `nq * batch_size`.
      * @param v Velocities, same layout, length `nv * batch_size`.
      * @param a Accelerations, same layout.
-     * @param external_forces Optional body-local wrenches, `F[body * batch_size + env]`; `nullptr`
-     * for none.
+     * @param external_forces Optional body-local wrenches,
+     * `F[(body * 6 + component) * batch_size + env]`; `nullptr` for none.
      * @param tau Output generalized forces, `tau[coordinate * batch_size + env]`.
      *
-     * @layout Coordinate-major, environment-fastest for `q,v,a,tau`; body-major,
-     * environment-fastest for external wrenches. Loading one coordinate for a pack is one
-     * contiguous vector load.
+     * @layout Coordinate-major, environment-fastest for every scalar array. Loading one force
+     * component for a pack is one contiguous vector load.
      */
     // clang-format on
     template <class T, int Width = native_width_v<T>>
     void rnea(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-        const T* a, const SpatialForce<T>* external_forces, T* tau)
+        const T* a, const T* external_forces, T* tau)
     {
         rnea_impl<true>(model, workspace, q, v, a, external_forces, tau);
     }
@@ -118,7 +118,7 @@ namespace articulus::simd
     void rnea(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, T* tau)
     {
-        rnea(model, workspace, q, v, a, static_cast<const SpatialForce<T>*>(nullptr), tau);
+        rnea(model, workspace, q, v, a, static_cast<const T*>(nullptr), tau);
     }
 
     // Batch and BatchView overloads: q, v, a, and the external wrenches come from the batch's

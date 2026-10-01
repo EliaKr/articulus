@@ -25,7 +25,6 @@ namespace articulus_test::simd_allocations
         constexpr int width = articulus::simd::native_width_v<T>;
         using articulus::ReferenceFrame;
         using articulus::SE3;
-        using articulus::SpatialForce;
         using articulus::SpatialMotion;
 
         const articulus::Model<T> model = make_mixed_joint_model<T>();
@@ -58,7 +57,7 @@ namespace articulus_test::simd_allocations
         std::vector<SpatialMotion<T>> body_motion(bodies * robots);
         std::vector<SpatialMotion<T>> frame_motion(frames * robots);
         std::vector<SpatialMotion<T>> one_frame_motion(robots);
-        const std::vector<SpatialForce<T>> external(bodies * robots);
+        const std::vector<T> external(static_cast<std::size_t>(6) * bodies * robots);
 
         std::mt19937_64 generator(7);
         articulus::simd::random_configuration(model, batch, generator, q_from.data());

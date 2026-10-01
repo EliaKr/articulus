@@ -37,7 +37,7 @@ namespace articulus::simd
         // false the plain elimination.
         template <bool HasMimic, class T, int Width>
         void aba_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* v,
-            const T* tau, const SpatialForce<T>* external_forces, T* a,
+            const T* tau, const T* external_forces, T* a,
             const SpatialMotion<Pack<T, Width>>& root_acceleration)
         {
             if constexpr (HasMimic) {
@@ -70,7 +70,7 @@ namespace articulus::simd
     // clang-format on
     template <bool Validate, class T, int Width>
     void aba_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-        const T* tau, const SpatialForce<T>* external_forces, T* a)
+        const T* tau, const T* external_forces, T* a)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if constexpr (Validate) {
@@ -112,8 +112,8 @@ namespace articulus::simd
      * @param q Configurations, `q[coordinate * batch_size + env]`.
      * @param v Velocities, same layout as `a`.
      * @param tau Applied generalized forces, same layout as `a`.
-     * @param external_forces Optional body-local wrenches, `F[body * batch_size + env]`, or
-     * `nullptr`.
+     * @param external_forces Optional body-local wrenches,
+     * `F[(body * 6 + component) * batch_size + env]`, or `nullptr`.
      * @param a Output accelerations, `a[coordinate * batch_size + env]`.
      *
      * @math The same elimination as `articulus::aba`: per joint
@@ -126,7 +126,7 @@ namespace articulus::simd
     // clang-format on
     template <class T, int Width = native_width_v<T>>
     void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-        const T* tau, const SpatialForce<T>* external_forces, T* a)
+        const T* tau, const T* external_forces, T* a)
     {
         aba_impl<true>(model, workspace, q, v, tau, external_forces, a);
     }
@@ -142,7 +142,7 @@ namespace articulus::simd
     void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, T* a)
     {
-        aba(model, workspace, q, v, tau, static_cast<const SpatialForce<T>*>(nullptr), a);
+        aba(model, workspace, q, v, tau, static_cast<const T*>(nullptr), a);
     }
 
     // clang-format off

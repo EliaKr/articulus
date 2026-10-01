@@ -24,11 +24,11 @@ namespace articulus::simd
     // Mimic models: the derivatives of the tree layout projected onto the independent coordinates.
     template <class T, int Width>
     void rnea_derivatives_mimic(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* a, const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv);
+        const T* v, const T* a, const T* external_forces, T* dtau_dq, T* dtau_dv);
 
     template <bool Validate, class T, int Width>
     void rnea_derivatives_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* a, const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv)
+        const T* v, const T* a, const T* external_forces, T* dtau_dq, T* dtau_dv)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if constexpr (Validate) {
@@ -76,7 +76,7 @@ namespace articulus::simd
 
     template <class T, int Width>
     void rnea_derivatives_mimic(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* a, const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv)
+        const T* v, const T* a, const T* external_forces, T* dtau_dq, T* dtau_dv)
     {
         auto& tree = workspace.tree_state();
         detail::mimic_expand_positions(model, workspace, q, tree.q.data());
@@ -99,8 +99,8 @@ namespace articulus::simd
      * @param q Configurations, `q[coordinate * batch_size + env]`.
      * @param v Velocities, same layout as `a`.
      * @param a Accelerations, same layout.
-     * @param external_forces Optional body-local wrenches (constant in each body frame), or
-     * `nullptr`.
+     * @param external_forces Optional body-local wrenches (constant in each body frame), laid
+     * out as `F[(body * 6 + component) * batch_size + env]`, or `nullptr`.
      * @param dtau_dq Output, `dtau_dq[(row * nv + column) * batch_size + env]`, dense.
      * @param dtau_dv Output, same layout, dense.
      *
@@ -120,7 +120,7 @@ namespace articulus::simd
     // clang-format on
     template <class T, int Width = native_width_v<T>>
     void rnea_derivatives(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* a, const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv)
+        const T* v, const T* a, const T* external_forces, T* dtau_dq, T* dtau_dv)
     {
         rnea_derivatives_impl<true>(model, workspace, q, v, a, external_forces, dtau_dq, dtau_dv);
     }
@@ -136,8 +136,8 @@ namespace articulus::simd
     void rnea_derivatives(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, T* dtau_dq, T* dtau_dv)
     {
-        rnea_derivatives(model, workspace, q, v, a, static_cast<const SpatialForce<T>*>(nullptr),
-            dtau_dq, dtau_dv);
+        rnea_derivatives(
+            model, workspace, q, v, a, static_cast<const T*>(nullptr), dtau_dq, dtau_dv);
     }
 
     // Batch and BatchView overloads: q, v, a, and the external wrenches come from the batch's

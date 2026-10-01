@@ -20,7 +20,9 @@ namespace articulus::simd::detail
         const T* v_input;
         const T* a_input;
         int packed_robot;
-        const SpatialForce<T>* external_forces;
+        // Optional body/component/robot SoA forces:
+        // external_forces[(body * 6 + component) * batch_size + robot].
+        const T* external_forces;
         T* tau_output;
         const T* tau_input;
         T* acceleration_output;

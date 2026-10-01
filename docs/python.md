@@ -172,9 +172,16 @@ as expensive as the algorithm itself. Use `Q = np.stack(qs, axis=1)` to build a 
 An array in another layout, such as a transposed `(batch, nq)` one, is a strided view: it is converted with a copy,
 and the shape is not checked (the batch is the last axis).
 
+External-force arrays use the same component-major, batch-last convention as the state arrays:
+`(num_bodies, 6, batch)`. Their flat storage is
+`external_forces[(body * 6 + component) * batch + robot]`, so a C-contiguous NumPy array is passed
+to the SIMD kernels zero-copy. As with all inputs, a different dtype or layout is converted by the
+array caster.
+
 Outputs follow the same rule: matrices are `(n, n, batch)`, Jacobians `(rows, cols, batch)` (strided views),
 poses `(num_bodies, 4, 4, batch)` (converted from the library's pose structs, so this one is a copy), spatial
-motions `(num_bodies, 6, batch)`, center of mass `(3, batch)`, external forces `(num_bodies, 6, batch)`.
+motions `(num_bodies, 6, batch)`, center of mass `(3, batch)`. External forces are inputs in the
+`(num_bodies, 6, batch)` layout described above.
 Available: `forward_kinematics`, `forward_velocities`, `forward_accelerations`, `body_jacobian`, `frame_jacobian`, the
 two `*_time_derivative`, `center_of_mass`, `center_of_mass_jacobian` (+ its derivative), the cached-state
 functions above, `rnea`, `aba`, `crba`, `mass_matrix_inverse`, `rnea_derivatives`, `aba_derivatives`, `integrate`,
