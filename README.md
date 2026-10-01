@@ -42,7 +42,7 @@ separate implementations. The public core API is header-only, with no mandatory 
 | PyTorch-native / autograd | ❌ | ❌ | ✅ | ❌ (analytical derivatives; NumPy/JAX/PyTorch wrappers) |
 | Floating base | ✅ | ✅ | ✅ | ✅ |
 | RNEA · ABA · CRBA | ✅ | ✅ | ✅ | ✅ |
-| Closed-form analytical derivatives | ✅ | ✅ | ❌ (autograd instead) | ✅ (incl. second-order) |
+| Closed-form analytical derivatives | ✅ | ✅ | ❌ (autograd instead) | ✅ |
 | Mimic joints, every algorithm incl. ABA | ✅ | ⚠️ not for ABA | ❌ | ✅ |
 | URDF loading | ✅ (optional) | ✅ | ✅ | ✅ (drives the per-robot codegen) |
 
