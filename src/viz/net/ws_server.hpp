@@ -44,6 +44,9 @@ namespace articulus::viz::net
         // has not caught up with by the next call is simply never sent.
         void broadcast(const std::string& message);
 
+        // Replaces the scene sent to tabs that connect after this call.
+        void set_scene_message(std::string message);
+
         int port() const { return port_; }
         int connected_clients() const;
 
@@ -65,6 +68,7 @@ namespace articulus::viz::net
 
         int port_;
         int listen_socket_ { -1 };
+        mutable std::mutex scene_mutex_;
         std::string scene_message_;
         StaticFileResolver files_;
 

@@ -1,6 +1,6 @@
 # Guided examples
 
-`examples/cpp` and `examples/python` hold the same ten programs in both languages. Each one runs **headless by
+`examples/cpp` and `examples/python` hold the same eleven programs in both languages. Each one runs **headless by
 default**, prints a short table, and **checks its own results** (the exit status is non-zero if a check fails), so
 they double as integration tests. Add `--viewer` to watch a run in a browser, in real time (the batch examples 08 and 09 have nothing to show).
 
@@ -16,6 +16,7 @@ they double as integration tests. Add `--viewer` to watch a run in a browser, in
 | 08 | `simd_batch` | any (go2 default) | N robots at once with packed SIMD (`--robots`, `--threads`): RNEA, CRBA, a frame Jacobian and an ABA round trip on random states, checked against the scalar algorithms and timed against a scalar loop. |
 | 09 | `cuda_batch` | any (go2 default) | The same workload on the GPU: upload once, launch asynchronously, download what is needed; timings of the kernels and of the transfers. Needs a CUDA build and device (it reports and exits successfully without one). |
 | 10 | `visualize_robot` | any (go2 default) | Animate every joint of a robot (`--floating` adds a free base) and view it with `--viewer`; `--collision` shows the collision geometry. Use it to check that a URDF loads as intended. |
+| 11 | `multi_robot_viewer` | go2 or a1 plus panda | Put two different robot models and independent box/cylinder objects in one viewer scene; animate body poses, a whole-model placement, and an object pose together. |
 
 The examples are line-for-line ports, and every quantity that comes from a shared C++ binding with the same
 seed (for example $q$ from `random_configuration`) agrees between the languages bit for bit, which makes those
@@ -45,6 +46,7 @@ cd examples/python
 python 05_inverse_dynamics_control.py --payload 2.0
 python 07_floating_base_control.py --viewer
 python 09_cuda_batch.py --robots 65536      # needs a wheel built with CUDA
+python 11_multi_robot_viewer.py --viewer --seconds 10
 ```
 
 With `-DARTICULUS_BUILD_TESTS=ON` every C++ example is also a CTest test (`articulus_example_*`); the Python ones
@@ -52,7 +54,7 @@ run under `pytest python/tests/test_examples.py`.
 
 ## Common options
 
-`--robot NAME` (only the robots the example is written for, listed by `--help`: 01, 08, 09 and 10 any of the five, 02/04/05/06 panda, 03/07 go2 or a1; anything else is rejected), `--seconds S`, `--dt S` (simulations), `--viewer`, `--port N` (0 picks
+`--robot NAME` (only the robots the example is written for, listed by `--help`: 01, 08, 09 and 10 any of the five, 02/04/05/06 panda, 03/07 go2 or a1, 11 go2 or a1 plus panda; anything else is rejected), `--seconds S`, `--dt S` (simulations), `--viewer`, `--port N` (0 picks
 a free port), `--wait S` (how long to wait for a browser tab before starting, 20 s), and example-specific ones,
 listed by `--help`. The C++ and Python programs accept the same names.
 

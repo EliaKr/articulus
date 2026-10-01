@@ -10,17 +10,93 @@ namespace articulus_py
 {
     namespace
     {
+        using ViewerModel = articulus::viz::ViewerModel;
+        using ViewerObject = articulus::viz::ViewerObject;
+        using VisualShape = articulus::viz::VisualShape;
+        using ShapeKind = articulus::viz::ShapeKind;
+
+        std::vector<articulus::viz::BodyVisuals> load_visuals(
+            PyModel<double>& model, const std::optional<std::string>& urdf, bool collision)
+        {
+            if (!urdf) {
+                return { };
+            }
+            return collision ? articulus::viz::load_urdf_collision_geometry(*urdf, model.model)
+                             : articulus::viz::load_urdf_visual_geometry(*urdf, model.model);
+        }
+
+        struct PyModelInstance
+        {
+            ViewerModel value;
+
+            PyModelInstance(PyModel<double>& model, const std::optional<std::string>& urdf,
+                bool collision, std::string name, const std::optional<In2<double>>& pose) :
+                value { name.empty() ? "model" : std::move(name), model.model,
+                    load_visuals(model, urdf, collision),
+                    pose ? to_se3(*pose, "pose") : articulus::SE3<double>::identity() }
+            { }
+        };
+
+        struct PySceneObject
+        {
+            ViewerObject value;
+
+            PySceneObject(std::string name, std::string kind, const std::optional<In1<double>>& size,
+                double radius, double length, const std::optional<std::string>& mesh,
+                const std::optional<In1<double>>& scale, const std::optional<In2<double>>& pose,
+                const std::optional<In1<double>>& color) :
+                value { name.empty() ? "object" : std::move(name),
+                    pose ? to_se3(*pose, "pose") : articulus::SE3<double>::identity(), { } }
+            {
+                VisualShape shape;
+                if (kind == "box") {
+                    require(size.has_value(), "box objects require size=(x, y, z)");
+                    check_size(*size, 3, "size");
+                    shape.kind = ShapeKind::Box;
+                    shape.box_size = to_vec3(*size, "size");
+                } else if (kind == "cylinder") {
+                    require(radius > 0.0 && length > 0.0,
+                        "cylinder objects require positive radius and length");
+                    shape.kind = ShapeKind::Cylinder;
+                    shape.radius = radius;
+                    shape.length = length;
+                } else if (kind == "sphere") {
+                    require(radius > 0.0, "sphere objects require a positive radius");
+                    shape.kind = ShapeKind::Sphere;
+                    shape.radius = radius;
+                } else if (kind == "mesh") {
+                    require(mesh.has_value() && !mesh->empty(),
+                        "mesh objects require mesh='path/to/file'");
+                    shape.kind = ShapeKind::Mesh;
+                    shape.mesh_path = *mesh;
+                    if (scale) {
+                        shape.mesh_scale = to_vec3(*scale, "scale");
+                    }
+                } else {
+                    throw nb::value_error("kind must be 'box', 'cylinder', 'sphere' or 'mesh'");
+                }
+                if (color) {
+                    require(color->size() == 3 || color->size() == 4,
+                        "color must have three RGB or four RGBA entries");
+                    shape.has_color = true;
+                    shape.color = { color->data()[0], color->data()[1], color->data()[2],
+                        color->size() == 4 ? color->data()[3] : 1.0 };
+                }
+                value.shapes.push_back(std::move(shape));
+            }
+        };
+
         struct PyViewer
         {
             articulus::viz::Viewer viewer;
-            std::size_t nq;
-            std::size_t bodies;
             PyViewer(const articulus::Model<double>& model,
                 std::vector<articulus::viz::BodyVisuals> visuals,
                 articulus::viz::ViewerOptions options) :
-                viewer(model, std::move(visuals), options),
-                nq(static_cast<std::size_t>(model.nq())),
-                bodies(static_cast<std::size_t>(model.num_bodies()))
+                viewer(model, std::move(visuals), options)
+            { }
+
+            PyViewer(articulus::viz::ViewerScene scene, articulus::viz::ViewerOptions options) :
+                viewer(std::move(scene), options)
             { }
         };
 
@@ -41,14 +117,42 @@ namespace articulus_py
     void bind_viz(nb::module_& m)
     {
         using Model = PyModel<double>;
+        nb::class_<PyModelInstance>(m, "ModelInstance",
+            "A named robot/model instance for a multi-model Viewer scene. The model is copied; "
+            "pass its URDF path to load visual or collision geometry.")
+            .def(
+                "__init__",
+                [](PyModelInstance* self, Model& model, const std::optional<std::string>& urdf,
+                    bool collision, std::string name, const std::optional<In2<double>>& pose) {
+                    new (self) PyModelInstance(model, urdf, collision, std::move(name), pose);
+                },
+                "model"_a, "urdf"_a = nb::none(), nb::kw_only(), "collision"_a = false,
+                "name"_a = "model", "pose"_a = nb::none())
+            .def_prop_ro("nq", [](const PyModelInstance& self) { return self.value.model.nq(); })
+            .def_prop_ro("num_bodies",
+                [](const PyModelInstance& self) { return self.value.model.num_bodies(); });
+
+        nb::class_<PySceneObject>(m, "SceneObject",
+            "One independent box, cylinder, sphere or mesh in a Viewer scene. The pose is a "
+            "4x4 row-major homogeneous matrix; update_object can move it later.")
+            .def(
+                "__init__",
+                [](PySceneObject* self, std::string name, std::string kind,
+                    const std::optional<In1<double>>& size, double radius, double length,
+                    const std::optional<std::string>& mesh, const std::optional<In1<double>>& scale,
+                    const std::optional<In2<double>>& pose,
+                    const std::optional<In1<double>>& color) {
+                    new (self) PySceneObject(std::move(name), std::move(kind), size, radius, length,
+                        mesh, scale, pose, color);
+                },
+                "name"_a = "object", "kind"_a = "box", nb::kw_only(), "size"_a = nb::none(),
+                "radius"_a = 0.0, "length"_a = 0.0, "mesh"_a = nb::none(),
+                "scale"_a = nb::none(), "pose"_a = nb::none(), "color"_a = nb::none());
+
         nb::class_<PyViewer>(m, "Viewer",
-            "A live 3D view in the browser. It serves a page (open .url) and pushes the body poses "
-            "of the "
-            "model on every update; updates are dropped for slow tabs, never queued, and cost "
-            "nothing when "
-            "no browser is connected. Pass the URDF file the model was loaded from to see its "
-            "meshes; "
-            "without it (or when a mesh is missing) bodies are drawn as axis triads.")
+            "A live 3D view in the browser. It supports one model with the simple constructor or "
+            "multiple ModelInstance objects plus independent SceneObjects. Updates are dropped for "
+            "slow tabs, never queued, and cost nothing when no browser is connected.")
             .def(
                 "__init__",
                 [](PyViewer* self, Model& model, const std::optional<std::string>& urdf,
@@ -71,6 +175,36 @@ namespace articulus_py
                 "collision=True shows "
                 "the collision geometry instead of the visual meshes.")
             .def(
+                "__init__",
+                [](PyViewer* self, const nb::sequence& instances, const nb::object& objects,
+                    int port, bool open_browser) {
+                    articulus::viz::ViewerScene scene;
+                    for (nb::handle item : instances) {
+                        auto* instance = nb::cast<PyModelInstance*>(item);
+                        require(instance != nullptr,
+                            "models must contain only viz.ModelInstance objects");
+                        scene.models.push_back(instance->value);
+                    }
+                    require(!scene.models.empty(), "models must contain at least one instance");
+                    if (!objects.is_none()) {
+                        const nb::sequence object_sequence = nb::cast<nb::sequence>(objects);
+                        for (nb::handle item : object_sequence) {
+                            auto* object = nb::cast<PySceneObject*>(item);
+                            require(object != nullptr,
+                                "objects must contain only viz.SceneObject objects");
+                            scene.objects.push_back(object->value);
+                        }
+                    }
+                    articulus::viz::ViewerOptions options;
+                    options.port = port;
+                    options.open_browser = open_browser;
+                    options.frontend_path = bundled_frontend();
+                    new (self) PyViewer(std::move(scene), options);
+                },
+                "models"_a, "objects"_a = nb::none(), nb::kw_only(), "port"_a = 8765,
+                "open_browser"_a = false,
+                "Build a scene from viz.ModelInstance and viz.SceneObject values.")
+            .def(
                 "update",
                 [](PyViewer& self, const In1<double>& q) { self.viewer.update(q.data()); }, "q"_a,
                 "Show the configuration q (nq entries).")
@@ -89,6 +223,43 @@ namespace articulus_py
                     self.viewer.update_poses(values);
                 },
                 "poses"_a, "Show world poses (num_bodies, 4, 4), e.g. from forward_kinematics.")
+            .def(
+                "update_model",
+                [](PyViewer& self, std::size_t model, const In1<double>& q) {
+                    self.viewer.update_model(model, q.data());
+                },
+                "model"_a, "q"_a, "Update one model instance from q.")
+            .def(
+                "update_model_poses",
+                [](PyViewer& self, std::size_t model, const Poses& poses) {
+                    std::vector<articulus::SE3<double>> values(poses.shape(0));
+                    for (std::size_t i = 0; i < values.size(); ++i) {
+                        const double* p = poses.data() + 16 * i;
+                        values[i] = { articulus::SO3<double>(articulus::Mat3<double> {
+                                          p[0], p[1], p[2], p[4], p[5], p[6], p[8], p[9], p[10] }),
+                            { p[3], p[7], p[11] } };
+                    }
+                    self.viewer.update_model_poses(model, values);
+                },
+                "model"_a, "poses"_a, "Update one model instance from (num_bodies, 4, 4) poses.")
+            .def(
+                "update_model_pose",
+                [](PyViewer& self, std::size_t model, const In2<double>& pose) {
+                    self.viewer.update_model_pose(model, to_se3(pose, "pose"));
+                },
+                "model"_a, "pose"_a, "Update one model instance's world pose.")
+            .def(
+                "update_object",
+                [](PyViewer& self, std::size_t object, const In2<double>& pose) {
+                    self.viewer.update_object_pose(object, to_se3(pose, "pose"));
+                },
+                "object"_a, "pose"_a, "Update an independent object's 4x4 pose.")
+            .def_prop_ro("model_count", [](const PyViewer& self) {
+                return self.viewer.model_count();
+            })
+            .def_prop_ro("object_count", [](const PyViewer& self) {
+                return self.viewer.object_count();
+            })
             .def_prop_ro("port", [](PyViewer& self) { return self.viewer.port(); })
             .def_prop_ro("url", [](PyViewer& self) { return self.viewer.url(); })
             .def_prop_ro(

@@ -76,10 +76,10 @@ The common exception taxonomy and invalid-input rules are in
 The step-by-step API guide with runnable CPU, SIMD, and CUDA examples is in
 [docs/usage.md](docs/usage.md).
 
-Ten guided examples, identical in C++ and Python, cover the basics, fixed- and floating-base
+Eleven guided examples, identical in C++ and Python, cover the basics, fixed- and floating-base
 simulation, inverse kinematics, inverse-dynamics control, gravity compensation, whole-body control of a
-floating base, SIMD and CUDA batches, and a robot viewer; each checks its own results and can be watched in a
-browser with `--viewer`
+floating base, SIMD and CUDA batches, a robot viewer, and a multi-robot viewer scene; each checks its own results
+and can be watched in a browser with `--viewer`
 ([docs/examples.md](docs/examples.md)).
 
 The mathematical derivations and their compact API mapping are in

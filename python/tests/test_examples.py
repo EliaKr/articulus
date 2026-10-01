@@ -33,6 +33,7 @@ CASES = [
     ["09_cuda_batch.py"],
     ["10_visualize_robot.py"],
     ["10_visualize_robot.py", "--robot", "panda"],
+    ["11_multi_robot_viewer.py", "--seconds", "0.5"],
 ]
 
 
@@ -74,6 +75,41 @@ def test_viewer_serves_its_page_and_converts_poses(go2_path):
     viewer.update_poses(arti.forward_kinematics(model, arti.neutral(model)))
     with pytest.raises(ValueError):
         viewer.update_poses(np.zeros((model.num_bodies, 3, 3)))   # not 4x4 matrices
+
+
+@pytest.mark.skipif(arti.viz is None, reason="built without the viewer")
+def test_viewer_supports_multiple_models_and_scene_objects(go2_path):
+    model = arti.load_urdf(go2_path)
+    left = arti.viz.ModelInstance(model, go2_path, name="left")
+    right = arti.viz.ModelInstance(model, go2_path, name="right")
+    box = arti.viz.SceneObject(
+        "box", size=np.array([0.4, 0.3, 0.2]), color=np.array([0.8, 0.2, 0.05, 1.0]))
+    viewer = arti.viz.Viewer([left, right], objects=[box], port=0)
+    assert viewer.model_count == 2 and viewer.object_count == 1
+    q = arti.neutral(model)
+    viewer.update_model(0, q)
+    viewer.update_model(1, q)
+    model_pose = np.eye(4)
+    model_pose[1, 3] = -0.5
+    viewer.update_model_pose(1, model_pose)
+    pose = np.eye(4)
+    pose[0, 3] = 0.5
+    viewer.update_object(0, pose)
+
+
+@pytest.mark.skipif(arti.viz is None, reason="built without the viewer")
+def test_viewer_uses_cache_headers_for_meshes(go2_path, tmp_path):
+    mesh = tmp_path / "cached.stl"
+    mesh.write_bytes(b"solid cached\nendsolid cached\n")
+    model = arti.load_urdf(go2_path)
+    instance = arti.viz.ModelInstance(model)
+    object_ = arti.viz.SceneObject("mesh", kind="mesh", mesh=str(mesh))
+    viewer = arti.viz.Viewer([instance], objects=[object_], port=0)
+    import urllib.request
+
+    response = urllib.request.urlopen(viewer.url + "mesh/cached.stl")
+    assert response.headers["Cache-Control"] == "public, max-age=31536000, immutable"
+    assert response.read() == b"solid cached\nendsolid cached\n"
 
 
 @pytest.mark.skipif(arti.viz is None, reason="built without the viewer")

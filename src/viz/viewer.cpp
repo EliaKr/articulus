@@ -5,6 +5,7 @@
 
 #include "net/ws_server.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -15,8 +16,10 @@
 #include <memory>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 
 namespace articulus::viz
 {
@@ -97,23 +100,46 @@ namespace articulus::viz
         struct MeshRoot
         {
             fs::path root;
+            std::vector<fs::path> allowed_roots;
+
+            static bool is_within(const fs::path& candidate, const fs::path& parent)
+            {
+                auto candidate_it = candidate.begin();
+                auto parent_it = parent.begin();
+                for (; parent_it != parent.end(); ++parent_it, ++candidate_it) {
+                    if (candidate_it == candidate.end() || *candidate_it != *parent_it) {
+                        return false;
+                    }
+                }
+                return true;
+            }
 
             bool resolve(
                 const std::string& relative, std::string& body, std::string& content_type) const
             {
+                const std::size_t query = relative.find_first_of("?#");
+                const fs::path request_path = fs::path(relative.substr(0, query));
                 std::error_code error;
                 const fs::path canonical_root = fs::weakly_canonical(root, error);
                 if (error) {
                     return false;
                 }
-                const fs::path candidate = fs::weakly_canonical(root / relative, error);
+                const fs::path candidate = fs::weakly_canonical(root / request_path, error);
                 if (error) {
                     return false;
                 }
-                const std::string root_text = canonical_root.string();
-                const std::string candidate_text = candidate.string();
-                if (candidate_text.compare(0, root_text.size(), root_text) != 0) {
+                if (!is_within(candidate, canonical_root)) {
                     return false; // escaped the mesh root
+                }
+                bool allowed = false;
+                for (const fs::path& asset_root : allowed_roots) {
+                    if (is_within(candidate, asset_root)) {
+                        allowed = true;
+                        break;
+                    }
+                }
+                if (!allowed) {
+                    return false;
                 }
                 const auto contents = read_file(candidate);
                 if (!contents) {
@@ -159,23 +185,44 @@ namespace articulus::viz
 
     struct Viewer::Impl
     {
-        Model<double> model;
-        Workspace<double> workspace;
-        std::vector<SE3<double>> pose_buffer;
-        fs::path mesh_root;
+        struct ModelState
+        {
+            ViewerModel scene;
+            std::unique_ptr<Workspace<double>> workspace;
+            std::vector<SE3<double>> pose_buffer;
+
+            explicit ModelState(ViewerModel value) : scene(std::move(value)),
+                workspace(std::make_unique<Workspace<double>>(scene.model)),
+                pose_buffer(static_cast<std::size_t>(scene.model.num_bodies()),
+                    SE3<double>::identity())
+            { }
+        };
+
+        std::vector<std::unique_ptr<ModelState>> models;
+        std::vector<ViewerObject> objects;
+        MeshRoot mesh_root;
         // Tabs that finished loading their meshes report it with a GET of /ready.
         std::shared_ptr<std::atomic<int>> loaded { std::make_shared<std::atomic<int>>(0) };
         net::HttpWsServer server;
 
-        Impl(const Model<double>& model_, std::vector<BodyVisuals> visuals,
-            const ViewerOptions& options) :
-            model(model_),
-            workspace(model),
-            pose_buffer(static_cast<std::size_t>(model.num_bodies())),
-            mesh_root(compute_mesh_root(visuals)),
-            server(options.port, build_scene_message(model, visuals, mesh_root),
+        Impl(ViewerScene scene, const ViewerOptions& options) :
+            models(make_model_states(std::move(scene.models))),
+            objects(std::move(scene.objects)),
+            mesh_root(compute_mesh_root(models, objects)),
+            server(options.port, build_scene_message(models, objects, mesh_root),
                 build_file_resolver(mesh_root, options.frontend_path, loaded))
         { }
+
+        static std::vector<std::unique_ptr<ModelState>> make_model_states(
+            std::vector<ViewerModel> values)
+        {
+            std::vector<std::unique_ptr<ModelState>> result;
+            result.reserve(values.size());
+            for (ViewerModel& value : values) {
+                result.push_back(std::make_unique<ModelState>(std::move(value)));
+            }
+            return result;
+        }
 
         // Component-wise common prefix (not a raw string prefix, so
         // "/a/barn" and "/a/bar" correctly share only "/a", not "/a/bar").
@@ -190,7 +237,9 @@ namespace articulus::viz
             return result;
         }
 
-        static fs::path compute_mesh_root(const std::vector<BodyVisuals>& visuals)
+        static MeshRoot compute_mesh_root(
+            const std::vector<std::unique_ptr<ModelState>>& models,
+            const std::vector<ViewerObject>& objects)
         {
             // Real robot description packages commonly split meshes across
             // several subdirectories (e.g. talos_description/meshes/{arm,
@@ -198,8 +247,9 @@ namespace articulus::viz
             // single mesh's own directory is only right by coincidence and
             // silently drops every mesh that lives elsewhere.
             std::optional<fs::path> root;
-            for (const BodyVisuals& body : visuals) {
-                for (const VisualShape& shape : body.shapes) {
+            std::vector<fs::path> asset_roots;
+            const auto visit = [&](const std::vector<VisualShape>& shapes) {
+                for (const VisualShape& shape : shapes) {
                     if (shape.kind != ShapeKind::Mesh || shape.mesh_path.empty()) {
                         continue;
                     }
@@ -210,12 +260,24 @@ namespace articulus::viz
                         continue;
                     }
                     root = root ? common_ancestor(*root, directory) : directory;
+                    if (std::find(asset_roots.begin(), asset_roots.end(), directory)
+                        == asset_roots.end()) {
+                        asset_roots.push_back(directory);
+                    }
+                }
+            };
+            for (const auto& model : models) {
+                for (const BodyVisuals& body : model->scene.visuals) {
+                    visit(body.shapes);
                 }
             }
-            return root.value_or(fs::current_path());
+            for (const ViewerObject& object : objects) {
+                visit(object.shapes);
+            }
+            return { root.value_or(fs::current_path()), std::move(asset_roots) };
         }
 
-        static net::StaticFileResolver build_file_resolver(fs::path mesh_root,
+        static net::StaticFileResolver build_file_resolver(MeshRoot mesh_root,
             const std::string& frontend_path, std::shared_ptr<std::atomic<int>> loaded)
         {
             const fs::path page
@@ -228,7 +290,7 @@ namespace articulus::viz
                 frontend.value_or(std::string("<html><body>"
                                               "articulus viewer: could not find viewer.html"
                                               "</body></html>")));
-            auto root = std::make_shared<MeshRoot>(MeshRoot { std::move(mesh_root) });
+            auto root = std::make_shared<MeshRoot>(std::move(mesh_root));
             return [index_html, root, loaded, logo](
                        const std::string& path, std::string& body, std::string& content_type) {
                 if (path == "/logo.png" && logo->has_value()) {
@@ -268,103 +330,210 @@ namespace articulus::viz
         static std::string mesh_url(const fs::path& mesh_root, const std::string& mesh_path)
         {
             std::error_code error;
-            const fs::path relative = fs::relative(fs::path(mesh_path), mesh_root, error);
-            if (error || relative.empty() || relative.native().substr(0, 2) == "..") {
+            const fs::path absolute = fs::weakly_canonical(fs::path(mesh_path), error);
+            if (error) {
                 return { };
             }
-            return "/mesh/" + relative.generic_string();
+            const fs::path relative = fs::relative(absolute, mesh_root, error);
+            if (error || relative.empty() || *relative.begin() == "..") {
+                return { };
+            }
+            std::string url = "/mesh/" + relative.generic_string();
+            const auto size = fs::file_size(absolute, error);
+            const auto stamp = fs::last_write_time(absolute, error);
+            if (!error) {
+                url += "?v=" + std::to_string(size) + "-"
+                    + std::to_string(stamp.time_since_epoch().count());
+            }
+            return url;
         }
 
-        static std::string build_scene_message(const Model<double>& model,
-            const std::vector<BodyVisuals>& visuals, const fs::path& mesh_root)
+        static void append_shapes(std::string& out, const std::vector<VisualShape>& shapes,
+            const fs::path& mesh_root)
         {
-            std::unordered_map<int, const BodyVisuals*> by_body;
-            for (const BodyVisuals& body : visuals) {
-                by_body[body.body] = &body;
-            }
-
-            std::string out = "{\"type\":\"scene\",\"bodies\":[";
-            for (int body = 0; body < model.num_bodies(); ++body) {
-                if (body > 0) {
+            out.push_back('[');
+            bool first = true;
+            for (const VisualShape& shape : shapes) {
+                std::string url;
+                if (shape.kind == ShapeKind::Mesh) {
+                    url = mesh_url(mesh_root, shape.mesh_path);
+                    std::error_code error;
+                    if (url.empty() || !fs::exists(shape.mesh_path, error) || error) {
+                        continue; // no file on disk: let the frontend show its placeholder
+                    }
+                }
+                if (!first) {
                     out.push_back(',');
                 }
-                const auto it = by_body.find(body);
+                first = false;
+                out += "{\"kind\":\"";
+                out += shape_kind_name(shape.kind);
+                out += "\"";
+                if (shape.kind == ShapeKind::Mesh) {
+                    out += ",\"url\":";
+                    json_append_escaped(out, url);
+                    out += ",\"scale\":[";
+                    json_append_number(out, shape.mesh_scale.x);
+                    out.push_back(',');
+                    json_append_number(out, shape.mesh_scale.y);
+                    out.push_back(',');
+                    json_append_number(out, shape.mesh_scale.z);
+                    out.push_back(']');
+                } else if (shape.kind == ShapeKind::Box) {
+                    out += ",\"size\":[";
+                    json_append_number(out, shape.box_size.x);
+                    out.push_back(',');
+                    json_append_number(out, shape.box_size.y);
+                    out.push_back(',');
+                    json_append_number(out, shape.box_size.z);
+                    out.push_back(']');
+                } else if (shape.kind == ShapeKind::Cylinder) {
+                    out += ",\"radius\":";
+                    json_append_number(out, shape.radius);
+                    out += ",\"length\":";
+                    json_append_number(out, shape.length);
+                } else if (shape.kind == ShapeKind::Sphere) {
+                    out += ",\"radius\":";
+                    json_append_number(out, shape.radius);
+                }
+                if (shape.has_color) {
+                    out += ",\"color\":[";
+                    json_append_number(out, shape.color[0]);
+                    out.push_back(',');
+                    json_append_number(out, shape.color[1]);
+                    out.push_back(',');
+                    json_append_number(out, shape.color[2]);
+                    out.push_back(',');
+                    json_append_number(out, shape.color[3]);
+                    out.push_back(']');
+                }
+                out += ",\"origin\":";
+                json_append_pose(out, shape.origin);
+                out.push_back('}');
+            }
+            out.push_back(']');
+        }
+
+        static void append_body(std::string& out, int body, const BodyVisuals* visuals,
+            const fs::path& mesh_root)
+        {
+            out += "{\"index\":";
+            out += std::to_string(body);
+            out += ",\"name\":";
+            json_append_escaped(out, visuals != nullptr ? visuals->name
+                                                         : "body" + std::to_string(body));
+            out += ",\"shapes\":";
+            append_shapes(out, visuals != nullptr ? visuals->shapes : std::vector<VisualShape> { },
+                mesh_root);
+            out.push_back('}');
+        }
+
+        static std::string build_scene_message(
+            const std::vector<std::unique_ptr<ModelState>>& models,
+            const std::vector<ViewerObject>& objects, const MeshRoot& mesh_root)
+        {
+            std::string out = "{\"type\":\"scene\",\"models\":[";
+            for (std::size_t model_index = 0; model_index < models.size(); ++model_index) {
+                if (model_index > 0) {
+                    out.push_back(',');
+                }
+                const ModelState& model = *models[model_index];
+                std::unordered_map<int, const BodyVisuals*> by_body;
+                for (const BodyVisuals& body : model.scene.visuals) {
+                    by_body[body.body] = &body;
+                }
                 out += "{\"index\":";
-                out += std::to_string(body);
+                out += std::to_string(model_index);
                 out += ",\"name\":";
-                json_append_escaped(
-                    out, it != by_body.end() ? it->second->name : "body" + std::to_string(body));
-                out += ",\"shapes\":[";
-                if (it != by_body.end()) {
-                    bool first = true;
-                    for (const VisualShape& shape : it->second->shapes) {
-                        std::string url;
-                        if (shape.kind == ShapeKind::Mesh) {
-                            url = mesh_url(mesh_root, shape.mesh_path);
-                            if (url.empty() || !fs::exists(shape.mesh_path)) {
-                                continue; // no file on disk: render as a placeholder instead
-                            }
-                        }
-                        if (!first) {
-                            out.push_back(',');
-                        }
-                        first = false;
-                        out += "{\"kind\":\"";
-                        out += shape_kind_name(shape.kind);
-                        out += "\"";
-                        if (shape.kind == ShapeKind::Mesh) {
-                            out += ",\"url\":";
-                            json_append_escaped(out, url);
-                            out += ",\"scale\":[";
-                            json_append_number(out, shape.mesh_scale.x);
-                            out.push_back(',');
-                            json_append_number(out, shape.mesh_scale.y);
-                            out.push_back(',');
-                            json_append_number(out, shape.mesh_scale.z);
-                            out.push_back(']');
-                        } else if (shape.kind == ShapeKind::Box) {
-                            out += ",\"size\":[";
-                            json_append_number(out, shape.box_size.x);
-                            out.push_back(',');
-                            json_append_number(out, shape.box_size.y);
-                            out.push_back(',');
-                            json_append_number(out, shape.box_size.z);
-                            out.push_back(']');
-                        } else if (shape.kind == ShapeKind::Cylinder) {
-                            out += ",\"radius\":";
-                            json_append_number(out, shape.radius);
-                            out += ",\"length\":";
-                            json_append_number(out, shape.length);
-                        } else if (shape.kind == ShapeKind::Sphere) {
-                            out += ",\"radius\":";
-                            json_append_number(out, shape.radius);
-                        }
-                        if (shape.has_color) {
-                            out += ",\"color\":[";
-                            json_append_number(out, shape.color[0]);
-                            out.push_back(',');
-                            json_append_number(out, shape.color[1]);
-                            out.push_back(',');
-                            json_append_number(out, shape.color[2]);
-                            out.push_back(',');
-                            json_append_number(out, shape.color[3]);
-                            out.push_back(']');
-                        }
-                        out += ",\"origin\":";
-                        json_append_pose(out, shape.origin);
-                        out.push_back('}');
+                json_append_escaped(out, model.scene.name.empty()
+                        ? "model" + std::to_string(model_index)
+                        : model.scene.name);
+                out += ",\"pose\":";
+                json_append_pose(out, model.scene.pose);
+                out += ",\"bodies\":[";
+                for (int body = 0; body < model.scene.model.num_bodies(); ++body) {
+                    if (body > 0) {
+                        out.push_back(',');
                     }
+                    const auto it = by_body.find(body);
+                    append_body(out, body, it == by_body.end() ? nullptr : it->second,
+                        mesh_root.root);
                 }
                 out += "]}";
             }
+            out += "],\"objects\":[";
+            for (std::size_t object_index = 0; object_index < objects.size(); ++object_index) {
+                if (object_index > 0) {
+                    out.push_back(',');
+                }
+                const ViewerObject& object = objects[object_index];
+                out += "{\"index\":";
+                out += std::to_string(object_index);
+                out += ",\"name\":";
+                json_append_escaped(out, object.name.empty()
+                        ? "object" + std::to_string(object_index)
+                        : object.name);
+                out += ",\"pose\":";
+                json_append_pose(out, object.pose);
+                out += ",\"shapes\":";
+                append_shapes(out, object.shapes, mesh_root.root);
+                out.push_back('}');
+            }
             out += "]}";
             return out;
+        }
+
+        std::string frame_message() const
+        {
+            std::string out = "{\"type\":\"frame\",\"models\":[";
+            for (std::size_t model_index = 0; model_index < models.size(); ++model_index) {
+                if (model_index > 0) {
+                    out.push_back(',');
+                }
+                out += "{\"index\":";
+                out += std::to_string(model_index);
+                out += ",\"pose\":";
+                json_append_pose(out, models[model_index]->scene.pose);
+                out += ",\"poses\":[";
+                const auto& poses = models[model_index]->pose_buffer;
+                for (std::size_t body = 0; body < poses.size(); ++body) {
+                    if (body > 0) {
+                        out.push_back(',');
+                    }
+                    json_append_pose(out, poses[body]);
+                }
+                out += "]}";
+            }
+            out += "],\"objects\":[";
+            for (std::size_t object_index = 0; object_index < objects.size(); ++object_index) {
+                if (object_index > 0) {
+                    out.push_back(',');
+                }
+                out += "{\"index\":";
+                out += std::to_string(object_index);
+                out += ",\"pose\":";
+                json_append_pose(out, objects[object_index].pose);
+                out.push_back('}');
+            }
+            out += "]}";
+            return out;
+        }
+
+        void broadcast_frame()
+        {
+            if (server.connected_clients() > 0) {
+                server.broadcast(frame_message());
+            }
         }
     };
 
     Viewer::Viewer(
         const Model<double>& model, std::vector<BodyVisuals> visuals, ViewerOptions options) :
-        impl_(std::make_unique<Impl>(model, std::move(visuals), options))
+        Viewer(ViewerScene { { ViewerModel { "model", model, std::move(visuals) } }, { } }, options)
+    { }
+
+    Viewer::Viewer(ViewerScene scene, ViewerOptions options) :
+        impl_(std::make_unique<Impl>(std::move(scene), options))
     {
         if (options.open_browser) {
             const std::string command =
@@ -386,28 +555,72 @@ namespace articulus::viz
 
     void Viewer::update(const double* q)
     {
-        if (impl_->server.connected_clients() == 0) {
-            return;
-        }
-        forward_kinematics(impl_->model, impl_->workspace, q, impl_->pose_buffer.data());
-        update_poses(impl_->pose_buffer);
+        update_model(0, q);
     }
 
     void Viewer::update_poses(const std::vector<SE3<double>>& body_poses)
     {
+        update_model_poses(0, body_poses);
+    }
+
+    void Viewer::update_model(std::size_t model, const double* q)
+    {
+        if (model >= impl_->models.size()) {
+            throw std::out_of_range("articulus::viz::Viewer: model index out of range");
+        }
         if (impl_->server.connected_clients() == 0) {
             return;
         }
-        std::string message = "{\"type\":\"frame\",\"poses\":[";
-        for (std::size_t i = 0; i < body_poses.size(); ++i) {
-            if (i > 0) {
-                message.push_back(',');
-            }
-            json_append_pose(message, body_poses[i]);
-        }
-        message += "]}";
-        impl_->server.broadcast(message);
+        auto& state = *impl_->models[model];
+        forward_kinematics(
+            state.scene.model, *state.workspace, q, state.pose_buffer.data());
+        impl_->broadcast_frame();
     }
+
+    void Viewer::update_model_poses(
+        std::size_t model, const std::vector<SE3<double>>& body_poses)
+    {
+        if (model >= impl_->models.size()) {
+            throw std::out_of_range("articulus::viz::Viewer: model index out of range");
+        }
+        auto& state = *impl_->models[model];
+        if (body_poses.size() != state.pose_buffer.size()) {
+            throw std::invalid_argument(
+                "articulus::viz::Viewer: body pose count does not match the model");
+        }
+        state.pose_buffer = body_poses;
+        impl_->broadcast_frame();
+    }
+
+    void Viewer::update_model_pose(std::size_t model, const SE3<double>& pose)
+    {
+        if (model >= impl_->models.size()) {
+            throw std::out_of_range("articulus::viz::Viewer: model index out of range");
+        }
+        impl_->models[model]->scene.pose = pose;
+        // Keep the initial scene current for tabs that connect after the model
+        // has been repositioned.
+        impl_->server.set_scene_message(
+            Impl::build_scene_message(impl_->models, impl_->objects, impl_->mesh_root));
+        impl_->broadcast_frame();
+    }
+
+    void Viewer::update_object_pose(std::size_t object, const SE3<double>& pose)
+    {
+        if (object >= impl_->objects.size()) {
+            throw std::out_of_range("articulus::viz::Viewer: object index out of range");
+        }
+        impl_->objects[object].pose = pose;
+        // The scene message is also sent to tabs that connect later, so an
+        // object moved before opening a browser is not reset to its initial pose.
+        impl_->server.set_scene_message(
+            Impl::build_scene_message(impl_->models, impl_->objects, impl_->mesh_root));
+        impl_->broadcast_frame();
+    }
+
+    std::size_t Viewer::model_count() const { return impl_->models.size(); }
+
+    std::size_t Viewer::object_count() const { return impl_->objects.size(); }
 
     int Viewer::loaded_clients() const { return impl_->loaded->load(); }
 

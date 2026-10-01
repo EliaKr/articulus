@@ -240,6 +240,31 @@ has, so a simulation does not start before the robot is visible (it returns `Fal
 Updates are dropped for slow tabs and cost nothing when no tab is connected, so calling `update` every simulation
 step is fine. The `examples/python` programs use it through `--viewer` ([examples.md](examples.md)).
 
+For a scene with several robots and independent primitives, wrap each model in a named `ModelInstance` and pass
+`SceneObject` values in `objects`:
+
+```python
+left_pose = np.eye(4); left_pose[0, 3] = -1.0
+right_pose = np.eye(4); right_pose[0, 3] = 1.0
+left = arti.viz.ModelInstance(left_model, "left.urdf", name="left", pose=left_pose)
+right = arti.viz.ModelInstance(right_model, "right.urdf", name="right", pose=right_pose)
+box = arti.viz.SceneObject(
+    "obstacle", kind="box", size=np.array([0.5, 0.5, 0.3]),
+    pose=np.eye(4), color=np.array([0.9, 0.25, 0.05, 1.0]))
+viewer = arti.viz.Viewer([left, right], objects=[box], port=0)
+viewer.update_model(0, left_q)
+viewer.update_model(1, right_q)
+viewer.update_model_pose(1, right_pose)  # move a whole model after construction
+viewer.update_object(0, obstacle_pose)
+```
+
+`SceneObject` also accepts `kind="cylinder"` with `radius` and `length`, `kind="sphere"` with `radius`, or
+`kind="mesh"` with a `mesh` path and optional `scale`. Mesh responses use a modification-sensitive URL and
+long-lived browser cache headers, so unchanged assets are not downloaded again while edited files acquire a new
+cache key. The viewer uses a brighter key/fill/rim-light setup, color-managed output, and soft shadows for scenes
+containing dark robot materials; color-only glTF assets such as Talos also fall back to their URDF material colors
+instead of rendering near-black imported vertex colors.
+
 ## Cost
 
 Measured on the i7-10700K used for the benchmarks (Go2 with a floating base, 18 DoF), one call from Python

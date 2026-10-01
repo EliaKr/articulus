@@ -67,19 +67,29 @@ function meshFinished(id) {
   ++meshesDone;
   showProgress();
   if (meshesDone >= meshesTotal) {
-    finishLoading();
+    finishLoading(id);
   }
 }
 
-function finishLoading() {
+function finishLoading(id = sceneId) {
+  if (id !== sceneId || finishedSceneId === id) {
+    return;
+  }
+  finishedSceneId = id;
   loadingFill.style.width = "100%";
   loadingEl.classList.add("done");
+  fitCameraToScene();
   fetch("/ready", { cache: "no-store" }).catch(() => {});
 }
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(window.devicePixelRatio);
 renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.25;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -97,10 +107,33 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 0, 0.3);
 controls.update();
 
-scene.add(new THREE.HemisphereLight(0xffffff, 0x444455, 1.6));
-const sun = new THREE.DirectionalLight(0xffffff, 1.2);
-sun.position.set(2, -1, 3);
-scene.add(sun);
+scene.add(new THREE.AmbientLight(0xffffff, 0.55));
+scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x252832, 1.55));
+const keyLight = new THREE.DirectionalLight(0xfff1dc, 3.0);
+keyLight.position.set(3.5, -4.0, 6.0);
+keyLight.castShadow = true;
+keyLight.shadow.mapSize.set(2048, 2048);
+keyLight.shadow.camera.near = 0.1;
+keyLight.shadow.camera.far = 30;
+keyLight.shadow.camera.left = -8;
+keyLight.shadow.camera.right = 8;
+keyLight.shadow.camera.top = 8;
+keyLight.shadow.camera.bottom = -8;
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0x9fc5ff, 1.35);
+fillLight.position.set(-4.0, 2.5, 3.5);
+scene.add(fillLight);
+const rimLight = new THREE.DirectionalLight(0xb9caff, 1.0);
+rimLight.position.set(1.0, 5.0, 5.0);
+scene.add(rimLight);
+
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(40, 40),
+  new THREE.MeshStandardMaterial({ color: 0x1b1e24, roughness: 0.94, metalness: 0.0 }),
+);
+ground.position.z = -0.012;
+ground.receiveShadow = true;
+scene.add(ground);
 
 const grid = new THREE.GridHelper(4, 40, 0x30343c, 0x22252b);
 grid.rotation.x = Math.PI / 2; // GridHelper defaults to the XZ plane; we want XY
@@ -123,16 +156,61 @@ function addPlaceholderAxes(group) {
 
 // URDF <material> color, when the shape has one; otherwise the shared flat
 // default. Used for procedural primitives and for mesh formats that carry
-// no material of their own (STL) - never for glTF/Collada, whose own
-// embedded materials are more accurate than a single URDF-level color.
+// no material of their own (STL). glTF/Collada materials normally remain
+// untouched, except for color-only assets whose URDF color is the only useful
+// material description (notably the Talos GLBs).
 function materialFor(shape) {
   if (!shape.color) {
     return placeholderMaterial;
   }
   const [r, g, b, a] = shape.color;
   return new THREE.MeshStandardMaterial({
-    color: new THREE.Color(r, g, b), roughness: 0.7,
+    color: new THREE.Color(r, g, b), roughness: 0.76, metalness: 0.0,
     transparent: a < 1, opacity: a,
+  });
+}
+
+function prepareObject(object3d) {
+  object3d.traverse((node) => {
+    if (!node.isMesh) {
+      return;
+    }
+    node.castShadow = true;
+    node.receiveShadow = true;
+    const materials = Array.isArray(node.material) ? node.material : [node.material];
+    for (const material of materials) {
+      if (material && (material.isMeshStandardMaterial || material.isMeshPhysicalMaterial)) {
+        material.metalness = Math.min(material.metalness || 0, 0.25);
+        material.roughness = Math.max(material.roughness || 0, 0.62);
+      }
+    }
+  });
+  return object3d;
+}
+
+function applyUrdfColorToColorOnlyMesh(object3d, shape) {
+  if (!shape.color) {
+    return;
+  }
+  const [r, g, b, a] = shape.color;
+  object3d.traverse((node) => {
+    if (!node.isMesh || !node.geometry?.getAttribute("color")) {
+      return;
+    }
+    const materials = Array.isArray(node.material) ? node.material : [node.material];
+    for (const material of materials) {
+      if (!material || !material.vertexColors || material.map || !material.color) {
+        continue;
+      }
+      // Some URDF packages export only vertex colors in their GLBs. Those
+      // values can be near-black even though the URDF names a brighter
+      // material; use the URDF color rather than multiplying both colors.
+      material.vertexColors = false;
+      material.color.setRGB(r, g, b);
+      material.transparent = a < 1;
+      material.opacity = a;
+      material.needsUpdate = true;
+    }
   });
 }
 
@@ -143,31 +221,33 @@ function addShape(group, shape, id) {
 
   if (shape.kind === "box") {
     const geometry = new THREE.BoxGeometry(shape.size[0], shape.size[1], shape.size[2]);
-    holder.add(new THREE.Mesh(geometry, materialFor(shape)));
+    holder.add(prepareObject(new THREE.Mesh(geometry, materialFor(shape))));
     return;
   }
   if (shape.kind === "cylinder") {
     // URDF cylinders are aligned with their own local Z axis; three.js
     // CylinderGeometry is built along Y, so rotate it into place.
     const geometry = new THREE.CylinderGeometry(shape.radius, shape.radius, shape.length, 24);
-    const mesh = new THREE.Mesh(geometry, materialFor(shape));
+    const mesh = prepareObject(new THREE.Mesh(geometry, materialFor(shape)));
     mesh.rotation.x = Math.PI / 2;
     holder.add(mesh);
     return;
   }
   if (shape.kind === "sphere") {
     const geometry = new THREE.SphereGeometry(shape.radius, 24, 16);
-    holder.add(new THREE.Mesh(geometry, materialFor(shape)));
+    holder.add(prepareObject(new THREE.Mesh(geometry, materialFor(shape))));
     return;
   }
   if (shape.kind === "mesh") {
-    const extension = shape.url.split(".").pop().toLowerCase();
+    const extension = shape.url.split(/[?#]/)[0].split(".").pop().toLowerCase();
     // Multiply rather than overwrite: URDF's own <mesh scale="..."> is an
     // extra factor on top of whatever a loader already applied, not a
     // replacement for it. GLTFLoader/STLLoader hand back objects at scale 1,
     // so this is a no-op for them; ColladaLoader is the one that matters
     // here (see below).
     const onLoaded = (object3d) => {
+      prepareObject(object3d);
+      applyUrdfColorToColorOnlyMesh(object3d, shape);
       object3d.scale.multiply(new THREE.Vector3(shape.scale[0], shape.scale[1], shape.scale[2]));
       holder.add(object3d);
       meshFinished(id);
@@ -204,47 +284,123 @@ function addShape(group, shape, id) {
   }
 }
 
-let bodyGroups = [];
+let modelGroups = [];
+let objectGroups = [];
+let finishedSceneId = -1;
+
+function fitCameraToScene() {
+  const bounds = new THREE.Box3();
+  for (const model of modelGroups) {
+    bounds.expandByObject(model.root);
+  }
+  for (const object of objectGroups) {
+    bounds.expandByObject(object);
+  }
+  if (bounds.isEmpty()) {
+    return;
+  }
+  const center = bounds.getCenter(new THREE.Vector3());
+  const sphere = bounds.getBoundingSphere(new THREE.Sphere());
+  const radius = Math.max(sphere.radius, 0.1);
+  const distance = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov * 0.5));
+  const direction = new THREE.Vector3(1.0, -1.0, 0.72).normalize();
+  camera.position.copy(center).addScaledVector(direction, distance * 1.35);
+  camera.near = Math.max(radius / 1000, 0.001);
+  camera.far = Math.max(100, radius * 30);
+  camera.updateProjectionMatrix();
+  controls.target.copy(center);
+  controls.minDistance = radius * 0.08;
+  controls.maxDistance = radius * 30;
+  controls.update();
+}
 
 function buildScene(message) {
-  for (const group of bodyGroups) {
+  for (const model of modelGroups) {
+    scene.remove(model.root);
+  }
+  for (const group of objectGroups) {
     scene.remove(group);
   }
   const id = ++sceneId;
+  finishedSceneId = -1;
   meshesTotal = 0;
   meshesDone = 0;
-  for (const body of message.bodies) {
-    for (const shape of body.shapes) {
+  for (const model of (message.models || [])) {
+    for (const body of model.bodies) {
+      for (const shape of body.shapes) {
+        meshesTotal += shape.kind === "mesh" ? 1 : 0;
+      }
+    }
+  }
+  for (const object of (message.objects || [])) {
+    for (const shape of object.shapes) {
       meshesTotal += shape.kind === "mesh" ? 1 : 0;
     }
   }
   loadingEl.classList.remove("done");
   showProgress();
-  bodyGroups = message.bodies.map((body) => {
+  modelGroups = (message.models || []).map((model) => {
+    const root = new THREE.Group();
+    root.name = model.name;
+    applyOrigin(root, model.pose);
+    const bodies = model.bodies.map((body) => {
+      const group = new THREE.Group();
+      group.name = body.name;
+      if (body.shapes.length === 0) {
+        addPlaceholderAxes(group);
+      } else {
+        for (const shape of body.shapes) {
+          addShape(group, shape, id);
+        }
+      }
+      root.add(group);
+      return group;
+    });
+    scene.add(root);
+    return { root, bodies };
+  });
+  objectGroups = (message.objects || []).map((object) => {
     const group = new THREE.Group();
-    group.name = body.name;
-    if (body.shapes.length === 0) {
+    group.name = object.name;
+    applyOrigin(group, object.pose);
+    if (object.shapes.length === 0) {
       addPlaceholderAxes(group);
     } else {
-      for (const shape of body.shapes) {
+      for (const shape of object.shapes) {
         addShape(group, shape, id);
       }
     }
     scene.add(group);
     return group;
   });
-  statusEl.textContent = `connected - ${bodyGroups.length} bodies`;
+  const bodyCount = modelGroups.reduce((count, model) => count + model.bodies.length, 0);
+  statusEl.textContent = `connected - ${modelGroups.length} models, ${bodyCount} bodies, ${objectGroups.length} objects`;
   if (meshesTotal === 0) {
-    finishLoading();
+    finishLoading(id);
   }
 }
 
 function applyFrame(message) {
-  const poses = message.poses;
-  for (let i = 0; i < bodyGroups.length && i < poses.length; ++i) {
-    const p = poses[i];
-    bodyGroups[i].position.set(p[0], p[1], p[2]);
-    bodyGroups[i].quaternion.set(p[3], p[4], p[5], p[6]);
+  for (const model of (message.models || [])) {
+    const groups = modelGroups[model.index];
+    if (!groups) {
+      continue;
+    }
+    applyOrigin(groups.root, model.pose);
+    for (let i = 0; i < groups.bodies.length && i < model.poses.length; ++i) {
+      const p = model.poses[i];
+      groups.bodies[i].position.set(p[0], p[1], p[2]);
+      groups.bodies[i].quaternion.set(p[3], p[4], p[5], p[6]);
+    }
+  }
+  for (const object of (message.objects || [])) {
+    const group = objectGroups[object.index];
+    if (!group) {
+      continue;
+    }
+    const p = object.pose;
+    group.position.set(p[0], p[1], p[2]);
+    group.quaternion.set(p[3], p[4], p[5], p[6]);
   }
 }
 

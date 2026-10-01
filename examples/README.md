@@ -1,6 +1,6 @@
 # Examples
 
-Ten guided examples, each in C++ (`cpp/`) and Python (`python/`) with the same structure and the same numbers:
+Eleven guided examples, each in C++ (`cpp/`) and Python (`python/`) with the same structure and the same numbers:
 
 | # | Example | Topic |
 |---|---|---|
@@ -14,6 +14,7 @@ Ten guided examples, each in C++ (`cpp/`) and Python (`python/`) with the same s
 | 08 | `simd_batch` | many robots at once with packed SIMD |
 | 09 | `cuda_batch` | many robots at once on the GPU |
 | 10 | `visualize_robot` | animate and inspect a URDF in the browser |
+| 11 | `multi_robot_viewer` | view two robots and independent objects in one browser scene |
 
 Every example runs headless, checks its own results (non-zero exit on failure) and, where it makes sense, takes
 `--viewer`. How to build and run them, the common options and the design notes are in

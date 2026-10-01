@@ -858,8 +858,12 @@ Each example exits non-zero when one of its own checks fails; CTest runs the C++
 - `09_cuda_batch` does the same on the GPU (and skips when there is no CUDA device).
 - `10_visualize_robot` checks that the animated configuration stays valid and finite while the joint limits are
   applied.
+- `11_multi_robot_viewer` checks two different model instances and their independent configuration validity;
+  with `--viewer` it additionally exercises the multi-model/object scene API.
 - `test_example_passes_its_own_checks` (pytest) runs the Python invocations (the CUDA one is skipped without a device); `test_viewer_runs_in_real_time_without_a_browser`
   checks the pacing of `--viewer` without a tab, and `test_viewer_serves_its_page_and_converts_poses` the
-  `articulus.viz.Viewer` binding (page served, `update` / `update_poses` size validation);
+  `articulus.viz.Viewer` binding (page served, `update` / `update_poses` size validation); `test_viewer_supports_multiple_models_and_scene_objects`
+  covers multiple copied model instances, independent primitives, and whole-model/object pose updates; `test_viewer_uses_cache_headers_for_meshes`
+  checks that mesh responses are reusable by the browser;
   `test_viewer_waits_until_a_tab_reports_its_meshes_loaded` drives the load handshake with a raw WebSocket tab
   and a GET of `/ready` (`wait_until_loaded` is false with no tab and while loading, true after the report).

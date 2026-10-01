@@ -4,12 +4,38 @@
 #include <articulus/spatial/transform.hpp>
 #include <articulus/viz/geometry.hpp>
 
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <vector>
 
 namespace articulus::viz
 {
+
+    // One named robot/model instance in a ViewerScene. The model is copied into
+    // the viewer, so the source Model may be changed or destroyed afterwards.
+    struct ViewerModel
+    {
+        std::string name { "model" };
+        Model<double> model;
+        std::vector<BodyVisuals> visuals;
+        SE3<double> pose { SE3<double>::identity() };
+    };
+
+    // One independent object in a ViewerScene. Shapes are expressed in the
+    // object's local frame and `pose` places that frame in world coordinates.
+    struct ViewerObject
+    {
+        std::string name { "object" };
+        SE3<double> pose { SE3<double>::identity() };
+        std::vector<VisualShape> shapes;
+    };
+
+    struct ViewerScene
+    {
+        std::vector<ViewerModel> models;
+        std::vector<ViewerObject> objects;
+    };
 
     struct ViewerOptions
     {
@@ -45,6 +71,7 @@ namespace articulus::viz
         // still shows something rather than nothing.
         Viewer(const Model<double>& model, std::vector<BodyVisuals> visuals,
             ViewerOptions options = { });
+        explicit Viewer(ViewerScene scene, ViewerOptions options = { });
         ~Viewer();
 
         Viewer(const Viewer&) = delete;
@@ -61,6 +88,20 @@ namespace articulus::viz
         // entries, same order as Model's body indices) instead of running
         // forward kinematics again - e.g. to reuse an existing Workspace.
         void update_poses(const std::vector<SE3<double>>& body_poses);
+
+        // Update one model in a multi-model scene. The next frame sent to the
+        // browser contains the latest pose of every model and object.
+        void update_model(std::size_t model, const double* q);
+        void update_model_poses(
+            std::size_t model, const std::vector<SE3<double>>& body_poses);
+        void update_model_pose(std::size_t model, const SE3<double>& pose);
+
+        // Move one independent scene object. Object geometry is static, but
+        // its world pose may be updated at any time.
+        void update_object_pose(std::size_t object, const SE3<double>& pose);
+
+        std::size_t model_count() const;
+        std::size_t object_count() const;
 
         // Number of browser tabs that have finished loading the scene's meshes (each tab reports
         // once per load), and a wait until every connected tab has. The page shows a progress bar

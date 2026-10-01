@@ -133,11 +133,15 @@ namespace articulus::viz::net
         }
 
         void write_http_response(int socket, int status, const char* status_text,
-            const std::string& body, const std::string& content_type)
+            const std::string& body, const std::string& content_type, bool cacheable = false)
         {
             std::string response = "HTTP/1.1 " + std::to_string(status) + ' ' + status_text
                 + "\r\nContent-Type: " + content_type + "\r\nContent-Length: "
-                + std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n";
+                + std::to_string(body.size()) + "\r\nConnection: close\r\n";
+            if (cacheable) {
+                response += "Cache-Control: public, max-age=31536000, immutable\r\n";
+            }
+            response += "\r\n";
             send_all(socket, response);
             send_all(socket, body);
         }
@@ -234,6 +238,12 @@ namespace articulus::viz::net
         }
     }
 
+    void HttpWsServer::set_scene_message(std::string message)
+    {
+        std::lock_guard<std::mutex> lock(scene_mutex_);
+        scene_message_ = std::move(message);
+    }
+
     int HttpWsServer::connected_clients() const
     {
         std::lock_guard<std::mutex> lock(connections_mutex_);
@@ -303,7 +313,8 @@ namespace articulus::viz::net
         std::string body;
         std::string content_type;
         if (files_ && files_(path, body, content_type)) {
-            write_http_response(client_socket, 200, "OK", body, content_type);
+            write_http_response(client_socket, 200, "OK", body, content_type,
+                path.rfind("/mesh/", 0) == 0);
         } else {
             write_http_response(client_socket, 404, "Not Found", "Not found", "text/plain");
         }
@@ -320,7 +331,12 @@ namespace articulus::viz::net
             ::close(client_socket);
             return;
         }
-        if (!write_ws_text_frame(client_socket, scene_message_)) {
+        std::string scene_message;
+        {
+            std::lock_guard<std::mutex> lock(scene_mutex_);
+            scene_message = scene_message_;
+        }
+        if (!write_ws_text_frame(client_socket, scene_message)) {
             ::close(client_socket);
             return;
         }

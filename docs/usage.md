@@ -12,9 +12,9 @@ resides.
 
 ## Guided examples
 
-The runnable examples are in `examples/cpp` and `examples/python`, the same ten programs in both languages: the
+The runnable examples are in `examples/cpp` and `examples/python`, the same eleven programs in both languages: the
 basics, fixed- and floating-base simulation, inverse kinematics, inverse-dynamics control, gravity compensation,
-whole-body control of a floating base, SIMD and CUDA batches, and a robot viewer. See
+whole-body control of a floating base, SIMD and CUDA batches, a robot viewer, and a multi-robot viewer scene. See
 [examples.md](examples.md) for what each shows and how to build and run them:
 
 ```sh
@@ -63,9 +63,59 @@ velocity, and acceleration coordinates. Its Articulus configuration layout is
 
 The repository includes URDF fixtures for A1, G1 (23 DoF), Go2, Panda, and Talos in `assets/urdf`; the guided
 examples load them through the same public parser API used by an application (`01_basics --robot NAME` runs the
-kinematics and dynamics on any of them, `10_visualize_robot` shows them). Fixed-connected links are merged by
+kinematics and dynamics on any of them, `10_visualize_robot` shows them, and `11_multi_robot_viewer` places two of
+them in one scene). Fixed-connected links are merged by
 default and remain available as frames. Mesh files, when present next to the URDFs, are used by the viewer only;
 the kinematics and dynamics ignore them.
+
+## Browser viewer
+
+The optional viewer is enabled with `-DARTICULUS_BUILD_VIEWER=ON` and serves a live WebSocket view of the model.
+The original one-model constructor remains the shortest path:
+
+```cpp
+#include <articulus/viz/viewer.hpp>
+#include <utility>
+
+const auto visuals = articulus::viz::load_urdf_visual_geometry("robot.urdf", model);
+articulus::viz::ViewerOptions options;
+options.port = 0; // choose a free port
+articulus::viz::Viewer viewer(model, visuals, options);
+viewer.update(q);
+```
+
+For several robots and independent primitives, construct a `ViewerScene`. A model's `pose` places its whole
+kinematic tree in the scene; each `ViewerObject` contains shapes in its own local frame. Use
+`update_model(index, q)`, `update_model_pose(index, pose)`, and `update_object_pose(index, pose)` as the scene changes:
+
+```cpp
+auto left_pose = articulus::SE3<double>::identity();
+left_pose.translation.x = -1.0;
+auto right_pose = articulus::SE3<double>::identity();
+right_pose.translation.x = 1.0;
+
+articulus::viz::ViewerScene scene;
+scene.models.push_back({"left", left_model,
+    articulus::viz::load_urdf_visual_geometry("left.urdf", left_model), left_pose});
+scene.models.push_back({"right", right_model,
+    articulus::viz::load_urdf_visual_geometry("right.urdf", right_model), right_pose});
+
+articulus::viz::VisualShape box;
+box.kind = articulus::viz::ShapeKind::Box;
+box.box_size = {0.5, 0.5, 0.3};
+scene.objects.push_back({"obstacle", articulus::SE3<double>::identity(), {box}});
+
+articulus::viz::Viewer viewer(std::move(scene), options);
+viewer.update_model(0, left_q);
+viewer.update_model(1, right_q);
+viewer.update_object_pose(0, obstacle_pose);
+```
+
+Mesh files are served with a size/modified-time cache key and immutable browser cache headers. Unchanged meshes
+therefore remain in the browser cache; editing a file changes its URL and causes a fresh download. The frontend also
+uses color-managed output, brighter key/fill/rim lighting, a ground plane, and soft shadows so dark robot materials
+remain readable. For color-only glTF assets such as Talos, the URDF material color is used instead of near-black
+imported vertex colors.
 
 Panda and Talos contain URDF mimic declarations. By default they are rejected;
 `UrdfOptions::allow_mimic_joints` loads them as independent coordinates (the
