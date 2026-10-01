@@ -111,8 +111,13 @@ viewer.update_model(1, right_q);
 viewer.update_object_pose(0, obstacle_pose);
 ```
 
-Mesh files are served with a size/modified-time cache key and immutable browser cache headers. Unchanged meshes
-therefore remain in the browser cache; editing a file changes its URL and causes a fresh download. The frontend also
+`update_poses` and `update_model_poses` require one finite world-frame `SE3` pose per model body;
+wrong counts or non-finite poses throw `std::invalid_argument`. Updates retain the latest state even before a tab
+connects, so a later tab starts at the current model and object poses.
+
+Primary mesh files are served with a size/modified-time cache key and immutable browser cache headers; dependent mesh
+resources without a version query are revalidated. Unchanged meshes therefore remain in the browser cache, while
+editing a primary file changes its URL and causes a fresh download. The frontend also
 uses color-managed output, brighter key/fill/rim lighting, a ground plane, and soft shadows so dark robot materials
 remain readable. For color-only glTF assets such as Talos, the URDF material color is used instead of near-black
 imported vertex colors.

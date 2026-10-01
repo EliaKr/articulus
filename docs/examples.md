@@ -60,7 +60,8 @@ listed by `--help`. The C++ and Python programs accept the same names.
 
 With `--viewer` the example prints a URL, waits for a tab to connect, **then waits until the page has loaded every
 mesh** (the page shows a progress bar, "loading meshes 3 / 12", meanwhile), and only then runs, paced to real time
-(the viewer never throttles a run that has no tab attached). Bodies whose mesh files are missing on disk are drawn as
+(the viewer never throttles a run that has no tab attached; it retains the latest state for a tab opened later).
+Bodies whose mesh files are missing on disk are drawn as
 axis triads (see `assets/README.md`).
 
 ## Notes on the design of the examples

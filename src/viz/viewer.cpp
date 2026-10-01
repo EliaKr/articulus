@@ -6,14 +6,15 @@
 #include "net/ws_server.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -62,6 +63,88 @@ namespace articulus::viz
             out += buffer;
         }
 
+        bool finite(const Vec3<double>& value)
+        {
+            return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
+        }
+
+        bool finite(const SE3<double>& pose)
+        {
+            const Quaternion<double> q = pose.rotation.quaternion();
+            return finite(pose.translation) && std::isfinite(q.x) && std::isfinite(q.y)
+                && std::isfinite(q.z) && std::isfinite(q.w);
+        }
+
+        void validate_pose(const SE3<double>& pose, const char* name)
+        {
+            if (!finite(pose)) {
+                throw std::invalid_argument(std::string("articulus::viz: ") + name
+                    + " contains non-finite values");
+            }
+        }
+
+        void validate_shape(const VisualShape& shape)
+        {
+            validate_pose(shape.origin, "shape origin");
+            switch (shape.kind) {
+            case ShapeKind::Mesh:
+                if (!finite(shape.mesh_scale) || shape.mesh_scale.x <= 0.0
+                    || shape.mesh_scale.y <= 0.0 || shape.mesh_scale.z <= 0.0) {
+                    throw std::invalid_argument(
+                        "articulus::viz: mesh scale must contain finite positive values");
+                }
+                break;
+            case ShapeKind::Box:
+                if (!finite(shape.box_size) || shape.box_size.x <= 0.0 || shape.box_size.y <= 0.0
+                    || shape.box_size.z <= 0.0) {
+                    throw std::invalid_argument(
+                        "articulus::viz: box dimensions must contain finite positive values");
+                }
+                break;
+            case ShapeKind::Cylinder:
+                if (!std::isfinite(shape.radius) || !std::isfinite(shape.length)
+                    || shape.radius <= 0.0 || shape.length <= 0.0) {
+                    throw std::invalid_argument(
+                        "articulus::viz: cylinder radius and length must be finite and positive");
+                }
+                break;
+            case ShapeKind::Sphere:
+                if (!std::isfinite(shape.radius) || shape.radius <= 0.0) {
+                    throw std::invalid_argument(
+                        "articulus::viz: sphere radius must be finite and positive");
+                }
+                break;
+            default:
+                throw std::invalid_argument("articulus::viz: unknown shape kind");
+            }
+            if (shape.has_color) {
+                for (const double component : shape.color) {
+                    if (!std::isfinite(component) || component < 0.0 || component > 1.0) {
+                        throw std::invalid_argument(
+                            "articulus::viz: shape color components must be finite and in [0, 1]");
+                    }
+                }
+            }
+        }
+
+        void validate_scene(const ViewerScene& scene)
+        {
+            for (const ViewerModel& model : scene.models) {
+                validate_pose(model.pose, "model pose");
+                for (const BodyVisuals& body : model.visuals) {
+                    for (const VisualShape& shape : body.shapes) {
+                        validate_shape(shape);
+                    }
+                }
+            }
+            for (const ViewerObject& object : scene.objects) {
+                validate_pose(object.pose, "object pose");
+                for (const VisualShape& shape : object.shapes) {
+                    validate_shape(shape);
+                }
+            }
+        }
+
         void json_append_pose(std::string& out, const SE3<double>& pose)
         {
             const Quaternion<double> q = pose.rotation.quaternion();
@@ -93,10 +176,10 @@ namespace articulus::viz
             return buffer.str();
         }
 
-        // Serves anything under `root` at "/mesh/<relative path>", so a
-        // mesh's own relative references (e.g. a Collada file's embedded
-        // texture paths) resolve the same way a browser would resolve them
-        // against the mesh's URL. Escaping `root` via ".." is rejected.
+        // Serves anything under `root` at "/mesh/<relative path>". Relative
+        // dependencies are allowed only inside one of the original asset
+        // directories, while escaping `root` via ".." is rejected; this keeps
+        // the embedded server from exposing unrelated filesystem content.
         struct MeshRoot
         {
             fs::path root;
@@ -201,8 +284,7 @@ namespace articulus::viz
         std::vector<std::unique_ptr<ModelState>> models;
         std::vector<ViewerObject> objects;
         MeshRoot mesh_root;
-        // Tabs that finished loading their meshes report it with a GET of /ready.
-        std::shared_ptr<std::atomic<int>> loaded { std::make_shared<std::atomic<int>>(0) };
+        mutable std::mutex state_mutex;
         net::HttpWsServer server;
 
         Impl(ViewerScene scene, const ViewerOptions& options) :
@@ -210,7 +292,8 @@ namespace articulus::viz
             objects(std::move(scene.objects)),
             mesh_root(compute_mesh_root(models, objects)),
             server(options.port, build_scene_message(models, objects, mesh_root),
-                build_file_resolver(mesh_root, options.frontend_path, loaded))
+                build_frame_message(models, objects),
+                build_file_resolver(mesh_root, options.frontend_path))
         { }
 
         static std::vector<std::unique_ptr<ModelState>> make_model_states(
@@ -277,8 +360,8 @@ namespace articulus::viz
             return { root.value_or(fs::current_path()), std::move(asset_roots) };
         }
 
-        static net::StaticFileResolver build_file_resolver(MeshRoot mesh_root,
-            const std::string& frontend_path, std::shared_ptr<std::atomic<int>> loaded)
+        static net::StaticFileResolver build_file_resolver(
+            MeshRoot mesh_root, const std::string& frontend_path)
         {
             const fs::path page
                 = frontend_path.empty() ? frontend_html_path() : fs::path(frontend_path);
@@ -291,17 +374,11 @@ namespace articulus::viz
                                               "articulus viewer: could not find viewer.html"
                                               "</body></html>")));
             auto root = std::make_shared<MeshRoot>(std::move(mesh_root));
-            return [index_html, root, loaded, logo](
+            return [index_html, root, logo](
                        const std::string& path, std::string& body, std::string& content_type) {
                 if (path == "/logo.png" && logo->has_value()) {
                     body = **logo;
                     content_type = "image/png";
-                    return true;
-                }
-                if (path == "/ready") {
-                    ++*loaded;
-                    body = "ok";
-                    content_type = "text/plain";
                     return true;
                 }
                 if (path == "/" || path == "/index.html") {
@@ -483,7 +560,9 @@ namespace articulus::viz
             return out;
         }
 
-        std::string frame_message() const
+        static std::string build_frame_message(
+            const std::vector<std::unique_ptr<ModelState>>& models,
+            const std::vector<ViewerObject>& objects)
         {
             std::string out = "{\"type\":\"frame\",\"models\":[";
             for (std::size_t model_index = 0; model_index < models.size(); ++model_index) {
@@ -519,10 +598,26 @@ namespace articulus::viz
             return out;
         }
 
-        void broadcast_frame()
+        std::string frame_message() const
         {
+            return build_frame_message(models, objects);
+        }
+
+        void publish_frame_locked()
+        {
+            for (const auto& model : models) {
+                validate_pose(model->scene.pose, "model pose");
+                for (const SE3<double>& pose : model->pose_buffer) {
+                    validate_pose(pose, "body pose");
+                }
+            }
+            for (const ViewerObject& object : objects) {
+                validate_pose(object.pose, "object pose");
+            }
+            const std::string message = frame_message();
+            server.set_frame_message(message);
             if (server.connected_clients() > 0) {
-                server.broadcast(frame_message());
+                server.broadcast(message);
             }
         }
     };
@@ -532,9 +627,10 @@ namespace articulus::viz
         Viewer(ViewerScene { { ViewerModel { "model", model, std::move(visuals) } }, { } }, options)
     { }
 
-    Viewer::Viewer(ViewerScene scene, ViewerOptions options) :
-        impl_(std::make_unique<Impl>(std::move(scene), options))
+    Viewer::Viewer(ViewerScene scene, ViewerOptions options)
     {
+        validate_scene(scene);
+        impl_ = std::make_unique<Impl>(std::move(scene), options);
         if (options.open_browser) {
             const std::string command =
 #if defined(__APPLE__)
@@ -565,21 +661,20 @@ namespace articulus::viz
 
     void Viewer::update_model(std::size_t model, const double* q)
     {
+        std::lock_guard<std::mutex> lock(impl_->state_mutex);
         if (model >= impl_->models.size()) {
             throw std::out_of_range("articulus::viz::Viewer: model index out of range");
-        }
-        if (impl_->server.connected_clients() == 0) {
-            return;
         }
         auto& state = *impl_->models[model];
         forward_kinematics(
             state.scene.model, *state.workspace, q, state.pose_buffer.data());
-        impl_->broadcast_frame();
+        impl_->publish_frame_locked();
     }
 
     void Viewer::update_model_poses(
         std::size_t model, const std::vector<SE3<double>>& body_poses)
     {
+        std::lock_guard<std::mutex> lock(impl_->state_mutex);
         if (model >= impl_->models.size()) {
             throw std::out_of_range("articulus::viz::Viewer: model index out of range");
         }
@@ -588,41 +683,48 @@ namespace articulus::viz
             throw std::invalid_argument(
                 "articulus::viz::Viewer: body pose count does not match the model");
         }
+        for (const SE3<double>& pose : body_poses) {
+            validate_pose(pose, "body pose");
+        }
         state.pose_buffer = body_poses;
-        impl_->broadcast_frame();
+        impl_->publish_frame_locked();
     }
 
     void Viewer::update_model_pose(std::size_t model, const SE3<double>& pose)
     {
+        std::lock_guard<std::mutex> lock(impl_->state_mutex);
         if (model >= impl_->models.size()) {
             throw std::out_of_range("articulus::viz::Viewer: model index out of range");
         }
+        validate_pose(pose, "model pose");
         impl_->models[model]->scene.pose = pose;
-        // Keep the initial scene current for tabs that connect after the model
-        // has been repositioned.
-        impl_->server.set_scene_message(
-            Impl::build_scene_message(impl_->models, impl_->objects, impl_->mesh_root));
-        impl_->broadcast_frame();
+        impl_->publish_frame_locked();
     }
 
     void Viewer::update_object_pose(std::size_t object, const SE3<double>& pose)
     {
+        std::lock_guard<std::mutex> lock(impl_->state_mutex);
         if (object >= impl_->objects.size()) {
             throw std::out_of_range("articulus::viz::Viewer: object index out of range");
         }
+        validate_pose(pose, "object pose");
         impl_->objects[object].pose = pose;
-        // The scene message is also sent to tabs that connect later, so an
-        // object moved before opening a browser is not reset to its initial pose.
-        impl_->server.set_scene_message(
-            Impl::build_scene_message(impl_->models, impl_->objects, impl_->mesh_root));
-        impl_->broadcast_frame();
+        impl_->publish_frame_locked();
     }
 
-    std::size_t Viewer::model_count() const { return impl_->models.size(); }
+    std::size_t Viewer::model_count() const
+    {
+        std::lock_guard<std::mutex> lock(impl_->state_mutex);
+        return impl_->models.size();
+    }
 
-    std::size_t Viewer::object_count() const { return impl_->objects.size(); }
+    std::size_t Viewer::object_count() const
+    {
+        std::lock_guard<std::mutex> lock(impl_->state_mutex);
+        return impl_->objects.size();
+    }
 
-    int Viewer::loaded_clients() const { return impl_->loaded->load(); }
+    int Viewer::loaded_clients() const { return impl_->server.loaded_clients(); }
 
     bool Viewer::wait_until_loaded(double timeout_seconds) const
     {
@@ -631,7 +733,7 @@ namespace articulus::viz
                 std::chrono::duration<double>(timeout_seconds));
         while (true) {
             const int connected = impl_->server.connected_clients();
-            if (connected > 0 && impl_->loaded->load() >= connected) {
+            if (connected > 0 && impl_->server.loaded_clients() >= connected) {
                 return true;
             }
             if (std::chrono::steady_clock::now() >= deadline) {
@@ -645,6 +747,6 @@ namespace articulus::viz
 
     int Viewer::connected_clients() const { return impl_->server.connected_clients(); }
 
-    std::string Viewer::url() const { return "http://localhost:" + std::to_string(port()) + "/"; }
+    std::string Viewer::url() const { return "http://127.0.0.1:" + std::to_string(port()) + "/"; }
 
 } // namespace articulus::viz

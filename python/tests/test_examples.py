@@ -1,5 +1,6 @@
 """The guided examples in examples/python check their own results (a non-zero exit status is a failure), so
 running them is a test of the whole stack."""
+import json
 import os
 import pathlib
 import subprocess
@@ -50,7 +51,9 @@ def run(arguments, timeout=120):
 def test_example_passes_its_own_checks(case):
     result = run(case)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "all checks passed" in result.stdout
+    assert "all checks passed" in result.stdout or (
+        case == ["09_cuda_batch.py"] and "no CUDA build or device available: skipping" in result.stdout
+    )
 
 
 @pytest.mark.skipif(arti.viz is None, reason="built without the viewer")
@@ -75,6 +78,14 @@ def test_viewer_serves_its_page_and_converts_poses(go2_path):
     viewer.update_poses(arti.forward_kinematics(model, arti.neutral(model)))
     with pytest.raises(ValueError):
         viewer.update_poses(np.zeros((model.num_bodies, 3, 3)))   # not 4x4 matrices
+    poses = arti.forward_kinematics(model, arti.neutral(model))
+    viewer.update_model_poses(0, poses)
+    with pytest.raises(ValueError):
+        viewer.update_model_poses(0, np.zeros((model.num_bodies, 3, 3)))
+    with pytest.raises(ValueError):
+        viewer.update_model_poses(0, poses[:-1])
+    with pytest.raises(ValueError):
+        viewer.update_model_poses(0, np.full((model.num_bodies, 4, 4), np.nan))
 
 
 @pytest.mark.skipif(arti.viz is None, reason="built without the viewer")
@@ -108,33 +119,64 @@ def test_viewer_uses_cache_headers_for_meshes(go2_path, tmp_path):
     import urllib.request
 
     response = urllib.request.urlopen(viewer.url + "mesh/cached.stl")
-    assert response.headers["Cache-Control"] == "public, max-age=31536000, immutable"
+    assert response.headers["Cache-Control"] == "no-cache"
     assert response.read() == b"solid cached\nendsolid cached\n"
+    response = urllib.request.urlopen(viewer.url + "mesh/cached.stl?v=test")
+    assert response.headers["Cache-Control"] == "public, max-age=31536000, immutable"
 
 
 @pytest.mark.skipif(arti.viz is None, reason="built without the viewer")
 def test_viewer_waits_until_a_tab_reports_its_meshes_loaded(go2_path):
-    """A tab connects (websocket), and the page later reports GET /ready when its meshes are loaded."""
+    """A tab connects, receives a private token, and later reports its meshes loaded."""
     import base64
     import socket
     import threading
     import urllib.request
 
-    viewer = arti.viz.Viewer(arti.load_urdf(go2_path), go2_path, port=0)
+    def read_frame(reader):
+        header = reader.read(2)
+        assert len(header) == 2
+        length = header[1] & 0x7F
+        if length == 126:
+            length = int.from_bytes(reader.read(2), "big")
+        elif length == 127:
+            length = int.from_bytes(reader.read(8), "big")
+        return json.loads(reader.read(length))
+
+    model = arti.load_urdf(go2_path)
+    viewer = arti.viz.Viewer(model, go2_path, port=0)
     assert not viewer.wait_until_loaded(0.2)            # no tab at all
+    shifted = np.eye(4)
+    shifted[0, 3] = 2.0
+    viewer.update_model_pose(0, shifted)
     key = base64.b64encode(os.urandom(16)).decode()
-    tab = socket.create_connection(("localhost", viewer.port))
+    tab = socket.create_connection(("127.0.0.1", viewer.port))
     tab.sendall((f"GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                  f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+    reader = tab.makefile("rb")
+    while reader.readline() != b"\r\n":
+        pass
+    scene = read_frame(reader)
+    assert scene["type"] == "scene"
+    token = scene["readyToken"]
+    frame = read_frame(reader)
+    assert frame["type"] == "frame" and frame["models"][0]["pose"][0] == 2.0
     deadline = time.monotonic() + 5
     while viewer.connected_clients == 0 and time.monotonic() < deadline:
         time.sleep(0.02)
     assert viewer.connected_clients == 1 and viewer.loaded_clients == 0
     assert not viewer.wait_until_loaded(0.2)            # connected but still loading
-    threading.Timer(0.3, lambda: urllib.request.urlopen(viewer.url + "ready").read()).start()
+    threading.Timer(0.3, lambda: urllib.request.urlopen(
+        viewer.url + "ready?token=" + str(token)).read()).start()
     assert viewer.wait_until_loaded(5.0)
     assert viewer.loaded_clients == 1
     tab.close()
+    reader.close()
+    viewer.update_poses(arti.forward_kinematics(model, arti.neutral(model)))
+    deadline = time.monotonic() + 5
+    while viewer.connected_clients != 0 and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert viewer.connected_clients == 0 and viewer.loaded_clients == 0
 
 
 def test_an_example_rejects_robots_it_was_not_written_for():

@@ -15,6 +15,7 @@
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -133,13 +134,16 @@ namespace articulus::viz::net
         }
 
         void write_http_response(int socket, int status, const char* status_text,
-            const std::string& body, const std::string& content_type, bool cacheable = false)
+            const std::string& body, const std::string& content_type,
+            const char* cache_control = nullptr)
         {
             std::string response = "HTTP/1.1 " + std::to_string(status) + ' ' + status_text
                 + "\r\nContent-Type: " + content_type + "\r\nContent-Length: "
                 + std::to_string(body.size()) + "\r\nConnection: close\r\n";
-            if (cacheable) {
-                response += "Cache-Control: public, max-age=31536000, immutable\r\n";
+            if (cache_control != nullptr) {
+                response += "Cache-Control: ";
+                response += cache_control;
+                response += "\r\n";
             }
             response += "\r\n";
             send_all(socket, response);
@@ -168,10 +172,38 @@ namespace articulus::viz::net
             return send_all(socket, frame);
         }
 
+        // The viewer is server-push-only, but a browser still sends a close
+        // frame (or closes its TCP socket) when a tab disappears. Polling
+        // between outgoing frames lets us retire such a connection even if
+        // the simulation has temporarily stopped publishing updates.
+        bool peer_closed(int socket)
+        {
+            pollfd descriptor { socket, POLLIN | POLLHUP | POLLERR, 0 };
+            const int result = ::poll(&descriptor, 1, 100);
+            if (result <= 0) {
+                return false;
+            }
+            if ((descriptor.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0) {
+                return true;
+            }
+            if ((descriptor.revents & POLLIN) != 0) {
+                char byte;
+                const ssize_t received = ::recv(socket, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+                return received == 0
+                    || (received < 0 && errno != EINTR && errno != EAGAIN
+                        && errno != EWOULDBLOCK);
+            }
+            return false;
+        }
+
     } // namespace
 
-    HttpWsServer::HttpWsServer(int port, std::string scene_message, StaticFileResolver files) :
-        port_(port), scene_message_(std::move(scene_message)), files_(std::move(files))
+    HttpWsServer::HttpWsServer(
+        int port, std::string scene_message, std::string frame_message, StaticFileResolver files) :
+        port_(port),
+        scene_message_(std::move(scene_message)),
+        frame_message_(std::move(frame_message)),
+        files_(std::move(files))
     {
         listen_socket_ = ::socket(AF_INET, SOCK_STREAM, 0);
         if (listen_socket_ < 0) {
@@ -182,7 +214,7 @@ namespace articulus::viz::net
 
         sockaddr_in address { };
         address.sin_family = AF_INET;
-        address.sin_addr.s_addr = INADDR_ANY;
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         address.sin_port = htons(static_cast<std::uint16_t>(port_));
         if (::bind(listen_socket_, reinterpret_cast<sockaddr*>(&address), sizeof(address)) < 0) {
             ::close(listen_socket_);
@@ -208,6 +240,14 @@ namespace articulus::viz::net
         ::shutdown(listen_socket_, SHUT_RDWR);
         ::close(listen_socket_);
 
+        if (accept_thread_.joinable()) {
+            accept_thread_.join();
+        }
+
+        // The accept loop has stopped, so this is the complete set of
+        // connection threads. Stop their sockets before joining them; this
+        // also handles a connection that completed its handshake while the
+        // listening socket was being shut down.
         {
             std::lock_guard<std::mutex> lock(connections_mutex_);
             for (const auto& connection : connections_) {
@@ -217,14 +257,11 @@ namespace articulus::viz::net
                 ::shutdown(connection->socket, SHUT_RDWR);
             }
         }
-
-        if (accept_thread_.joinable()) {
-            accept_thread_.join();
+        for (auto& thread : connection_threads_) {
+            if (thread.joinable()) {
+                thread.join();
+            }
         }
-
-        std::unique_lock<std::mutex> lock(shutdown_mutex_);
-        shutdown_cv_.wait_for(
-            lock, std::chrono::seconds(2), [this] { return active_connections_.load() == 0; });
     }
 
     void HttpWsServer::broadcast(const std::string& message)
@@ -244,10 +281,23 @@ namespace articulus::viz::net
         scene_message_ = std::move(message);
     }
 
+    void HttpWsServer::set_frame_message(std::string message)
+    {
+        std::lock_guard<std::mutex> lock(frame_mutex_);
+        frame_message_ = std::move(message);
+    }
+
     int HttpWsServer::connected_clients() const
     {
         std::lock_guard<std::mutex> lock(connections_mutex_);
         return static_cast<int>(connections_.size());
+    }
+
+    int HttpWsServer::loaded_clients() const
+    {
+        std::lock_guard<std::mutex> lock(connections_mutex_);
+        return static_cast<int>(std::count_if(connections_.begin(), connections_.end(),
+            [](const auto& connection) { return connection->loaded; }));
     }
 
     void HttpWsServer::accept_loop()
@@ -263,8 +313,7 @@ namespace articulus::viz::net
                 }
                 continue;
             }
-            ++active_connections_;
-            std::thread(&HttpWsServer::handle_connection, this, client_socket).detach();
+            connection_threads_.emplace_back(&HttpWsServer::handle_connection, this, client_socket);
         }
     }
 
@@ -282,9 +331,6 @@ namespace articulus::viz::net
         HttpRequest request;
         if (!read_http_headers(client_socket, raw) || !parse_http_request(raw, request)) {
             ::close(client_socket);
-            if (--active_connections_ == 0) {
-                shutdown_cv_.notify_all();
-            }
             return;
         }
 
@@ -299,13 +345,23 @@ namespace articulus::viz::net
             const std::string accept_key = base64_encode(digest.data(), digest.size());
             run_websocket_connection(client_socket, accept_key);
         } else {
-            serve_static(client_socket, request.path);
+            constexpr const char* ready_prefix = "/ready?token=";
+            if (request.path.rfind(ready_prefix, 0) == 0) {
+                const std::string token = request.path.substr(std::strlen(ready_prefix));
+                const bool is_numeric = !token.empty()
+                    && token.find_first_not_of("0123456789") == std::string::npos;
+                if (is_numeric && mark_loaded(token)) {
+                    write_http_response(
+                        client_socket, 200, "OK", "ok", "text/plain; charset=utf-8");
+                } else {
+                    write_http_response(client_socket, 404, "Not Found", "Not found", "text/plain");
+                }
+            } else {
+                serve_static(client_socket, request.path);
+            }
             ::close(client_socket);
         }
 
-        if (--active_connections_ == 0) {
-            shutdown_cv_.notify_all();
-        }
     }
 
     void HttpWsServer::serve_static(int client_socket, const std::string& path)
@@ -313,8 +369,11 @@ namespace articulus::viz::net
         std::string body;
         std::string content_type;
         if (files_ && files_(path, body, content_type)) {
+            const bool is_mesh = path.rfind("/mesh/", 0) == 0;
+            const bool is_versioned = path.find("?v=") != std::string::npos;
             write_http_response(client_socket, 200, "OK", body, content_type,
-                path.rfind("/mesh/", 0) == 0);
+                is_mesh ? (is_versioned ? "public, max-age=31536000, immutable" : "no-cache")
+                        : nullptr);
         } else {
             write_http_response(client_socket, 404, "Not Found", "Not found", "text/plain");
         }
@@ -331,32 +390,62 @@ namespace articulus::viz::net
             ::close(client_socket);
             return;
         }
-        std::string scene_message;
-        {
-            std::lock_guard<std::mutex> lock(scene_mutex_);
-            scene_message = scene_message_;
-        }
-        if (!write_ws_text_frame(client_socket, scene_message)) {
+
+        if (stopping_) {
             ::close(client_socket);
             return;
         }
 
         auto connection = std::make_shared<Connection>();
         connection->socket = client_socket;
+        connection->token = std::to_string(next_connection_id_++);
         {
             std::lock_guard<std::mutex> lock(connections_mutex_);
+            if (stopping_) {
+                ::close(client_socket);
+                return;
+            }
             connections_.push_back(connection);
         }
 
-        // No frames are ever read back from the browser: our protocol is
-        // server-push-only, so a disconnect is detected purely by write()
-        // failing once the peer is gone (or by the destructor's shutdown()).
+        std::string scene_message;
+        {
+            std::lock_guard<std::mutex> lock(scene_mutex_);
+            scene_message = scene_message_;
+        }
+        if (!scene_message.empty() && scene_message.back() == '}') {
+            scene_message.insert(scene_message.size() - 1,
+                ",\"readyToken\":" + connection->token);
+        }
+        std::string frame_message;
+        {
+            std::lock_guard<std::mutex> lock(frame_mutex_);
+            frame_message = frame_message_;
+        }
+        if (!write_ws_text_frame(client_socket, scene_message)
+            || (!frame_message.empty() && !write_ws_text_frame(client_socket, frame_message))) {
+            std::lock_guard<std::mutex> lock(connections_mutex_);
+            connections_.erase(std::remove(connections_.begin(), connections_.end(), connection),
+                connections_.end());
+            ::close(client_socket);
+            return;
+        }
+
+        // No application frames are read back from the browser: our protocol
+        // is server-push-only. The short poll between outgoing frames still
+        // observes WebSocket close frames and TCP disconnects.
         while (true) {
             std::string message;
             {
                 std::unique_lock<std::mutex> lock(connection->mutex);
-                connection->cv.wait(
-                    lock, [&] { return connection->stop || connection->has_pending; });
+                if (!connection->cv.wait_for(lock, std::chrono::milliseconds(100),
+                        [&] { return connection->stop || connection->has_pending; })) {
+                    lock.unlock();
+                    if (peer_closed(client_socket)) {
+                        break;
+                    }
+                    continue;
+                }
                 if (connection->stop) {
                     break;
                 }
@@ -375,6 +464,18 @@ namespace articulus::viz::net
                 connections_.end());
         }
         ::close(client_socket);
+    }
+
+    bool HttpWsServer::mark_loaded(const std::string& token)
+    {
+        std::lock_guard<std::mutex> lock(connections_mutex_);
+        for (const auto& connection : connections_) {
+            if (connection->token == token) {
+                connection->loaded = true;
+                return true;
+            }
+        }
+        return false;
     }
 
 } // namespace articulus::viz::net

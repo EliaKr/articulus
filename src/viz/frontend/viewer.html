@@ -49,10 +49,11 @@ const loadingText = document.getElementById("loading-text");
 const loadingFill = document.getElementById("fill");
 
 // Mesh loading progress. Every mesh counts once, whether it loads or fails; when all are done the overlay
-// fades out and the page tells the server (GET /ready), which is what lets a waiting simulation start.
+// fades out and the page tells the server which WebSocket tab finished loading.
 let meshesTotal = 0;
 let meshesDone = 0;
 let sceneId = 0;
+let readyToken = null;
 
 function showProgress() {
   loadingText.textContent = meshesTotal === 0
@@ -79,7 +80,9 @@ function finishLoading(id = sceneId) {
   loadingFill.style.width = "100%";
   loadingEl.classList.add("done");
   fitCameraToScene();
-  fetch("/ready", { cache: "no-store" }).catch(() => {});
+  if (readyToken !== null) {
+    fetch(`/ready?token=${encodeURIComponent(readyToken)}`, { cache: "no-store" }).catch(() => {});
+  }
 }
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -322,6 +325,7 @@ function buildScene(message) {
     scene.remove(group);
   }
   const id = ++sceneId;
+  readyToken = message.readyToken || null;
   finishedSceneId = -1;
   meshesTotal = 0;
   meshesDone = 0;

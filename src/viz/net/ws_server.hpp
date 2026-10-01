@@ -10,6 +10,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -29,10 +30,12 @@ namespace articulus::viz::net
     class HttpWsServer
     {
     public:
-        // `scene_message`: sent once, verbatim, as the first WebSocket text
-        // frame to every connection immediately after its handshake
-        // completes. `files`: serves every plain HTTP GET request.
-        HttpWsServer(int port, std::string scene_message, StaticFileResolver files);
+        // `scene_message`: static scene data sent once to every connection. The
+        // latest frame, when set, follows it so a tab connecting after updates
+        // starts from the current dynamic state. `files` serves ordinary HTTP
+        // GET requests.
+        HttpWsServer(
+            int port, std::string scene_message, std::string frame_message, StaticFileResolver files);
         ~HttpWsServer();
 
         HttpWsServer(const HttpWsServer&) = delete;
@@ -47,36 +50,44 @@ namespace articulus::viz::net
         // Replaces the scene sent to tabs that connect after this call.
         void set_scene_message(std::string message);
 
+        // Replaces the latest dynamic frame sent to tabs that connect after this call.
+        void set_frame_message(std::string message);
+
         int port() const { return port_; }
         int connected_clients() const;
+        int loaded_clients() const;
 
     private:
         struct Connection
         {
             int socket { -1 };
+            std::string token;
             std::mutex mutex;
             std::condition_variable cv;
             std::string pending;
             bool has_pending { false };
             bool stop { false };
+            bool loaded { false };
         };
 
         void accept_loop();
         void handle_connection(int client_socket);
         void run_websocket_connection(int client_socket, const std::string& accept_key);
         void serve_static(int client_socket, const std::string& path);
+        bool mark_loaded(const std::string& token);
 
         int port_;
         int listen_socket_ { -1 };
         mutable std::mutex scene_mutex_;
         std::string scene_message_;
+        mutable std::mutex frame_mutex_;
+        std::string frame_message_;
         StaticFileResolver files_;
 
         std::thread accept_thread_;
+        std::vector<std::thread> connection_threads_;
         std::atomic<bool> stopping_ { false };
-        std::atomic<int> active_connections_ { 0 };
-        std::condition_variable shutdown_cv_;
-        std::mutex shutdown_mutex_;
+        std::atomic<std::uint64_t> next_connection_id_ { 1 };
 
         mutable std::mutex connections_mutex_;
         std::vector<std::shared_ptr<Connection>> connections_;

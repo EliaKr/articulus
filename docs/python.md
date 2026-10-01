@@ -28,11 +28,13 @@ the `articulus._cuda` extension; a package built without it has `articulus.cuda 
 The package files are copied next to the extension at configure time, so re-run CMake after editing
 `python/articulus/*.py`.
 
-**The bindings do no checking of their own.** They behave exactly like the C++ API: array sizes, shapes, body and frame
-indices and workspace/model pairing are the caller's responsibility, and a wrong one is undefined behaviour, as it is
-in C++ (an array too short for the model is read out of bounds). What remains is the conversion of the arguments: numpy
-arrays of the model's dtype (other dtypes are converted, lists are rejected with `TypeError`), and the C++ library's own
-errors, which are mapped to exceptions. The library's optional runtime validation follows the project option
+Core numerical bindings generally follow the C++ API: array sizes, shapes, body and frame indices and workspace/model
+pairing are the caller's responsibility, and a wrong one is undefined behaviour, as it is in C++ (an array too short
+for the model is read out of bounds). The optional viewer binding is different where browser protocol safety requires
+it: it validates its own pose and geometry inputs and raises `ValueError` for malformed shapes, non-finite values and
+invalid dimensions. For all bindings, numpy arrays of the model's dtype are accepted (other dtypes are converted,
+lists are rejected with `TypeError`), and C++ library errors are mapped to exceptions. The library's optional runtime
+validation follows the project option
 `ARTICULUS_ENABLE_RUNTIME_VALIDATION`, off by default as in C++ builds; turn it on for debugging with
 `-Ccmake.define.ARTICULUS_ENABLE_RUNTIME_VALIDATION=ON` (pip) or `-DARTICULUS_ENABLE_RUNTIME_VALIDATION=ON`
 (CMake). It then catches, among others, a workspace of another model, non-finite parameters, an uncomputed cached
@@ -234,11 +236,19 @@ print(viewer.url)                                        # open it in a browser;
 viewer.update(q)                                         # or viewer.update_poses(arti.forward_kinematics(model, q))
 ```
 
+`update_poses` and `update_model_poses` accept a numpy array with shape `(num_bodies, 4, 4)` (row-major homogeneous
+matrices); input dtype and strides are normalized before validation. Wrong matrix dimensions and non-finite values raise
+`ValueError`; the model-specific pose count is checked as well. The same finite-value checks apply to
+`update_model_pose`, `update_object`, and the `ModelInstance`/`SceneObject` constructors. An object-only scene is
+valid (`arti.viz.Viewer([], objects=[...])`), but the model update methods require the corresponding model to exist.
+
 While a tab loads the meshes it shows a progress bar and reports back when done: `viewer.loaded_clients` counts the
-tabs that finished, and `viewer.wait_until_loaded(timeout=60.0)` blocks (with the GIL released) until every connected tab
-has, so a simulation does not start before the robot is visible (it returns `False` on timeout or with no tab).
-Updates are dropped for slow tabs and cost nothing when no tab is connected, so calling `update` every simulation
-step is fine. The `examples/python` programs use it through `--viewer` ([examples.md](examples.md)).
+currently connected tabs that finished, and `viewer.wait_until_loaded(timeout=60.0)` blocks (with the GIL released)
+until every connected tab has, so a simulation does not start before the robot is visible (it returns `False` on
+timeout or with no tab). The latest frame is retained and sent to tabs that connect later. Updates are dropped for
+slow tabs and do not perform network work when no tab is connected, although `update` still runs forward kinematics
+and updates the retained state. The `examples/python` programs use it through `--viewer` ([examples.md](examples.md)).
+Viewer operations synchronize with one another; keep the `Viewer` alive while another thread is using it.
 
 For a scene with several robots and independent primitives, wrap each model in a named `ModelInstance` and pass
 `SceneObject` values in `objects`:
@@ -259,9 +269,10 @@ viewer.update_object(0, obstacle_pose)
 ```
 
 `SceneObject` also accepts `kind="cylinder"` with `radius` and `length`, `kind="sphere"` with `radius`, or
-`kind="mesh"` with a `mesh` path and optional `scale`. Mesh responses use a modification-sensitive URL and
-long-lived browser cache headers, so unchanged assets are not downloaded again while edited files acquire a new
-cache key. The viewer uses a brighter key/fill/rim-light setup, color-managed output, and soft shadows for scenes
+`kind="mesh"` with a `mesh` path and optional `scale`. Primary mesh URLs use a modification-sensitive cache key and
+immutable browser headers; dependent resources requested without a version query are revalidated, so unchanged assets
+are reused while edited files acquire a new cache key. The viewer uses a brighter key/fill/rim-light setup,
+color-managed output, and soft shadows for scenes
 containing dark robot materials; color-only glTF assets such as Talos also fall back to their URDF material colors
 instead of rendering near-black imported vertex colors.
 

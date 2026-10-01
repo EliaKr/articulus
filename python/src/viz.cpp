@@ -6,6 +6,8 @@
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/string.h>
 
+#include <cmath>
+
 namespace articulus_py
 {
     namespace
@@ -14,6 +16,33 @@ namespace articulus_py
         using ViewerObject = articulus::viz::ViewerObject;
         using VisualShape = articulus::viz::VisualShape;
         using ShapeKind = articulus::viz::ShapeKind;
+
+        template <class Array> void require_finite(const Array& array, const char* name)
+        {
+            for (std::size_t i = 0; i < array.size(); ++i) {
+                require(std::isfinite(array.data()[i]),
+                    std::string(name) + " must contain only finite values");
+            }
+        }
+
+        void require_positive(const In1<double>& value, const char* name)
+        {
+            require_finite(value, name);
+            for (std::size_t i = 0; i < value.size(); ++i) {
+                require(value.data()[i] > 0.0,
+                    std::string(name) + " must contain positive values");
+            }
+        }
+
+        articulus::SE3<double> checked_pose(
+            const std::optional<In2<double>>& pose, const char* name = "pose")
+        {
+            if (!pose) {
+                return articulus::SE3<double>::identity();
+            }
+            require_finite(*pose, name);
+            return to_se3(*pose, name);
+        }
 
         std::vector<articulus::viz::BodyVisuals> load_visuals(
             PyModel<double>& model, const std::optional<std::string>& urdf, bool collision)
@@ -33,7 +62,7 @@ namespace articulus_py
                 bool collision, std::string name, const std::optional<In2<double>>& pose) :
                 value { name.empty() ? "model" : std::move(name), model.model,
                     load_visuals(model, urdf, collision),
-                    pose ? to_se3(*pose, "pose") : articulus::SE3<double>::identity() }
+                    checked_pose(pose) }
             { }
         };
 
@@ -46,22 +75,25 @@ namespace articulus_py
                 const std::optional<In1<double>>& scale, const std::optional<In2<double>>& pose,
                 const std::optional<In1<double>>& color) :
                 value { name.empty() ? "object" : std::move(name),
-                    pose ? to_se3(*pose, "pose") : articulus::SE3<double>::identity(), { } }
+                    checked_pose(pose), { } }
             {
                 VisualShape shape;
                 if (kind == "box") {
                     require(size.has_value(), "box objects require size=(x, y, z)");
                     check_size(*size, 3, "size");
+                    require_positive(*size, "size");
                     shape.kind = ShapeKind::Box;
                     shape.box_size = to_vec3(*size, "size");
                 } else if (kind == "cylinder") {
-                    require(radius > 0.0 && length > 0.0,
-                        "cylinder objects require positive radius and length");
+                    require(std::isfinite(radius) && std::isfinite(length) && radius > 0.0
+                            && length > 0.0,
+                        "cylinder objects require finite positive radius and length");
                     shape.kind = ShapeKind::Cylinder;
                     shape.radius = radius;
                     shape.length = length;
                 } else if (kind == "sphere") {
-                    require(radius > 0.0, "sphere objects require a positive radius");
+                    require(std::isfinite(radius) && radius > 0.0,
+                        "sphere objects require a finite positive radius");
                     shape.kind = ShapeKind::Sphere;
                     shape.radius = radius;
                 } else if (kind == "mesh") {
@@ -70,6 +102,8 @@ namespace articulus_py
                     shape.kind = ShapeKind::Mesh;
                     shape.mesh_path = *mesh;
                     if (scale) {
+                        check_size(*scale, 3, "scale");
+                        require_positive(*scale, "scale");
                         shape.mesh_scale = to_vec3(*scale, "scale");
                     }
                 } else {
@@ -78,6 +112,11 @@ namespace articulus_py
                 if (color) {
                     require(color->size() == 3 || color->size() == 4,
                         "color must have three RGB or four RGBA entries");
+                    require_finite(*color, "color");
+                    for (std::size_t i = 0; i < color->size(); ++i) {
+                        require(color->data()[i] >= 0.0 && color->data()[i] <= 1.0,
+                            "color components must be in [0, 1]");
+                    }
                     shape.has_color = true;
                     shape.color = { color->data()[0], color->data()[1], color->data()[2],
                         color->size() == 4 ? color->data()[3] : 1.0 };
@@ -152,7 +191,8 @@ namespace articulus_py
         nb::class_<PyViewer>(m, "Viewer",
             "A live 3D view in the browser. It supports one model with the simple constructor or "
             "multiple ModelInstance objects plus independent SceneObjects. Updates are dropped for "
-            "slow tabs, never queued, and cost nothing when no browser is connected.")
+            "slow tabs, never queued, and perform no network work when no browser is connected. "
+            "Pose and primitive inputs are validated before they reach the viewer server.")
             .def(
                 "__init__",
                 [](PyViewer* self, Model& model, const std::optional<std::string>& urdf,
@@ -185,7 +225,6 @@ namespace articulus_py
                             "models must contain only viz.ModelInstance objects");
                         scene.models.push_back(instance->value);
                     }
-                    require(!scene.models.empty(), "models must contain at least one instance");
                     if (!objects.is_none()) {
                         const nb::sequence object_sequence = nb::cast<nb::sequence>(objects);
                         for (nb::handle item : object_sequence) {
@@ -213,6 +252,7 @@ namespace articulus_py
                 [](PyViewer& self, const Poses& poses) {
                     require(poses.shape(1) == 4 && poses.shape(2) == 4,
                         "poses must have shape (n, 4, 4)");
+                    require_finite(poses, "poses");
                     std::vector<articulus::SE3<double>> values(poses.shape(0));
                     for (std::size_t i = 0; i < values.size(); ++i) {
                         const double* p = poses.data() + 16 * i;
@@ -222,7 +262,10 @@ namespace articulus_py
                     }
                     self.viewer.update_poses(values);
                 },
-                "poses"_a, "Show world poses (num_bodies, 4, 4), e.g. from forward_kinematics.")
+                "poses"_a,
+                "Show world poses (num_bodies, 4, 4), e.g. from forward_kinematics. "
+                "Inputs are normalized to C-contiguous form; malformed shapes or non-finite values "
+                "raise ValueError.")
             .def(
                 "update_model",
                 [](PyViewer& self, std::size_t model, const In1<double>& q) {
@@ -232,6 +275,9 @@ namespace articulus_py
             .def(
                 "update_model_poses",
                 [](PyViewer& self, std::size_t model, const Poses& poses) {
+                    require(poses.shape(1) == 4 && poses.shape(2) == 4,
+                        "poses must have shape (n, 4, 4)");
+                    require_finite(poses, "poses");
                     std::vector<articulus::SE3<double>> values(poses.shape(0));
                     for (std::size_t i = 0; i < values.size(); ++i) {
                         const double* p = poses.data() + 16 * i;
@@ -241,17 +287,19 @@ namespace articulus_py
                     }
                     self.viewer.update_model_poses(model, values);
                 },
-                "model"_a, "poses"_a, "Update one model instance from (num_bodies, 4, 4) poses.")
+                "model"_a, "poses"_a,
+                "Update one model instance from finite (num_bodies, 4, 4) poses. Inputs are "
+                "normalized to C-contiguous form; malformed shapes or values raise ValueError.")
             .def(
                 "update_model_pose",
                 [](PyViewer& self, std::size_t model, const In2<double>& pose) {
-                    self.viewer.update_model_pose(model, to_se3(pose, "pose"));
+                    self.viewer.update_model_pose(model, checked_pose(pose));
                 },
                 "model"_a, "pose"_a, "Update one model instance's world pose.")
             .def(
                 "update_object",
                 [](PyViewer& self, std::size_t object, const In2<double>& pose) {
-                    self.viewer.update_object_pose(object, to_se3(pose, "pose"));
+                    self.viewer.update_object_pose(object, checked_pose(pose));
                 },
                 "object"_a, "pose"_a, "Update an independent object's 4x4 pose.")
             .def_prop_ro("model_count", [](const PyViewer& self) {
@@ -264,8 +312,8 @@ namespace articulus_py
             .def_prop_ro("url", [](PyViewer& self) { return self.viewer.url(); })
             .def_prop_ro(
                 "loaded_clients", [](PyViewer& self) { return self.viewer.loaded_clients(); },
-                "Tabs that have finished loading the meshes (the page shows a progress bar "
-                "meanwhile).")
+                "Currently connected tabs that have finished loading the meshes (the page shows a "
+                "progress bar meanwhile).")
             .def(
                 "wait_until_loaded",
                 [](PyViewer& self, double timeout) {

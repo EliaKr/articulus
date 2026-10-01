@@ -39,9 +39,10 @@ tau_batch = batch.rnea(ws, Q, np.zeros((model.nv, 256)), np.zeros((model.nv, 256
 Conventions: spatial vectors and Jacobian rows are `[angular; linear]`; poses are $4\times4$ homogeneous
 matrices; a Jacobian is returned as a Fortran-ordered $(6,n_v)$ array; `ReferenceFrame.LOCAL`,
 `LOCAL_WORLD_ALIGNED` and `WORLD` select the axes and origin of returned motions and Jacobians.
-Inputs must be numpy arrays (other dtypes are converted). The bindings add no checks of their own: sizes and indices
-are the caller's responsibility, as in C++ (see `docs/python.md` for the optional runtime validation). C++ `std::invalid_argument` maps to
-`ValueError`, `std::out_of_range` to `IndexError` and `std::logic_error` to `RuntimeError`.
+Inputs must be numpy arrays (other dtypes are converted). Core numerical bindings follow the C++ size/index rules;
+the optional viewer binding additionally validates pose shapes, finite values and primitive dimensions before serving
+JSON (see `../docs/python.md`). C++ `std::invalid_argument` maps to `ValueError`, `std::out_of_range` to `IndexError`
+and `std::logic_error` to `RuntimeError`.
 
 ## Building
 

@@ -132,8 +132,7 @@ def test_out_argument_and_workspace():
 
 
 def test_argument_conversion_errors():
-    """The bindings do no checking of their own (sizes are the caller's business, as in C++); what remains is the
-    conversion of the arguments."""
+    """Core numerical bindings follow C++ size rules; this test covers argument conversion."""
     model = make_tree(1, mimic=False)
     q, v, a = random_state(model)
     with pytest.raises(ValueError):

@@ -198,15 +198,16 @@ choice in `README.md`.
 ### 3.4 Optional browser viewer
 
 The viewer is deliberately outside the core execution path. `ViewerScene` owns copied model instances and static
-shape descriptions; each model has a reusable `Workspace` and body-pose buffer. The server sends one scene message
-when a WebSocket tab connects, then replaces the tab's pending frame with the newest model and object poses. This
-keeps simulation code from blocking behind a slow browser.
+shape descriptions; each model has a reusable `Workspace` and body-pose buffer. The server sends one static scene
+message and the latest dynamic frame when a WebSocket tab connects, then replaces the tab's pending frame with the
+newest model and object poses. Each tab has its own readiness token, so `loaded_clients()` cannot inherit stale
+readiness from a previous tab. This keeps simulation code from blocking behind a slow browser.
 
 Mesh assets are resolved below the common asset root, with each original asset directory retained as an allowlist so
-multiple robot packages can share one scene without exposing unrelated files. Mesh URLs include the file size and
-modification time, and mesh responses carry immutable cache headers. This is the cache-invalidation contract: an
-unchanged file is reusable by the browser, while an edited file gets a new URL. If the resolver or scene protocol
-changes, update the Python viewer documentation, the raw WebSocket/cache tests, and the bundled frontend together.
+multiple robot packages can share one scene without exposing unrelated files. Primary mesh URLs include the file size
+and modification time and carry immutable cache headers; dependent resources without a version query are served with
+`no-cache` so a changed texture or buffer is revalidated. If the resolver or scene protocol changes, update the Python
+viewer documentation, the raw WebSocket/cache tests, and the bundled frontend together.
 
 ## 4. Model invariants and coordinate layouts
 

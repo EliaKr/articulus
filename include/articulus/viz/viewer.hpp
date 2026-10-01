@@ -12,8 +12,11 @@
 namespace articulus::viz
 {
 
-    // One named robot/model instance in a ViewerScene. The model is copied into
-    // the viewer, so the source Model may be changed or destroyed afterwards.
+    /** One named robot/model instance in a ViewerScene.
+     *
+     * The model is copied into the viewer, so the source Model may be changed
+     * or destroyed afterwards.
+     */
     struct ViewerModel
     {
         std::string name { "model" };
@@ -22,8 +25,11 @@ namespace articulus::viz
         SE3<double> pose { SE3<double>::identity() };
     };
 
-    // One independent object in a ViewerScene. Shapes are expressed in the
-    // object's local frame and `pose` places that frame in world coordinates.
+    /** One independent object in a ViewerScene.
+     *
+     * Shapes are expressed in the object's local frame and `pose` places that
+     * frame in world coordinates.
+     */
     struct ViewerObject
     {
         std::string name { "object" };
@@ -31,88 +37,118 @@ namespace articulus::viz
         std::vector<VisualShape> shapes;
     };
 
+    /**
+     * A collection of robot instances and independent scene objects.
+     *
+     * A scene may contain only objects; model update methods then have no
+     * valid model index to update.
+     */
     struct ViewerScene
     {
         std::vector<ViewerModel> models;
         std::vector<ViewerObject> objects;
     };
 
+    /** Options controlling the embedded viewer server and browser launch. */
     struct ViewerOptions
     {
-        // 0 asks the OS for an ephemeral free port; Viewer::port() then
-        // reports the port actually bound.
+        /** 0 asks the OS for an ephemeral free port. */
         int port { 8765 };
 
-        // Best-effort: attempts to open the viewer URL in the system's
-        // default browser (a platform-specific "open"/"xdg-open" call). A
-        // failure to launch a browser is not an error; the URL still works
-        // if opened manually.
+        /** Best-effort launch of the viewer URL in the system browser. */
         bool open_browser { false };
 
-        // Path of the viewer.html page to serve. Empty uses the copy in the source tree that the
-        // library was built from (packaged builds, such as the Python wheel, ship the page and pass
-        // its path).
+        /**
+         * Path of the `viewer.html` page to serve. Empty uses the copy in the
+         * source tree that the library was built from.
+         */
         std::string frontend_path;
     };
 
-    // A live, browser-based 3D view of a Model's forward kinematics, served
-    // over a small embedded HTTP/WebSocket server (see src/viz/net). Intended
-    // as a development/debugging tool ("does this model look right"), not
-    // part of the dependency-free core: it links TinyXML2 (for
-    // load_urdf_visual_geometry) and uses POSIX sockets directly, and is only
-    // built when ARTICULUS_BUILD_VIEWER is enabled.
+    /**
+     * A live, browser-based 3D view of model forward kinematics.
+     *
+     * The viewer owns its copied scene and serves it over an embedded
+     * HTTP/WebSocket server. It is intended as a development/debugging tool,
+     * not as part of the dependency-free core. It is built only when
+     * `ARTICULUS_BUILD_VIEWER` is enabled. Viewer operations synchronize with
+     * one another; the object must remain alive while they are called.
+     */
     class Viewer
     {
     public:
-        // `visuals` describes the static scene sent to every browser tab
-        // that connects; bodies with no entry (or an empty shape list) in
-        // `visuals` render as a small axis triad, so a model with no
-        // geometry at all - or a mesh file that could not be found on disk -
-        // still shows something rather than nothing.
+        /**
+         * Construct a viewer for one model.
+         *
+         * `visuals` describes the static scene sent to every browser tab that
+         * connects. Bodies with no entry (or an empty shape list) render as a
+         * small axis triad.
+         */
         Viewer(const Model<double>& model, std::vector<BodyVisuals> visuals,
             ViewerOptions options = { });
+
+        /** Construct a viewer from multiple model instances and objects. */
         explicit Viewer(ViewerScene scene, ViewerOptions options = { });
         ~Viewer();
 
         Viewer(const Viewer&) = delete;
         Viewer& operator=(const Viewer&) = delete;
 
-        // Runs forward kinematics for `q` (model.nq() entries) and pushes
-        // the resulting body poses to every connected browser tab. A no-op,
-        // including skipping the forward-kinematics call, when nobody is
-        // connected. Non-blocking: a slow tab's previous frame is dropped
-        // rather than queued, so this never throttles the caller's loop.
+        /**
+         * Run forward kinematics for `q` and publish the resulting body poses.
+         *
+         * `q` must contain the selected model's `nq()` entries. The latest
+         * state is retained even when no browser is connected; a slow tab's
+         * pending frame is replaced rather than queued.
+         */
         void update(const double* q);
 
-        // Pushes already-computed world-frame body poses (model.num_bodies()
-        // entries, same order as Model's body indices) instead of running
-        // forward kinematics again - e.g. to reuse an existing Workspace.
+        /**
+         * Publish already-computed world-frame body poses.
+         *
+         * `body_poses` must contain `model.num_bodies()` entries in Model body
+         * order. This avoids running forward kinematics again.
+         */
         void update_poses(const std::vector<SE3<double>>& body_poses);
 
-        // Update one model in a multi-model scene. The next frame sent to the
-        // browser contains the latest pose of every model and object.
+        /** Update one model from its generalized configuration. */
         void update_model(std::size_t model, const double* q);
+
+        /** Update one model from world-frame body poses. */
         void update_model_poses(
             std::size_t model, const std::vector<SE3<double>>& body_poses);
+
+        /** Move one complete model instance in world coordinates. */
         void update_model_pose(std::size_t model, const SE3<double>& pose);
 
-        // Move one independent scene object. Object geometry is static, but
-        // its world pose may be updated at any time.
+        /** Move one independent scene object in world coordinates. */
         void update_object_pose(std::size_t object, const SE3<double>& pose);
 
+        /** Return the number of model instances in the scene. */
         std::size_t model_count() const;
+
+        /** Return the number of independent objects in the scene. */
         std::size_t object_count() const;
 
-        // Number of browser tabs that have finished loading the scene's meshes (each tab reports
-        // once per load), and a wait until every connected tab has. The page shows a progress bar
-        // while it loads; waiting keeps a simulation from starting before the robot is visible.
-        // Returns false on timeout or when no tab is connected by then.
+        /**
+         * Return the number of currently connected tabs that reported loading
+         * their scene assets.
+         */
         int loaded_clients() const;
+
+        /**
+         * Wait until every currently connected tab reports its scene loaded.
+         * Returns false on timeout or when no tab is connected by then.
+         */
         bool wait_until_loaded(double timeout_seconds) const;
 
+        /** Return the TCP port served by this viewer. */
         int port() const;
+
+        /** Return the number of currently connected browser tabs. */
         int connected_clients() const;
 
+        /** Return the loopback URL served by this viewer. */
         std::string url() const;
 
     private:
