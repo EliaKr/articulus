@@ -257,15 +257,22 @@ namespace
         }
         const std::vector<T> initial_q_batch = q;
 
-        std::vector<articulus::SpatialForce<T>> replicated_forces;
-        const articulus::SpatialForce<T>* forces_ptr = nullptr;
+        std::vector<T> replicated_forces;
+        const T* forces_ptr = nullptr;
         if (!external_forces.empty()) {
-            replicated_forces.resize(static_cast<std::size_t>(model.num_bodies()) * stride);
-            for (int robot = 0; robot < batch_size; ++robot) {
-                for (int body = 0; body < model.num_bodies(); ++body) {
-                    replicated_forces[static_cast<std::size_t>(body) * stride
-                        + static_cast<std::size_t>(robot)]
-                        = external_forces[static_cast<std::size_t>(body)];
+            replicated_forces.resize(static_cast<std::size_t>(6) * model.num_bodies() * stride);
+            for (int body = 0; body < model.num_bodies(); ++body) {
+                const auto& force = external_forces[static_cast<std::size_t>(body)];
+                const std::size_t body_offset
+                    = static_cast<std::size_t>(body) * 6 * stride;
+                for (int robot = 0; robot < batch_size; ++robot) {
+                    const std::size_t robot_offset = static_cast<std::size_t>(robot);
+                    replicated_forces[body_offset + 0 * stride + robot_offset] = force.torque.x;
+                    replicated_forces[body_offset + 1 * stride + robot_offset] = force.torque.y;
+                    replicated_forces[body_offset + 2 * stride + robot_offset] = force.torque.z;
+                    replicated_forces[body_offset + 3 * stride + robot_offset] = force.force.x;
+                    replicated_forces[body_offset + 4 * stride + robot_offset] = force.force.y;
+                    replicated_forces[body_offset + 5 * stride + robot_offset] = force.force.z;
                 }
             }
             forces_ptr = replicated_forces.data();
