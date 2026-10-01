@@ -32,23 +32,31 @@ separate implementations. The public core API is header-only, with no mandatory 
 
 ## Feature comparison
 
-| | Articulus | Pinocchio | [Bard](https://github.com/YueWang996/bard-pytorch-dynamics) |
-|---|:---:|:---:|:---:|
-| Header-only C++ core | ✅ | ✅ (optionally precompiled) | ❌ (Python/PyTorch) |
-| Zero mandatory third-party dependencies | ✅ | ❌ (Eigen, Boost) | ❌ (PyTorch) |
-| CPU batch | ✅ (SIMD lanes) | ❌ | ✅ (Torch) |
-| GPU batch | ✅ (CUDA) | ❌ | ✅ (Torch) |
-| PyTorch-native / autograd | ❌ | ❌ | ✅ |
-| Floating base | ✅ | ✅ | ✅ |
-| RNEA · ABA · CRBA | ✅ | ✅ | ✅ |
-| Closed-form analytical derivatives | ✅ | ✅ | ❌ (autograd instead) |
-| Mimic joints, every algorithm incl. ABA | ✅ | ⚠️ not for ABA | ❌ |
-| URDF loading | ✅ (optional) | ✅ | ✅ |
+| | Articulus | [Pinocchio](https://github.com/stack-of-tasks/pinocchio) | [Bard](https://github.com/YueWang996/bard-pytorch-dynamics) | [GRiD](https://github.com/A2R-Lab/GRiD) |
+|---|:---:|:---:|:---:|:---:|
+| Header-only C++ core | ✅ | ✅ (optionally precompiled) | ❌ (Python/PyTorch) | ❌ |
+| Zero mandatory third-party dependencies | ✅ | ❌ (Eigen, Boost) | ❌ (PyTorch) | ❌ (CUDA toolkit, codegen tool) |
+| Requires per-robot kernel compilation | ❌ | ❌ | ❌ | ✅ (generates and `nvcc`-compiles a kernel per URDF) |
+| CPU batch | ✅ (SIMD lanes)* | ❌ | ✅ (Torch) | ❌ (GPU only) |
+| GPU batch | ✅ (CUDA; needs the CUDA toolkit, no per-robot compile step) | ❌ | ✅ (Torch; needs a CUDA-enabled PyTorch) | ✅ (CUDA; needs a per-robot generated/compiled kernel) |
+| PyTorch-native / autograd | ❌ | ❌ | ✅ | ❌ (analytical derivatives; NumPy/JAX/PyTorch wrappers) |
+| Floating base | ✅ | ✅ | ✅ | ✅ |
+| RNEA · ABA · CRBA | ✅ | ✅ | ✅ | ✅ |
+| Closed-form analytical derivatives | ✅ | ✅ | ❌ (autograd instead) | ✅ (incl. second-order) |
+| Mimic joints, every algorithm incl. ABA | ✅ | ⚠️ not for ABA | ❌ | ✅ |
+| URDF loading | ✅ (optional) | ✅ | ✅ | ✅ (drives the per-robot codegen) |
+
+\* The CPU SIMD backend uses SLEEF for vectorized transcendentals, but SLEEF is fetched, built,
+and statically embedded during the Articulus build itself: there is nothing to install separately
+and no shared SLEEF runtime library to ship.
 
 Pinocchio and Bard are the two libraries Articulus is continuously tested and benchmarked
 against (see [Benchmarks](#benchmarks)); the mimic-joint row reflects a real discrepancy found
 and documented while building this project's own Pinocchio comparison tests, not a general
-claim about Pinocchio.
+claim about Pinocchio. Articulus' CUDA backend is a single generic kernel that reads any
+model's data at runtime, so it carries no per-robot compilation step either — unlike GRiD, whose
+GPU speed comes from generating and compiling a bespoke kernel per URDF. Articulus does not (yet)
+have a code-generation path of its own on either backend.
 
 ## Quick start
 
@@ -177,8 +185,19 @@ ends with two reference lists, the scientific literature and the software and co
   ([arXiv:1812.01537](https://arxiv.org/abs/1812.01537)): the manifold/Lie-group conventions.
 - J. Carpentier et al., "The Pinocchio C++ library", SII 2019
   ([doi:10.1109/SII.2019.8700380](https://doi.org/10.1109/SII.2019.8700380)): the reference implementation used
-  by the comparison tests and benchmarks; Articulus' `Local`, `LocalWorldAligned`, and `World` reference frames
-  correspond to Pinocchio's `LOCAL`, `LOCAL_WORLD_ALIGNED`, and `WORLD`.
+  by the comparison tests and benchmarks.
+- S. Kumar, M. Simnofske, B. Bongardt, A. Müller, F. Kirchner, "Integrating Mimic Joints into Dynamics
+  Algorithms: Exemplified by the Hybrid Recupera Exoskeleton", AIR 2017
+  ([doi:10.1145/3132446.3134891](https://doi.org/10.1145/3132446.3134891)) and R. Kumar, S. Kumar, A. Müller,
+  F. Kirchner, "Modular and Hybrid Numerical-Analytical Approach: A Case Study on Improving Computational
+  Efficiency for Series-Parallel Hybrid Robots", IROS 2022
+  ([doi:10.1109/IROS47612.2022.9981474](https://doi.org/10.1109/IROS47612.2022.9981474)): mimic/coupled-joint
+  and series-parallel hybrid dynamics formulations motivating Articulus' mimic-joint support.
+- M. Chignoli, N. Adrian, S. Kim, P. M. Wensing, "A Propagation Perspective on Recursive Forward Dynamics for
+  Systems with Kinematic Loops", *IEEE Transactions on Robotics* 41, 2025, pp. 5584–5603
+  ([doi:10.1109/TRO.2025.3593081](https://doi.org/10.1109/TRO.2025.3593081),
+  [arXiv:2311.13732](https://arxiv.org/abs/2311.13732)): a recursive forward-dynamics formulation for
+  closed-loop systems, the more general problem mimic joints are a restricted case of.
 
 Third-party code: SLEEF (optional AVX2 sine/cosine), TinyXML2 (URDF loader), the CUDA toolkit (CUDA backend), and,
 for the optional comparison tests and benchmarks only, Pinocchio with Eigen, Boost, urdfdom, and console_bridge.
