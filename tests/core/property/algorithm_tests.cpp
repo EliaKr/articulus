@@ -3,6 +3,7 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/mass_matrix_inverse.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
+#include <articulus/algorithm/rnea_jvp.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1045,12 +1046,246 @@ namespace articulus_test::property_algorithm
         }
     }
 
+    // A small model mixing revolute, prismatic, SO(3), and SE(3) joints plus
+    // one mimic body, to stress rnea_jvp() beyond make_scalar_chain()'s pure
+    // 1-DoF serial case: the multi-DoF joints exercise the general
+    // right-trivialized perturbation identity, and the mimic body exercises
+    // joint_motion()'s mimic-aware subspace contraction on dq/dv/da, not
+    // just on v/a.
+    articulus::Model<double> make_jvp_test_model()
+    {
+        using T = double;
+        using articulus::JointModel;
+        using articulus::Mat3;
+        using articulus::SE3;
+        using articulus::SpatialInertia;
+        Random random(0x4a1f7e2dULL);
+        const auto place
+            = [&] { return SE3<T> { random.rotation(0.6), random.vector(-0.5, 0.5) }; };
+        const auto link = [&](T mass) {
+            return SpatialInertia<T>::from_com(mass, random.vector(-0.2, 0.2),
+                Mat3<T> { 0.3, 0.01, 0.0, 0.01, 0.35, 0.02, 0.0, 0.02, 0.4 });
+        };
+        articulus::Model<T> model;
+        model.add_root("root");
+        const int j1
+            = model.add_body("j1", 0, JointModel<T>::revolute(random.axis()), place(), link(1.0));
+        const int j2
+            = model.add_body("j2", j1, JointModel<T>::prismatic(random.axis()), place(), link(0.9));
+        const int j3 = model.add_body("j3", j2, JointModel<T>::so3(), place(), link(0.8));
+        const int j4 = model.add_body("j4", j3, JointModel<T>::se3(), place(), link(0.7));
+        model.add_mimic_body(
+            "m1", j4, JointModel<T>::revolute(random.axis()), place(), j1, 0.6, -0.1, link(0.3));
+        model.add_body("j5", j4, JointModel<T>::revolute(random.axis()), place(), link(0.5));
+        model.set_gravity({ 0.5, -1.0, -9.6 });
+        return model;
+    }
+
+    // rnea_jvp() must agree with two independent oracles: a central finite
+    // difference of rnea() along (dq, dv, da) (manifold-aware via
+    // integrate(), so this also covers SO(3)/SE(3) joints correctly), and
+    // the already finite-difference-checked full analytical Jacobian
+    // (dtau_dq . dq + dtau_dv . dv + M(q) . da). Agreement with the first
+    // catches a wrong recursion outright; agreement with the second (an
+    // exact, not approximate, equality) additionally catches a merely
+    // mismatched sign or frame convention that happens to pass the coarser
+    // finite-difference tolerance.
+    template <class T>
+    void check_rnea_jvp_direction(const articulus::Model<T>& model,
+        articulus::Workspace<T>& workspace, articulus::JvpWorkspace<T>& jvp,
+        articulus::DerivativeWorkspace<T>& derivatives, const std::vector<T>& q,
+        const std::vector<T>& v, const std::vector<T>& a, const std::vector<T>& dq,
+        const std::vector<T>& dv, const std::vector<T>& da, const std::string& label)
+    {
+        const int nv = model.nv();
+        const int nq = model.nq();
+        std::vector<T> tau(static_cast<std::size_t>(nv));
+        std::vector<T> dtau(static_cast<std::size_t>(nv));
+        articulus::rnea_jvp(model, workspace, jvp, q.data(), v.data(), a.data(), dq.data(),
+            dv.data(), da.data(), tau.data(), dtau.data());
+
+        std::vector<T> tau_reference(static_cast<std::size_t>(nv));
+        articulus::rnea(model, workspace, q.data(), v.data(), a.data(), tau_reference.data());
+        for (int row = 0; row < nv; ++row) {
+            expect_near(tau[static_cast<std::size_t>(row)],
+                tau_reference[static_cast<std::size_t>(row)], T(1e-12),
+                label + " rnea_jvp primal tau");
+        }
+
+        const T epsilon = articulus::math::constants<T>::finite_difference_step;
+        std::vector<T> q_plus(static_cast<std::size_t>(nq));
+        std::vector<T> q_minus(static_cast<std::size_t>(nq));
+        articulus::integrate(model, q.data(), dq.data(), epsilon, q_plus.data());
+        articulus::integrate(model, q.data(), dq.data(), -epsilon, q_minus.data());
+        std::vector<T> v_plus(static_cast<std::size_t>(nv));
+        std::vector<T> v_minus(static_cast<std::size_t>(nv));
+        std::vector<T> a_plus(static_cast<std::size_t>(nv));
+        std::vector<T> a_minus(static_cast<std::size_t>(nv));
+        for (int i = 0; i < nv; ++i) {
+            const std::size_t idx = static_cast<std::size_t>(i);
+            v_plus[idx] = v[idx] + epsilon * dv[idx];
+            v_minus[idx] = v[idx] - epsilon * dv[idx];
+            a_plus[idx] = a[idx] + epsilon * da[idx];
+            a_minus[idx] = a[idx] - epsilon * da[idx];
+        }
+        std::vector<T> tau_plus(static_cast<std::size_t>(nv));
+        std::vector<T> tau_minus(static_cast<std::size_t>(nv));
+        articulus::rnea(
+            model, workspace, q_plus.data(), v_plus.data(), a_plus.data(), tau_plus.data());
+        articulus::rnea(
+            model, workspace, q_minus.data(), v_minus.data(), a_minus.data(), tau_minus.data());
+        for (int row = 0; row < nv; ++row) {
+            const std::size_t r = static_cast<std::size_t>(row);
+            const T fd = (tau_plus[r] - tau_minus[r]) / (T(2) * epsilon);
+            expect_near(dtau[r], fd, T(2e-5), label + " rnea_jvp vs finite difference");
+        }
+
+        std::vector<T> dtau_dq(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
+        std::vector<T> dtau_dv(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
+        articulus::rnea_derivatives(model, workspace, derivatives, q.data(), v.data(), a.data(),
+            dtau_dq.data(), dtau_dv.data());
+        std::vector<T> M(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
+        articulus::crba(model, workspace, q.data(), M.data());
+        for (int row = 0; row < nv; ++row) {
+            T expected { };
+            for (int column = 0; column < nv; ++column) {
+                const std::size_t index
+                    = static_cast<std::size_t>(row) * static_cast<std::size_t>(nv)
+                    + static_cast<std::size_t>(column);
+                expected += dtau_dq[index] * dq[static_cast<std::size_t>(column)]
+                    + dtau_dv[index] * dv[static_cast<std::size_t>(column)]
+                    + M[index] * da[static_cast<std::size_t>(column)];
+            }
+            expect_near(dtau[static_cast<std::size_t>(row)], expected, T(1e-9),
+                label + " rnea_jvp vs full Jacobian contraction");
+        }
+    }
+
+    void test_rnea_jvp()
+    {
+        using T = double;
+        Random random(0x7f5e9a31ULL);
+
+        {
+            articulus::Model<T> chain = make_scalar_chain();
+            chain.set_gravity({ 0.7, -3.2, -9.1 });
+            const int nv = chain.nv();
+            std::vector<T> q(static_cast<std::size_t>(chain.nq()));
+            std::vector<T> v(static_cast<std::size_t>(nv));
+            std::vector<T> a(static_cast<std::size_t>(nv));
+            for (auto& value : q) {
+                value = random.uniform(-2.0, 2.0);
+            }
+            for (auto& value : v) {
+                value = random.uniform(-1.0, 1.0);
+            }
+            for (auto& value : a) {
+                value = random.uniform(-1.0, 1.0);
+            }
+            articulus::Workspace<T> workspace(chain);
+            articulus::JvpWorkspace<T> jvp(chain);
+            articulus::DerivativeWorkspace<T> derivatives(chain);
+            for (int trial = 0; trial < 3; ++trial) {
+                std::vector<T> dq(static_cast<std::size_t>(nv));
+                std::vector<T> dv(static_cast<std::size_t>(nv));
+                std::vector<T> da(static_cast<std::size_t>(nv));
+                for (auto& value : dq) {
+                    value = random.uniform(-1.0, 1.0);
+                }
+                for (auto& value : dv) {
+                    value = random.uniform(-1.0, 1.0);
+                }
+                for (auto& value : da) {
+                    value = random.uniform(-1.0, 1.0);
+                }
+                check_rnea_jvp_direction(chain, workspace, jvp, derivatives, q, v, a, dq, dv, da,
+                    "rnea_jvp (scalar chain)");
+            }
+        }
+
+        {
+            articulus::Model<T> model = make_jvp_test_model();
+            const int nv = model.nv();
+            std::vector<T> q(static_cast<std::size_t>(model.nq()));
+            articulus::random_configuration(model, random.generator, q.data());
+            std::vector<T> v(static_cast<std::size_t>(nv));
+            std::vector<T> a(static_cast<std::size_t>(nv));
+            for (auto& value : v) {
+                value = random.uniform(-1.0, 1.0);
+            }
+            for (auto& value : a) {
+                value = random.uniform(-1.0, 1.0);
+            }
+            articulus::Workspace<T> workspace(model);
+            articulus::JvpWorkspace<T> jvp(model);
+            articulus::DerivativeWorkspace<T> derivatives(model);
+            for (int trial = 0; trial < 3; ++trial) {
+                std::vector<T> dq(static_cast<std::size_t>(nv));
+                std::vector<T> dv(static_cast<std::size_t>(nv));
+                std::vector<T> da(static_cast<std::size_t>(nv));
+                for (auto& value : dq) {
+                    value = random.uniform(-1.0, 1.0);
+                }
+                for (auto& value : dv) {
+                    value = random.uniform(-1.0, 1.0);
+                }
+                for (auto& value : da) {
+                    value = random.uniform(-1.0, 1.0);
+                }
+                check_rnea_jvp_direction(model, workspace, jvp, derivatives, q, v, a, dq, dv, da,
+                    "rnea_jvp (manifold joints + mimic)");
+            }
+
+            // dtau/d(external force) has no existing analytical-derivative
+            // oracle (rnea_derivatives holds external forces fixed), so this
+            // direction is checked against finite differences only.
+            std::vector<articulus::SpatialForce<T>> external(
+                static_cast<std::size_t>(model.num_bodies()));
+            std::vector<articulus::SpatialForce<T>> external_tangent(external.size());
+            for (std::size_t i = 0; i < external.size(); ++i) {
+                external[i].torque = random.vector(-1.0, 1.0);
+                external[i].force = random.vector(-1.0, 1.0);
+                external_tangent[i].torque = random.vector(-1.0, 1.0);
+                external_tangent[i].force = random.vector(-1.0, 1.0);
+            }
+            std::vector<T> zero(static_cast<std::size_t>(nv), T(0));
+            std::vector<T> tau(static_cast<std::size_t>(nv));
+            std::vector<T> dtau(static_cast<std::size_t>(nv));
+            articulus::rnea_jvp(model, workspace, jvp, q.data(), v.data(), a.data(), zero.data(),
+                zero.data(), zero.data(), external.data(), external_tangent.data(), tau.data(),
+                dtau.data());
+
+            const T epsilon = articulus::math::constants<T>::finite_difference_step;
+            std::vector<articulus::SpatialForce<T>> external_plus(external.size());
+            std::vector<articulus::SpatialForce<T>> external_minus(external.size());
+            for (std::size_t i = 0; i < external.size(); ++i) {
+                external_plus[i].torque = external[i].torque + external_tangent[i].torque * epsilon;
+                external_plus[i].force = external[i].force + external_tangent[i].force * epsilon;
+                external_minus[i].torque
+                    = external[i].torque - external_tangent[i].torque * epsilon;
+                external_minus[i].force = external[i].force - external_tangent[i].force * epsilon;
+            }
+            std::vector<T> tau_plus(static_cast<std::size_t>(nv));
+            std::vector<T> tau_minus(static_cast<std::size_t>(nv));
+            articulus::rnea(model, workspace, q.data(), v.data(), a.data(), external_plus.data(),
+                tau_plus.data());
+            articulus::rnea(model, workspace, q.data(), v.data(), a.data(), external_minus.data(),
+                tau_minus.data());
+            for (int row = 0; row < nv; ++row) {
+                const std::size_t r = static_cast<std::size_t>(row);
+                const T fd = (tau_plus[r] - tau_minus[r]) / (T(2) * epsilon);
+                expect_near(dtau[r], fd, T(2e-5), "rnea_jvp external force tangent");
+            }
+        }
+    }
+
     void run()
     {
         test_model_algorithms_and_edges();
         test_analytical_derivatives();
         test_aba_derivatives_float_wide_chain();
         test_inverse_failure_policy();
+        test_rnea_jvp();
     }
 
 } // namespace articulus_test::property_algorithm

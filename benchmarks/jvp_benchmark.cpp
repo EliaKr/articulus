@@ -1,0 +1,208 @@
+#include "benchmark_assets.hpp"
+#include "benchmark_common.hpp"
+
+#include <articulus/algorithm/crba.hpp>
+#include <articulus/algorithm/rnea_derivatives.hpp>
+#include <articulus/algorithm/rnea_jvp.hpp>
+#include <articulus/simd.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <iomanip>
+#include <iostream>
+#include <random>
+#include <stdexcept>
+#include <type_traits>
+
+namespace
+{
+
+    using articulus::benchmarks::BenchmarkOptions;
+
+    // Row-major M (nv x nv) times x (length nv), SIMD-vectorized across each
+    // row's columns with Articulus's own Pack type: the fair baseline for
+    // "build the full Jacobian, then multiply" against rnea_jvp() below. A
+    // naive scalar triple loop would make rnea_jvp() look better relative to
+    // a baseline nobody would actually ship.
+    template <class T> void simd_matvec(const T* M, const T* x, T* y, int nv)
+    {
+        constexpr int width = articulus::simd::native_width_v<T>;
+        using Pack = articulus::simd::Pack<T, width>;
+        for (int row = 0; row < nv; ++row) {
+            const T* row_values = M + static_cast<std::size_t>(row) * static_cast<std::size_t>(nv);
+            Pack accumulator(T(0));
+            int column = 0;
+            for (; column + width <= nv; column += width) {
+                accumulator += Pack::load(row_values + column) * Pack::load(x + column);
+            }
+            T sum = articulus::simd::reduce_sum(accumulator);
+            for (; column < nv; ++column) {
+                sum += row_values[column] * x[column];
+            }
+            y[row] = sum;
+        }
+    }
+
+    // rnea_jvp() (one forward+backward tree pass on top of rnea() itself)
+    // against assembling the full Jacobians (rnea_derivatives() + crba())
+    // and contracting them with the same direction via a SIMD matvec. Both
+    // compute the identical dtau for the same (q, v, a, dq, dv, da); the max
+    // difference printed below is a cheap sanity check that this is a real
+    // comparison, not two unrelated timings.
+    template <class T>
+    void benchmark_jvp(
+        const BenchmarkOptions& options, const articulus::Model<T>& model, std::string_view pose)
+    {
+        articulus::Workspace<T> workspace(model);
+        articulus::JvpWorkspace<T> jvp(model);
+        articulus::DerivativeWorkspace<T> derivatives(model);
+        const int nv = model.nv();
+        std::vector<T> q(static_cast<std::size_t>(model.nq()));
+        std::vector<T> v(static_cast<std::size_t>(nv));
+        std::vector<T> a(static_cast<std::size_t>(nv));
+        articulus::BatchState<T> state(model, 1);
+        articulus::benchmarks::fill_state(model, state, pose);
+        for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
+            q[static_cast<std::size_t>(coordinate)] = state.q_at(coordinate)[0];
+        }
+        for (int coordinate = 0; coordinate < nv; ++coordinate) {
+            v[static_cast<std::size_t>(coordinate)] = state.v_at(coordinate)[0];
+            a[static_cast<std::size_t>(coordinate)] = state.a_at(coordinate)[0];
+        }
+
+        std::mt19937_64 rng(0xa17eb1cdULL);
+        std::uniform_real_distribution<double> uniform(-1.0, 1.0);
+        std::vector<T> dq(static_cast<std::size_t>(nv));
+        std::vector<T> dv(static_cast<std::size_t>(nv));
+        std::vector<T> da(static_cast<std::size_t>(nv));
+        for (int i = 0; i < nv; ++i) {
+            dq[static_cast<std::size_t>(i)] = static_cast<T>(uniform(rng));
+            dv[static_cast<std::size_t>(i)] = static_cast<T>(uniform(rng));
+            da[static_cast<std::size_t>(i)] = static_cast<T>(uniform(rng));
+        }
+
+        std::vector<T> tau(static_cast<std::size_t>(nv));
+        std::vector<T> dtau_jvp(static_cast<std::size_t>(nv));
+        double checksum = 0.0;
+        const double jvp_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::rnea_jvp(model, workspace, jvp, q.data(), v.data(), a.data(), dq.data(),
+                    dv.data(), da.data(), tau.data(), dtau_jvp.data());
+                return static_cast<double>(dtau_jvp.empty() ? T(0) : dtau_jvp[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(dtau_jvp);
+        articulus::benchmarks::print_result("CPU", 1, "compute", "RNEA-jvp", jvp_time, checksum);
+
+        const std::size_t nv2 = static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv);
+        std::vector<T> dtau_dq(nv2);
+        std::vector<T> dtau_dv(nv2);
+        std::vector<T> M(nv2);
+        std::vector<T> y_dq(static_cast<std::size_t>(nv));
+        std::vector<T> y_dv(static_cast<std::size_t>(nv));
+        std::vector<T> y_da(static_cast<std::size_t>(nv));
+        std::vector<T> dtau_full(static_cast<std::size_t>(nv));
+        const double full_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::rnea_derivatives(model, workspace, derivatives, q.data(), v.data(),
+                    a.data(), dtau_dq.data(), dtau_dv.data());
+                articulus::crba(model, workspace, q.data(), M.data());
+                simd_matvec(dtau_dq.data(), dq.data(), y_dq.data(), nv);
+                simd_matvec(dtau_dv.data(), dv.data(), y_dv.data(), nv);
+                simd_matvec(M.data(), da.data(), y_da.data(), nv);
+                for (int i = 0; i < nv; ++i) {
+                    dtau_full[static_cast<std::size_t>(i)] = y_dq[static_cast<std::size_t>(i)]
+                        + y_dv[static_cast<std::size_t>(i)] + y_da[static_cast<std::size_t>(i)];
+                }
+                return static_cast<double>(dtau_full.empty() ? T(0) : dtau_full[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(dtau_full);
+        articulus::benchmarks::print_result(
+            "CPU", 1, "compute", "full+matvec", full_time, checksum);
+
+        double max_difference = 0.0;
+        for (int i = 0; i < nv; ++i) {
+            const double difference
+                = std::abs(static_cast<double>(dtau_jvp[static_cast<std::size_t>(i)])
+                    - static_cast<double>(dtau_full[static_cast<std::size_t>(i)]));
+            max_difference = std::max(max_difference, difference);
+        }
+        std::cout << "  speed-up (full+matvec / rnea_jvp) = " << std::fixed << std::setprecision(2)
+                  << full_time / jvp_time
+                  << "x, max |rnea_jvp - (full+matvec)| = " << std::scientific << max_difference
+                  << std::defaultfloat << '\n';
+    }
+
+    template <class T> void run_arm_precision(const BenchmarkOptions& options)
+    {
+        const auto model = articulus::benchmarks::make_arm_model<T>();
+        for (const std::string_view pose : articulus::benchmarks::selected_poses(options, false)) {
+            articulus::benchmarks::print_model_header("Articulus 7-DoF arm", model, pose);
+            benchmark_jvp(options, model, pose);
+        }
+    }
+
+    template <class T>
+    void run_urdf_asset_precision(
+        const BenchmarkOptions& options, const articulus::benchmarks::UrdfAsset& asset)
+    {
+#if defined(ARTICULUS_BENCHMARK_HAS_URDF)
+        const auto model = articulus::benchmarks::load_urdf_asset_as<T>(
+            asset, options.merge_fixed_joints, options.free_floating_base, options.constrain_mimic);
+        const std::string label = "Articulus " + std::string(asset.name);
+        for (const std::string_view pose :
+            articulus::benchmarks::selected_poses(options, asset.name == "go2")) {
+            articulus::benchmarks::print_model_header(label.c_str(), model, pose);
+            benchmark_jvp(options, model, pose);
+        }
+#else
+        throw std::runtime_error(
+            "URDF benchmark is unavailable; configure with ARTICULUS_BUILD_URDF=ON");
+#endif
+    }
+
+    void run_arm(const BenchmarkOptions& options)
+    {
+        articulus::benchmarks::dispatch_precision(options, [&](auto tag) {
+            using T = typename decltype(tag)::type;
+            run_arm_precision<T>(options);
+        });
+    }
+
+    void run_urdf_asset(
+        const BenchmarkOptions& options, const articulus::benchmarks::UrdfAsset& asset)
+    {
+        articulus::benchmarks::dispatch_precision(options, [&](auto tag) {
+            using T = typename decltype(tag)::type;
+            run_urdf_asset_precision<T>(options, asset);
+        });
+    }
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    try {
+        const BenchmarkOptions options = articulus::benchmarks::parse_options(argc, argv);
+        if (articulus::benchmarks::requests_arm(options)) {
+            run_arm(options);
+        }
+        for (const auto& asset : articulus::benchmarks::urdf_assets) {
+            if (!articulus::benchmarks::requests_model(options, asset.name)) {
+                continue;
+            }
+#if defined(ARTICULUS_BENCHMARK_HAS_URDF)
+            run_urdf_asset(options, asset);
+#else
+            if (options.model == asset.name) {
+                throw std::runtime_error(
+                    "URDF benchmark is unavailable; configure with ARTICULUS_BUILD_URDF=ON");
+            }
+#endif
+        }
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return EXIT_FAILURE;
+    }
+}

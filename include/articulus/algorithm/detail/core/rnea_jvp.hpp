@@ -1,0 +1,160 @@
+#pragma once
+
+#include <articulus/algorithm/detail/core/rnea.hpp>
+
+namespace articulus::detail::algorithm_core
+{
+
+    // Forward-mode (JVP) companion to rnea(): given a tangent direction
+    // (dq, dv, da) at the same (q, v, a) rnea() just ran for in this context,
+    // computes dtau, the directional derivative of tau in that direction, in
+    // one extra forward+backward tree pass -- without ever assembling the
+    // n_v x n_v Jacobians rnea_derivatives()/crba() would need to compute
+    // dtau_dq . dq + dtau_dv . dv + M(q) . da instead.
+    //
+    // Unlike rnea_derivatives() (which works in the WORLD frame to cheaply
+    // get every column of the full Jacobian at once), this stays in each
+    // body's own LOCAL frame and mirrors rnea()'s own forward/backward
+    // structure exactly: every quantity below is the tangent (directional
+    // derivative) of the SAME-NAMED primal quantity rnea() left in the
+    // context. Notation: s_i = S_i . dq_i (the perturbation's own generator,
+    // in body i's local frame -- every joint's motion subspace S_i is
+    // configuration-independent and dq's own tangent coordinate is exactly
+    // its subspace column, the same right/body-local trivialization
+    // rnea_derivatives() relies on), jv_i = S_i . v_i and ja_i = S_i . a_i
+    // the joint's own (local) velocity/acceleration contribution, X_i the
+    // local parent -> body transform (context.xup(body)), and d(.) a tangent
+    // companion. From v_i = X_i . v_parent + jv_i and
+    // a_i = X_i . a_parent + ja_i + v_i x jv_i (c_i):
+    //
+    //   d(v_i) = X_i . d(v_parent) - s_i x (v_i - jv_i) + S_i . d(v_i's own input)
+    //   d(a_i) = X_i . d(a_parent) - s_i x (a_i - ja_i - c_i)
+    //            + S_i . d(a_i's own input) + d(v_i) x jv_i + v_i x S_i . d(v_i's own input)
+    //
+    // (the "X_i . d(parent) - s_i x (...)" shape is the linearization of
+    // composing X_i(q_i) with an extra right-trivialized joint motion s_i;
+    // "X_i . d(parent)" is the part already accounted for by the parent's
+    // own tangent, "- s_i x (...)" the part from perturbing this joint's own
+    // q_i). Forces mirror f_i = I_i a_i + v_i x* (I_i v_i) - f_ext_i and its
+    // backward transfer force(parent) += X_i^T force(body):
+    //
+    //   d(f_i)        = I_i d(a_i) + d(v_i) x* (I_i v_i) + v_i x* (I_i d(v_i)) - d(f_ext_i)
+    //   d(force(parent)) += X_i^T d(force(body)) + X_i^T (s_i x* force(body))
+    //
+    // (the correction is X_i^T applied to "s_i x* force(body)", computed
+    // entirely in body i's OWN frame, not "s_i x* (X_i^T force(body))": s_i
+    // and force(body) are both body-i-frame quantities, while X_i^T
+    // force(body) already lives in the PARENT's frame, so crossing s_i
+    // against it directly mixes frames. Derived from the confirmed motion
+    // identity above via the motion/force duality (v x w).F = -w.(v x* F):
+    // d(X.m).f = -(s x (X.m)).f = (X.m).(s x* f) = m.(X^T(s x* f)) for every
+    // m, hence d(X^T.f) = X^T(s x* f); confirmed empirically against finite
+    // differences of apply_motion/apply_force_to_parent directly, which also
+    // caught that the naive "s x* (X^T.f)" guess only agrees with this one
+    // when Xtree is trivial.)
+
+    template <class Context> ARTICULUS_HD void forward_velocities_jvp(Context& context)
+    {
+        for (int body = 0; body < context.body_count(); ++body) {
+            const int parent = context.parent(body);
+            const auto parent_tangent_velocity = parent >= 0
+                ? context.tangent_velocity(parent)
+                : SpatialMotion<typename Context::value_type> { };
+            const auto generator = context.joint_motion_tangent(body);
+            const auto base = context.velocity(body) - context.joint_velocity(body);
+            context.tangent_velocity(body) = context.xup(body).apply_motion(parent_tangent_velocity)
+                - cross_motion(generator, base) + context.joint_velocity_tangent(body);
+        }
+    }
+
+    template <class Context> ARTICULUS_HD void forward_accelerations_jvp(Context& context)
+    {
+        for (int body = 0; body < context.body_count(); ++body) {
+            const int parent = context.parent(body);
+            const auto parent_tangent_acceleration = parent >= 0
+                ? context.tangent_acceleration(parent)
+                : SpatialMotion<typename Context::value_type> { };
+            const auto generator = context.joint_motion_tangent(body);
+            const auto base
+                = context.acceleration(body) - context.joint_acceleration(body) - context.c(body);
+            const auto& joint_velocity = context.joint_velocity(body);
+            const auto joint_velocity_tangent = context.joint_velocity_tangent(body);
+            const auto& dv = context.tangent_velocity(body);
+            context.tangent_acceleration(body)
+                = context.xup(body).apply_motion(parent_tangent_acceleration)
+                - cross_motion(generator, base) + context.joint_acceleration_tangent(body)
+                + cross_motion(dv, joint_velocity)
+                + cross_motion(context.velocity(body), joint_velocity_tangent);
+        }
+    }
+
+    template <class Context> ARTICULUS_HD void initialize_rnea_forces_jvp(Context& context)
+    {
+        for (int body = 0; body < context.body_count(); ++body) {
+            const auto& velocity = context.velocity(body);
+            const auto& dv = context.tangent_velocity(body);
+            const auto momentum = context.inertia(body).mul(velocity);
+            const auto tangent_momentum = context.inertia(body).mul(dv);
+            context.tangent_force(body)
+                = context.inertia(body).mul(context.tangent_acceleration(body))
+                + cross_force(dv, momentum) + cross_force(velocity, tangent_momentum);
+
+            const auto external_tangent = context.external_force_tangent(body);
+            context.tangent_force(body).torque -= external_tangent.torque;
+            context.tangent_force(body).force -= external_tangent.force;
+        }
+    }
+
+    template <class Context> ARTICULUS_HD void propagate_rnea_forces_jvp(Context& context)
+    {
+        for (int body = context.body_count() - 1; body >= 0; --body) {
+            const int dimension = context.joint_dimension(body);
+            for (int column = 0; column < dimension; ++column) {
+                const auto value = motion_force_dot(
+                    context.joint_subspace(body, column), context.tangent_force(body));
+                context.store_torque_tangent(body, column, value);
+            }
+
+            const int parent = context.parent(body);
+            if (parent >= 0) {
+                const auto generator = context.joint_motion_tangent(body);
+                const auto defect = context.xup(body).apply_force_to_parent(
+                    cross_force(generator, context.force(body)));
+                context.tangent_force(parent)
+                    += context.xup(body).apply_force_to_parent(context.tangent_force(body));
+                context.tangent_force(parent).torque += defect.torque;
+                context.tangent_force(parent).force += defect.force;
+            }
+        }
+    }
+
+    // See rnea.hpp's project_mimic_torques: a separate pass because a mimic
+    // body is visited before its source.
+    template <class Context> ARTICULUS_HD void project_mimic_torques_jvp(Context& context)
+    {
+        if constexpr (context_supports_mimic<Context>::value) {
+            for (int index = 0; index < context.mimic_count(); ++index) {
+                context.accumulate_mimic_torque_tangent(index);
+            }
+        }
+    }
+
+    // Assumes rnea()'s own passes already ran in `context` (same q, v, a).
+    template <class Context> ARTICULUS_HD void rnea_jvp_tangent(Context& context)
+    {
+        forward_velocities_jvp(context);
+        forward_accelerations_jvp(context);
+        initialize_rnea_forces_jvp(context);
+        propagate_rnea_forces_jvp(context);
+        project_mimic_torques_jvp(context);
+    }
+
+    template <class Context>
+    ARTICULUS_HD void rnea_jvp(
+        Context& context, const SpatialMotion<typename Context::value_type>& root_acceleration)
+    {
+        rnea(context, root_acceleration);
+        rnea_jvp_tangent(context);
+    }
+
+} // namespace articulus::detail::algorithm_core

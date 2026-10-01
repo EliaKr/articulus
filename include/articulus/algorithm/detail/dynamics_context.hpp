@@ -111,6 +111,18 @@ namespace articulus::detail
         T* dtau_dq_output { nullptr };
         T* dtau_dv_output { nullptr };
 
+        // rnea_jvp() scratch (JvpWorkspace): forward-mode (JVP) tangent inputs
+        // and companions, one spatial quantity per body, set only by
+        // rnea_jvp(). nv-length, same convention as v_input/a_input/tau_input.
+        const T* dq_input { nullptr };
+        const T* dv_input { nullptr };
+        const T* da_input { nullptr };
+        SpatialMotion<T>* tangent_velocity_data { nullptr };
+        SpatialMotion<T>* tangent_acceleration_data { nullptr };
+        SpatialForce<T>* tangent_force_data { nullptr };
+        const SpatialForce<T>* external_force_tangents { nullptr };
+        T* dtau_output { nullptr };
+
         ARTICULUS_HD int body_count() const { return model.njoints; }
         ARTICULUS_HD int frame_count() const { return model.nframes; }
         ARTICULUS_HD int velocity_dimension() const { return model.nv; }
@@ -122,6 +134,18 @@ namespace articulus::detail
         ARTICULUS_HD SpatialMotion<T>& acceleration(int body) { return acceleration_data[body]; }
         ARTICULUS_HD SpatialMotion<T>& c(int body) { return c_data[body]; }
         ARTICULUS_HD SpatialForce<T>& force(int body) { return force_data[body]; }
+
+        ARTICULUS_HD SpatialMotion<T>& tangent_velocity(int body)
+        {
+            return tangent_velocity_data[body];
+        }
+
+        ARTICULUS_HD SpatialMotion<T>& tangent_acceleration(int body)
+        {
+            return tangent_acceleration_data[body];
+        }
+
+        ARTICULUS_HD SpatialForce<T>& tangent_force(int body) { return tangent_force_data[body]; }
 
         ARTICULUS_HD SpatialInertia<T> inertia(int body) const { return model.inertia[body]; }
 
@@ -528,6 +552,40 @@ namespace articulus::detail
             tau_output[model.v_index[body] + column] = value;
         }
 
+        // rnea_jvp() tangent counterparts. joint_motion_tangent is S_i . dq_i
+        // (the perturbation direction itself, used as a cross-product
+        // generator); joint_velocity_tangent/joint_acceleration_tangent are
+        // S_i . dv_i / S_i . da_i, the tangent companions of
+        // joint_velocity()/joint_acceleration(). All three reuse
+        // joint_motion()'s mimic-aware subspace contraction, so a mimic
+        // body's tangent is already the correctly weighted reflection of its
+        // source coordinate's own tangent input, exactly like the primal.
+        ARTICULUS_HD SpatialMotion<T> joint_motion_tangent(int body) const
+        {
+            return joint_motion(body, dq_input);
+        }
+
+        ARTICULUS_HD SpatialMotion<T> joint_velocity_tangent(int body) const
+        {
+            return joint_motion(body, dv_input);
+        }
+
+        ARTICULUS_HD SpatialMotion<T> joint_acceleration_tangent(int body) const
+        {
+            return joint_motion(body, da_input);
+        }
+
+        ARTICULUS_HD SpatialForce<T> external_force_tangent(int body) const
+        {
+            return external_force_tangents != nullptr ? external_force_tangents[body]
+                                                      : SpatialForce<T> { };
+        }
+
+        ARTICULUS_HD void store_torque_tangent(int body, int column, T value)
+        {
+            dtau_output[model.v_index[body] + column] = value;
+        }
+
         // Mimic hooks. The generalized force on an independent coordinate is
         // its own joint force plus multiplier * (s_m . f_m) of each mimic
         // body it drives (G^T tau); see algorithm_core::project_mimic_torques.
@@ -539,6 +597,14 @@ namespace articulus::detail
             tau_output[model.v_index[model.mimic_source[body]]] += model.mimic_multiplier[body]
                 * algorithm_core::motion_force_dot(
                     model.joint_subspaces[body * 6], force_data[body]);
+        }
+
+        ARTICULUS_HD void accumulate_mimic_torque_tangent(int index)
+        {
+            const int body = model.mimic_bodies[index];
+            dtau_output[model.v_index[model.mimic_source[body]]] += model.mimic_multiplier[body]
+                * algorithm_core::motion_force_dot(
+                    model.joint_subspaces[body * 6], tangent_force_data[body]);
         }
 
         ARTICULUS_HD SpatialTransform<T> frame_transform(int frame) const

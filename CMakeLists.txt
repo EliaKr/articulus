@@ -352,6 +352,8 @@ if(ARTICULUS_BUILD_BENCHMARKS)
         articulus_derivatives_benchmark benchmarks/derivatives_benchmark.cpp)
     articulus_configure_host_benchmark(
         articulus_com_benchmark benchmarks/center_of_mass_benchmark.cpp)
+    articulus_configure_host_benchmark(
+        articulus_jvp_benchmark benchmarks/jvp_benchmark.cpp)
 
     if(ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS AND ARTICULUS_PINOCCHIO_TARGET)
         articulus_configure_host_benchmark(
