@@ -44,7 +44,7 @@ separate implementations. The public core API is header-only, with no mandatory 
 | RNEA · ABA · CRBA | ✅ | ✅ | ✅ | ✅ |
 | Closed-form analytical derivatives | ✅ | ✅ | ❌ (autograd instead) | ✅ |
 | Mimic joints, every algorithm incl. ABA | ✅ | ⚠️ not for ABA | ❌ | ✅ |
-| URDF loading | ✅ (optional) | ✅ | ✅ | ✅ (drives the per-robot codegen) |
+| URDF loading | ✅ (optional) | ✅ (optional) | ✅ | ✅ (drives the per-robot codegen) |
 
 \* The CPU SIMD backend uses SLEEF for vectorized transcendentals, but SLEEF is fetched, built,
 and statically embedded during the Articulus build itself: there is nothing to install separately
