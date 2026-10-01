@@ -78,8 +78,8 @@ namespace articulus::viz
         void validate_pose(const SE3<double>& pose, const char* name)
         {
             if (!finite(pose)) {
-                throw std::invalid_argument(std::string("articulus::viz: ") + name
-                    + " contains non-finite values");
+                throw std::invalid_argument(
+                    std::string("articulus::viz: ") + name + " contains non-finite values");
             }
         }
 
@@ -274,10 +274,11 @@ namespace articulus::viz
             std::unique_ptr<Workspace<double>> workspace;
             std::vector<SE3<double>> pose_buffer;
 
-            explicit ModelState(ViewerModel value) : scene(std::move(value)),
+            explicit ModelState(ViewerModel value) :
+                scene(std::move(value)),
                 workspace(std::make_unique<Workspace<double>>(scene.model)),
-                pose_buffer(static_cast<std::size_t>(scene.model.num_bodies()),
-                    SE3<double>::identity())
+                pose_buffer(
+                    static_cast<std::size_t>(scene.model.num_bodies()), SE3<double>::identity())
             { }
         };
 
@@ -320,8 +321,7 @@ namespace articulus::viz
             return result;
         }
 
-        static MeshRoot compute_mesh_root(
-            const std::vector<std::unique_ptr<ModelState>>& models,
+        static MeshRoot compute_mesh_root(const std::vector<std::unique_ptr<ModelState>>& models,
             const std::vector<ViewerObject>& objects)
         {
             // Real robot description packages commonly split meshes across
@@ -425,8 +425,8 @@ namespace articulus::viz
             return url;
         }
 
-        static void append_shapes(std::string& out, const std::vector<VisualShape>& shapes,
-            const fs::path& mesh_root)
+        static void append_shapes(
+            std::string& out, const std::vector<VisualShape>& shapes, const fs::path& mesh_root)
         {
             out.push_back('[');
             bool first = true;
@@ -491,14 +491,14 @@ namespace articulus::viz
             out.push_back(']');
         }
 
-        static void append_body(std::string& out, int body, const BodyVisuals* visuals,
-            const fs::path& mesh_root)
+        static void append_body(
+            std::string& out, int body, const BodyVisuals* visuals, const fs::path& mesh_root)
         {
             out += "{\"index\":";
             out += std::to_string(body);
             out += ",\"name\":";
-            json_append_escaped(out, visuals != nullptr ? visuals->name
-                                                         : "body" + std::to_string(body));
+            json_append_escaped(
+                out, visuals != nullptr ? visuals->name : "body" + std::to_string(body));
             out += ",\"shapes\":";
             append_shapes(out, visuals != nullptr ? visuals->shapes : std::vector<VisualShape> { },
                 mesh_root);
@@ -522,9 +522,9 @@ namespace articulus::viz
                 out += "{\"index\":";
                 out += std::to_string(model_index);
                 out += ",\"name\":";
-                json_append_escaped(out, model.scene.name.empty()
-                        ? "model" + std::to_string(model_index)
-                        : model.scene.name);
+                json_append_escaped(out,
+                    model.scene.name.empty() ? "model" + std::to_string(model_index)
+                                             : model.scene.name);
                 out += ",\"pose\":";
                 json_append_pose(out, model.scene.pose);
                 out += ",\"bodies\":[";
@@ -533,8 +533,8 @@ namespace articulus::viz
                         out.push_back(',');
                     }
                     const auto it = by_body.find(body);
-                    append_body(out, body, it == by_body.end() ? nullptr : it->second,
-                        mesh_root.root);
+                    append_body(
+                        out, body, it == by_body.end() ? nullptr : it->second, mesh_root.root);
                 }
                 out += "]}";
             }
@@ -547,9 +547,8 @@ namespace articulus::viz
                 out += "{\"index\":";
                 out += std::to_string(object_index);
                 out += ",\"name\":";
-                json_append_escaped(out, object.name.empty()
-                        ? "object" + std::to_string(object_index)
-                        : object.name);
+                json_append_escaped(out,
+                    object.name.empty() ? "object" + std::to_string(object_index) : object.name);
                 out += ",\"pose\":";
                 json_append_pose(out, object.pose);
                 out += ",\"shapes\":";
@@ -598,10 +597,7 @@ namespace articulus::viz
             return out;
         }
 
-        std::string frame_message() const
-        {
-            return build_frame_message(models, objects);
-        }
+        std::string frame_message() const { return build_frame_message(models, objects); }
 
         void publish_frame_locked()
         {
@@ -649,10 +645,7 @@ namespace articulus::viz
 
     Viewer::~Viewer() = default;
 
-    void Viewer::update(const double* q)
-    {
-        update_model(0, q);
-    }
+    void Viewer::update(const double* q) { update_model(0, q); }
 
     void Viewer::update_poses(const std::vector<SE3<double>>& body_poses)
     {
@@ -666,13 +659,11 @@ namespace articulus::viz
             throw std::out_of_range("articulus::viz::Viewer: model index out of range");
         }
         auto& state = *impl_->models[model];
-        forward_kinematics(
-            state.scene.model, *state.workspace, q, state.pose_buffer.data());
+        forward_kinematics(state.scene.model, *state.workspace, q, state.pose_buffer.data());
         impl_->publish_frame_locked();
     }
 
-    void Viewer::update_model_poses(
-        std::size_t model, const std::vector<SE3<double>>& body_poses)
+    void Viewer::update_model_poses(std::size_t model, const std::vector<SE3<double>>& body_poses)
     {
         std::lock_guard<std::mutex> lock(impl_->state_mutex);
         if (model >= impl_->models.size()) {
@@ -709,6 +700,77 @@ namespace articulus::viz
         }
         validate_pose(pose, "object pose");
         impl_->objects[object].pose = pose;
+        impl_->publish_frame_locked();
+    }
+
+    Viewer::Update& Viewer::Update::model(std::size_t model, std::vector<double> q)
+    {
+        configurations_.push_back({ model, std::move(q) });
+        return *this;
+    }
+
+    Viewer::Update& Viewer::Update::model_poses(
+        std::size_t model, std::vector<SE3<double>> body_poses)
+    {
+        body_poses_.push_back({ model, std::move(body_poses) });
+        return *this;
+    }
+
+    Viewer::Update& Viewer::Update::model_pose(std::size_t model, const SE3<double>& pose)
+    {
+        model_poses_.push_back({ model, pose });
+        return *this;
+    }
+
+    Viewer::Update& Viewer::Update::object_pose(std::size_t object, const SE3<double>& pose)
+    {
+        object_poses_.push_back({ object, pose });
+        return *this;
+    }
+
+    void Viewer::apply(const Update& update)
+    {
+        std::lock_guard<std::mutex> lock(impl_->state_mutex);
+        for (const Update::Configuration& entry : update.configurations_) {
+            if (entry.model >= impl_->models.size()) {
+                throw std::out_of_range("articulus::viz::Viewer: model index out of range");
+            }
+            auto& state = *impl_->models[entry.model];
+            if (entry.q.size() != static_cast<std::size_t>(state.scene.model.nq())) {
+                throw std::invalid_argument(
+                    "articulus::viz::Viewer: configuration size does not match the model");
+            }
+            forward_kinematics(
+                state.scene.model, *state.workspace, entry.q.data(), state.pose_buffer.data());
+        }
+        for (const Update::BodyPoses& entry : update.body_poses_) {
+            if (entry.model >= impl_->models.size()) {
+                throw std::out_of_range("articulus::viz::Viewer: model index out of range");
+            }
+            auto& state = *impl_->models[entry.model];
+            if (entry.body_poses.size() != state.pose_buffer.size()) {
+                throw std::invalid_argument(
+                    "articulus::viz::Viewer: body pose count does not match the model");
+            }
+            for (const SE3<double>& pose : entry.body_poses) {
+                validate_pose(pose, "body pose");
+            }
+            state.pose_buffer = entry.body_poses;
+        }
+        for (const Update::IndexedPose& entry : update.model_poses_) {
+            if (entry.index >= impl_->models.size()) {
+                throw std::out_of_range("articulus::viz::Viewer: model index out of range");
+            }
+            validate_pose(entry.pose, "model pose");
+            impl_->models[entry.index]->scene.pose = entry.pose;
+        }
+        for (const Update::IndexedPose& entry : update.object_poses_) {
+            if (entry.index >= impl_->objects.size()) {
+                throw std::out_of_range("articulus::viz::Viewer: object index out of range");
+            }
+            validate_pose(entry.pose, "object pose");
+            impl_->objects[entry.index].pose = entry.pose;
+        }
         impl_->publish_frame_locked();
     }
 

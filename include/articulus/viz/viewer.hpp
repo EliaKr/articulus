@@ -115,14 +115,67 @@ namespace articulus::viz
         void update_model(std::size_t model, const double* q);
 
         /** Update one model from world-frame body poses. */
-        void update_model_poses(
-            std::size_t model, const std::vector<SE3<double>>& body_poses);
+        void update_model_poses(std::size_t model, const std::vector<SE3<double>>& body_poses);
 
         /** Move one complete model instance in world coordinates. */
         void update_model_pose(std::size_t model, const SE3<double>& pose);
 
         /** Move one independent scene object in world coordinates. */
         void update_object_pose(std::size_t object, const SE3<double>& pose);
+
+        /**
+         * A batch of scene changes staged with the chaining methods below and
+         * applied together by Viewer::apply().
+         *
+         * Calling update_model()/update_model_pose()/update_object_pose() etc.
+         * repeatedly for one logical frame runs forward kinematics and
+         * (re)serializes and broadcasts the whole scene once per call. Staging
+         * the same changes on an Update and applying it once does all of that
+         * a single time instead. If a model has both a configuration and
+         * direct body poses staged, the body poses win (applied after
+         * configurations run forward kinematics).
+         */
+        class Update
+        {
+        public:
+            /** Stage a configuration update for one model. */
+            Update& model(std::size_t model, std::vector<double> q);
+
+            /** Stage a world-frame body pose update for one model. */
+            Update& model_poses(std::size_t model, std::vector<SE3<double>> body_poses);
+
+            /** Stage a world pose update for one whole model instance. */
+            Update& model_pose(std::size_t model, const SE3<double>& pose);
+
+            /** Stage a world pose update for one independent scene object. */
+            Update& object_pose(std::size_t object, const SE3<double>& pose);
+
+        private:
+            friend class Viewer;
+            struct Configuration
+            {
+                std::size_t model;
+                std::vector<double> q;
+            };
+            struct BodyPoses
+            {
+                std::size_t model;
+                std::vector<SE3<double>> body_poses;
+            };
+            struct IndexedPose
+            {
+                std::size_t index;
+                SE3<double> pose;
+            };
+
+            std::vector<Configuration> configurations_;
+            std::vector<BodyPoses> body_poses_;
+            std::vector<IndexedPose> model_poses_;
+            std::vector<IndexedPose> object_poses_;
+        };
+
+        /** Apply every change staged on `update` and publish one resulting frame. */
+        void apply(const Update& update);
 
         /** Return the number of model instances in the scene. */
         std::size_t model_count() const;

@@ -1,6 +1,7 @@
 // A small scene with two different robots and two independent primitives. Run with --viewer to
-// inspect the copied model instances, whole-model placements, body motion, and mesh caching in one tab.
-// Without --viewer it still runs the same manifold animation headlessly and checks both states.
+// inspect the copied model instances, whole-model placements, body motion, and mesh caching in one
+// tab. Without --viewer it still runs the same manifold animation headlessly and checks both
+// states.
 #include "common.hpp"
 
 using namespace articulus;
@@ -65,11 +66,12 @@ int main(int argc, char** argv)
             viz::ViewerOptions options;
             options.port = port;
             viewer = std::make_unique<viz::Viewer>(std::move(scene), options);
-            std::cout << "Viewer: open " << viewer->url()
-                      << " in a browser (waiting up to " << wait << " s for a tab to connect)\n";
+            std::cout << "Viewer: open " << viewer->url() << " in a browser (waiting up to " << wait
+                      << " s for a tab to connect)\n";
             const auto deadline = std::chrono::steady_clock::now()
                 + std::chrono::milliseconds(static_cast<long>(wait * 1000));
-            while (viewer->connected_clients() == 0 && std::chrono::steady_clock::now() < deadline) {
+            while (
+                viewer->connected_clients() == 0 && std::chrono::steady_clock::now() < deadline) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(50));
             }
             if (viewer->connected_clients() > 0) {
@@ -111,18 +113,18 @@ int main(int argc, char** argv)
             integrate(arm.model, arm_q.data(), arm_v.data(), dt, arm_q.data());
             for (int i = 0; i < moving.model.nq(); ++i) {
                 const std::size_t index = static_cast<std::size_t>(i);
-                const double clamped = std::clamp(moving_q[index],
-                    moving.model.lower_q_limits()[i], moving.model.upper_q_limits()[i]);
-                worst_moving_violation = std::max(worst_moving_violation,
-                    std::abs(moving_q[index] - clamped));
+                const double clamped = std::clamp(moving_q[index], moving.model.lower_q_limits()[i],
+                    moving.model.upper_q_limits()[i]);
+                worst_moving_violation
+                    = std::max(worst_moving_violation, std::abs(moving_q[index] - clamped));
                 moving_q[index] = clamped;
             }
             for (int i = 0; i < arm.model.nq(); ++i) {
                 const std::size_t index = static_cast<std::size_t>(i);
-                const double clamped = std::clamp(arm_q[index],
-                    arm.model.lower_q_limits()[i], arm.model.upper_q_limits()[i]);
-                worst_arm_violation = std::max(worst_arm_violation,
-                    std::abs(arm_q[index] - clamped));
+                const double clamped = std::clamp(
+                    arm_q[index], arm.model.lower_q_limits()[i], arm.model.upper_q_limits()[i]);
+                worst_arm_violation
+                    = std::max(worst_arm_violation, std::abs(arm_q[index] - clamped));
                 arm_q[index] = clamped;
             }
 
@@ -135,10 +137,12 @@ int main(int argc, char** argv)
                 auto box_pose = SE3<double>::identity();
                 box_pose.translation.y = -0.45 + 0.1 * std::sin(0.9 * t);
                 box_pose.translation.z = 0.15;
-                viewer->update_model_pose(1, arm_pose);
-                viewer->update_model(0, moving_q.data());
-                viewer->update_model(1, arm_q.data());
-                viewer->update_object_pose(0, box_pose);
+                viz::Viewer::Update update;
+                update.model_pose(1, arm_pose)
+                    .model(0, moving_q)
+                    .model(1, arm_q)
+                    .object_pose(0, box_pose);
+                viewer->apply(update);
                 std::this_thread::sleep_until(viewer_start
                     + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
                         std::chrono::duration<double>(t)));
@@ -149,11 +153,12 @@ int main(int argc, char** argv)
         Report report;
         report.check(is_configuration_valid(moving.model, moving_q.data(), 1e-9),
             moving_name + " configuration is valid");
-        report.check(is_configuration_valid(arm.model, arm_q.data(), 1e-9),
-            "panda configuration is valid");
-        report.check(std::all_of(moving_q.begin(), moving_q.end(),
-                          [](double x) { return std::isfinite(x); })
-                && std::all_of(arm_q.begin(), arm_q.end(), [](double x) { return std::isfinite(x); }),
+        report.check(
+            is_configuration_valid(arm.model, arm_q.data(), 1e-9), "panda configuration is valid");
+        report.check(
+            std::all_of(moving_q.begin(), moving_q.end(), [](double x) { return std::isfinite(x); })
+                && std::all_of(
+                    arm_q.begin(), arm_q.end(), [](double x) { return std::isfinite(x); }),
             "both states stayed finite");
         std::printf("largest limit corrections: %s %.3g, panda %.3g\n", moving_name.c_str(),
             worst_moving_violation, worst_arm_violation);

@@ -109,6 +109,79 @@ def test_viewer_supports_multiple_models_and_scene_objects(go2_path):
 
 
 @pytest.mark.skipif(arti.viz is None, reason="built without the viewer")
+def test_viewer_batched_update_matches_individual_updates(go2_path):
+    """Staging several changes on an Update and applying it once must publish the same frame as
+    issuing the equivalent update_* calls individually, read back over the real websocket wire
+    protocol (as a connected tab would see it)."""
+    import base64
+    import socket
+
+    def read_frame(reader):
+        header = reader.read(2)
+        assert len(header) == 2
+        length = header[1] & 0x7F
+        if length == 126:
+            length = int.from_bytes(reader.read(2), "big")
+        elif length == 127:
+            length = int.from_bytes(reader.read(8), "big")
+        return json.loads(reader.read(length))
+
+    def connect(viewer):
+        key = base64.b64encode(os.urandom(16)).decode()
+        tab = socket.create_connection(("127.0.0.1", viewer.port))
+        tab.sendall((f"GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                     f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        reader = tab.makefile("rb")
+        while reader.readline() != b"\r\n":
+            pass
+        assert read_frame(reader)["type"] == "scene"
+        assert read_frame(reader)["type"] == "frame"   # initial, identity-pose frame
+        return tab, reader
+
+    model = arti.load_urdf(go2_path)
+    q = arti.neutral(model)
+    model_pose = np.eye(4)
+    model_pose[1, 3] = -0.5
+    object_pose = np.eye(4)
+    object_pose[0, 3] = 0.5
+
+    def make_viewer():
+        box = arti.viz.SceneObject("box", size=np.array([0.4, 0.3, 0.2]))
+        return arti.viz.Viewer(
+            [arti.viz.ModelInstance(model, go2_path, name="left"),
+             arti.viz.ModelInstance(model, go2_path, name="right")],
+            objects=[box], port=0)
+
+    sequential = make_viewer()
+    tab_s, reader_s = connect(sequential)
+    sequential.update_model(0, q)
+    read_frame(reader_s)
+    sequential.update_model(1, q)
+    read_frame(reader_s)
+    sequential.update_model_pose(1, model_pose)
+    read_frame(reader_s)
+    sequential.update_object(0, object_pose)
+    sequential_frame = read_frame(reader_s)
+
+    batched = make_viewer()
+    tab_b, reader_b = connect(batched)
+    update = arti.viz.Update()
+    result = update.model(0, q).model(1, q).model_pose(1, model_pose).object_pose(0, object_pose)
+    assert result is update   # chaining returns the same staged batch, not a copy
+    batched.apply(update)
+    batched_frame = read_frame(reader_b)
+
+    assert sequential_frame == batched_frame
+    tab_s.close()
+    tab_b.close()
+
+    with pytest.raises(IndexError):
+        batched.apply(arti.viz.Update().model(5, q))
+    with pytest.raises(ValueError):
+        batched.apply(arti.viz.Update().model(0, q[:-1]))
+
+
+@pytest.mark.skipif(arti.viz is None, reason="built without the viewer")
 def test_viewer_uses_cache_headers_for_meshes(go2_path, tmp_path):
     mesh = tmp_path / "cached.stl"
     mesh.write_bytes(b"solid cached\nendsolid cached\n")

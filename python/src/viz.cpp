@@ -29,8 +29,7 @@ namespace articulus_py
         {
             require_finite(value, name);
             for (std::size_t i = 0; i < value.size(); ++i) {
-                require(value.data()[i] > 0.0,
-                    std::string(name) + " must contain positive values");
+                require(value.data()[i] > 0.0, std::string(name) + " must contain positive values");
             }
         }
 
@@ -61,8 +60,8 @@ namespace articulus_py
             PyModelInstance(PyModel<double>& model, const std::optional<std::string>& urdf,
                 bool collision, std::string name, const std::optional<In2<double>>& pose) :
                 value { name.empty() ? "model" : std::move(name), model.model,
-                    load_visuals(model, urdf, collision),
-                    checked_pose(pose) }
+                    load_visuals(model, urdf, collision), checked_pose(pose) }
+
             { }
         };
 
@@ -70,12 +69,12 @@ namespace articulus_py
         {
             ViewerObject value;
 
-            PySceneObject(std::string name, std::string kind, const std::optional<In1<double>>& size,
-                double radius, double length, const std::optional<std::string>& mesh,
-                const std::optional<In1<double>>& scale, const std::optional<In2<double>>& pose,
-                const std::optional<In1<double>>& color) :
-                value { name.empty() ? "object" : std::move(name),
-                    checked_pose(pose), { } }
+            PySceneObject(std::string name, std::string kind,
+                const std::optional<In1<double>>& size, double radius, double length,
+                const std::optional<std::string>& mesh, const std::optional<In1<double>>& scale,
+                const std::optional<In2<double>>& pose, const std::optional<In1<double>>& color) :
+                value { name.empty() ? "object" : std::move(name), checked_pose(pose), { } }
+
             {
                 VisualShape shape;
                 if (kind == "box") {
@@ -141,6 +140,31 @@ namespace articulus_py
 
         using Poses = nb::ndarray<const double, nb::ndim<3>, nb::device::cpu, nb::c_contig>;
 
+        articulus::SE3<double> checked_pose_required(const In2<double>& pose, const char* name)
+        {
+            require_finite(pose, name);
+            return to_se3(pose, name);
+        }
+
+        std::vector<articulus::SE3<double>> checked_poses(const Poses& poses)
+        {
+            require(poses.shape(1) == 4 && poses.shape(2) == 4, "poses must have shape (n, 4, 4)");
+            require_finite(poses, "poses");
+            std::vector<articulus::SE3<double>> values(poses.shape(0));
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                const double* p = poses.data() + 16 * i;
+                values[i] = { articulus::SO3<double>(articulus::Mat3<double> {
+                                  p[0], p[1], p[2], p[4], p[5], p[6], p[8], p[9], p[10] }),
+                    { p[3], p[7], p[11] } };
+            }
+            return values;
+        }
+
+        struct PyViewerUpdate
+        {
+            articulus::viz::Viewer::Update value;
+        };
+
         // Path of the bundled viewer.html: next to this extension's package.
         std::string bundled_frontend()
         {
@@ -185,8 +209,50 @@ namespace articulus_py
                         mesh, scale, pose, color);
                 },
                 "name"_a = "object", "kind"_a = "box", nb::kw_only(), "size"_a = nb::none(),
-                "radius"_a = 0.0, "length"_a = 0.0, "mesh"_a = nb::none(),
-                "scale"_a = nb::none(), "pose"_a = nb::none(), "color"_a = nb::none());
+                "radius"_a = 0.0, "length"_a = 0.0, "mesh"_a = nb::none(), "scale"_a = nb::none(),
+                "pose"_a = nb::none(), "color"_a = nb::none());
+
+        nb::class_<PyViewerUpdate>(m, "Update",
+            "A batch of scene changes staged with the chaining methods below and applied together "
+            "by Viewer.apply(), which runs forward kinematics and publishes once instead of once "
+            "per change. If a model has both a configuration and body poses staged, the body "
+            "poses win.")
+            .def(nb::init<>())
+            .def(
+                "model",
+                [](PyViewerUpdate& self, std::size_t model,
+                    const In1<double>& q) -> PyViewerUpdate& {
+                    self.value.model(model, std::vector<double>(q.data(), q.data() + q.size()));
+                    return self;
+                },
+                "model"_a, "q"_a, nb::rv_policy::reference_internal,
+                "Stage a configuration update for one model.")
+            .def(
+                "model_poses",
+                [](PyViewerUpdate& self, std::size_t model, const Poses& poses) -> PyViewerUpdate& {
+                    self.value.model_poses(model, checked_poses(poses));
+                    return self;
+                },
+                "model"_a, "poses"_a, nb::rv_policy::reference_internal,
+                "Stage a world-frame body pose update for one model.")
+            .def(
+                "model_pose",
+                [](PyViewerUpdate& self, std::size_t model,
+                    const In2<double>& pose) -> PyViewerUpdate& {
+                    self.value.model_pose(model, checked_pose_required(pose, "pose"));
+                    return self;
+                },
+                "model"_a, "pose"_a, nb::rv_policy::reference_internal,
+                "Stage a world pose update for one whole model instance.")
+            .def(
+                "object_pose",
+                [](PyViewerUpdate& self, std::size_t object,
+                    const In2<double>& pose) -> PyViewerUpdate& {
+                    self.value.object_pose(object, checked_pose_required(pose, "pose"));
+                    return self;
+                },
+                "object"_a, "pose"_a, nb::rv_policy::reference_internal,
+                "Stage a world pose update for one independent scene object.");
 
         nb::class_<PyViewer>(m, "Viewer",
             "A live 3D view in the browser. It supports one model with the simple constructor or "
@@ -250,17 +316,7 @@ namespace articulus_py
             .def(
                 "update_poses",
                 [](PyViewer& self, const Poses& poses) {
-                    require(poses.shape(1) == 4 && poses.shape(2) == 4,
-                        "poses must have shape (n, 4, 4)");
-                    require_finite(poses, "poses");
-                    std::vector<articulus::SE3<double>> values(poses.shape(0));
-                    for (std::size_t i = 0; i < values.size(); ++i) {
-                        const double* p = poses.data() + 16 * i;
-                        values[i] = { articulus::SO3<double>(articulus::Mat3<double> {
-                                          p[0], p[1], p[2], p[4], p[5], p[6], p[8], p[9], p[10] }),
-                            { p[3], p[7], p[11] } };
-                    }
-                    self.viewer.update_poses(values);
+                    self.viewer.update_poses(checked_poses(poses));
                 },
                 "poses"_a,
                 "Show world poses (num_bodies, 4, 4), e.g. from forward_kinematics. "
@@ -275,17 +331,7 @@ namespace articulus_py
             .def(
                 "update_model_poses",
                 [](PyViewer& self, std::size_t model, const Poses& poses) {
-                    require(poses.shape(1) == 4 && poses.shape(2) == 4,
-                        "poses must have shape (n, 4, 4)");
-                    require_finite(poses, "poses");
-                    std::vector<articulus::SE3<double>> values(poses.shape(0));
-                    for (std::size_t i = 0; i < values.size(); ++i) {
-                        const double* p = poses.data() + 16 * i;
-                        values[i] = { articulus::SO3<double>(articulus::Mat3<double> {
-                                          p[0], p[1], p[2], p[4], p[5], p[6], p[8], p[9], p[10] }),
-                            { p[3], p[7], p[11] } };
-                    }
-                    self.viewer.update_model_poses(model, values);
+                    self.viewer.update_model_poses(model, checked_poses(poses));
                 },
                 "model"_a, "poses"_a,
                 "Update one model instance from finite (num_bodies, 4, 4) poses. Inputs are "
@@ -302,12 +348,17 @@ namespace articulus_py
                     self.viewer.update_object_pose(object, checked_pose(pose));
                 },
                 "object"_a, "pose"_a, "Update an independent object's 4x4 pose.")
-            .def_prop_ro("model_count", [](const PyViewer& self) {
-                return self.viewer.model_count();
-            })
-            .def_prop_ro("object_count", [](const PyViewer& self) {
-                return self.viewer.object_count();
-            })
+            .def(
+                "apply",
+                [](PyViewer& self, const PyViewerUpdate& update) {
+                    self.viewer.apply(update.value);
+                },
+                "update"_a,
+                "Apply every change staged on a viz.Update and publish one resulting frame.")
+            .def_prop_ro(
+                "model_count", [](const PyViewer& self) { return self.viewer.model_count(); })
+            .def_prop_ro(
+                "object_count", [](const PyViewer& self) { return self.viewer.object_count(); })
             .def_prop_ro("port", [](PyViewer& self) { return self.viewer.port(); })
             .def_prop_ro("url", [](PyViewer& self) { return self.viewer.url(); })
             .def_prop_ro(

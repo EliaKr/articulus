@@ -76,10 +76,9 @@ for step in range(int(args.seconds / dt) + 1):
         arm_pose = placement(1.0, 0.12 * np.sin(0.6 * t))
         box_pose = placement(0.0, -0.45 + 0.1 * np.sin(0.9 * t))
         box_pose[2, 3] = 0.15
-        viewer.update_model_pose(1, arm_pose)
-        viewer.update_model(0, moving_q)
-        viewer.update_model(1, arm_q)
-        viewer.update_object(0, box_pose)
+        update = arti.viz.Update()
+        update.model_pose(1, arm_pose).model(0, moving_q).model(1, arm_q).object_pose(0, box_pose)
+        viewer.apply(update)
         delay = viewer_start + t - time.monotonic()
         if delay > 0:
             time.sleep(delay)
