@@ -164,9 +164,11 @@ The scalar API uses one model and one reusable `Workspace<T>`:
 
 articulus::Model<double> model;
 model.add_root();
+const auto inertia = articulus::SpatialInertia<double>::from_com(
+    1.0, {0.0, 0.0, 0.0}, articulus::Mat3<double>::identity());
 const int link = model.add_body("link", 0,
     articulus::JointModel<double>::revolute({0.0, 0.0, 1.0}),
-    articulus::SE3<double>::identity());
+    articulus::SE3<double>::identity(), inertia);
 
 articulus::Workspace<double> workspace(model);
 double q[] = {0.2};

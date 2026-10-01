@@ -1248,6 +1248,60 @@ be trusted):
   packed width, and worker count; it should report both throughput and the cost of
   scheduling/thread startup.
 
+## Running the benchmark executables directly
+
+The optional benchmarks support a synthetic 7-DoF arm plus the A1, G1, Go2,
+Panda, and Talos URDFs through `--model arm|a1|g1|go2|panda|talos|all`
+(`chain` remains accepted as an alias). RNEA and ABA are separate host
+executables. Pinocchio, when enabled with
+`-DARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON`, contributes only single-robot
+scalar CPU reference rows for every selected model; it is not linked into the
+CUDA benchmark. All URDF assets use a valid neutral configuration; Go2 also
+has valid `standing` and `crouched` poses. Select one with `--pose` or run all
+available poses with `--pose all`. Use `--merge-fixed on` for the standard
+comparison against Pinocchio: both loaders collapse fixed joints into the
+articulated model while retaining fixed-link frames. Use `--merge-fixed off`
+only to study the unmerged Articulus topology. For floating-root benchmarks,
+add `--free-floating-base on`; the host Pinocchio row then uses a free-flyer
+too.
+
+The multi-step simulation benchmark (`articulus_simulation_benchmark`, built
+when Pinocchio comparison benchmarks are enabled) runs three fixed/floating-
+base control scenarios and reports a CPU scalar, CPU-loop, SIMD, and
+Pinocchio row per scenario, the same backend set as RNEA/ABA/CRBA/kinematics;
+`articulus_cuda_benchmark` adds the matching CUDA-f64/CUDA-f32 rows (no
+Pinocchio dependency, like its other rows). See "Multi-step simulation" above
+for the scenario descriptions, including the floating-base contact-balance
+solve's modeling limits. Host benchmark executables accept
+`--precision float|double` and `--threads N` (`0` means automatic worker
+selection); CUDA accepts the same precision choices plus
+`--threads-per-block N` for explicit launch geometry.
+
+### Bard comparison script
+
+For an optional comparison with the PyTorch-native
+[Bard](https://github.com/YueWang996/bard-pytorch-dynamics) library, install
+Bard in a separate Python environment and run
+`scripts/benchmarks/bard_benchmark.py`:
+
+```sh
+PYTHONPATH=build-prebuilt-pinocchio/python \
+  python3 scripts/benchmarks/bard_benchmark.py \
+  --precision float --device both --backend all
+```
+
+The script reports batch and per-robot times for Jacobian, RNEA, ABA, and
+CRBA. It prepares Bard's batch-first tensors and Articulus' batch-last
+tensors before timing; Bard's `update_kinematics()` and all
+transfers/conversions are also outside the timed regions. `--floating-base`
+enables the same floating-base model in both libraries, `--threads` controls
+Articulus SIMD workers, and `--torch-threads` controls Bard's CPU PyTorch
+thread count. CUDA rows use automatic Articulus launch selection and keep
+results on the device. With `--backend all`, each row also performs an
+untimed checksum/max-difference check against Bard; the Jacobian's
+spatial-row ordering is normalized before comparison. As noted above, the
+comparison is restricted to G1 and Go2, whose URDFs have no mimic joints.
+
 ## Reproducing the reported comparison
 
 Build the benchmarks (`-DARTICULUS_BUILD_BENCHMARKS=ON`, plus
