@@ -123,6 +123,17 @@ namespace articulus::detail
         const SpatialForce<T>* external_force_tangents { nullptr };
         T* dtau_output { nullptr };
 
+        // aba_jvp() scratch: the matrix-free M(q)^{-1} r solve's own output
+        // (the final JVP ddq), set only by aba_jvp(). Its inputs reuse other
+        // scratch that is free by the time the solve runs: the residual r
+        // reuses tau_input/tau() (the primal tau is already consumed by
+        // forward_aba() by then), the per-joint eliminated "u" reuses
+        // articulated_u/set_articulated_u (the primal u is likewise spent),
+        // and the solve's own p_i / delta-a^sp reuse tangent_force /
+        // tangent_acceleration (rnea_jvp's backward/forward passes are done
+        // with them by then too). See detail/core/aba_jvp.hpp.
+        T* ddq_output { nullptr };
+
         ARTICULUS_HD int body_count() const { return model.njoints; }
         ARTICULUS_HD int frame_count() const { return model.nframes; }
         ARTICULUS_HD int velocity_dimension() const { return model.nv; }
@@ -411,11 +422,27 @@ namespace articulus::detail
             return (vi >= 0 && tau_input != nullptr) ? tau_input[vi + column] : T(0);
         }
 
+        // aba_jvp()'s matrix-free mass solve reads its residual r = dtau - g
+        // back out of dtau_output, which rnea_jvp's tangent pass left
+        // holding g and aba_jvp_tangent() then overwrites in place with r.
+        ARTICULUS_HD T residual_component(int body, int column) const
+        {
+            return dtau_output[model.v_index[body] + column];
+        }
+
         ARTICULUS_HD void store_acceleration(int body, int column, T value)
         {
             const int vi = model.v_index[body];
             if (vi >= 0) {
                 acceleration_output[vi + column] = value;
+            }
+        }
+
+        ARTICULUS_HD void store_ddq(int body, int column, T value)
+        {
+            const int vi = model.v_index[body];
+            if (vi >= 0) {
+                ddq_output[vi + column] = value;
             }
         }
 
@@ -570,9 +597,12 @@ namespace articulus::detail
             return joint_motion(body, dv_input);
         }
 
+        // nullptr reads as a zero tangent (aba_jvp() uses this: da = 0 there
+        // by construction, so it never allocates an nv-length zero buffer
+        // just to say so).
         ARTICULUS_HD SpatialMotion<T> joint_acceleration_tangent(int body) const
         {
-            return joint_motion(body, da_input);
+            return da_input != nullptr ? joint_motion(body, da_input) : SpatialMotion<T> { };
         }
 
         ARTICULUS_HD SpatialForce<T> external_force_tangent(int body) const

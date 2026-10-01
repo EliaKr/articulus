@@ -1,6 +1,7 @@
 #include <articulus/articulus.hpp>
 
 #include <articulus/algorithm/aba_derivatives.hpp>
+#include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/crba_jvp.hpp>
 #include <articulus/algorithm/mass_matrix_inverse.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
@@ -1082,6 +1083,37 @@ namespace articulus_test::property_algorithm
         return model;
     }
 
+    // Same joint mix as make_jvp_test_model() (revolute, prismatic, SO(3),
+    // SE(3)) but no mimic body: aba_jvp() does not support mimic joints yet
+    // (mimic ABA is a structurally different cluster recursion), so its own
+    // tests need a model it will actually accept.
+    articulus::Model<double> make_jvp_test_model_no_mimic()
+    {
+        using T = double;
+        using articulus::JointModel;
+        using articulus::Mat3;
+        using articulus::SE3;
+        using articulus::SpatialInertia;
+        Random random(0x6b8e3c45ULL);
+        const auto place
+            = [&] { return SE3<T> { random.rotation(0.6), random.vector(-0.5, 0.5) }; };
+        const auto link = [&](T mass) {
+            return SpatialInertia<T>::from_com(mass, random.vector(-0.2, 0.2),
+                Mat3<T> { 0.3, 0.01, 0.0, 0.01, 0.35, 0.02, 0.0, 0.02, 0.4 });
+        };
+        articulus::Model<T> model;
+        model.add_root("root");
+        const int j1
+            = model.add_body("j1", 0, JointModel<T>::revolute(random.axis()), place(), link(1.0));
+        const int j2
+            = model.add_body("j2", j1, JointModel<T>::prismatic(random.axis()), place(), link(0.9));
+        const int j3 = model.add_body("j3", j2, JointModel<T>::so3(), place(), link(0.8));
+        const int j4 = model.add_body("j4", j3, JointModel<T>::se3(), place(), link(0.7));
+        model.add_body("j5", j4, JointModel<T>::revolute(random.axis()), place(), link(0.5));
+        model.set_gravity({ 0.5, -1.0, -9.6 });
+        return model;
+    }
+
     // rnea_jvp() must agree with two independent oracles: a central finite
     // difference of rnea() along (dq, dv, da) (manifold-aware via
     // integrate(), so this also covers SO(3)/SE(3) joints correctly), and
@@ -1334,6 +1366,179 @@ namespace articulus_test::property_algorithm
         check(make_jvp_test_model());
     }
 
+    // aba_jvp() must agree with three independent oracles, exactly as
+    // recommended for this exact composition (RNEA-JVP + a matrix-free mass
+    // solve reusing aba()'s own cached U/D-factor): the already
+    // finite-difference-checked full analytical Jacobian
+    // (ddq_dq.dq + ddq_dv.dv + Minv.dtau), a direct central finite
+    // difference of aba() (manifold-aware via integrate()), and an exact
+    // (not approximate) round trip through rnea_jvp: feeding the computed
+    // (dq, dv, dqddot) back in must reproduce dtau exactly, since
+    // RNEA(q, v, ABA(q, v, tau)) = tau identically. aba_derivatives() has no
+    // external-force-tangent concept (external forces are held fixed), so
+    // the Jacobian cross-check uses a zero external-force tangent while the
+    // finite-difference and round-trip checks also exercise a nonzero one.
+    void test_aba_jvp()
+    {
+        using T = double;
+        Random random(0x9e2a71f3ULL);
+
+        const auto check = [&](const articulus::Model<T>& model) {
+            const int nv = model.nv();
+            const int nq = model.nq();
+            const int bodies = model.num_bodies();
+            std::vector<T> q(static_cast<std::size_t>(nq));
+            articulus::random_configuration(model, random.generator, q.data());
+            std::vector<T> v(static_cast<std::size_t>(nv));
+            std::vector<T> tau(static_cast<std::size_t>(nv));
+            std::vector<T> dq(static_cast<std::size_t>(nv));
+            std::vector<T> dv(static_cast<std::size_t>(nv));
+            std::vector<T> dtau(static_cast<std::size_t>(nv));
+            for (auto* values : { &v, &tau, &dq, &dv, &dtau }) {
+                for (auto& value : *values) {
+                    value = random.uniform(-1.0, 1.0);
+                }
+            }
+            std::vector<articulus::SpatialForce<T>> external(static_cast<std::size_t>(bodies));
+            std::vector<articulus::SpatialForce<T>> external_tangent(
+                static_cast<std::size_t>(bodies));
+            for (int body = 0; body < bodies; ++body) {
+                external[static_cast<std::size_t>(body)]
+                    = { random.vector(-1.0, 1.0), random.vector(-1.0, 1.0) };
+                external_tangent[static_cast<std::size_t>(body)]
+                    = { random.vector(-1.0, 1.0), random.vector(-1.0, 1.0) };
+            }
+
+            articulus::Workspace<T> workspace(model);
+            articulus::JvpWorkspace<T> jvp(model);
+            std::vector<T> qddot(static_cast<std::size_t>(nv));
+            std::vector<T> dqddot(static_cast<std::size_t>(nv));
+            articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(), dq.data(),
+                dv.data(), dtau.data(), external.data(), external_tangent.data(), qddot.data(),
+                dqddot.data());
+
+            std::vector<T> qddot_reference(static_cast<std::size_t>(nv));
+            articulus::aba(model, workspace, q.data(), v.data(), tau.data(), external.data(),
+                qddot_reference.data());
+            for (int row = 0; row < nv; ++row) {
+                expect_near(qddot[static_cast<std::size_t>(row)],
+                    qddot_reference[static_cast<std::size_t>(row)], T(1e-12),
+                    "aba_jvp primal qddot");
+            }
+
+            // Oracle 1: the full analytical Jacobian (zero external-force
+            // tangent -- aba_derivatives() has no such input).
+            articulus::DerivativeWorkspace<T> derivatives(model);
+            std::vector<T> ddq_dq(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
+            std::vector<T> ddq_dv(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
+            std::vector<T> ddq_dtau(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
+            std::vector<T> acc(static_cast<std::size_t>(nv));
+            articulus::aba_derivatives(model, workspace, derivatives, q.data(), v.data(),
+                tau.data(), external.data(), ddq_dq.data(), ddq_dv.data(), ddq_dtau.data(),
+                acc.data());
+            std::vector<T> dqddot_zero_ext(static_cast<std::size_t>(nv));
+            std::vector<articulus::SpatialForce<T>> no_external_tangent(
+                static_cast<std::size_t>(bodies));
+            articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(), dq.data(),
+                dv.data(), dtau.data(), external.data(), no_external_tangent.data(), qddot.data(),
+                dqddot_zero_ext.data());
+            for (int row = 0; row < nv; ++row) {
+                T expected { };
+                for (int column = 0; column < nv; ++column) {
+                    const std::size_t index
+                        = static_cast<std::size_t>(row) * static_cast<std::size_t>(nv)
+                        + static_cast<std::size_t>(column);
+                    expected += ddq_dq[index] * dq[static_cast<std::size_t>(column)]
+                        + ddq_dv[index] * dv[static_cast<std::size_t>(column)]
+                        + ddq_dtau[index] * dtau[static_cast<std::size_t>(column)];
+                }
+                expect_near(dqddot_zero_ext[static_cast<std::size_t>(row)], expected, T(1e-8),
+                    "aba_jvp vs full analytical Jacobian contraction");
+            }
+
+            // Oracle 2: central finite difference, with the external-force
+            // tangent included this time.
+            const T epsilon = articulus::math::constants<T>::finite_difference_step;
+            std::vector<T> q_plus(static_cast<std::size_t>(nq));
+            std::vector<T> q_minus(static_cast<std::size_t>(nq));
+            articulus::integrate(model, q.data(), dq.data(), epsilon, q_plus.data());
+            articulus::integrate(model, q.data(), dq.data(), -epsilon, q_minus.data());
+            std::vector<T> v_plus(static_cast<std::size_t>(nv));
+            std::vector<T> v_minus(static_cast<std::size_t>(nv));
+            std::vector<T> tau_plus(static_cast<std::size_t>(nv));
+            std::vector<T> tau_minus(static_cast<std::size_t>(nv));
+            for (int i = 0; i < nv; ++i) {
+                const std::size_t idx = static_cast<std::size_t>(i);
+                v_plus[idx] = v[idx] + epsilon * dv[idx];
+                v_minus[idx] = v[idx] - epsilon * dv[idx];
+                tau_plus[idx] = tau[idx] + epsilon * dtau[idx];
+                tau_minus[idx] = tau[idx] - epsilon * dtau[idx];
+            }
+            std::vector<articulus::SpatialForce<T>> external_plus(static_cast<std::size_t>(bodies));
+            std::vector<articulus::SpatialForce<T>> external_minus(
+                static_cast<std::size_t>(bodies));
+            for (int body = 0; body < bodies; ++body) {
+                const std::size_t idx = static_cast<std::size_t>(body);
+                external_plus[idx].torque
+                    = external[idx].torque + external_tangent[idx].torque * epsilon;
+                external_plus[idx].force
+                    = external[idx].force + external_tangent[idx].force * epsilon;
+                external_minus[idx].torque
+                    = external[idx].torque - external_tangent[idx].torque * epsilon;
+                external_minus[idx].force
+                    = external[idx].force - external_tangent[idx].force * epsilon;
+            }
+            std::vector<T> qddot_plus(static_cast<std::size_t>(nv));
+            std::vector<T> qddot_minus(static_cast<std::size_t>(nv));
+            articulus::aba(model, workspace, q_plus.data(), v_plus.data(), tau_plus.data(),
+                external_plus.data(), qddot_plus.data());
+            articulus::aba(model, workspace, q_minus.data(), v_minus.data(), tau_minus.data(),
+                external_minus.data(), qddot_minus.data());
+            for (int row = 0; row < nv; ++row) {
+                const std::size_t r = static_cast<std::size_t>(row);
+                const T fd = (qddot_plus[r] - qddot_minus[r]) / (T(2) * epsilon);
+                expect_near(dqddot[r], fd, T(2e-5), "aba_jvp vs finite difference");
+            }
+
+            // Oracle 3: the exact RNEA round trip, with the external-force
+            // tangent included.
+            std::vector<T> tau_reconstructed(static_cast<std::size_t>(nv));
+            std::vector<T> dtau_reconstructed(static_cast<std::size_t>(nv));
+            articulus::rnea_jvp(model, workspace, jvp, q.data(), v.data(), qddot.data(), dq.data(),
+                dv.data(), dqddot.data(), external.data(), external_tangent.data(),
+                tau_reconstructed.data(), dtau_reconstructed.data());
+            for (int row = 0; row < nv; ++row) {
+                expect_near(dtau_reconstructed[static_cast<std::size_t>(row)],
+                    dtau[static_cast<std::size_t>(row)], T(1e-9), "aba_jvp RNEA round trip");
+            }
+        };
+
+        check(make_scalar_chain());
+        check(make_jvp_test_model_no_mimic());
+
+        // Mimic joints are explicitly rejected, not silently wrong.
+        {
+            const articulus::Model<T> mimic_model = make_jvp_test_model();
+            articulus::Workspace<T> workspace(mimic_model);
+            articulus::JvpWorkspace<T> jvp(mimic_model);
+            const int nv = mimic_model.nv();
+            std::vector<T> zero(static_cast<std::size_t>(nv), T(0));
+            std::vector<T> q(static_cast<std::size_t>(mimic_model.nq()));
+            articulus::random_configuration(mimic_model, random.generator, q.data());
+            std::vector<T> qddot(static_cast<std::size_t>(nv));
+            std::vector<T> dqddot(static_cast<std::size_t>(nv));
+            bool threw = false;
+            try {
+                articulus::aba_jvp(mimic_model, workspace, jvp, q.data(), zero.data(), zero.data(),
+                    zero.data(), zero.data(), zero.data(), qddot.data(), dqddot.data());
+            } catch (const std::invalid_argument&) {
+                threw = true;
+            }
+            expect(
+                threw, "aba_jvp rejects mimic models instead of silently computing a wrong answer");
+        }
+    }
+
     void run()
     {
         test_model_algorithms_and_edges();
@@ -1342,6 +1547,7 @@ namespace articulus_test::property_algorithm
         test_inverse_failure_policy();
         test_rnea_jvp();
         test_crba_jvp();
+        test_aba_jvp();
     }
 
 } // namespace articulus_test::property_algorithm

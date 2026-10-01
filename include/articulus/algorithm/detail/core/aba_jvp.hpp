@@ -1,0 +1,184 @@
+#pragma once
+
+#include <articulus/algorithm/detail/core/aba.hpp>
+#include <articulus/algorithm/detail/core/rnea_jvp.hpp>
+
+namespace articulus::detail::algorithm_core
+{
+
+    // Forward-mode (JVP) companion to aba(): given a tangent direction
+    // (dq, dv, dtau), computes d(qddot) WITHOUT ever assembling an n_v x n_v
+    // Jacobian or a dense Minv, by combining two pieces that already exist:
+    //
+    //   1. rnea_jvp()'s own tangent pass, evaluated at the ABA-consistent
+    //      primal state (q, v, a = qddot) with da = 0. RNEA is affine in its
+    //      acceleration argument, so this single call already gives
+    //      g = dtau_dq.dq + dtau_dv.dv -- correctly including the dM(q)/dq
+    //      . qddot term, since it differentiates RNEA at the TRUE qddot, not
+    //      at a = 0.
+    //   2. A matrix-free solve of M(q) . ddq = (dtau - g), reusing the U,
+    //      D-factor/Dinv that a completed backward_aba() already left
+    //      behind on this context -- no new factorization, same geometry
+    //      mass_matrix_inverse() would use, but without ever writing out the
+    //      n_v x n_v inverse.
+    //
+    // This identity follows from differentiating RNEA(q, v, ABA(q,v,tau)) =
+    // tau in direction (dq, dv, dtau):
+    //   M(q) d(qddot) + [dtau_dq.dq + dtau_dv.dv] = dtau
+    //   d(qddot) = M(q)^{-1} (dtau - g)
+    //
+    // The solve below mirrors backward_aba()/forward_aba()'s own structure,
+    // minus every bias/c/velocity term (M(q)^{-1} r is a pure linear solve,
+    // not a physical acceleration recursion): a backward elimination of the
+    // residual r through the SAME elimination tree backward_aba() already
+    // built (producing a reduced, per-joint "u"), then a forward recovery
+    // (mirroring forward_aba(), without the "+ c_i" bias-acceleration term).
+    //
+    // Scratch reuse (all free by the time this runs in a real aba_jvp()
+    // call): p_i reuses tangent_force (rnea_jvp's backward pass is done with
+    // it), delta-a^sp reuses tangent_acceleration (only read once, by
+    // initialize_rnea_forces_jvp), the per-joint eliminated "u" reuses
+    // articulated_u/set_articulated_u (the primal u is already spent by
+    // forward_aba()), and the residual r is read through context.tau()
+    // (reusing tau_input, likewise already spent) -- see aba_jvp.hpp for how
+    // the public wrapper points these at the right buffers.
+
+    template <class Context> ARTICULUS_HD void backward_mass_solve(Context& context)
+    {
+        using T = typename Context::value_type;
+        for (int body = context.body_count() - 1; body >= 0; --body) {
+            const int dimension = context.joint_dimension(body);
+            SpatialForce<T> reduced_p = context.tangent_force(body);
+
+            if (dimension == 1) {
+                const auto subspace = context.joint_subspace(body, 0);
+                const T u
+                    = context.residual_component(body, 0) - motion_force_dot(subspace, reduced_p);
+                context.set_articulated_u(body, 0, u);
+                const T y = context.articulated_D_inverse_scalar(body) * u;
+                add_scaled_force(reduced_p, context.articulated_U(body, 0), y);
+            } else if (dimension > 1) {
+                T rhs[6] { };
+                for (int column = 0; column < dimension; ++column) {
+                    rhs[column] = context.residual_component(body, column)
+                        - motion_force_dot(context.joint_subspace(body, column), reduced_p);
+                    context.set_articulated_u(body, column, rhs[column]);
+                }
+                T factor[36] { };
+                for (int row = 0; row < dimension; ++row) {
+                    for (int column = 0; column < dimension; ++column) {
+                        factor[row * 6 + column] = context.articulated_D_factor(body, row, column);
+                    }
+                }
+                T y[6] { };
+                detail::cholesky_solve(factor, dimension, rhs, y);
+                for (int column = 0; column < dimension; ++column) {
+                    add_scaled_force(reduced_p, context.articulated_U(body, column), y[column]);
+                }
+            }
+
+            context.tangent_force(body) = reduced_p;
+            const int parent = context.parent(body);
+            if (parent >= 0) {
+                context.tangent_force(parent) += context.xup(body).apply_force_to_parent(reduced_p);
+            }
+        }
+    }
+
+    template <class Context> ARTICULUS_HD void forward_mass_solve(Context& context)
+    {
+        using T = typename Context::value_type;
+        for (int body = 0; body < context.body_count(); ++body) {
+            const int parent = context.parent(body);
+            const auto parent_acceleration
+                = parent >= 0 ? context.tangent_acceleration(parent) : SpatialMotion<T> { };
+            context.tangent_acceleration(body)
+                = context.xup(body).apply_motion(parent_acceleration);
+
+            const int dimension = context.joint_dimension(body);
+            if (dimension == 0) {
+                continue;
+            }
+            T solved[6] { };
+            if (dimension == 1) {
+                const T rhs = context.articulated_u(body, 0)
+                    - motion_force_dot(
+                        context.tangent_acceleration(body), context.articulated_U(body, 0));
+                solved[0] = context.articulated_D_inverse_scalar(body) * rhs;
+            } else {
+                T rhs[6] { };
+                for (int column = 0; column < dimension; ++column) {
+                    rhs[column] = context.articulated_u(body, column)
+                        - motion_force_dot(context.tangent_acceleration(body),
+                            context.articulated_U(body, column));
+                }
+                T factor[36] { };
+                for (int row = 0; row < dimension; ++row) {
+                    for (int column = 0; column < dimension; ++column) {
+                        factor[row * 6 + column] = context.articulated_D_factor(body, row, column);
+                    }
+                }
+                detail::cholesky_solve(factor, dimension, rhs, solved);
+            }
+            for (int column = 0; column < dimension; ++column) {
+                context.store_ddq(body, column, solved[column]);
+                context.tangent_acceleration(body)
+                    += context.joint_subspace(body, column) * solved[column];
+            }
+        }
+    }
+
+    // Requires a completed backward_aba() on this context (U, D-factor/Dinv
+    // cached) and context.tau_input pointing at the residual r = dtau - g,
+    // and context.tangent_force zero-initialized at every body.
+    template <class Context> ARTICULUS_HD void solve_mass_from_aba_factors(Context& context)
+    {
+        backward_mass_solve(context);
+        forward_mass_solve(context);
+    }
+
+    // Full aba_jvp(): assumes aba()'s own passes (forward_velocities,
+    // initialize_aba, backward_aba, forward_aba) have already run
+    // successfully on this context, exactly as a real aba() call leaves it.
+    template <class Context> ARTICULUS_HD void aba_jvp_tangent(Context& context)
+    {
+        using T = typename Context::value_type;
+
+        // aba()'s own primal pass never computes context.force(body) (the
+        // Newton-Euler force propagate_rnea_forces_jvp()'s backward transfer
+        // needs): initialize_aba()/backward_aba() build articulated_bias
+        // instead, a different (already-eliminated) quantity. Recompute it
+        // here at the ABA-consistent (q, v, a = qddot) point (context.a_input
+        // must already point at qddot; see aba_jvp.hpp). context.tau_output
+        // must point at a scratch buffer: its contents are discarded (RNEA
+        // recomputing the original tau here is merely a byproduct of needing
+        // force(body), not something this JVP reads back).
+        initialize_rnea_forces(context);
+        propagate_rnea_forces(context);
+
+        // g = dtau_dq.dq + dtau_dv.dv, evaluated at the true (q, v, qddot):
+        // rnea_jvp's own tangent pass, with da = 0 (joint_acceleration_tangent
+        // reads da_input, left null/zero by the caller for this step).
+        forward_velocities_jvp(context);
+        forward_accelerations_jvp(context);
+        initialize_rnea_forces_jvp(context);
+        propagate_rnea_forces_jvp(context);
+        project_mimic_torques_jvp(context);
+
+        // residual r = dtau - g, reusing dtau_output (which propagate_rnea_
+        // forces_jvp() just filled with g) and the caller's dtau as tau_input
+        // for the mass solve below.
+        for (int body = 0; body < context.body_count(); ++body) {
+            const int dimension = context.joint_dimension(body);
+            for (int column = 0; column < dimension; ++column) {
+                context.dtau_output[context.velocity_index(body) + column]
+                    = context.tau(body, column)
+                    - context.dtau_output[context.velocity_index(body) + column];
+            }
+            context.tangent_force(body) = SpatialForce<T> { };
+        }
+
+        solve_mass_from_aba_factors(context);
+    }
+
+} // namespace articulus::detail::algorithm_core

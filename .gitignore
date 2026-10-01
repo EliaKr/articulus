@@ -5,6 +5,7 @@
 .DS_Store
 handoff.md
 derivatives-pytorch-jax.md
+aba_jvp_implementation.md
 /.agents/
 /.codex/
 __pycache__
