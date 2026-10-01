@@ -15,6 +15,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 // Center of mass and the time derivatives of the Jacobians.
@@ -624,8 +625,9 @@ namespace
     }
 #endif
 
+    template <class T>
     void run_model(const BenchmarkOptions& options, const char* label,
-        articulus::Model<double> model, std::string_view pose
+        articulus::Model<T> model, std::string_view pose
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
         ,
         pinocchio::Model* pinocchio_model
@@ -635,11 +637,14 @@ namespace
         const KinematicsTargets targets = articulus::benchmarks::add_benchmark_targets(model);
         articulus::benchmarks::print_model_header(label, model, pose);
         benchmark_cpu(options, model, targets, pose);
-        benchmark_simd<double, articulus::simd::native_width_v<double>>(
+        benchmark_simd<T, articulus::simd::native_width_v<T>>(
             options, model, targets, pose);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
         // Pinocchio keeps mimic joints independent, so there is no matching row.
-        if (pinocchio_model != nullptr && !options.constrain_mimic) {
+        if constexpr (std::is_same_v<T, double>) {
+            if (pinocchio_model == nullptr || options.constrain_mimic) {
+                return;
+            }
             const PinocchioTargets pin_targets
                 = add_pinocchio_targets(model, *pinocchio_model, targets);
             constexpr std::string_view articulus_prefix = "Articulus ";
@@ -656,9 +661,9 @@ namespace
 #endif
     }
 
-    void run_arm(const BenchmarkOptions& options)
+    template <class T> void run_arm_precision(const BenchmarkOptions& options)
     {
-        const auto model = articulus::benchmarks::make_arm_model<double>();
+        const auto model = articulus::benchmarks::make_arm_model<T>();
         for (const std::string_view pose : articulus::benchmarks::selected_poses(options, false)) {
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
             auto pinocchio_model = articulus::benchmarks::make_pinocchio_arm_model();
@@ -669,11 +674,11 @@ namespace
         }
     }
 
-    void run_urdf_asset(
+    template <class T> void run_urdf_asset_precision(
         const BenchmarkOptions& options, const articulus::benchmarks::UrdfAsset& asset)
     {
 #if defined(ARTICULUS_BENCHMARK_HAS_URDF)
-        const auto model = articulus::benchmarks::load_urdf_asset(
+        const auto model = articulus::benchmarks::load_urdf_asset_as<T>(
             asset, options.merge_fixed_joints, options.free_floating_base, options.constrain_mimic);
         const std::string label = "Articulus " + std::string(asset.name);
         for (const std::string_view pose :
@@ -692,6 +697,23 @@ namespace
         throw std::runtime_error(
             "URDF benchmark is unavailable; configure with ARTICULUS_BUILD_URDF=ON");
 #endif
+    }
+
+    void run_arm(const BenchmarkOptions& options)
+    {
+        articulus::benchmarks::dispatch_precision(options, [&](auto tag) {
+            using T = typename decltype(tag)::type;
+            run_arm_precision<T>(options);
+        });
+    }
+
+    void run_urdf_asset(
+        const BenchmarkOptions& options, const articulus::benchmarks::UrdfAsset& asset)
+    {
+        articulus::benchmarks::dispatch_precision(options, [&](auto tag) {
+            using T = typename decltype(tag)::type;
+            run_urdf_asset_precision<T>(options, asset);
+        });
     }
 
 } // namespace

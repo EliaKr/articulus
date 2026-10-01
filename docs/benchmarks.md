@@ -116,6 +116,13 @@ The host runs therefore use:
   and in single precision (`CUDA-f64` and `CUDA-f32`; the model is built in double
   and cast, so both use the same inertias and geometry up to rounding).
 
+All host benchmark executables accept `--precision float|double` and
+`--threads N`; `--threads 0` selects host hardware concurrency. For RNEA, ABA,
+and their derivative benchmarks, the selected worker count also drives the
+explicit scalar-parallel rows. CUDA uses `--threads-per-block N` for launch
+block size (`--threads N` remains a compatibility alias), which is a different
+quantity from host worker threads.
+
 **Input states.** By default (`--state fixed`, used for every published number) all robots
 in a batch share one named pose (`neutral`, or `standing`/`crouched` for Go2) as $q$, while
 $v$, $a$ and $\tau$ are deterministic sinusoids whose phase depends on the robot index

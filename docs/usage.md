@@ -724,12 +724,17 @@ the workspace; their `end-to-end` rows include body propagation and output
 retrieval.
 
 Host SIMD execution is serial by default for reproducible baseline timings.
-Use `--threads N` to enable threaded SIMD groups; `--threads 0` selects
-hardware concurrency automatically:
+All host benchmark executables accept `--precision float|double` (double is
+the default) and `--threads N`; zero selects hardware concurrency
+automatically. The thread setting controls SIMD batch workers, and the RNEA,
+ABA, and derivative benchmarks also use it for their explicit scalar-parallel
+rows:
 
 ```sh
 ./build-bench/articulus_rnea_benchmark --model go2 --robots 256 --threads 0
 ./build-bench/articulus_aba_benchmark --model go2 --robots 256 --threads 4
+./build-bench/articulus_rnea_benchmark --model go2 --robots 256 \
+  --precision float --threads 16
 ```
 
 The arm is a small synthetic 7-DoF model. The Go2 case loads the canonical
@@ -768,6 +773,10 @@ Articulus batch path.
 The CUDA benchmark runs in double precision by default. `--precision float` runs
 the device kernels in single precision (the model is built in double and cast) and
 `--precision both` runs both, labelling the rows `CUDA-f64` and `CUDA-f32`.
+CUDA launch parallelism is selected automatically by default; use
+`--threads-per-block N` to set the CUDA block size explicitly. The legacy
+`--threads N` spelling remains accepted as an alias, but it means CUDA
+threads-per-block rather than host worker threads.
 
 To reproduce the published report rather than a single run, use the scripts in
 `scripts/benchmarks/`: `run_benchmarks.sh` repeats the whole suite (at least five

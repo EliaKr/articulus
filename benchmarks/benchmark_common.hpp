@@ -2,20 +2,33 @@
 
 #include "benchmark_model.hpp"
 
+#include <articulus/simd.hpp>
+#include <articulus/algorithm/derivative_workspace.hpp>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <random>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace articulus::benchmarks
 {
+
+    enum class BenchmarkPrecision
+    {
+        Float,
+        Double,
+    };
 
     struct BenchmarkOptions
     {
@@ -31,6 +44,105 @@ namespace articulus::benchmarks
         // Load URDF <mimic> joints as enforced constraints (scalar CPU rows only).
         bool constrain_mimic { false };
         int threads { 1 };
+        BenchmarkPrecision precision { BenchmarkPrecision::Double };
+    };
+
+    template <class T> struct PrecisionTag
+    {
+        using type = T;
+    };
+
+    template <class Function>
+    decltype(auto) dispatch_precision(const BenchmarkOptions& options, Function&& function)
+    {
+        if (options.precision == BenchmarkPrecision::Float) {
+            return std::forward<Function>(function)(PrecisionTag<float> { });
+        }
+        return std::forward<Function>(function)(PrecisionTag<double> { });
+    }
+
+    inline int benchmark_worker_count(int requested_threads, int jobs)
+    {
+        if (jobs <= 0) {
+            return 1;
+        }
+        const unsigned hardware_threads = std::thread::hardware_concurrency();
+        const int requested = requested_threads == 0
+            ? static_cast<int>(std::max(1u, hardware_threads))
+            : requested_threads;
+        return std::max(1, std::min(requested, jobs));
+    }
+
+    inline int benchmark_worker_count(const BenchmarkOptions& options, int jobs)
+    {
+        return benchmark_worker_count(options.threads, jobs);
+    }
+
+    // Persistent scalar workspaces for benchmarks that execute one robot per
+    // host task. Keeping the pool and workspaces outside time_host() avoids
+    // measuring thread creation or workspace allocation and gives each worker
+    // its own scratch storage.
+    template <class T> class ScalarBatchPool
+    {
+    public:
+        ScalarBatchPool(const Model<T>& model, int jobs, int requested_threads)
+            : jobs_(jobs), thread_pool_(benchmark_worker_count(requested_threads, jobs))
+        {
+            const int workers = thread_pool_.thread_count();
+            workspaces_.reserve(static_cast<std::size_t>(workers));
+            for (int worker = 0; worker < workers; ++worker) {
+                workspaces_.push_back(std::make_unique<Workspace<T>>(model));
+            }
+        }
+
+        template <class Function> void parallel_for(Function&& function)
+        {
+            thread_pool_.parallel_for(jobs_, std::forward<Function>(function));
+        }
+
+        Workspace<T>& workspace(int worker)
+        {
+            return *workspaces_[static_cast<std::size_t>(worker)];
+        }
+
+    private:
+        int jobs_;
+        articulus::simd::detail::ThreadPool thread_pool_;
+        std::vector<std::unique_ptr<Workspace<T>>> workspaces_;
+    };
+
+    template <class T> class ScalarDerivativeBatchPool
+    {
+    public:
+        ScalarDerivativeBatchPool(const Model<T>& model, int jobs, int requested_threads)
+            : scalar_pool_(model, jobs, requested_threads)
+        {
+            const int workers = benchmark_worker_count(requested_threads, jobs);
+            derivative_workspaces_.reserve(static_cast<std::size_t>(workers));
+            for (int worker = 0; worker < workers; ++worker) {
+                derivative_workspaces_.push_back(
+                    std::make_unique<DerivativeWorkspace<T>>(model));
+            }
+        }
+
+        template <class Function> void parallel_for(Function&& function)
+        {
+            scalar_pool_.parallel_for(std::forward<Function>(function));
+        }
+
+        Workspace<T>& workspace(int worker)
+        {
+            return scalar_pool_.workspace(worker);
+        }
+
+        DerivativeWorkspace<T>& derivative_workspace(int worker)
+        {
+            return *derivative_workspaces_[static_cast<std::size_t>(worker)];
+        }
+
+    private:
+        ScalarBatchPool<T> scalar_pool_;
+        std::vector<std::unique_ptr<DerivativeWorkspace<T>>> derivative_workspaces_;
     };
 
     // Which states fill_state() generates. "fixed" (the default, used for the published
@@ -170,6 +282,15 @@ namespace articulus::benchmarks
                 options.constrain_mimic = mode == "constrain";
             } else if (argument == "--threads" && index + 1 < argc) {
                 options.threads = parse_thread_count(argv[++index]);
+            } else if (argument == "--precision" && index + 1 < argc) {
+                const std::string_view precision(argv[++index]);
+                if (precision == "float") {
+                    options.precision = BenchmarkPrecision::Float;
+                } else if (precision == "double") {
+                    options.precision = BenchmarkPrecision::Double;
+                } else {
+                    throw std::invalid_argument("--precision must be float or double");
+                }
             } else if (argument == "--help") {
                 std::cout << "Options: --model arm|a1|g1|go2|panda|talos|all "
                              "--pose neutral|standing|crouched|all --robots N --warmup N "
@@ -177,7 +298,7 @@ namespace articulus::benchmarks
                              "fixed-gravity-comp|fixed-pid-sine|floating-gravity-comp "
                              "--merge-fixed on|off --state fixed|random --seed N "
                              "--free-floating-base on|off --mimic independent|constrain "
-                             "--threads N (0=automatic)\n";
+                             "--threads N (0=automatic) --precision float|double\n";
                 std::exit(EXIT_SUCCESS);
             } else {
                 throw std::invalid_argument("unknown or incomplete benchmark option");

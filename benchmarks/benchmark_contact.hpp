@@ -32,8 +32,9 @@ namespace articulus::benchmarks
     // keeping it as a frame, but for a body that is still its own link the
     // benchmark still needs a queryable frame name to attach a contact force
     // to).
+    template <class T>
     inline std::string ensure_articulus_force_frame(
-        Model<double>& model, std::string_view asset_name, std::string_view link_name)
+        Model<T>& model, std::string_view asset_name, std::string_view link_name)
     {
         try {
             (void)model.frame_index(std::string(link_name));
@@ -50,14 +51,16 @@ namespace articulus::benchmarks
     // Expresses `wrench` (given in `frame`'s own axes) as one external force
     // per body (all zero except the frame's parent body), in the layout
     // rnea's external-force overload expects.
-    inline std::vector<SpatialForce<double>> single_frame_external_force(
-        const Model<double>& model, int frame, const FrameWrench& wrench)
+    template <class T>
+    inline std::vector<SpatialForce<T>> single_frame_external_force(
+        const Model<T>& model, int frame, const FrameWrench& wrench)
     {
-        std::vector<SpatialForce<double>> external_forces(
-            static_cast<std::size_t>(model.num_bodies()), SpatialForce<double> { });
+        std::vector<SpatialForce<T>> external_forces(
+            static_cast<std::size_t>(model.num_bodies()), SpatialForce<T> { });
         const auto& frame_model = model.frames()[static_cast<std::size_t>(frame)];
-        const SpatialForce<double> force(
-            { wrench[3], wrench[4], wrench[5] }, { wrench[0], wrench[1], wrench[2] });
+        const SpatialForce<T> force(
+            { T(wrench[3]), T(wrench[4]), T(wrench[5]) },
+            { T(wrench[0]), T(wrench[1]), T(wrench[2]) });
         external_forces[static_cast<std::size_t>(frame_model.parent_body)]
             += frame_model.Xframe.apply_force_to_parent(force);
         return external_forces;
@@ -65,8 +68,9 @@ namespace articulus::benchmarks
 
     // Combines one solved wrench per contact frame into a single per-body
     // external-force vector for the whole model.
-    inline std::vector<SpatialForce<double>> combine_frame_external_forces(
-        const Model<double>& model, const std::vector<std::string>& force_frames,
+    template <class T>
+    inline std::vector<SpatialForce<T>> combine_frame_external_forces(
+        const Model<T>& model, const std::vector<std::string>& force_frames,
         const std::vector<FrameWrench>& frame_wrenches)
     {
         if (force_frames.empty()) {
@@ -75,14 +79,15 @@ namespace articulus::benchmarks
         if (force_frames.size() != frame_wrenches.size()) {
             throw std::runtime_error("External-force frame/wrench count mismatch");
         }
-        std::vector<SpatialForce<double>> external_forces(
-            static_cast<std::size_t>(model.num_bodies()), SpatialForce<double> { });
+        std::vector<SpatialForce<T>> external_forces(
+            static_cast<std::size_t>(model.num_bodies()), SpatialForce<T> { });
         for (std::size_t index = 0; index < force_frames.size(); ++index) {
             const int frame = model.frame_index(force_frames[index]);
             const auto& frame_model = model.frames()[static_cast<std::size_t>(frame)];
             const FrameWrench& wrench = frame_wrenches[index];
-            const SpatialForce<double> force(
-                { wrench[3], wrench[4], wrench[5] }, { wrench[0], wrench[1], wrench[2] });
+            const SpatialForce<T> force(
+                { T(wrench[3]), T(wrench[4]), T(wrench[5]) },
+                { T(wrench[0]), T(wrench[1]), T(wrench[2]) });
             external_forces[static_cast<std::size_t>(frame_model.parent_body)]
                 += frame_model.Xframe.apply_force_to_parent(force);
         }
@@ -192,8 +197,9 @@ namespace articulus::benchmarks
     // from 3-DoF (force-only) to 6-DoF (full wrench) contacts if a force-only
     // solution cannot balance the wrench within tolerance, exactly like the
     // Pinocchio-based solver this mirrors.
-    inline std::vector<FrameWrench> solve_static_contact_wrenches(const Model<double>& model,
-        const double* q, const std::vector<std::string>& force_frames, bool full_wrench = false)
+    template <class T>
+    inline std::vector<FrameWrench> solve_static_contact_wrenches(const Model<T>& model,
+        const T* q, const std::vector<std::string>& force_frames, bool full_wrench = false)
     {
         if (model.nv() < 6) {
             throw std::runtime_error("Floating balance requires a free-flyer model");
@@ -202,11 +208,11 @@ namespace articulus::benchmarks
         const std::size_t variables
             = static_cast<std::size_t>(variables_per_frame) * force_frames.size();
 
-        Workspace<double> workspace(model);
+        Workspace<T> workspace(model);
         const std::size_t nv = static_cast<std::size_t>(model.nv());
-        const std::vector<double> zero_velocity(nv, 0.0);
-        const std::vector<double> zero_acceleration(nv, 0.0);
-        std::vector<double> no_contact(nv);
+        const std::vector<T> zero_velocity(nv, T(0));
+        const std::vector<T> zero_acceleration(nv, T(0));
+        std::vector<T> no_contact(nv);
         rnea(
             model, workspace, q, zero_velocity.data(), zero_acceleration.data(), no_contact.data());
         std::array<double, 6> base_wrench { };
@@ -215,7 +221,7 @@ namespace articulus::benchmarks
         }
 
         std::vector<std::array<double, 6>> columns(variables);
-        std::vector<double> with_contact(nv);
+        std::vector<T> with_contact(nv);
         for (std::size_t frame_index = 0; frame_index < force_frames.size(); ++frame_index) {
             const int frame = model.frame_index(force_frames[frame_index]);
             for (int component = 0; component < variables_per_frame; ++component) {

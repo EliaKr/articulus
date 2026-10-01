@@ -43,6 +43,15 @@ namespace articulus::benchmarks
         options.free_floating_base = free_floating_base;
         return articulus::urdf::load_file(urdf_asset_path(asset), options);
     }
+
+    template <class T>
+    inline Model<T> load_urdf_asset_as(const UrdfAsset& asset, bool merge_fixed_joints,
+        bool free_floating_base = false, bool constrain_mimic = false)
+    {
+        return load_urdf_asset(
+                   asset, merge_fixed_joints, free_floating_base, constrain_mimic)
+            .template cast<T>();
+    }
 #endif
 
 } // namespace articulus::benchmarks

@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
+#include <type_traits>
 
 namespace
 {
@@ -147,27 +148,30 @@ namespace
     }
 #endif
 
-    void run_arm(const BenchmarkOptions& options)
+    template <class T> void run_arm_precision(const BenchmarkOptions& options)
     {
-        const auto model = articulus::benchmarks::make_arm_model<double>();
+        const auto model = articulus::benchmarks::make_arm_model<T>();
         for (const std::string_view pose : articulus::benchmarks::selected_poses(options, false)) {
             articulus::benchmarks::print_model_header("Articulus 7-DoF arm", model, pose);
             benchmark_cpu_crba(options, model, pose);
-            benchmark_simd_crba<double, articulus::simd::native_width_v<double>>(
+            benchmark_simd_crba<T, articulus::simd::native_width_v<T>>(
                 options, model, pose);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
-            static const pinocchio::Model pinocchio_model
-                = articulus::benchmarks::make_pinocchio_arm_model();
-            benchmark_pinocchio_crba(options, "Pinocchio 7-DoF arm", model, pinocchio_model, pose);
+            if constexpr (std::is_same_v<T, double>) {
+                static const pinocchio::Model pinocchio_model
+                    = articulus::benchmarks::make_pinocchio_arm_model();
+                benchmark_pinocchio_crba(
+                    options, "Pinocchio 7-DoF arm", model, pinocchio_model, pose);
+            }
 #endif
         }
     }
 
-    void run_urdf_asset(
+    template <class T> void run_urdf_asset_precision(
         const BenchmarkOptions& options, const articulus::benchmarks::UrdfAsset& asset)
     {
 #if defined(ARTICULUS_BENCHMARK_HAS_URDF)
-        const auto model = articulus::benchmarks::load_urdf_asset(
+        const auto model = articulus::benchmarks::load_urdf_asset_as<T>(
             asset, options.merge_fixed_joints, options.free_floating_base, options.constrain_mimic);
         const std::string label = "Articulus " + std::string(asset.name);
         for (const std::string_view pose :
@@ -178,20 +182,39 @@ namespace
                 // The SIMD and Pinocchio rows do not support mimic joints.
                 continue;
             }
-            benchmark_simd_crba<double, articulus::simd::native_width_v<double>>(
+            benchmark_simd_crba<T, articulus::simd::native_width_v<T>>(
                 options, model, pose);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
-            const auto pinocchio_model = articulus::benchmarks::make_pinocchio_urdf_model(
-                articulus::benchmarks::urdf_asset_path(asset), options.free_floating_base);
-            const std::string pinocchio_label = "Pinocchio " + std::string(asset.name);
-            benchmark_pinocchio_crba(
-                options, pinocchio_label.c_str(), model, pinocchio_model, pose);
+            if constexpr (std::is_same_v<T, double>) {
+                const auto pinocchio_model = articulus::benchmarks::make_pinocchio_urdf_model(
+                    articulus::benchmarks::urdf_asset_path(asset), options.free_floating_base);
+                const std::string pinocchio_label = "Pinocchio " + std::string(asset.name);
+                benchmark_pinocchio_crba(
+                    options, pinocchio_label.c_str(), model, pinocchio_model, pose);
+            }
 #endif
         }
 #else
         throw std::runtime_error(
             "URDF benchmark is unavailable; configure with ARTICULUS_BUILD_URDF=ON");
 #endif
+    }
+
+    void run_arm(const BenchmarkOptions& options)
+    {
+        articulus::benchmarks::dispatch_precision(options, [&](auto tag) {
+            using T = typename decltype(tag)::type;
+            run_arm_precision<T>(options);
+        });
+    }
+
+    void run_urdf_asset(
+        const BenchmarkOptions& options, const articulus::benchmarks::UrdfAsset& asset)
+    {
+        articulus::benchmarks::dispatch_precision(options, [&](auto tag) {
+            using T = typename decltype(tag)::type;
+            run_urdf_asset_precision<T>(options, asset);
+        });
     }
 
 } // namespace

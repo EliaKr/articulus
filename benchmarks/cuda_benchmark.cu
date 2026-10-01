@@ -100,8 +100,10 @@ namespace
                     && options.precision != "both") {
                     throw std::invalid_argument("--precision must be float, double, or both");
                 }
-            } else if (argument == "--threads" && index + 1 < argc) {
-                options.threads_per_block = parse_positive(argv[++index], "--threads");
+            } else if ((argument == "--threads-per-block" || argument == "--threads")
+                && index + 1 < argc) {
+                options.threads_per_block
+                    = parse_positive(argv[++index], "--threads-per-block");
             } else if (argument == "--simulation-scenario" && index + 1 < argc) {
                 options.simulation_scenario = argv[++index];
                 if (options.simulation_scenario != "all"
@@ -123,7 +125,8 @@ namespace
                 std::cout << "Options: --model arm|a1|g1|go2|panda|talos|all "
                              "--pose neutral|standing|crouched|all --robots N --warmup N "
                              "--iterations N --merge-fixed on|off --state fixed|random --seed N "
-                             "--free-floating-base on|off --threads N "
+                             "--free-floating-base on|off --threads-per-block N "
+                             "(--threads is a compatibility alias) "
                              "--precision float|double|both "
                              "--simulation-scenario all|fixed-gravity-comp|fixed-pid-sine|"
                              "floating-gravity-comp --simulation-steps N --simulation-warmup N "

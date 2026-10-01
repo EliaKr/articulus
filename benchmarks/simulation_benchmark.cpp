@@ -19,6 +19,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 namespace
@@ -43,74 +44,78 @@ namespace
     constexpr double timestep = articulus::benchmarks::simulation_timestep;
     constexpr double pi = articulus::benchmarks::simulation_pi;
 
-    struct ArticulusSimulationState
+    template <class T> struct ArticulusSimulationState
     {
-        std::vector<double> initial_q;
-        std::vector<double> initial_v;
-        std::vector<double> q;
-        std::vector<double> v;
-        std::vector<double> tau;
-        std::vector<double> acceleration;
-        std::vector<double> next_v;
-        std::vector<double> next_q;
-        std::vector<articulus::SpatialForce<double>> external_forces;
-        std::vector<double> zero_velocity;
-        std::vector<double> zero_acceleration;
-        std::vector<double> desired_q;
-        std::vector<double> desired_v;
-        double time { 0.0 };
+        std::vector<T> initial_q;
+        std::vector<T> initial_v;
+        std::vector<T> q;
+        std::vector<T> v;
+        std::vector<T> tau;
+        std::vector<T> acceleration;
+        std::vector<T> next_v;
+        std::vector<T> next_q;
+        std::vector<articulus::SpatialForce<T>> external_forces;
+        std::vector<T> zero_velocity;
+        std::vector<T> zero_acceleration;
+        std::vector<T> desired_q;
+        std::vector<T> desired_v;
+        T time { 0 };
     };
 
-    ArticulusSimulationState make_articulus_state_from_q(const articulus::Model<double>& model,
-        const std::vector<double>& initial_q,
-        const std::vector<articulus::SpatialForce<double>>& external_forces)
+    template <class T>
+    ArticulusSimulationState<T> make_articulus_state_from_q(const articulus::Model<T>& model,
+        const std::vector<T>& initial_q,
+        const std::vector<articulus::SpatialForce<T>>& external_forces)
     {
-        ArticulusSimulationState state;
+        ArticulusSimulationState<T> state;
         state.initial_q = initial_q;
-        state.initial_v.assign(static_cast<std::size_t>(model.nv()), 0.0);
+        state.initial_v.assign(static_cast<std::size_t>(model.nv()), T(0));
         state.q = state.initial_q;
         state.v = state.initial_v;
-        state.tau.assign(static_cast<std::size_t>(model.nv()), 0.0);
-        state.acceleration.assign(static_cast<std::size_t>(model.nv()), 0.0);
-        state.next_v.assign(static_cast<std::size_t>(model.nv()), 0.0);
-        state.next_q.assign(static_cast<std::size_t>(model.nq()), 0.0);
+        state.tau.assign(static_cast<std::size_t>(model.nv()), T(0));
+        state.acceleration.assign(static_cast<std::size_t>(model.nv()), T(0));
+        state.next_v.assign(static_cast<std::size_t>(model.nv()), T(0));
+        state.next_q.assign(static_cast<std::size_t>(model.nq()), T(0));
         state.external_forces = external_forces;
-        state.zero_velocity.assign(static_cast<std::size_t>(model.nv()), 0.0);
-        state.zero_acceleration.assign(static_cast<std::size_t>(model.nv()), 0.0);
+        state.zero_velocity.assign(static_cast<std::size_t>(model.nv()), T(0));
+        state.zero_acceleration.assign(static_cast<std::size_t>(model.nv()), T(0));
         state.desired_q = state.initial_q;
-        state.desired_v.assign(static_cast<std::size_t>(model.nv()), 0.0);
+        state.desired_v.assign(static_cast<std::size_t>(model.nv()), T(0));
         return state;
     }
 
-    void reset(ArticulusSimulationState& state)
+    template <class T> void reset(ArticulusSimulationState<T>& state)
     {
         state.q = state.initial_q;
         state.v = state.initial_v;
         state.time = 0.0;
     }
 
-    void update_articulus_control(const articulus::Model<double>& model,
-        articulus::Workspace<double>& workspace, const SimulationScenario& scenario,
-        ArticulusSimulationState& state)
+    template <class T>
+    void update_articulus_control(const articulus::Model<T>& model,
+        articulus::Workspace<T>& workspace, const SimulationScenario& scenario,
+        ArticulusSimulationState<T>& state)
     {
         if (scenario.control == SimulationControl::FixedPidSine) {
-            const double omega = 2.0 * pi * pid_frequency;
+            const T omega = T(2.0 * pi * pid_frequency);
             for (std::size_t coordinate = 0; coordinate < state.desired_q.size(); ++coordinate) {
                 state.desired_q[coordinate]
-                    = state.initial_q[coordinate] + pid_amplitude * std::sin(omega * state.time);
+                    = state.initial_q[coordinate]
+                    + T(pid_amplitude) * std::sin(omega * state.time);
             }
             for (std::size_t coordinate = 0; coordinate < state.desired_v.size(); ++coordinate) {
-                state.desired_v[coordinate] = pid_amplitude * omega * std::cos(omega * state.time);
+                state.desired_v[coordinate]
+                    = T(pid_amplitude) * omega * std::cos(omega * state.time);
             }
             articulus::rnea(model, workspace, state.q.data(), state.zero_velocity.data(),
                 state.zero_acceleration.data(),
                 state.external_forces.empty() ? nullptr : state.external_forces.data(),
                 state.tau.data());
             for (std::size_t coordinate = 0; coordinate < state.tau.size(); ++coordinate) {
-                const double correction
-                    = std::clamp(pid_kp * (state.desired_q[coordinate] - state.q[coordinate])
-                            + pid_kd * (state.desired_v[coordinate] - state.v[coordinate]),
-                        -pid_correction_limit, pid_correction_limit);
+                const T correction = std::clamp(
+                    T(pid_kp) * (state.desired_q[coordinate] - state.q[coordinate])
+                        + T(pid_kd) * (state.desired_v[coordinate] - state.v[coordinate]),
+                    T(-pid_correction_limit), T(pid_correction_limit));
                 state.tau[coordinate] += correction;
             }
         } else {
@@ -121,9 +126,10 @@ namespace
         }
     }
 
-    void advance_articulus(const articulus::Model<double>& model,
-        articulus::Workspace<double>& workspace, const SimulationScenario& scenario,
-        ArticulusSimulationState& state)
+    template <class T>
+    void advance_articulus(const articulus::Model<T>& model,
+        articulus::Workspace<T>& workspace, const SimulationScenario& scenario,
+        ArticulusSimulationState<T>& state)
     {
         update_articulus_control(model, workspace, scenario, state);
         articulus::aba(model, workspace, state.q.data(), state.v.data(), state.tau.data(),
@@ -131,13 +137,13 @@ namespace
             state.acceleration.data());
         for (std::size_t coordinate = 0; coordinate < state.v.size(); ++coordinate) {
             state.next_v[coordinate]
-                = state.v[coordinate] + timestep * state.acceleration[coordinate];
+                = state.v[coordinate] + T(timestep) * state.acceleration[coordinate];
         }
         articulus::integrate(
-            model, state.q.data(), state.next_v.data(), timestep, state.next_q.data());
+            model, state.q.data(), state.next_v.data(), T(timestep), state.next_q.data());
         state.q.swap(state.next_q);
         state.v.swap(state.next_v);
-        state.time += timestep;
+        state.time += T(timestep);
     }
 
     // Runs the rollout `warmup` times untimed, then `iterations` times timed
@@ -176,10 +182,11 @@ namespace
         return elapsed * 1e9 / iterations / steps;
     }
 
+    template <class T>
     double benchmark_articulus(const BenchmarkOptions& options, const SimulationScenario& scenario,
-        const articulus::Model<double>& model, ArticulusSimulationState& state)
+        const articulus::Model<T>& model, ArticulusSimulationState<T>& state)
     {
-        articulus::Workspace<double> workspace(model);
+        articulus::Workspace<T> workspace(model);
         const double time = time_rollout([&] { reset(state); },
             [&] { advance_articulus(model, workspace, scenario, state); }, options.warmup,
             options.iterations, options.steps);
@@ -192,12 +199,13 @@ namespace
         return checksum;
     }
 
+    template <class T>
     void benchmark_cpu_loop(const BenchmarkOptions& options, const SimulationScenario& scenario,
-        const articulus::Model<double>& model, const std::vector<double>& initial_q,
-        const std::vector<articulus::SpatialForce<double>>& external_forces)
+        const articulus::Model<T>& model, const std::vector<T>& initial_q,
+        const std::vector<articulus::SpatialForce<T>>& external_forces)
     {
-        articulus::Workspace<double> workspace(model);
-        std::vector<ArticulusSimulationState> states;
+        articulus::Workspace<T> workspace(model);
+        std::vector<ArticulusSimulationState<T>> states;
         states.reserve(static_cast<std::size_t>(options.robots));
         for (int robot = 0; robot < options.robots; ++robot) {
             states.push_back(make_articulus_state_from_q(model, initial_q, external_forces));
@@ -565,16 +573,15 @@ namespace
         return checksum;
     }
 
-    void run_urdf_asset(const BenchmarkOptions& options,
+    template <class T>
+    void run_urdf_asset_precision(const BenchmarkOptions& options,
         const articulus::benchmarks::UrdfAsset& asset, const SimulationScenario& scenario)
     {
-        auto articulus_model = articulus::benchmarks::load_urdf_asset(
+        auto articulus_model = articulus::benchmarks::load_urdf_asset_as<T>(
             asset, options.merge_fixed_joints, scenario.free_floating_base);
         const auto force_links = external_force_frames(asset.name);
-        std::vector<std::string_view> active_force_links;
         std::vector<std::string> force_frames;
         if (uses_floating_balance(scenario)) {
-            active_force_links = force_links;
             force_frames.reserve(force_links.size());
             for (const std::string_view force_link : force_links) {
                 force_frames.push_back(articulus::benchmarks::ensure_articulus_force_frame(
@@ -583,14 +590,10 @@ namespace
         }
         const auto poses = articulus::benchmarks::selected_poses(options, asset.name == "go2");
         for (const std::string_view pose : poses) {
-            const auto pinocchio_model = articulus::benchmarks::make_pinocchio_urdf_model(
-                articulus::benchmarks::urdf_asset_path(asset), scenario.free_floating_base);
-
             std::vector<FrameWrench> articulus_wrenches;
-            std::vector<FrameWrench> pinocchio_wrenches;
-            std::vector<double> initial_q(static_cast<std::size_t>(articulus_model.nq()));
+            std::vector<T> initial_q(static_cast<std::size_t>(articulus_model.nq()));
             {
-                articulus::BatchState<double> source(articulus_model, 1);
+                articulus::BatchState<T> source(articulus_model, 1);
                 articulus::benchmarks::fill_state(articulus_model, source, pose, false);
                 for (int coordinate = 0; coordinate < articulus_model.nq(); ++coordinate) {
                     initial_q[static_cast<std::size_t>(coordinate)] = source.q_at(coordinate)[0];
@@ -603,11 +606,6 @@ namespace
                 // first attempt (same heuristic on both solvers).
                 articulus_wrenches = articulus::benchmarks::solve_static_contact_wrenches(
                     articulus_model, initial_q.data(), force_frames, asset.name == "panda");
-
-                const Eigen::VectorXd pinocchio_initial_q
-                    = initial_pinocchio_configuration(articulus_model, pinocchio_model, pose);
-                pinocchio_wrenches = solve_pinocchio_static_contact_wrenches(
-                    pinocchio_model, pinocchio_initial_q, force_links, asset.name == "panda");
             }
             const auto articulus_external_forces
                 = articulus::benchmarks::combine_frame_external_forces(
@@ -625,17 +623,39 @@ namespace
             benchmark_cpu_loop(
                 options, scenario, articulus_model, initial_q, articulus_external_forces);
             const double simd_checksum
-                = benchmark_simd<double, articulus::simd::native_width_v<double>>(
+                = benchmark_simd<T, articulus::simd::native_width_v<T>>(
                     options, scenario, articulus_model, initial_q, articulus_external_forces);
 
-            const std::string pinocchio_label = "Pinocchio " + std::string(asset.name);
-            const double pinocchio_checksum
-                = benchmark_pinocchio(options, scenario, pinocchio_label.c_str(), articulus_model,
-                    pinocchio_model, pose, active_force_links, pinocchio_wrenches);
-            report_checksum_match("Articulus vs Pinocchio", articulus_checksum, pinocchio_checksum);
-            report_checksum_match(
-                "Articulus scalar vs SIMD (lane 0)", articulus_checksum, simd_checksum);
+            if constexpr (std::is_same_v<T, double>) {
+                const auto pinocchio_model = articulus::benchmarks::make_pinocchio_urdf_model(
+                    articulus::benchmarks::urdf_asset_path(asset), scenario.free_floating_base);
+                std::vector<FrameWrench> pinocchio_wrenches;
+                if (uses_floating_balance(scenario)) {
+                    const Eigen::VectorXd pinocchio_initial_q
+                        = initial_pinocchio_configuration(
+                            articulus_model, pinocchio_model, pose);
+                    pinocchio_wrenches = solve_pinocchio_static_contact_wrenches(
+                        pinocchio_model, pinocchio_initial_q, force_links, asset.name == "panda");
+                }
+                const std::string pinocchio_label = "Pinocchio " + std::string(asset.name);
+                const double pinocchio_checksum = benchmark_pinocchio(options, scenario,
+                    pinocchio_label.c_str(), articulus_model, pinocchio_model, pose, force_links,
+                    pinocchio_wrenches);
+                report_checksum_match(
+                    "Articulus vs Pinocchio", articulus_checksum, pinocchio_checksum);
+                report_checksum_match(
+                    "Articulus scalar vs SIMD (lane 0)", articulus_checksum, simd_checksum);
+            }
         }
+    }
+
+    void run_urdf_asset(const BenchmarkOptions& options,
+        const articulus::benchmarks::UrdfAsset& asset, const SimulationScenario& scenario)
+    {
+        articulus::benchmarks::dispatch_precision(options, [&](auto tag) {
+            using T = typename decltype(tag)::type;
+            run_urdf_asset_precision<T>(options, asset, scenario);
+        });
     }
 
 } // namespace

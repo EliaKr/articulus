@@ -18,6 +18,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -658,8 +659,9 @@ namespace
     }
 #endif
 
+    template <class T>
     void run_model(const BenchmarkOptions& options, const char* label,
-        articulus::Model<double> model, std::string_view pose
+        articulus::Model<T> model, std::string_view pose
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
         ,
         pinocchio::Model* pinocchio_model
@@ -669,10 +671,13 @@ namespace
         const KinematicsTargets targets = articulus::benchmarks::add_benchmark_targets(model);
         articulus::benchmarks::print_model_header(label, model, pose);
         benchmark_cpu_kinematics(options, model, targets, pose);
-        benchmark_simd_kinematics<double, articulus::simd::native_width_v<double>>(
+        benchmark_simd_kinematics<T, articulus::simd::native_width_v<T>>(
             options, model, targets, pose);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
-        if (pinocchio_model != nullptr) {
+        if constexpr (std::is_same_v<T, double>) {
+            if (pinocchio_model == nullptr) {
+                return;
+            }
             const PinocchioTargets pin_targets
                 = add_pinocchio_targets(model, *pinocchio_model, targets);
             // `label` is always "Articulus <name>" (see the call sites below);
@@ -694,23 +699,23 @@ namespace
 #endif
     }
 
-    void run_arm(const BenchmarkOptions& options)
+    template <class T> void run_arm_precision(const BenchmarkOptions& options)
     {
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
         auto pinocchio_model = articulus::benchmarks::make_pinocchio_arm_model();
         for (const std::string_view pose : articulus::benchmarks::selected_poses(options, false)) {
             run_model(options, "Articulus 7-DoF arm",
-                articulus::benchmarks::make_arm_model<double>(), pose, &pinocchio_model);
+                articulus::benchmarks::make_arm_model<T>(), pose, &pinocchio_model);
         }
 #else
         for (const std::string_view pose : articulus::benchmarks::selected_poses(options, false)) {
             run_model(options, "Articulus 7-DoF arm",
-                articulus::benchmarks::make_arm_model<double>(), pose);
+                articulus::benchmarks::make_arm_model<T>(), pose);
         }
 #endif
     }
 
-    void run_urdf_asset(
+    template <class T> void run_urdf_asset_precision(
         const BenchmarkOptions& options, const articulus::benchmarks::UrdfAsset& asset)
     {
 #if defined(ARTICULUS_BENCHMARK_HAS_URDF)
@@ -720,12 +725,12 @@ namespace
             auto pinocchio_model = articulus::benchmarks::make_pinocchio_urdf_model(
                 articulus::benchmarks::urdf_asset_path(asset), options.free_floating_base);
             run_model(options, (std::string("Articulus ") + std::string(asset.name)).c_str(),
-                articulus::benchmarks::load_urdf_asset(
+                articulus::benchmarks::load_urdf_asset_as<T>(
                     asset, options.merge_fixed_joints, options.free_floating_base),
                 pose, &pinocchio_model);
 #else
             run_model(options, (std::string("Articulus ") + std::string(asset.name)).c_str(),
-                articulus::benchmarks::load_urdf_asset(
+                articulus::benchmarks::load_urdf_asset_as<T>(
                     asset, options.merge_fixed_joints, options.free_floating_base),
                 pose);
 #endif
@@ -735,6 +740,23 @@ namespace
         throw std::runtime_error(
             "URDF benchmark is unavailable; configure with ARTICULUS_BUILD_URDF=ON");
 #endif
+    }
+
+    void run_arm(const BenchmarkOptions& options)
+    {
+        articulus::benchmarks::dispatch_precision(options, [&](auto tag) {
+            using T = typename decltype(tag)::type;
+            run_arm_precision<T>(options);
+        });
+    }
+
+    void run_urdf_asset(
+        const BenchmarkOptions& options, const articulus::benchmarks::UrdfAsset& asset)
+    {
+        articulus::benchmarks::dispatch_precision(options, [&](auto tag) {
+            using T = typename decltype(tag)::type;
+            run_urdf_asset_precision<T>(options, asset);
+        });
     }
 
 } // namespace

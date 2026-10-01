@@ -169,7 +169,9 @@ Pinocchio row per scenario, the same backend set as RNEA/ABA/CRBA/kinematics;
 Pinocchio dependency, like its other rows). See the "Multi-step simulation"
 section of [docs/benchmarks.md](docs/benchmarks.md) for the scenario
 descriptions, including the floating-base contact-balance solve's modeling
-limits.
+limits. Host benchmark executables accept `--precision float|double` and
+`--threads N` (`0` means automatic worker selection); CUDA accepts the same
+precision choices plus `--threads-per-block N` for explicit launch geometry.
 
 Release builds use `-O3` (or `/O2` with MSVC) and, by default, host-native
 CPU instructions (`-march=native` with GCC/Clang-family compilers). This is
