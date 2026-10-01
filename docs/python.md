@@ -106,7 +106,9 @@ coordinates ($n_q$, $n_v$ and every array exclude it); its columns are folded on
 Every call uses a default workspace that the `Model` creates on first use (and drops whenever the model is
 modified). It is **not** thread-safe: give each thread its own `arti.Workspace(model)` and pass it as
 `workspace=`. Scalar calls are short and hold the GIL. Passing `out=` (and a `workspace`) avoids allocation in
-control loops.
+control loops. This applies to pose and spatial-motion results too: `forward_kinematics`,
+`forward_velocities`, and `forward_accelerations` write directly into the supplied contiguous NumPy
+array; without `out=`, each result is allocated once as a NumPy array.
 
 **Batch and CUDA calls release the GIL** while the native code runs, so other Python threads (I/O, a GUI, other
 batches) keep working. Every `articulus.batch` and `articulus.cuda` function that computes, uploads, downloads or

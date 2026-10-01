@@ -59,11 +59,17 @@ def test_kinematics_jacobians_and_com(seed, floating, mimic):
     poses = arti.forward_kinematics(model, q)
     assert poses.shape == (model.num_bodies, 4, 4)
     np.testing.assert_allclose(poses[:, 3], [[0, 0, 0, 1]] * model.num_bodies)
+    poses_out = np.empty_like(poses)
+    assert arti.forward_kinematics(model, q, out=poses_out) is poses_out
+    np.testing.assert_allclose(poses_out, poses)
     body_poses, frame_poses = arti.forward_frame_kinematics(model, q)
     np.testing.assert_allclose(body_poses, poses)
     assert frame_poses.shape == (1, 4, 4)
     for reference in (arti.ReferenceFrame.LOCAL, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, arti.ReferenceFrame.WORLD):
-        velocity = arti.forward_velocities(model, q, v, reference)[last]
+        velocity_out = np.empty((model.num_bodies, 6))
+        assert arti.forward_velocities(model, q, v, reference, out=velocity_out) is velocity_out
+        velocity = velocity_out[last]
+        np.testing.assert_allclose(velocity_out, arti.forward_velocities(model, q, v, reference))
         jacobian = arti.body_jacobian(model, q, last, reference)
         np.testing.assert_allclose(jacobian @ v, velocity, atol=1e-9)
         frame_velocity = arti.forward_frame_velocities(model, q, v, reference)[1][0]
@@ -78,7 +84,10 @@ def test_kinematics_jacobians_and_com(seed, floating, mimic):
         fdf = (arti.frame_jacobian(model, arti.integrate(model, q, v, h), 0, reference)
                - arti.frame_jacobian(model, arti.integrate(model, q, v, -h), 0, reference)) / (2 * h)
         np.testing.assert_allclose(fdj, fdf, atol=1e-5)
-    acceleration = arti.forward_accelerations(model, q, v, a)[last]
+    acceleration_out = np.empty((model.num_bodies, 6))
+    assert arti.forward_accelerations(model, q, v, a, out=acceleration_out) is acceleration_out
+    acceleration = acceleration_out[last]
+    np.testing.assert_allclose(acceleration_out, arti.forward_accelerations(model, q, v, a))
     np.testing.assert_allclose(arti.body_jacobian(model, q, last) @ a
                                + arti.body_jacobian_time_derivative(model, q, v, last) @ v, acceleration, atol=1e-8)
 

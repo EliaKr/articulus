@@ -60,25 +60,30 @@ namespace articulus_py
         }
 
         template <class T>
-        nb::object motions_to_array(const std::vector<articulus::SpatialMotion<T>>& motions,
-            const nb::object& out, std::size_t count)
+        void write_motions(const std::vector<articulus::SpatialMotion<T>>& motions,
+            const std::vector<articulus::SE3<T>>& poses, ReferenceFrame reference, T* out,
+            std::size_t count)
         {
-            auto output = matrix_output<T>(out, count, 6);
             for (std::size_t i = 0; i < count; ++i) {
-                write_motion(motions[i], output.data + 6 * i);
+                write_motion(
+                    articulus::express_motion(motions[i], poses[i], reference), out + 6 * i);
             }
-            return output.object;
         }
 
         template <class T>
-        nb::object poses_to_array(
-            const std::vector<articulus::SE3<T>>& poses, const nb::object& out, std::size_t count)
+        void write_frame_motions(const articulus::Model<T>& model,
+            const articulus::Workspace<T>& workspace,
+            const std::vector<articulus::SpatialMotion<T>>& motions, ReferenceFrame reference,
+            T* out, std::size_t count)
         {
-            auto output = tensor_output<T>(out, count, 4, 4);
+            const auto view = model.view();
             for (std::size_t i = 0; i < count; ++i) {
-                write_se3(poses[i], output.data + 16 * i);
+                write_motion(articulus::express_motion(motions[i],
+                                 articulus::detail::frame_pose_in_world(view, workspace,
+                                     static_cast<int>(i)),
+                                 reference),
+                    out + 6 * i);
             }
-            return output.object;
         }
 
         template <class T> void bind_precision(nb::module_& m)
@@ -166,21 +171,33 @@ namespace articulus_py
             m.def(
                 "forward_kinematics",
                 [](Handle& h, const In1<T>& q, W* workspace, const nb::object& out) {
-                    std::vector<articulus::SE3<T>> poses(bodies(h));
-                    articulus::forward_kinematics(
-                        h.model, pick_workspace(h, workspace), q.data(), poses.data());
-                    return poses_to_array<T>(poses, out, bodies(h));
+                    const std::size_t count = bodies(h);
+                    auto output = tensor_output<T>(out, count, 4, 4);
+                    auto& ws = pick_workspace(h, workspace);
+                    articulus::forward_kinematics(h.model, ws, q.data());
+                    for (std::size_t i = 0; i < count; ++i) {
+                        write_se3(ws.pose[i], output.data + 16 * i);
+                    }
+                    return output.object;
                 },
                 "model"_a, "q"_a, nb::kw_only(), "workspace"_a = none, "out"_a = none,
                 "World poses of every body as a (num_bodies, 4, 4) array of homogeneous matrices.");
             m.def(
                 "forward_frame_kinematics",
                 [](Handle& h, const In1<T>& q, W* workspace) {
-                    std::vector<articulus::SE3<T>> body_poses(bodies(h)), frame_poses(frames(h));
-                    articulus::forward_frame_kinematics(h.model, pick_workspace(h, workspace),
-                        q.data(), body_poses.data(), frame_poses.data());
-                    return nb::make_tuple(poses_to_array<T>(body_poses, nb::none(), bodies(h)),
-                        poses_to_array<T>(frame_poses, nb::none(), frames(h)));
+                    const std::size_t body_count = bodies(h);
+                    const std::size_t frame_count = frames(h);
+                    auto body_output = tensor_output<T>(nb::none(), body_count, 4, 4);
+                    auto frame_output = tensor_output<T>(nb::none(), frame_count, 4, 4);
+                    auto& ws = pick_workspace(h, workspace);
+                    articulus::forward_frame_kinematics(h.model, ws, q.data());
+                    for (std::size_t i = 0; i < body_count; ++i) {
+                        write_se3(ws.pose[i], body_output.data + 16 * i);
+                    }
+                    for (std::size_t i = 0; i < frame_count; ++i) {
+                        write_se3(ws.frame_pose[i], frame_output.data + 16 * i);
+                    }
+                    return nb::make_tuple(body_output.object, frame_output.object);
                 },
                 "model"_a, "q"_a, nb::kw_only(), "workspace"_a = none,
                 "(body poses, frame poses) as (n, 4, 4) arrays.");
@@ -188,10 +205,14 @@ namespace articulus_py
                 "forward_velocities",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, ReferenceFrame reference,
                     W* workspace, const nb::object& out) {
-                    std::vector<articulus::SpatialMotion<T>> motions(bodies(h));
-                    articulus::forward_velocities(h.model, pick_workspace(h, workspace), q.data(),
-                        v.data(), motions.data(), reference);
-                    return motions_to_array<T>(motions, out, bodies(h));
+                    const std::size_t count = bodies(h);
+                    auto output = matrix_output<T>(out, count, 6);
+                    auto& ws = pick_workspace(h, workspace);
+                    articulus::forward_velocities(
+                        h.model, ws, q.data(), v.data(),
+                        static_cast<articulus::SpatialMotion<T>*>(nullptr), reference);
+                    write_motions(ws.v, ws.pose, reference, output.data, count);
+                    return output.object;
                 },
                 "model"_a, "q"_a, "v"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
                 "workspace"_a = none, "out"_a = none,
@@ -200,10 +221,14 @@ namespace articulus_py
                 "forward_accelerations",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
                     ReferenceFrame reference, W* workspace, const nb::object& out) {
-                    std::vector<articulus::SpatialMotion<T>> motions(bodies(h));
-                    articulus::forward_accelerations(h.model, pick_workspace(h, workspace),
-                        q.data(), v.data(), a.data(), motions.data(), reference);
-                    return motions_to_array<T>(motions, out, bodies(h));
+                    const std::size_t count = bodies(h);
+                    auto output = matrix_output<T>(out, count, 6);
+                    auto& ws = pick_workspace(h, workspace);
+                    articulus::forward_accelerations(
+                        h.model, ws, q.data(), v.data(), a.data(),
+                        static_cast<articulus::SpatialMotion<T>*>(nullptr), reference);
+                    write_motions(ws.a, ws.pose, reference, output.data, count);
+                    return output.object;
                 },
                 "model"_a, "q"_a, "v"_a, "a"_a, "reference"_a = ReferenceFrame::Local,
                 nb::kw_only(), "workspace"_a = none, "out"_a = none,
@@ -213,12 +238,18 @@ namespace articulus_py
                 "forward_frame_velocities",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, ReferenceFrame reference,
                     W* workspace) {
-                    std::vector<articulus::SpatialMotion<T>> body_motions(bodies(h)),
-                        frame_motions(frames(h));
-                    articulus::forward_frame_velocities(h.model, pick_workspace(h, workspace),
-                        q.data(), v.data(), body_motions.data(), frame_motions.data(), reference);
-                    return nb::make_tuple(motions_to_array<T>(body_motions, nb::none(), bodies(h)),
-                        motions_to_array<T>(frame_motions, nb::none(), frames(h)));
+                    const std::size_t body_count = bodies(h);
+                    const std::size_t frame_count = frames(h);
+                    auto body_output = matrix_output<T>(nb::none(), body_count, 6);
+                    auto frame_output = matrix_output<T>(nb::none(), frame_count, 6);
+                    auto& ws = pick_workspace(h, workspace);
+                    articulus::forward_frame_velocities(h.model, ws, q.data(), v.data(),
+                        static_cast<articulus::SpatialMotion<T>*>(nullptr),
+                        static_cast<articulus::SpatialMotion<T>*>(nullptr), reference);
+                    write_motions(ws.v, ws.pose, reference, body_output.data, body_count);
+                    write_frame_motions(
+                        h.model, ws, ws.frame_v, reference, frame_output.data, frame_count);
+                    return nb::make_tuple(body_output.object, frame_output.object);
                 },
                 "model"_a, "q"_a, "v"_a, "reference"_a = ReferenceFrame::Local, nb::kw_only(),
                 "workspace"_a = none, "(body velocities, frame velocities), each (n, 6).");
@@ -226,13 +257,18 @@ namespace articulus_py
                 "forward_frame_accelerations",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
                     ReferenceFrame reference, W* workspace) {
-                    std::vector<articulus::SpatialMotion<T>> body_motions(bodies(h)),
-                        frame_motions(frames(h));
-                    articulus::forward_frame_accelerations(h.model, pick_workspace(h, workspace),
-                        q.data(), v.data(), a.data(), body_motions.data(), frame_motions.data(),
-                        reference);
-                    return nb::make_tuple(motions_to_array<T>(body_motions, nb::none(), bodies(h)),
-                        motions_to_array<T>(frame_motions, nb::none(), frames(h)));
+                    const std::size_t body_count = bodies(h);
+                    const std::size_t frame_count = frames(h);
+                    auto body_output = matrix_output<T>(nb::none(), body_count, 6);
+                    auto frame_output = matrix_output<T>(nb::none(), frame_count, 6);
+                    auto& ws = pick_workspace(h, workspace);
+                    articulus::forward_frame_accelerations(h.model, ws, q.data(), v.data(), a.data(),
+                        static_cast<articulus::SpatialMotion<T>*>(nullptr),
+                        static_cast<articulus::SpatialMotion<T>*>(nullptr), reference);
+                    write_motions(ws.a, ws.pose, reference, body_output.data, body_count);
+                    write_frame_motions(
+                        h.model, ws, ws.frame_a, reference, frame_output.data, frame_count);
+                    return nb::make_tuple(body_output.object, frame_output.object);
                 },
                 "model"_a, "q"_a, "v"_a, "a"_a, "reference"_a = ReferenceFrame::Local,
                 nb::kw_only(), "workspace"_a = none,
