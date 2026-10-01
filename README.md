@@ -181,6 +181,25 @@ artifacts, or set `ARTICULUS_NATIVE_ARCHITECTURE` to a deployment baseline such
 as `x86-64-v3`. The native setting is intentionally not applied to Debug
 builds.
 
+For an optional comparison with the PyTorch-native [Bard](https://github.com/YueWang996/bard-pytorch-dynamics)
+library, install Bard in a separate Python environment and run
+`scripts/benchmarks/bard_benchmark.py`. The comparison is restricted to G1 and
+Go2, whose URDFs have no mimic joints:
+
+```sh
+PYTHONPATH=build-prebuilt-pinocchio/python \
+  python3 scripts/benchmarks/bard_benchmark.py \
+  --precision float --device both --backend all
+```
+
+The script reports batch and per-robot times for Jacobian, RNEA, ABA, and CRBA.
+It prepares Bard's batch-first tensors and Articulus' batch-last tensors before
+timing; Bard's `update_kinematics()` and all transfers/conversions are also
+outside the timed regions. `--floating-base` enables the same floating-base
+model in both libraries, `--threads` controls Articulus SIMD workers, and
+`--torch-threads` controls Bard's CPU PyTorch thread count. CUDA rows use
+automatic Articulus launch selection and keep results on the device.
+
 The dependency resolver defaults to `AUTO`. It searches for installed CMake
 packages and accepts only static TinyXML2, Boost, Pinocchio, and SLEEF targets
 by default. Missing optional dependencies are skipped without downloading

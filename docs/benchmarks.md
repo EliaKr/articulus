@@ -26,7 +26,16 @@ Articulus Guide bibliography). The Go2 benchmark used the valid
 neutral pose. The multi-step simulation benchmark used 100 semi-implicit Euler
 steps at `dt=0.001 s` per timed rollout.
 
-Everything in this report is produced by two scripts (see "Reproducing" at the end),
+An optional cross-library benchmark is provided by
+[`scripts/benchmarks/bard_benchmark.py`](../scripts/benchmarks/bard_benchmark.py).
+It compares Bard with Articulus SIMD and CUDA for G1 and Go2, for Jacobians,
+RNEA, ABA, and CRBA. Bard's `update_kinematics()` and all NumPy/Torch and
+host/device layout conversions are performed before timing; each timed region
+contains one algorithm call and does not download outputs. Bard does not support
+the mimic joints present in the Panda and Talos assets, so those models are
+intentionally excluded.
+
+The main report tables are produced by two scripts (see "Reproducing" at the end),
 run with the scripts' own defaults:
 
 ```sh
