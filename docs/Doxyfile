@@ -95,7 +95,7 @@ PREDEFINED             = ARTICULUS_HD= \
 
 
 # ---- Markdown math, formulas, and graphs -------------------------------------------
-# The Markdown docs use GitHub-style $...$ / $$...$$; the filter turns them into
+# The Markdown docs use GitHub-style $...$, $`...`$ / $$...$$; the filter turns them into
 # Doxygen formulas. Headers use \f$...\f$ and \f[...\f] directly.
 FILTER_PATTERNS        = *.md=scripts/doxygen/md_math_filter.py
 MARKDOWN_ID_STYLE      = GITHUB

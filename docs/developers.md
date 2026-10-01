@@ -574,8 +574,10 @@ valid joint-Jacobian cache is reused, and
 ### 5.6 Python bindings
 
 The nanobind bindings in `python/` wrap the public scalar, packed-SIMD and CUDA APIs (not the detail core) and add
-nothing to the mathematics: a binding validates array sizes, calls the same function the C++ users call, and
-returns numpy arrays. The Python `Model` is the C++ model plus lazily created default workspaces that are
+nothing to the mathematics: a binding normalizes NumPy dtype/layout, calls the same function the C++ users call,
+and returns NumPy arrays. The core bindings deliberately do not validate array sizes, shapes, indices, or workspace
+pairing on every call; callers must satisfy the same preconditions as C++ callers so the fast path stays fast. The
+viewer binding is separate and may validate its scene/update inputs at its API boundary. The Python `Model` is the C++ model plus lazily created default workspaces that are
 dropped when the model changes; batch functions use the SIMD workspace's own coordinate-major layout (the batch is the last numpy
 axis), reading inputs in place and returning views of the output buffers. Every algorithm exposed in C++ should get a Python binding and a pytest check (an identity or a finite
 difference) in the same change; see `docs/python.md`. The CUDA extension (`articulus._cuda`) is separate so that a
@@ -1030,12 +1032,15 @@ sections. Use them in this order after the `@brief`/`@param` block:
 
 Backend overloads (SIMD/CUDA) should carry the layout and failure notes and
 point to the scalar routine with `@see` for the derivation instead of
-repeating it. Markdown files may use GitHub `$...$` math; the filter in
-`scripts/doxygen/md_math_filter.py` converts it for Doxygen.
+repeating it. Markdown files should use GitHub-compatible math delimiters:
+`$...$` for ordinary inline expressions, `$`...`$` when Markdown punctuation
+would be ambiguous, and `$$...$$` (or a fenced `math` block) for display
+equations. The filter in `scripts/doxygen/md_math_filter.py` converts these
+forms for Doxygen.
 
 Math has two deliberately different delimiter conventions. GitHub-compatible
-Markdown uses `$...$` for inline expressions and `$$...$$` for display
-equations (or fenced `math` blocks). Doxygen comments use Doxygen's LaTeX
+Markdown uses `$...$` or `$`...`$` for inline expressions and `$$...$$` for
+display equations (or fenced `math` blocks). Doxygen comments use Doxygen's LaTeX
 form: `\f$...\f$` inline and `\f[...\f]` for display equations. Keeping the
 delimiters appropriate to each renderer lets the same mathematical conventions
 survive both source review and the generated API reference.

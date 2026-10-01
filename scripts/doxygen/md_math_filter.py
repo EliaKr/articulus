@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Doxygen input filter: turn GitHub-style Markdown math into Doxygen formulas.
 
-The repository's Markdown documents use `$...$` and `$$...$$` (rendered by GitHub).
+The repository's Markdown documents use `$...$`, GitHub's `$`...`$` inline form,
+and `$$...$$` (rendered by GitHub).
 Doxygen only understands `\\f$...\\f$` and `\\f[...\\f]`, and would otherwise read
 commands such as `\\dot` or `\\left` inside a formula as Doxygen commands. This filter
 rewrites math outside code fences and inline code spans and leaves everything else
@@ -14,11 +15,12 @@ import sys
 
 INLINE_CODE = re.compile(r'(`+)(?:.+?)\1')
 # `$ {}^P T_C$` (a space after the opening dollar is used on GitHub to keep the parser
-# from treating it as text) or `$x$`; the body must look like math.
+# from treating it as text) or `$x$`.
 INLINE_MATH = re.compile(r'(?<![\\$])\$(?!\$)\s?([^$\n]+?)\$(?![\d$])')
-MATH_HINT = re.compile(
-    r'[\\^_{}=<>+\-*/]|^[A-Za-z]$|^[A-Za-z]\w?$|^\d+(?:\.\d+)?$'
-)
+# GitHub also accepts `$`...`$` for inline math.  This form is useful when the
+# expression contains Markdown punctuation, and must be handled before ordinary
+# code spans are skipped below.
+INLINE_CODE_MATH = re.compile(r'(?<![\\$])\$`([^`\n]+)`\$(?![\d$])')
 
 
 PDF_LINK = re.compile(r'\[([^\]]+)\]\(([^)\s]+\.pdf)\)')
@@ -26,10 +28,18 @@ PDF_LINK = re.compile(r'\[([^\]]+)\]\(([^)\s]+\.pdf)\)')
 
 def convert_inline(line):
     line = PDF_LINK.sub(r'<a href="\2">\1</a>', line)
+
+    def code_math_repl(match):
+        return '\\f$' + match.group(1).strip() + '\\f$'
+
+    line = INLINE_CODE_MATH.sub(code_math_repl, line)
+
     def repl(match):
         body = match.group(1)
-        if not MATH_HINT.search(body):
-            return match.group(0)
+        # A paired `$...$` outside a code span is explicit math in the Markdown
+        # documentation.  Do not use a content heuristic here: expressions such
+        # as `$M(q)$`, `$(q,v,a)$`, and `$p(i)$` are valid but look like prose to
+        # a heuristic and were previously left unconverted for Doxygen.
         return '\\f$' + body.strip() + '\\f$'
 
     return INLINE_MATH.sub(repl, line)
