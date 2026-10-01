@@ -90,35 +90,35 @@ defining their own copies.
 ## Frames and transforms
 
 An `SE3` value is a pose that maps a point from a child frame into its parent
-frame. We write this pose as $ {}^{P}\!T_C$, with the superscript naming the
+frame. We write this pose as ${}^{P}\!T_C$, with the superscript naming the
 target/expression frame and the subscript naming the source frame:
 
-$$
+```math
 {}^{P}\!\mathbf{x}
   ={}^{P}\!R_C\,{}^{C}\!\mathbf{x}+{}^{P}\!\mathbf{t}_C.
-$$
+```
 
 Here $P$ and $C$ denote parent and child frames. The superscript on a vector
 identifies its expression frame. Thus a rotation mapping parent-expressed
 components into child-expressed components is written
-$ {}^{C}\!R_P$, as in
-$ {}^{C}\!\boldsymbol{\omega}={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega}$.
+${}^{C}\!R_P$, as in
+${}^{C}\!\boldsymbol{\omega}={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega}$.
 
 The same convention is used for body poses in `Workspace::pose` and registered
 frame poses in `Workspace::frame_pose`. Body zero is the fixed root.
 
 `SpatialTransform<T>` is the Featherstone-style motion transform associated with
-that pose. For $ {}^{P}\!T_C=({}^{P}\!R_C,{}^{P}\!t_C)$, it stores:
+that pose. For ${}^{P}\!T_C=({}^{P}\!R_C,{}^{P}\!t_C)$, it stores:
 
-$$
+```math
 {}^{C}\!R_P=({}^{P}\!R_C)^{T},
 \qquad {}^{P}\!r_C={}^{P}\!t_C.
-$$
+```
 
 `apply_motion` maps a spatial motion represented in parent coordinates into the
 child coordinates:
 
-$$
+```math
 {}^{C}\!\boldsymbol{\omega}
   ={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega},
 \qquad
@@ -126,7 +126,7 @@ $$
   ={}^{C}\!R_P
 \left({}^{P}\!\mathbf{v}-{}^{P}\!r_C\times
 {}^{P}\!\boldsymbol{\omega}\right).
-$$
+```
 
 `apply_force_to_parent` performs the dual child-force to parent-force mapping.
 This is why a separate spatial transform type is useful even though `SE3` is
@@ -134,8 +134,8 @@ the user-facing pose type: dynamics propagation needs the motion and force
 actions, not only point-pose composition.
 
 `FrameModelView` stores a fixed frame attached to a body. Its `Xframe` is
-$ {}^{F}\!X_B$, mapping spatial quantities from body coordinates into frame
-coordinates; its associated pose is $ {}^{B}\!T_F$. Adding frames does not add
+${}^{F}\!X_B$, mapping spatial quantities from body coordinates into frame
+coordinates; its associated pose is ${}^{B}\!T_F$. Adding frames does not add
 configuration or tangent coordinates.
 
 Spatial vectors use angular-first ordering everywhere:
@@ -154,17 +154,17 @@ column-major, with rows $0$--$2$ angular and rows $3$--$5$ linear.
 The group operations use ordinary left-to-right composition. Manifold
 differences are relative motions from $q_{\mathrm{from}}$ to $q_{\mathrm{to}}$:
 
-$$
+```math
 \Delta=q_{\mathrm{from}}^{-1}q_{\mathrm{to}}.
-$$
+```
 
 The logarithm of $\Delta$ is returned in the tangent layout of that manifold.
 
 Joint integration uses a right increment for group-valued joints:
 
-$$
+```math
 q_{\mathrm{next}}=q\,\exp(v\,dt).
-$$
+```
 
 The tangent is expressed in the joint’s current/body coordinates. `SE(2)` and
 `SE(3)` use their corresponding group exponential and logarithm, including the
@@ -271,7 +271,7 @@ length `nq()`, while `velocity_limits()` and `effort_limits()` have length
 configuration and `max()` for velocity/effort. `Workspace<T>` owns reusable
 scratch and results for one model:
 `Xup[i]` (the implementation storage for mathematical
-$ {}^{i}\!X_{p(i)}$), spatial velocities, accelerations, bias motions, forces, body poses,
+${}^{i}\!X_{p(i)}$), spatial velocities, accelerations, bias motions, forces, body poses,
 frame poses, frame-local velocities/accelerations, compact per-joint Jacobian
 columns, and articulated-body scratch. Construct it once and reuse it across
 configurations and time steps.
@@ -652,7 +652,9 @@ README.
 
 A mimic joint is a scalar joint whose coordinate is slaved to another joint:
 
-$$q_m=\kappa\,q_s+\beta,\qquad \dot q_m=\kappa\,\dot q_s,\qquad \ddot q_m=\kappa\,\ddot q_s.$$
+```math
+q_m=\kappa\,q_s+\beta,\qquad \dot q_m=\kappa\,\dot q_s,\qquad \ddot q_m=\kappa\,\ddot q_s.
+```
 
 `Model::add_mimic_body(name, parent, joint, placement, source_body, kappa, beta, ...)`
 adds one (the URDF loader does so for `<mimic>` tags with
@@ -691,7 +693,9 @@ cluster's bodies up to their lowest common ancestor $L$ carries $y$ as extra
 columns of its Schur complement. With $A$ the acceleration before the body's own
 joint acts, each body has, in its own frame,
 
-$$f = I^A A + p^A + U_y\,y,\qquad U_y^{\mathsf T}A + D_y\,y = e ,$$
+```math
+f = I^A A + p^A + U_y\,y,\qquad U_y^{\mathsf T}A + D_y\,y = e ,
+```
 
 where $f$ is the force from the parent and the second relation collects the $y$
 equations $\sum_b c_b^{\mathsf T} f_b=\tau_y$ (with $c_b=\kappa_b s_b$ the column

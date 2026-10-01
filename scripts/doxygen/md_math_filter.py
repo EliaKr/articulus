@@ -2,7 +2,7 @@
 """Doxygen input filter: turn GitHub-style Markdown math into Doxygen formulas.
 
 The repository's Markdown documents use `$...$`, GitHub's `$`...`$` inline form,
-and `$$...$$` (rendered by GitHub).
+and fenced `math` blocks (rendered by GitHub).
 Doxygen only understands `\\f$...\\f$` and `\\f[...\\f]`, and would otherwise read
 commands such as `\\dot` or `\\left` inside a formula as Doxygen commands. This filter
 rewrites math outside code fences and inline code spans and leaves everything else
@@ -48,17 +48,25 @@ def convert_inline(line):
 def convert(text):
     out = []
     fence = None
+    math_fence = False
     display = False
     for line in text.split('\n'):
         stripped = line.strip()
         if fence is None and (stripped.startswith('```') or stripped.startswith('~~~')):
             fence = stripped[:3]
-            out.append(line)
+            math_fence = stripped[3:].strip().lower() == 'math'
+            out.append('\\f[' if math_fence else line)
             continue
         if fence is not None:
             if stripped.startswith(fence):
+                if math_fence:
+                    out.append('\\f]')
+                else:
+                    out.append(line)
                 fence = None
-            out.append(line)
+                math_fence = False
+            else:
+                out.append(line)
             continue
         if display:
             if stripped.endswith('$$'):

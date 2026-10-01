@@ -165,10 +165,10 @@ The core algorithms are templates over small context interfaces:
 The context is intentionally more primitive than the public API. It supplies
 indexed values and storage; it does not decide whether a launch is a CUDA
 kernel, a packed SIMD job, or a scalar loop. That keeps equations such as
-$$
+```math
 {}^{i}\!A_i = {}^{i}\!X_{p(i)}\,{}^{p(i)}\!A_{p(i)}
   + S_i(dq_i/dt) + c_i.
-$$
+```
 in one place.
 
 The scalar adapter uses ordinary `T` values. The SIMD adapter uses
@@ -179,7 +179,7 @@ are responsible for copying state, selecting work, checking launch choices,
 and marking caches valid.
 
 In implementation-facing names, `Xup[i]` is simply the workspace slot for the
-mathematical local transform $ {}^{i}\!X_{p(i)}$; it is not a separate frame
+mathematical local transform ${}^{i}\!X_{p(i)}$; it is not a separate frame
 convention.
 
 ### 3.3 Host API versus optional dependencies
@@ -315,33 +315,33 @@ Guide (developer guide, "Mimic joints") and `docs/core.md`.
 
 ### 5.1 Poses and frames
 
-`SE3` stores the pose $ {}^{P}\!T_C$ mapping a point from child frame $C$ to
+`SE3` stores the pose ${}^{P}\!T_C$ mapping a point from child frame $C$ to
 parent frame $P$:
 
-$$
+```math
 {}^{P}\!\mathbf{x} = {}^{P}\!R_C\,{}^{C}\!\mathbf{x}
   + {}^{P}\!\mathbf{t}_C.
-$$
+```
 
 Here $P$ and $C$ are explicit parent and child frame labels. A vector
 superscript identifies the frame in which it is expressed. Thus
-$ {}^{C}\!\boldsymbol{\omega}={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega}$ maps
+${}^{C}\!\boldsymbol{\omega}={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega}$ maps
 parent-expressed angular velocity components into child components.
 
 Body poses in the workspace use the world/universe as the parent of body zero.
 `SpatialTransform` stores the corresponding motion transform
-$ {}^{C}\!X_P$, with $ {}^{C}\!R_P=({}^{P}\!R_C)^T$ and
-$ {}^{P}\!r_C={}^{P}\!t_C$. It maps a parent-expressed spatial
+${}^{C}\!X_P$, with ${}^{C}\!R_P=({}^{P}\!R_C)^T$ and
+${}^{P}\!r_C={}^{P}\!t_C$. It maps a parent-expressed spatial
 motion to child coordinates:
 
-$$
+```math
 {}^{C}\!\boldsymbol{\omega}
   = {}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega}, \qquad
 {}^{C}\!\mathbf{v}
   = {}^{C}\!R_P
     \left({}^{P}\!\mathbf{v}
       - {}^{P}\!r_C\times{}^{P}\!\boldsymbol{\omega}\right).
-$$
+```
 
 The inverse operation and the dual force mapping are implemented alongside the
 transform. Do not replace one with an intuitively similar point-transform
@@ -350,10 +350,10 @@ terms.
 
 All spatial vectors are angular-first:
 
-$$
+```math
 \mathcal{V}=\begin{bmatrix}\omega \\\\ v\end{bmatrix}, \qquad
 \mathcal{F}=\begin{bmatrix}n \\\\ f\end{bmatrix}.
-$$
+```
 
 The same ordering is used by twists and Jacobian rows. A body or frame
 Jacobian is $6\times n_v$, column-major: rows 0--2 are angular and rows
@@ -372,19 +372,19 @@ the world origin. For Jacobians, `World` columns are the world-origin joint colu
 Group composition is ordinary left-to-right composition. The difference from
 $q_{from}$ to $q_{to}$ is:
 
-$$
+```math
 \Delta = q_{from}^{-1}q_{to},
 \qquad
 v = \log(\Delta).
-$$
+```
 
 and the logarithm of $\Delta$ is returned in the joint tangent layout.
 
 Integration uses a right/body-local increment for group-valued joints:
 
-$$
+```math
 q_{next} = q\,\exp(v\,dt).
-$$
+```
 
 This convention is not interchangeable with $\exp(v\,dt)q$; it determines the
 coordinate frame of derivatives and the meaning of an angular tangent. New
@@ -406,21 +406,21 @@ identity and are required for float, SIMD, and CUDA agreement.
 ### 5.3 Kinematics recursion
 
 For body $i$, let $p(i)$ denote its parent body. The motion transform
-$ {}^{i}\!X_{p(i)}$ maps parent-body motion components into child-body
+${}^{i}\!X_{p(i)}$ maps parent-body motion components into child-body
 components. The fixed placement and the joint motion compose as follows, where $i'$ is the
 body frame at zero joint configuration:
 
-$$
+```math
 {}^{i}\!X_{p(i)}
   = {}^{i}\!X^{J}_{i'}(q_i)\,{}^{i'}\!X_{p(i)}^{tree},
-$$
-$$
+```
+```math
 {}^{i}\!V_i={}^{i}\!X_{p(i)}\,{}^{p(i)}\!V_{p(i)}
   +S_i\,\dot q_i,
 \qquad
 {}^{i}\!A_i={}^{i}\!X_{p(i)}\,{}^{p(i)}\!A_{p(i)}
   +S_i\,\ddot q_i+{}^{i}\!c_i.
-$$
+```
 
 The root acceleration is chosen so that gravity appears as the usual inertial
 acceleration term; in the implementation it is the spatial motion with zero
@@ -429,7 +429,7 @@ RNEA/ABA tests and should not be changed locally in only one algorithm.
 
 RNEA then computes, in a forward and reverse sweep:
 
-$$
+```math
 {}^{i}\!F_i={}^{i}\!I_i\,{}^{i}\!A_i
   +{}^{i}\!V_i\times^*({}^{i}\!I_i\,{}^{i}\!V_i)
   -{}^{i}\!F_i^{ext},
@@ -438,7 +438,7 @@ $$
 \qquad
 {}^{p(i)}\!F_{p(i)}\mathrel{+}
   =({}^{i}\!X_{p(i)})^T{}^{i}\!F_i.
-$$
+```
 
 ABA computes the inverse relation without forming a dense mass matrix. It
 reduces each body's articulated inertia, forms the joint-space block $D$, and
@@ -461,12 +461,12 @@ $n_q\ne n_v$.
 
 ABA derivatives use the identity:
 
-$$
+```math
 \frac{\partial a}{\partial \tau}=M^{-1},\qquad
 \frac{\partial a}{\partial q}=-M^{-1}\frac{\partial\tau}{\partial q},
 \qquad
 \frac{\partial a}{\partial v}=-M^{-1}\frac{\partial\tau}{\partial v}.
-$$
+```
 
 but evaluate the RNEA derivatives at the acceleration produced by the given
 $\left[q, v, \tau\right]$. The implementation fuses the primal ABA, derivative quantities,
@@ -479,13 +479,13 @@ All quantities in this subsection use world axes unless a target frame is shown.
 The universe (body $0$) is fixed and contributes no mass. For body $i$, the
 world position of its link COM is
 
-$$
+```math
 p_i = {}^{W}\!t_i + {}^{W}\!R_i c_i,
 \qquad
 M = \sum_{i \ge 1} m_i,
 \qquad
 p_{\mathrm{com}} = \frac{1}{M}\sum_{i \ge 1} m_i p_i.
-$$
+```
 
 The state pass in `core/center_of_mass.hpp` computes the corresponding velocity
 and *classical* acceleration by rotating each body's point velocity and point
@@ -494,20 +494,20 @@ not use the spatial acceleration directly and does not add a gravity offset.
 
 For a joint column of body $j$, let
 
-$$
+```math
 s_k = (\omega_k, v_{0,k}),
 \qquad
-m_j = \sum_{i \in \operatorname{sub}(j)}m_i,
+m_j = \sum_{i \in \mathrm{sub}(j)}m_i,
 \qquad
-\mu_j = \sum_{i \in \operatorname{sub}(j)}m_i p_i.
-$$
+\mu_j = \sum_{i \in \mathrm{sub}(j)}m_i p_i.
+```
 
 Because that column moves every point in the subtree,
 
-$$
+```math
 J_{\mathrm{com},k}
   = \frac{m_j v_{0,k} + \omega_k \times \mu_j}{M}.
-$$
+```
 
 The implementation obtains $m_j$ and $\mu_j$ in one reverse body pass, then
 assembles the $3 \times n_v$ column-major output. Mimic-body columns are
@@ -515,34 +515,34 @@ multiplied by the mimic multiplier and accumulated into the source column.
 
 For the time derivative, a world-origin joint column moves according to
 
-$$
+```math
 \dot{s}_k = V_j \times s_k,
 \qquad
-\dot{\mu}_j = \sum_{i \in \operatorname{sub}(j)}m_i\dot p_i,
-$$
+\dot{\mu}_j = \sum_{i \in \mathrm{sub}(j)}m_i\dot p_i,
+```
 
 so the assembled COM-Jacobian derivative is
 
-$$
+```math
 \dot J_{\mathrm{com},k}
  = \frac{m_j\dot v_{0,k} + \dot\omega_k \times \mu_j
     + \omega_k \times \dot\mu_j}{M}.
-$$
+```
 
 `subtree_moment_rate` stores $\dot\mu_j$; `world_column_rate` either reads
 the cached rate or evaluates $V_j \times s_k$. Thus the code implements
 
-$$
+```math
 \ddot p_{\mathrm{com}}
  = J_{\mathrm{com}}a + \dot J_{\mathrm{com}}v.
-$$
+```
 
 For body and frame Jacobians, `core/jacobian_time_derivative.hpp` uses the
 same world column rate and then differentiates the selected reference
 convention. With target origin $p_T$ and target world-origin velocity
 $V_T=(\omega_T,v_T)$:
 
-$$
+```math
 \begin{aligned}
 \text{World:}\quad &\dot J_k = \dot s_k,\\\\
 \text{LocalWorldAligned:}\quad
@@ -557,7 +557,7 @@ $$
       - {}^{T}\!V_T\times J_k^T
     = ({}^{T}\!V_j-{}^{T}\!V_T)\times J_k^T.
 \end{aligned}
-$$
+```
 
 Here ${}^{T}\!V_T$ is the target velocity *at the target origin and expressed
 in target axes*. In the implementation it is `target_velocity_local`, obtained
@@ -667,10 +667,10 @@ row-major because callers commonly use them as ordinary `M[row * nv + column]`
 arrays and the derivative kernels write dense rows. Batched state is
 coordinate-major with environment-fastest storage:
 
-$$
+```math
 \mathrm{state}[cB+e],
 \qquad 0\le c<n,\quad 0\le e<B.
-$$
+```
 
 That makes one coordinate contiguous across SIMD lanes and CUDA threads. Batch
 workspace values use the same environment-fastest principle, while host
@@ -1034,13 +1034,12 @@ Backend overloads (SIMD/CUDA) should carry the layout and failure notes and
 point to the scalar routine with `@see` for the derivation instead of
 repeating it. Markdown files should use GitHub-compatible math delimiters:
 `$...$` for ordinary inline expressions, `$`...`$` when Markdown punctuation
-would be ambiguous, and `$$...$$` (or a fenced `math` block) for display
-equations. The filter in `scripts/doxygen/md_math_filter.py` converts these
-forms for Doxygen.
+would be ambiguous, and fenced `math` blocks for display equations. The filter
+in `scripts/doxygen/md_math_filter.py` converts these forms for Doxygen.
 
 Math has two deliberately different delimiter conventions. GitHub-compatible
-Markdown uses `$...$` or `$`...`$` for inline expressions and `$$...$$` for
-display equations (or fenced `math` blocks). Doxygen comments use Doxygen's LaTeX
+Markdown uses `$...$` or `$`...`$` for inline expressions and fenced `math`
+blocks for display equations. Doxygen comments use Doxygen's LaTeX
 form: `\f$...\f$` inline and `\f[...\f]` for display equations. Keeping the
 delimiters appropriate to each renderer lets the same mathematical conventions
 survive both source review and the generated API reference.

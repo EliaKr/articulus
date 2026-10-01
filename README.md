@@ -339,21 +339,21 @@ assets and remain subject to their own licenses.
 ## Conventions
 
 `SE3` poses map coordinates from child frame $C$ into parent frame $P$.
-We write the pose as $ {}^{P}\!T_C$:
+We write the pose as ${}^{P}\!T_C$:
 
-$$
+```math
 {}^{P}\!\mathbf{x}
   ={}^{P}\!R_C\,{}^{C}\!\mathbf{x}+{}^{P}\!\mathbf{t}_C.
-$$
+```
 
 The superscript on a vector identifies its expression frame. For example,
-$ {}^{C}\!\boldsymbol{\omega}={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega}$
+${}^{C}\!\boldsymbol{\omega}={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega}$
 maps parent-expressed angular velocity components into child components.
 
 `SpatialTransform` stores the equivalent Featherstone-style motion transform
-$ {}^{C}\!X_P$ from parent-frame motion coordinates to child-frame motion
-coordinates. Its rotation is $ {}^{C}\!R_P$ and its displacement is
-$ {}^{P}\!r_C={}^{P}\!t_C$, the child origin expressed in the parent frame.
+${}^{C}\!X_P$ from parent-frame motion coordinates to child-frame motion
+coordinates. Its rotation is ${}^{C}\!R_P$ and its displacement is
+${}^{P}\!r_C={}^{P}\!t_C$, the child origin expressed in the parent frame.
 
 The runtime model stores one body/joint record per dynamic link component, with
 body zero as the fixed root. Parent indices precede child indices. Joint axes

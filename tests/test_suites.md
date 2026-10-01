@@ -92,7 +92,7 @@ Source: [`core/jacobian_tests.cpp`](core/jacobian_tests.cpp)
 - `test_time_derivatives` checks the body and frame Jacobian time derivatives on 32 random
   trees (fixed and floating base, every joint family, with and without mimic joints)
   in `Local`, `LocalWorldAligned`, and `World`: against central finite differences of the
-  Jacobian along $\operatorname{integrate}(q,tv)$, against the cached-state overload, and, for `Local`,
+  Jacobian along $\mathrm{integrate}(q,tv)$, against the cached-state overload, and, for `Local`,
   $Ja+\dot Jv$ against the spatial acceleration of the acceleration recursion. It also checks
   the joint-rate cache of `compute_jacobians_time_derivative`: results through the cache equal
   the uncached ones, and after new velocities the cache is reported invalid and the next cached
@@ -149,7 +149,7 @@ plus randomly generated trees.
   chains, and rejection of the universe as a mimic source and of a non-scalar mimic joint.
 - `test_kinematics_match_unconstrained` compares body poses, velocities and accelerations with the
   independent model.
-- `test_rnea_is_projected_full_rnea` checks $\operatorname{RNEA}=G^T\operatorname{RNEA}_{\mathrm{full}}$, with and without external
+- `test_rnea_is_projected_full_rnea` checks $\mathrm{RNEA}=G^T\mathrm{RNEA}_{\mathrm{full}}$, with and without external
   forces.
 - `test_jacobians_are_reduced` checks that body Jacobians equal $J_{\mathrm{full}}G$ in the `Local`,
   `LocalWorldAligned` and `World` conventions, and that assembly from the cached joint Jacobians
@@ -270,7 +270,7 @@ Source: [`core/property/manifold_tests.cpp`](core/property/manifold_tests.cpp)
   integration: no quaternion sign flip along a 2000-step, ~60 rad trajectory;
   `-identity` stays `-identity` after a small step; the rotation part equals
   `SO3Joint::integrate` coefficient for coefficient; the pose equals
-  $\operatorname{pose}(q)\,\exp_{\mathrm{SE(3)}}(v\,dt)$ (in long double) for steps from $10^{-6}$ to 6 rad and
+  $\mathrm{pose}(q)\,\exp_{\mathrm{SE(3)}}(v\,dt)$ (in long double) for steps from $10^{-6}$ to 6 rad and
   both quaternion signs; and the stored norm stays within a few eps.
 - `test_integrate_matches_long_double` runs the public `integrate()` on a free,
   a planar, and a spherical joint (both quaternion representatives, steps up to 5
@@ -298,7 +298,7 @@ Source: [`core/property/algorithm_tests.cpp`](core/property/algorithm_tests.cpp)
   chain. $M$ is built column by column from RNEA (the derivative of RNEA with respect to $a$) and
   must be inverted by $M^{-1}$; the derivatives are compared with central finite differences of
   `rnea` and `aba`, with external forces, and with Euler's theorem for the velocity-quadratic bias
-  ($\left(\partial\tau/\partial v\right)v=2\left(\operatorname{RNEA}(q,v,a)-\operatorname{RNEA}(q,0,a)\right)$, exact). A reused `DerivativeWorkspace` is
+  ($\left(\partial\tau/\partial v\right)v=2\left(\mathrm{RNEA}(q,v,a)-\mathrm{RNEA}(q,0,a)\right)$, exact). A reused `DerivativeWorkspace` is
   dirtied first, and the dense outputs must be rewritten even when the caller's buffers hold stale
   values.
 - `test_inverse_failure_policy` checks that `mass_matrix_inverse` and `aba_derivatives` report a
@@ -751,7 +751,7 @@ Source: [`assets/algorithm_tests.cpp`](assets/algorithm_tests.cpp)
   result, which guards the scale-aware ABA tolerance on real link inertias.
 - `test_mimic_asset` loads each asset with `constrain_mimic_joints` (Panda and Talos have mimic
   joints; the test fails if fewer than two assets do) and compares it with the independent-joint model
-  at the expanded state: RNEA against $G^T\operatorname{RNEA}_{\mathrm{full}}$, ABA recovering the acceleration given to RNEA, CRBA against
+  at the expanded state: RNEA against $G^T\mathrm{RNEA}_{\mathrm{full}}$, ABA recovering the acceleration given to RNEA, CRBA against
   $G^TM_{\mathrm{full}}G$, and `mass_matrix_inverse` against the inverse of $G^TMG$.
 
 ## Pinocchio comparison backend
@@ -836,8 +836,8 @@ Sources: [`../examples/cpp/`](../examples/cpp), [`../examples/python/`](../examp
 Each example exits non-zero when one of its own checks fails; CTest runs the C++ executables
 (`articulus_example_<name>`) and pytest runs the Python scripts.
 
-- `01_basics` checks $\operatorname{RNEA}(a)=Ma+\operatorname{RNEA}(0)$ (CRBA against RNEA),
-  $\operatorname{ABA}(\operatorname{RNEA}(a))=a$, $MM^{-1}=I$, $Jv$ and $\dot Jv$ against finite
+- `01_basics` checks $\mathrm{RNEA}(a)=Ma+\mathrm{RNEA}(0)$ (CRBA against RNEA),
+  $\mathrm{ABA}(\mathrm{RNEA}(a))=a$, $MM^{-1}=I$, $Jv$ and $\dot Jv$ against finite
   differences of the frame pose and Jacobian, $J_{\mathrm{com}}v$ against the center-of-mass velocity
   and $\partial\tau/\partial v$ against finite differences on a floating-base robot.
 - `02_fixed_base_simulation` checks the energy balance of a damped swinging arm (kinetic + potential +
