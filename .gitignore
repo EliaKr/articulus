@@ -7,6 +7,7 @@ handoff.md
 derivatives-pytorch-jax.md
 aba_jvp_implementation.md
 aba_jvp_mimic.md
+rnea_aba_vjp_with_mimic
 /.agents/
 /.codex/
 __pycache__

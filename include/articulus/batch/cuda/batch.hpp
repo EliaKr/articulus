@@ -94,6 +94,11 @@ namespace articulus::cuda
 
     template <class T> void crba(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
+    template <class T> void rnea_jvp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void crba_jvp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void aba_jvp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void mass_matrix_inverse_jvp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
     template <class T>
     void integrate(const DeviceModel<T>&, Batch<T>&, const T*, const T*, T, T*, cudaStream_t);
 
@@ -554,6 +559,18 @@ namespace articulus::cuda
             cudaFree(dtau_dv_);
             cudaFree(ddq_dq_);
             cudaFree(ddq_dv_);
+            cudaFree(jvp_tangent_velocity_);
+            cudaFree(jvp_tangent_acceleration_);
+            cudaFree(jvp_tangent_force_);
+            cudaFree(dq_);
+            cudaFree(dv_);
+            cudaFree(da_);
+            cudaFree(dtau_);
+            cudaFree(external_force_tangent_);
+            cudaFree(rnea_jvp_dtau_);
+            cudaFree(crba_jvp_Mx_);
+            cudaFree(aba_jvp_dqddot_);
+            cudaFree(minv_jvp_Mx_);
         }
 
         int batch_size() const { return batch_size_; }
@@ -613,6 +630,10 @@ namespace articulus::cuda
             automatic_rnea_derivatives_threads_ = 0;
             automatic_mass_matrix_inverse_threads_ = 0;
             automatic_aba_derivatives_threads_ = 0;
+            automatic_rnea_jvp_threads_ = 0;
+            automatic_crba_jvp_threads_ = 0;
+            automatic_aba_jvp_threads_ = 0;
+            automatic_mass_matrix_inverse_jvp_threads_ = 0;
             automatic_configuration_integrate_threads_ = 0;
             automatic_configuration_interpolate_threads_ = 0;
             automatic_configuration_difference_threads_ = 0;
@@ -642,10 +663,10 @@ namespace articulus::cuda
                 return;
             }
             other.ensure_external_force_storage();
-            detail::check(cudaMemcpyAsync(other.external_forces_, external_forces_,
-                              static_cast<std::size_t>(6) * model_.njoints * batch_size_
-                                  * sizeof(T),
-                              cudaMemcpyDeviceToDevice, stream),
+            detail::check(
+                cudaMemcpyAsync(other.external_forces_, external_forces_,
+                    static_cast<std::size_t>(6) * model_.njoints * batch_size_ * sizeof(T),
+                    cudaMemcpyDeviceToDevice, stream),
                 "cudaMemcpyAsync external forces D2D");
         }
 
@@ -658,7 +679,8 @@ namespace articulus::cuda
                 world_transform_, world_subspace_, subtree_force_, minv_fcrb_, minv_u_, minv_udinv_,
                 world_v_, world_a_, inertia6_, coriolis6_, coord_c0_, coord_dv_, coord_e_,
                 mimic_force_, mimic_scalar_, model_owner_->mimic_layout(), com_subtree_mass_,
-                com_subtree_moment_, com_subtree_moment_rate_, joint_jacobian_rate_ };
+                com_subtree_moment_, com_subtree_moment_rate_, joint_jacobian_rate_,
+                jvp_tangent_velocity_, jvp_tangent_acceleration_, jvp_tangent_force_ };
         }
 
         T* q_data() { return q_; }
@@ -676,8 +698,7 @@ namespace articulus::cuda
         // corresponding body frame, including the root at body zero.
         void upload_external_forces(const std::vector<T>& forces)
         {
-            const std::size_t count
-                = static_cast<std::size_t>(6) * model_.njoints * batch_size_;
+            const std::size_t count = static_cast<std::size_t>(6) * model_.njoints * batch_size_;
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (forces.size() != count) {
                 throw std::invalid_argument("CUDA external-force input has an incorrect size");
@@ -693,6 +714,133 @@ namespace articulus::cuda
         {
             has_external_forces_ = false;
             generalized_accelerations_valid_ = false;
+        }
+
+        // JVP tangent inputs: dq/dv use the same right (body-local) tangent layout as
+        // q/v; da is also crba_jvp's own input direction x; dtau is also
+        // mass_matrix_inverse_jvp's own input direction x. Same coordinate-major,
+        // environment-fastest layout as v_data()/tau_data().
+        void upload_dq(const std::vector<T>& values)
+        {
+            ensure_jvp_input_storage();
+            detail::copy_to_device(
+                dq_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+
+        void upload_dv(const std::vector<T>& values)
+        {
+            ensure_jvp_input_storage();
+            detail::copy_to_device(
+                dv_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+
+        void upload_da(const std::vector<T>& values)
+        {
+            ensure_jvp_input_storage();
+            detail::copy_to_device(
+                da_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+
+        void upload_dtau(const std::vector<T>& values)
+        {
+            ensure_jvp_input_storage();
+            detail::copy_to_device(
+                dtau_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+
+        T* dq_data()
+        {
+            ensure_jvp_input_storage();
+            return dq_;
+        }
+
+        T* dv_data()
+        {
+            ensure_jvp_input_storage();
+            return dv_;
+        }
+
+        T* da_data()
+        {
+            ensure_jvp_input_storage();
+            return da_;
+        }
+
+        T* dtau_data()
+        {
+            ensure_jvp_input_storage();
+            return dtau_;
+        }
+
+        // Same layout as upload_external_forces(); a fixed (not perturbed) external
+        // wrench if never uploaded.
+        void upload_external_force_tangent(const std::vector<T>& forces)
+        {
+            const std::size_t count = static_cast<std::size_t>(6) * model_.njoints * batch_size_;
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (forces.size() != count) {
+                throw std::invalid_argument(
+                    "CUDA external-force-tangent input has an incorrect size");
+            }
+#endif
+            ensure_external_force_tangent_storage();
+            detail::copy_to_device(external_force_tangent_, forces.data(), count);
+            has_external_force_tangent_ = count != 0;
+        }
+
+        void clear_external_force_tangent() { has_external_force_tangent_ = false; }
+
+        // JVP outputs, same coordinate-major, environment-fastest layout as
+        // tau_data()/a_data(); allocated on first use.
+        T* rnea_jvp_dtau_device()
+        {
+            if (rnea_jvp_dtau_ == nullptr) {
+                rnea_jvp_dtau_
+                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+            }
+            return rnea_jvp_dtau_;
+        }
+
+        T* crba_jvp_Mx_device()
+        {
+            if (crba_jvp_Mx_ == nullptr) {
+                crba_jvp_Mx_
+                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+            }
+            return crba_jvp_Mx_;
+        }
+
+        T* aba_jvp_dqddot_device()
+        {
+            if (aba_jvp_dqddot_ == nullptr) {
+                aba_jvp_dqddot_
+                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+            }
+            return aba_jvp_dqddot_;
+        }
+
+        T* minv_jvp_Mx_device()
+        {
+            if (minv_jvp_Mx_ == nullptr) {
+                minv_jvp_Mx_
+                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+            }
+            return minv_jvp_Mx_;
+        }
+
+        // Downloads any of the nv x batch JVP outputs above (or the primal
+        // tau_data()/a_data() buffers) into a flat, coordinate-major/environment-fastest
+        // host vector, resizing it first.
+        void download(const T* source, std::vector<T>& output) const
+        {
+            const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
+            output.resize(count);
+            if (count == 0) {
+                return;
+            }
+            detail::check(
+                cudaMemcpy(output.data(), source, count * sizeof(T), cudaMemcpyDeviceToHost),
+                "cudaMemcpy JVP output D2H");
         }
 
         SE3<T>* frame_pose_device()
@@ -1122,12 +1270,34 @@ namespace articulus::cuda
         T* dtau_dv_ { };
         T* ddq_dq_ { };
         T* ddq_dv_ { };
+        // JVP tangent scratch (allocated on first use): one spatial quantity per body,
+        // like v_/a_/f_ above.
+        SpatialMotion<T>* jvp_tangent_velocity_ { };
+        SpatialMotion<T>* jvp_tangent_acceleration_ { };
+        SpatialForce<T>* jvp_tangent_force_ { };
+        // JVP tangent inputs (allocated together on first use). da_ doubles as
+        // crba_jvp's input direction x; dtau_ doubles as mass_matrix_inverse_jvp's x.
+        T* dq_ { };
+        T* dv_ { };
+        T* da_ { };
+        T* dtau_ { };
+        T* external_force_tangent_ { };
+        bool has_external_force_tangent_ { false };
+        // JVP outputs (each allocated independently on first use, nv x batch).
+        T* rnea_jvp_dtau_ { };
+        T* crba_jvp_Mx_ { };
+        T* aba_jvp_dqddot_ { };
+        T* minv_jvp_Mx_ { };
         bool minv_valid_ { false };
         bool rnea_derivatives_valid_ { false };
         bool aba_derivatives_valid_ { false };
         int automatic_rnea_derivatives_threads_ { };
         int automatic_mass_matrix_inverse_threads_ { };
         int automatic_aba_derivatives_threads_ { };
+        int automatic_rnea_jvp_threads_ { };
+        int automatic_crba_jvp_threads_ { };
+        int automatic_aba_jvp_threads_ { };
+        int automatic_mass_matrix_inverse_jvp_threads_ { };
         bool mass_matrix_valid_ { false };
         bool body_poses_valid_ { false };
         bool frame_poses_valid_ { false };
@@ -1192,6 +1362,45 @@ namespace articulus::cuda
         const T* external_forces_device() const
         {
             return has_external_forces_ ? external_forces_ : nullptr;
+        }
+
+        // JVP tangent scratch: one spatial quantity per body, allocated on first use
+        // (plain rnea/aba/crba/mass_matrix_inverse never pay for it).
+        void ensure_jvp_scratch_storage()
+        {
+            if (jvp_tangent_force_ != nullptr) {
+                return;
+            }
+            const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
+            jvp_tangent_velocity_ = detail::allocate<SpatialMotion<T>>(count);
+            jvp_tangent_acceleration_ = detail::allocate<SpatialMotion<T>>(count);
+            jvp_tangent_force_ = detail::allocate<SpatialForce<T>>(count);
+        }
+
+        // JVP tangent inputs (dq, dv, da, dtau), allocated together on first use.
+        void ensure_jvp_input_storage()
+        {
+            if (dq_ != nullptr) {
+                return;
+            }
+            const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
+            dq_ = detail::allocate<T>(count);
+            dv_ = detail::allocate<T>(count);
+            da_ = detail::allocate<T>(count);
+            dtau_ = detail::allocate<T>(count);
+        }
+
+        void ensure_external_force_tangent_storage()
+        {
+            if (external_force_tangent_ == nullptr) {
+                external_force_tangent_ = detail::allocate<T>(
+                    static_cast<std::size_t>(6) * model_.njoints * batch_size_);
+            }
+        }
+
+        const T* external_force_tangent_device() const
+        {
+            return has_external_force_tangent_ ? external_force_tangent_ : nullptr;
         }
 
         void mark_body_poses()
@@ -1718,6 +1927,11 @@ namespace articulus::cuda
         friend void mass_matrix_inverse(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void aba_derivatives(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U> friend void rnea_jvp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U> friend void crba_jvp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U> friend void aba_jvp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U>
+        friend void mass_matrix_inverse_jvp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void integrate(
             const DeviceModel<U>&, Batch<U>&, const U*, const U*, U, U*, cudaStream_t);

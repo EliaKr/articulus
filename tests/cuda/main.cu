@@ -10,6 +10,7 @@ void run_cuda_configuration_tests();
 void run_cuda_aba_tests();
 void run_cuda_crba_tests();
 void run_cuda_derivatives_tests();
+void run_cuda_jvp_tests();
 void run_cuda_mimic_tests();
 void run_cuda_model_tests();
 void run_cuda_kinematics_tests();
@@ -38,6 +39,7 @@ int main()
             { "ABA", &run_cuda_aba_tests },
             { "CRBA", &run_cuda_crba_tests },
             { "derivatives", &run_cuda_derivatives_tests },
+            { "JVP", &run_cuda_jvp_tests },
             { "mimic joints", &run_cuda_mimic_tests },
             { "model metadata replication", &run_cuda_model_tests },
             { "kinematics", &run_cuda_kinematics_tests },

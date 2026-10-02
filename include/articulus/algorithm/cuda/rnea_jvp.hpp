@@ -1,0 +1,43 @@
+#pragma once
+
+// clang-format off
+/**
+ * @file rnea_jvp.hpp
+ * @brief CUDA batch forward-mode (Jacobian-vector product) companion to RNEA.
+ *
+ * @details The scalar `articulus::rnea_jvp` (one extra tree pass over `rnea` itself, never
+ * assembling `dtau_dq`/`dtau_dv`) with one thread per robot.
+ * @see articulus::rnea_jvp
+ */
+// clang-format on
+
+#include <articulus/batch/cuda/batch.hpp>
+
+namespace articulus::cuda
+{
+
+    // clang-format off
+    /**
+     * @brief Compute @f$\delta\tau@f$ for every environment in `batch`, given tangent inputs
+     * uploaded via `Batch::upload_dq`/`upload_dv`/`upload_da`
+     * (`Batch::upload_external_force_tangent` optionally).
+     *
+     * Reads uploaded `q`, `v`, `a` (and `dq`/`dv`/`da`), writes the primal `tau` to
+     * `Batch::tau_data` and the tangent to `Batch::rnea_jvp_dtau_device`.
+     *
+     * @layout Coordinate-major, environment-fastest, like `rnea`.
+     * @impl One thread per robot, asynchronous on the batch stream; mimic joints are
+     * supported (projected onto the independent coordinates in the same local-frame pass,
+     * no tree expansion).
+     * @see articulus::rnea_jvp
+     */
+    // clang-format on
+    template <class T> inline void rnea_jvp(const DeviceModel<T>& model, Batch<T>& batch)
+    {
+        rnea_jvp(model, batch, nullptr);
+    }
+
+    extern template void rnea_jvp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    extern template void rnea_jvp<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+
+} // namespace articulus::cuda

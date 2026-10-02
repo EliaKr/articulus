@@ -102,8 +102,7 @@ namespace
                 }
             } else if ((argument == "--threads-per-block" || argument == "--threads")
                 && index + 1 < argc) {
-                options.threads_per_block
-                    = parse_positive(argv[++index], "--threads-per-block");
+                options.threads_per_block = parse_positive(argv[++index], "--threads-per-block");
             } else if (argument == "--simulation-scenario" && index + 1 < argc) {
                 options.simulation_scenario = argv[++index];
                 if (options.simulation_scenario != "all"
@@ -322,6 +321,60 @@ namespace
         batch.download_aba_derivatives(derivative_a, derivative_b, derivative_c);
         checksum = derivative_a.empty() ? 0.0 : derivative_a[0];
         print_result(options.robots, "compute", "ABA-deriv", aba_deriv_compute, checksum);
+
+        // JVP (forward-mode, one tangent direction): a matrix-free alternative to the
+        // dense RNEA-deriv/CRBA/Minv/ABA-deriv rows above plus a matrix-vector product.
+        // aba_jvp() legitimately overwrites a_data() (same as aba() itself) and
+        // rnea_jvp() overwrites tau_data() (same as rnea() itself); re-upload the
+        // original state between them so every call sees the same (q, v, a, tau).
+        const std::size_t nv_count = static_cast<std::size_t>(host_model.nv()) * options.robots;
+        std::vector<T> dq(nv_count), dv(nv_count), da(nv_count), dtau(nv_count);
+        for (std::size_t i = 0; i < nv_count; ++i) {
+            dq[i] = T(0.1) * T(static_cast<int>(i % 7) - 3);
+            dv[i] = T(0.1) * T(static_cast<int>(i % 11) - 5);
+            da[i] = T(0.1) * T(static_cast<int>(i % 13) - 6);
+            dtau[i] = T(0.1) * T(static_cast<int>(i % 9) - 4);
+        }
+        batch.upload_dq(dq);
+        batch.upload_dv(dv);
+        batch.upload_da(da);
+        batch.upload_dtau(dtau);
+
+        const double aba_jvp_compute
+            = time_cuda([&] { articulus::cuda::aba_jvp(device_model, batch); }, options.warmup,
+                options.iterations);
+        std::vector<T> jvp_output(nv_count);
+        batch.download(batch.aba_jvp_dqddot_device(), jvp_output);
+        checksum = jvp_output.empty() ? 0.0 : jvp_output[0];
+        print_result(options.robots, "compute", "ABA-jvp", aba_jvp_compute, checksum);
+
+        batch.upload_state(source);
+        batch.upload_tau(source);
+        const double rnea_jvp_compute
+            = time_cuda([&] { articulus::cuda::rnea_jvp(device_model, batch); }, options.warmup,
+                options.iterations);
+        batch.download(batch.rnea_jvp_dtau_device(), jvp_output);
+        checksum = jvp_output.empty() ? 0.0 : jvp_output[0];
+        print_result(options.robots, "compute", "RNEA-jvp", rnea_jvp_compute, checksum);
+
+        const double crba_jvp_compute
+            = time_cuda([&] { articulus::cuda::crba_jvp(device_model, batch); }, options.warmup,
+                options.iterations);
+        batch.download(batch.crba_jvp_Mx_device(), jvp_output);
+        checksum = jvp_output.empty() ? 0.0 : jvp_output[0];
+        print_result(options.robots, "compute", "CRBA-jvp", crba_jvp_compute, checksum);
+
+        const double minv_jvp_compute
+            = time_cuda([&] { articulus::cuda::mass_matrix_inverse_jvp(device_model, batch); },
+                options.warmup, options.iterations);
+        batch.download(batch.minv_jvp_Mx_device(), jvp_output);
+        checksum = jvp_output.empty() ? 0.0 : jvp_output[0];
+        print_result(options.robots, "compute", "Minv-jvp", minv_jvp_compute, checksum);
+
+        // rnea_jvp() left tau_data() holding its own output; restore the original
+        // state for the measurements below.
+        batch.upload_state(source);
+        batch.upload_tau(source);
 
         const auto body_pose_checksum = [&] {
             return body_poses.empty()
@@ -859,8 +912,7 @@ namespace
                 static_cast<std::size_t>(6) * host_model.num_bodies() * stride);
             for (int body = 0; body < host_model.num_bodies(); ++body) {
                 const auto& force = external_forces[static_cast<std::size_t>(body)];
-                const std::size_t body_offset
-                    = static_cast<std::size_t>(body) * 6 * stride;
+                const std::size_t body_offset = static_cast<std::size_t>(body) * 6 * stride;
                 for (int robot = 0; robot < options.robots; ++robot) {
                     const std::size_t robot_offset = static_cast<std::size_t>(robot);
                     replicated[body_offset + 0 * stride + robot_offset] = T(force.torque.x);

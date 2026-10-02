@@ -202,6 +202,11 @@ namespace articulus
         Vec3<T>* com_subtree_moment_rate { };
         // Time derivative of every cached joint column (same layout as joint_jacobian).
         SpatialMotion<T>* joint_jacobian_rate { };
+        // JVP tangent scratch (see Batch::ensure_jvp_scratch_storage): one spatial
+        // quantity per body, environment-fastest like v/a/f above.
+        SpatialMotion<T>* jvp_tangent_velocity { };
+        SpatialMotion<T>* jvp_tangent_acceleration { };
+        SpatialForce<T>* jvp_tangent_force { };
     };
 
     template <class T> struct BatchWorkspace

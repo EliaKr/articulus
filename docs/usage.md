@@ -387,7 +387,20 @@ articulus::mass_matrix_inverse_jvp(model, workspace, jvp, q, dtau.data(), Minv_x
   external_force_tangents], qddot, dqddot)`, `simd::mass_matrix_inverse_jvp(model,
   workspace, q, x, Mx)`. They take no separate workspace of their own: the tangent scratch
   lives inside `Workspace<T, Width>`, allocated lazily on first use like the Minv/derivative
-  scratch. No CUDA batch backend yet.
+  scratch.
+* All four also have a CUDA batch backend (headers `algorithm/cuda/rnea_jvp.hpp`,
+  `crba_jvp.hpp`, `aba_jvp.hpp`, `mass_matrix_inverse_jvp.hpp`), one thread per robot,
+  mirroring `cuda::aba`'s own `Batch<T>`-only call shape: `cuda::rnea_jvp(model, batch)`,
+  `cuda::crba_jvp(model, batch)`, `cuda::aba_jvp(model, batch)`,
+  `cuda::mass_matrix_inverse_jvp(model, batch)` (each with an optional trailing
+  `cudaStream_t`). Tangent inputs go through `Batch::upload_dq`/`upload_dv`/`upload_da`/
+  `upload_dtau`/`upload_external_force_tangent` and results through
+  `Batch::rnea_jvp_dtau_device`/`crba_jvp_Mx_device`/`aba_jvp_dqddot_device`/
+  `minv_jvp_Mx_device` (or the generic `Batch::download`). `da` doubles as `crba_jvp`'s own
+  input direction `x`, and `dtau` doubles as `mass_matrix_inverse_jvp`'s own `x`, the same
+  role each plays on the scalar/SIMD backends; `aba_jvp`/`rnea_jvp` legitimately overwrite
+  `Batch::a_data`/`tau_data` (same as `aba`/`rnea` themselves), so re-upload the original
+  state between them if both are needed from the same inputs.
 * As with `rnea_derivatives`/`aba_derivatives`, `dq` uses the same right (body-local)
   tangent layout as `v`, so it has length `nv` even when `nq != nv`.
 

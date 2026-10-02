@@ -33,6 +33,17 @@ namespace articulus::cuda::detail
         T* dtau_dq_output { nullptr };
         T* dtau_dv_output { nullptr };
 
+        // JVP (rnea_jvp/crba_jvp/aba_jvp/mass_matrix_inverse_jvp) tangent inputs and
+        // scratch; only set by those kernels. dq_input/dv_input/da_input and
+        // external_force_tangents are batch-layout like v_input/tau_input/external_forces;
+        // dtau_output/ddq_output are batch-layout like tau_output/acceleration_output.
+        const T* dq_input { nullptr };
+        const T* dv_input { nullptr };
+        const T* da_input { nullptr };
+        const T* external_force_tangents { nullptr };
+        T* dtau_output { nullptr };
+        T* ddq_output { nullptr };
+
         __device__ int body_count() const { return model.njoints; }
         __device__ int frame_count() const { return model.nframes; }
         __device__ int velocity_dimension() const { return model.nv; }
@@ -452,12 +463,14 @@ namespace articulus::cuda::detail
                 return SpatialForce<T> { };
             }
             const std::size_t first_component = static_cast<std::size_t>(body) * 6;
-            return { { external_forces[(first_component + 0) * workspace.batch_size + environment],
-                         external_forces[(first_component + 1) * workspace.batch_size + environment],
-                         external_forces[(first_component + 2) * workspace.batch_size + environment] },
+            return {
+                { external_forces[(first_component + 0) * workspace.batch_size + environment],
+                    external_forces[(first_component + 1) * workspace.batch_size + environment],
+                    external_forces[(first_component + 2) * workspace.batch_size + environment] },
                 { external_forces[(first_component + 3) * workspace.batch_size + environment],
                     external_forces[(first_component + 4) * workspace.batch_size + environment],
-                    external_forces[(first_component + 5) * workspace.batch_size + environment] } };
+                    external_forces[(first_component + 5) * workspace.batch_size + environment] }
+            };
         }
 
         // Mimic hooks (see core/rnea.hpp project_mimic_torques).
@@ -542,6 +555,116 @@ namespace articulus::cuda::detail
         {
             return workspace
                 .frame_a[static_cast<std::size_t>(frame) * workspace.batch_size + environment];
+        }
+
+        // rnea_jvp() tangent companions (Batch::ensure_jvp_scratch_storage), one spatial
+        // quantity per body, indexed exactly like velocity()/acceleration()/force() above.
+        __device__ SpatialMotion<T>& tangent_velocity(int body)
+        {
+            return workspace
+                .jvp_tangent_velocity[static_cast<std::size_t>(body) * workspace.batch_size
+                    + environment];
+        }
+
+        __device__ SpatialMotion<T>& tangent_acceleration(int body)
+        {
+            return workspace
+                .jvp_tangent_acceleration[static_cast<std::size_t>(body) * workspace.batch_size
+                    + environment];
+        }
+
+        __device__ SpatialForce<T>& tangent_force(int body)
+        {
+            return workspace.jvp_tangent_force[static_cast<std::size_t>(body) * workspace.batch_size
+                + environment];
+        }
+
+        // joint_motion()'s mimic-aware subspace contraction, reused verbatim for the
+        // tangent inputs (see the scalar context).
+        __device__ SpatialMotion<T> joint_motion_tangent(int body) const
+        {
+            return joint_motion(body, dq_input);
+        }
+
+        __device__ SpatialMotion<T> joint_velocity_tangent(int body) const
+        {
+            return joint_motion(body, dv_input);
+        }
+
+        // nullptr reads as a zero tangent (aba_jvp()/mass_matrix_inverse_jvp() use this:
+        // da = 0 there by construction).
+        __device__ SpatialMotion<T> joint_acceleration_tangent(int body) const
+        {
+            return da_input != nullptr ? joint_motion(body, da_input) : SpatialMotion<T> { };
+        }
+
+        __device__ SpatialForce<T> external_force_tangent(int body) const
+        {
+            if (external_force_tangents == nullptr) {
+                return SpatialForce<T> { };
+            }
+            const std::size_t first_component = static_cast<std::size_t>(body) * 6;
+            return { { external_force_tangents[(first_component + 0) * workspace.batch_size
+                           + environment],
+                         external_force_tangents[(first_component + 1) * workspace.batch_size
+                             + environment],
+                         external_force_tangents[(first_component + 2) * workspace.batch_size
+                             + environment] },
+                { external_force_tangents[(first_component + 3) * workspace.batch_size
+                      + environment],
+                    external_force_tangents[(first_component + 4) * workspace.batch_size
+                        + environment],
+                    external_force_tangents[(first_component + 5) * workspace.batch_size
+                        + environment] } };
+        }
+
+        __device__ void store_torque_tangent(int body, int column, T value)
+        {
+            dtau_output[(model.v_index[body] + column) * workspace.batch_size + environment]
+                = value;
+        }
+
+        // Mimic hook, mirroring accumulate_mimic_torque() above: the tangent of the
+        // generalized force on an independent coordinate is its own joint force
+        // tangent plus multiplier * (s_m . tangent_force_m) of each mimic body it
+        // drives (see algorithm_core::project_mimic_torques_jvp).
+        __device__ void accumulate_mimic_torque_tangent(int index)
+        {
+            const int body = model.mimic_bodies[index];
+            dtau_output[model.v_index[model.mimic_source[body]] * workspace.batch_size
+                + environment] += model.mimic_multiplier[body]
+                * articulus::detail::algorithm_core::motion_force_dot(
+                    model.joint_subspaces[body * 6], tangent_force(body));
+        }
+
+        // aba_jvp()'s matrix-free mass solve reads its residual r = dtau - g back out
+        // of dtau_output, which rnea_jvp's tangent pass left holding g and the
+        // *_jvp_tangent() entry point then overwrites in place with r (see the scalar
+        // context).
+        __device__ T residual_component(int body, int column) const
+        {
+            return dtau_output[(model.v_index[body] + column) * workspace.batch_size + environment];
+        }
+
+        __device__ void store_ddq(int body, int column, T value)
+        {
+            const int vi = model.v_index[body];
+            if (vi >= 0) {
+                ddq_output[(vi + column) * workspace.batch_size + environment] = value;
+            }
+        }
+
+        // A kernel cannot throw: like handle_aba_failure(), but for a caller-given
+        // nv-length batch buffer (aba_jvp()/mass_matrix_inverse_jvp()'s own dqddot/Mx
+        // output) instead of acceleration_output -- that buffer is poisoned already by
+        // the time the JVP's own matrix-free solve runs, but the JVP answer computed
+        // from it needs its own, separate poisoning pass over its own buffer.
+        __device__ void poison(T* buffer) const
+        {
+            const T nan = std::numeric_limits<T>::quiet_NaN();
+            for (int dof = 0; dof < model.nv; ++dof) {
+                buffer[static_cast<std::size_t>(dof) * workspace.batch_size + environment] = nan;
+            }
         }
     };
 

@@ -283,6 +283,7 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/derivatives.cu
         src/cuda/jacobian.cu
         src/cuda/jacobian_time_derivative.cu
+        src/cuda/jvp.cu
         src/cuda/kinematics.cu
         src/cuda/rnea.cu
     )
@@ -550,6 +551,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/cuda/aba_tests.cu
             tests/cuda/crba_tests.cu
             tests/cuda/derivatives_tests.cu
+            tests/cuda/jvp_tests.cu
             tests/cuda/mimic_tests.cu
             tests/cuda/model_tests.cu
             tests/cuda/kinematics_tests.cu

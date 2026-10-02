@@ -1,0 +1,387 @@
+#include <articulus/algorithm/cuda/aba_jvp.hpp>
+#include <articulus/algorithm/cuda/crba_jvp.hpp>
+#include <articulus/algorithm/cuda/mass_matrix_inverse_jvp.hpp>
+#include <articulus/algorithm/cuda/rnea_jvp.hpp>
+
+#include <articulus/algorithm/detail/core/aba_jvp.hpp>
+#include <articulus/algorithm/detail/core/aba_jvp_mimic.hpp>
+#include <articulus/algorithm/detail/core/crba_jvp.hpp>
+#include <articulus/algorithm/detail/core/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/detail/core/rnea_jvp.hpp>
+
+#include "detail/dynamics_context.hpp"
+#include "detail/kinematics_context.hpp"
+#include "detail/launch.hpp"
+
+namespace articulus::cuda
+{
+    namespace
+    {
+
+        template <class T> __device__ SpatialMotion<T> root_acceleration(const ModelView<T>& model)
+        {
+            return SpatialMotion<T> { { },
+                { -model.gravity.x, -model.gravity.y, -model.gravity.z } };
+        }
+
+        // rnea_jvp(): one forward+backward tree pass on top of rnea() itself, in each
+        // thread's own local frame (see detail/core/rnea_jvp.hpp). Mimic gets a separate
+        // kernel so the plain kernel keeps its register budget (mirrors aba_kernel/
+        // aba_mimic_kernel).
+        template <class T>
+        __global__ void rnea_jvp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
+            const T* q, const T* v, const T* a, const T* dq, const T* dv, const T* da,
+            const T* external_forces, const T* external_force_tangents, T* tau, T* dtau)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, false> context { model, workspace, v, a, env,
+                external_forces, tau };
+            context.dq_input = dq;
+            context.dv_input = dv;
+            context.da_input = da;
+            context.external_force_tangents = external_force_tangents;
+            context.dtau_output = dtau;
+            articulus::detail::algorithm_core::rnea_jvp(context, root_acceleration(model));
+        }
+
+        template <class T>
+        __global__ void rnea_jvp_mimic_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
+            const T* q, const T* v, const T* a, const T* dq, const T* dv, const T* da,
+            const T* external_forces, const T* external_force_tangents, T* tau, T* dtau)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            detail::KinematicsContext<T, true> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, true> context { model, workspace, v, a, env, external_forces,
+                tau };
+            context.dq_input = dq;
+            context.dv_input = dv;
+            context.da_input = da;
+            context.external_force_tangents = external_force_tangents;
+            context.dtau_output = dtau;
+            articulus::detail::algorithm_core::rnea_jvp(context, root_acceleration(model));
+        }
+
+        // crba_jvp(): M(q) . x directly (see detail/core/crba_jvp.hpp), position-only.
+        // Stays in each body's own local frame -- unlike crba() itself, no tree expansion
+        // is needed for a mimic model (project_mimic_mass_matrix_vector_product mirrors
+        // rnea_jvp's own mimic projection).
+        template <class T>
+        __global__ void crba_jvp_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* x, T* Mx)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, false> context { model, workspace, nullptr, nullptr, env,
+                nullptr, nullptr, nullptr, nullptr };
+            context.da_input = x;
+            context.dtau_output = Mx;
+            articulus::detail::algorithm_core::mass_matrix_vector_product(context);
+        }
+
+        template <class T>
+        __global__ void crba_jvp_mimic_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* x, T* Mx)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            detail::KinematicsContext<T, true> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, true> context { model, workspace, nullptr, nullptr, env,
+                nullptr, nullptr, nullptr, nullptr };
+            context.da_input = x;
+            context.dtau_output = Mx;
+            articulus::detail::algorithm_core::mass_matrix_vector_product(context);
+        }
+
+        // aba_jvp(): one rnea_jvp-style tangent pass at the ABA-consistent acceleration,
+        // plus a matrix-free M(q)^-1 application reusing aba()'s own cached U/D-factor --
+        // all in the same kernel invocation as the primal aba() pass (see
+        // detail/core/aba_jvp.hpp). Unlike the scalar backend (which throws on failure
+        // and never reaches the JVP phase) or SIMD (which records a per-lane mask), this
+        // thread's primal backward_aba() result is captured directly: on failure,
+        // handle_aba_failure() has already poisoned qddot (so the JVP phase computes a
+        // tangent of already-NaN data, which is still explicitly re-poisoned below rather
+        // than relying on that propagation, since forward_aba() having been skipped
+        // leaves some primal workspace entries at whatever was there before this call).
+        template <class T>
+        __global__ void aba_jvp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
+            const T* q, const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
+            const T* external_forces, const T* external_force_tangents, T* qddot, T* dqddot)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, false> context { model, workspace, v, nullptr, env,
+                external_forces, nullptr, tau, qddot };
+            articulus::detail::algorithm_core::forward_velocities(context);
+            articulus::detail::algorithm_core::initialize_aba(context);
+            const bool ok = articulus::detail::algorithm_core::backward_aba(context);
+            if (!ok) {
+                context.handle_aba_failure(0);
+            } else {
+                articulus::detail::algorithm_core::forward_aba(context, root_acceleration(model));
+            }
+            context.finish_aba();
+
+            context.a_input = qddot;
+            context.dq_input = dq;
+            context.dv_input = dv;
+            context.da_input = nullptr;
+            context.external_force_tangents = external_force_tangents;
+            // Scratch for aba_jvp_tangent()'s own RNEA force recompute
+            // (initialize_rnea_forces/propagate_rnea_forces): its tau_output is
+            // discarded, only force(body) is read back.
+            context.tau_output = dqddot;
+            context.dtau_output = dqddot;
+            context.ddq_output = dqddot;
+            context.tau_input = dtau;
+            articulus::detail::algorithm_core::aba_jvp_tangent(context);
+            if (!ok) {
+                context.poison(dqddot);
+            }
+        }
+
+        template <class T>
+        __global__ void aba_jvp_mimic_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
+            const T* q, const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
+            const T* external_forces, const T* external_force_tangents, T* qddot, T* dqddot)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            detail::KinematicsContext<T, true> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, true> context { model, workspace, v, nullptr, env,
+                external_forces, nullptr, tau, qddot };
+            articulus::detail::algorithm_core::forward_velocities(context);
+            articulus::detail::algorithm_core::initialize_aba(context);
+            articulus::detail::algorithm_core::initialize_mimic_clusters(context);
+            const bool ok
+                = articulus::detail::algorithm_core::backward_aba_clustered<true>(context);
+            if (!ok) {
+                context.handle_aba_failure(0);
+            } else {
+                articulus::detail::algorithm_core::forward_aba_clustered(
+                    context, root_acceleration(model));
+            }
+            context.finish_aba();
+
+            context.a_input = qddot;
+            context.dq_input = dq;
+            context.dv_input = dv;
+            context.da_input = nullptr;
+            context.external_force_tangents = external_force_tangents;
+            context.tau_output = dqddot;
+            context.dtau_output = dqddot;
+            context.ddq_output = dqddot;
+            context.tau_input = dtau;
+            articulus::detail::algorithm_core::aba_jvp_tangent_clustered(context);
+            if (!ok) {
+                context.poison(dqddot);
+            }
+        }
+
+        // mass_matrix_inverse_jvp(): M(q)^-1 . x, via aba_jvp's own matrix-free solve
+        // against the position-only articulated-inertia factorization
+        // mass_matrix_inverse() itself builds, with dq = dv = 0 so no primal aba()/rnea()
+        // pass runs at all (see detail/core/{mass_matrix_inverse,aba_jvp}.hpp).
+        template <class T>
+        __global__ void mass_matrix_inverse_jvp_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* x, T* Mx)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, false> context { model, workspace, nullptr, nullptr, env,
+                nullptr, nullptr, nullptr, nullptr };
+            articulus::detail::algorithm_core::initialize_aba_position_only(context);
+            const bool ok = articulus::detail::algorithm_core::backward_aba_position_only(context);
+
+            // The residual that aba_jvp's solve would eliminate, dtau - g, is exactly x
+            // here (dq = dv = 0 makes g identically zero): copy it into Mx and alias
+            // dtau_output/ddq_output to the same buffer (every later write only follows
+            // reads already done with it, the same "answer buffer doubles as scratch"
+            // trick the scalar/SIMD backends use).
+            const int nv = model.nv;
+            for (int dof = 0; dof < nv; ++dof) {
+                Mx[static_cast<std::size_t>(dof) * workspace.batch_size + env]
+                    = x[static_cast<std::size_t>(dof) * workspace.batch_size + env];
+            }
+            context.dtau_output = Mx;
+            context.ddq_output = Mx;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.tangent_force(body) = SpatialForce<T> { };
+            }
+            articulus::detail::algorithm_core::solve_mass_from_aba_factors(context);
+            if (!ok) {
+                context.poison(Mx);
+            }
+        }
+
+        template <class T>
+        __global__ void mass_matrix_inverse_jvp_mimic_kernel(
+            ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* x, T* Mx)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            detail::KinematicsContext<T, true> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, true> context { model, workspace, nullptr, nullptr, env,
+                nullptr, nullptr, nullptr, nullptr };
+            articulus::detail::algorithm_core::initialize_aba_position_only(context);
+            articulus::detail::algorithm_core::initialize_mimic_clusters(context);
+            const bool ok
+                = articulus::detail::algorithm_core::backward_aba_clustered<false>(context);
+
+            const int nv = model.nv;
+            for (int dof = 0; dof < nv; ++dof) {
+                Mx[static_cast<std::size_t>(dof) * workspace.batch_size + env]
+                    = x[static_cast<std::size_t>(dof) * workspace.batch_size + env];
+            }
+            context.dtau_output = Mx;
+            context.ddq_output = Mx;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.tangent_force(body) = SpatialForce<T> { };
+            }
+            articulus::detail::algorithm_core::solve_mass_clustered_from_aba_factors(context);
+            if (!ok) {
+                context.poison(Mx);
+            }
+        }
+
+    } // namespace
+
+    template <class T>
+    void rnea_jvp(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        batch.ensure_jvp_scratch_storage();
+        const bool mimic = model.view().nmimic > 0;
+        const auto kernel = mimic ? rnea_jvp_mimic_kernel<T> : rnea_jvp_kernel<T>;
+        detail::launch_kernel(batch, kernel, batch.automatic_rnea_jvp_threads_, stream,
+            "RNEA-JVP kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
+            batch.v_data(), batch.a_data(), batch.dq_data(), batch.dv_data(), batch.da_data(),
+            batch.external_forces_device(), batch.external_force_tangent_device(), batch.tau_data(),
+            batch.rnea_jvp_dtau_device());
+        batch.invalidate_computed_state();
+    }
+
+    template <class T>
+    void crba_jvp(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        batch.ensure_jvp_scratch_storage();
+        const bool mimic = model.view().nmimic > 0;
+        const auto kernel = mimic ? crba_jvp_mimic_kernel<T> : crba_jvp_kernel<T>;
+        detail::launch_kernel(batch, kernel, batch.automatic_crba_jvp_threads_, stream,
+            "CRBA-JVP kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
+            batch.da_data(), batch.crba_jvp_Mx_device());
+    }
+
+    template <class T>
+    void aba_jvp(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        batch.ensure_jvp_scratch_storage();
+        const bool mimic = model.view().nmimic > 0;
+        if (mimic) {
+            batch.ensure_mimic_cluster_storage();
+        }
+        const auto kernel = mimic ? aba_jvp_mimic_kernel<T> : aba_jvp_kernel<T>;
+        detail::launch_kernel(batch, kernel, batch.automatic_aba_jvp_threads_, stream,
+            "ABA-JVP kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
+            batch.v_data(), batch.tau_data(), batch.dq_data(), batch.dv_data(), batch.dtau_data(),
+            batch.external_forces_device(), batch.external_force_tangent_device(), batch.a_data(),
+            batch.aba_jvp_dqddot_device());
+        batch.invalidate_computed_state();
+        batch.mark_generalized_accelerations();
+    }
+
+    template <class T>
+    void mass_matrix_inverse_jvp(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        batch.ensure_jvp_scratch_storage();
+        const bool mimic = model.view().nmimic > 0;
+        if (mimic) {
+            batch.ensure_mimic_cluster_storage();
+        }
+        const auto kernel
+            = mimic ? mass_matrix_inverse_jvp_mimic_kernel<T> : mass_matrix_inverse_jvp_kernel<T>;
+        detail::launch_kernel(batch, kernel, batch.automatic_mass_matrix_inverse_jvp_threads_,
+            stream, "Minv-JVP kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
+            batch.dtau_data(), batch.minv_jvp_Mx_device());
+    }
+
+    template void rnea_jvp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    template void rnea_jvp<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    template void crba_jvp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    template void crba_jvp<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    template void aba_jvp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    template void aba_jvp<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    template void mass_matrix_inverse_jvp<float>(
+        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    template void mass_matrix_inverse_jvp<double>(
+        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+
+} // namespace articulus::cuda
