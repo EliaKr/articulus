@@ -48,6 +48,18 @@ namespace articulus::simd::detail
         T* ddq_output { nullptr };
         typename Workspace<T, Width>::JvpStorage* jvp_storage { nullptr };
 
+        // VJP (rnea_vjp/aba_vjp) scratch and cotangent inputs; only set by those
+        // algorithms. tau_bar_input/acceleration_bar_input are batch-layout like
+        // tau_input/a_input; q_bar_output/v_bar_output/a_bar_output are batch-layout
+        // like tau_output and must be zero-initialized by the caller (every stage
+        // accumulates onto them with +=).
+        const T* tau_bar_input { nullptr };
+        const T* acceleration_bar_input { nullptr };
+        T* q_bar_output { nullptr };
+        T* v_bar_output { nullptr };
+        T* a_bar_output { nullptr };
+        typename Workspace<T, Width>::VjpStorage* vjp_storage { nullptr };
+
         int body_count() const { return model.num_bodies(); }
         int frame_count() const { return model.num_frames(); }
         int velocity_dimension() const { return model.nv(); }
@@ -730,6 +742,133 @@ namespace articulus::simd::detail
                 store_coordinate<T, Width>(
                     select(aba_failed, nan, value), buffer, dof, workspace.batch_size(), base);
             }
+        }
+
+        // rnea_vjp()/aba_vjp() reverse-mode accessors (Workspace::VjpStorage), one
+        // spatial quantity per body per worker slot, exactly like tangent_velocity()/
+        // tangent_acceleration()/tangent_force() above. A mimic body has no
+        // independent coordinate of its own, so every configuration/velocity/
+        // acceleration cotangent it would otherwise write to its own column instead
+        // scales by its multiplier and lands on its source's column (the adjoint of
+        // q_mimic = multiplier * q_source + offset); `column` is always 0 for a mimic
+        // body (mimic joints are always scalar).
+        SpatialForce<value_type>& velocity_cotangent(int body)
+        {
+            return vjp_storage
+                ->velocity_cotangent[static_cast<std::size_t>(slot) * model.num_bodies() + body];
+        }
+
+        SpatialForce<value_type>& acceleration_cotangent(int body)
+        {
+            return vjp_storage
+                ->acceleration_cotangent[static_cast<std::size_t>(slot) * model.num_bodies()
+                    + body];
+        }
+
+        motion_type& force_cotangent(int body)
+        {
+            return vjp_storage
+                ->force_cotangent[static_cast<std::size_t>(slot) * model.num_bodies() + body];
+        }
+
+        value_type tau_bar(int body, int column) const
+        {
+            return load_coordinate<T, Width>(tau_bar_input, model.v_index()[body] + column,
+                workspace.batch_size(), packed_robot * Width);
+        }
+
+        // aba_vjp() only: the cotangent on aba()'s own output qddot.
+        value_type acceleration_bar(int body, int column) const
+        {
+            return load_coordinate<T, Width>(acceleration_bar_input, model.v_index()[body] + column,
+                workspace.batch_size(), packed_robot * Width);
+        }
+
+        // The number of columns the reverse traversal's cross-product
+        // (configuration-dependence) terms iterate over at `body`: 1 for a mimic body
+        // (it still has one real scalar joint, just no independent slot),
+        // joint_dimension(body) otherwise.
+        int vjp_dimension(int body) const
+        {
+            if constexpr (HasMimic) {
+                if (model.mimic_source()[body] >= 0) {
+                    return 1;
+                }
+            }
+            return joint_dimension(body);
+        }
+
+        void accumulate_coordinate_cotangent(
+            T* output, int body, int column, value_type value) const
+        {
+            const int batch_size = workspace.batch_size();
+            const int base = packed_robot * Width;
+            if constexpr (HasMimic) {
+                const int source = model.mimic_source()[body];
+                if (source >= 0) {
+                    const int vi = model.v_index()[source];
+                    const value_type scaled = value_type(model.mimic_multiplier()[body]) * value;
+                    store_coordinate<T, Width>(
+                        load_coordinate<T, Width>(output, vi, batch_size, base) + scaled, output,
+                        vi, batch_size, base);
+                    return;
+                }
+            }
+            const int vi = model.v_index()[body] + column;
+            store_coordinate<T, Width>(
+                load_coordinate<T, Width>(output, vi, batch_size, base) + value, output, vi,
+                batch_size, base);
+        }
+
+        void accumulate_q_bar(int body, int column, value_type value) const
+        {
+            accumulate_coordinate_cotangent(q_bar_output, body, column, value);
+        }
+
+        void accumulate_v_bar(int body, int column, value_type value) const
+        {
+            accumulate_coordinate_cotangent(v_bar_output, body, column, value);
+        }
+
+        void accumulate_a_bar(int body, int column, value_type value) const
+        {
+            accumulate_coordinate_cotangent(a_bar_output, body, column, value);
+        }
+
+        // aba_vjp() only: negates an already-accumulated q_bar_output/v_bar_output
+        // entry in place (see detail/core/aba_vjp.hpp). Only ever called for an
+        // ordinary (non-mimic) body/column, so a direct coordinate load/store is
+        // safe here (same convention as store_torque()/store_coordinate() above:
+        // this is a batch-layout buffer, never raw-indexed by a packed value_type).
+        void negate_q_bar(int body, int column) const
+        {
+            const int vi = model.v_index()[body] + column;
+            const int batch_size = workspace.batch_size();
+            const int base = packed_robot * Width;
+            store_coordinate<T, Width>(
+                -load_coordinate<T, Width>(q_bar_output, vi, batch_size, base), q_bar_output, vi,
+                batch_size, base);
+        }
+
+        void negate_v_bar(int body, int column) const
+        {
+            const int vi = model.v_index()[body] + column;
+            const int batch_size = workspace.batch_size();
+            const int base = packed_robot * Width;
+            store_coordinate<T, Width>(
+                -load_coordinate<T, Width>(v_bar_output, vi, batch_size, base), v_bar_output, vi,
+                batch_size, base);
+        }
+
+        // Seeds a mimic body's own force_cotangent from its source's tau_bar (the
+        // reverse of accumulate_mimic_torque's tau_output[source] += multiplier *
+        // S_m . f_m): run once, before the main reverse pass, so the mimic body's own
+        // seed is present when the main pass reaches it.
+        void expand_mimic_force_cotangent(int index)
+        {
+            const auto& mimic = model.mimic_joints()[index];
+            force_cotangent(mimic.body) += workspace.joint_subspace_data(mimic.body)[0]
+                * (value_type(mimic.multiplier) * tau_bar(mimic.source_body, 0));
         }
     };
 

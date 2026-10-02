@@ -287,6 +287,44 @@ namespace articulus::simd
             return jvp_storage_;
         }
 
+        // Scratch for the reverse-mode (VJP) algorithms (rnea_vjp, aba_vjp), allocated
+        // on the first call that needs it. velocity_cotangent/acceleration_cotangent
+        // are force-typed (cotangents of SpatialMotion primal quantities);
+        // force_cotangent is motion-typed (cotangent of a SpatialForce primal
+        // quantity) -- see detail/core/rnea_vjp.hpp. aba_vjp()'s matrix-free mass
+        // solve reuses JvpStorage::tangent_force/tangent_acceleration (the same
+        // scratch role aba_jvp()'s identical solve already plays them), not a
+        // separate buffer here. discard is aba_vjp()-only: a real (not aliased)
+        // batch-layout nv-length sink for rnea_vjp_reverse()'s own a_bar output,
+        // which has no meaning for aba_vjp (see detail/core/aba_vjp.hpp) -- it must
+        // not alias tau_bar's own output buffer, since accumulate_a_bar() does a
+        // read-modify-write that would otherwise corrupt the mass solve's result
+        // still sitting in that buffer.
+        struct VjpStorage
+        {
+            std::vector<SpatialForce<pack_type>> velocity_cotangent;
+            std::vector<SpatialForce<pack_type>> acceleration_cotangent;
+            std::vector<SpatialMotion<pack_type>> force_cotangent;
+            std::vector<T> discard;
+            bool ready { false };
+        };
+
+        // Not thread-safe: call before parallel_for.
+        VjpStorage& vjp_storage()
+        {
+            if (!vjp_storage_.ready) {
+                const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
+                const std::size_t packed = static_cast<std::size_t>(thread_pool_.thread_count());
+                vjp_storage_.velocity_cotangent.resize(bodies * packed);
+                vjp_storage_.acceleration_cotangent.resize(bodies * packed);
+                vjp_storage_.force_cotangent.resize(bodies * packed);
+                vjp_storage_.discard.resize(static_cast<std::size_t>(model_->nv())
+                    * static_cast<std::size_t>(batch_size()));
+                vjp_storage_.ready = true;
+            }
+            return vjp_storage_;
+        }
+
         // Not thread-safe: call before parallel_for.
         DerivativeStorage& minv_storage()
         {
@@ -981,6 +1019,7 @@ namespace articulus::simd
         std::vector<packed_transform_type> world_transform_;
         DerivativeStorage derivative_storage_;
         JvpStorage jvp_storage_;
+        VjpStorage vjp_storage_;
         std::vector<SpatialMotion<pack_type>> world_subspace_;
         std::vector<SpatialForce<pack_type>> articulated_U_;
         std::vector<SpatialForce<pack_type>> articulated_bias_;

@@ -732,6 +732,21 @@ namespace articulus::detail
             accumulate_coordinate_cotangent(a_bar_output, body, column, value);
         }
 
+        // aba_vjp() only: negates an already-accumulated q_bar_output/v_bar_output
+        // entry in place (see detail/core/aba_vjp.hpp). Only ever called for an
+        // ordinary (non-mimic) body/column, so a direct index is safe here.
+        ARTICULUS_HD void negate_q_bar(int body, int column)
+        {
+            const int vi = model.v_index[body] + column;
+            q_bar_output[vi] = -q_bar_output[vi];
+        }
+
+        ARTICULUS_HD void negate_v_bar(int body, int column)
+        {
+            const int vi = model.v_index[body] + column;
+            v_bar_output[vi] = -v_bar_output[vi];
+        }
+
         // Seeds a mimic body's own force_cotangent from its source's tau_bar
         // (the reverse of accumulate_mimic_torque's tau_output[source] +=
         // multiplier * S_m . f_m): run once, before the main reverse pass, so

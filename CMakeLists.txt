@@ -497,6 +497,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/crba_tests.cpp
             tests/simd/derivatives_tests.cpp
             tests/simd/jvp_tests.cpp
+            tests/simd/vjp_tests.cpp
             tests/simd/mimic_tests.cpp
             tests/simd/batch_tests.cpp
             tests/simd/batch_size_tests.cpp

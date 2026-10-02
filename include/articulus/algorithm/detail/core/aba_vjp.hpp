@@ -69,9 +69,8 @@ namespace articulus::detail::algorithm_core
         for (int body = 0; body < context.body_count(); ++body) {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
-                const int vi = context.velocity_index(body);
-                context.q_bar_output[vi + column] = -context.q_bar_output[vi + column];
-                context.v_bar_output[vi + column] = -context.v_bar_output[vi + column];
+                context.negate_q_bar(body, column);
+                context.negate_v_bar(body, column);
             }
         }
     }
