@@ -371,8 +371,48 @@ namespace
         checksum = jvp_output.empty() ? 0.0 : jvp_output[0];
         print_result(options.robots, "compute", "Minv-jvp", minv_jvp_compute, checksum);
 
-        // rnea_jvp() left tau_data() holding its own output; restore the original
-        // state for the measurements below.
+        // VJP (reverse-mode, one cotangent direction): a matrix-free alternative to the
+        // dense ABA-deriv/RNEA-deriv+CRBA rows above plus a (transposed) matrix-vector
+        // product. aba_vjp() legitimately overwrites a_data() (same as aba() itself) and
+        // rnea_vjp() overwrites tau_data() (same as rnea() itself); re-upload the original
+        // state between them, same convention as the JVP rows above. The speed-up ratios
+        // compare against the dense assembly time alone (this file does not run a device
+        // matvec step, unlike the scalar/SIMD benchmark's full+matvec^T rows), so they are
+        // a lower bound on the true speed-up once a matvec is included.
+        batch.upload_state(source);
+        batch.upload_tau(source);
+        std::vector<T> tau_bar(nv_count), a_bar(nv_count);
+        for (std::size_t i = 0; i < nv_count; ++i) {
+            tau_bar[i] = T(0.1) * T(static_cast<int>(i % 10) - 4);
+            a_bar[i] = T(0.1) * T(static_cast<int>(i % 12) - 5);
+        }
+        batch.upload_tau_bar(tau_bar);
+        batch.upload_a_bar(a_bar);
+
+        const double aba_vjp_compute
+            = time_cuda([&] { articulus::cuda::aba_vjp(device_model, batch); }, options.warmup,
+                options.iterations);
+        std::vector<T> vjp_output(nv_count);
+        batch.download(batch.aba_vjp_q_bar_device(), vjp_output);
+        checksum = vjp_output.empty() ? 0.0 : vjp_output[0];
+        print_result(options.robots, "compute", "ABA-vjp", aba_vjp_compute, checksum);
+        std::cout << "  speed-up (ABA-deriv / aba_vjp) = " << std::fixed << std::setprecision(2)
+                  << aba_deriv_compute / aba_vjp_compute << "x\n";
+
+        batch.upload_state(source);
+        batch.upload_tau(source);
+        const double rnea_vjp_compute
+            = time_cuda([&] { articulus::cuda::rnea_vjp(device_model, batch); }, options.warmup,
+                options.iterations);
+        batch.download(batch.rnea_vjp_q_bar_device(), vjp_output);
+        checksum = vjp_output.empty() ? 0.0 : vjp_output[0];
+        print_result(options.robots, "compute", "RNEA-vjp", rnea_vjp_compute, checksum);
+        std::cout << "  speed-up ((RNEA-deriv+CRBA) / rnea_vjp) = " << std::fixed
+                  << std::setprecision(2) << (rnea_deriv_compute + crba_compute) / rnea_vjp_compute
+                  << "x\n";
+
+        // rnea_jvp()/rnea_vjp() left tau_data() holding their own output; restore the
+        // original state for the measurements below.
         batch.upload_state(source);
         batch.upload_tau(source);
 
