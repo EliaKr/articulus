@@ -123,6 +123,28 @@ namespace articulus::detail
         const SpatialForce<T>* external_force_tangents { nullptr };
         T* dtau_output { nullptr };
 
+        // rnea_vjp()/aba_vjp() scratch (VjpWorkspace): reverse-mode (VJP)
+        // cotangent companions, one spatial quantity per body, set only by
+        // rnea_vjp()/aba_vjp(). velocity_cotangent/acceleration_cotangent are
+        // SpatialForce-typed (the cotangent of a SpatialMotion primal
+        // quantity); force_cotangent is SpatialMotion-typed (the cotangent of
+        // a SpatialForce primal quantity) -- see detail/core/rnea_vjp.hpp.
+        // tau_bar_input is nv-length, same convention as tau_input; q_bar_
+        // output/v_bar_output/a_bar_output are nv-length outputs the caller
+        // must zero-initialize (every stage accumulates onto them with +=).
+        const T* tau_bar_input { nullptr };
+        // aba_vjp() only: the cotangent on aba()'s own output qddot (the
+        // "a_bar" ABA takes as an argument, as opposed to q_bar_output/
+        // v_bar_output/a_bar_output above, which are rnea_vjp()'s own
+        // outputs reused internally by aba_vjp_reverse()).
+        const T* acceleration_bar_input { nullptr };
+        SpatialForce<T>* velocity_cotangent_data { nullptr };
+        SpatialForce<T>* acceleration_cotangent_data { nullptr };
+        SpatialMotion<T>* force_cotangent_data { nullptr };
+        T* q_bar_output { nullptr };
+        T* v_bar_output { nullptr };
+        T* a_bar_output { nullptr };
+
         // aba_jvp() scratch: the matrix-free M(q)^{-1} r solve's own output
         // (the final JVP ddq), set only by aba_jvp(). Its inputs reuse other
         // scratch that is free by the time the solve runs: the residual r
@@ -635,6 +657,91 @@ namespace articulus::detail
             dtau_output[model.v_index[model.mimic_source[body]]] += model.mimic_multiplier[body]
                 * algorithm_core::motion_force_dot(
                     model.joint_subspaces[body * 6], tangent_force_data[body]);
+        }
+
+        // rnea_vjp()/aba_vjp() reverse-mode accessors. A mimic body has no
+        // independent coordinate of its own, so every configuration/velocity/
+        // acceleration cotangent it would otherwise write to its own column
+        // instead scales by its multiplier and lands on its source's column
+        // (the adjoint of q_mimic = multiplier * q_source + offset); `column`
+        // is always 0 for a mimic body (mimic joints are always scalar).
+        ARTICULUS_HD SpatialMotion<T>& force_cotangent(int body)
+        {
+            return force_cotangent_data[body];
+        }
+
+        ARTICULUS_HD SpatialForce<T>& velocity_cotangent(int body)
+        {
+            return velocity_cotangent_data[body];
+        }
+
+        ARTICULUS_HD SpatialForce<T>& acceleration_cotangent(int body)
+        {
+            return acceleration_cotangent_data[body];
+        }
+
+        ARTICULUS_HD T tau_bar(int body, int column) const
+        {
+            return tau_bar_input[model.v_index[body] + column];
+        }
+
+        ARTICULUS_HD T acceleration_bar(int body, int column) const
+        {
+            return acceleration_bar_input[model.v_index[body] + column];
+        }
+
+        // The number of columns the reverse traversal's cross-product
+        // (configuration-dependence) terms iterate over at `body`: 1 for a
+        // mimic body (it still has one real scalar joint, just no
+        // independent slot), joint_dimension(body) otherwise.
+        ARTICULUS_HD int vjp_dimension(int body) const
+        {
+            if constexpr (HasMimic) {
+                if (is_mimic(model, body)) {
+                    return 1;
+                }
+            }
+            return joint_dimension(body);
+        }
+
+        ARTICULUS_HD void accumulate_coordinate_cotangent(
+            T* output, int body, int column, T value) const
+        {
+            if constexpr (HasMimic) {
+                if (is_mimic(model, body)) {
+                    output[model.v_index[model.mimic_source[body]]]
+                        += model.mimic_multiplier[body] * value;
+                    return;
+                }
+            }
+            output[model.v_index[body] + column] += value;
+        }
+
+        ARTICULUS_HD void accumulate_q_bar(int body, int column, T value)
+        {
+            accumulate_coordinate_cotangent(q_bar_output, body, column, value);
+        }
+
+        ARTICULUS_HD void accumulate_v_bar(int body, int column, T value)
+        {
+            accumulate_coordinate_cotangent(v_bar_output, body, column, value);
+        }
+
+        ARTICULUS_HD void accumulate_a_bar(int body, int column, T value)
+        {
+            accumulate_coordinate_cotangent(a_bar_output, body, column, value);
+        }
+
+        // Seeds a mimic body's own force_cotangent from its source's tau_bar
+        // (the reverse of accumulate_mimic_torque's tau_output[source] +=
+        // multiplier * S_m . f_m): run once, before the main reverse pass, so
+        // the mimic body's own seed is present when the main pass reaches it.
+        ARTICULUS_HD void expand_mimic_force_cotangent(int index)
+        {
+            const int body = model.mimic_bodies[index];
+            const int source_vi = model.v_index[model.mimic_source[body]];
+            force_cotangent_data[body] += model.joint_subspaces[body * 6]
+                * (model.mimic_multiplier[body] * tau_bar_input[source_vi]);
         }
 
         ARTICULUS_HD SpatialTransform<T> frame_transform(int frame) const
