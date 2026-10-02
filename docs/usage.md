@@ -370,6 +370,29 @@ articulus::aba_jvp(model, workspace, jvp, q, v, tau_input, dq, dv, dtau,
 * As with `rnea_derivatives`/`aba_derivatives`, `dq` uses the same right (body-local)
   tangent layout as `v`, so it has length `nv` even when `nq != nv`.
 
+#### Derivatives with respect to external forces
+
+`rnea_derivatives`/`aba_derivatives` hold `external_forces` fixed and return no
+`dtau_dexternal`/`ddq_dexternal`, and there is no dedicated function for either: that
+derivative is not a new thing to differentiate, it is already exactly the (transposed) body
+Jacobian. By virtual work, $\partial\tau/\partial F_{\mathrm{ext},B}=J_B(q)^{\mathsf T}$ (the
+body Jacobian of `jacobian.hpp`, transposed) and
+$\partial\ddot q/\partial F_{\mathrm{ext},B}=M(q)^{-1}J_B(q)^{\mathsf T}$, so a dedicated
+function would only ever be a thin wrapper composing `jacobian`/`mass_matrix_inverse`
+calls that already exist — not a new RNEA/ABA-style recursion.
+
+Composing those two dense primitives is also not the cheapest way to get it. `rnea_jvp`/
+`aba_jvp` already accept an `external_force_tangent` array for exactly this: a single
+directional derivative in `O(N_b)`, with no `J_B` or `Minv` ever formed. Backward-propagating
+one unit wrench component at body `B` through the tree (the same transfer `rnea`'s own force
+propagation already does) produces that column of `J_B^{\mathsf T}` for free, and `aba_jvp`'s
+matrix-free $M(q)^{-1}$ solve (reusing `aba`'s own cached $U$/$D$-factor) turns it directly
+into the matching column of $\partial\ddot q/\partial F_{\mathrm{ext},B}$ — so the dense
+$n_v\times 6$ block for one body is six `rnea_jvp`/`aba_jvp` calls (one per wrench
+component, `dq = dv = dtau = 0`, a unit `external_force_tangent`), each `O(N_b)`, not a new
+recursion or a dense `Minv`. Articulus does not ship that looping wrapper; build it at the
+call site if the dense block is needed.
+
 The workspace is intended to be constructed once and reused in the control or
 simulation loop. The scalar algorithms do not allocate during normal calls;
 `tests/core/allocation_tests.cpp` counts every heap allocation across them,

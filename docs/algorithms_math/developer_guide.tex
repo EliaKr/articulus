@@ -2682,6 +2682,43 @@ Two further special cases are exact oracles on their own: $\delta q=\delta v=0$ 
 $\delta\ddot q=M^{-1}\delta\tau$ (validating the matrix-free solve independently of RNEA-JVP), and
 $\delta\tau=0$ must give $\delta\ddot q=-M^{-1}g$.
 
+\subsubsection{Derivatives with respect to external forces}
+
+Neither \code{rnea\_derivatives} nor \code{aba\_derivatives} returns $\partial\tau/\partial
+f^{\mathrm{ext}}$ or $\partial\ddot q/\partial f^{\mathrm{ext}}$; both hold external forces
+fixed (Section~\ref{sec:guide-derivatives}). That is not a missing recursion: by virtual
+work, the derivative is exactly the (transposed) body Jacobian of
+Section~\ref{sec:guide-jacobian}. A single external wrench $f^{\mathrm{ext}}_B$ at body $B$
+contributes $\tau=J_B(q)\transpose f^{\mathrm{ext}}_B$ to the generalized force -- the dual
+statement of equation~\eqref{eq:guide-jacobian-definition} (${}^BV_B=J_B(q)v$): the
+generalized force that does the same virtual work as the wrench, for every $v$. Hence
+\begin{equation}
+  \frac{\partial\tau}{\partial f^{\mathrm{ext}}_B}=J_B(q)\transpose,
+  \qquad
+  \frac{\partial\ddot q}{\partial f^{\mathrm{ext}}_B}=M(q)^{-1}J_B(q)\transpose,
+  \label{eq:guide-jvp-external-dense}
+\end{equation}
+a composition of two primitives that already exist (Section~\ref{sec:guide-jacobian}'s
+Jacobian and Section~\ref{sec:guide-minv}'s $M^{-1}$), not a new differentiation algorithm --
+a dedicated \code{ddq\_dexternal} function would only wrap them.
+
+\paragraph{The cheaper route: one JVP call per wrench component.} Materializing
+equation~\eqref{eq:guide-jvp-external-dense} densely -- assembling $J_B$ and a dense
+$M(q)^{-1}$ and multiplying -- costs more than necessary when only a few directions are
+wanted. \code{rnea\_jvp} and \code{aba\_jvp} already accept a $\delta f^{\mathrm{ext}}$
+tangent (equation~\eqref{eq:guide-jvp-force}'s $\delta f_i^{\mathrm{ext}}$ term) for exactly
+this reason. Backward-propagating one unit wrench component at body $B$ through the tree is
+the \emph{same} transfer RNEA's own force propagation already performs (the $f^{\mathrm{ext}}_i$
+term of $f_i=I_ia_i+v_i\times^*(I_iv_i)-f^{\mathrm{ext}}_i$, carried backward), so it produces
+one column of $J_B(q)\transpose$ in $O(N_b)$ with no Jacobian ever assembled; feeding that
+into \code{aba\_jvp}'s matrix-free $M(q)^{-1}$ solve (reusing \code{aba}'s own cached
+$U$/$D$-factor, as above) turns it directly into the matching column of
+$\partial\ddot q/\partial f^{\mathrm{ext}}_B$. The dense $n_v\times6$ block for one body is
+therefore six such calls ($\delta q=\delta v=\delta\tau=0$, a unit $\delta f^{\mathrm{ext}}$
+component each), each $O(N_b)$ -- cheaper than ever forming $J_B$ or $M(q)^{-1}$. Articulus
+does not ship that looping wrapper: build it at the call site when the dense block, rather
+than one direction, is actually needed.
+
 \section{Mimic joints}
 \label{sec:guide-mimic}
 
