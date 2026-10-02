@@ -207,6 +207,14 @@ namespace articulus
         SpatialMotion<T>* jvp_tangent_velocity { };
         SpatialMotion<T>* jvp_tangent_acceleration { };
         SpatialForce<T>* jvp_tangent_force { };
+        // VJP cotangent scratch (see Batch::ensure_vjp_scratch_storage): one spatial
+        // quantity per body, environment-fastest like the JVP scratch above.
+        // velocity_cotangent/acceleration_cotangent are force-typed (cotangents of
+        // SpatialMotion primal quantities); force_cotangent is motion-typed (cotangent
+        // of a SpatialForce primal quantity) -- see detail/core/rnea_vjp.hpp.
+        SpatialForce<T>* vjp_velocity_cotangent { };
+        SpatialForce<T>* vjp_acceleration_cotangent { };
+        SpatialMotion<T>* vjp_force_cotangent { };
     };
 
     template <class T> struct BatchWorkspace

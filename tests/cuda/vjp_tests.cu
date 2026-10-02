@@ -1,0 +1,187 @@
+#include <articulus/cuda.hpp>
+
+#include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/configuration.hpp>
+#include <articulus/algorithm/rnea_vjp.hpp>
+
+#include <cuda_runtime_api.h>
+
+#include <cstddef>
+#include <type_traits>
+#include <vector>
+
+#include "../support/assertions.hpp"
+using articulus_test::expect_near;
+
+namespace
+{
+
+    // Same shape as jvp_tests.cu's own test model: a revolute, a spherical joint and a
+    // floating (SE3) body below it, plus a sibling branch and a fixed body in the middle
+    // of a chain.
+    template <class T> articulus::Model<T> make_test_model()
+    {
+        articulus::Model<T> model;
+        model.add_root();
+        const auto inertia
+            = articulus::SpatialInertia<T>::from_com(T(2.0), { T(0.1), T(-0.05), T(0.2) },
+                articulus::Mat3<T> {
+                    T(0.8), T(0.02), T(0.01), T(0.02), T(0.9), T(0.03), T(0.01), T(0.03), T(1.1) });
+        const int hinge = model.add_body("hinge", 0,
+            articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.3), T(0), T(0.1) } }, inertia);
+        const int ball = model.add_body("ball", hinge, articulus::JointModel<T>::so3(),
+            articulus::SE3<T> {
+                articulus::SO3<T>::exp({ T(0.1), T(-0.2), T(0.05) }), { T(0.4), T(0.1), T(0) } },
+            inertia);
+        model.add_body("free", ball, articulus::JointModel<T>::se3(),
+            articulus::SE3<T> {
+                articulus::SO3<T>::exp({ T(-0.15), T(0.1), T(0.2) }), { T(0.2), T(-0.1), T(0.3) } },
+            inertia);
+        const int side = model.add_body("side", hinge,
+            articulus::JointModel<T>::revolute({ T(0), T(1), T(0) }),
+            articulus::SE3<T> {
+                articulus::SO3<T>::exp({ T(0.2), T(0), T(-0.1) }), { T(-0.2), T(0.1), T(0.1) } },
+            inertia);
+        const int fixed = model.add_body("fixed", side, articulus::JointModel<T>::fixed(),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.1), T(0.2), T(0) } }, inertia);
+        model.add_body("tip", fixed, articulus::JointModel<T>::revolute({ T(1), T(0), T(0) }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0), T(0.2), T(0.1) } }, inertia);
+        model.set_gravity({ T(0.7), T(-1.1), T(-9.2) });
+        return model;
+    }
+
+} // namespace
+
+// The scalar backend is the oracle; this isolates the device kernels' context, indexing
+// and Batch layout. aba_vjp()/rnea_vjp() legitimately share a_data()/tau_data() with the
+// primal algorithms (see articulus::cuda::aba_vjp's docs): run aba_vjp() first, download
+// its results, re-upload the original (q, v, a, tau), then run rnea_vjp(). batch_size is
+// not a multiple of a block size, to exercise a partial trailing block.
+template <class T> void test_cuda_vjp_match_scalar()
+{
+    const articulus::Model<T> model = make_test_model<T>();
+    constexpr int batch_size = 37;
+    const int nq = model.nq();
+    const int nv = model.nv();
+
+    articulus::BatchState<T> state(model, batch_size);
+    articulus::Workspace<T> workspace(model);
+    articulus::VjpWorkspace<T> vjp(model);
+    std::vector<T> tau_bar(static_cast<std::size_t>(nv) * batch_size), a_bar(tau_bar);
+    std::vector<T> e_tau(tau_bar), e_q_bar(tau_bar), e_v_bar(tau_bar), e_a_bar(tau_bar),
+        e_qddot(tau_bar), e_tau_bar_out(tau_bar), e_q_bar2(tau_bar), e_v_bar2(tau_bar);
+
+    for (int environment = 0; environment < batch_size; ++environment) {
+        const T scale = T(environment % 9 + 1);
+        std::vector<T> q(static_cast<std::size_t>(nq));
+        articulus::neutral(model, q.data());
+        const auto ball_rotation
+            = articulus::Quaternion<T>::exp({ T(0.05) * scale, T(-0.03) * scale, T(0.02) * scale });
+        const auto free_rotation
+            = articulus::Quaternion<T>::exp({ T(-0.02) * scale, T(0.04) * scale, T(0.01) * scale });
+        q[0] = T(0.1) * scale;
+        q[1] = ball_rotation.w;
+        q[2] = ball_rotation.x;
+        q[3] = ball_rotation.y;
+        q[4] = ball_rotation.z;
+        q[5] = free_rotation.w;
+        q[6] = free_rotation.x;
+        q[7] = free_rotation.y;
+        q[8] = free_rotation.z;
+        q[9] = T(0.03) * scale;
+        q[10] = T(-0.02) * scale;
+        q[11] = T(0.01) * scale;
+        q[12] = T(-0.2) * scale;
+        q[13] = T(0.15) * scale;
+        std::vector<T> v(static_cast<std::size_t>(nv)), a(v), tau(v), tau_bar_env(v), a_bar_env(v);
+        for (int dof = 0; dof < nv; ++dof) {
+            v[dof] = T(0.1) * T((dof * 7 + environment * 3) % 11 - 5);
+            a[dof] = T(0.2) * T((dof * 5 + environment) % 7 - 3);
+            tau[dof] = T(0.3) * T((dof * 3 + environment * 2) % 9 - 4);
+            tau_bar_env[dof] = T(0.15) * T((dof * 2 + environment * 5) % 8 - 4);
+            a_bar_env[dof] = T(0.25) * T((dof * 11 + environment * 7) % 13 - 6);
+            state.v_at(dof)[environment] = v[dof];
+            state.a_at(dof)[environment] = a[dof];
+            state.tau_at(dof)[environment] = tau[dof];
+            const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
+            tau_bar[idx] = tau_bar_env[static_cast<std::size_t>(dof)];
+            a_bar[idx] = a_bar_env[static_cast<std::size_t>(dof)];
+        }
+        for (int coordinate = 0; coordinate < nq; ++coordinate) {
+            state.q_at(coordinate)[environment] = q[coordinate];
+        }
+
+        std::vector<T> tau_out(static_cast<std::size_t>(nv)), q_bar(tau_out), v_bar(tau_out),
+            a_bar_out(tau_out);
+        articulus::rnea_vjp(model, workspace, vjp, q.data(), v.data(), a.data(), tau_bar_env.data(),
+            tau_out.data(), q_bar.data(), v_bar.data(), a_bar_out.data());
+        std::vector<T> qddot(static_cast<std::size_t>(nv)), tau_bar_out(qddot), q_bar2(qddot),
+            v_bar2(qddot);
+        articulus::aba_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(), a_bar_env.data(),
+            qddot.data(), tau_bar_out.data(), q_bar2.data(), v_bar2.data());
+
+        for (int dof = 0; dof < nv; ++dof) {
+            const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
+            e_tau[idx] = tau_out[static_cast<std::size_t>(dof)];
+            e_q_bar[idx] = q_bar[static_cast<std::size_t>(dof)];
+            e_v_bar[idx] = v_bar[static_cast<std::size_t>(dof)];
+            e_a_bar[idx] = a_bar_out[static_cast<std::size_t>(dof)];
+            e_qddot[idx] = qddot[static_cast<std::size_t>(dof)];
+            e_tau_bar_out[idx] = tau_bar_out[static_cast<std::size_t>(dof)];
+            e_q_bar2[idx] = q_bar2[static_cast<std::size_t>(dof)];
+            e_v_bar2[idx] = v_bar2[static_cast<std::size_t>(dof)];
+        }
+    }
+
+    articulus::cuda::DeviceModel<T> device_model(model);
+    articulus::cuda::Batch<T> batch(
+        device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
+    batch.upload_state(state);
+    batch.upload_tau(state);
+    batch.upload_tau_bar(tau_bar);
+    batch.upload_a_bar(a_bar);
+
+    const T tolerance = std::is_same_v<T, float> ? T(2e-3) : T(1e-9);
+    const auto compare
+        = [&](const std::vector<T>& actual, const std::vector<T>& expected, const char* message) {
+              for (std::size_t index = 0; index < expected.size(); ++index) {
+                  expect_near(actual[index], expected[index], tolerance, message);
+              }
+          };
+
+    articulus::cuda::aba_vjp(device_model, batch);
+    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA ABA-VJP synchronization");
+    std::vector<T> qddot, tau_bar_out, q_bar2, v_bar2;
+    batch.download(batch.a_data(), qddot);
+    batch.download(batch.aba_vjp_tau_bar_device(), tau_bar_out);
+    batch.download(batch.aba_vjp_q_bar_device(), q_bar2);
+    batch.download(batch.aba_vjp_v_bar_device(), v_bar2);
+    compare(qddot, e_qddot, "CUDA aba_vjp qddot differs from CPU");
+    compare(tau_bar_out, e_tau_bar_out, "CUDA aba_vjp tau_bar differs from CPU");
+    compare(q_bar2, e_q_bar2, "CUDA aba_vjp q_bar differs from CPU");
+    compare(v_bar2, e_v_bar2, "CUDA aba_vjp v_bar differs from CPU");
+
+    // rnea_vjp() legitimately overwrites tau_data() (same as plain rnea()): restore the
+    // original (q, v, a, tau) this test uploaded before checking it.
+    batch.upload_state(state);
+    batch.upload_tau(state);
+    articulus::cuda::rnea_vjp(device_model, batch);
+    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA RNEA-VJP synchronization");
+
+    std::vector<T> tau, q_bar, v_bar, a_bar_out;
+    batch.download(batch.tau_data(), tau);
+    batch.download(batch.rnea_vjp_q_bar_device(), q_bar);
+    batch.download(batch.rnea_vjp_v_bar_device(), v_bar);
+    batch.download(batch.rnea_vjp_a_bar_device(), a_bar_out);
+    compare(tau, e_tau, "CUDA rnea_vjp tau differs from CPU");
+    compare(q_bar, e_q_bar, "CUDA rnea_vjp q_bar differs from CPU");
+    compare(v_bar, e_v_bar, "CUDA rnea_vjp v_bar differs from CPU");
+    compare(a_bar_out, e_a_bar, "CUDA rnea_vjp a_bar differs from CPU");
+}
+
+void run_cuda_vjp_tests()
+{
+    test_cuda_vjp_match_scalar<float>();
+    test_cuda_vjp_match_scalar<double>();
+}

@@ -1,0 +1,44 @@
+#pragma once
+
+// clang-format off
+/**
+ * @file rnea_vjp.hpp
+ * @brief CUDA batch reverse-mode (vector-Jacobian product) companion to RNEA.
+ *
+ * @details The scalar `articulus::rnea_vjp` (one reverse pass over `rnea` itself, never
+ * assembling `dtau_dq`/`dtau_dv`/`M`) with one thread per robot.
+ * @see articulus::rnea_vjp
+ */
+// clang-format on
+
+#include <articulus/batch/cuda/batch.hpp>
+
+namespace articulus::cuda
+{
+
+    // clang-format off
+    /**
+     * @brief Compute @f$(\bar q,\bar v,\bar a)@f$ for every environment in `batch`, given a
+     * cotangent uploaded via `Batch::upload_tau_bar`.
+     *
+     * Reads uploaded `q`, `v`, `a` (and `tau_bar`), writes the primal `tau` to
+     * `Batch::tau_data` and the cotangents to `Batch::rnea_vjp_q_bar_device`/
+     * `rnea_vjp_v_bar_device`/`rnea_vjp_a_bar_device`.
+     *
+     * @layout Coordinate-major, environment-fastest, like `rnea`.
+     * @impl One thread per robot, asynchronous on the batch stream; mimic joints are
+     * supported (the torque-cotangent expansion/coordinate-cotangent reduction duality
+     * mirrors `rnea_jvp`'s own mimic projection, in the same local-frame pass, no tree
+     * expansion).
+     * @see articulus::rnea_vjp
+     */
+    // clang-format on
+    template <class T> inline void rnea_vjp(const DeviceModel<T>& model, Batch<T>& batch)
+    {
+        rnea_vjp(model, batch, nullptr);
+    }
+
+    extern template void rnea_vjp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    extern template void rnea_vjp<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+
+} // namespace articulus::cuda

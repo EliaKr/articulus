@@ -1,0 +1,255 @@
+#include <articulus/algorithm/cuda/aba_vjp.hpp>
+#include <articulus/algorithm/cuda/rnea_vjp.hpp>
+
+#include <articulus/algorithm/detail/core/aba_vjp.hpp>
+#include <articulus/algorithm/detail/core/aba_vjp_mimic.hpp>
+#include <articulus/algorithm/detail/core/rnea_vjp.hpp>
+
+#include "detail/dynamics_context.hpp"
+#include "detail/kinematics_context.hpp"
+#include "detail/launch.hpp"
+
+namespace articulus::cuda
+{
+    namespace
+    {
+
+        template <class T> __device__ SpatialMotion<T> root_acceleration(const ModelView<T>& model)
+        {
+            return SpatialMotion<T> { { },
+                { -model.gravity.x, -model.gravity.y, -model.gravity.z } };
+        }
+
+        // rnea_vjp(): rnea() itself followed by one reverse pass over it (see
+        // detail/core/rnea_vjp.hpp). Mimic gets a separate kernel so the plain kernel
+        // keeps its register budget (mirrors rnea_jvp_kernel/rnea_jvp_mimic_kernel).
+        template <class T>
+        __global__ void rnea_vjp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
+            const T* q, const T* v, const T* a, const T* tau_bar, const T* external_forces, T* tau,
+            T* q_bar, T* v_bar, T* a_bar)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, false> context { model, workspace, v, a, env,
+                external_forces, tau };
+            context.tau_bar_input = tau_bar;
+            context.q_bar_output = q_bar;
+            context.v_bar_output = v_bar;
+            context.a_bar_output = a_bar;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.velocity_cotangent(body) = SpatialForce<T> { };
+                context.acceleration_cotangent(body) = SpatialForce<T> { };
+                context.force_cotangent(body) = SpatialMotion<T> { };
+            }
+            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model));
+        }
+
+        template <class T>
+        __global__ void rnea_vjp_mimic_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
+            const T* q, const T* v, const T* a, const T* tau_bar, const T* external_forces, T* tau,
+            T* q_bar, T* v_bar, T* a_bar)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            detail::KinematicsContext<T, true> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, true> context { model, workspace, v, a, env, external_forces,
+                tau };
+            context.tau_bar_input = tau_bar;
+            context.q_bar_output = q_bar;
+            context.v_bar_output = v_bar;
+            context.a_bar_output = a_bar;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.velocity_cotangent(body) = SpatialForce<T> { };
+                context.acceleration_cotangent(body) = SpatialForce<T> { };
+                context.force_cotangent(body) = SpatialMotion<T> { };
+            }
+            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model));
+        }
+
+        // aba_vjp(): a matrix-free M(q)^-1 . a_bar solve reusing aba()'s own cached
+        // U/D-factor, then a rnea_vjp-style reverse pass seeded with that solve's
+        // result (see detail/core/aba_vjp.hpp) -- all in the same kernel invocation as
+        // the primal aba() pass. Same failure handling as aba_jvp_kernel: this thread's
+        // own backward_aba() result is captured directly and used to re-poison the VJP
+        // outputs below, rather than relying on propagation through already-NaN data.
+        template <class T>
+        __global__ void aba_vjp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
+            const T* q, const T* v, const T* tau, const T* a_bar, const T* external_forces,
+            T* qddot, T* tau_bar, T* q_bar, T* v_bar, T* discard)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, false> context { model, workspace, v, nullptr, env,
+                external_forces, nullptr, tau, qddot };
+            articulus::detail::algorithm_core::forward_velocities(context);
+            articulus::detail::algorithm_core::initialize_aba(context);
+            const bool ok = articulus::detail::algorithm_core::backward_aba(context);
+            if (!ok) {
+                context.handle_aba_failure(0);
+            } else {
+                articulus::detail::algorithm_core::forward_aba(context, root_acceleration(model));
+            }
+            context.finish_aba();
+
+            context.a_input = qddot;
+            context.acceleration_bar_input = a_bar;
+            context.tau_output = tau_bar;
+            context.dtau_output = tau_bar;
+            context.ddq_output = tau_bar;
+            context.tau_bar_input = tau_bar;
+            context.q_bar_output = q_bar;
+            context.v_bar_output = v_bar;
+            // discard: rnea_vjp_reverse()'s own a_bar output has no meaning for
+            // aba_vjp (ABA has no acceleration input of its own); must be a real,
+            // not-aliased buffer, since accumulate_a_bar() does a read-modify-write
+            // that would otherwise corrupt whatever real output shares its buffer.
+            context.a_bar_output = discard;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.velocity_cotangent(body) = SpatialForce<T> { };
+                context.acceleration_cotangent(body) = SpatialForce<T> { };
+                context.force_cotangent(body) = SpatialMotion<T> { };
+            }
+            articulus::detail::algorithm_core::aba_vjp_reverse(context);
+            if (!ok) {
+                context.poison(tau_bar);
+                context.poison(q_bar);
+                context.poison(v_bar);
+            }
+        }
+
+        template <class T>
+        __global__ void aba_vjp_mimic_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
+            const T* q, const T* v, const T* tau, const T* a_bar, const T* external_forces,
+            T* qddot, T* tau_bar, T* q_bar, T* v_bar, T* discard)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            detail::KinematicsContext<T, true> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, true> context { model, workspace, v, nullptr, env,
+                external_forces, nullptr, tau, qddot };
+            articulus::detail::algorithm_core::forward_velocities(context);
+            articulus::detail::algorithm_core::initialize_aba(context);
+            articulus::detail::algorithm_core::initialize_mimic_clusters(context);
+            const bool ok
+                = articulus::detail::algorithm_core::backward_aba_clustered<true>(context);
+            if (!ok) {
+                context.handle_aba_failure(0);
+            } else {
+                articulus::detail::algorithm_core::forward_aba_clustered(
+                    context, root_acceleration(model));
+            }
+            context.finish_aba();
+
+            context.a_input = qddot;
+            context.acceleration_bar_input = a_bar;
+            context.tau_output = tau_bar;
+            context.dtau_output = tau_bar;
+            context.ddq_output = tau_bar;
+            context.tau_bar_input = tau_bar;
+            context.q_bar_output = q_bar;
+            context.v_bar_output = v_bar;
+            context.a_bar_output = discard;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.velocity_cotangent(body) = SpatialForce<T> { };
+                context.acceleration_cotangent(body) = SpatialForce<T> { };
+                context.force_cotangent(body) = SpatialMotion<T> { };
+            }
+            articulus::detail::algorithm_core::aba_vjp_reverse_clustered(context);
+            if (!ok) {
+                context.poison(tau_bar);
+                context.poison(q_bar);
+                context.poison(v_bar);
+            }
+        }
+
+    } // namespace
+
+    template <class T>
+    void rnea_vjp(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        batch.ensure_vjp_scratch_storage();
+        const std::size_t n = static_cast<std::size_t>(model.view().nv) * batch.batch_size();
+        T* q_bar = batch.rnea_vjp_q_bar_device();
+        T* v_bar = batch.rnea_vjp_v_bar_device();
+        T* a_bar = batch.rnea_vjp_a_bar_device();
+        detail::check(
+            cudaMemsetAsync(q_bar, 0, n * sizeof(T), stream), "cudaMemsetAsync rnea_vjp q_bar");
+        detail::check(
+            cudaMemsetAsync(v_bar, 0, n * sizeof(T), stream), "cudaMemsetAsync rnea_vjp v_bar");
+        detail::check(
+            cudaMemsetAsync(a_bar, 0, n * sizeof(T), stream), "cudaMemsetAsync rnea_vjp a_bar");
+        const bool mimic = model.view().nmimic > 0;
+        const auto kernel = mimic ? rnea_vjp_mimic_kernel<T> : rnea_vjp_kernel<T>;
+        detail::launch_kernel(batch, kernel, batch.automatic_rnea_vjp_threads_, stream,
+            "RNEA-VJP kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
+            batch.v_data(), batch.a_data(), batch.vjp_tau_bar_data(),
+            batch.external_forces_device(), batch.tau_data(), q_bar, v_bar, a_bar);
+        batch.invalidate_computed_state();
+    }
+
+    template <class T>
+    void aba_vjp(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        batch.ensure_vjp_scratch_storage();
+        batch.ensure_jvp_scratch_storage();
+        const bool mimic = model.view().nmimic > 0;
+        if (mimic) {
+            batch.ensure_mimic_cluster_storage();
+        }
+        const std::size_t n = static_cast<std::size_t>(model.view().nv) * batch.batch_size();
+        T* q_bar = batch.aba_vjp_q_bar_device();
+        T* v_bar = batch.aba_vjp_v_bar_device();
+        detail::check(
+            cudaMemsetAsync(q_bar, 0, n * sizeof(T), stream), "cudaMemsetAsync aba_vjp q_bar");
+        detail::check(
+            cudaMemsetAsync(v_bar, 0, n * sizeof(T), stream), "cudaMemsetAsync aba_vjp v_bar");
+        const auto kernel = mimic ? aba_vjp_mimic_kernel<T> : aba_vjp_kernel<T>;
+        detail::launch_kernel(batch, kernel, batch.automatic_aba_vjp_threads_, stream,
+            "ABA-VJP kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
+            batch.v_data(), batch.tau_data(), batch.vjp_a_bar_data(),
+            batch.external_forces_device(), batch.a_data(), batch.aba_vjp_tau_bar_device(), q_bar,
+            v_bar, batch.vjp_discard_device());
+        batch.invalidate_computed_state();
+        batch.mark_generalized_accelerations();
+    }
+
+    template void rnea_vjp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    template void rnea_vjp<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    template void aba_vjp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    template void aba_vjp<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+
+} // namespace articulus::cuda

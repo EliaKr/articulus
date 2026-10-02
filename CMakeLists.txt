@@ -286,6 +286,7 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/jvp.cu
         src/cuda/kinematics.cu
         src/cuda/rnea.cu
+        src/cuda/vjp.cu
     )
     add_library(articulus_cuda STATIC ${_articulus_cuda_sources})
     add_library(articulus::cuda ALIAS articulus_cuda)
@@ -553,6 +554,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/cuda/crba_tests.cu
             tests/cuda/derivatives_tests.cu
             tests/cuda/jvp_tests.cu
+            tests/cuda/vjp_tests.cu
             tests/cuda/mimic_tests.cu
             tests/cuda/model_tests.cu
             tests/cuda/kinematics_tests.cu

@@ -99,6 +99,9 @@ namespace articulus::cuda
     template <class T> void aba_jvp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
     template <class T> void mass_matrix_inverse_jvp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
+    template <class T> void rnea_vjp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void aba_vjp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+
     template <class T>
     void integrate(const DeviceModel<T>&, Batch<T>&, const T*, const T*, T, T*, cudaStream_t);
 
@@ -571,6 +574,18 @@ namespace articulus::cuda
             cudaFree(crba_jvp_Mx_);
             cudaFree(aba_jvp_dqddot_);
             cudaFree(minv_jvp_Mx_);
+            cudaFree(vjp_velocity_cotangent_);
+            cudaFree(vjp_acceleration_cotangent_);
+            cudaFree(vjp_force_cotangent_);
+            cudaFree(vjp_tau_bar_);
+            cudaFree(vjp_a_bar_);
+            cudaFree(rnea_vjp_q_bar_);
+            cudaFree(rnea_vjp_v_bar_);
+            cudaFree(rnea_vjp_a_bar_);
+            cudaFree(aba_vjp_tau_bar_);
+            cudaFree(aba_vjp_q_bar_);
+            cudaFree(aba_vjp_v_bar_);
+            cudaFree(vjp_discard_);
         }
 
         int batch_size() const { return batch_size_; }
@@ -634,6 +649,8 @@ namespace articulus::cuda
             automatic_crba_jvp_threads_ = 0;
             automatic_aba_jvp_threads_ = 0;
             automatic_mass_matrix_inverse_jvp_threads_ = 0;
+            automatic_rnea_vjp_threads_ = 0;
+            automatic_aba_vjp_threads_ = 0;
             automatic_configuration_integrate_threads_ = 0;
             automatic_configuration_interpolate_threads_ = 0;
             automatic_configuration_difference_threads_ = 0;
@@ -680,7 +697,8 @@ namespace articulus::cuda
                 world_v_, world_a_, inertia6_, coriolis6_, coord_c0_, coord_dv_, coord_e_,
                 mimic_force_, mimic_scalar_, model_owner_->mimic_layout(), com_subtree_mass_,
                 com_subtree_moment_, com_subtree_moment_rate_, joint_jacobian_rate_,
-                jvp_tangent_velocity_, jvp_tangent_acceleration_, jvp_tangent_force_ };
+                jvp_tangent_velocity_, jvp_tangent_acceleration_, jvp_tangent_force_,
+                vjp_velocity_cotangent_, vjp_acceleration_cotangent_, vjp_force_cotangent_ };
         }
 
         T* q_data() { return q_; }
@@ -826,6 +844,106 @@ namespace articulus::cuda
                     = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
             }
             return minv_jvp_Mx_;
+        }
+
+        // VJP cotangent inputs: tau_bar is rnea_vjp's own input (cotangent on tau_data());
+        // a_bar is aba_vjp's own input (cotangent on a_data()). Same coordinate-major,
+        // environment-fastest layout as tau_data()/a_data().
+        void upload_tau_bar(const std::vector<T>& values)
+        {
+            ensure_vjp_input_storage();
+            detail::copy_to_device(
+                vjp_tau_bar_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+
+        void upload_a_bar(const std::vector<T>& values)
+        {
+            ensure_vjp_input_storage();
+            detail::copy_to_device(
+                vjp_a_bar_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+
+        T* vjp_tau_bar_data()
+        {
+            ensure_vjp_input_storage();
+            return vjp_tau_bar_;
+        }
+
+        T* vjp_a_bar_data()
+        {
+            ensure_vjp_input_storage();
+            return vjp_a_bar_;
+        }
+
+        // VJP outputs, same coordinate-major, environment-fastest layout as
+        // tau_data()/a_data(); allocated on first use.
+        T* rnea_vjp_q_bar_device()
+        {
+            if (rnea_vjp_q_bar_ == nullptr) {
+                rnea_vjp_q_bar_
+                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+            }
+            return rnea_vjp_q_bar_;
+        }
+
+        T* rnea_vjp_v_bar_device()
+        {
+            if (rnea_vjp_v_bar_ == nullptr) {
+                rnea_vjp_v_bar_
+                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+            }
+            return rnea_vjp_v_bar_;
+        }
+
+        T* rnea_vjp_a_bar_device()
+        {
+            if (rnea_vjp_a_bar_ == nullptr) {
+                rnea_vjp_a_bar_
+                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+            }
+            return rnea_vjp_a_bar_;
+        }
+
+        T* aba_vjp_tau_bar_device()
+        {
+            if (aba_vjp_tau_bar_ == nullptr) {
+                aba_vjp_tau_bar_
+                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+            }
+            return aba_vjp_tau_bar_;
+        }
+
+        T* aba_vjp_q_bar_device()
+        {
+            if (aba_vjp_q_bar_ == nullptr) {
+                aba_vjp_q_bar_
+                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+            }
+            return aba_vjp_q_bar_;
+        }
+
+        T* aba_vjp_v_bar_device()
+        {
+            if (aba_vjp_v_bar_ == nullptr) {
+                aba_vjp_v_bar_
+                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+            }
+            return aba_vjp_v_bar_;
+        }
+
+        // aba_vjp() only: discards rnea_vjp_reverse()'s own a_bar output, which has no
+        // meaning for aba_vjp (ABA has no acceleration input of its own; that
+        // differentiation already happens via the mass solve that produces aba_vjp's
+        // tau_bar output). Must not alias any real output buffer: the reverse pass's
+        // accumulate_a_bar() does a read-modify-write that would otherwise corrupt
+        // whatever answer is still sitting there.
+        T* vjp_discard_device()
+        {
+            if (vjp_discard_ == nullptr) {
+                vjp_discard_
+                    = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
+            }
+            return vjp_discard_;
         }
 
         // Downloads any of the nv x batch JVP outputs above (or the primal
@@ -1288,6 +1406,24 @@ namespace articulus::cuda
         T* crba_jvp_Mx_ { };
         T* aba_jvp_dqddot_ { };
         T* minv_jvp_Mx_ { };
+        // VJP cotangent scratch (allocated on first use): one spatial quantity per
+        // body, like jvp_tangent_*_ above. aba_vjp()'s own matrix-free mass solve
+        // reuses jvp_tangent_force_/jvp_tangent_acceleration_ (same scratch role
+        // aba_jvp()'s identical solve already plays them), not a separate buffer.
+        SpatialForce<T>* vjp_velocity_cotangent_ { };
+        SpatialForce<T>* vjp_acceleration_cotangent_ { };
+        SpatialMotion<T>* vjp_force_cotangent_ { };
+        // VJP cotangent inputs (allocated together on first use).
+        T* vjp_tau_bar_ { };
+        T* vjp_a_bar_ { };
+        // VJP outputs (each allocated independently on first use, nv x batch).
+        T* rnea_vjp_q_bar_ { };
+        T* rnea_vjp_v_bar_ { };
+        T* rnea_vjp_a_bar_ { };
+        T* aba_vjp_tau_bar_ { };
+        T* aba_vjp_q_bar_ { };
+        T* aba_vjp_v_bar_ { };
+        T* vjp_discard_ { };
         bool minv_valid_ { false };
         bool rnea_derivatives_valid_ { false };
         bool aba_derivatives_valid_ { false };
@@ -1298,6 +1434,8 @@ namespace articulus::cuda
         int automatic_crba_jvp_threads_ { };
         int automatic_aba_jvp_threads_ { };
         int automatic_mass_matrix_inverse_jvp_threads_ { };
+        int automatic_rnea_vjp_threads_ { };
+        int automatic_aba_vjp_threads_ { };
         bool mass_matrix_valid_ { false };
         bool body_poses_valid_ { false };
         bool frame_poses_valid_ { false };
@@ -1388,6 +1526,30 @@ namespace articulus::cuda
             dv_ = detail::allocate<T>(count);
             da_ = detail::allocate<T>(count);
             dtau_ = detail::allocate<T>(count);
+        }
+
+        // VJP cotangent scratch: one spatial quantity per body, allocated on first use
+        // (plain rnea/aba and the JVP algorithms never pay for it).
+        void ensure_vjp_scratch_storage()
+        {
+            if (vjp_force_cotangent_ != nullptr) {
+                return;
+            }
+            const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
+            vjp_velocity_cotangent_ = detail::allocate<SpatialForce<T>>(count);
+            vjp_acceleration_cotangent_ = detail::allocate<SpatialForce<T>>(count);
+            vjp_force_cotangent_ = detail::allocate<SpatialMotion<T>>(count);
+        }
+
+        // VJP cotangent inputs (tau_bar, a_bar), allocated together on first use.
+        void ensure_vjp_input_storage()
+        {
+            if (vjp_tau_bar_ != nullptr) {
+                return;
+            }
+            const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
+            vjp_tau_bar_ = detail::allocate<T>(count);
+            vjp_a_bar_ = detail::allocate<T>(count);
         }
 
         void ensure_external_force_tangent_storage()
@@ -1932,6 +2094,8 @@ namespace articulus::cuda
         template <class U> friend void aba_jvp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void mass_matrix_inverse_jvp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U> friend void rnea_vjp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U> friend void aba_vjp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void integrate(
             const DeviceModel<U>&, Batch<U>&, const U*, const U*, U, U*, cudaStream_t);

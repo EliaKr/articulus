@@ -13,6 +13,7 @@
 #include <articulus/algorithm/cuda/aba.hpp>
 #include <articulus/algorithm/cuda/aba_derivatives.hpp>
 #include <articulus/algorithm/cuda/aba_jvp.hpp>
+#include <articulus/algorithm/cuda/aba_vjp.hpp>
 #include <articulus/algorithm/cuda/center_of_mass.hpp>
 #include <articulus/algorithm/cuda/configuration.hpp>
 #include <articulus/algorithm/cuda/crba.hpp>
@@ -25,3 +26,4 @@
 #include <articulus/algorithm/cuda/rnea.hpp>
 #include <articulus/algorithm/cuda/rnea_derivatives.hpp>
 #include <articulus/algorithm/cuda/rnea_jvp.hpp>
+#include <articulus/algorithm/cuda/rnea_vjp.hpp>
