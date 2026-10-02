@@ -3,19 +3,23 @@
 
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
+#include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/algorithm/crba.hpp>
 #include <articulus/algorithm/crba_jvp.hpp>
 #include <articulus/algorithm/mass_matrix_inverse.hpp>
 #include <articulus/algorithm/mass_matrix_inverse_jvp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
+#include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/aba_jvp.hpp>
+#include <articulus/algorithm/simd/aba_vjp.hpp>
 #include <articulus/algorithm/simd/crba_jvp.hpp>
 #include <articulus/algorithm/simd/mass_matrix_inverse.hpp>
 #include <articulus/algorithm/simd/mass_matrix_inverse_jvp.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/rnea_jvp.hpp>
+#include <articulus/algorithm/simd/rnea_vjp.hpp>
 #include <articulus/simd.hpp>
 
 #include <algorithm>
@@ -80,6 +84,59 @@ namespace
                 }
                 for (; base < batch_size; ++base) {
                     y_row[base] += m_row[base] * x_row[base];
+                }
+            }
+        }
+    }
+
+    // Row-major M^T (nv x nv) times x: the fair baseline for "build the full Jacobian,
+    // then contract with the transposed matrix" against rnea_vjp()/aba_vjp() below (a VJP
+    // needs M^T . tau_bar, not M . x). Written as an AXPY per row -- y[:] += M[row,:] *
+    // x[row] -- so the inner loop still vectorizes over columns with Articulus's own Pack
+    // type, same as simd_matvec() above; a naive column-major read of M would defeat that.
+    template <class T> void simd_matvec_transpose(const T* M, const T* x, T* y, int nv)
+    {
+        constexpr int width = articulus::simd::native_width_v<T>;
+        using Pack = articulus::simd::Pack<T, width>;
+        std::fill(y, y + nv, T(0));
+        for (int row = 0; row < nv; ++row) {
+            const T* row_values = M + static_cast<std::size_t>(row) * static_cast<std::size_t>(nv);
+            const Pack scale(x[row]);
+            int column = 0;
+            for (; column + width <= nv; column += width) {
+                (Pack::load(y + column) + Pack::load(row_values + column) * scale)
+                    .store(y + column);
+            }
+            for (; column < nv; ++column) {
+                y[column] += row_values[column] * x[row];
+            }
+        }
+    }
+
+    // Batch-layout M^T times x, for every robot in the batch: the fair baseline for
+    // "build the full Jacobian for every robot, then contract with the transposed matrix"
+    // against the SIMD *_vjp() entry points below. Same AXPY-per-row shape as
+    // simd_matvec_transpose() above, vectorized across robots instead of across columns.
+    template <class T, int Width>
+    void batched_matvec_transpose(const T* M, const T* x, T* y, int nv, int batch_size)
+    {
+        using Pack = articulus::simd::Pack<T, Width>;
+        std::fill(y, y + static_cast<std::size_t>(nv) * batch_size, T(0));
+        for (int row = 0; row < nv; ++row) {
+            const T* x_row = x + static_cast<std::size_t>(row) * batch_size;
+            for (int column = 0; column < nv; ++column) {
+                T* y_column = y + static_cast<std::size_t>(column) * batch_size;
+                const T* m_row = M
+                    + (static_cast<std::size_t>(row) * nv + column)
+                        * static_cast<std::size_t>(batch_size);
+                int base = 0;
+                for (; base + Width <= batch_size; base += Width) {
+                    (Pack::load(y_column + base)
+                        + Pack::load(m_row + base) * Pack::load(x_row + base))
+                        .store(y_column + base);
+                }
+                for (; base < batch_size; ++base) {
+                    y_column[base] += m_row[base] * x_row[base];
                 }
             }
         }
@@ -315,6 +372,153 @@ namespace
                   << minv_max_difference << std::defaultfloat << '\n';
     }
 
+    // rnea_vjp()/aba_vjp() (one reverse tree pass on top of rnea()/aba() itself) against
+    // assembling the full Jacobians and contracting them with the transposed matvec above.
+    // Both compute the identical cotangent for the same (q, v, a, tau_bar) /
+    // (q, v, tau, a_bar); the max difference printed below is a cheap sanity check that
+    // this is a real comparison, not two unrelated timings.
+    template <class T>
+    void benchmark_vjp(
+        const BenchmarkOptions& options, const articulus::Model<T>& model, std::string_view pose)
+    {
+        articulus::Workspace<T> workspace(model);
+        articulus::VjpWorkspace<T> vjp(model);
+        articulus::DerivativeWorkspace<T> derivatives(model);
+        const int nv = model.nv();
+        std::vector<T> q(static_cast<std::size_t>(model.nq()));
+        std::vector<T> v(static_cast<std::size_t>(nv));
+        std::vector<T> a(static_cast<std::size_t>(nv));
+        articulus::BatchState<T> state(model, 1);
+        articulus::benchmarks::fill_state(model, state, pose);
+        for (int coordinate = 0; coordinate < model.nq(); ++coordinate) {
+            q[static_cast<std::size_t>(coordinate)] = state.q_at(coordinate)[0];
+        }
+        for (int coordinate = 0; coordinate < nv; ++coordinate) {
+            v[static_cast<std::size_t>(coordinate)] = state.v_at(coordinate)[0];
+            a[static_cast<std::size_t>(coordinate)] = state.a_at(coordinate)[0];
+        }
+
+        std::mt19937_64 rng(0xa17eb1cdULL);
+        std::uniform_real_distribution<double> uniform(-1.0, 1.0);
+        std::vector<T> tau_bar(static_cast<std::size_t>(nv));
+        for (int i = 0; i < nv; ++i) {
+            tau_bar[static_cast<std::size_t>(i)] = static_cast<T>(uniform(rng));
+        }
+
+        std::vector<T> tau(static_cast<std::size_t>(nv));
+        std::vector<T> q_bar_vjp(static_cast<std::size_t>(nv));
+        std::vector<T> v_bar_vjp(static_cast<std::size_t>(nv));
+        std::vector<T> a_bar_vjp(static_cast<std::size_t>(nv));
+        double checksum = 0.0;
+        const double rnea_vjp_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::rnea_vjp(model, workspace, vjp, q.data(), v.data(), a.data(),
+                    tau_bar.data(), tau.data(), q_bar_vjp.data(), v_bar_vjp.data(),
+                    a_bar_vjp.data());
+                return static_cast<double>(q_bar_vjp.empty() ? T(0) : q_bar_vjp[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(q_bar_vjp);
+        articulus::benchmarks::print_result(
+            "CPU", 1, "compute", "RNEA-vjp", rnea_vjp_time, checksum);
+
+        const std::size_t nv2 = static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv);
+        std::vector<T> dtau_dq(nv2);
+        std::vector<T> dtau_dv(nv2);
+        std::vector<T> M(nv2);
+        std::vector<T> q_bar_full(static_cast<std::size_t>(nv));
+        std::vector<T> v_bar_full(static_cast<std::size_t>(nv));
+        std::vector<T> a_bar_full(static_cast<std::size_t>(nv));
+        const double rnea_full_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::rnea_derivatives(model, workspace, derivatives, q.data(), v.data(),
+                    a.data(), dtau_dq.data(), dtau_dv.data());
+                articulus::crba(model, workspace, q.data(), M.data());
+                simd_matvec_transpose(dtau_dq.data(), tau_bar.data(), q_bar_full.data(), nv);
+                simd_matvec_transpose(dtau_dv.data(), tau_bar.data(), v_bar_full.data(), nv);
+                simd_matvec_transpose(M.data(), tau_bar.data(), a_bar_full.data(), nv);
+                return static_cast<double>(q_bar_full.empty() ? T(0) : q_bar_full[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(q_bar_full);
+        articulus::benchmarks::print_result(
+            "CPU", 1, "compute", "full+matvec^T", rnea_full_time, checksum);
+
+        double rnea_vjp_max_difference = 0.0;
+        for (int i = 0; i < nv; ++i) {
+            const double difference
+                = std::max(std::abs(static_cast<double>(q_bar_vjp[static_cast<std::size_t>(i)])
+                               - static_cast<double>(q_bar_full[static_cast<std::size_t>(i)])),
+                    std::abs(static_cast<double>(v_bar_vjp[static_cast<std::size_t>(i)])
+                        - static_cast<double>(v_bar_full[static_cast<std::size_t>(i)])));
+            rnea_vjp_max_difference = std::max(rnea_vjp_max_difference, difference);
+        }
+        std::cout << "  speed-up (full+matvec^T / rnea_vjp) = " << std::fixed
+                  << std::setprecision(2) << rnea_full_time / rnea_vjp_time
+                  << "x, max |rnea_vjp - (full+matvec^T)| = " << std::scientific
+                  << rnea_vjp_max_difference << std::defaultfloat << '\n';
+
+        // aba_vjp(): (tau_bar, q_bar, v_bar) directly, without assembling
+        // ddq_dq/ddq_dv or a dense Minv.
+        std::vector<T> tau_aba(static_cast<std::size_t>(nv));
+        std::vector<T> a_bar(static_cast<std::size_t>(nv));
+        for (int i = 0; i < nv; ++i) {
+            tau_aba[static_cast<std::size_t>(i)] = static_cast<T>(uniform(rng));
+            a_bar[static_cast<std::size_t>(i)] = static_cast<T>(uniform(rng));
+        }
+        std::vector<T> qddot(static_cast<std::size_t>(nv));
+        std::vector<T> tau_bar_vjp(static_cast<std::size_t>(nv));
+        std::vector<T> q_bar2_vjp(static_cast<std::size_t>(nv));
+        std::vector<T> v_bar2_vjp(static_cast<std::size_t>(nv));
+        const double aba_vjp_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::aba_vjp(model, workspace, vjp, q.data(), v.data(), tau_aba.data(),
+                    a_bar.data(), qddot.data(), tau_bar_vjp.data(), q_bar2_vjp.data(),
+                    v_bar2_vjp.data());
+                return static_cast<double>(q_bar2_vjp.empty() ? T(0) : q_bar2_vjp[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(q_bar2_vjp);
+        articulus::benchmarks::print_result("CPU", 1, "compute", "ABA-vjp", aba_vjp_time, checksum);
+
+        std::vector<T> ddq_dq(nv2);
+        std::vector<T> ddq_dv(nv2);
+        std::vector<T> Minv(nv2);
+        std::vector<T> acc(static_cast<std::size_t>(nv));
+        std::vector<T> tau_bar2_full(static_cast<std::size_t>(nv));
+        std::vector<T> q_bar2_full(static_cast<std::size_t>(nv));
+        std::vector<T> v_bar2_full(static_cast<std::size_t>(nv));
+        const double aba_full_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::aba_derivatives(model, workspace, derivatives, q.data(), v.data(),
+                    tau_aba.data(), ddq_dq.data(), ddq_dv.data(), Minv.data(), acc.data());
+                simd_matvec_transpose(ddq_dq.data(), a_bar.data(), q_bar2_full.data(), nv);
+                simd_matvec_transpose(ddq_dv.data(), a_bar.data(), v_bar2_full.data(), nv);
+                simd_matvec_transpose(Minv.data(), a_bar.data(), tau_bar2_full.data(), nv);
+                return static_cast<double>(q_bar2_full.empty() ? T(0) : q_bar2_full[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(q_bar2_full);
+        articulus::benchmarks::print_result(
+            "CPU", 1, "compute", "full+matvec^T", aba_full_time, checksum);
+
+        double aba_vjp_max_difference = 0.0;
+        for (int i = 0; i < nv; ++i) {
+            const double difference
+                = std::max(std::abs(static_cast<double>(tau_bar_vjp[static_cast<std::size_t>(i)])
+                               - static_cast<double>(tau_bar2_full[static_cast<std::size_t>(i)])),
+                    std::max(std::abs(static_cast<double>(q_bar2_vjp[static_cast<std::size_t>(i)])
+                                 - static_cast<double>(q_bar2_full[static_cast<std::size_t>(i)])),
+                        std::abs(static_cast<double>(v_bar2_vjp[static_cast<std::size_t>(i)])
+                            - static_cast<double>(v_bar2_full[static_cast<std::size_t>(i)]))));
+            aba_vjp_max_difference = std::max(aba_vjp_max_difference, difference);
+        }
+        std::cout << "  speed-up (full+matvec^T / aba_vjp) = " << std::fixed << std::setprecision(2)
+                  << aba_full_time / aba_vjp_time
+                  << "x, max |aba_vjp - (full+matvec^T)| = " << std::scientific
+                  << aba_vjp_max_difference << std::defaultfloat << '\n';
+    }
+
     // Same four comparisons as benchmark_jvp() above, but batched: Width independent
     // robots per pack, options.robots robots total. The dense alternative also runs on
     // the SIMD backend (simd::rnea_derivatives/aba_derivatives/crba/mass_matrix_inverse),
@@ -498,6 +702,128 @@ namespace
                   << max_difference(Minv_x_jvp, Minv_x_full) << std::defaultfloat << '\n';
     }
 
+    // Same two comparisons as benchmark_vjp() above, but batched: Width independent
+    // robots per pack, options.robots robots total. The dense alternative also runs on
+    // the SIMD backend, so the comparison isolates the VJP-vs-dense-Jacobian question
+    // from any scalar-vs-SIMD question.
+    template <class T, int Width>
+    void benchmark_simd_vjp(
+        const BenchmarkOptions& options, const articulus::Model<T>& model, std::string_view pose)
+    {
+        articulus::BatchState<T> source(model, options.robots);
+        articulus::benchmarks::fill_state(model, source, pose);
+        articulus::simd::Workspace<T, Width> workspace(model, options.robots, options.threads);
+        const int nv = model.nv();
+        const int robots = options.robots;
+        const std::size_t nv_count = static_cast<std::size_t>(nv) * robots;
+        const std::size_t nv2_count = nv_count * static_cast<std::size_t>(nv);
+
+        std::mt19937_64 rng(0xa17eb1cdULL);
+        std::uniform_real_distribution<double> uniform(-1.0, 1.0);
+        std::vector<T> tau_bar(nv_count), a_bar(nv_count), tau_aba(nv_count);
+        for (std::size_t i = 0; i < nv_count; ++i) {
+            tau_bar[i] = static_cast<T>(uniform(rng));
+            a_bar[i] = static_cast<T>(uniform(rng));
+            tau_aba[i] = static_cast<T>(uniform(rng));
+        }
+
+        const auto robot0 = [&](const std::vector<T>& values) {
+            return articulus::benchmarks::checksum_entries(
+                values.data(), static_cast<std::size_t>(nv), static_cast<std::size_t>(robots));
+        };
+        const auto max_difference = [&](const std::vector<T>& a_values, const std::vector<T>& b) {
+            double result = 0.0;
+            for (std::size_t i = 0; i < nv_count; ++i) {
+                result = std::max(
+                    result, std::abs(static_cast<double>(a_values[i]) - static_cast<double>(b[i])));
+            }
+            return result;
+        };
+
+        double checksum = 0.0;
+
+        // RNEA-vjp vs rnea_derivatives()+crba()+matvec^T.
+        std::vector<T> tau(nv_count), q_bar_vjp(nv_count), v_bar_vjp(nv_count), a_bar_vjp(nv_count);
+        const double rnea_vjp_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::rnea_vjp(model, workspace, source.q.data(), source.v.data(),
+                    source.a.data(), tau_bar.data(), tau.data(), q_bar_vjp.data(), v_bar_vjp.data(),
+                    a_bar_vjp.data());
+                return static_cast<double>(q_bar_vjp.empty() ? T(0) : q_bar_vjp[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = robot0(q_bar_vjp);
+        articulus::benchmarks::print_result(
+            "SIMD", robots, "compute", "RNEA-vjp", rnea_vjp_time, checksum);
+
+        std::vector<T> dtau_dq(nv2_count), dtau_dv(nv2_count), M(nv2_count);
+        std::vector<T> q_bar_full(nv_count), v_bar_full(nv_count), a_bar_full(nv_count);
+        const double rnea_full_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::rnea_derivatives(model, workspace, source.q.data(),
+                    source.v.data(), source.a.data(), dtau_dq.data(), dtau_dv.data());
+                articulus::simd::crba(model, workspace, source.q.data(), M.data());
+                batched_matvec_transpose<T, Width>(
+                    dtau_dq.data(), tau_bar.data(), q_bar_full.data(), nv, robots);
+                batched_matvec_transpose<T, Width>(
+                    dtau_dv.data(), tau_bar.data(), v_bar_full.data(), nv, robots);
+                batched_matvec_transpose<T, Width>(
+                    M.data(), tau_bar.data(), a_bar_full.data(), nv, robots);
+                return static_cast<double>(q_bar_full.empty() ? T(0) : q_bar_full[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = robot0(q_bar_full);
+        articulus::benchmarks::print_result(
+            "SIMD", robots, "compute", "full+matvec^T", rnea_full_time, checksum);
+        std::cout << "  speed-up (full+matvec^T / rnea_vjp) = " << std::fixed
+                  << std::setprecision(2) << rnea_full_time / rnea_vjp_time
+                  << "x, max |rnea_vjp - (full+matvec^T)| = " << std::scientific
+                  << std::max(max_difference(q_bar_vjp, q_bar_full),
+                         max_difference(v_bar_vjp, v_bar_full))
+                  << std::defaultfloat << '\n';
+
+        // ABA-vjp vs aba_derivatives()+matvec^T.
+        std::vector<T> qddot(nv_count), tau_bar_vjp(nv_count), q_bar2_vjp(nv_count),
+            v_bar2_vjp(nv_count);
+        const double aba_vjp_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::aba_vjp(model, workspace, source.q.data(), source.v.data(),
+                    tau_aba.data(), a_bar.data(), qddot.data(), tau_bar_vjp.data(),
+                    q_bar2_vjp.data(), v_bar2_vjp.data());
+                return static_cast<double>(q_bar2_vjp.empty() ? T(0) : q_bar2_vjp[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = robot0(q_bar2_vjp);
+        articulus::benchmarks::print_result(
+            "SIMD", robots, "compute", "ABA-vjp", aba_vjp_time, checksum);
+
+        std::vector<T> ddq_dq(nv2_count), ddq_dv(nv2_count), Minv(nv2_count), acc(nv_count);
+        std::vector<T> tau_bar2_full(nv_count), q_bar2_full(nv_count), v_bar2_full(nv_count);
+        const double aba_full_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::aba_derivatives(model, workspace, source.q.data(), source.v.data(),
+                    tau_aba.data(), ddq_dq.data(), ddq_dv.data(), Minv.data(), acc.data());
+                batched_matvec_transpose<T, Width>(
+                    ddq_dq.data(), a_bar.data(), q_bar2_full.data(), nv, robots);
+                batched_matvec_transpose<T, Width>(
+                    ddq_dv.data(), a_bar.data(), v_bar2_full.data(), nv, robots);
+                batched_matvec_transpose<T, Width>(
+                    Minv.data(), a_bar.data(), tau_bar2_full.data(), nv, robots);
+                return static_cast<double>(q_bar2_full.empty() ? T(0) : q_bar2_full[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = robot0(q_bar2_full);
+        articulus::benchmarks::print_result(
+            "SIMD", robots, "compute", "full+matvec^T", aba_full_time, checksum);
+        std::cout << "  speed-up (full+matvec^T / aba_vjp) = " << std::fixed << std::setprecision(2)
+                  << aba_full_time / aba_vjp_time
+                  << "x, max |aba_vjp - (full+matvec^T)| = " << std::scientific
+                  << std::max(max_difference(tau_bar_vjp, tau_bar2_full),
+                         std::max(max_difference(q_bar2_vjp, q_bar2_full),
+                             max_difference(v_bar2_vjp, v_bar2_full)))
+                  << std::defaultfloat << '\n';
+    }
+
     template <class T> void run_arm_precision(const BenchmarkOptions& options)
     {
         const auto model = articulus::benchmarks::make_arm_model<T>();
@@ -505,6 +831,8 @@ namespace
             articulus::benchmarks::print_model_header("Articulus 7-DoF arm", model, pose);
             benchmark_jvp(options, model, pose);
             benchmark_simd_jvp<T, articulus::simd::native_width_v<T>>(options, model, pose);
+            benchmark_vjp(options, model, pose);
+            benchmark_simd_vjp<T, articulus::simd::native_width_v<T>>(options, model, pose);
         }
     }
 
@@ -521,6 +849,8 @@ namespace
             articulus::benchmarks::print_model_header(label.c_str(), model, pose);
             benchmark_jvp(options, model, pose);
             benchmark_simd_jvp<T, articulus::simd::native_width_v<T>>(options, model, pose);
+            benchmark_vjp(options, model, pose);
+            benchmark_simd_vjp<T, articulus::simd::native_width_v<T>>(options, model, pose);
         }
 #else
         throw std::runtime_error(
