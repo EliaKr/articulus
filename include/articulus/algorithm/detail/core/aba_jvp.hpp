@@ -167,13 +167,16 @@ namespace articulus::detail::algorithm_core
 
         // residual r = dtau - g, reusing dtau_output (which propagate_rnea_
         // forces_jvp() just filled with g) and the caller's dtau as tau_input
-        // for the mass solve below.
+        // for the mass solve below. Goes through store_torque_tangent()/
+        // residual_component() rather than indexing dtau_output directly:
+        // for a batched (SIMD) context dtau_output is a raw per-coordinate
+        // buffer, not a value_type array, so only the context's own
+        // batch-layout-aware accessors may touch it.
         for (int body = 0; body < context.body_count(); ++body) {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
-                context.dtau_output[context.velocity_index(body) + column]
-                    = context.tau(body, column)
-                    - context.dtau_output[context.velocity_index(body) + column];
+                context.store_torque_tangent(body, column,
+                    context.tau(body, column) - context.residual_component(body, column));
             }
             context.tangent_force(body) = SpatialForce<T> { };
         }

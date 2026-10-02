@@ -261,6 +261,32 @@ namespace articulus::simd
             bool derivatives_ready { false };
         };
 
+        // Scratch for the forward-mode (JVP) algorithms (rnea_jvp, crba_jvp, aba_jvp,
+        // mass_matrix_inverse_jvp), allocated on the first call that needs it (plain
+        // rnea/aba/crba/Minv never pay for it). One tangent companion per body, indexed
+        // per worker thread exactly like DerivativeStorage/MimicStorage above.
+        struct JvpStorage
+        {
+            std::vector<SpatialMotion<pack_type>> tangent_velocity;
+            std::vector<SpatialMotion<pack_type>> tangent_acceleration;
+            std::vector<SpatialForce<pack_type>> tangent_force;
+            bool ready { false };
+        };
+
+        // Not thread-safe: call before parallel_for.
+        JvpStorage& jvp_storage()
+        {
+            if (!jvp_storage_.ready) {
+                const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
+                const std::size_t packed = static_cast<std::size_t>(thread_pool_.thread_count());
+                jvp_storage_.tangent_velocity.resize(bodies * packed);
+                jvp_storage_.tangent_acceleration.resize(bodies * packed);
+                jvp_storage_.tangent_force.resize(bodies * packed);
+                jvp_storage_.ready = true;
+            }
+            return jvp_storage_;
+        }
+
         // Not thread-safe: call before parallel_for.
         DerivativeStorage& minv_storage()
         {
@@ -954,6 +980,7 @@ namespace articulus::simd
         std::vector<SpatialInertia<pack_type>> crba_composite_inertia_;
         std::vector<packed_transform_type> world_transform_;
         DerivativeStorage derivative_storage_;
+        JvpStorage jvp_storage_;
         std::vector<SpatialMotion<pack_type>> world_subspace_;
         std::vector<SpatialForce<pack_type>> articulated_U_;
         std::vector<SpatialForce<pack_type>> articulated_bias_;

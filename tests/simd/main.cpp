@@ -40,6 +40,10 @@ namespace articulus_test::simd_derivatives
 {
     void run();
 }
+namespace articulus_test::simd_jvp
+{
+    void run();
+}
 namespace articulus_test::simd_mimic
 {
     void run();
@@ -81,6 +85,7 @@ int main()
             { "ABA", &articulus_test::simd_aba::run },
             { "CRBA", &articulus_test::simd_crba::run },
             { "derivatives", &articulus_test::simd_derivatives::run },
+            { "JVP", &articulus_test::simd_jvp::run },
             { "mimic joints", &articulus_test::simd_mimic::run },
             { "batch facade and views", &articulus_test::simd_batch::run },
             { "batch-size boundaries", &articulus_test::simd_batch_sizes::run },

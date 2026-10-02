@@ -376,9 +376,18 @@ articulus::mass_matrix_inverse_jvp(model, workspace, jvp, q, dtau.data(), Minv_x
   only `q` and `x`, and cheaper than `mass_matrix_inverse` itself (which still has to
   assemble the dense `nv x nv` output). Models with mimic joints are supported the same
   way `aba_jvp` supports them.
-* All four are scalar CPU only for now (no SIMD or CUDA batch yet). `JvpWorkspace` is a
-  small per-model scratch object (three spatial quantities per body), much smaller than
-  `DerivativeWorkspace`.
+* All four also have a packed CPU SIMD backend (headers `algorithm/simd/rnea_jvp.hpp`,
+  `crba_jvp.hpp`, `aba_jvp.hpp`, `mass_matrix_inverse_jvp.hpp`): the exact same shared
+  recursions evaluated on `Width` independent robots per pack, including mimic-model
+  support, with the batch layout `simd::rnea`/`aba`/`crba` already use (coordinate-major,
+  environment-fastest) --
+  `simd::rnea_jvp(model, workspace, q, v, a, dq, dv, da[, external_forces,
+  external_force_tangents], tau, dtau)`, `simd::crba_jvp(model, workspace, q, x, Mx)`,
+  `simd::aba_jvp(model, workspace, q, v, tau, dq, dv, dtau[, external_forces,
+  external_force_tangents], qddot, dqddot)`, `simd::mass_matrix_inverse_jvp(model,
+  workspace, q, x, Mx)`. They take no separate workspace of their own: the tangent scratch
+  lives inside `Workspace<T, Width>`, allocated lazily on first use like the Minv/derivative
+  scratch. No CUDA batch backend yet.
 * As with `rnea_derivatives`/`aba_derivatives`, `dq` uses the same right (body-local)
   tangent layout as `v`, so it has length `nv` even when `nq != nv`.
 

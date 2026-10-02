@@ -9,6 +9,13 @@
 #include <articulus/algorithm/mass_matrix_inverse_jvp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
+#include <articulus/algorithm/simd/aba_derivatives.hpp>
+#include <articulus/algorithm/simd/aba_jvp.hpp>
+#include <articulus/algorithm/simd/crba_jvp.hpp>
+#include <articulus/algorithm/simd/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/simd/mass_matrix_inverse_jvp.hpp>
+#include <articulus/algorithm/simd/rnea_derivatives.hpp>
+#include <articulus/algorithm/simd/rnea_jvp.hpp>
 #include <articulus/simd.hpp>
 
 #include <algorithm>
@@ -45,6 +52,36 @@ namespace
                 sum += row_values[column] * x[column];
             }
             y[row] = sum;
+        }
+    }
+
+    // Batch-layout (M[(row * nv + column) * batch_size + robot], x/y[coordinate *
+    // batch_size + robot]) row-major M times x, for every robot in the batch: the fair
+    // baseline for "build the full Jacobian for every robot, then multiply" against the
+    // SIMD *_jvp() entry points below. Vectorized across robots with Articulus's own Pack
+    // type -- the batch's own fastest-varying axis -- rather than a naive per-robot scalar
+    // loop.
+    template <class T, int Width>
+    void batched_matvec(const T* M, const T* x, T* y, int nv, int batch_size)
+    {
+        using Pack = articulus::simd::Pack<T, Width>;
+        std::fill(y, y + static_cast<std::size_t>(nv) * batch_size, T(0));
+        for (int row = 0; row < nv; ++row) {
+            T* y_row = y + static_cast<std::size_t>(row) * batch_size;
+            for (int column = 0; column < nv; ++column) {
+                const T* m_row = M
+                    + (static_cast<std::size_t>(row) * nv + column)
+                        * static_cast<std::size_t>(batch_size);
+                const T* x_row = x + static_cast<std::size_t>(column) * batch_size;
+                int base = 0;
+                for (; base + Width <= batch_size; base += Width) {
+                    (Pack::load(y_row + base) + Pack::load(m_row + base) * Pack::load(x_row + base))
+                        .store(y_row + base);
+                }
+                for (; base < batch_size; ++base) {
+                    y_row[base] += m_row[base] * x_row[base];
+                }
+            }
         }
     }
 
@@ -278,12 +315,196 @@ namespace
                   << minv_max_difference << std::defaultfloat << '\n';
     }
 
+    // Same four comparisons as benchmark_jvp() above, but batched: Width independent
+    // robots per pack, options.robots robots total. The dense alternative also runs on
+    // the SIMD backend (simd::rnea_derivatives/aba_derivatives/crba/mass_matrix_inverse),
+    // so the comparison isolates the JVP-vs-dense-Jacobian question from any scalar-vs-SIMD
+    // question.
+    template <class T, int Width>
+    void benchmark_simd_jvp(
+        const BenchmarkOptions& options, const articulus::Model<T>& model, std::string_view pose)
+    {
+        articulus::BatchState<T> source(model, options.robots);
+        articulus::benchmarks::fill_state(model, source, pose);
+        articulus::simd::Workspace<T, Width> workspace(model, options.robots, options.threads);
+        const int nv = model.nv();
+        const int robots = options.robots;
+        const std::size_t nv_count = static_cast<std::size_t>(nv) * robots;
+        const std::size_t nv2_count = nv_count * static_cast<std::size_t>(nv);
+
+        std::mt19937_64 rng(0xa17eb1cdULL);
+        std::uniform_real_distribution<double> uniform(-1.0, 1.0);
+        std::vector<T> dq(nv_count), dv(nv_count), da(nv_count), dtau(nv_count), x(nv_count),
+            tau_aba(nv_count);
+        for (std::size_t i = 0; i < nv_count; ++i) {
+            dq[i] = static_cast<T>(uniform(rng));
+            dv[i] = static_cast<T>(uniform(rng));
+            da[i] = static_cast<T>(uniform(rng));
+            dtau[i] = static_cast<T>(uniform(rng));
+            x[i] = static_cast<T>(uniform(rng));
+            tau_aba[i] = static_cast<T>(uniform(rng));
+        }
+
+        // Robot 0's whole output (entries are strided by the robot count), matching
+        // benchmark_simd_derivatives()'s own checksum convention.
+        const auto robot0 = [&](const std::vector<T>& values) {
+            return articulus::benchmarks::checksum_entries(
+                values.data(), static_cast<std::size_t>(nv), static_cast<std::size_t>(robots));
+        };
+        const auto max_difference = [&](const std::vector<T>& a_values, const std::vector<T>& b) {
+            double result = 0.0;
+            for (std::size_t i = 0; i < nv_count; ++i) {
+                result = std::max(
+                    result, std::abs(static_cast<double>(a_values[i]) - static_cast<double>(b[i])));
+            }
+            return result;
+        };
+
+        double checksum = 0.0;
+
+        // RNEA-jvp vs rnea_derivatives()+crba()+matvec.
+        std::vector<T> tau_jvp(nv_count), dtau_jvp(nv_count);
+        const double rnea_jvp_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::rnea_jvp(model, workspace, source.q.data(), source.v.data(),
+                    source.a.data(), dq.data(), dv.data(), da.data(), tau_jvp.data(),
+                    dtau_jvp.data());
+                return static_cast<double>(dtau_jvp.empty() ? T(0) : dtau_jvp[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = robot0(dtau_jvp);
+        articulus::benchmarks::print_result(
+            "SIMD", robots, "compute", "RNEA-jvp", rnea_jvp_time, checksum);
+
+        std::vector<T> dtau_dq(nv2_count), dtau_dv(nv2_count), M(nv2_count);
+        std::vector<T> y_dq(nv_count), y_dv(nv_count), y_da(nv_count), dtau_full(nv_count);
+        const double rnea_full_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::rnea_derivatives(model, workspace, source.q.data(),
+                    source.v.data(), source.a.data(), dtau_dq.data(), dtau_dv.data());
+                articulus::simd::crba(model, workspace, source.q.data(), M.data());
+                batched_matvec<T, Width>(dtau_dq.data(), dq.data(), y_dq.data(), nv, robots);
+                batched_matvec<T, Width>(dtau_dv.data(), dv.data(), y_dv.data(), nv, robots);
+                batched_matvec<T, Width>(M.data(), da.data(), y_da.data(), nv, robots);
+                for (std::size_t i = 0; i < nv_count; ++i) {
+                    dtau_full[i] = y_dq[i] + y_dv[i] + y_da[i];
+                }
+                return static_cast<double>(dtau_full.empty() ? T(0) : dtau_full[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = robot0(dtau_full);
+        articulus::benchmarks::print_result(
+            "SIMD", robots, "compute", "full+matvec", rnea_full_time, checksum);
+        std::cout << "  speed-up (full+matvec / rnea_jvp) = " << std::fixed << std::setprecision(2)
+                  << rnea_full_time / rnea_jvp_time
+                  << "x, max |rnea_jvp - (full+matvec)| = " << std::scientific
+                  << max_difference(dtau_jvp, dtau_full) << std::defaultfloat << '\n';
+
+        // CRBA-jvp vs crba()+matvec.
+        std::vector<T> Mx_jvp(nv_count);
+        const double crba_jvp_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::crba_jvp(
+                    model, workspace, source.q.data(), da.data(), Mx_jvp.data());
+                return static_cast<double>(Mx_jvp.empty() ? T(0) : Mx_jvp[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = robot0(Mx_jvp);
+        articulus::benchmarks::print_result(
+            "SIMD", robots, "compute", "CRBA-jvp", crba_jvp_time, checksum);
+
+        std::vector<T> Mx_full(nv_count);
+        const double crba_full_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::crba(model, workspace, source.q.data(), M.data());
+                batched_matvec<T, Width>(M.data(), da.data(), Mx_full.data(), nv, robots);
+                return static_cast<double>(Mx_full.empty() ? T(0) : Mx_full[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = robot0(Mx_full);
+        articulus::benchmarks::print_result(
+            "SIMD", robots, "compute", "CRBA+matvec", crba_full_time, checksum);
+        std::cout << "  speed-up (CRBA+matvec / crba_jvp) = " << std::fixed << std::setprecision(2)
+                  << crba_full_time / crba_jvp_time
+                  << "x, max |crba_jvp - (CRBA+matvec)| = " << std::scientific
+                  << max_difference(Mx_jvp, Mx_full) << std::defaultfloat << '\n';
+
+        // ABA-jvp vs aba_derivatives()+matvec.
+        std::vector<T> qddot(nv_count), dqddot_jvp(nv_count);
+        const double aba_jvp_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::aba_jvp(model, workspace, source.q.data(), source.v.data(),
+                    tau_aba.data(), dq.data(), dv.data(), dtau.data(), qddot.data(),
+                    dqddot_jvp.data());
+                return static_cast<double>(dqddot_jvp.empty() ? T(0) : dqddot_jvp[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = robot0(dqddot_jvp);
+        articulus::benchmarks::print_result(
+            "SIMD", robots, "compute", "ABA-jvp", aba_jvp_time, checksum);
+
+        std::vector<T> ddq_dq(nv2_count), ddq_dv(nv2_count), Minv(nv2_count), acc(nv_count);
+        std::vector<T> y_ddq_dq(nv_count), y_ddq_dv(nv_count), y_minv(nv_count),
+            dqddot_full(nv_count);
+        const double aba_full_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::aba_derivatives(model, workspace, source.q.data(), source.v.data(),
+                    tau_aba.data(), ddq_dq.data(), ddq_dv.data(), Minv.data(), acc.data());
+                batched_matvec<T, Width>(ddq_dq.data(), dq.data(), y_ddq_dq.data(), nv, robots);
+                batched_matvec<T, Width>(ddq_dv.data(), dv.data(), y_ddq_dv.data(), nv, robots);
+                batched_matvec<T, Width>(Minv.data(), dtau.data(), y_minv.data(), nv, robots);
+                for (std::size_t i = 0; i < nv_count; ++i) {
+                    dqddot_full[i] = y_ddq_dq[i] + y_ddq_dv[i] + y_minv[i];
+                }
+                return static_cast<double>(dqddot_full.empty() ? T(0) : dqddot_full[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = robot0(dqddot_full);
+        articulus::benchmarks::print_result(
+            "SIMD", robots, "compute", "full+matvec", aba_full_time, checksum);
+        std::cout << "  speed-up (full+matvec / aba_jvp) = " << std::fixed << std::setprecision(2)
+                  << aba_full_time / aba_jvp_time
+                  << "x, max |aba_jvp - (full+matvec)| = " << std::scientific
+                  << max_difference(dqddot_jvp, dqddot_full) << std::defaultfloat << '\n';
+
+        // Minv-jvp vs mass_matrix_inverse()+matvec.
+        std::vector<T> Minv_x_jvp(nv_count);
+        const double minv_jvp_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::mass_matrix_inverse_jvp(
+                    model, workspace, source.q.data(), dtau.data(), Minv_x_jvp.data());
+                return static_cast<double>(Minv_x_jvp.empty() ? T(0) : Minv_x_jvp[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = robot0(Minv_x_jvp);
+        articulus::benchmarks::print_result(
+            "SIMD", robots, "compute", "Minv-jvp", minv_jvp_time, checksum);
+
+        std::vector<T> Minv_x_full(nv_count);
+        const double minv_full_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::mass_matrix_inverse(
+                    model, workspace, source.q.data(), Minv.data());
+                batched_matvec<T, Width>(Minv.data(), dtau.data(), Minv_x_full.data(), nv, robots);
+                return static_cast<double>(Minv_x_full.empty() ? T(0) : Minv_x_full[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = robot0(Minv_x_full);
+        articulus::benchmarks::print_result(
+            "SIMD", robots, "compute", "Minv+matvec", minv_full_time, checksum);
+        std::cout << "  speed-up (Minv+matvec / minv_jvp) = " << std::fixed << std::setprecision(2)
+                  << minv_full_time / minv_jvp_time
+                  << "x, max |minv_jvp - (Minv+matvec)| = " << std::scientific
+                  << max_difference(Minv_x_jvp, Minv_x_full) << std::defaultfloat << '\n';
+    }
+
     template <class T> void run_arm_precision(const BenchmarkOptions& options)
     {
         const auto model = articulus::benchmarks::make_arm_model<T>();
         for (const std::string_view pose : articulus::benchmarks::selected_poses(options, false)) {
             articulus::benchmarks::print_model_header("Articulus 7-DoF arm", model, pose);
             benchmark_jvp(options, model, pose);
+            benchmark_simd_jvp<T, articulus::simd::native_width_v<T>>(options, model, pose);
         }
     }
 
@@ -299,6 +520,7 @@ namespace
             articulus::benchmarks::selected_poses(options, asset.name == "go2")) {
             articulus::benchmarks::print_model_header(label.c_str(), model, pose);
             benchmark_jvp(options, model, pose);
+            benchmark_simd_jvp<T, articulus::simd::native_width_v<T>>(options, model, pose);
         }
 #else
         throw std::runtime_error(

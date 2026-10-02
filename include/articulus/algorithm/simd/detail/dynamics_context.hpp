@@ -36,6 +36,18 @@ namespace articulus::simd::detail
         // Mimic-cluster ABA / Minv scratch (Workspace::mimic_storage()); same slot.
         typename Workspace<T, Width>::MimicStorage* mimic_storage { nullptr };
 
+        // JVP (rnea_jvp/crba_jvp/aba_jvp/mass_matrix_inverse_jvp) scratch and tangent
+        // inputs; only set by those algorithms. dq_input/dv_input/da_input and
+        // external_force_tangents are batch-layout like v_input/tau_input/external_forces;
+        // dtau_output/ddq_output are batch-layout like tau_output/acceleration_output.
+        const T* dq_input { nullptr };
+        const T* dv_input { nullptr };
+        const T* da_input { nullptr };
+        const T* external_force_tangents { nullptr };
+        T* dtau_output { nullptr };
+        T* ddq_output { nullptr };
+        typename Workspace<T, Width>::JvpStorage* jvp_storage { nullptr };
+
         int body_count() const { return model.num_bodies(); }
         int frame_count() const { return model.num_frames(); }
         int velocity_dimension() const { return model.nv(); }
@@ -611,6 +623,113 @@ namespace articulus::simd::detail
         motion_type& frame_acceleration(int frame)
         {
             return workspace.frame_a_data()[workspace.frame_index(frame, packed_robot)];
+        }
+
+        // rnea_jvp() tangent companions (Workspace::JvpStorage), one spatial quantity
+        // per body per worker slot, exactly like velocity()/acceleration()/force() above
+        // but indexed by `slot` instead of `packed_robot` (a worker's JVP scratch is
+        // reused across the packed-robot jobs it runs, never shared with another worker).
+        motion_type& tangent_velocity(int body)
+        {
+            return jvp_storage
+                ->tangent_velocity[static_cast<std::size_t>(slot) * model.num_bodies() + body];
+        }
+
+        motion_type& tangent_acceleration(int body)
+        {
+            return jvp_storage
+                ->tangent_acceleration[static_cast<std::size_t>(slot) * model.num_bodies() + body];
+        }
+
+        SpatialForce<value_type>& tangent_force(int body)
+        {
+            return jvp_storage
+                ->tangent_force[static_cast<std::size_t>(slot) * model.num_bodies() + body];
+        }
+
+        // joint_motion()'s mimic-aware subspace contraction, reused verbatim for the
+        // tangent inputs (see the scalar context for why this already does the right
+        // thing for a mimic body: its tangent reflects its source coordinate's own
+        // tangent, weighted by the same multiplier as the primal).
+        motion_type joint_motion_tangent(int body) const { return joint_motion(body, dq_input); }
+        motion_type joint_velocity_tangent(int body) const { return joint_motion(body, dv_input); }
+
+        // nullptr reads as a zero tangent (aba_jvp()/mass_matrix_inverse_jvp() use this:
+        // da = 0 there by construction).
+        motion_type joint_acceleration_tangent(int body) const
+        {
+            return da_input != nullptr ? joint_motion(body, da_input) : motion_type { };
+        }
+
+        SpatialForce<value_type> external_force_tangent(int body) const
+        {
+            return external_force_tangents == nullptr
+                ? SpatialForce<value_type> { }
+                : load_external_force<T, Width>(
+                      external_force_tangents, body, workspace.batch_size(), packed_robot * Width);
+        }
+
+        void store_torque_tangent(int body, int column, value_type value)
+        {
+            store_coordinate<T, Width>(value, dtau_output, model.v_index()[body] + column,
+                workspace.batch_size(), packed_robot * Width);
+        }
+
+        // Mimic hook, mirroring accumulate_mimic_torque() above: the tangent of the
+        // generalized force on an independent coordinate is its own joint force
+        // tangent plus multiplier * (s_m . tangent_force_m) of each mimic body it
+        // drives (see algorithm_core::project_mimic_torques_jvp).
+        void accumulate_mimic_torque_tangent(int index)
+        {
+            const auto& mimic = model.mimic_joints()[index];
+            const int vi = model.v_index()[mimic.source_body];
+            const int batch_size = workspace.batch_size();
+            const int base = packed_robot * Width;
+            const value_type contribution = value_type(mimic.multiplier)
+                * articulus::detail::algorithm_core::motion_force_dot(
+                    workspace.joint_subspace_data(mimic.body)[0], tangent_force(mimic.body));
+            store_coordinate<T, Width>(
+                load_coordinate<T, Width>(dtau_output, vi, batch_size, base) + contribution,
+                dtau_output, vi, batch_size, base);
+        }
+
+        // aba_jvp()'s matrix-free mass solve reads its residual r = dtau - g back out
+        // of dtau_output, which rnea_jvp's tangent pass left holding g and the
+        // *_jvp_tangent() entry point then overwrites in place with r (see the scalar
+        // context).
+        value_type residual_component(int body, int column) const
+        {
+            return load_coordinate<T, Width>(dtau_output, model.v_index()[body] + column,
+                workspace.batch_size(), packed_robot * Width);
+        }
+
+        void store_ddq(int body, int column, value_type value)
+        {
+            const int vi = model.v_index()[body];
+            if (vi >= 0) {
+                store_coordinate<T, Width>(
+                    value, ddq_output, vi + column, workspace.batch_size(), packed_robot * Width);
+            }
+        }
+
+        // Like finish_aba(), but for a caller-given nv-length batch buffer instead of
+        // acceleration_output: aba_jvp()/mass_matrix_inverse_jvp() run their own matrix-
+        // free solve AFTER finish_aba() has already poisoned the primal qddot of a
+        // failed lane, so the JVP answer computed from that poisoned qddot (dqddot, or
+        // Minv . x) needs its own, separate poisoning pass over its own buffer.
+        void poison(T* buffer) const
+        {
+            if (!any_mask(aba_failed)) {
+                return;
+            }
+            const value_type nan(std::numeric_limits<T>::quiet_NaN());
+            const int base = packed_robot * Width;
+            for (int dof = 0; dof < model.nv(); ++dof) {
+                const value_type value
+                    = load_coordinate<T, Width>(buffer, dof, workspace.batch_size(), base);
+                store_coordinate<T, Width>(
+                    select(aba_failed, nan, value), buffer, dof, workspace.batch_size(), base);
+            }
         }
     };
 

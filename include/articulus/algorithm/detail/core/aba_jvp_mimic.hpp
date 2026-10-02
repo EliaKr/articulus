@@ -267,12 +267,15 @@ namespace articulus::detail::algorithm_core
         propagate_rnea_forces_jvp(context);
         project_mimic_torques_jvp(context);
 
+        // See aba_jvp.hpp's aba_jvp_tangent(): goes through store_torque_tangent()/
+        // residual_component() rather than indexing dtau_output directly, so a
+        // batched (SIMD) context's batch-layout buffer is only ever touched
+        // through its own accessors.
         for (int body = 0; body < context.body_count(); ++body) {
             const int dimension = context.joint_dimension(body);
             for (int column = 0; column < dimension; ++column) {
-                context.dtau_output[context.velocity_index(body) + column]
-                    = context.tau(body, column)
-                    - context.dtau_output[context.velocity_index(body) + column];
+                context.store_torque_tangent(body, column,
+                    context.tau(body, column) - context.residual_component(body, column));
             }
             context.tangent_force(body) = SpatialForce<T> { };
         }
