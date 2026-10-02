@@ -144,7 +144,7 @@ namespace articulus
      * joints (SO(3), SE(3), ...) store a Cholesky factor of @f$D@f$ (a fixed
      * @f$6\times6@f$ slot per joint) that the forward pass reuses. The articulated inertia
      * transform exploits the @f$3+3@f$ block structure and preserves symmetry.
-     * `mass_matrix_inverse` and `aba_derivatives` reuse the same backward-pass products.
+     * `crba_derivatives` and `aba_derivatives` reuse the same backward-pass products.
      *
      * @complexity @f$O(N_b)@f$ plus small joint blocks; no dense @f$n_v^3@f$ work.
      *
@@ -158,7 +158,7 @@ namespace articulus
      * gravity enters through the root acceleration `(0, -g)`; set
      * `Model::set_gravity` to change it.
      *
-     * @see rnea, mass_matrix_inverse, aba_derivatives
+     * @see rnea, crba_derivatives, aba_derivatives
      */
     // clang-format on
     template <class T>

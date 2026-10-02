@@ -1,9 +1,9 @@
 #include <articulus/algorithm/cuda/aba_derivatives.hpp>
-#include <articulus/algorithm/cuda/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/cuda/crba_derivatives.hpp>
 #include <articulus/algorithm/cuda/rnea_derivatives.hpp>
 
 #include <articulus/algorithm/detail/core/aba_derivatives.hpp>
-#include <articulus/algorithm/detail/core/mass_matrix_inverse_mimic.hpp>
+#include <articulus/algorithm/detail/core/crba_derivatives_mimic.hpp>
 
 #include "detail/dynamics_context.hpp"
 #include "detail/kinematics_context.hpp"
@@ -88,8 +88,7 @@ namespace articulus::cuda
 
         template <class T>
         __global__ void rnea_derivatives_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
-            const T* q, const T* v, const T* a, const T* external_forces, T* dtau_dq,
-            T* dtau_dv)
+            const T* q, const T* v, const T* a, const T* external_forces, T* dtau_dq, T* dtau_dv)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -113,7 +112,7 @@ namespace articulus::cuda
         }
 
         template <class T>
-        __global__ void mass_matrix_inverse_kernel(
+        __global__ void crba_derivatives_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, T* Minv)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
@@ -126,14 +125,14 @@ namespace articulus::cuda
 
             detail::DynamicsContext<T, false> context { model, workspace, nullptr, nullptr, env,
                 nullptr, nullptr, nullptr, nullptr };
-            if (!articulus::detail::algorithm_core::mass_matrix_inverse(context, Minv)) {
+            if (!articulus::detail::algorithm_core::crba_derivatives(context, Minv)) {
                 context.poison_matrix(Minv);
             }
         }
 
-        // Constraint-embedding Minv (algorithm/detail/core/mass_matrix_inverse_mimic.hpp).
+        // Constraint-embedding Minv (algorithm/detail/core/crba_derivatives_mimic.hpp).
         template <class T>
-        __global__ void mass_matrix_inverse_mimic_kernel(
+        __global__ void crba_derivatives_mimic_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, T* Minv)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
@@ -146,15 +145,15 @@ namespace articulus::cuda
 
             detail::DynamicsContext<T, true> context { model, workspace, nullptr, nullptr, env,
                 nullptr, nullptr, nullptr, nullptr };
-            if (!articulus::detail::algorithm_core::mass_matrix_inverse_clustered(context, Minv)) {
+            if (!articulus::detail::algorithm_core::crba_derivatives_clustered(context, Minv)) {
                 context.poison_matrix(Minv);
             }
         }
 
         template <class T>
         __global__ void aba_derivatives_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
-            const T* q, const T* v, const T* tau, const T* external_forces, T* a,
-            T* dtau_dq, T* dtau_dv, T* ddq_dq, T* ddq_dv, T* ddq_dtau)
+            const T* q, const T* v, const T* tau, const T* external_forces, T* a, T* dtau_dq,
+            T* dtau_dv, T* ddq_dq, T* ddq_dv, T* ddq_dtau)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -236,7 +235,7 @@ namespace articulus::cuda
     }
 
     template <class T>
-    void mass_matrix_inverse(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
+    void crba_derivatives(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
@@ -249,9 +248,8 @@ namespace articulus::cuda
         if (mimic) {
             batch.ensure_mimic_cluster_storage();
         }
-        const auto kernel
-            = mimic ? mass_matrix_inverse_mimic_kernel<T> : mass_matrix_inverse_kernel<T>;
-        detail::launch_kernel(batch, kernel, batch.automatic_mass_matrix_inverse_threads_, stream,
+        const auto kernel = mimic ? crba_derivatives_mimic_kernel<T> : crba_derivatives_kernel<T>;
+        detail::launch_kernel(batch, kernel, batch.automatic_crba_derivatives_threads_, stream,
             "Minv kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
             batch.minv_);
         const bool keep_rnea = batch.rnea_derivatives_valid_;
@@ -259,7 +257,7 @@ namespace articulus::cuda
         batch.invalidate_computed_state();
         batch.rnea_derivatives_valid_ = keep_rnea;
         batch.aba_derivatives_valid_ = keep_aba;
-        batch.mark_mass_matrix_inverse();
+        batch.mark_crba_derivatives();
     }
 
     template <class T>
@@ -276,14 +274,14 @@ namespace articulus::cuda
             // Cluster ABA and Minv, tree RNEA derivatives projected onto the independent
             // coordinates, and da/dx = -Minv dtau/dx.
             aba(model, batch, stream);
-            mass_matrix_inverse(model, batch, stream);
+            crba_derivatives(model, batch, stream);
             rnea_derivatives_mimic(model, batch, batch.a_data(), stream);
             detail::mimic_chain_rule(model.view().nv, batch.batch_size(), batch.minv_,
                 batch.dtau_dq_, batch.dtau_dv_, batch.ddq_dq_, batch.ddq_dv_, stream);
             batch.invalidate_computed_state();
             batch.mark_generalized_accelerations();
             batch.mark_aba_derivatives();
-            batch.mark_mass_matrix_inverse();
+            batch.mark_crba_derivatives();
             return;
         }
         // dtau/dq and dtau/dv are scratch here (overwriting any RNEA result).
@@ -295,15 +293,14 @@ namespace articulus::cuda
         batch.invalidate_computed_state();
         batch.mark_generalized_accelerations();
         batch.mark_aba_derivatives();
-        batch.mark_mass_matrix_inverse();
+        batch.mark_crba_derivatives();
     }
 
     template void rnea_derivatives<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void rnea_derivatives<double>(
         const DeviceModel<double>&, Batch<double>&, cudaStream_t);
-    template void mass_matrix_inverse<float>(
-        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
-    template void mass_matrix_inverse<double>(
+    template void crba_derivatives<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    template void crba_derivatives<double>(
         const DeviceModel<double>&, Batch<double>&, cudaStream_t);
     template void aba_derivatives<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void aba_derivatives<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);

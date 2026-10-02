@@ -33,7 +33,7 @@ namespace articulus::cuda::detail
         T* dtau_dq_output { nullptr };
         T* dtau_dv_output { nullptr };
 
-        // JVP (rnea_jvp/crba_jvp/aba_jvp/mass_matrix_inverse_jvp) tangent inputs and
+        // JVP (rnea_jvp/crba_mvp/aba_jvp/crba_jvp) tangent inputs and
         // scratch; only set by those kernels. dq_input/dv_input/da_input and
         // external_force_tangents are batch-layout like v_input/tau_input/external_forces;
         // dtau_output/ddq_output are batch-layout like tau_output/acceleration_output.
@@ -602,7 +602,7 @@ namespace articulus::cuda::detail
             return joint_motion(body, dv_input);
         }
 
-        // nullptr reads as a zero tangent (aba_jvp()/mass_matrix_inverse_jvp() use this:
+        // nullptr reads as a zero tangent (aba_jvp()/crba_jvp() use this:
         // da = 0 there by construction).
         __device__ SpatialMotion<T> joint_acceleration_tangent(int body) const
         {
@@ -666,7 +666,7 @@ namespace articulus::cuda::detail
         }
 
         // A kernel cannot throw: like handle_aba_failure(), but for a caller-given
-        // nv-length batch buffer (aba_jvp()/mass_matrix_inverse_jvp()'s own dqddot/Mx
+        // nv-length batch buffer (aba_jvp()/crba_jvp()'s own dqddot/Mx
         // output) instead of acceleration_output -- that buffer is poisoned already by
         // the time the JVP's own matrix-free solve runs, but the JVP answer computed
         // from it needs its own, separate poisoning pass over its own buffer.

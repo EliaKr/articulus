@@ -8,10 +8,10 @@
 #endif
 
 #include <articulus/algorithm/aba_derivatives.hpp>
-#include <articulus/algorithm/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/crba_derivatives.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
-#include <articulus/algorithm/simd/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/simd/crba_derivatives.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/simd.hpp>
 
@@ -28,7 +28,7 @@ namespace
     using articulus::benchmarks::BenchmarkOptions;
 
     // Analytical derivatives: dtau/dq, dtau/dv (rnea_derivatives), Minv
-    // (mass_matrix_inverse), and da/dq, da/dv, da/dtau (aba_derivatives,
+    // (crba_derivatives), and da/dq, da/dv, da/dtau (aba_derivatives,
     // fused - see include/articulus/algorithm/aba_derivatives.hpp). Compute-only
     // rows for the scalar CPU and the SIMD batch backend (there is no CUDA
     // backend for these yet).
@@ -78,7 +78,7 @@ namespace
 
         const double minv = articulus::benchmarks::time_host(
             [&] {
-                articulus::mass_matrix_inverse(model, workspace, q.data(), Minv.data());
+                articulus::crba_derivatives(model, workspace, q.data(), Minv.data());
                 return static_cast<double>(Minv.empty() ? T(0) : Minv[0]);
             },
             options.warmup, options.iterations, checksum);
@@ -142,8 +142,8 @@ namespace
                     const std::size_t v_offset = static_cast<std::size_t>(robot) * nv;
                     const std::size_t matrix_offset = static_cast<std::size_t>(robot) * matrix_size;
                     articulus::rnea_derivatives(model, workspace, derivatives, q.data() + q_offset,
-                        v.data() + v_offset, a.data() + v_offset,
-                        dtau_dq.data() + matrix_offset, dtau_dv.data() + matrix_offset);
+                        v.data() + v_offset, a.data() + v_offset, dtau_dq.data() + matrix_offset,
+                        dtau_dv.data() + matrix_offset);
                     if (!dtau_dq.empty()) {
                         result += dtau_dq[matrix_offset];
                     }
@@ -164,9 +164,8 @@ namespace
                     const std::size_t v_offset = static_cast<std::size_t>(robot) * nv;
                     const std::size_t matrix_offset = static_cast<std::size_t>(robot) * matrix_size;
                     articulus::aba_derivatives(model, workspace, derivatives, q.data() + q_offset,
-                        v.data() + v_offset, tau.data() + v_offset,
-                        ddq_dq.data() + matrix_offset, ddq_dv.data() + matrix_offset,
-                        ddq_dtau.data() + matrix_offset);
+                        v.data() + v_offset, tau.data() + v_offset, ddq_dq.data() + matrix_offset,
+                        ddq_dv.data() + matrix_offset, ddq_dtau.data() + matrix_offset);
                     if (!ddq_dq.empty()) {
                         result += ddq_dq[matrix_offset];
                     }
@@ -229,9 +228,9 @@ namespace
                     const std::size_t v_offset = static_cast<std::size_t>(robot) * nv;
                     const std::size_t matrix_offset = static_cast<std::size_t>(robot) * matrix_size;
                     articulus::rnea_derivatives(model, worker_pool.workspace(worker),
-                        worker_pool.derivative_workspace(worker),
-                        q.data() + q_offset, v.data() + v_offset, a.data() + v_offset,
-                        dtau_dq.data() + matrix_offset, dtau_dv.data() + matrix_offset);
+                        worker_pool.derivative_workspace(worker), q.data() + q_offset,
+                        v.data() + v_offset, a.data() + v_offset, dtau_dq.data() + matrix_offset,
+                        dtau_dv.data() + matrix_offset);
                     if (!dtau_dq.empty()) {
                         worker_results[static_cast<std::size_t>(worker)] += dtau_dq[matrix_offset];
                     }
@@ -256,10 +255,9 @@ namespace
                     const std::size_t v_offset = static_cast<std::size_t>(robot) * nv;
                     const std::size_t matrix_offset = static_cast<std::size_t>(robot) * matrix_size;
                     articulus::aba_derivatives(model, worker_pool.workspace(worker),
-                        worker_pool.derivative_workspace(worker),
-                        q.data() + q_offset, v.data() + v_offset, tau.data() + v_offset,
-                        ddq_dq.data() + matrix_offset, ddq_dv.data() + matrix_offset,
-                        ddq_dtau.data() + matrix_offset);
+                        worker_pool.derivative_workspace(worker), q.data() + q_offset,
+                        v.data() + v_offset, tau.data() + v_offset, ddq_dq.data() + matrix_offset,
+                        ddq_dv.data() + matrix_offset, ddq_dtau.data() + matrix_offset);
                     if (!ddq_dq.empty()) {
                         worker_results[static_cast<std::size_t>(worker)] += ddq_dq[matrix_offset];
                     }
@@ -309,8 +307,7 @@ namespace
 
         const double minv = articulus::benchmarks::time_host(
             [&] {
-                articulus::simd::mass_matrix_inverse(
-                    model, workspace, source.q.data(), Minv.data());
+                articulus::simd::crba_derivatives(model, workspace, source.q.data(), Minv.data());
                 return static_cast<double>(Minv.empty() ? T(0) : Minv[0]);
             },
             options.warmup, options.iterations, checksum);
@@ -389,8 +386,7 @@ namespace
             benchmark_cpu_derivatives<T>(options, model, pose);
             benchmark_cpu_batch_derivatives<T>(options, model, pose);
             benchmark_cpu_parallel_derivatives<T>(options, model, pose);
-            benchmark_simd_derivatives<T, articulus::simd::native_width_v<T>>(
-                options, model, pose);
+            benchmark_simd_derivatives<T, articulus::simd::native_width_v<T>>(options, model, pose);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
             if constexpr (std::is_same_v<T, double>) {
                 static const pinocchio::Model pinocchio_model
@@ -410,7 +406,8 @@ namespace
         });
     }
 
-    template <class T> void run_urdf_asset_precision(
+    template <class T>
+    void run_urdf_asset_precision(
         const BenchmarkOptions& options, const articulus::benchmarks::UrdfAsset& asset)
     {
 #if defined(ARTICULUS_BENCHMARK_HAS_URDF)
@@ -426,8 +423,7 @@ namespace
             }
             benchmark_cpu_batch_derivatives<T>(options, model, pose);
             benchmark_cpu_parallel_derivatives<T>(options, model, pose);
-            benchmark_simd_derivatives<T, articulus::simd::native_width_v<T>>(
-                options, model, pose);
+            benchmark_simd_derivatives<T, articulus::simd::native_width_v<T>>(options, model, pose);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
             if constexpr (std::is_same_v<T, double>) {
                 const auto pinocchio_model = articulus::benchmarks::make_pinocchio_urdf_model(

@@ -20,9 +20,9 @@
 
 #include <articulus/algorithm/detail/core/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/aba.hpp>
+#include <articulus/algorithm/simd/crba_derivatives.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 #include <articulus/algorithm/simd/detail/mimic_tree.hpp>
-#include <articulus/algorithm/simd/mass_matrix_inverse.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 
 #include <type_traits>
@@ -126,14 +126,13 @@ namespace articulus::simd
     // coordinates, and da/dx = -Minv dtau/dx.
     template <class T, int Width>
     void aba_derivatives_mimic(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* tau, const T* external_forces, T* ddq_dq, T* ddq_dv,
-        T* ddq_dtau, T* a)
+        const T* v, const T* tau, const T* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a)
     {
         auto& tree = workspace.tree_state();
         const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
         const std::size_t n = static_cast<std::size_t>(model.nv());
         aba_impl<false>(model, workspace, q, v, tau, external_forces, a);
-        mass_matrix_inverse_impl<false>(model, workspace, q, ddq_dtau);
+        crba_derivatives_impl<false>(model, workspace, q, ddq_dtau);
         detail::mimic_expand_positions(model, workspace, q, tree.q.data());
         detail::mimic_expand_rates(model, workspace, v, tree.v.data());
         detail::mimic_expand_rates(model, workspace, a, tree.a.data());
@@ -165,8 +164,7 @@ namespace articulus::simd
 
     template <bool Validate, class T, int Width>
     void aba_derivatives_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* tau, const T* external_forces, T* ddq_dq, T* ddq_dv,
-        T* ddq_dtau, T* a)
+        const T* v, const T* tau, const T* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if constexpr (Validate) {
@@ -243,8 +241,8 @@ namespace articulus::simd
     // clang-format on
     template <class T, int Width = native_width_v<T>>
     void aba_derivatives(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* tau, const T* external_forces, T* ddq_dq, T* ddq_dv,
-        T* ddq_dtau, T* a = nullptr)
+        const T* v, const T* tau, const T* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau,
+        T* a = nullptr)
     {
         aba_derivatives_impl<true>(
             model, workspace, q, v, tau, external_forces, ddq_dq, ddq_dv, ddq_dtau, a);
@@ -261,8 +259,8 @@ namespace articulus::simd
     void aba_derivatives(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* tau, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a = nullptr)
     {
-        aba_derivatives(model, workspace, q, v, tau, static_cast<const T*>(nullptr), ddq_dq,
-            ddq_dv, ddq_dtau, a);
+        aba_derivatives(model, workspace, q, v, tau, static_cast<const T*>(nullptr), ddq_dq, ddq_dv,
+            ddq_dtau, a);
     }
 
     // The Batch overloads write the primal accelerations to the batch's own

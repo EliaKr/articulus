@@ -1,10 +1,10 @@
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/crba_jvp.hpp>
-#include <articulus/algorithm/mass_matrix_inverse_jvp.hpp>
+#include <articulus/algorithm/crba_mvp.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/simd/aba_jvp.hpp>
 #include <articulus/algorithm/simd/crba_jvp.hpp>
-#include <articulus/algorithm/simd/mass_matrix_inverse_jvp.hpp>
+#include <articulus/algorithm/simd/crba_mvp.hpp>
 #include <articulus/algorithm/simd/rnea_jvp.hpp>
 #include <articulus/simd.hpp>
 
@@ -150,9 +150,9 @@ namespace articulus_test::simd_jvp
             articulus::aba_jvp(model, scalar_workspace, scalar_jvp, q_env.data(), v_env.data(),
                 tau_env.data(), dq_env.data(), dv_env.data(), dtau_env.data(), external_env.data(),
                 external_tangent_env.data(), e.qddot.data(), e.dqddot.data());
-            articulus::crba_jvp(
+            articulus::crba_mvp(
                 model, scalar_workspace, scalar_jvp, q_env.data(), x_env.data(), e.Mx.data());
-            articulus::mass_matrix_inverse_jvp(
+            articulus::crba_jvp(
                 model, scalar_workspace, scalar_jvp, q_env.data(), x_env.data(), e.Mx_inv.data());
         }
 
@@ -164,9 +164,8 @@ namespace articulus_test::simd_jvp
         articulus::simd::aba_jvp(model, workspace, q.data(), v.data(), tau.data(), dq.data(),
             dv.data(), dtau.data(), external.data(), external_tangent.data(), qddot.data(),
             dqddot.data());
-        articulus::simd::crba_jvp(model, workspace, q.data(), x.data(), Mx.data());
-        articulus::simd::mass_matrix_inverse_jvp(
-            model, workspace, q.data(), x.data(), Mx_inv.data());
+        articulus::simd::crba_mvp(model, workspace, q.data(), x.data(), Mx.data());
+        articulus::simd::crba_jvp(model, workspace, q.data(), x.data(), Mx_inv.data());
 
         const T tolerance = std::is_same_v<T, float> ? T(2e-3) : T(1e-9);
         for (int environment = 0; environment < batch_size; ++environment) {
@@ -182,9 +181,9 @@ namespace articulus_test::simd_jvp
                 expect_near(dqddot[idx], e.dqddot[static_cast<std::size_t>(dof)], tolerance,
                     "SIMD aba_jvp dqddot does not match scalar");
                 expect_near(Mx[idx], e.Mx[static_cast<std::size_t>(dof)], tolerance,
-                    "SIMD crba_jvp Mx does not match scalar");
+                    "SIMD crba_mvp Mx does not match scalar");
                 expect_near(Mx_inv[idx], e.Mx_inv[static_cast<std::size_t>(dof)], tolerance,
-                    "SIMD mass_matrix_inverse_jvp Mx does not match scalar");
+                    "SIMD crba_jvp Mx does not match scalar");
             }
         }
     }

@@ -10,8 +10,8 @@
 // clang-format on
 
 #include <articulus/algorithm/aba.hpp>
+#include <articulus/algorithm/crba_derivatives.hpp>
 #include <articulus/algorithm/detail/core/aba_derivatives.hpp>
-#include <articulus/algorithm/mass_matrix_inverse.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 
 #include <algorithm>
@@ -204,8 +204,8 @@ namespace articulus
                 compute_velocities(model, workspace, v);
                 run_aba_mimic(model, workspace, v, tau, external_forces, a_output);
                 // Already known to be the mimic path here, so dispatch to it directly rather
-                // than through mass_matrix_inverse_entry's runtime model.nmimic check.
-                mass_matrix_inverse_impl<true>(model, workspace, q, ddq_dtau, true);
+                // than through crba_derivatives_entry's runtime model.nmimic check.
+                crba_derivatives_impl<true>(model, workspace, q, ddq_dtau, true);
                 rnea_derivatives_mimic(model, workspace, derivatives, q, v, a_output,
                     external_forces, tree.reduced_a.data(), tree.reduced_b.data(), true);
             } catch (...) {
@@ -296,7 +296,7 @@ namespace articulus
             context.crba_subtree_column_offset_data = workspace.crba_subtree_column_offset_data();
             context.crba_subtree_columns_data = workspace.crba_subtree_columns_data();
             context.crba_subtree_child_offset_data = workspace.crba_subtree_child_offset_data();
-            context.mass_matrix_inverse_fcrb_data = workspace.mass_matrix_inverse_fcrb_data();
+            context.crba_derivatives_fcrb_data = workspace.crba_derivatives_fcrb_data();
             context.minv_world_transform_data = workspace.minv_world_transform_data();
             context.world_subspace_data = workspace.world_subspace_data();
             context.minv_world_u_data = workspace.minv_world_u_data();
@@ -394,12 +394,12 @@ namespace articulus
      * (batched backends do not throw).
      *
      * @hint
-     * Calling `aba`, `rnea_derivatives`, and `mass_matrix_inverse` separately is correct but
+     * Calling `aba`, `rnea_derivatives`, and `crba_derivatives` separately is correct but
      * repeats the kinematics and the articulated backward pass. Check the result with the
      * exact relation @f$(\partial a/\partial\tau)\,M=\mathbf 1@f$ and finite differences of
      * `aba` on the manifold.
      *
-     * @see rnea_derivatives, mass_matrix_inverse, aba
+     * @see rnea_derivatives, crba_derivatives, aba
      */
     // clang-format on
     template <class T>

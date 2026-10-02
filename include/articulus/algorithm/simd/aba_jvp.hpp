@@ -158,7 +158,7 @@ namespace articulus::simd
      * @param qddot Output generalized acceleration (same as `aba`).
      * @param dqddot Output directional derivative, same layout.
      *
-     * @see articulus::aba_jvp, aba, rnea_jvp, mass_matrix_inverse_jvp
+     * @see articulus::aba_jvp, aba, rnea_jvp, crba_jvp
      */
     // clang-format on
     template <class T, int Width = native_width_v<T>>

@@ -308,9 +308,9 @@ namespace
         print_result(options.robots, "compute", "RNEA-deriv", rnea_deriv_compute, checksum);
 
         const double minv_compute
-            = time_cuda([&] { articulus::cuda::mass_matrix_inverse(device_model, batch); },
+            = time_cuda([&] { articulus::cuda::crba_derivatives(device_model, batch); },
                 options.warmup, options.iterations);
-        batch.download_mass_matrix_inverse(derivative_a);
+        batch.download_crba_derivatives(derivative_a);
         checksum = derivative_a.empty() ? 0.0 : derivative_a[0];
         print_result(options.robots, "compute", "Minv", minv_compute, checksum);
 
@@ -357,19 +357,19 @@ namespace
         checksum = jvp_output.empty() ? 0.0 : jvp_output[0];
         print_result(options.robots, "compute", "RNEA-jvp", rnea_jvp_compute, checksum);
 
+        const double crba_mvp_compute
+            = time_cuda([&] { articulus::cuda::crba_mvp(device_model, batch); }, options.warmup,
+                options.iterations);
+        batch.download(batch.crba_mvp_Mx_device(), jvp_output);
+        checksum = jvp_output.empty() ? 0.0 : jvp_output[0];
+        print_result(options.robots, "compute", "CRBA-jvp", crba_mvp_compute, checksum);
+
         const double crba_jvp_compute
             = time_cuda([&] { articulus::cuda::crba_jvp(device_model, batch); }, options.warmup,
                 options.iterations);
         batch.download(batch.crba_jvp_Mx_device(), jvp_output);
         checksum = jvp_output.empty() ? 0.0 : jvp_output[0];
-        print_result(options.robots, "compute", "CRBA-jvp", crba_jvp_compute, checksum);
-
-        const double minv_jvp_compute
-            = time_cuda([&] { articulus::cuda::mass_matrix_inverse_jvp(device_model, batch); },
-                options.warmup, options.iterations);
-        batch.download(batch.minv_jvp_Mx_device(), jvp_output);
-        checksum = jvp_output.empty() ? 0.0 : jvp_output[0];
-        print_result(options.robots, "compute", "Minv-jvp", minv_jvp_compute, checksum);
+        print_result(options.robots, "compute", "Minv-jvp", crba_jvp_compute, checksum);
 
         // VJP (reverse-mode, one cotangent direction): a matrix-free alternative to the
         // dense ABA-deriv/RNEA-deriv+CRBA rows above plus a (transposed) matrix-vector

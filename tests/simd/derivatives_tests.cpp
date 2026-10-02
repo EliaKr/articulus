@@ -1,8 +1,8 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
-#include <articulus/algorithm/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/crba_derivatives.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
-#include <articulus/algorithm/simd/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/simd/crba_derivatives.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/simd.hpp>
 
@@ -117,7 +117,7 @@ namespace articulus_test::simd_derivatives
             articulus::rnea_derivatives(model, scalar_workspace, scalar_derivatives, q_env.data(),
                 v_env.data(), a_env.data(), expected_dq[environment].data(),
                 expected_dv[environment].data());
-            articulus::mass_matrix_inverse(
+            articulus::crba_derivatives(
                 model, scalar_workspace, q_env.data(), expected_minv[environment].data());
             articulus::aba_derivatives(model, scalar_workspace, scalar_derivatives, q_env.data(),
                 v_env.data(), tau_env.data(), expected_ddq[environment].data(),
@@ -132,7 +132,7 @@ namespace articulus_test::simd_derivatives
         std::vector<T> acc(static_cast<std::size_t>(nv) * batch_size);
         articulus::simd::rnea_derivatives(
             model, workspace, q.data(), v.data(), a.data(), dq.data(), dv.data());
-        articulus::simd::mass_matrix_inverse(model, workspace, q.data(), minv.data());
+        articulus::simd::crba_derivatives(model, workspace, q.data(), minv.data());
         articulus::simd::aba_derivatives(model, workspace, q.data(), v.data(), tau.data(),
             ddq.data(), ddv.data(), ddtau.data(), acc.data());
 

@@ -51,7 +51,7 @@ int main(int argc, char** argv)
         // -----------------------------------------------
         Vec M(nv * nv), Minv(nv * nv), bias(nv), rebuilt(nv), a_forward(nv);
         crba(model, workspace, q.data(), M.data());
-        mass_matrix_inverse(model, workspace, q.data(), Minv.data());
+        crba_derivatives(model, workspace, q.data(), Minv.data());
         rnea(model, workspace, q.data(), v.data(), a.data(), tau.data());
         const Vec zero(nv, 0.0);
         rnea(model, workspace, q.data(), v.data(), zero.data(), bias.data()); // gravity + Coriolis

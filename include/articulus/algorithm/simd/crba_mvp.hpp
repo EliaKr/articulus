@@ -1,0 +1,94 @@
+#pragma once
+
+// clang-format off
+/**
+ * @file crba_mvp.hpp
+ * @brief Packed CPU SIMD mass matrix applied to a vector, without assembling it.
+ *
+ * @details
+ * The scalar `articulus::crba_mvp` evaluated on `Width` independent robots per pack:
+ * @f$M(q)\,x@f$ in one forward+backward tree pass, never assembling @f$M@f$. Only the value
+ * type differs from the scalar backend; the recursion
+ * (`articulus::detail::algorithm_core::mass_matrix_vector_product`) is the exact same shared
+ * code, including its mimic projection (`project_mimic_mass_matrix_vector_product`), which does
+ * not need the tree-expansion `crba()` itself uses for mimic models -- this stays in each
+ * body's own local frame exactly like `rnea_jvp`.
+ *
+ * @see articulus::crba_mvp
+ */
+// clang-format on
+
+#include <articulus/algorithm/detail/core/crba_mvp.hpp>
+#include <articulus/algorithm/simd/detail/dynamics_context.hpp>
+
+namespace articulus::simd
+{
+
+    namespace detail
+    {
+
+        template <bool HasMimic, class T, int Width>
+        void crba_mvp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* x, T* Mx)
+        {
+            auto& jvp_storage = workspace.jvp_storage();
+            workspace.parallel_for(
+                workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+                    DynamicsContext<T, Width, HasMimic> context { model, workspace, nullptr,
+                        nullptr, packed_robot, nullptr, nullptr, nullptr, nullptr };
+                    context.da_input = x;
+                    context.dtau_output = Mx;
+                    context.jvp_storage = &jvp_storage;
+                    context.slot = worker;
+                    articulus::detail::algorithm_core::mass_matrix_vector_product(context);
+                });
+        }
+
+        template <bool Validate, class T, int Width>
+        void crba_mvp_impl(
+            const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x, T* Mx)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if constexpr (Validate) {
+                detail::validate_workspace(model, workspace);
+                const auto n = static_cast<std::size_t>(workspace.batch_size());
+                articulus::detail::require_buffer(q, n * model.nq(), "q input");
+                articulus::detail::require_buffer(x, n * model.nv(), "x input");
+                articulus::detail::require_buffer(Mx, n * model.nv(), "Mx output");
+            }
+#else
+            (void)Validate;
+#endif
+            workspace.invalidate_body_state();
+            detail::compute_dynamics_kinematics(model, workspace, q);
+            if (model.num_mimic_joints() > 0) {
+                crba_mvp_pass<true>(model, workspace, x, Mx);
+            } else {
+                crba_mvp_pass<false>(model, workspace, x, Mx);
+            }
+        }
+
+    } // namespace detail
+
+    // clang-format off
+    /**
+     * @brief Compute @f$Mx=M(q)\,x@f$ directly, without assembling @f$M@f$, for every robot in
+     * the batch.
+     *
+     * @param model Shared articulated model.
+     * @param workspace SIMD workspace built for `model` and the batch size.
+     * @param q Configurations, `q[coordinate * batch_size + env]`.
+     * @param x Input vector, same layout.
+     * @param Mx Output @f$M(q)x@f$, same layout.
+     *
+     * @hint Position-only (no `v`, bias, gravity, or external-force state).
+     * @see articulus::crba_mvp, crba
+     */
+    // clang-format on
+    template <class T, int Width = native_width_v<T>>
+    void crba_mvp(
+        const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x, T* Mx)
+    {
+        detail::crba_mvp_impl<true>(model, workspace, q, x, Mx);
+    }
+
+} // namespace articulus::simd

@@ -2,7 +2,7 @@
 
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/configuration.hpp>
-#include <articulus/algorithm/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/crba_derivatives.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 
 #include <cuda_runtime_api.h>
@@ -111,7 +111,7 @@ template <class T> void test_cuda_derivatives_match_scalar()
         std::vector<T> dq(nv2), dv(nv2), minv(nv2), ddq(nv2), ddv(nv2), ddtau(nv2), acc(nv);
         articulus::rnea_derivatives(
             model, workspace, derivatives, q.data(), v.data(), a.data(), dq.data(), dv.data());
-        articulus::mass_matrix_inverse(model, workspace, q.data(), minv.data());
+        articulus::crba_derivatives(model, workspace, q.data(), minv.data());
         articulus::aba_derivatives(model, workspace, derivatives, q.data(), v.data(), tau.data(),
             ddq.data(), ddv.data(), ddtau.data(), acc.data());
         for (std::size_t entry = 0; entry < nv2; ++entry) {
@@ -145,10 +145,10 @@ template <class T> void test_cuda_derivatives_match_scalar()
     std::vector<T> dq(e_dq.size()), dv(e_dv.size()), minv(e_minv.size()), ddq(e_ddq.size()),
         ddv(e_ddv.size()), ddtau(e_ddtau.size());
     articulus::cuda::rnea_derivatives(device_model, batch);
-    articulus::cuda::mass_matrix_inverse(device_model, batch);
+    articulus::cuda::crba_derivatives(device_model, batch);
     articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA derivative synchronization");
     batch.download_rnea_derivatives(dq, dv);
-    batch.download_mass_matrix_inverse(minv);
+    batch.download_crba_derivatives(minv);
     compare(dq, e_dq, "CUDA dtau/dq differs from CPU");
     compare(dv, e_dv, "CUDA dtau/dv differs from CPU");
     compare(minv, e_minv, "CUDA Minv differs from CPU");

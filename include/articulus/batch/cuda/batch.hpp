@@ -89,15 +89,15 @@ namespace articulus::cuda
 
     template <class T> void aba(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
     template <class T> void rnea_derivatives(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
-    template <class T> void mass_matrix_inverse(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void crba_derivatives(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
     template <class T> void aba_derivatives(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
     template <class T> void crba(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
     template <class T> void rnea_jvp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
-    template <class T> void crba_jvp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void crba_mvp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
     template <class T> void aba_jvp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
-    template <class T> void mass_matrix_inverse_jvp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void crba_jvp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
     template <class T> void rnea_vjp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
     template <class T> void aba_vjp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
@@ -571,9 +571,9 @@ namespace articulus::cuda
             cudaFree(dtau_);
             cudaFree(external_force_tangent_);
             cudaFree(rnea_jvp_dtau_);
-            cudaFree(crba_jvp_Mx_);
+            cudaFree(crba_mvp_Mx_);
             cudaFree(aba_jvp_dqddot_);
-            cudaFree(minv_jvp_Mx_);
+            cudaFree(crba_jvp_Mx_);
             cudaFree(vjp_velocity_cotangent_);
             cudaFree(vjp_acceleration_cotangent_);
             cudaFree(vjp_force_cotangent_);
@@ -643,12 +643,12 @@ namespace articulus::cuda
             automatic_aba_threads_ = 0;
             automatic_crba_threads_ = 0;
             automatic_rnea_derivatives_threads_ = 0;
-            automatic_mass_matrix_inverse_threads_ = 0;
+            automatic_crba_derivatives_threads_ = 0;
             automatic_aba_derivatives_threads_ = 0;
             automatic_rnea_jvp_threads_ = 0;
-            automatic_crba_jvp_threads_ = 0;
+            automatic_crba_mvp_threads_ = 0;
             automatic_aba_jvp_threads_ = 0;
-            automatic_mass_matrix_inverse_jvp_threads_ = 0;
+            automatic_crba_jvp_threads_ = 0;
             automatic_rnea_vjp_threads_ = 0;
             automatic_aba_vjp_threads_ = 0;
             automatic_configuration_integrate_threads_ = 0;
@@ -735,8 +735,8 @@ namespace articulus::cuda
         }
 
         // JVP tangent inputs: dq/dv use the same right (body-local) tangent layout as
-        // q/v; da is also crba_jvp's own input direction x; dtau is also
-        // mass_matrix_inverse_jvp's own input direction x. Same coordinate-major,
+        // q/v; da is also crba_mvp's own input direction x; dtau is also
+        // crba_jvp's own input direction x. Same coordinate-major,
         // environment-fastest layout as v_data()/tau_data().
         void upload_dq(const std::vector<T>& values)
         {
@@ -819,13 +819,13 @@ namespace articulus::cuda
             return rnea_jvp_dtau_;
         }
 
-        T* crba_jvp_Mx_device()
+        T* crba_mvp_Mx_device()
         {
-            if (crba_jvp_Mx_ == nullptr) {
-                crba_jvp_Mx_
+            if (crba_mvp_Mx_ == nullptr) {
+                crba_mvp_Mx_
                     = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
             }
-            return crba_jvp_Mx_;
+            return crba_mvp_Mx_;
         }
 
         T* aba_jvp_dqddot_device()
@@ -837,13 +837,13 @@ namespace articulus::cuda
             return aba_jvp_dqddot_;
         }
 
-        T* minv_jvp_Mx_device()
+        T* crba_jvp_Mx_device()
         {
-            if (minv_jvp_Mx_ == nullptr) {
-                minv_jvp_Mx_
+            if (crba_jvp_Mx_ == nullptr) {
+                crba_jvp_Mx_
                     = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
             }
-            return minv_jvp_Mx_;
+            return crba_jvp_Mx_;
         }
 
         // VJP cotangent inputs: tau_bar is rnea_vjp's own input (cotangent on tau_data());
@@ -994,7 +994,7 @@ namespace articulus::cuda
             return dtau_dv_;
         }
 
-        T* mass_matrix_inverse_device()
+        T* crba_derivatives_device()
         {
             ensure_minv_storage();
             return minv_;
@@ -1013,7 +1013,7 @@ namespace articulus::cuda
         }
 
         bool has_rnea_derivatives() const { return rnea_derivatives_valid_; }
-        bool has_mass_matrix_inverse() const { return minv_valid_; }
+        bool has_crba_derivatives() const { return minv_valid_; }
         bool has_aba_derivatives() const { return aba_derivatives_valid_; }
 
         void download_rnea_derivatives(std::vector<T>& dtau_dq, std::vector<T>& dtau_dv) const
@@ -1022,7 +1022,7 @@ namespace articulus::cuda
             download_matrix(dtau_dv, dtau_dv_, rnea_derivatives_valid_, "dtau/dv");
         }
 
-        void download_mass_matrix_inverse(std::vector<T>& output) const
+        void download_crba_derivatives(std::vector<T>& output) const
         {
             download_matrix(output, minv_, minv_valid_, "mass matrix inverse");
         }
@@ -1394,7 +1394,7 @@ namespace articulus::cuda
         SpatialMotion<T>* jvp_tangent_acceleration_ { };
         SpatialForce<T>* jvp_tangent_force_ { };
         // JVP tangent inputs (allocated together on first use). da_ doubles as
-        // crba_jvp's input direction x; dtau_ doubles as mass_matrix_inverse_jvp's x.
+        // crba_mvp's input direction x; dtau_ doubles as crba_jvp's x.
         T* dq_ { };
         T* dv_ { };
         T* da_ { };
@@ -1403,9 +1403,9 @@ namespace articulus::cuda
         bool has_external_force_tangent_ { false };
         // JVP outputs (each allocated independently on first use, nv x batch).
         T* rnea_jvp_dtau_ { };
-        T* crba_jvp_Mx_ { };
+        T* crba_mvp_Mx_ { };
         T* aba_jvp_dqddot_ { };
-        T* minv_jvp_Mx_ { };
+        T* crba_jvp_Mx_ { };
         // VJP cotangent scratch (allocated on first use): one spatial quantity per
         // body, like jvp_tangent_*_ above. aba_vjp()'s own matrix-free mass solve
         // reuses jvp_tangent_force_/jvp_tangent_acceleration_ (same scratch role
@@ -1428,12 +1428,12 @@ namespace articulus::cuda
         bool rnea_derivatives_valid_ { false };
         bool aba_derivatives_valid_ { false };
         int automatic_rnea_derivatives_threads_ { };
-        int automatic_mass_matrix_inverse_threads_ { };
+        int automatic_crba_derivatives_threads_ { };
         int automatic_aba_derivatives_threads_ { };
         int automatic_rnea_jvp_threads_ { };
-        int automatic_crba_jvp_threads_ { };
+        int automatic_crba_mvp_threads_ { };
         int automatic_aba_jvp_threads_ { };
-        int automatic_mass_matrix_inverse_jvp_threads_ { };
+        int automatic_crba_jvp_threads_ { };
         int automatic_rnea_vjp_threads_ { };
         int automatic_aba_vjp_threads_ { };
         bool mass_matrix_valid_ { false };
@@ -1503,7 +1503,7 @@ namespace articulus::cuda
         }
 
         // JVP tangent scratch: one spatial quantity per body, allocated on first use
-        // (plain rnea/aba/crba/mass_matrix_inverse never pay for it).
+        // (plain rnea/aba/crba/crba_derivatives never pay for it).
         void ensure_jvp_scratch_storage()
         {
             if (jvp_tangent_force_ != nullptr) {
@@ -1737,7 +1737,7 @@ namespace articulus::cuda
         }
 
         void mark_mass_matrix() { mass_matrix_valid_ = true; }
-        void mark_mass_matrix_inverse() { minv_valid_ = true; }
+        void mark_crba_derivatives() { minv_valid_ = true; }
         void mark_rnea_derivatives() { rnea_derivatives_valid_ = true; }
         void mark_aba_derivatives() { aba_derivatives_valid_ = true; }
 
@@ -2086,14 +2086,13 @@ namespace articulus::cuda
         template <class U>
         friend void rnea_derivatives(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
-        friend void mass_matrix_inverse(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        friend void crba_derivatives(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void aba_derivatives(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U> friend void rnea_jvp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
-        template <class U> friend void crba_jvp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U> friend void crba_mvp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U> friend void aba_jvp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
-        template <class U>
-        friend void mass_matrix_inverse_jvp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U> friend void crba_jvp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U> friend void rnea_vjp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U> friend void aba_vjp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>

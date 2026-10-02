@@ -5,8 +5,8 @@
 #include "urdf_assets.hpp"
 
 #include <articulus/algorithm/aba_derivatives.hpp>
+#include <articulus/algorithm/crba_derivatives.hpp>
 #include <articulus/algorithm/derivative_workspace.hpp>
-#include <articulus/algorithm/mass_matrix_inverse.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/articulus.hpp>
 #include <articulus/io/urdf.hpp>

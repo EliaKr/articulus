@@ -82,7 +82,7 @@ namespace articulus
         std::vector<SpatialInertia<T>> crba_composite_inertia;
         std::vector<int> crba_subtree_column_offset;
         std::vector<int> crba_subtree_columns;
-        // mass_matrix_inverse() pass 3 works in the world frame: world->body
+        // crba_derivatives() pass 3 works in the world frame: world->body
         // transform per body (see minv_pass3).
         std::vector<SpatialTransform<T>> minv_world_transform;
         // Per velocity coordinate: the joint motion subspace column expressed
@@ -96,13 +96,13 @@ namespace articulus
         // this holds for any numbering); -1 for the root.
         std::vector<int> crba_subtree_child_offset;
 
-        // mass_matrix_inverse()'s pass 3 (root -> leaf ancestor-correction)
+        // crba_derivatives()'s pass 3 (root -> leaf ancestor-correction)
         // scratch: dense njoints x nv, unlike CRBA's subtree-restricted
         // crba_subtree_force. Minv generally has fill-in for sibling pairs
         // sharing a common actuated ancestor (M itself does not, but its
         // inverse does), so pass 3 cannot restrict itself to any one body's
         // own subtree the way pass 2 and CRBA can - it needs every column.
-        std::vector<SpatialForce<T>> mass_matrix_inverse_fcrb;
+        std::vector<SpatialForce<T>> crba_derivatives_fcrb;
 
         // rnea_derivatives()'s own-ancestor-chain restriction: for body i,
         // d(v_i)/dq_k (etc.) is nonzero only when k belongs to i itself or
@@ -159,7 +159,7 @@ namespace articulus
             std::vector<T> accumulator; // 2 n, product scratch
         } mimic_tree;
 
-        // Minv state of the mimic clusters (algorithm/detail/core/mass_matrix_inverse_mimic.hpp).
+        // Minv state of the mimic clusters (algorithm/detail/core/crba_derivatives_mimic.hpp).
         // `e` holds, per body, per open variable of the body, one value per column
         // of the body's subtree column list (e_offset); `y` is one row per cluster
         // over all nv columns (first the eliminated part of the variable, then the
@@ -198,8 +198,7 @@ namespace articulus
             articulated_D_inverse_scalar(static_cast<std::size_t>(njoints)),
             articulated_u(static_cast<std::size_t>(njoints) * 6),
             crba_composite_inertia(static_cast<std::size_t>(njoints)),
-            mass_matrix_inverse_fcrb(
-                static_cast<std::size_t>(njoints) * static_cast<std::size_t>(nv)),
+            crba_derivatives_fcrb(static_cast<std::size_t>(njoints) * static_cast<std::size_t>(nv)),
             model_(&model)
         {
             initialize_crba_subtree_storage(model);
@@ -241,7 +240,7 @@ namespace articulus
         }
 
         SpatialInertia<T>* crba_composite_inertia_data() { return crba_composite_inertia.data(); }
-        SpatialForce<T>* mass_matrix_inverse_fcrb_data() { return mass_matrix_inverse_fcrb.data(); }
+        SpatialForce<T>* crba_derivatives_fcrb_data() { return crba_derivatives_fcrb.data(); }
         const int* ancestor_column_offset_data() const { return ancestor_column_offset.data(); }
         const int* ancestor_columns_data() const { return ancestor_columns.data(); }
 

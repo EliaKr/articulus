@@ -1,12 +1,12 @@
 #include <articulus/algorithm/cuda/aba_jvp.hpp>
 #include <articulus/algorithm/cuda/crba_jvp.hpp>
-#include <articulus/algorithm/cuda/mass_matrix_inverse_jvp.hpp>
+#include <articulus/algorithm/cuda/crba_mvp.hpp>
 #include <articulus/algorithm/cuda/rnea_jvp.hpp>
 
 #include <articulus/algorithm/detail/core/aba_jvp.hpp>
 #include <articulus/algorithm/detail/core/aba_jvp_mimic.hpp>
-#include <articulus/algorithm/detail/core/crba_jvp.hpp>
-#include <articulus/algorithm/detail/core/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/detail/core/crba_derivatives.hpp>
+#include <articulus/algorithm/detail/core/crba_mvp.hpp>
 #include <articulus/algorithm/detail/core/rnea_jvp.hpp>
 
 #include "detail/dynamics_context.hpp"
@@ -74,12 +74,12 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::rnea_jvp(context, root_acceleration(model));
         }
 
-        // crba_jvp(): M(q) . x directly (see detail/core/crba_jvp.hpp), position-only.
+        // crba_mvp(): M(q) . x directly (see detail/core/crba_mvp.hpp), position-only.
         // Stays in each body's own local frame -- unlike crba() itself, no tree expansion
         // is needed for a mimic model (project_mimic_mass_matrix_vector_product mirrors
         // rnea_jvp's own mimic projection).
         template <class T>
-        __global__ void crba_jvp_kernel(
+        __global__ void crba_mvp_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* x, T* Mx)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
@@ -98,7 +98,7 @@ namespace articulus::cuda
         }
 
         template <class T>
-        __global__ void crba_jvp_mimic_kernel(
+        __global__ void crba_mvp_mimic_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* x, T* Mx)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
@@ -212,12 +212,12 @@ namespace articulus::cuda
             }
         }
 
-        // mass_matrix_inverse_jvp(): M(q)^-1 . x, via aba_jvp's own matrix-free solve
+        // crba_jvp(): M(q)^-1 . x, via aba_jvp's own matrix-free solve
         // against the position-only articulated-inertia factorization
-        // mass_matrix_inverse() itself builds, with dq = dv = 0 so no primal aba()/rnea()
-        // pass runs at all (see detail/core/{mass_matrix_inverse,aba_jvp}.hpp).
+        // crba_derivatives() itself builds, with dq = dv = 0 so no primal aba()/rnea()
+        // pass runs at all (see detail/core/{crba_derivatives,aba_jvp}.hpp).
         template <class T>
-        __global__ void mass_matrix_inverse_jvp_kernel(
+        __global__ void crba_jvp_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* x, T* Mx)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
@@ -255,7 +255,7 @@ namespace articulus::cuda
         }
 
         template <class T>
-        __global__ void mass_matrix_inverse_jvp_mimic_kernel(
+        __global__ void crba_jvp_mimic_kernel(
             ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q, const T* x, T* Mx)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
@@ -312,7 +312,7 @@ namespace articulus::cuda
     }
 
     template <class T>
-    void crba_jvp(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
+    void crba_mvp(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
@@ -322,10 +322,10 @@ namespace articulus::cuda
         }
         batch.ensure_jvp_scratch_storage();
         const bool mimic = model.view().nmimic > 0;
-        const auto kernel = mimic ? crba_jvp_mimic_kernel<T> : crba_jvp_kernel<T>;
-        detail::launch_kernel(batch, kernel, batch.automatic_crba_jvp_threads_, stream,
+        const auto kernel = mimic ? crba_mvp_mimic_kernel<T> : crba_mvp_kernel<T>;
+        detail::launch_kernel(batch, kernel, batch.automatic_crba_mvp_threads_, stream,
             "CRBA-JVP kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
-            batch.da_data(), batch.crba_jvp_Mx_device());
+            batch.da_data(), batch.crba_mvp_Mx_device());
     }
 
     template <class T>
@@ -353,7 +353,7 @@ namespace articulus::cuda
     }
 
     template <class T>
-    void mass_matrix_inverse_jvp(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
+    void crba_jvp(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
@@ -366,22 +366,19 @@ namespace articulus::cuda
         if (mimic) {
             batch.ensure_mimic_cluster_storage();
         }
-        const auto kernel
-            = mimic ? mass_matrix_inverse_jvp_mimic_kernel<T> : mass_matrix_inverse_jvp_kernel<T>;
-        detail::launch_kernel(batch, kernel, batch.automatic_mass_matrix_inverse_jvp_threads_,
-            stream, "Minv-JVP kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
-            batch.dtau_data(), batch.minv_jvp_Mx_device());
+        const auto kernel = mimic ? crba_jvp_mimic_kernel<T> : crba_jvp_kernel<T>;
+        detail::launch_kernel(batch, kernel, batch.automatic_crba_jvp_threads_, stream,
+            "Minv-JVP kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
+            batch.dtau_data(), batch.crba_jvp_Mx_device());
     }
 
     template void rnea_jvp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void rnea_jvp<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
-    template void crba_jvp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
-    template void crba_jvp<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    template void crba_mvp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    template void crba_mvp<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
     template void aba_jvp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void aba_jvp<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
-    template void mass_matrix_inverse_jvp<float>(
-        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
-    template void mass_matrix_inverse_jvp<double>(
-        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    template void crba_jvp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    template void crba_jvp<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
 
 } // namespace articulus::cuda

@@ -3,7 +3,7 @@
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/configuration.hpp>
 #include <articulus/algorithm/crba_jvp.hpp>
-#include <articulus/algorithm/mass_matrix_inverse_jvp.hpp>
+#include <articulus/algorithm/crba_mvp.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 
 #include <cuda_runtime_api.h>
@@ -58,8 +58,8 @@ namespace
 // The scalar backend is the oracle; this isolates the device kernels' context, indexing
 // and Batch layout. aba_jvp()/rnea_jvp() legitimately share a_data()/tau_data() with the
 // primal algorithms (see articulus::cuda::aba_jvp's docs): run aba_jvp() first, download
-// its results, re-upload the original (q, v, a, tau), then run rnea_jvp()/crba_jvp()/
-// mass_matrix_inverse_jvp(). batch_size is not a multiple of a block size, to exercise a
+// its results, re-upload the original (q, v, a, tau), then run rnea_jvp()/crba_mvp()/
+// crba_jvp(). batch_size is not a multiple of a block size, to exercise a
 // partial trailing block.
 template <class T> void test_cuda_jvp_match_scalar()
 {
@@ -112,7 +112,7 @@ template <class T> void test_cuda_jvp_match_scalar()
             dq[idx] = dq_env[static_cast<std::size_t>(dof)];
             dv[idx] = dv_env[static_cast<std::size_t>(dof)];
             dtau[idx] = dtau_env[static_cast<std::size_t>(dof)];
-            // crba_jvp's own x reuses da_ (not dtau_), a separate direction.
+            // crba_mvp's own x reuses da_ (not dtau_), a separate direction.
             x[idx] = T(0.45) * T((dof * 17 + environment * 9) % 12 - 6);
         }
         for (int coordinate = 0; coordinate < nq; ++coordinate) {
@@ -132,12 +132,11 @@ template <class T> void test_cuda_jvp_match_scalar()
         articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(), dq_env.data(),
             dv_env.data(), dtau_env.data(), qddot.data(), dqddot.data());
         std::vector<T> Mx(static_cast<std::size_t>(nv));
-        articulus::crba_jvp(model, workspace, jvp, q.data(), x_env.data(), Mx.data());
+        articulus::crba_mvp(model, workspace, jvp, q.data(), x_env.data(), Mx.data());
         std::vector<T> Mxinv(static_cast<std::size_t>(nv));
-        // CUDA's Batch reuses dtau_ (not da_/x) as mass_matrix_inverse_jvp's own "x"
+        // CUDA's Batch reuses dtau_ (not da_/x) as crba_jvp's own "x"
         // input, the same role aba_jvp's dtau tangent plays.
-        articulus::mass_matrix_inverse_jvp(
-            model, workspace, jvp, q.data(), dtau_env.data(), Mxinv.data());
+        articulus::crba_jvp(model, workspace, jvp, q.data(), dtau_env.data(), Mxinv.data());
 
         for (int dof = 0; dof < nv; ++dof) {
             const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
@@ -181,19 +180,19 @@ template <class T> void test_cuda_jvp_match_scalar()
     batch.upload_state(state);
     batch.upload_tau(state);
     articulus::cuda::rnea_jvp(device_model, batch);
+    articulus::cuda::crba_mvp(device_model, batch);
     articulus::cuda::crba_jvp(device_model, batch);
-    articulus::cuda::mass_matrix_inverse_jvp(device_model, batch);
     articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA JVP synchronization");
 
     std::vector<T> tau, dtau_out, Mx, Mxinv;
     batch.download(batch.tau_data(), tau);
     batch.download(batch.rnea_jvp_dtau_device(), dtau_out);
-    batch.download(batch.crba_jvp_Mx_device(), Mx);
-    batch.download(batch.minv_jvp_Mx_device(), Mxinv);
+    batch.download(batch.crba_mvp_Mx_device(), Mx);
+    batch.download(batch.crba_jvp_Mx_device(), Mxinv);
     compare(tau, e_tau, "CUDA rnea_jvp tau differs from CPU");
     compare(dtau_out, e_dtau, "CUDA rnea_jvp dtau differs from CPU");
-    compare(Mx, e_Mx, "CUDA crba_jvp Mx differs from CPU");
-    compare(Mxinv, e_Mxinv, "CUDA mass_matrix_inverse_jvp Mx differs from CPU");
+    compare(Mx, e_Mx, "CUDA crba_mvp Mx differs from CPU");
+    compare(Mxinv, e_Mxinv, "CUDA crba_jvp Mx differs from CPU");
 }
 
 void run_cuda_jvp_tests()

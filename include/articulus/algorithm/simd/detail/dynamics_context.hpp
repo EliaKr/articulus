@@ -36,7 +36,7 @@ namespace articulus::simd::detail
         // Mimic-cluster ABA / Minv scratch (Workspace::mimic_storage()); same slot.
         typename Workspace<T, Width>::MimicStorage* mimic_storage { nullptr };
 
-        // JVP (rnea_jvp/crba_jvp/aba_jvp/mass_matrix_inverse_jvp) scratch and tangent
+        // JVP (rnea_jvp/crba_mvp/aba_jvp/crba_jvp) scratch and tangent
         // inputs; only set by those algorithms. dq_input/dv_input/da_input and
         // external_force_tangents are batch-layout like v_input/tau_input/external_forces;
         // dtau_output/ddq_output are batch-layout like tau_output/acceleration_output.
@@ -666,7 +666,7 @@ namespace articulus::simd::detail
         motion_type joint_motion_tangent(int body) const { return joint_motion(body, dq_input); }
         motion_type joint_velocity_tangent(int body) const { return joint_motion(body, dv_input); }
 
-        // nullptr reads as a zero tangent (aba_jvp()/mass_matrix_inverse_jvp() use this:
+        // nullptr reads as a zero tangent (aba_jvp()/crba_jvp() use this:
         // da = 0 there by construction).
         motion_type joint_acceleration_tangent(int body) const
         {
@@ -725,7 +725,7 @@ namespace articulus::simd::detail
         }
 
         // Like finish_aba(), but for a caller-given nv-length batch buffer instead of
-        // acceleration_output: aba_jvp()/mass_matrix_inverse_jvp() run their own matrix-
+        // acceleration_output: aba_jvp()/crba_jvp() run their own matrix-
         // free solve AFTER finish_aba() has already poisoned the primal qddot of a
         // failed lane, so the JVP answer computed from that poisoned qddot (dqddot, or
         // Minv . x) needs its own, separate poisoning pass over its own buffer.

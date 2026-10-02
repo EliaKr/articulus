@@ -5,18 +5,18 @@
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/algorithm/crba.hpp>
+#include <articulus/algorithm/crba_derivatives.hpp>
 #include <articulus/algorithm/crba_jvp.hpp>
-#include <articulus/algorithm/mass_matrix_inverse.hpp>
-#include <articulus/algorithm/mass_matrix_inverse_jvp.hpp>
+#include <articulus/algorithm/crba_mvp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/aba_jvp.hpp>
 #include <articulus/algorithm/simd/aba_vjp.hpp>
+#include <articulus/algorithm/simd/crba_derivatives.hpp>
 #include <articulus/algorithm/simd/crba_jvp.hpp>
-#include <articulus/algorithm/simd/mass_matrix_inverse.hpp>
-#include <articulus/algorithm/simd/mass_matrix_inverse_jvp.hpp>
+#include <articulus/algorithm/simd/crba_mvp.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/rnea_jvp.hpp>
 #include <articulus/algorithm/simd/rnea_vjp.hpp>
@@ -232,21 +232,21 @@ namespace
                   << "x, max |rnea_jvp - (full+matvec)| = " << std::scientific << max_difference
                   << std::defaultfloat << '\n';
 
-        // crba_jvp(): M(q).x directly, without assembling M -- the same
+        // crba_mvp(): M(q).x directly, without assembling M -- the same
         // comparison as above, specialized to the (dq=0, dv=0, da=x)
         // direction RNEA is affine in.
-        articulus::JvpWorkspace<T> crba_jvp_workspace(model);
+        articulus::JvpWorkspace<T> crba_mvp_workspace(model);
         std::vector<T> Mx_jvp(static_cast<std::size_t>(nv));
-        const double crba_jvp_time = articulus::benchmarks::time_host(
+        const double crba_mvp_time = articulus::benchmarks::time_host(
             [&] {
-                articulus::crba_jvp(
-                    model, workspace, crba_jvp_workspace, q.data(), da.data(), Mx_jvp.data());
+                articulus::crba_mvp(
+                    model, workspace, crba_mvp_workspace, q.data(), da.data(), Mx_jvp.data());
                 return static_cast<double>(Mx_jvp.empty() ? T(0) : Mx_jvp[0]);
             },
             options.warmup, options.iterations, checksum);
         checksum = articulus::benchmarks::checksum_entries(Mx_jvp);
         articulus::benchmarks::print_result(
-            "CPU", 1, "compute", "CRBA-jvp", crba_jvp_time, checksum);
+            "CPU", 1, "compute", "CRBA-jvp", crba_mvp_time, checksum);
 
         std::vector<T> Mx_full(static_cast<std::size_t>(nv));
         const double crba_full_time = articulus::benchmarks::time_host(
@@ -267,9 +267,9 @@ namespace
                     - static_cast<double>(Mx_full[static_cast<std::size_t>(i)]));
             crba_max_difference = std::max(crba_max_difference, difference);
         }
-        std::cout << "  speed-up (CRBA+matvec / crba_jvp) = " << std::fixed << std::setprecision(2)
-                  << crba_full_time / crba_jvp_time
-                  << "x, max |crba_jvp - (CRBA+matvec)| = " << std::scientific
+        std::cout << "  speed-up (CRBA+matvec / crba_mvp) = " << std::fixed << std::setprecision(2)
+                  << crba_full_time / crba_mvp_time
+                  << "x, max |crba_mvp - (CRBA+matvec)| = " << std::scientific
                   << crba_max_difference << std::defaultfloat << '\n';
 
         // aba_jvp(): d(qddot) directly, without assembling ddq_dq/ddq_dv or a
@@ -332,25 +332,25 @@ namespace
                   << "x, max |aba_jvp - (full+matvec)| = " << std::scientific << aba_max_difference
                   << std::defaultfloat << '\n';
 
-        // mass_matrix_inverse_jvp(): M(q)^-1 . dtau directly, without
+        // crba_jvp(): M(q)^-1 . dtau directly, without
         // assembling the dense Minv -- the same comparison as CRBA-jvp
         // above, but for M^-1 instead of M.
         std::vector<T> Minv_x_jvp(static_cast<std::size_t>(nv));
-        const double minv_jvp_time = articulus::benchmarks::time_host(
+        const double crba_jvp_time = articulus::benchmarks::time_host(
             [&] {
-                articulus::mass_matrix_inverse_jvp(
+                articulus::crba_jvp(
                     model, workspace, jvp, q.data(), dtau.data(), Minv_x_jvp.data());
                 return static_cast<double>(Minv_x_jvp.empty() ? T(0) : Minv_x_jvp[0]);
             },
             options.warmup, options.iterations, checksum);
         checksum = articulus::benchmarks::checksum_entries(Minv_x_jvp);
         articulus::benchmarks::print_result(
-            "CPU", 1, "compute", "Minv-jvp", minv_jvp_time, checksum);
+            "CPU", 1, "compute", "Minv-jvp", crba_jvp_time, checksum);
 
         std::vector<T> Minv_x_full(static_cast<std::size_t>(nv));
         const double minv_full_time = articulus::benchmarks::time_host(
             [&] {
-                articulus::mass_matrix_inverse(model, workspace, q.data(), Minv.data());
+                articulus::crba_derivatives(model, workspace, q.data(), Minv.data());
                 simd_matvec(Minv.data(), dtau.data(), Minv_x_full.data(), nv);
                 return static_cast<double>(Minv_x_full.empty() ? T(0) : Minv_x_full[0]);
             },
@@ -366,9 +366,9 @@ namespace
                     - static_cast<double>(Minv_x_full[static_cast<std::size_t>(i)]));
             minv_max_difference = std::max(minv_max_difference, difference);
         }
-        std::cout << "  speed-up (Minv+matvec / minv_jvp) = " << std::fixed << std::setprecision(2)
-                  << minv_full_time / minv_jvp_time
-                  << "x, max |minv_jvp - (Minv+matvec)| = " << std::scientific
+        std::cout << "  speed-up (Minv+matvec / crba_jvp) = " << std::fixed << std::setprecision(2)
+                  << minv_full_time / crba_jvp_time
+                  << "x, max |crba_jvp - (Minv+matvec)| = " << std::scientific
                   << minv_max_difference << std::defaultfloat << '\n';
     }
 
@@ -521,7 +521,7 @@ namespace
 
     // Same four comparisons as benchmark_jvp() above, but batched: Width independent
     // robots per pack, options.robots robots total. The dense alternative also runs on
-    // the SIMD backend (simd::rnea_derivatives/aba_derivatives/crba/mass_matrix_inverse),
+    // the SIMD backend (simd::rnea_derivatives/aba_derivatives/crba/crba_derivatives),
     // so the comparison isolates the JVP-vs-dense-Jacobian question from any scalar-vs-SIMD
     // question.
     template <class T, int Width>
@@ -606,16 +606,16 @@ namespace
 
         // CRBA-jvp vs crba()+matvec.
         std::vector<T> Mx_jvp(nv_count);
-        const double crba_jvp_time = articulus::benchmarks::time_host(
+        const double crba_mvp_time = articulus::benchmarks::time_host(
             [&] {
-                articulus::simd::crba_jvp(
+                articulus::simd::crba_mvp(
                     model, workspace, source.q.data(), da.data(), Mx_jvp.data());
                 return static_cast<double>(Mx_jvp.empty() ? T(0) : Mx_jvp[0]);
             },
             options.warmup, options.iterations, checksum);
         checksum = robot0(Mx_jvp);
         articulus::benchmarks::print_result(
-            "SIMD", robots, "compute", "CRBA-jvp", crba_jvp_time, checksum);
+            "SIMD", robots, "compute", "CRBA-jvp", crba_mvp_time, checksum);
 
         std::vector<T> Mx_full(nv_count);
         const double crba_full_time = articulus::benchmarks::time_host(
@@ -628,9 +628,9 @@ namespace
         checksum = robot0(Mx_full);
         articulus::benchmarks::print_result(
             "SIMD", robots, "compute", "CRBA+matvec", crba_full_time, checksum);
-        std::cout << "  speed-up (CRBA+matvec / crba_jvp) = " << std::fixed << std::setprecision(2)
-                  << crba_full_time / crba_jvp_time
-                  << "x, max |crba_jvp - (CRBA+matvec)| = " << std::scientific
+        std::cout << "  speed-up (CRBA+matvec / crba_mvp) = " << std::fixed << std::setprecision(2)
+                  << crba_full_time / crba_mvp_time
+                  << "x, max |crba_mvp - (CRBA+matvec)| = " << std::scientific
                   << max_difference(Mx_jvp, Mx_full) << std::defaultfloat << '\n';
 
         // ABA-jvp vs aba_derivatives()+matvec.
@@ -671,24 +671,23 @@ namespace
                   << "x, max |aba_jvp - (full+matvec)| = " << std::scientific
                   << max_difference(dqddot_jvp, dqddot_full) << std::defaultfloat << '\n';
 
-        // Minv-jvp vs mass_matrix_inverse()+matvec.
+        // Minv-jvp vs crba_derivatives()+matvec.
         std::vector<T> Minv_x_jvp(nv_count);
-        const double minv_jvp_time = articulus::benchmarks::time_host(
+        const double crba_jvp_time = articulus::benchmarks::time_host(
             [&] {
-                articulus::simd::mass_matrix_inverse_jvp(
+                articulus::simd::crba_jvp(
                     model, workspace, source.q.data(), dtau.data(), Minv_x_jvp.data());
                 return static_cast<double>(Minv_x_jvp.empty() ? T(0) : Minv_x_jvp[0]);
             },
             options.warmup, options.iterations, checksum);
         checksum = robot0(Minv_x_jvp);
         articulus::benchmarks::print_result(
-            "SIMD", robots, "compute", "Minv-jvp", minv_jvp_time, checksum);
+            "SIMD", robots, "compute", "Minv-jvp", crba_jvp_time, checksum);
 
         std::vector<T> Minv_x_full(nv_count);
         const double minv_full_time = articulus::benchmarks::time_host(
             [&] {
-                articulus::simd::mass_matrix_inverse(
-                    model, workspace, source.q.data(), Minv.data());
+                articulus::simd::crba_derivatives(model, workspace, source.q.data(), Minv.data());
                 batched_matvec<T, Width>(Minv.data(), dtau.data(), Minv_x_full.data(), nv, robots);
                 return static_cast<double>(Minv_x_full.empty() ? T(0) : Minv_x_full[0]);
             },
@@ -696,9 +695,9 @@ namespace
         checksum = robot0(Minv_x_full);
         articulus::benchmarks::print_result(
             "SIMD", robots, "compute", "Minv+matvec", minv_full_time, checksum);
-        std::cout << "  speed-up (Minv+matvec / minv_jvp) = " << std::fixed << std::setprecision(2)
-                  << minv_full_time / minv_jvp_time
-                  << "x, max |minv_jvp - (Minv+matvec)| = " << std::scientific
+        std::cout << "  speed-up (Minv+matvec / crba_jvp) = " << std::fixed << std::setprecision(2)
+                  << minv_full_time / crba_jvp_time
+                  << "x, max |crba_jvp - (Minv+matvec)| = " << std::scientific
                   << max_difference(Minv_x_jvp, Minv_x_full) << std::defaultfloat << '\n';
     }
 

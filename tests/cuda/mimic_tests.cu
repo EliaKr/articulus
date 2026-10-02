@@ -4,9 +4,9 @@
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/algorithm/configuration.hpp>
+#include <articulus/algorithm/crba_derivatives.hpp>
 #include <articulus/algorithm/crba_jvp.hpp>
-#include <articulus/algorithm/mass_matrix_inverse.hpp>
-#include <articulus/algorithm/mass_matrix_inverse_jvp.hpp>
+#include <articulus/algorithm/crba_mvp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
@@ -99,8 +99,8 @@ namespace
             dtau_batch(dq_batch), x_batch(dq_batch);
         std::vector<T> e_rnea_jvp_tau(static_cast<std::size_t>(nv) * batch_size),
             e_rnea_jvp_dtau(e_rnea_jvp_tau), e_aba_jvp_qddot(e_rnea_jvp_tau),
-            e_aba_jvp_dqddot(e_rnea_jvp_tau), e_crba_jvp_Mx(e_rnea_jvp_tau),
-            e_minv_jvp_Mx(e_rnea_jvp_tau);
+            e_aba_jvp_dqddot(e_rnea_jvp_tau), e_crba_mvp_Mx(e_rnea_jvp_tau),
+            e_crba_jvp_Mx(e_rnea_jvp_tau);
         std::vector<T> tau_bar_batch(static_cast<std::size_t>(nv) * batch_size),
             a_bar_batch(tau_bar_batch);
         std::vector<T> e_rnea_vjp_tau(tau_bar_batch), e_rnea_vjp_q_bar(tau_bar_batch),
@@ -151,7 +151,7 @@ namespace
                 model, workspace, q.data(), v.data(), tau.data(), external_env.data(), aba.data());
             std::vector<T> M(nv2), minv(nv2), dq(nv2), dv(nv2), ddq(nv2), ddv(nv2), ddtau(nv2);
             articulus::crba(model, workspace, q.data(), M.data());
-            articulus::mass_matrix_inverse(model, workspace, q.data(), minv.data());
+            articulus::crba_derivatives(model, workspace, q.data(), minv.data());
             articulus::rnea_derivatives(model, workspace, derivatives, q.data(), v.data(), a.data(),
                 external_env.data(), dq.data(), dv.data());
             articulus::aba_derivatives(model, workspace, derivatives, q.data(), v.data(),
@@ -174,8 +174,8 @@ namespace
             }
 
             // JVP tangent directions and oracles. aba_jvp()'s own dtau tangent
-            // doubles as mass_matrix_inverse_jvp()'s x input (same role, see
-            // articulus::mass_matrix_inverse_jvp_mimic_kernel); crba_jvp()'s x reuses
+            // doubles as crba_jvp()'s x input (same role, see
+            // articulus::crba_jvp_mimic_kernel); crba_mvp()'s x reuses
             // the separate da_/x_batch direction.
             std::vector<T> dq_env(static_cast<std::size_t>(nv)), dv_env(dq_env), dtau_env(dq_env),
                 x_env(dq_env);
@@ -204,19 +204,19 @@ namespace
             articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(), dq_env.data(),
                 dv_env.data(), dtau_env.data(), external_env.data(), external_env.data(),
                 aba_jvp_qddot.data(), aba_jvp_dqddot.data());
+            std::vector<T> crba_mvp_Mx(static_cast<std::size_t>(nv));
+            articulus::crba_mvp(model, workspace, jvp, q.data(), x_env.data(), crba_mvp_Mx.data());
             std::vector<T> crba_jvp_Mx(static_cast<std::size_t>(nv));
-            articulus::crba_jvp(model, workspace, jvp, q.data(), x_env.data(), crba_jvp_Mx.data());
-            std::vector<T> minv_jvp_Mx(static_cast<std::size_t>(nv));
-            articulus::mass_matrix_inverse_jvp(
-                model, workspace, jvp, q.data(), dtau_env.data(), minv_jvp_Mx.data());
+            articulus::crba_jvp(
+                model, workspace, jvp, q.data(), dtau_env.data(), crba_jvp_Mx.data());
             for (int dof = 0; dof < nv; ++dof) {
                 const std::size_t index = static_cast<std::size_t>(dof) * batch_size + environment;
                 e_rnea_jvp_tau[index] = rnea_jvp_tau[static_cast<std::size_t>(dof)];
                 e_rnea_jvp_dtau[index] = rnea_jvp_dtau[static_cast<std::size_t>(dof)];
                 e_aba_jvp_qddot[index] = aba_jvp_qddot[static_cast<std::size_t>(dof)];
                 e_aba_jvp_dqddot[index] = aba_jvp_dqddot[static_cast<std::size_t>(dof)];
+                e_crba_mvp_Mx[index] = crba_mvp_Mx[static_cast<std::size_t>(dof)];
                 e_crba_jvp_Mx[index] = crba_jvp_Mx[static_cast<std::size_t>(dof)];
-                e_minv_jvp_Mx[index] = minv_jvp_Mx[static_cast<std::size_t>(dof)];
             }
 
             std::vector<T> rnea_vjp_tau(static_cast<std::size_t>(nv)), rnea_vjp_q_bar(rnea_vjp_tau),
@@ -310,9 +310,9 @@ namespace
         sync();
         batch.download_mass_matrix(M);
         compare(M, e_M, "CUDA mimic CRBA differs from CPU");
-        articulus::cuda::mass_matrix_inverse(device_model, batch);
+        articulus::cuda::crba_derivatives(device_model, batch);
         sync();
-        batch.download_mass_matrix_inverse(minv);
+        batch.download_crba_derivatives(minv);
         compare(minv, e_minv, "CUDA mimic Minv differs from CPU");
         batch.upload_state(state); // ABA wrote the accelerations
         articulus::cuda::rnea_derivatives(device_model, batch);
@@ -339,8 +339,8 @@ namespace
 
         // JVP: aba_jvp() must run before rnea_jvp() since both legitimately share
         // a_data()/tau_data() with the primal algorithms (see articulus::cuda::aba_jvp's
-        // docs); restore the original (q, v, a, tau) before rnea_jvp()/crba_jvp()/
-        // mass_matrix_inverse_jvp() run.
+        // docs); restore the original (q, v, a, tau) before rnea_jvp()/crba_mvp()/
+        // crba_jvp() run.
         batch.upload_state(state);
         batch.upload_tau(state);
         batch.upload_dq(dq_batch);
@@ -361,20 +361,19 @@ namespace
         batch.upload_state(state);
         batch.upload_tau(state);
         articulus::cuda::rnea_jvp(device_model, batch);
+        articulus::cuda::crba_mvp(device_model, batch);
         articulus::cuda::crba_jvp(device_model, batch);
-        articulus::cuda::mass_matrix_inverse_jvp(device_model, batch);
         sync();
-        std::vector<T> rnea_jvp_tau_batch, rnea_jvp_dtau_batch, crba_jvp_Mx_batch,
-            minv_jvp_Mx_batch;
+        std::vector<T> rnea_jvp_tau_batch, rnea_jvp_dtau_batch, crba_mvp_Mx_batch,
+            crba_jvp_Mx_batch;
         batch.download(batch.tau_data(), rnea_jvp_tau_batch);
         batch.download(batch.rnea_jvp_dtau_device(), rnea_jvp_dtau_batch);
+        batch.download(batch.crba_mvp_Mx_device(), crba_mvp_Mx_batch);
         batch.download(batch.crba_jvp_Mx_device(), crba_jvp_Mx_batch);
-        batch.download(batch.minv_jvp_Mx_device(), minv_jvp_Mx_batch);
         compare(rnea_jvp_tau_batch, e_rnea_jvp_tau, "CUDA mimic rnea_jvp tau differs from CPU");
         compare(rnea_jvp_dtau_batch, e_rnea_jvp_dtau, "CUDA mimic rnea_jvp dtau differs from CPU");
+        compare(crba_mvp_Mx_batch, e_crba_mvp_Mx, "CUDA mimic crba_mvp Mx differs from CPU");
         compare(crba_jvp_Mx_batch, e_crba_jvp_Mx, "CUDA mimic crba_jvp Mx differs from CPU");
-        compare(minv_jvp_Mx_batch, e_minv_jvp_Mx,
-            "CUDA mimic mass_matrix_inverse_jvp Mx differs from CPU");
 
         // VJP: aba_vjp() must run before rnea_vjp() since both legitimately share
         // a_data()/tau_data() with the primal algorithms (see articulus::cuda::aba_vjp's

@@ -129,10 +129,10 @@ namespace articulus
      * @hint
      * Test against RNEA: @f$M e_j=\mathrm{RNEA}(q,v,e_j)-\mathrm{RNEA}(q,v,0)@f$ for any
      * @f$v@f$. If you only need @f$M^{-1}@f$ (or @f$M^{-1}b@f$ through ABA) do not
-     * invert this matrix: use `mass_matrix_inverse`, which never forms a dense
+     * invert this matrix: use `crba_derivatives`, which never forms a dense
      * factorization.
      *
-     * @see mass_matrix_inverse, rnea
+     * @see crba_derivatives, rnea
      */
     // clang-format on
     template <class T>

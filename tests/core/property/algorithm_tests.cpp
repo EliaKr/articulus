@@ -3,9 +3,10 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/crba_derivatives.hpp>
 #include <articulus/algorithm/crba_jvp.hpp>
-#include <articulus/algorithm/mass_matrix_inverse.hpp>
-#include <articulus/algorithm/mass_matrix_inverse_jvp.hpp>
+#include <articulus/algorithm/crba_mvp.hpp>
+#include <articulus/algorithm/crba_vjp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
@@ -123,7 +124,7 @@ namespace articulus_test::property_algorithm
     }
 
     // A branching tree (one body with two children), unlike make_scalar_chain()'s
-    // pure serial chain. mass_matrix_inverse() needs this: M(q) is exactly
+    // pure serial chain. crba_derivatives() needs this: M(q) is exactly
     // zero for two joints that are neither ancestor nor descendant of each
     // other (e.g. two siblings), but its inverse generally is not - a plain
     // chain can never exercise that fill-in, since every pair of joints in a
@@ -488,9 +489,9 @@ namespace articulus_test::property_algorithm
         }
 
         // dtau/da is exactly the mass matrix M (RNEA is linear in a), and
-        // mass_matrix_inverse()'s Minv must invert it - reuse the same
+        // crba_derivatives()'s Minv must invert it - reuse the same
         // "mass matrix via RNEA columns" construction the test above uses
-        // for M itself, so this checks mass_matrix_inverse() against an
+        // for M itself, so this checks crba_derivatives() against an
         // oracle built by a completely different route (RNEA, not CRBA or
         // ABA's own articulated-inertia machinery). Gravity is nonzero here
         // (set above, for the derivative checks), so each column must
@@ -517,7 +518,7 @@ namespace articulus_test::property_algorithm
             }
         }
         std::vector<T> minv(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
-        articulus::mass_matrix_inverse(chain, workspace, q.data(), minv.data());
+        articulus::crba_derivatives(chain, workspace, q.data(), minv.data());
         for (int row = 0; row < nv; ++row) {
             for (int column = 0; column < nv; ++column) {
                 T sum { };
@@ -525,7 +526,7 @@ namespace articulus_test::property_algorithm
                     sum += minv[static_cast<std::size_t>(row) * nv + k]
                         * mass_matrix[static_cast<std::size_t>(k) * nv + column];
                 }
-                expect_near(sum, row == column ? T(1) : T(0), 1e-8, "mass_matrix_inverse Minv * M");
+                expect_near(sum, row == column ? T(1) : T(0), 1e-8, "crba_derivatives Minv * M");
             }
         }
 
@@ -543,8 +544,7 @@ namespace articulus_test::property_algorithm
         std::vector<T> branch_minv(
             static_cast<std::size_t>(branch_nv) * static_cast<std::size_t>(branch_nv));
         articulus::crba(branch, branch_workspace, branch_q.data(), branch_M.data());
-        articulus::mass_matrix_inverse(
-            branch, branch_workspace, branch_q.data(), branch_minv.data());
+        articulus::crba_derivatives(branch, branch_workspace, branch_q.data(), branch_minv.data());
         for (int row = 0; row < branch_nv; ++row) {
             for (int column = 0; column < branch_nv; ++column) {
                 T sum { };
@@ -553,7 +553,7 @@ namespace articulus_test::property_algorithm
                         * branch_M[static_cast<std::size_t>(k) * branch_nv + column];
                 }
                 expect_near(sum, row == column ? T(1) : T(0), 1e-8,
-                    "mass_matrix_inverse Minv * M (branching tree)");
+                    "crba_derivatives Minv * M (branching tree)");
             }
         }
 
@@ -589,7 +589,7 @@ namespace articulus_test::property_algorithm
             std::vector<T> fixed_M(static_cast<std::size_t>(fixed_nv) * fixed_nv);
             std::vector<T> fixed_minv(static_cast<std::size_t>(fixed_nv) * fixed_nv);
             articulus::crba(fixed_mid, fixed_workspace, fixed_q.data(), fixed_M.data());
-            articulus::mass_matrix_inverse(
+            articulus::crba_derivatives(
                 fixed_mid, fixed_workspace, fixed_q.data(), fixed_minv.data());
             for (int row = 0; row < fixed_nv; ++row) {
                 for (int column = 0; column < fixed_nv; ++column) {
@@ -599,7 +599,7 @@ namespace articulus_test::property_algorithm
                             * fixed_M[static_cast<std::size_t>(k) * fixed_nv + column];
                     }
                     expect_near(sum, row == column ? T(1) : T(0), 1e-8,
-                        "mass_matrix_inverse Minv * M (fixed body mid-chain)");
+                        "crba_derivatives Minv * M (fixed body mid-chain)");
                 }
             }
         }
@@ -822,7 +822,7 @@ namespace articulus_test::property_algorithm
         }
 
         // ABA derivatives: not a separate recursion, but the chain rule
-        // through rnea_derivatives() and mass_matrix_inverse() above - check
+        // through rnea_derivatives() and crba_derivatives() above - check
         // the composed result against finite differences of aba() directly,
         // rather than re-deriving the same chain rule in the test.
         std::vector<T> ddq_dq(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
@@ -889,7 +889,7 @@ namespace articulus_test::property_algorithm
 
     // A joint-space inertia that is not positive (a massless body on a revolute
     // joint) must be reported like ABA does: the call throws and every output is
-    // NaN, never stale or partly written. mass_matrix_inverse() has no
+    // NaN, never stale or partly written. crba_derivatives() has no
     // acceleration output, so the failure handler must not touch one.
     void test_inverse_failure_policy()
     {
@@ -906,7 +906,7 @@ namespace articulus_test::property_algorithm
         const T tau[] = { T(0) };
 
         T minv[] = { T(7) };
-        expect_throws([&] { articulus::mass_matrix_inverse(model, workspace, q, minv); },
+        expect_throws([&] { articulus::crba_derivatives(model, workspace, q, minv); },
             "Minv accepted a non-positive joint-space inertia");
         expect(std::isnan(minv[0]), "Minv left a stale value after failing");
 
@@ -1315,12 +1315,12 @@ namespace articulus_test::property_algorithm
         }
     }
 
-    // crba_jvp() computes M(q).x directly; cross-check against two
+    // crba_mvp() computes M(q).x directly; cross-check against two
     // independent EXACT (not finite-difference) oracles, since M is linear
     // in x so there is no approximation to tolerate: crba()'s own assembled
     // matrix times x, and RNEA's affinity in its acceleration argument
     // (M(q)e = rnea(q, 0, e) - rnea(q, 0, 0)).
-    void test_crba_jvp()
+    void test_crba_mvp()
     {
         using T = double;
         Random random(0x3d2f9b17ULL);
@@ -1338,7 +1338,7 @@ namespace articulus_test::property_algorithm
             articulus::Workspace<T> workspace(model);
             articulus::JvpWorkspace<T> jvp(model);
             std::vector<T> Mx(static_cast<std::size_t>(nv));
-            articulus::crba_jvp(model, workspace, jvp, q.data(), x.data(), Mx.data());
+            articulus::crba_mvp(model, workspace, jvp, q.data(), x.data(), Mx.data());
 
             std::vector<T> M(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
             articulus::crba(model, workspace, q.data(), M.data());
@@ -1350,7 +1350,7 @@ namespace articulus_test::property_algorithm
                         * x[static_cast<std::size_t>(column)];
                 }
                 expect_near(Mx[static_cast<std::size_t>(row)], expected, T(1e-9),
-                    "crba_jvp vs crba() matrix-vector product");
+                    "crba_mvp vs crba() matrix-vector product");
             }
 
             std::vector<T> zero(static_cast<std::size_t>(nv), T(0));
@@ -1361,7 +1361,7 @@ namespace articulus_test::property_algorithm
             for (int row = 0; row < nv; ++row) {
                 const std::size_t r = static_cast<std::size_t>(row);
                 expect_near(Mx[r], tau_x[r] - tau_zero[r], T(1e-9),
-                    "crba_jvp vs RNEA affinity in acceleration");
+                    "crba_mvp vs RNEA affinity in acceleration");
             }
         };
 
@@ -1521,14 +1521,14 @@ namespace articulus_test::property_algorithm
         check(make_jvp_test_model());
     }
 
-    // mass_matrix_inverse_jvp() computes M(q)^-1 . x directly; cross-check
+    // crba_jvp() computes M(q)^-1 . x directly; cross-check
     // against two independent EXACT (not finite-difference) oracles, since
     // M^-1 is linear in x so there is no approximation to tolerate:
-    // mass_matrix_inverse()'s own dense matrix times x, and aba_jvp with
+    // crba_derivatives()'s own dense matrix times x, and aba_jvp with
     // dq = dv = 0 (which the implicit-function-theorem identity reduces to
     // exactly the same matrix-free solve). Covers both plain and mimic
     // models, the latter through the constraint-embedding cluster path.
-    void test_minv_jvp()
+    void test_crba_jvp()
     {
         using T = double;
         Random random(0x51c8af2eULL);
@@ -1546,11 +1546,10 @@ namespace articulus_test::property_algorithm
             articulus::Workspace<T> workspace(model);
             articulus::JvpWorkspace<T> jvp(model);
             std::vector<T> Mx(static_cast<std::size_t>(nv));
-            articulus::mass_matrix_inverse_jvp(
-                model, workspace, jvp, q.data(), x.data(), Mx.data());
+            articulus::crba_jvp(model, workspace, jvp, q.data(), x.data(), Mx.data());
 
             std::vector<T> Minv(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
-            articulus::mass_matrix_inverse(model, workspace, q.data(), Minv.data());
+            articulus::crba_derivatives(model, workspace, q.data(), Minv.data());
             for (int row = 0; row < nv; ++row) {
                 T expected { };
                 for (int column = 0; column < nv; ++column) {
@@ -1559,7 +1558,7 @@ namespace articulus_test::property_algorithm
                         * x[static_cast<std::size_t>(column)];
                 }
                 expect_near(Mx[static_cast<std::size_t>(row)], expected, T(1e-9),
-                    "mass_matrix_inverse_jvp vs mass_matrix_inverse() matrix-vector product");
+                    "crba_jvp vs crba_derivatives() matrix-vector product");
             }
 
             std::vector<T> zero(static_cast<std::size_t>(nv), T(0));
@@ -1577,8 +1576,7 @@ namespace articulus_test::property_algorithm
                 zero.data(), x.data(), qddot.data(), dqddot.data());
             for (int row = 0; row < nv; ++row) {
                 const std::size_t r = static_cast<std::size_t>(row);
-                expect_near(
-                    Mx[r], dqddot[r], T(1e-9), "mass_matrix_inverse_jvp vs aba_jvp(dq=dv=0)");
+                expect_near(Mx[r], dqddot[r], T(1e-9), "crba_jvp vs aba_jvp(dq=dv=0)");
             }
         };
 
@@ -1772,6 +1770,110 @@ namespace articulus_test::property_algorithm
         check(make_jvp_test_model());
     }
 
+    // crba_mvp_vjp/crba_vjp must agree with the adjoint dot-product identity against a
+    // central finite difference of crba_mvp()/crba_jvp() themselves (the only oracle
+    // available: no other function in this library differentiates M(q) with respect to
+    // q, so there is no independent dense reference to contract against), plus their
+    // own primal output matching crba_mvp()/crba_jvp() exactly.
+    void test_crba_vjp()
+    {
+        using T = double;
+        Random random(0x6c1f0a9dULL);
+
+        const auto check = [&](const articulus::Model<T>& model) {
+            const int nv = model.nv();
+            const int nq = model.nq();
+            std::vector<T> q(static_cast<std::size_t>(nq));
+            articulus::random_configuration(model, random.generator, q.data());
+            std::vector<T> x(static_cast<std::size_t>(nv));
+            std::vector<T> y_bar(static_cast<std::size_t>(nv));
+            std::vector<T> dq(static_cast<std::size_t>(nv));
+            std::vector<T> dx(static_cast<std::size_t>(nv));
+            for (auto* values : { &x, &y_bar, &dq, &dx }) {
+                for (auto& value : *values) {
+                    value = random.uniform(-1.0, 1.0);
+                }
+            }
+
+            articulus::Workspace<T> workspace(model);
+            articulus::VjpWorkspace<T> vjp(model);
+            articulus::JvpWorkspace<T> jvpws(model);
+            const T epsilon = articulus::math::constants<T>::finite_difference_step;
+            std::vector<T> q_plus(static_cast<std::size_t>(nq));
+            std::vector<T> q_minus(static_cast<std::size_t>(nq));
+            articulus::integrate(model, q.data(), dq.data(), epsilon, q_plus.data());
+            articulus::integrate(model, q.data(), dq.data(), -epsilon, q_minus.data());
+            std::vector<T> x_plus(static_cast<std::size_t>(nv));
+            std::vector<T> x_minus(static_cast<std::size_t>(nv));
+            for (int i = 0; i < nv; ++i) {
+                const std::size_t idx = static_cast<std::size_t>(i);
+                x_plus[idx] = x[idx] + epsilon * dx[idx];
+                x_minus[idx] = x[idx] - epsilon * dx[idx];
+            }
+
+            // crba_mvp_vjp vs finite difference of crba_mvp.
+            std::vector<T> y(static_cast<std::size_t>(nv));
+            std::vector<T> q_bar(static_cast<std::size_t>(nv));
+            std::vector<T> x_bar(static_cast<std::size_t>(nv));
+            articulus::crba_mvp_vjp(model, workspace, vjp, q.data(), x.data(), y_bar.data(),
+                y.data(), q_bar.data(), x_bar.data());
+
+            std::vector<T> y_direct(static_cast<std::size_t>(nv));
+            articulus::crba_mvp(model, workspace, jvpws, q.data(), x.data(), y_direct.data());
+            for (int i = 0; i < nv; ++i) {
+                expect_near(y[static_cast<std::size_t>(i)], y_direct[static_cast<std::size_t>(i)],
+                    T(1e-9), "crba_mvp_vjp primal y vs crba_mvp");
+            }
+
+            std::vector<T> y_plus(static_cast<std::size_t>(nv));
+            std::vector<T> y_minus(static_cast<std::size_t>(nv));
+            articulus::crba_mvp(
+                model, workspace, jvpws, q_plus.data(), x_plus.data(), y_plus.data());
+            articulus::crba_mvp(
+                model, workspace, jvpws, q_minus.data(), x_minus.data(), y_minus.data());
+            T lhs { }, rhs { };
+            for (int i = 0; i < nv; ++i) {
+                const std::size_t idx = static_cast<std::size_t>(i);
+                const T dy = (y_plus[idx] - y_minus[idx]) / (T(2) * epsilon);
+                lhs += y_bar[idx] * dy;
+                rhs += q_bar[idx] * dq[idx] + x_bar[idx] * dx[idx];
+            }
+            expect_near(lhs, rhs, T(2e-4), "crba_mvp_vjp adjoint dot-product identity");
+
+            // crba_vjp vs finite difference of crba_jvp.
+            std::vector<T> z(static_cast<std::size_t>(nv));
+            std::vector<T> qz_bar(static_cast<std::size_t>(nv));
+            std::vector<T> xz_bar(static_cast<std::size_t>(nv));
+            articulus::crba_vjp(model, workspace, vjp, q.data(), x.data(), y_bar.data(), z.data(),
+                qz_bar.data(), xz_bar.data());
+
+            std::vector<T> z_direct(static_cast<std::size_t>(nv));
+            articulus::crba_jvp(model, workspace, jvpws, q.data(), x.data(), z_direct.data());
+            for (int i = 0; i < nv; ++i) {
+                expect_near(z[static_cast<std::size_t>(i)], z_direct[static_cast<std::size_t>(i)],
+                    T(1e-9), "crba_vjp primal z vs crba_jvp");
+            }
+
+            std::vector<T> z_plus(static_cast<std::size_t>(nv));
+            std::vector<T> z_minus(static_cast<std::size_t>(nv));
+            articulus::crba_jvp(
+                model, workspace, jvpws, q_plus.data(), x_plus.data(), z_plus.data());
+            articulus::crba_jvp(
+                model, workspace, jvpws, q_minus.data(), x_minus.data(), z_minus.data());
+            T lhs2 { }, rhs2 { };
+            for (int i = 0; i < nv; ++i) {
+                const std::size_t idx = static_cast<std::size_t>(i);
+                const T dz = (z_plus[idx] - z_minus[idx]) / (T(2) * epsilon);
+                lhs2 += y_bar[idx] * dz;
+                rhs2 += qz_bar[idx] * dq[idx] + xz_bar[idx] * dx[idx];
+            }
+            expect_near(lhs2, rhs2, T(2e-4), "crba_vjp adjoint dot-product identity");
+        };
+
+        check(make_scalar_chain());
+        check(make_jvp_test_model());
+    }
+
     void run()
     {
         test_model_algorithms_and_edges();
@@ -1779,11 +1881,12 @@ namespace articulus_test::property_algorithm
         test_aba_derivatives_float_wide_chain();
         test_inverse_failure_policy();
         test_rnea_jvp();
-        test_crba_jvp();
+        test_crba_mvp();
         test_aba_jvp();
-        test_minv_jvp();
+        test_crba_jvp();
         test_rnea_vjp();
         test_aba_vjp();
+        test_crba_vjp();
     }
 
 } // namespace articulus_test::property_algorithm

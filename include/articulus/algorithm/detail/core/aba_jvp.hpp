@@ -19,7 +19,7 @@ namespace articulus::detail::algorithm_core
     //   2. A matrix-free solve of M(q) . ddq = (dtau - g), reusing the U,
     //      D-factor/Dinv that a completed backward_aba() already left
     //      behind on this context -- no new factorization, same geometry
-    //      mass_matrix_inverse() would use, but without ever writing out the
+    //      crba_derivatives() would use, but without ever writing out the
     //      n_v x n_v inverse.
     //
     // This identity follows from differentiating RNEA(q, v, ABA(q,v,tau)) =

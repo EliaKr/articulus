@@ -261,8 +261,8 @@ namespace articulus::simd
             bool derivatives_ready { false };
         };
 
-        // Scratch for the forward-mode (JVP) algorithms (rnea_jvp, crba_jvp, aba_jvp,
-        // mass_matrix_inverse_jvp), allocated on the first call that needs it (plain
+        // Scratch for the forward-mode (JVP) algorithms (rnea_jvp, crba_mvp, aba_jvp,
+        // crba_jvp), allocated on the first call that needs it (plain
         // rnea/aba/crba/Minv never pay for it). One tangent companion per body, indexed
         // per worker thread exactly like DerivativeStorage/MimicStorage above.
         struct JvpStorage
@@ -736,7 +736,7 @@ namespace articulus::simd
 
         // ----- Mimic joints -----
         // Models with mimic joints run RNEA, ABA and Minv on the cluster algorithms
-        // (algorithm/detail/core/{aba,mass_matrix_inverse}_mimic.hpp) and CRBA / the derivatives on
+        // (algorithm/detail/core/{aba,crba_derivatives}_mimic.hpp) and CRBA / the derivatives on
         // an internal workspace for the model's tree layout (every mimic joint an ordinary
         // coordinate) whose result is projected onto the independent coordinates.
 

@@ -13,9 +13,9 @@ namespace articulus::detail::algorithm_core
     // bias quantity aba() itself needs (bias, u, and - per body - a full
     // 6x6 reduced_inertia.mul(c) matrix-vector product to fold it into
     // reduced_bias, then propagates that to the parent too) since aba()
-    // genuinely needs all of that. mass_matrix_inverse() only ever reads
+    // genuinely needs all of that. crba_derivatives() only ever reads
     // the geometric half (articulated_inertia, U, D_factor/D_inverse_scalar)
-    // fill_mass_matrix_inverse() consumes - the bias half is pure waste for
+    // fill_crba_derivatives() consumes - the bias half is pure waste for
     // it, several times the actual cost of the pieces it does need. These
     // two mirror initialize_aba()/backward_aba()'s structure exactly, minus
     // every bias/u/tau touch point (Pinocchio's own computeMinverse backward
@@ -165,13 +165,13 @@ namespace articulus::detail::algorithm_core
     //   ancestor (e.g. siblings) - unlike M, which is exactly zero for such a
     //   pair, Minv generally is not (a standard elimination-tree fact). This
     //   pass injects each body's ancestor correction, using a dense
-    //   njoints x nv scratch (mass_matrix_inverse_fcrb). Zero-DoF bodies pass
+    //   njoints x nv scratch (crba_derivatives_fcrb). Zero-DoF bodies pass
     //   their parent's state through unchanged.
     //
     // The result is written as an upper triangle and mirrored once at the end.
     //
     // Preconditions: the caller has already run initialize_aba() + a
-    // successful backward_aba() on `context` (mass_matrix_inverse.hpp's
+    // successful backward_aba() on `context` (crba_derivatives.hpp's
     // public wrapper does this with tau/velocity/external-force held at
     // zero, since Minv is purely a function of q, like CRBA's M).
     // World-frame per-body quantities shared by pass 2 and pass 3 (on top of
@@ -284,7 +284,7 @@ namespace articulus::detail::algorithm_core
     // ancestor/descendant (e.g. siblings), so this pass sweeps every column
     // at or after the body's own block (each unordered pair is corrected from
     // the lower-indexed side only) and writes the upper triangle;
-    // fill_mass_matrix_inverse mirrors it at the end. Everything is in the
+    // fill_crba_derivatives mirrors it at the end. Everything is in the
     // world frame (see minv_prepare_world): the per-column state is
     // F_i = sum over ancestors-or-self of S_w * Minv[rows, col] and the
     // correction for body i's rows is <F_parent(col), U_w Dinv>. Body 0 is the
@@ -339,7 +339,7 @@ namespace articulus::detail::algorithm_core
     }
 
     template <class Context>
-    ARTICULUS_HD void fill_mass_matrix_inverse(
+    ARTICULUS_HD void fill_crba_derivatives(
         Context& context, typename Context::scalar_type* Minv, bool world_frame_ready = false)
     {
         context.minv_clear(Minv);
@@ -360,13 +360,13 @@ namespace articulus::detail::algorithm_core
     }
 
     template <class Context>
-    ARTICULUS_HD bool mass_matrix_inverse(Context& context, typename Context::scalar_type* Minv)
+    ARTICULUS_HD bool crba_derivatives(Context& context, typename Context::scalar_type* Minv)
     {
         initialize_aba_position_only(context);
         if (!backward_aba_position_only(context)) {
             return false;
         }
-        fill_mass_matrix_inverse(context, Minv);
+        fill_crba_derivatives(context, Minv);
         return true;
     }
 
