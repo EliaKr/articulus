@@ -333,6 +333,7 @@ them directly is cheaper than assembling a full `nv x nv` Jacobian and then cont
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/crba_jvp.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
+#include <articulus/algorithm/mass_matrix_inverse_jvp.hpp>
 
 articulus::JvpWorkspace<double> jvp(model);   // scratch, reused like Workspace
 std::vector<double> tau(nv), dtau(nv);
@@ -344,6 +345,9 @@ articulus::crba_jvp(model, workspace, jvp, q, dq_direction, Mx.data());   // M(q
 std::vector<double> qddot(nv), dqddot(nv);
 articulus::aba_jvp(model, workspace, jvp, q, v, tau_input, dq, dv, dtau,
                    qddot.data(), dqddot.data());
+
+std::vector<double> Minv_x(nv);
+articulus::mass_matrix_inverse_jvp(model, workspace, jvp, q, dtau.data(), Minv_x.data());   // M(q)^-1 . x, no Minv
 ```
 
 * `rnea_jvp` returns `tau` (same as `rnea`) and `dtau`, the directional derivative of `tau`
@@ -364,7 +368,15 @@ articulus::aba_jvp(model, workspace, jvp, q, v, tau_input, dq, dv, dtau,
   joints are supported too: the matrix-free solve instead reuses the constraint-embedding
   factorization `aba`'s cluster recursion leaves behind, through a second, RHS-only pass
   over the same elimination tree.
-* All three are scalar CPU only for now (no SIMD or CUDA batch yet). `JvpWorkspace` is a
+* `mass_matrix_inverse_jvp` returns `M(q)^{-1} . x` directly, without ever assembling
+  `Minv`. It is `aba_jvp`'s own chain rule with `dq = dv = 0`, so the RNEA-JVP term `g`
+  vanishes identically and no primal `aba`/`rnea` pass runs at all; what remains is the
+  position-only articulated-inertia factorization `mass_matrix_inverse` itself already
+  builds, followed by `aba_jvp`'s matrix-free backward/forward solve against it — needing
+  only `q` and `x`, and cheaper than `mass_matrix_inverse` itself (which still has to
+  assemble the dense `nv x nv` output). Models with mimic joints are supported the same
+  way `aba_jvp` supports them.
+* All four are scalar CPU only for now (no SIMD or CUDA batch yet). `JvpWorkspace` is a
   small per-model scratch object (three spatial quantities per body), much smaller than
   `DerivativeWorkspace`.
 * As with `rnea_derivatives`/`aba_derivatives`, `dq` uses the same right (body-local)

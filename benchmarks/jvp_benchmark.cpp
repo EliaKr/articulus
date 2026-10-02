@@ -5,6 +5,8 @@
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/crba.hpp>
 #include <articulus/algorithm/crba_jvp.hpp>
+#include <articulus/algorithm/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/mass_matrix_inverse_jvp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/simd.hpp>
@@ -235,6 +237,45 @@ namespace
                   << aba_full_time / aba_jvp_time
                   << "x, max |aba_jvp - (full+matvec)| = " << std::scientific << aba_max_difference
                   << std::defaultfloat << '\n';
+
+        // mass_matrix_inverse_jvp(): M(q)^-1 . dtau directly, without
+        // assembling the dense Minv -- the same comparison as CRBA-jvp
+        // above, but for M^-1 instead of M.
+        std::vector<T> Minv_x_jvp(static_cast<std::size_t>(nv));
+        const double minv_jvp_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::mass_matrix_inverse_jvp(
+                    model, workspace, jvp, q.data(), dtau.data(), Minv_x_jvp.data());
+                return static_cast<double>(Minv_x_jvp.empty() ? T(0) : Minv_x_jvp[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(Minv_x_jvp);
+        articulus::benchmarks::print_result(
+            "CPU", 1, "compute", "Minv-jvp", minv_jvp_time, checksum);
+
+        std::vector<T> Minv_x_full(static_cast<std::size_t>(nv));
+        const double minv_full_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::mass_matrix_inverse(model, workspace, q.data(), Minv.data());
+                simd_matvec(Minv.data(), dtau.data(), Minv_x_full.data(), nv);
+                return static_cast<double>(Minv_x_full.empty() ? T(0) : Minv_x_full[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(Minv_x_full);
+        articulus::benchmarks::print_result(
+            "CPU", 1, "compute", "Minv+matvec", minv_full_time, checksum);
+
+        double minv_max_difference = 0.0;
+        for (int i = 0; i < nv; ++i) {
+            const double difference
+                = std::abs(static_cast<double>(Minv_x_jvp[static_cast<std::size_t>(i)])
+                    - static_cast<double>(Minv_x_full[static_cast<std::size_t>(i)]));
+            minv_max_difference = std::max(minv_max_difference, difference);
+        }
+        std::cout << "  speed-up (Minv+matvec / minv_jvp) = " << std::fixed << std::setprecision(2)
+                  << minv_full_time / minv_jvp_time
+                  << "x, max |minv_jvp - (Minv+matvec)| = " << std::scientific
+                  << minv_max_difference << std::defaultfloat << '\n';
     }
 
     template <class T> void run_arm_precision(const BenchmarkOptions& options)

@@ -1,6 +1,7 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/mass_matrix_inverse_jvp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/articulus.hpp>
@@ -850,6 +851,43 @@ namespace articulus_test::scalar_mimic
         }
     }
 
+    // mass_matrix_inverse_jvp() for a mimic model: dq = dv = 0 collapses
+    // aba_jvp's chain rule to exactly M_y(q)^-1 . x, so this is the SAME
+    // matrix-free clustered solve check_aba_jvp()'s dq=dv=0 oracle already
+    // exercises, but checked directly against the dense mass_matrix_inverse()
+    // output (an independent, already-mimic-aware oracle) rather than through
+    // aba_jvp.
+    void check_minv_jvp(const Model<T>& model, const char* name)
+    {
+        const int n = model.nv();
+        const int nq = model.nq();
+        std::mt19937_64 rng(31);
+        std::uniform_real_distribution<T> u(-0.6, 0.6);
+        std::vector<T> q(static_cast<std::size_t>(nq));
+        articulus::random_configuration(model, rng, q.data());
+        std::vector<T> x(static_cast<std::size_t>(n));
+        for (auto& value : x) {
+            value = u(rng);
+        }
+
+        articulus::Workspace<T> workspace(model);
+        articulus::JvpWorkspace<T> jvp(model);
+        std::vector<T> Mx(static_cast<std::size_t>(n));
+        articulus::mass_matrix_inverse_jvp(model, workspace, jvp, q.data(), x.data(), Mx.data());
+
+        std::vector<T> minv(static_cast<std::size_t>(n) * static_cast<std::size_t>(n));
+        articulus::mass_matrix_inverse(model, workspace, q.data(), minv.data());
+        for (int row = 0; row < n; ++row) {
+            T expected { };
+            for (int column = 0; column < n; ++column) {
+                expected += minv[static_cast<std::size_t>(row) * n + column]
+                    * x[static_cast<std::size_t>(column)];
+            }
+            expect_near(Mx[static_cast<std::size_t>(row)], expected, 1e-9,
+                std::string(name) + " mass_matrix_inverse_jvp vs mass_matrix_inverse()");
+        }
+    }
+
     void test_complex_clusters()
     {
         const Model<T> model = build_complex(true);
@@ -868,6 +906,7 @@ namespace articulus_test::scalar_mimic
         // another cluster) a simple leader-is-its-own-LCA model can't
         // exercise.
         check_aba_jvp(model, "complex mimic model");
+        check_minv_jvp(model, "complex mimic model");
     }
 
     using random_tree::build_random;
@@ -894,6 +933,7 @@ namespace articulus_test::scalar_mimic
                 check_against_full(model, full, name.c_str());
                 check_crba_and_derivatives(model, full, name.c_str());
                 check_aba_jvp(model, name.c_str());
+                check_minv_jvp(model, name.c_str());
             }
         }
         expect(with_mimics >= 20, "the random trees exercise mimic joints");

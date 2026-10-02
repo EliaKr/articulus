@@ -2682,6 +2682,29 @@ Two further special cases are exact oracles on their own: $\delta q=\delta v=0$ 
 $\delta\ddot q=M^{-1}\delta\tau$ (validating the matrix-free solve independently of RNEA-JVP), and
 $\delta\tau=0$ must give $\delta\ddot q=-M^{-1}g$.
 
+\subsubsection{A dedicated $M(q)^{-1}x$: \code{mass\_matrix\_inverse\_jvp}}
+
+Setting $\delta q=\delta v=0$ in equation~\eqref{eq:guide-aba-jvp} makes $g$ (RNEA-JVP)
+identically zero -- no velocity, no primal \code{rnea()} pass, nothing left to evaluate --
+leaving exactly $\delta\ddot q=M(q)^{-1}\delta\tau$. Routing this special case through
+\code{aba\_jvp} still pays for a full, velocity-dependent primal \code{aba()} call and
+RNEA-JVP's own (then provably zero) forward-velocity/acceleration/force tangent sweeps before
+reaching the useful part. \code{mass\_matrix\_inverse\_jvp} is the dedicated, cheaper
+specialization that skips straight to it, exactly mirroring how \code{crba\_jvp} above
+specializes \code{rnea\_jvp}'s $\delta q=\delta a=0$ case: the \emph{same} position-only
+articulated-inertia factorization Section~\ref{sec:guide-minv}'s \code{mass\_matrix\_inverse}
+itself builds (\code{initialize\_aba\_position\_only}/\code{backward\_aba\_position\_only}, or
+its constraint-embedding cluster counterpart for a mimic model), followed directly by this
+section's own matrix-free backward/forward solve against it -- needing only $q$ and $x$, no
+$v$, $\tau$, bias, or external force at all, and cheaper than \code{mass\_matrix\_inverse}
+itself, which still has to run three further world-frame passes to assemble the dense
+$n_v\times n_v$ output this entry point never needs.
+
+\paragraph{Verification.} Exact (not approximate) on two independent counts, since $M^{-1}$ is
+linear: against \code{mass\_matrix\_inverse}'s own dense output times $x$, and against
+\code{aba\_jvp} evaluated with $\delta q=\delta v=0$, $\delta\tau=x$ (any $(v,\tau)$), which by
+construction above must return the identical answer.
+
 \subsubsection{Derivatives with respect to external forces}
 
 Neither \code{rnea\_derivatives} nor \code{aba\_derivatives} returns $\partial\tau/\partial

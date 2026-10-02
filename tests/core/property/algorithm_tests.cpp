@@ -4,6 +4,7 @@
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/crba_jvp.hpp>
 #include <articulus/algorithm/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/mass_matrix_inverse_jvp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 
@@ -1518,6 +1519,71 @@ namespace articulus_test::property_algorithm
         check(make_jvp_test_model());
     }
 
+    // mass_matrix_inverse_jvp() computes M(q)^-1 . x directly; cross-check
+    // against two independent EXACT (not finite-difference) oracles, since
+    // M^-1 is linear in x so there is no approximation to tolerate:
+    // mass_matrix_inverse()'s own dense matrix times x, and aba_jvp with
+    // dq = dv = 0 (which the implicit-function-theorem identity reduces to
+    // exactly the same matrix-free solve). Covers both plain and mimic
+    // models, the latter through the constraint-embedding cluster path.
+    void test_minv_jvp()
+    {
+        using T = double;
+        Random random(0x51c8af2eULL);
+
+        const auto check = [&](const articulus::Model<T>& model) {
+            const int nv = model.nv();
+            const int nq = model.nq();
+            std::vector<T> q(static_cast<std::size_t>(nq));
+            articulus::random_configuration(model, random.generator, q.data());
+            std::vector<T> x(static_cast<std::size_t>(nv));
+            for (auto& value : x) {
+                value = random.uniform(-1.0, 1.0);
+            }
+
+            articulus::Workspace<T> workspace(model);
+            articulus::JvpWorkspace<T> jvp(model);
+            std::vector<T> Mx(static_cast<std::size_t>(nv));
+            articulus::mass_matrix_inverse_jvp(
+                model, workspace, jvp, q.data(), x.data(), Mx.data());
+
+            std::vector<T> Minv(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
+            articulus::mass_matrix_inverse(model, workspace, q.data(), Minv.data());
+            for (int row = 0; row < nv; ++row) {
+                T expected { };
+                for (int column = 0; column < nv; ++column) {
+                    expected += Minv[static_cast<std::size_t>(row) * static_cast<std::size_t>(nv)
+                                    + static_cast<std::size_t>(column)]
+                        * x[static_cast<std::size_t>(column)];
+                }
+                expect_near(Mx[static_cast<std::size_t>(row)], expected, T(1e-9),
+                    "mass_matrix_inverse_jvp vs mass_matrix_inverse() matrix-vector product");
+            }
+
+            std::vector<T> zero(static_cast<std::size_t>(nv), T(0));
+            std::vector<T> v(static_cast<std::size_t>(nv));
+            for (auto& value : v) {
+                value = random.uniform(-1.0, 1.0);
+            }
+            std::vector<T> tau(static_cast<std::size_t>(nv));
+            for (auto& value : tau) {
+                value = random.uniform(-1.0, 1.0);
+            }
+            std::vector<T> qddot(static_cast<std::size_t>(nv));
+            std::vector<T> dqddot(static_cast<std::size_t>(nv));
+            articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(), zero.data(),
+                zero.data(), x.data(), qddot.data(), dqddot.data());
+            for (int row = 0; row < nv; ++row) {
+                const std::size_t r = static_cast<std::size_t>(row);
+                expect_near(
+                    Mx[r], dqddot[r], T(1e-9), "mass_matrix_inverse_jvp vs aba_jvp(dq=dv=0)");
+            }
+        };
+
+        check(make_scalar_chain());
+        check(make_jvp_test_model());
+    }
+
     void run()
     {
         test_model_algorithms_and_edges();
@@ -1527,6 +1593,7 @@ namespace articulus_test::property_algorithm
         test_rnea_jvp();
         test_crba_jvp();
         test_aba_jvp();
+        test_minv_jvp();
     }
 
 } // namespace articulus_test::property_algorithm
