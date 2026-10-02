@@ -324,6 +324,52 @@ articulus::mass_matrix_inverse(model, workspace, q, Minv.data());
   first call that needs it. `aba_derivatives` also writes the primal accelerations and
   overwrites the `dtau/dq`, `dtau/dv` buffers (used as scratch).
 
+#### JVP: one direction without the Jacobian
+
+When only one (or a few) directional derivatives are needed at a given state, computing
+them directly is cheaper than assembling a full `nv x nv` Jacobian and then contracting it:
+
+```cpp
+#include <articulus/algorithm/rnea_jvp.hpp>
+#include <articulus/algorithm/crba_jvp.hpp>
+#include <articulus/algorithm/aba_jvp.hpp>
+
+articulus::JvpWorkspace<double> jvp(model);   // scratch, reused like Workspace
+std::vector<double> tau(nv), dtau(nv);
+articulus::rnea_jvp(model, workspace, jvp, q, v, a, dq, dv, da, tau.data(), dtau.data());
+
+std::vector<double> Mx(nv);
+articulus::crba_jvp(model, workspace, jvp, q, dq_direction, Mx.data());   // M(q) . x, no M
+
+std::vector<double> qddot(nv), dqddot(nv);
+articulus::aba_jvp(model, workspace, jvp, q, v, tau_input, dq, dv, dtau,
+                   qddot.data(), dqddot.data());
+```
+
+* `rnea_jvp` returns `tau` (same as `rnea`) and `dtau`, the directional derivative of `tau`
+  in direction `(dq, dv, da)`, in one extra `O(N_b)` tree pass over `rnea` itself (about
+  twice its cost) — never building `dtau_dq`/`dtau_dv`. It mirrors `rnea`'s own local-frame
+  recursion rather than `rnea_derivatives`'s world-frame one, and accepts the same optional
+  `external_forces` array, plus an optional `external_force_tangent` array (a capability
+  `rnea_derivatives` does not have, since it holds external forces fixed).
+* `crba_jvp` returns `M(q) . x` directly, without ever assembling `M`. It is the special
+  case of `rnea_jvp` with `dq = dv = 0`, `da = x` (RNEA is affine in its acceleration
+  argument), implemented as its own cheaper recursion that skips the then-provably-zero
+  velocity tangent and the primal `rnea` pass entirely — it needs only `q` and `x`.
+* `aba_jvp` returns `qddot` (same as `aba`) and `dqddot`, the directional derivative of
+  `qddot` in direction `(dq, dv, dtau)`. It is built from `rnea_jvp`, evaluated at the
+  ABA-consistent acceleration with `da = 0`, plus a matrix-free application of `M(q)^{-1}`
+  that reuses (not recomputes) the articulated-inertia factorization `aba` itself already
+  leaves behind — never building `ddq_dq`/`ddq_dv` or a dense `Minv`. Models with mimic
+  joints are supported too: the matrix-free solve instead reuses the constraint-embedding
+  factorization `aba`'s cluster recursion leaves behind, through a second, RHS-only pass
+  over the same elimination tree.
+* All three are scalar CPU only for now (no SIMD or CUDA batch yet). `JvpWorkspace` is a
+  small per-model scratch object (three spatial quantities per body), much smaller than
+  `DerivativeWorkspace`.
+* As with `rnea_derivatives`/`aba_derivatives`, `dq` uses the same right (body-local)
+  tangent layout as `v`, so it has length `nv` even when `nq != nv`.
+
 The workspace is intended to be constructed once and reused in the control or
 simulation loop. The scalar algorithms do not allocate during normal calls;
 `tests/core/allocation_tests.cpp` counts every heap allocation across them,

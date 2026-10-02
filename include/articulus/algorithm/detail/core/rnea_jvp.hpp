@@ -45,13 +45,10 @@ namespace articulus::detail::algorithm_core
     // entirely in body i's OWN frame, not "s_i x* (X_i^T force(body))": s_i
     // and force(body) are both body-i-frame quantities, while X_i^T
     // force(body) already lives in the PARENT's frame, so crossing s_i
-    // against it directly mixes frames. Derived from the confirmed motion
-    // identity above via the motion/force duality (v x w).F = -w.(v x* F):
+    // against it directly mixes frames. Derived from the motion identity
+    // above via the motion/force duality (v x w).F = -w.(v x* F):
     // d(X.m).f = -(s x (X.m)).f = (X.m).(s x* f) = m.(X^T(s x* f)) for every
-    // m, hence d(X^T.f) = X^T(s x* f); confirmed empirically against finite
-    // differences of apply_motion/apply_force_to_parent directly, which also
-    // caught that the naive "s x* (X^T.f)" guess only agrees with this one
-    // when Xtree is trivial.)
+    // m, hence d(X^T.f) = X^T(s x* f).)
 
     template <class Context> ARTICULUS_HD void forward_velocities_jvp(Context& context)
     {

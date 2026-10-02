@@ -177,11 +177,8 @@ namespace
                   << crba_max_difference << std::defaultfloat << '\n';
 
         // aba_jvp(): d(qddot) directly, without assembling ddq_dq/ddq_dv or a
-        // dense Minv. Not yet supported for mimic models (see aba_jvp.hpp),
-        // so this row is skipped for Panda/Talos.
-        if (model.num_mimic_joints() > 0) {
-            return;
-        }
+        // dense Minv (for a mimic model, via a matrix-free solve against the
+        // cluster ABA's own constraint-embedding factorization).
         std::vector<T> tau_aba(static_cast<std::size_t>(nv));
         std::vector<T> dtau(static_cast<std::size_t>(nv));
         for (int i = 0; i < nv; ++i) {

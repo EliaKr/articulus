@@ -2530,6 +2530,158 @@ matrices; for \code{mass\_matrix\_inverse}, the matrix), SIMD poisons only the f
 lanes of all outputs, and CUDA poisons all outputs of the failed robot and cannot
 throw.
 
+\subsection{A single directional derivative: JVP}
+\label{sec:guide-jvp}
+
+\begin{ataglance}
+\textbf{Goal.} Given one tangent direction $(\delta q,\delta v,\delta a)$ (RNEA) or
+$(\delta q,\delta v,\delta\tau)$ (ABA), compute $\delta\tau$ or $\delta\ddot q$ directly, in
+$O(N_b)$, without ever assembling $\partial\tau/\partial q$, $\partial\tau/\partial v$, or $M^{-1}$.
+
+\textbf{Picture.} Steps~1--4 above differentiate one coordinate $k$ at a time and assemble the
+results into a matrix, in world axes, to get every column cheaply at once. A Jacobian-vector
+product (JVP) instead carries a second, lighter spatial quantity -- the directional derivative
+itself -- alongside each body's primal velocity, acceleration, and force, through the \emph{same}
+local-frame tree pass RNEA/ABA already runs, for a general linear combination of coordinates at once.
+
+\textbf{When to prefer it.} $O(N_b)$ (about twice a plain RNEA/ABA call) against $O(N_bn_v)$ to
+assemble either Jacobian, plus $O(n_v^2)$ to then contract it with one direction. The break-even
+is a handful of directions per $(q,v,\cdot)$; past that, the dense Jacobian amortizes better over
+the extra directions, and reading off a full column at a time is free once it is assembled.
+\end{ataglance}
+
+\subsubsection{RNEA-JVP}
+
+Unlike Steps~1--4's world-frame sweep, the JVP stays in each body's own local frame and mirrors
+RNEA's own recursion (equations~\eqref{eq:guide-velocity}--\eqref{eq:guide-acceleration},
+\eqref{eq:guide-rnea-body}--\eqref{eq:guide-rnea-propagation}) exactly, one tangent companion per
+primal quantity. Write $\sigma_i=S_i\,\delta q_i$ for the perturbation's own generator (built from
+the same subspace columns $\delta q$ itself lives in) and $\delta(\cdot)$ for a tangent companion.
+With ${}^iV_{J_i}=S_iv_i$ and ${}^ic_i={}^iV_i\times{}^iV_{J_i}$ as in
+Section~\ref{sec:local-world-dictionary},
+\begin{align}
+  \delta\,{}^iV_i &= {}^iX_{p(i)}\,\delta\,{}^{p(i)}V_{p(i)}
+    - \sigma_i\times\bigl({}^iV_i-{}^iV_{J_i}\bigr) + S_i\,\delta v_i,
+  \label{eq:guide-jvp-velocity}\\
+  \delta\,{}^iA_i &= {}^iX_{p(i)}\,\delta\,{}^{p(i)}A_{p(i)}
+    - \sigma_i\times\bigl({}^iA_i-S_ia_i-{}^ic_i\bigr)
+    + S_i\,\delta a_i + \delta\,{}^iV_i\times{}^iV_{J_i} + {}^iV_i\times S_i\,\delta v_i,
+  \label{eq:guide-jvp-acceleration}\\
+  \delta f_i &= I_i\,\delta\,{}^iA_i + \delta\,{}^iV_i\times^*(I_i\,{}^iV_i)
+    + {}^iV_i\times^*(I_i\,\delta\,{}^iV_i) - \delta f_i^{\mathrm{ext}},
+  \label{eq:guide-jvp-force}\\
+  \delta\tau_i &= S_i\transpose\delta f_i,
+  \qquad
+  \delta f_{p(i)}\mathrel{+}={}^iX_{p(i)}\transpose\delta f_i
+    + {}^iX_{p(i)}\transpose\bigl(\sigma_i\times^*f_i\bigr).
+  \label{eq:guide-jvp-propagation}
+\end{align}
+A root-direction tangent $\delta\,{}^0A_0$ (e.g.\ a gravity-direction perturbation) is added at the
+base exactly as the primal $a_0=(0,-g)$ is; it is otherwise zero.
+
+\begin{derivbox}{Why the two correction terms sit on opposite sides}
+\textbf{Claim.} For a $q_i$-independent parent-frame motion $m$ and child-frame force $f$,
+\begin{equation}
+  \frac{\partial}{\partial q_i}\bigl[{}^iX_{p(i)}m\bigr]=-\sigma_i\times\bigl({}^iX_{p(i)}m\bigr),
+  \qquad
+  \frac{\partial}{\partial q_i}\bigl[({}^iX_{p(i)})\transpose f\bigr]
+    =({}^iX_{p(i)})\transpose\bigl(\sigma_i\times^*f\bigr).
+  \label{eq:guide-jvp-identities}
+\end{equation}
+\textbf{Motion.} This is the local (single-joint) counterpart of the Lie-derivative lemma of
+Step~1 (equation~\eqref{eq:guide-lie-derivatives}), which displaces a whole \emph{subtree} by the
+rigid motion $\Exp(\varepsilon\hat s_k)$; here only ${}^iX_{p(i)}$ itself, composed with the
+right-trivialized perturbation $\Exp(\varepsilon\hat\sigma_i)$ of its own joint factor
+(equation~\eqref{eq:right-integration}), is varied. The identity was confirmed directly against
+the implementation by finite-differencing \code{apply\_motion} composed with
+\code{compose\_joint\_transform} (the same oracle class as Section~\ref{sec:guide-derivative-tests}
+item~1), which is a more reliable check here than re-deriving the sign from the adjoint
+representation's own left/right convention, since \code{apply\_motion} is deliberately not phrased
+in those terms in the code.
+
+\textbf{Force.} Follows from the motion identity and power duality~\eqref{eq:cross-duality} alone,
+with no further assumption. For any fixed $m$, pair both sides of
+$m\cdot\bigl[({}^iX_{p(i)})\transpose f\bigr]=\bigl({}^iX_{p(i)}m\bigr)\cdot f$
+(equation~\eqref{eq:guide-force-dual}) and differentiate:
+\begin{equation}
+  m\cdot\frac{\partial}{\partial q_i}\bigl[({}^iX_{p(i)})\transpose f\bigr]
+  = \Bigl(-\sigma_i\times\bigl({}^iX_{p(i)}m\bigr)\Bigr)\cdot f
+  \overset{\eqref{eq:cross-duality}}{=} \bigl({}^iX_{p(i)}m\bigr)\cdot\bigl(\sigma_i\times^*f\bigr)
+  = m\cdot\Bigl[({}^iX_{p(i)})\transpose\bigl(\sigma_i\times^*f\bigr)\Bigr]
+\end{equation}
+for every $m$, hence the claim.
+
+\textbf{A sign easy to get backwards.} $\sigma_i$ and $f$ are both body-$i$-frame quantities, while
+$({}^iX_{p(i)})\transpose f$ is already in the parent's frame, so the correction must be formed as
+$({}^iX_{p(i)})\transpose\bigl(\sigma_i\times^*f\bigr)$ -- crossing in the child frame first, then
+transforming -- not $\sigma_i\times^*\bigl[({}^iX_{p(i)})\transpose f\bigr]$, which mixes a
+child-frame generator with an already-parent-frame force. The two forms coincide only when
+${}^iX_{p(i)}$ has a trivial (identity) rotation, so a test limited to axis-aligned, unrotated
+placements cannot distinguish them; Section~\ref{sec:guide-derivative-tests}'s structural test list
+accordingly insists on a branched robot with a rotated placement, not only an axis-aligned chain.
+\end{derivbox}
+
+\subsubsection{CRBA-JVP: $M(q)\,\delta a$ without $M$}
+
+RNEA is affine in $a$ (equation~\eqref{eq:guide-dynamics-affine}), so setting $\delta q=\delta v=0$
+in equations~\eqref{eq:guide-jvp-velocity}--\eqref{eq:guide-jvp-propagation} must collapse to
+$M(q)\,\delta a$. It does so structurally, not just numerically: with $\sigma_i=0$ and
+$\delta v_i=0$ as inputs, $\delta\,{}^iV_i\equiv0$ at every body by induction on
+equation~\eqref{eq:guide-jvp-velocity} (its own right side is then $0$), which removes every
+velocity-coupling term from equation~\eqref{eq:guide-jvp-acceleration} and~\eqref{eq:guide-jvp-force}
+as well, leaving exactly
+\begin{equation}
+  \delta\,{}^iA_i = {}^iX_{p(i)}\,\delta\,{}^{p(i)}A_{p(i)} + S_i\,\delta a_i,
+  \qquad
+  \delta f_i = I_i\,\delta\,{}^iA_i,
+  \qquad
+  \delta\tau_i = S_i\transpose\delta f_i,
+\end{equation}
+CRBA's own defining recursion (one unit column at a time in the usual presentation, here generalized
+to an arbitrary direction $\delta a$), needing only $q$ and $\delta a$ -- no velocity, bias,
+gravity, or primal RNEA pass at all. \code{crba\_jvp} is this dedicated specialization, cheaper than
+calling \code{rnea\_jvp} with $\delta q=\delta v=0$ and discarding the (then provably zero)
+velocity-tangent work.
+
+\subsubsection{ABA-JVP: a matrix-free $M(q)^{-1}$ application}
+
+Equation~\eqref{eq:guide-aba-chain} is a statement about dense matrices; contracting it with a
+direction $(\delta q,\delta v,\delta\tau)$ gives, with $a^*$ the ABA-consistent acceleration,
+\begin{equation}
+  \delta\ddot q = M(q)^{-1}\bigl(\delta\tau-g\bigr),
+  \qquad
+  g := \mathrm{RNEA\text{-}JVP}(q,v,a^*;\,\delta q,\delta v,\delta a=0).
+  \label{eq:guide-aba-jvp}
+\end{equation}
+The right side's $g$ is RNEA-JVP (equations~\eqref{eq:guide-jvp-velocity}--\eqref{eq:guide-jvp-propagation})
+evaluated \emph{at the true $a^*$}, not at $a=0$, with its own acceleration tangent held at zero.
+This single evaluation already equals $\partial\tau/\partial q\,\delta q+\partial\tau/\partial v\,\delta v$
+at $a=a^*$ (equation~\eqref{eq:guide-aba-chain}'s right side), including the $\partial M/\partial q\,a^*$
+term that term structurally contains: RNEA's affinity in $a$ (equation~\eqref{eq:guide-dynamics-affine})
+means differentiating it with $a$ \emph{held fixed at $a^*$} already linearizes $M(q)a^*$ about the
+correct point, with no separate term to add.
+
+The $M(q)^{-1}$ application reuses, rather than recomputes, the $U_i$, $D_i$ (Cholesky
+factor/$D_i^{-1}$) a completed \code{backward\_aba} already leaves on every joint
+(Section~\ref{sec:guide-aba}): a backward elimination of the residual $r=\delta\tau-g$ through the
+\emph{same} elimination tree, with $r_i$ in place of $\tau_i$ and no bias, velocity, or $c_i$ term
+(unlike ABA's own backward pass, $M(q)^{-1}r$ is a fixed-$q$ linear solve, not a physical
+acceleration recursion), producing a reduced per-joint $y_i=D_i^{-1}u_i$ exactly as in
+equation~\eqref{eq:guide-aba-reduction} with $u_i=r_i-S_i\transpose p_i$; then a forward recovery
+mirroring equation~\eqref{eq:guide-aba-forward}, again without the $c_i$ term, root tangent held
+at $0$ (a nonzero root-acceleration tangent, e.g.\ from a gravity-direction perturbation, belongs
+inside $g$, not inside this solve).
+
+\paragraph{Verification.} In addition to Section~\ref{sec:guide-derivative-tests}'s oracles
+(the dense Jacobians of equation~\eqref{eq:guide-aba-chain}, and finite differences), the identity
+$\mathrm{RNEA}(q,v,a^*)=\tau$ gives an \emph{exact}, discretization-free round trip with no finite-difference
+step: feeding $(\delta q,\delta v,\delta a=\delta\ddot q)$ back through RNEA-JVP must reproduce
+$\delta\tau$ exactly, since $\delta\tau = M\,\delta\ddot q+g$ by construction of
+equation~\eqref{eq:guide-aba-jvp} and $\delta\ddot q$ is exactly the solution of that equation.
+Two further special cases are exact oracles on their own: $\delta q=\delta v=0$ must give
+$\delta\ddot q=M^{-1}\delta\tau$ (validating the matrix-free solve independently of RNEA-JVP), and
+$\delta\tau=0$ must give $\delta\ddot q=-M^{-1}g$.
+
 \section{Mimic joints}
 \label{sec:guide-mimic}
 
@@ -2603,6 +2755,7 @@ Every algorithm below computes one of these quantities:
 without ever forming $G$ (it has one $\kappa$ per mimic row).
 
 \subsection{Kinematics, velocities, RNEA and Jacobians}
+\label{sec:guide-mimic-kinematics}
 
 Each of these folds the mimic body into the ordinary recursion:
 \begin{itemize}[leftmargin=*,itemsep=1pt]
@@ -2857,6 +3010,7 @@ the same as the plain algorithm, which we measured against the multiplier-based 
 (Section~\ref{sec:guide-mimic-costs}).
 
 \subsection{CRBA and the derivatives: tree layout and projection}
+\label{sec:guide-mimic-crba-proj}
 
 CRBA and the derivatives have no elimination to embed, so they use the projection
 $G\transpose(\cdot)G$ of the reduced dynamics~\eqref{eq:guide-mimic-reduced} directly. The plain algorithm
@@ -2884,6 +3038,113 @@ projected RNEA derivatives at $a^*$ give $\partial\tau_r/\partial x$, and
 $\partial a/\partial x=-M_r^{-1}\partial\tau_r/\partial x$. Kinematics run once and $M^{-1}$ reuses the articulated
 quantities the ABA leaves behind; the product accumulates each output column in a contiguous buffer and skips
 zero entries of $\partial\tau_r/\partial x$.
+
+\subsection{ABA-JVP by constraint embedding}
+\label{sec:guide-mimic-jvp}
+
+Equation~\eqref{eq:guide-mimic-reduced} is $M_r\ddot y=\tau-G\transpose\tilde h$, the same affine
+relation equation~\eqref{eq:guide-aba-jvp} was built on, with $M_r=G\transpose\tilde MG$ in place of
+$M$. The JVP identity carries over unchanged,
+\begin{equation}
+  \delta\ddot y = M_r^{-1}(\delta\tau-g),
+  \qquad
+  g = \mathrm{RNEA}_r\text{-}\mathrm{JVP}(q,v,y^*;\,\delta q,\delta v,\delta\ddot y=0),
+  \label{eq:guide-mimic-jvp}
+\end{equation}
+with $y^*$ the constraint-embedding ABA's own solved acceleration. RNEA$_r$-JVP needs no new work:
+Section~\ref{sec:guide-mimic-kinematics}'s mimic-aware $\tau_s\mathrel{+}=\kappa\,s_m\transpose f_m$
+(equation~\eqref{eq:guide-mimic-rnea}) already folds a mimic body's tangent force onto its source's
+coordinate with the same $G\transpose$ projection RNEA$_r$ itself uses, applied to the \emph{tangent}
+force $\delta f_m$ instead of $f_m$: \code{rnea\_jvp}'s own mimic hook
+(\code{accumulate\_mimic\_torque\_tangent}) is already the right operation, unmodified. What changes
+is only the $M_r^{-1}$ application: $M_r$ is never assembled, but the plain matrix-free solve of
+Section~\ref{sec:guide-jvp}'s ABA-JVP does not apply to it unchanged, because the constraint-embedding
+backward pass is not a plain per-joint elimination -- it also eliminates the open cluster variables at
+their LCA (Lemma~\ref{lem:guide-mimic-bordered}). The matrix-free solve must eliminate the \emph{same}
+cluster structure.
+
+\begin{lemma}[RHS-only bordered elimination]\label{lem:guide-mimic-jvp-bordered}
+Reusing, unchanged, the $I^A,U,D$ (hence $D^{-1}$ or its Cholesky factor), $U_y$ before the regular
+joint's own elimination (\code{ub}), and $U_y^\star,D_y^\star$ after it (\code{ustar},\code{dstar})
+that a completed \code{backward\_aba\_clustered} already leaves at every body for this $q$
+(Lemma~\ref{lem:guide-mimic-bordered}), propagate a separate right-hand side $r$ (the public residual
+$\delta\tau-g$) through the \emph{same} elimination order, carrying a spatial RHS $\rho$
+(zero-initialized, playing $p^A$'s role) and a cluster RHS $\eta$ (zero-initialized, playing $e$'s
+role) per alive variable, with every bias, velocity, or $c$ term removed (the solve is a fixed-$q$
+linear system, not a physical recursion):
+\begin{align}
+  \text{own column:}\quad
+  \eta &\mathrel{+}= \bigl(r_{\mathrm{leader}}\text{ if }b\text{ is the leader else }0\bigr) - c_b\transpose\rho,
+  \label{eq:guide-mimic-jvp-own}\\
+  \text{regular joint:}\quad
+  u &= r - S\transpose\rho,
+  \qquad
+  \eta^\star = \eta - W\transpose D^{-1}u
+  \quad(W=S\transpose U_y^\star\text{ unchanged, cached}),
+  \label{eq:guide-mimic-jvp-joint}\\
+  \rho &\mathrel{+}= U\,D^{-1}u,
+  \label{eq:guide-mimic-jvp-bias}
+\end{align}
+then the usual Schur elimination of the variables whose LCA is $b$ (set $E$), reusing the cached
+leading factor of $D^\star_{EE}$,
+\begin{equation}
+  \delta y_E = \bigl(D^\star_{EE}\bigr)^{-1}\bigl(\eta^\star_E-U^{\star\mathsf T}_E\,\rho^{\mathrm{sp}}\bigr),
+  \qquad
+  \rho\mathrel{+}=U^\star_E\,\delta y_E,
+  \qquad
+  \eta^\star_O\mathrel{-}=D^\star_{OE}\,\delta y_E,
+  \label{eq:guide-mimic-jvp-yE}
+\end{equation}
+($\rho^{\mathrm{sp}}$ the spatial RHS \emph{before} the own-column/regular-joint updates above, as in
+equation~\eqref{eq:guide-mimic-yE}), and finally $\rho\leftarrow{}^{b}X_{p}\transpose\rho$, handed to
+the parent exactly as in Lemma~\ref{lem:guide-mimic-bordered}.
+\end{lemma}
+\begin{proof}
+Every geometric quantity the primal elimination (Lemma~\ref{lem:guide-mimic-bordered}) computes --
+$I^A$, $U$, $D$, $U_y$, $D_y$ before and after the regular joint's own elimination, and the leading
+factor of $D^\star_{EE}$ -- is a function of $q$ alone: $\tau$, the bias force $p^A$, and $c$ never
+enter the formulas for $\bar U_y,D_y',U_y',D_y^\star$ in Lemma~\ref{lem:guide-mimic-bordered}, only
+$\bar e,u,e'$ do. Substituting $r$ for $\tau$ and $0$ for every bias/$c$ term in exactly those
+$\tau$-dependent formulas, and nowhere else, therefore solves the \emph{same} linear system
+$M_ry=\tau$ with $\tau$ replaced by $r$ -- which is $M_r\,\delta y=r$, the claim -- using the already
+factored geometry unchanged.
+\end{proof}
+
+The forward recovery mirrors equation~\eqref{eq:guide-aba-jvp}'s non-mimic one, with the cluster's own
+open variables recovered the same way the primal forward pass of the constraint-embedding ABA
+recovers $y_E$ from the already-known $y_O$ of its ancestors, and no $c^{\mathrm{vp}}_b$ or root
+tangent other than what $g$ already carries:
+\begin{equation}
+  \delta A^{\mathrm{lock}}={}^{b}X_{p(b)}\,\delta A_{p(b)},
+  \qquad
+  \delta y_E = \bigl(D^\star_{EE}\bigr)^{-1}\Bigl(\eta^\star_E-U^{\star\mathsf T}_E\,\delta A^{\mathrm{lock}}
+    -\textstyle\sum_{o\in O}D^\star_{Eo}\,\delta y_o\Bigr),
+\end{equation}
+\begin{equation}
+  \delta q_b = D^{-1}\Bigl(u-U\transpose\delta A^{\mathrm{lock}}-\textstyle\sum_t W_t\,\delta y_t\Bigr),
+  \qquad
+  \delta A_b = \delta A^{\mathrm{lock}}+S\,\delta q_b + \bigl[c_b\,\delta y_c\text{ if }b\text{ is a cluster body}\bigr],
+\end{equation}
+and $\delta\ddot y$ is read off at each cluster's leader.
+
+\paragraph{Why not differentiate the backward pass instead.} A native JVP would need tangent versions
+of every quantity in Lemma~\ref{lem:guide-mimic-bordered} -- $I^A$, $U$, $D$, $D^{-1}$, $U_y$, $D_y$,
+the Schur complement, and the leading Cholesky factor -- mirroring
+Section~\ref{sec:guide-jvp}'s single-joint identities~\eqref{eq:guide-jvp-identities} at every
+bordered elimination step. The identity~\eqref{eq:guide-aba-jvp} (here~\eqref{eq:guide-mimic-jvp})
+moves all of that state-dependence into RNEA$_r$-JVP, which the mimic machinery already computes
+correctly; the matrix-free solve above reuses a fixed-$q$ factorization exactly as the non-mimic
+ABA-JVP of Section~\ref{sec:guide-jvp} does, just over the cluster elimination tree instead of the
+plain one. This is the same trade the rest of this section already makes for the primal mimic ABA
+(the constraint-embedding recursion instead of one Lagrange multiplier per mimic joint).
+
+\paragraph{Verification.} The same three checks as the non-mimic case
+(Section~\ref{sec:guide-jvp}): cross-check against the dense mimic ABA derivatives of
+Section~\ref{sec:guide-mimic-crba-proj} above, manifold-aware finite differences, and the exact
+RNEA$_r$ round trip ($\delta q,\delta v,\delta\ddot y$ fed back through the mimic-aware RNEA-JVP must
+reproduce $\delta\tau$ exactly) -- plus, specific to the cluster structure, a model where a cluster's
+LCA is \emph{not} itself a cluster body (the gripper example of the worked example above), so that
+$k>0$ at a body with no regular joint of its own is exercised.
 
 \subsection{Backends}
 

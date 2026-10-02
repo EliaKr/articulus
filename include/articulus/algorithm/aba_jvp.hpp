@@ -20,16 +20,17 @@
  * solve reusing the same articulated-inertia factorization `aba()`'s own
  * backward pass already computed.
  *
- * Does not yet support models with mimic joints (see `detail/core/aba_mimic.hpp`
- * for why: mimic ABA runs a structurally different cluster/constraint-embedding
- * recursion, not `backward_aba`/`forward_aba`, so this JVP's matrix-free solve
- * does not apply to it as-is).
+ * For a model with mimic joints, the matrix-free solve instead reuses the
+ * constraint-embedding factorization `aba_mimic.hpp`'s cluster recursion
+ * leaves behind (U, D-factor/Dinv, Ub, Ustar, Dstar), via a second RHS-only
+ * pass through the same elimination tree (see `detail/core/aba_jvp_mimic.hpp`).
  *
  * @guide{Section "Analytical derivatives"}
  */
 // clang-format on
 
 #include <articulus/algorithm/detail/core/aba_jvp.hpp>
+#include <articulus/algorithm/detail/core/aba_jvp_mimic.hpp>
 #include <articulus/algorithm/jvp_workspace.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 
@@ -43,14 +44,73 @@ namespace articulus
     {
 
         template <class T>
+        void aba_jvp_mimic_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
+            JvpWorkspace<T>& jvp, const T* q, const T* v, const T* tau, const T* dq, const T* dv,
+            const T* dtau, const SpatialForce<T>* external_forces,
+            const SpatialForce<T>* external_force_tangents, T* qddot, T* dqddot)
+        {
+            workspace.invalidate_body_state();
+            detail::compute_dynamics_kinematics(model, q, workspace);
+            detail::compute_velocities(model, workspace, v);
+
+            DynamicsContext<T, true> context { model, v, nullptr, workspace.Xup.data(),
+                workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
+                external_forces, nullptr, tau, qddot, workspace.articulated_inertia.data(),
+                workspace.articulated_U.data(), workspace.articulated_bias.data(),
+                workspace.articulated_D_factor.data(),
+                workspace.articulated_D_inverse_scalar.data(), workspace.articulated_u.data() };
+            auto& scratch = workspace.mimic_aba;
+            context.mimic_ub_data = scratch.ub.data();
+            context.mimic_ustar_data = scratch.ustar.data();
+            context.mimic_dacc_data = scratch.dacc.data();
+            context.mimic_dstar_data = scratch.dstar.data();
+            context.mimic_eacc_data = scratch.eacc.data();
+            context.mimic_estar_data = scratch.estar.data();
+            context.mimic_value_data = scratch.value.data();
+            context.mimic_tmp_data = scratch.tmp.data();
+            context.mimic_sq_offset_data = scratch.sq_offset.data();
+
+            try {
+                algorithm_core::initialize_aba(context);
+                algorithm_core::initialize_mimic_clusters(context);
+                if (!algorithm_core::backward_aba_clustered<true>(context)) {
+                    context.handle_aba_failure(0);
+                }
+                algorithm_core::forward_aba_clustered(
+                    context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+                context.finish_aba();
+
+                context.a_input = qddot;
+                context.dq_input = dq;
+                context.dv_input = dv;
+                context.da_input = nullptr;
+                context.tangent_velocity_data = jvp.tangent_velocity_data();
+                context.tangent_acceleration_data = jvp.tangent_acceleration_data();
+                context.tangent_force_data = jvp.tangent_force_data();
+                context.external_force_tangents = external_force_tangents;
+                context.tau_output = dqddot;
+                context.dtau_output = dqddot;
+                context.ddq_output = dqddot;
+                context.tau_input = dtau;
+                algorithm_core::aba_jvp_tangent_clustered(context);
+            } catch (...) {
+                std::fill(qddot, qddot + model.nv, std::numeric_limits<T>::quiet_NaN());
+                std::fill(dqddot, dqddot + model.nv, std::numeric_limits<T>::quiet_NaN());
+                throw;
+            }
+        }
+
+        template <class T>
         void aba_jvp_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
             JvpWorkspace<T>& jvp, const T* q, const T* v, const T* tau, const T* dq, const T* dv,
             const T* dtau, const SpatialForce<T>* external_forces,
             const SpatialForce<T>* external_force_tangents, T* qddot, T* dqddot)
         {
             if (model.nmimic > 0) {
-                throw std::invalid_argument(
-                    "articulus::aba_jvp: models with mimic joints are not supported yet");
+                aba_jvp_mimic_unchecked(model, workspace, jvp, q, v, tau, dq, dv, dtau,
+                    external_forces, external_force_tangents, qddot, dqddot);
+                return;
             }
 
             workspace.invalidate_body_state();
@@ -108,7 +168,7 @@ namespace articulus
     /**
      * @brief Compute @f$\ddot q@f$ and its directional derivative @f$\delta\ddot q@f$ in one pass.
      *
-     * @param model Articulated model (mimic joints are not yet supported).
+     * @param model Articulated model (mimic joints are supported).
      * @param workspace Scratch paired with `model` (overwritten; not a cache of results).
      * @param jvp JVP scratch paired with `model` (see `JvpWorkspace`).
      * @param q Configuration, length `nq`.

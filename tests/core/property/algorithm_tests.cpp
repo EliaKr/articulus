@@ -1515,28 +1515,7 @@ namespace articulus_test::property_algorithm
 
         check(make_scalar_chain());
         check(make_jvp_test_model_no_mimic());
-
-        // Mimic joints are explicitly rejected, not silently wrong.
-        {
-            const articulus::Model<T> mimic_model = make_jvp_test_model();
-            articulus::Workspace<T> workspace(mimic_model);
-            articulus::JvpWorkspace<T> jvp(mimic_model);
-            const int nv = mimic_model.nv();
-            std::vector<T> zero(static_cast<std::size_t>(nv), T(0));
-            std::vector<T> q(static_cast<std::size_t>(mimic_model.nq()));
-            articulus::random_configuration(mimic_model, random.generator, q.data());
-            std::vector<T> qddot(static_cast<std::size_t>(nv));
-            std::vector<T> dqddot(static_cast<std::size_t>(nv));
-            bool threw = false;
-            try {
-                articulus::aba_jvp(mimic_model, workspace, jvp, q.data(), zero.data(), zero.data(),
-                    zero.data(), zero.data(), zero.data(), qddot.data(), dqddot.data());
-            } catch (const std::invalid_argument&) {
-                threw = true;
-            }
-            expect(
-                threw, "aba_jvp rejects mimic models instead of silently computing a wrong answer");
-        }
+        check(make_jvp_test_model());
     }
 
     void run()
