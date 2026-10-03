@@ -1,42 +1,84 @@
 # 04 — inverse_kinematics
 
 Newton-Raphson on `SE(3)` targets: measure a pose error, solve a damped least-squares step with the
-frame Jacobian, and move the configuration *on the manifold*. No simulation, no dynamics — just the
-kinematics and the Jacobian.
-
-## What it demonstrates
-
-The standard pattern for any manifold optimization in Articulus: linearize with a Jacobian, solve in
-tangent space, apply the step with `integrate` (never `q += dq`), repeat.
+frame Jacobian, apply it on the manifold. Snippets below are C++; the Python port is a line-for-line
+translation.
 
 ## Walkthrough
 
-1. **The error.** Position error is a plain subtraction; orientation error is the rotation vector of
-   `target.rotation * pose.rotation.inverse()` (the SO(3) logarithm, `rotation_log` in Python,
-   `SE3::log()` in C++) — a proper tangent-space quantity, not a quaternion difference.
-2. **The Jacobian.** `frame_jacobian` in `LocalWorldAligned` coordinates gives rows 0-2 angular, 3-5
-   linear, matching the error's `[rotation; position]` layout (or just the position rows with
-   `--position-only`).
-3. **The damped step.** `dq = Jᵀ (J Jᵀ + λ² I)⁻¹ e` (Levenberg-Marquardt): solved as a small
-   `rows × rows` system (`rows` = 3 or 6, not `nv`), not an `nv × nv` one, because the unknowns outnumber
-   the error dimensions on most robots. `solve_spd`/`np.linalg.solve` do the solve; `λ = 1e-3` keeps
-   the step bounded near a Jacobian singularity.
-4. **Applying the step.** `integrate(model, q, dq, 1.0)` moves the configuration along the computed
-   tangent vector, then joint limits are clamped coordinate-wise.
-5. **Targets.** Each target is the pose of the same frame at a nearby random configuration (interpolated
-   70% of the way from neutral), so Newton-Raphson from the neutral pose is a fair, always-reachable
-   test — not an adversarial one.
+The error is a proper tangent-space quantity, not a quaternion or matrix difference: position is a
+plain subtraction, orientation is the rotation vector that takes the current orientation to the
+target one (the SO(3) logarithm):
 
-## Output
+```cpp
+const Vec3<double> e_position = target.translation - pose.translation;
+const Vec3<double> e_rotation = (target.rotation * pose.rotation.inverse()).log();
+Vec e = position_only ? Vec { e_position.x, e_position.y, e_position.z }
+                      : Vec { e_rotation.x, e_rotation.y, e_rotation.z, e_position.x,
+                            e_position.y, e_position.z };
+```
 
-Each target's position, a few `error` lines from the first target's iterations, then
-`converged/did NOT converge after N iterations, error E` per target.
+`frame_jacobian` in `LocalWorldAligned` coordinates matches that layout (rows 0-2 angular, 3-5
+linear); the poses are already in the workspace from the kinematics call above, so this only builds
+the support path, not a fresh forward pass:
 
-## Checks
+```cpp
+frame_jacobian(model, workspace, frame, J.data(), ReferenceFrame::LocalWorldAligned);
+const int first_row = position_only ? 3 : 0;
+const auto entry = [&](int row, int column) { return J[6 * column + first_row + row]; };
+```
 
-All requested targets converge to `1e-9`, and convergence takes fewer than 30 iterations on average
-(quadratic convergence near the solution should need far fewer; this catches a regression to linear
-convergence).
+The damped least-squares (Levenberg-Marquardt) step solves a `rows × rows` system — `rows` is 3 or 6,
+not `nv` — because on most robots there are more joints than error dimensions:
+
+```cpp
+std::vector<double> A(rows * rows, 0.0);
+for (int r = 0; r < rows; ++r) {
+    for (int c = 0; c < rows; ++c) {
+        for (int k = 0; k < nv; ++k) {
+            A[r * rows + c] += entry(r, k) * entry(c, k);
+        }
+    }
+    A[r * rows + r] += damping * damping;
+}
+const Vec y = solve_spd(A, e);
+for (int k = 0; k < nv; ++k) {
+    dq[k] = 0;
+    for (int r = 0; r < rows; ++r) {
+        dq[k] += entry(r, k) * y[r];
+    }
+}
+```
+
+`dq = Jᵀ y` is `Jᵀ (J Jᵀ + λ² I)⁻¹ e`: the minimum-norm solution of the underdetermined `J dq = e`.
+The step is bounded (a far target would otherwise overshoot the linearization), then applied with
+`integrate` — never `q += dq` — and joint limits are clamped coordinate-wise:
+
+```cpp
+double largest = 0;
+for (const double x : dq) {
+    largest = std::max(largest, std::abs(x));
+}
+const double scale = largest > 0.5 ? 0.5 / largest : 1.0;
+for (double& x : dq) {
+    x *= scale;
+}
+integrate(model, q.data(), dq.data(), 1.0, q.data());
+for (int i = 0; i < model.nq(); ++i) {
+    q[i] = std::clamp(q[i], model.lower_q_limits()[i], model.upper_q_limits()[i]);
+}
+```
+
+Each target is the pose of the same frame at a nearby random configuration (interpolated 70% of the
+way from neutral), so solving from the neutral pose is a fair, always-reachable test rather than an
+adversarial one:
+
+```cpp
+random_configuration(model, rng, q_random.data());
+interpolate(model, q_start.data(), q_random.data(), 0.7, q_goal.data());
+forward_frame_kinematics(model, scratch, q_goal.data(), no_bodies, frames.data());
+const SE3<double> goal = frames[frame];
+```
 
 ## Options
 
@@ -50,5 +92,5 @@ convergence).
 ./articulus_example_04_inverse_kinematics --viewer
 ```
 
-`--position-only` drops to a 3-row Jacobian and usually converges in fewer iterations (one fewer axis
-to fight over); with `--viewer`, each displayed frame is one Newton iteration, paced to 20/s.
+`--position-only` drops to a 3-row Jacobian and usually converges in fewer iterations; with
+`--viewer`, each displayed frame is one Newton iteration, paced to 20/s.

@@ -1,36 +1,69 @@
 # 02 — fixed_base_simulation
 
-A damped pendulum-like arm, simulated with ABA, whose mechanical energy balance is the check: not
-"does it look plausible" but "does kinetic + potential + dissipated energy stay constant to 2%".
-
-## What it demonstrates
-
-The simplest possible simulation loop — `a = ABA(q, v, tau)`, semi-implicit Euler, repeat — and a
-physically meaningful way to verify a forward-dynamics integration without a reference trajectory.
+A damped arm simulated with ABA and semi-implicit Euler. Snippets below are C++; the Python port is
+a line-for-line translation.
 
 ## Walkthrough
 
-1. **Start raised.** `neutral(model)` plus three joint offsets gives the arm potential energy to swing
-   on; `tau = -damping * v` is pure joint viscous friction, nothing else.
-2. **Energy function.** `crba` gives `M(q)` for the kinetic term `0.5 vᵀ M v`; `center_of_mass` gives
-   the height for the potential term `-m g·com` (`model.gravity()` points down, so this is `+m g h`
-   with the usual sign). `energy()` recomputes both from the *current* `q`/`v` every time it's called.
-3. **The loop.** `step_dynamics` (in `common.hpp`) is one call: `a = aba(...)`, `v += dt a`,
-   `q = integrate(q, v, dt)`. Dissipated energy is accumulated analytically (`damping * v² * dt`) in
-   the same loop, not recovered from the trajectory after the fact.
-4. **The check.** `(energy(T) + dissipated - energy(0)) / |energy(0)|` must be small: the energy the
-   damping removed plus what's left must equal what you started with.
+Start raised, away from the bottom of the swing, so there's potential energy to convert:
 
-## Output
+```cpp
+Vec q(model.nq()), v(nv, 0.0), tau(nv, 0.0);
+neutral(model, q.data());
+q[0] += 0.8;
+q[1] += 0.6;
+q[3] += 0.4;
+```
 
-A `t | energy | |v|max` table at ~7 sample times, then the initial/final/dissipated energy numbers
-and the checks.
+The mechanical energy at the current `(q, v)`: `crba` gives the mass matrix for the kinetic term,
+`center_of_mass` gives the height for the potential term. `model.gravity()` points down, so
+`-mass * gravity.dot(com)` is `+mgh` with the usual sign:
 
-## Checks
+```cpp
+const auto energy = [&] {
+    crba(model, energy_workspace, q.data(), M.data());
+    double kinetic = 0;
+    for (int i = 0; i < nv; ++i) {
+        for (int j = 0; j < nv; ++j) {
+            kinetic += 0.5 * v[i] * M[i * nv + j] * v[j];
+        }
+    }
+    Vec3<double> com;
+    center_of_mass(model, energy_workspace, q.data(), &com);
+    return kinetic - mass * model.gravity().dot(com);
+};
+```
 
-The relative energy balance (`2e-2`, loose because semi-implicit Euler has first-order energy drift),
-that the arm actually moved (`|v|max > 0.1`, guards against a trivial all-zero run), and that the
-state stayed finite (ABA has no joint limits of its own).
+The control law is pure joint viscous damping — nothing else acts on the arm:
+
+```cpp
+for (int i = 0; i < nv; ++i) {
+    tau[i] = -damping * v[i];
+    dissipated += damping * v[i] * v[i] * dt;
+}
+```
+
+`dissipated` accumulates the energy the damping removes analytically, in the same loop, rather than
+being recovered from the trajectory after the fact. `step_dynamics` (`common.hpp`/`common.py`) is the
+loop's one physics call — `a = aba(q, v, tau)`, `v += dt a`, `q = integrate(q, v, dt)`:
+
+```cpp
+inline void step_dynamics(const Model<double>& model, Workspace<double>& workspace, Vec& q,
+    Vec& v, const Vec& tau, double dt, const SpatialForce<double>* external = nullptr)
+{
+    Vec a(v.size());
+    aba(model, workspace, q.data(), v.data(), tau.data(), external, a.data());
+    for (std::size_t i = 0; i < v.size(); ++i) {
+        v[i] += dt * a[i];
+    }
+    integrate(model, q.data(), v.data(), dt, q.data());
+}
+```
+
+The quantity worth looking at afterward is `energy(T) + dissipated - energy(0)`: what's left plus
+what the damping removed should equal what you started with. Semi-implicit Euler doesn't conserve
+energy exactly (it has a known first-order drift), which is why this is a tolerance check rather than
+an exact one.
 
 ## Options
 
@@ -43,5 +76,5 @@ on every joint), `--viewer`.
 ./articulus_example_02_fixed_base_simulation --damping 0.0 --seconds 2
 ```
 
-With zero damping the energy balance check still has to hold (nothing to dissipate) — a good way to
-see semi-implicit Euler's own energy drift in isolation; push `--dt` up and watch the balance degrade.
+With zero damping there's nothing to dissipate, so `energy(T) - energy(0)` in isolation shows
+semi-implicit Euler's own energy drift; push `--dt` up and watch it grow.

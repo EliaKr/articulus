@@ -1,40 +1,64 @@
 # 07 — floating_base_control
 
-Whole-body inverse dynamics on a free-flyer whose six base coordinates are treated as *actuated* (a
-hovering platform, or a leg-and-base system controlled as one unit): one RNEA call over all `nv`
-coordinates gives both the leg torques and the base wrench in a single, consistent step.
-
-## What it demonstrates
-
-That RNEA does not care whether a coordinate is a "real" actuator or a virtual one — the inverse
-dynamics law from example 05 extends unchanged to the base, as long as the reference trajectory is
-twice differentiable on the manifold.
+Whole-body inverse dynamics on a free-flyer whose six base coordinates are treated as actuated: one
+RNEA call over all `nv` coordinates gives both the leg torques and the base wrench together.
+Snippets below are C++; the Python port is a line-for-line translation.
 
 ## Walkthrough
 
-1. **A 6D base reference.** `q_ref(t)` traces a circle at constant height with a roll/yaw sway, built
-   from a smooth ramp (`u³(10 - 15u + 6u²)`, zero first and second derivative at `u = 0, 1`) so the
-   first second eases in rather than starting with a jump in acceleration.
-2. **Reference derivatives by finite difference of `difference`.** Unlike example 05's closed-form
-   sinusoid, here `v_ref`/`a_ref` are central differences of `q_ref`/`v_ref` through `difference` —
-   the general-purpose way to numerically differentiate *any* reference on the manifold, including
-   one with a quaternion in it (see `docs/examples.md`'s design notes).
-3. **One error, one RNEA call.** `e = difference(q, q_ref)` is `[rotation error; position error;
-   leg errors]` in one `nv`-vector; `a_cmd = a_ref + Kp e + Kd (v_ref - v)`; `tau = RNEA(q, v, a_cmd)`
-   produces `tau[0:6]` (the base wrench) and `tau[6:]` (leg torques) together — there is no separate
-   base controller.
-4. **An unknown push.** For one second, `external[base].force` adds a sideways force the controller's
-   model never sees, exactly like 05's payload.
+A smooth (twice-differentiable) ramp from 0 to 1 over the first second — zero first and second
+derivative at both ends, so the reference doesn't start with an acceleration jump:
 
-## Output
+```cpp
+const double u = std::clamp(t, 0.0, 1.0);
+const double ramp = u * u * u * (10 - 15 * u + 6 * u * u);
+```
 
-A `t | base position error | base orientation error | base wrench magnitude` table.
+Unlike example 05's closed-form sinusoid, here the reference velocity and acceleration are obtained
+by central differences of `difference` — the general-purpose way to differentiate *any* reference on
+the manifold, including one with a quaternion in it:
 
-## Checks
+```cpp
+const auto v_ref = [&](double t) {
+    const Vec a = q_ref(t - h), b = q_ref(t + h);
+    Vec v(nv);
+    difference(model, a.data(), b.data(), v.data());
+    for (double& x : v) {
+        x /= 2 * h;
+    }
+    return v;
+};
+const auto a_ref = [&](double t) {
+    const Vec a = v_ref(t - h), b = v_ref(t + h);
+    Vec acceleration(nv);
+    for (int i = 0; i < nv; ++i) {
+        acceleration[i] = (b[i] - a[i]) / (2 * h);
+    }
+    return acceleration;
+};
+```
 
-RMS base position/orientation/leg errors after the first second (`2e-2`), and the final tracking
-error across *all* coordinates at the last reference point (`5e-3`) — tight, because by the end the
-push has stopped and the ramp has long since settled.
+One error, one RNEA call, over every coordinate including the six base ones:
+
+```cpp
+difference(model, q.data(), qr.data(), e.data());   // [rotation error; position error; leg errors]
+for (int i = 0; i < nv; ++i) {
+    a_cmd[i] = ar[i] + kp * e[i] + kd * (vr[i] - v[i]);
+}
+rnea(model, controller, q.data(), v.data(), a_cmd.data(), tau.data());
+// tau[0..5] is the wrench the base actuator must deliver; tau[6..] are the leg joint torques.
+```
+
+There is no separate base controller — the same RNEA call that produces the leg torques produces the
+base wrench, because RNEA does not distinguish a "real" actuator from a virtual one. An unknown push
+is added directly to the plant's external forces, invisible to the controller:
+
+```cpp
+if (t >= 2.0 && t < 3.0) {
+    external[base].force = poses[base].rotation.inverse().act({ 0, push, 0 });
+}
+step_dynamics(model, plant, q, v, tau, dt, external.data());
+```
 
 ## Options
 
@@ -47,5 +71,5 @@ push has stopped and the ramp has long since settled.
 ./articulus_example_07_floating_base_control --push 80 --viewer
 ```
 
-A big enough push will eventually break the final-tracking-error check — a concrete way to see where
-this particular gain set's disturbance-rejection margin runs out.
+A big enough push eventually overwhelms this gain set's disturbance rejection — a concrete way to
+find where that margin runs out.

@@ -1,39 +1,63 @@
 # 08 — simd_batch
 
 N robots at once, packed into SIMD lanes: `simd::rnea`/`simd::aba`/`simd::crba` run the same
-algorithms as the scalar API, but on `Width` independent robots per register. Correctness is checked
-against the scalar algorithms; speed is checked against a scalar loop.
-
-## What it demonstrates
-
-The batch state layout (coordinate-major: `q[coordinate * N + robot]`), the `Batch` façade's
-upload/download pattern, and that packing robots into SIMD lanes is both correct and fast.
+algorithms as the scalar API on `Width` independent robots per register. Snippets below are C++; the
+Python port is a line-for-line translation.
 
 ## Walkthrough
 
-1. **State layout.** `random_states` (both languages) builds a `BatchState`/dict of `(coordinate, N)`
-   arrays — the *last* axis is the batch, so one SIMD register loads contiguous values across robots
-   for one coordinate.
-2. **Upload once, run several algorithms.** `batch.upload_state(state)` is a host-to-host copy into
-   the batch's packed storage; `simd::rnea`, `simd::crba`, `simd::frame_jacobian` then each read it
-   without any further copying.
-3. **Correctness against the scalar path.** Three sample robots (first, middle, last — chosen to
-   catch an off-by-one at a SIMD-group boundary) are extracted from the batch and compared against
-   `rnea`/`crba`/`frame_jacobian` called on that one robot's own state.
-4. **A round trip.** `simd::aba` reads the batch's resident `q`, `v`, and the `tau` that `simd::rnea`
-   just wrote, and must reproduce the original `a` for every robot — the same ABA/RNEA identity as
-   example 01, now checked batch-wide.
-5. **Speed.** A scalar loop over up to 256 robots (capped, so the baseline measurement itself doesn't
-   dominate the run) is timed against `simd::rnea`/`simd::aba` on the full batch, per-robot.
+`random_states` builds a `BatchState` in coordinate-major layout — the batch is the *last* axis, so
+one SIMD register loads contiguous values across robots for one coordinate:
 
-## Output
+```cpp
+const BatchState<double> state = random_states(model, robots, 1);
+simd::Batch<double> batch(model, robots, threads);
+batch.upload_state(state);
+```
 
-Robot/SIMD-width/thread-count header, then per-robot timings and the speedup ratio.
+`upload_state` is the only host-to-host copy into the batch's packed storage; everything after this
+reads the batch directly, without further copying:
 
-## Checks
+```cpp
+simd::rnea(model, batch);                      // tau = RNEA(q, v, a) for every robot
+batch.download_tau(result);
+simd::crba(model, batch, M.data());             // mass matrices, row-major, robot fastest
+simd::frame_jacobian(model, batch, frame);      // Jacobians (in the local frame) of one frame
+batch.download_jacobian(J);
+```
 
-The three sampled robots' RNEA/CRBA/Jacobian match the scalar algorithms to `1e-9`, and the ABA/RNEA
-round trip matches to `1e-7` for every robot in the batch (not just the three samples).
+Three sample robots (first, middle, last — chosen to catch an off-by-one at a SIMD-group boundary)
+are extracted from the batch and compared against the scalar algorithms called on that one robot's
+own state:
+
+```cpp
+for (const int sample : { 0, robots / 2, robots - 1 }) {
+    const Reference reference = scalar_reference(model, workspace, state, sample, frame);
+    worst = std::max(worst, worst_error(reference, result.tau, M, J, robots, sample));
+}
+```
+
+`simd::aba` reads the batch's resident `q`, `v`, and the `tau` that `simd::rnea` just wrote — the
+same `ABA(RNEA(a)) = a` round trip as example 01, now exercised batch-wide:
+
+```cpp
+simd::aba(model, batch);
+batch.download_accelerations(result);
+```
+
+Speed is measured against a scalar loop over up to 256 robots (capped, so the baseline measurement
+itself doesn't dominate the timed run):
+
+```cpp
+const auto scalar_loop = [&] {
+    for (int robot_index = 0; robot_index < scalar_robots; ++robot_index) {
+        ...
+        rnea(model, workspace, q.data(), v.data(), a.data(), tau.data());
+    }
+};
+const double scalar_us = microseconds(repetitions, scalar_loop) / scalar_robots;
+const double batch_us = microseconds(repetitions, [&] { simd::rnea(model, batch); }) / robots;
+```
 
 ## Options
 
@@ -46,6 +70,5 @@ round trip matches to `1e-7` for every robot in the batch (not just the three sa
 ./articulus_example_08_simd_batch --robot panda --threads 2 --robots 100
 ```
 
-`100` robots on a wider-than-100 thread split, or a batch size that is not a multiple of the SIMD
-width, exercises the tail-lane handling (`docs/usage.md`'s "Allocation, memory, and batch size")
-without needing a dedicated test binary.
+A batch size that is not a multiple of the SIMD width exercises the tail-lane handling
+(`docs/usage.md`'s "Allocation, memory, and batch size") without a dedicated test binary.

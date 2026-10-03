@@ -19,6 +19,7 @@ INPUT                 = include/articulus \
                         docs/core.md \
                         docs/usage.md \
                         docs/examples.md \
+                        docs/examples \
                         docs/python.md \
                         docs/errors.md \
                         docs/benchmarks.md \

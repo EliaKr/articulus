@@ -1,46 +1,105 @@
 # 01 — basics
 
-Load a URDF and run every core algorithm once, checking each one against an identity or a finite
-difference rather than a precomputed reference number — so the example doubles as a self-contained
-proof that kinematics, dynamics, and their derivatives agree with each other.
-
-## What it demonstrates
-
-A tour of the scalar API in the order a new user would reach for it: build a model, compute forward
-kinematics and a frame Jacobian, run RNEA/ABA/CRBA, and check the three dynamics algorithms and the
-dense analytical derivatives against each other.
+A tour of the scalar API in the order a new user would reach for it: load a model, run kinematics,
+Jacobians, center of mass, and the three dynamics algorithms, cross-checking each against an
+identity or a finite difference instead of a precomputed number. Snippets below are C++; the Python
+port (`examples/python/01_basics.py`) is a line-for-line translation.
 
 ## Walkthrough
 
-1. **Load and inspect.** `load_robot(name, /*free_floating_base=*/true)` loads one of the five bundled
-   URDFs (fixed links merged into frames, mimic joints enforced) with a synthesized `SE3` base, then
-   prints `nq`, `nv`, and `total_mass`.
-2. **Random state.** `random_configuration` draws a valid `q` (the only draw shared bit-for-bit with
-   the Python port, for the same seed); `v`/`a` come from each language's own RNG.
-3. **Kinematics.** `forward_frame_kinematics` fills body *and* frame poses in one pass; the example
-   prints the world position of one frame (`--frame`, default per robot).
-4. **The three dynamics algorithms must agree.** `crba` gives the dense mass matrix `M`; `rnea` at
-   `(q, v, a)` and at `(q, v, 0)` gives `tau` and the bias term `h = tau - M a`; the example rebuilds
-   `tau` as `M @ a + h` and checks the residual is zero to `1e-9`. `aba(q, v, tau)` must then recover
-   the original `a` — forward and inverse dynamics undo each other.
-5. **Jacobians against finite differences.** `frame_jacobian` (`LocalWorldAligned`) gives `J`; `J @ v`
-   is checked against a central difference of the frame position under `integrate(q, v, ±h)`. The
-   Jacobian *time derivative* (`frame_jacobian_time_derivative`) is checked the same way, against a
-   finite difference of the Jacobian itself.
-6. **Center of mass.** `center_of_mass` with velocity output, checked against `Jcom @ v`.
-7. **Analytical derivatives, briefly.** `rnea_derivatives`'s `dtau_dv` is checked one column at a time
-   against a central difference of `rnea` in velocity — the same style examples 12-14 use at length
-   for the rest of the derivative API.
+Load a URDF with a synthesized floating base (fixed links merged into frames, mimic joints
+enforced):
 
-## Output
+```cpp
+Robot robot = load_robot(name, true);
+const Model<double>& model = robot.model;
+const int nq = model.nq(), nv = model.nv();
+```
 
-Body/frame counts and mass, the queried frame's world position, the center of mass and its velocity,
-then one `[ ok ]`/`[FAIL]` line per check with the measured value and tolerance.
+A random valid state. `random_configuration` is the one draw that is bit-for-bit identical between
+the C++ and Python ports for the same seed; `v`/`a` come from each language's own RNG:
 
-## Checks
+```cpp
+std::mt19937_64 rng(static_cast<unsigned>(seed));
+std::uniform_real_distribution<double> uniform(-1.0, 1.0);
+Vec q(nq), v(nv), a(nv), tau(nv);
+random_configuration(model, rng, q.data());
+for (int i = 0; i < nv; ++i) {
+    v[i] = uniform(rng);
+    a[i] = uniform(rng);
+}
+```
 
-Every check here is an *identity* (RNEA/CRBA/ABA agreeing with each other) or a finite difference —
-there is no precomputed "golden" number anywhere in the file.
+Forward kinematics fills body *and* frame poses in one pass:
+
+```cpp
+const int frame = model.frame_index(frame_name);
+std::vector<SE3<double>> body_poses(model.num_bodies()), frame_poses(model.num_frames());
+forward_frame_kinematics(model, workspace, q.data(), body_poses.data(), frame_poses.data());
+```
+
+The three dynamics algorithms, cross-checked against each other: `crba` gives the dense mass matrix,
+`rnea` at `(q, v, a)` and at `(q, v, 0)` gives `tau` and the pure bias term `h = tau - M a`:
+
+```cpp
+Vec M(nv * nv), Minv(nv * nv), bias(nv), rebuilt(nv), a_forward(nv);
+crba(model, workspace, q.data(), M.data());
+crba_derivatives(model, workspace, q.data(), Minv.data());
+rnea(model, workspace, q.data(), v.data(), a.data(), tau.data());
+const Vec zero(nv, 0.0);
+rnea(model, workspace, q.data(), v.data(), zero.data(), bias.data());   // gravity + Coriolis
+```
+
+`tau` is rebuilt as `M @ a + bias` and compared against the `tau` RNEA returned directly — the same
+quantity, two different ways of getting there. `aba` is then checked as the exact inverse: feeding
+its own `tau` back in must reproduce the original `a`:
+
+```cpp
+aba(model, workspace, q.data(), v.data(), tau.data(), a_forward.data());
+```
+
+`crba`'s `M` and `crba_derivatives`'s `Minv` are checked against each other too (`M @ Minv = I`, not
+shown here — see the source).
+
+The frame Jacobian (`LocalWorldAligned`: world axes at the frame origin, so `J @ v` is the frame
+origin's world-frame velocity) against a finite difference of the kinematics themselves:
+
+```cpp
+Vec J(6 * nv), Jdot(6 * nv);
+frame_jacobian(model, workspace, q.data(), frame, J.data(), ReferenceFrame::LocalWorldAligned);
+...
+const double h = 1e-6;
+Vec q_plus(nq), q_minus(nq);
+integrate(model, q.data(), v.data(), h, q_plus.data());
+integrate(model, q.data(), v.data(), -h, q_minus.data());
+Workspace<double> other(model);
+forward_frame_kinematics(model, other, q_plus.data(), no_bodies, fp.data());
+forward_frame_kinematics(model, other, q_minus.data(), no_bodies, fm.data());
+```
+
+`J @ v` is compared to `(fp - fm) / (2h)`. The Jacobian *time derivative* is checked the same way, one
+level up: `frame_jacobian_time_derivative` against a finite difference of `frame_jacobian` itself at
+`q_plus`/`q_minus`.
+
+Center of mass with velocity, checked against the COM Jacobian:
+
+```cpp
+Vec3<double> com, vcom, acom;
+center_of_mass(model, workspace, q.data(), v.data(), a.data(), &com, &vcom, &acom);
+Vec Jcom(3 * nv);
+center_of_mass_jacobian(model, workspace, q.data(), Jcom.data());
+```
+
+Finally, one column of the dense analytical derivative `dtau_dv`, checked against a central
+difference of `rnea` in velocity — a preview of what examples 12-14 do at length for the rest of the
+derivative API:
+
+```cpp
+DerivativeWorkspace<double> derivatives(model);
+Vec dtau_dq(nv * nv), dtau_dv(nv * nv);
+rnea_derivatives(model, workspace, derivatives, q.data(), v.data(), a.data(),
+    dtau_dq.data(), dtau_dv.data());
+```
 
 ## Options
 

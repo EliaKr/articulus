@@ -1,49 +1,79 @@
 # 13 — directional_derivatives_jvp
 
 Forward-mode JVPs (`rnea_jvp`, `crba_mvp`, `aba_jvp`, `crba_jvp`): one directional derivative,
-computed directly in $O(N_b)$, without ever assembling the dense `nv x nv` Jacobian or mass matrix
-the corresponding dense derivative would need.
-
-## What it demonstrates
-
-That a JVP is just "the derivative along one direction," so the same random vector can play several
-different roles across the four functions — and that this all still works correctly on a floating
-base, where `dq` has length `nv` even though `nq = nv + 1`.
+computed directly in $O(N_b)$, without ever assembling the dense Jacobian or mass matrix the
+corresponding dense derivative would need. Snippets below are C++; the Python port is a line-for-line
+translation.
 
 ## Walkthrough
 
-1. **One direction, several roles.** A single random vector `dx` is used as `rnea_jvp`'s
-   acceleration tangent `da`, `crba_mvp`'s input vector `x`, `aba_jvp`'s torque tangent `dtau`, and
-   `crba_jvp`'s input vector `x`. JVPs don't know or care what you call the direction — it's just a
-   vector in the tangent space — so reusing it across four unrelated quantities is not a shortcut,
-   it's the point.
-2. **`rnea_jvp`: `(tau, dtau)` in one pass.** `tau` must equal plain `rnea(q, v, a)` (the JVP computes
-   the primal for free); `dtau` is checked against a central finite difference of `rnea` itself, where
-   `q` is perturbed with `integrate(q, dq, ±h)` (the manifold-correct way — plain `q ± h·dq` is wrong
-   whenever `nq != nv`, which is exactly the case here).
-3. **`crba_mvp`: `M(q) @ x`, no `M`.** Checked against the much more expensive path: `crba` to build
-   the dense `M`, then an explicit matrix-vector product.
-4. **`aba_jvp`: `(qddot, dqddot)`.** `tau` is first made physically consistent with a random `a` via
-   `rnea` (so `qddot` from `aba_jvp` has a known answer: it must equal that same `a`, the
-   `ABA(RNEA(a)) = a` identity from example 01, now exercised through the JVP path); `dqddot` is
-   checked against a finite difference of `aba`.
-5. **`crba_jvp`: `M(q)^-1 @ x`, no `Minv`.** Checked against `crba_derivatives`'s dense `Minv` times
-   `x` — the JVP never forms `Minv` to get there.
+A single random vector `dx` plays several different roles below — JVPs don't know or care what you
+call the direction, only that it's a vector in the tangent space:
 
-## Output
+```cpp
+Vec q(nq), v(nv), a(nv), dq(nv), dv(nv), dx(nv);
+random_configuration(model, rng, q.data());
+for (int i = 0; i < nv; ++i) {
+    v[i] = uniform(rng);
+    a[i] = uniform(rng);
+    dq[i] = uniform(rng);
+    dv[i] = uniform(rng);
+    dx[i] = uniform(rng);
+}
+JvpWorkspace<double> jvp(model);
+```
 
-`nq`/`nv` (showing the floating-base `nq = nv + 1` relationship), then one `[ok]` line per function.
+**`rnea_jvp`**: `tau` and its directional derivative along `(dq, dv, da = dx)` in one call —`tau`
+comes out equal to plain `rnea(q, v, a)` for free:
 
-## Checks
+```cpp
+Vec tau(nv), dtau(nv);
+rnea_jvp(model, workspace, jvp, q.data(), v.data(), a.data(), dq.data(), dv.data(),
+    dx.data(), tau.data(), dtau.data());
+```
 
-Primal `tau` matches `rnea` exactly (`1e-12`); `dtau` matches a finite difference of `rnea` (`1e-5`);
-`crba_mvp` matches dense `M @ x` (`1e-9`); primal `qddot` matches the known `a` (`1e-8`); `dqddot`
-matches a finite difference of `aba` (`1e-4`, looser because `aba`'s own finite-difference noise floor
-is higher than `rnea`'s); `crba_jvp` matches `Minv @ x` (`1e-8`).
+`dtau` is checked against a central finite difference of `rnea` itself, perturbing `q` with
+`integrate(q, dq, ±h)` — the manifold-correct way, since `q ± h·dq` would be wrong whenever
+`nq != nv` (exactly the case here, on a floating base):
+
+```cpp
+integrate(model, q.data(), dq.data(), h, q_plus.data());
+integrate(model, q.data(), dq.data(), -h, q_minus.data());
+rnea(model, workspace, q_plus.data(), v_plus.data(), a_plus.data(), tau_plus.data());
+rnea(model, workspace, q_minus.data(), v_minus.data(), a_minus.data(), tau_minus.data());
+dtau_fd[i] = (tau_plus[i] - tau_minus[i]) / (2 * h);
+```
+
+**`crba_mvp`**: `M(q) @ x`, with `x = dx`, never assembling `M`:
+
+```cpp
+Vec Mx(nv);
+crba_mvp(model, workspace, jvp, q.data(), dx.data(), Mx.data());
+```
+
+**`aba_jvp`**: `tau` is first made physically consistent with a random `a` via `rnea`, so the primal
+`qddot` from `aba_jvp` has a known answer — it must equal that same `a` (the
+`ABA(RNEA(a)) = a` identity from example 01, now exercised through the JVP path):
+
+```cpp
+Vec tau_consistent(nv);
+rnea(model, workspace, q.data(), v.data(), a.data(), tau_consistent.data());
+Vec qddot(nv), dqddot(nv);
+aba_jvp(model, workspace, jvp, q.data(), v.data(), tau_consistent.data(), dq.data(),
+    dv.data(), dx.data(), qddot.data(), dqddot.data());
+```
+
+**`crba_jvp`**: `M(q)^-1 @ x`, with `x = dx`, never assembling `Minv`:
+
+```cpp
+Vec Minv_x(nv);
+crba_jvp(model, workspace, jvp, q.data(), dx.data(), Minv_x.data());
+```
 
 ## Options
 
-`--robot go2|a1` (floating base, on purpose), `--seed`.
+`--robot go2|a1` (floating base, on purpose, to exercise the `dq`/`v` tangent-length convention),
+`--seed`.
 
 ## Try it
 
@@ -51,5 +81,5 @@ is higher than `rnea`'s); `crba_jvp` matches `Minv @ x` (`1e-8`).
 ./articulus_example_13_directional_derivatives_jvp --robot a1 --seed 42
 ```
 
-Different seeds exercise different random configurations and directions; since every check here is a
-cross-check against an independent computation (not a fixed reference number), any seed should pass.
+Every check in this example is a cross-check against an independent computation, not a fixed
+reference number, so any seed/robot combination it accepts should pass.

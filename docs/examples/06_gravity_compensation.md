@@ -1,35 +1,60 @@
 # 06 — gravity_compensation
 
 $g(q) = \mathrm{RNEA}(q, 0, 0)$ is exactly the joint torque that holds a fixed-base arm still against
-gravity at configuration `q`. Three phases, same `g(q)` call reused in all of them.
-
-## What it demonstrates
-
-RNEA's bias term in isolation (zero velocity and acceleration cancels every Coriolis and inertia
-term, leaving only gravity), and how little else is needed to make an arm feel weightless, come to
-rest after a push, or hold a target.
+gravity at configuration `q`. Three phases, same `g(q)` call reused in all of them. Snippets below
+are C++; the Python port is a line-for-line translation.
 
 ## Walkthrough
 
-1. **Hold.** `tau = g(q)` alone, every step — nothing else, no feedback. If `g(q)` really is the
-   gravity-canceling torque, the arm should not drift even though there is no stiffness holding it in
-   place.
-2. **Push.** A velocity kick on the first three joints, then `tau = g(q) - damping * v`: gravity
-   compensation plus pure joint viscous damping, nothing driving the arm toward any particular pose —
-   it should coast to a stop wherever the damping leaves it.
-3. **Regulate.** `tau = g(q) + Kp e - Kd v`, `e = difference(q, q_target)`: an ordinary PD law added on
-   top of the gravity term, now actually biased toward a target.
-4. All three phases call `step_dynamics` unchanged; only how `tau` is computed differs.
+Gravity compensation is one RNEA call at zero velocity and acceleration — every Coriolis and inertia
+term cancels, leaving only gravity:
 
-## Output
+```cpp
+Workspace<double> workspace(model), plant(model);
+Vec g(nv);
+const auto gravity_torque
+    = [&] { rnea(model, workspace, q.data(), zero.data(), zero.data(), g.data()); };
+```
 
-The initial gravity torques, then a `t | phase | |v| | |q - q_target|` table at ~10 samples.
+**Hold**: `tau = g(q)` alone, every step — no feedback, no stiffness term. If `g(q)` really is the
+gravity-canceling torque, the arm should not drift even without anything holding it to a pose:
 
-## Checks
+```cpp
+if (t < hold_end) {
+    tau = g;
+}
+```
 
-During `hold`, the arm's drift from its start pose stays under `1e-9` rad; during `push`, the speed
-right before the `regulate` phase starts is below 5% of the speed right after the kick (damping
-actually arrested the motion); and the final distance to the target is small (`2e-3` rad).
+**Push**: a velocity kick on the first three joints, then pure joint viscous damping *on top of*
+gravity compensation — nothing drives the arm toward a particular pose, so it should simply coast to
+a stop wherever the damping leaves it:
+
+```cpp
+if (!pushed) {
+    v[0] = 0.6;
+    v[1] = -0.4;
+    v[2] = 0.5;
+    pushed = true;
+}
+for (int i = 0; i < nv; ++i) {
+    tau[i] = g[i] - damping * v[i];
+}
+```
+
+**Regulate**: an ordinary PD law added on top of the gravity term, now actually biased toward a
+target — `difference` gives the tangent-space error, the same manifold-correct pattern used
+throughout the examples:
+
+```cpp
+Vec e(nv);
+difference(model, q.data(), q_target.data(), e.data());
+for (int i = 0; i < nv; ++i) {
+    tau[i] = g[i] + kp * e[i] - kd * v[i];
+}
+```
+
+All three phases feed `tau` into the same unchanged `step_dynamics` call; only how `tau` is computed
+differs.
 
 ## Options
 
@@ -43,5 +68,4 @@ actually arrested the motion); and the final distance to the target is small (`2
 ```
 
 A much smaller push-phase damping makes the "coast to a stop" phase visibly swing for longer before
-the regulate phase kicks in — the drift check during `hold` is unaffected either way, since it only
-exercises the first two seconds.
+the regulate phase takes over.

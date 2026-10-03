@@ -1,42 +1,66 @@
 # 09 — cuda_batch
 
-The SIMD example's GPU counterpart: the same workload, the same correctness checks, but the batch
-state and scratch now live on the device, uploaded once and downloaded only when a result is needed.
-
-## What it demonstrates
-
-The CUDA `DeviceModel`/`Batch` split, asynchronous kernel launches (nothing waits for the GPU until a
-download or an explicit `cudaDeviceSynchronize`), and that transfer cost is not negligible next to
-kernel cost on this workload.
+The SIMD example's GPU counterpart: the same workload and checks, with the batch's state and
+scratch living on the device, uploaded once and downloaded only when a result is needed. Snippets
+below are C++; the Python port is a line-for-line translation.
 
 ## Walkthrough
 
-1. **No device, no failure.** `cudaGetDeviceCount` is checked first; with none available the example
-   prints a message and exits *successfully* — it's a skip, not a failure, so it's safe in CI without
-   a GPU.
-2. **Model and batch.** `DeviceModel` copies the model to the GPU once; `Batch` is sized for `--robots`
-   robots with an automatic launch configuration. `upload_state` is the only host→device state copy.
-3. **Chained, unsynchronized launches.** `cuda::rnea`, `cuda::crba`, `cuda::frame_jacobian` are issued
-   back to back with no synchronization between them — only one `wait()` (a thin wrapper over
-   `cudaDeviceSynchronize`) before the first download. This is the intended usage: launch everything
-   that depends only on device-resident state, synchronize once, download what's needed.
-4. **Correctness and the round trip** are identical in structure to example 08: three sampled robots
-   against the scalar algorithms, then `cuda::aba` consuming the `tau` `cuda::rnea` left on the device
-   and reproducing the original `a`.
-5. **Timing includes transfers on purpose.** `upload_us` and `download_us` are measured alongside
-   `rnea_us`/`aba_us` specifically to make the point in the final printed line: the transfer cost is
-   comparable to the kernel cost here, so a real application should upload once and chain as many
-   algorithms as possible before downloading.
+No device, no failure — this is a skip, not an error, so it's safe to run in CI without a GPU:
 
-## Output
+```cpp
+int devices = 0;
+if (cudaGetDeviceCount(&devices) != cudaSuccess || devices == 0) {
+    std::printf("no CUDA device available: skipping\n");
+    return EXIT_SUCCESS;
+}
+```
 
-Robot/count header; the same correctness line as 08; then per-robot RNEA/ABA kernel times and
-upload/download times, with an explicit reminder about chaining launches.
+`DeviceModel` copies the model to the GPU once; `upload_state` is the only host-to-device state
+copy:
 
-## Checks
+```cpp
+cuda::DeviceModel<double> device_model(model);
+cuda::Batch<double> batch(device_model, robots, cuda::LaunchConfig::automatic_config());
+batch.upload_state(state);
+```
 
-Same as 08: the three sampled robots match the scalar algorithms (`1e-9`), and the ABA/RNEA round
-trip matches for every robot (`1e-7`).
+Kernel launches are issued back to back with *no* synchronization between them — only one wait
+before the first download. This is the intended usage pattern: launch everything that depends only
+on device-resident state, synchronize once, download what's needed:
+
+```cpp
+cuda::rnea(device_model, batch);    // asynchronous launches: nothing waits until a download
+cuda::crba(device_model, batch);
+cuda::frame_jacobian(device_model, batch, frame);
+wait();                             // cudaDeviceSynchronize, wrapped to throw on failure
+batch.download_tau(result);
+batch.download_mass_matrix(M);
+batch.download_jacobian(J);
+```
+
+The same `ABA(RNEA(a)) = a` round trip as examples 01/08, now reading the `tau` that `cuda::rnea`
+left resident on the device:
+
+```cpp
+cuda::aba(device_model, batch);     // reads the device's q, v and the tau RNEA just left there
+wait();
+batch.download_accelerations(result);
+```
+
+Timing deliberately includes the transfers, not just the kernels:
+
+```cpp
+const double download_us = microseconds(repetitions, [&] { batch.download_tau(result); }) / robots;
+const double upload_us = microseconds(repetitions, [&] {
+    batch.upload_state(state);
+    wait();
+}) / robots;
+```
+
+The printed summary line makes the point explicit: transfer cost is comparable to kernel cost on
+this workload, so a real application should upload once and chain as many algorithms as possible
+before downloading anything.
 
 ## Options
 
@@ -48,6 +72,5 @@ trip matches for every robot (`1e-7`).
 ./articulus_example_09_cuda_batch --robots 65536
 ```
 
-Larger batches amortize the fixed per-launch overhead further; compare the printed per-robot numbers
-against example 08's SIMD ones on the same model to see where the crossover to "prefer CUDA" is on
-your hardware (`docs/usage.md`'s "SIMD batch-size scaling" has the full curve).
+Larger batches amortize the fixed per-launch overhead further; compare the per-robot numbers against
+example 08's SIMD ones on the same model to see where "prefer CUDA" starts to win on your hardware.

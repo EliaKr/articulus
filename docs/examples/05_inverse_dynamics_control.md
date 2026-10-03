@@ -1,40 +1,60 @@
 # 05 — inverse_dynamics_control
 
-Computed-torque control, side by side with plain joint PD, tracking the same sinusoidal reference on
-a plant carrying a payload neither controller is told about.
-
-## What it demonstrates
-
-Why model-based control (RNEA in the loop) beats a model-free PD law: RNEA cancels gravity, Coriolis,
-and the inertia coupling between joints exactly (for the part of the dynamics it *does* know), so
-every joint sees the same clean second-order error dynamics regardless of pose.
+Computed-torque control, side by side with plain joint PD, tracking the same reference on a plant
+carrying a payload neither controller is told about. Snippets below are C++; the Python port is a
+line-for-line translation.
 
 ## Walkthrough
 
-1. **The law.** `a_cmd = a_ref + Kp e + Kd ė` is an ordinary PD *on acceleration*; feeding it to
-   `tau = RNEA(q, v, a_cmd)` is what turns "I want this acceleration" into "here is the torque that
-   produces it, given the actual current dynamics" — the inertia, Coriolis and gravity terms are
-   exact at the controller's own model (the plant's unmodelled payload is the only mismatch).
-2. **A twice-differentiable reference.** `q_ref/v_ref/a_ref` are closed-form sine/cosine/−sine of the
-   same phase, so `a_ref` is exact, not finite-differenced — inverse dynamics needs a real
-   acceleration target.
-3. **The comparison controller** (`r == 1`) is `tau = Kp e + Kd ė` with no RNEA call at all: same
-   gains, same reference, no model.
-4. **The plant.** `load[carrier].force` puts the payload's weight, expressed in the carrier body's own
-   frame, directly into `step_dynamics`'s external-force array — the controller never sees this array.
-5. **Saturation.** Both controllers' torques are clamped to `model.effort_limits()`; the ratio of
-   commanded-to-limit torque is tracked (after the first second, to skip the start-up transient) as a
-   sanity check that the task is actually within the robot's capability.
+A twice-differentiable reference, in closed form so `a_ref` is exact rather than finite-differenced
+(inverse dynamics needs a real acceleration target, not an approximation of one):
 
-## Output
+```cpp
+const auto q_ref = [&](double t, int i) { return q0[i] + amplitude(i) * std::sin(omega * t + 0.5 * i); };
+const auto v_ref = [&](double t, int i) { return amplitude(i) * omega * std::cos(omega * t + 0.5 * i); };
+const auto a_ref = [&](double t, int i) {
+    return -amplitude(i) * omega * omega * std::sin(omega * t + 0.5 * i);
+};
+```
 
-A `t | |e| inverse dyn. | |e| plain PD` table, then the RMS tracking error of each controller after
-the first second and the largest torque/limit ratio.
+The inverse-dynamics law: PD on acceleration, then RNEA turns "this is the acceleration I want" into
+"this is the torque that produces it, given the actual current dynamics" — gravity, Coriolis, and the
+inertia coupling between joints all come out of the RNEA call, not from separate hand-tuned terms:
 
-## Checks
+```cpp
+for (int i = 0; i < nv; ++i) {
+    a_cmd[i] = a_ref(t, i) + kp * e[i] + kd * ed[i];
+}
+rnea(model, controller_workspace, run.q.data(), run.v.data(), a_cmd.data(), run.tau.data());
+```
 
-The inverse-dynamics RMS error is small (`2e-2` rad); it beats plain PD by at least 5x; and the
-commanded torques never exceeded the effort limits.
+The comparison controller skips RNEA entirely — same gains, same reference, no model:
+
+```cpp
+for (int i = 0; i < nv; ++i) {
+    run.tau[i] = kp * e[i] + kd * ed[i];
+}
+```
+
+Torques are clamped to the robot's own effort limits (both controllers, same limits):
+
+```cpp
+for (int i = 0; i < nv; ++i) {
+    const double limit = model.effort_limits()[i];
+    run.tau[i] = std::clamp(run.tau[i], -limit, limit);
+}
+```
+
+The payload's weight is expressed in the carrier body's *own* frame and handed to the plant as an
+external wrench — the controller's RNEA call above never sees this array, which is the whole point
+of calling it "unmodelled":
+
+```cpp
+forward_kinematics(model, poses_workspace, run.q.data(), poses.data());
+std::fill(load.begin(), load.end(), SpatialForce<double>());
+load[carrier].force = poses[carrier].rotation.inverse().act(model.gravity() * payload);
+step_dynamics(model, plant_workspace, run.q, run.v, run.tau, dt, load.data());
+```
 
 ## Options
 
@@ -48,5 +68,4 @@ critical damping, `2√kp`), `--dt`, `--viewer`.
 ```
 
 A heavier unmodelled payload degrades the inverse-dynamics controller too (RNEA is only as good as
-its model) — at some point the 5x-better check starts to fail, which is itself instructive about
-where this architecture's assumptions break down.
+its model) — a concrete way to see where this architecture's assumptions start to break down.

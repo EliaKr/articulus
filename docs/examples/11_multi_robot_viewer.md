@@ -1,34 +1,61 @@
 # 11 — multi_robot_viewer
 
-Two different robot models and two independent scene objects (a box and a cylinder) in one viewer
-scene, each animated on its own schedule — the API for anything beyond "one robot, one viewer."
-
-## What it demonstrates
-
-`ViewerScene`/`ViewerObject`, per-model and per-object pose updates, and batching several updates
-into one `Update` so a tab receives one consistent frame instead of several partial ones.
+Two different robot models and two independent scene objects in one viewer scene, each animated on
+its own schedule. Snippets below are C++; the Python port is a line-for-line translation.
 
 ## Walkthrough
 
-1. **The scene.** A floating-base quadruped (go2/a1) and a fixed-base panda are placed side by side
-   (`x = -1`/`x = +1`) via each model's own `pose`; a box and a cylinder are added as `ViewerObject`s
-   in their own local frames, independent of either robot.
-2. **Two independent animations.** Each robot gets its own velocity profile and its own `integrate`
-   call, with its own joint-limit clamping — they do not share a workspace or a configuration.
-3. **Batched updates.** `viz::Viewer::Update` (Python: `arti.viz.Update`) stages a model pose change,
-   two model configuration updates, and an object pose change, then applies all four in one `apply`
-   call — one WebSocket frame for the tab, not four.
-4. **Headless fallback.** Without `--viewer` the exact same two animations run (so the checks are
-   identical either way); the viewer-only code is behind `#if defined(ARTICULUS_EXAMPLE_HAS_VIEWER)`
-   in C++ and an `if self.viewer:` guard in Python.
+A `ViewerScene` places each model at its own world pose and adds freestanding objects (a box, a
+cylinder) in their own local frames, independent of either robot:
 
-## Output
+```cpp
+viz::ViewerScene scene;
+scene.models.push_back({ moving.name, moving.model,
+    viz::load_urdf_visual_geometry(moving.urdf_path, moving.model), moving_pose });
+scene.models.push_back({ "panda", arm.model,
+    viz::load_urdf_visual_geometry(arm.urdf_path, arm.model), arm_pose });
 
-The largest per-robot joint-limit correction for each of the two models.
+viz::VisualShape box;
+box.kind = viz::ShapeKind::Box;
+box.box_size = { 0.5, 0.5, 0.3 };
+scene.objects.push_back({ "box", box_pose, { box } });
+```
 
-## Checks
+Each robot gets its own velocity profile and its own `integrate` call, with its own joint-limit
+clamping — they do not share a workspace or a configuration:
 
-Both final configurations are valid and finite.
+```cpp
+for (int i = 0; i < moving.model.nv(); ++i) {
+    moving_v[i] = 0.35 * std::cos(0.7 * t + 0.31 * i);
+}
+integrate(moving.model, moving_q.data(), moving_v.data(), dt, moving_q.data());
+integrate(arm.model, arm_q.data(), arm_v.data(), dt, arm_q.data());
+```
+
+A model pose change, two model configuration updates, and an object pose change are staged into one
+`Update` and applied together — one WebSocket frame for a connected tab, not four:
+
+```cpp
+viz::Viewer::Update update;
+update.model_pose(1, arm_pose)
+    .model(0, moving_q)
+    .model(1, arm_q)
+    .object_pose(0, box_pose);
+viewer->apply(update);
+```
+
+The viewer-only code is guarded so the exact same two animations run headlessly when `--viewer` is
+not given:
+
+```cpp
+#if defined(ARTICULUS_EXAMPLE_HAS_VIEWER)
+    ...
+#else
+    if (viewer_enabled) {
+        throw std::runtime_error("this build has no viewer (configure with -DARTICULUS_BUILD_VIEWER=ON)");
+    }
+#endif
+```
 
 ## Options
 
@@ -41,6 +68,5 @@ Both final configurations are valid and finite.
 ./articulus_example_11_multi_robot_viewer --viewer --seconds 20
 ```
 
-Watch the box and the arm's `x`-pose both drift sinusoidally while the quadruped and panda animate
-independently — a good way to confirm a scene's objects and models don't interfere with each other's
-updates.
+Watch the box and the arm's pose both drift sinusoidally while the quadruped and panda animate
+independently — a good way to confirm a scene's objects and models don't interfere with each other.
