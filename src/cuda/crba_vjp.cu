@@ -1,0 +1,342 @@
+#include <articulus/algorithm/cuda/crba_vjp.hpp>
+
+#include <articulus/algorithm/detail/core/aba_jvp.hpp>
+#include <articulus/algorithm/detail/core/aba_jvp_mimic.hpp>
+#include <articulus/algorithm/detail/core/crba_derivatives.hpp>
+#include <articulus/algorithm/detail/core/rnea_vjp.hpp>
+
+#include "detail/dynamics_context.hpp"
+#include "detail/kinematics_context.hpp"
+#include "detail/launch.hpp"
+
+namespace articulus::cuda
+{
+    namespace
+    {
+
+        template <class T> __device__ SpatialMotion<T> root_acceleration(const ModelView<T>& model)
+        {
+            return SpatialMotion<T> { { },
+                { -model.gravity.x, -model.gravity.y, -model.gravity.z } };
+        }
+
+        // crba_mvp_vjp(): two rnea_vjp passes (at a = x and a = 0, both v = 0, both
+        // seeded with the same y_bar), combined per the identity in
+        // articulus/algorithm/crba_vjp.hpp (M(q)x = RNEA(q,0,x) - RNEA(q,0,0), so
+        // q_bar is the difference of the two calls' own q_bar and x_bar is exactly
+        // the first call's own a_bar). zero_v is a persistent zero buffer: this
+        // function has no v of its own, but rnea()'s primal pass still dereferences
+        // a real v pointer.
+        template <class T>
+        __device__ void crba_mvp_vjp_device(detail::DynamicsContext<T, false>& context,
+            const ModelView<T>& model, const T* zero_v, const T* x, const T* y_bar, T* y, T* q_bar,
+            T* x_bar, T* tau0, T* q_bar0, T* discard, int env, int batch_size)
+        {
+            const int nv = model.nv;
+            // rnea_vjp_reverse() accumulates onto q_bar_output/v_bar_output/
+            // a_bar_output with += and requires the caller to zero them first (see
+            // detail/core/rnea_vjp.hpp); discard need not be zeroed between the two
+            // calls below since it is never read.
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + env;
+                q_bar[idx] = T(0);
+                x_bar[idx] = T(0);
+                discard[idx] = T(0);
+            }
+
+            context.v_input = zero_v;
+            context.a_input = x;
+            context.tau_bar_input = y_bar;
+            context.tau_output = y;
+            context.q_bar_output = q_bar;
+            context.v_bar_output = discard;
+            context.a_bar_output = x_bar;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.velocity_cotangent(body) = SpatialForce<T> { };
+                context.acceleration_cotangent(body) = SpatialForce<T> { };
+                context.force_cotangent(body) = SpatialMotion<T> { };
+            }
+            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model));
+
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + env;
+                q_bar0[idx] = T(0);
+                discard[idx] = T(0);
+            }
+            context.a_input = zero_v;
+            context.tau_output = tau0;
+            context.q_bar_output = q_bar0;
+            context.v_bar_output = discard;
+            context.a_bar_output = discard;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.velocity_cotangent(body) = SpatialForce<T> { };
+                context.acceleration_cotangent(body) = SpatialForce<T> { };
+                context.force_cotangent(body) = SpatialMotion<T> { };
+            }
+            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model));
+
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + env;
+                y[idx] -= tau0[idx];
+                q_bar[idx] -= q_bar0[idx];
+            }
+        }
+
+        template <class T>
+        __device__ void crba_mvp_vjp_device(detail::DynamicsContext<T, true>& context,
+            const ModelView<T>& model, const T* zero_v, const T* x, const T* y_bar, T* y, T* q_bar,
+            T* x_bar, T* tau0, T* q_bar0, T* discard, int env, int batch_size)
+        {
+            const int nv = model.nv;
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + env;
+                q_bar[idx] = T(0);
+                x_bar[idx] = T(0);
+                discard[idx] = T(0);
+            }
+
+            context.v_input = zero_v;
+            context.a_input = x;
+            context.tau_bar_input = y_bar;
+            context.tau_output = y;
+            context.q_bar_output = q_bar;
+            context.v_bar_output = discard;
+            context.a_bar_output = x_bar;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.velocity_cotangent(body) = SpatialForce<T> { };
+                context.acceleration_cotangent(body) = SpatialForce<T> { };
+                context.force_cotangent(body) = SpatialMotion<T> { };
+            }
+            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model));
+
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + env;
+                q_bar0[idx] = T(0);
+                discard[idx] = T(0);
+            }
+            context.a_input = zero_v;
+            context.tau_output = tau0;
+            context.q_bar_output = q_bar0;
+            context.v_bar_output = discard;
+            context.a_bar_output = discard;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.velocity_cotangent(body) = SpatialForce<T> { };
+                context.acceleration_cotangent(body) = SpatialForce<T> { };
+                context.force_cotangent(body) = SpatialMotion<T> { };
+            }
+            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model));
+
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + env;
+                y[idx] -= tau0[idx];
+                q_bar[idx] -= q_bar0[idx];
+            }
+        }
+
+        template <class T>
+        __global__ void crba_mvp_vjp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
+            const T* q, const T* zero_v, const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar,
+            T* tau0, T* q_bar0, T* discard)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, false> context { model, workspace, zero_v, x, env, nullptr,
+                nullptr };
+            crba_mvp_vjp_device(context, model, zero_v, x, y_bar, y, q_bar, x_bar, tau0, q_bar0,
+                discard, env, workspace.batch_size);
+        }
+
+        template <class T>
+        __global__ void crba_mvp_vjp_mimic_kernel(ModelView<T> model,
+            BatchWorkspaceView<T> workspace, const T* q, const T* zero_v, const T* x,
+            const T* y_bar, T* y, T* q_bar, T* x_bar, T* tau0, T* q_bar0, T* discard)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            detail::KinematicsContext<T, true> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, true> context { model, workspace, zero_v, x, env, nullptr,
+                nullptr };
+            crba_mvp_vjp_device(context, model, zero_v, x, y_bar, y, q_bar, x_bar, tau0, q_bar0,
+                discard, env, workspace.batch_size);
+        }
+
+        // crba_vjp(): z = M(q)^-1 . x and w_bar = M(q)^-1 . z_bar (both via
+        // aba_jvp's own matrix-free solve against the position-only factorization
+        // crba_derivatives() builds, exactly like crba_jvp_kernel), then q_bar =
+        // -crba_mvp_vjp(q, z, w_bar).q_bar and x_bar = w_bar directly (see
+        // articulus/algorithm/crba_vjp.hpp for the identity).
+        template <class T>
+        __global__ void crba_vjp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
+            const T* q, const T* zero_v, const T* x, const T* z_bar, T* z, T* q_bar, T* x_bar,
+            T* q_bar0, T* tau0, T* discard)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, false> context { model, workspace, nullptr, nullptr, env,
+                nullptr, nullptr, nullptr, nullptr };
+            articulus::detail::algorithm_core::initialize_aba_position_only(context);
+            const bool ok = articulus::detail::algorithm_core::backward_aba_position_only(context);
+
+            const int nv = model.nv;
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t idx = static_cast<std::size_t>(dof) * workspace.batch_size + env;
+                z[idx] = x[idx];
+            }
+            context.dtau_output = z;
+            context.ddq_output = z;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.tangent_force(body) = SpatialForce<T> { };
+            }
+            articulus::detail::algorithm_core::solve_mass_from_aba_factors(context);
+
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t idx = static_cast<std::size_t>(dof) * workspace.batch_size + env;
+                x_bar[idx] = z_bar[idx];
+            }
+            context.dtau_output = x_bar;
+            context.ddq_output = x_bar;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.tangent_force(body) = SpatialForce<T> { };
+            }
+            articulus::detail::algorithm_core::solve_mass_from_aba_factors(context);
+
+            crba_mvp_vjp_device(context, model, zero_v, z, x_bar, tau0, q_bar, discard, tau0,
+                q_bar0, discard, env, workspace.batch_size);
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t idx = static_cast<std::size_t>(dof) * workspace.batch_size + env;
+                q_bar[idx] = -q_bar[idx];
+            }
+            if (!ok) {
+                context.poison(z);
+                context.poison(x_bar);
+                context.poison(q_bar);
+            }
+        }
+
+        template <class T>
+        __global__ void crba_vjp_mimic_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
+            const T* q, const T* zero_v, const T* x, const T* z_bar, T* z, T* q_bar, T* x_bar,
+            T* q_bar0, T* tau0, T* discard)
+        {
+            const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (env >= workspace.batch_size) {
+                return;
+            }
+
+            detail::KinematicsContext<T, true> kinematics_context { model, workspace, q, env };
+            articulus::detail::algorithm_core::compute_transforms(kinematics_context);
+
+            detail::DynamicsContext<T, true> context { model, workspace, nullptr, nullptr, env,
+                nullptr, nullptr, nullptr, nullptr };
+            articulus::detail::algorithm_core::initialize_aba_position_only(context);
+            articulus::detail::algorithm_core::initialize_mimic_clusters(context);
+            const bool ok
+                = articulus::detail::algorithm_core::backward_aba_clustered<false>(context);
+
+            const int nv = model.nv;
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t idx = static_cast<std::size_t>(dof) * workspace.batch_size + env;
+                z[idx] = x[idx];
+            }
+            context.dtau_output = z;
+            context.ddq_output = z;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.tangent_force(body) = SpatialForce<T> { };
+            }
+            articulus::detail::algorithm_core::solve_mass_clustered_from_aba_factors(context);
+
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t idx = static_cast<std::size_t>(dof) * workspace.batch_size + env;
+                x_bar[idx] = z_bar[idx];
+            }
+            context.dtau_output = x_bar;
+            context.ddq_output = x_bar;
+            for (int body = 0; body < context.body_count(); ++body) {
+                context.tangent_force(body) = SpatialForce<T> { };
+            }
+            articulus::detail::algorithm_core::solve_mass_clustered_from_aba_factors(context);
+
+            crba_mvp_vjp_device(context, model, zero_v, z, x_bar, tau0, q_bar, discard, tau0,
+                q_bar0, discard, env, workspace.batch_size);
+            for (int dof = 0; dof < nv; ++dof) {
+                const std::size_t idx = static_cast<std::size_t>(dof) * workspace.batch_size + env;
+                q_bar[idx] = -q_bar[idx];
+            }
+            if (!ok) {
+                context.poison(z);
+                context.poison(x_bar);
+                context.poison(q_bar);
+            }
+        }
+
+    } // namespace
+
+    template <class T>
+    void crba_mvp_vjp(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        batch.ensure_vjp_scratch_storage();
+        batch.ensure_crba_vjp_scratch_storage();
+        const bool mimic = model.view().nmimic > 0;
+        const auto kernel = mimic ? crba_mvp_vjp_mimic_kernel<T> : crba_mvp_vjp_kernel<T>;
+        detail::launch_kernel(batch, kernel, batch.automatic_crba_mvp_vjp_threads_, stream,
+            "CRBA-MVP-VJP kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
+            batch.crba_vjp_zero_v_device(), batch.da_data(), batch.crba_vjp_y_bar_data(),
+            batch.crba_mvp_Mx_device(), batch.crba_mvp_vjp_q_bar_device(),
+            batch.crba_mvp_vjp_x_bar_device(), batch.crba_vjp_tau0_device(),
+            batch.crba_vjp_q_bar0_device(), batch.vjp_discard_device());
+    }
+
+    template <class T>
+    void crba_vjp(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        batch.ensure_vjp_scratch_storage();
+        batch.ensure_jvp_scratch_storage();
+        batch.ensure_crba_vjp_scratch_storage();
+        const bool mimic = model.view().nmimic > 0;
+        if (mimic) {
+            batch.ensure_mimic_cluster_storage();
+        }
+        const auto kernel = mimic ? crba_vjp_mimic_kernel<T> : crba_vjp_kernel<T>;
+        detail::launch_kernel(batch, kernel, batch.automatic_crba_vjp_threads_, stream,
+            "CRBA-VJP kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
+            batch.crba_vjp_zero_v_device(), batch.dtau_data(), batch.crba_vjp_y_bar_data(),
+            batch.crba_jvp_Mx_device(), batch.crba_vjp_q_bar_device(),
+            batch.crba_vjp_x_bar_device(), batch.crba_vjp_q_bar0_device(),
+            batch.crba_vjp_tau0_device(), batch.vjp_discard_device());
+    }
+
+    template void crba_mvp_vjp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    template void crba_mvp_vjp<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    template void crba_vjp<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    template void crba_vjp<double>(const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+
+} // namespace articulus::cuda

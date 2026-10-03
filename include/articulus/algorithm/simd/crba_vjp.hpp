@@ -1,0 +1,217 @@
+#pragma once
+
+// clang-format off
+/**
+ * @file crba_vjp.hpp
+ * @brief Packed CPU SIMD reverse-mode (VJP) companions to crba_mvp/crba_jvp.
+ *
+ * @details
+ * The scalar `articulus::crba_mvp_vjp`/`articulus::crba_vjp` evaluated on `Width` independent
+ * robots per pack: see `articulus/algorithm/crba_vjp.hpp` for the derivation (both are built
+ * entirely out of `rnea_vjp`/`crba_jvp` reuse, no new math). Only the value type differs from the
+ * scalar backend, and the recursion (`articulus::detail::algorithm_core::rnea_vjp`,
+ * `solve_mass_from_aba_factors`/`solve_mass_clustered_from_aba_factors`) is the exact same shared
+ * code, including its mimic support.
+ *
+ * @hint
+ * Not yet on the hot-path scratch convention the rest of the library follows: each call
+ * allocates its own `std::vector` scratch (zero velocity, and the second `rnea_vjp` pass's
+ * discarded outputs), sized once per call rather than reused across calls.
+ *
+ * @see articulus::crba_mvp_vjp, articulus::crba_vjp
+ */
+// clang-format on
+
+#include <articulus/algorithm/detail/core/aba_jvp.hpp>
+#include <articulus/algorithm/detail/core/aba_jvp_mimic.hpp>
+#include <articulus/algorithm/detail/core/rnea_vjp.hpp>
+#include <articulus/algorithm/simd/crba_derivatives.hpp>
+#include <articulus/algorithm/simd/crba_jvp.hpp>
+#include <articulus/algorithm/simd/detail/dynamics_context.hpp>
+
+#include <algorithm>
+#include <vector>
+
+namespace articulus::simd
+{
+
+    namespace detail
+    {
+
+        // Runs rnea_vjp (primal rnea() + its own reverse pass) twice in the
+        // same worker job, at (q, v=0, a=x) seeded with y_bar into
+        // (y, q_bar, discard, x_bar), then at (q, v=0, a=0) seeded with the
+        // same y_bar into (tau0, q_bar0, discard, discard); see
+        // articulus::crba_mvp_vjp for the identity. The caller combines
+        // y -= tau0 and q_bar -= q_bar0 afterwards (flat over the whole
+        // batch, outside the per-robot job below).
+        template <bool HasMimic, class T, int Width>
+        void crba_mvp_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace,
+            const T* zero_v, const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar, T* tau0,
+            T* q_bar0, T* discard, const SpatialMotion<Pack<T, Width>>& root_acceleration)
+        {
+            auto& vjp_storage = workspace.vjp_storage();
+            const int bodies = model.num_bodies();
+            workspace.parallel_for(
+                workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+                    DynamicsContext<T, Width, HasMimic> context { model, workspace, zero_v, x,
+                        packed_robot, nullptr, nullptr };
+                    context.slot = worker;
+                    context.vjp_storage = &vjp_storage;
+                    context.tau_bar_input = y_bar;
+                    context.tau_output = y;
+                    context.q_bar_output = q_bar;
+                    context.v_bar_output = discard;
+                    context.a_bar_output = x_bar;
+                    for (int body = 0; body < bodies; ++body) {
+                        context.velocity_cotangent(body) = SpatialForce<Pack<T, Width>> { };
+                        context.acceleration_cotangent(body) = SpatialForce<Pack<T, Width>> { };
+                        context.force_cotangent(body) = SpatialMotion<Pack<T, Width>> { };
+                    }
+                    articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration);
+
+                    context.a_input = zero_v;
+                    context.tau_output = tau0;
+                    context.q_bar_output = q_bar0;
+                    context.v_bar_output = discard;
+                    context.a_bar_output = discard;
+                    for (int body = 0; body < bodies; ++body) {
+                        context.velocity_cotangent(body) = SpatialForce<Pack<T, Width>> { };
+                        context.acceleration_cotangent(body) = SpatialForce<Pack<T, Width>> { };
+                        context.force_cotangent(body) = SpatialMotion<Pack<T, Width>> { };
+                    }
+                    articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration);
+                });
+        }
+
+        template <bool Validate, class T, int Width>
+        void crba_mvp_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+            const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if constexpr (Validate) {
+                detail::validate_workspace(model, workspace);
+                const auto n = static_cast<std::size_t>(workspace.batch_size());
+                articulus::detail::require_buffer(q, n * model.nq(), "q input");
+                articulus::detail::require_buffer(x, n * model.nv(), "x input");
+                articulus::detail::require_buffer(y_bar, n * model.nv(), "y_bar input");
+                articulus::detail::require_buffer(y, n * model.nv(), "y output");
+                articulus::detail::require_buffer(q_bar, n * model.nv(), "q_bar output");
+                articulus::detail::require_buffer(x_bar, n * model.nv(), "x_bar output");
+            }
+#else
+            (void)Validate;
+#endif
+            workspace.invalidate_body_state();
+            detail::compute_dynamics_kinematics(model, workspace, q);
+
+            const std::size_t n = static_cast<std::size_t>(workspace.batch_size()) * model.nv();
+            std::vector<T> zero_v(n, T(0));
+            std::vector<T> tau0(n), q_bar0(n), discard(n);
+            std::fill(q_bar, q_bar + n, T(0));
+            std::fill(x_bar, x_bar + n, T(0));
+
+            using P = Pack<T, Width>;
+            const P gravity_x(model.gravity().x);
+            const P gravity_y(model.gravity().y);
+            const P gravity_z(model.gravity().z);
+            const SpatialMotion<P> root_acceleration { { },
+                { -gravity_x, -gravity_y, -gravity_z } };
+            if (model.num_mimic_joints() > 0) {
+                crba_mvp_vjp_pass<true>(model, workspace, zero_v.data(), x, y_bar, y, q_bar, x_bar,
+                    tau0.data(), q_bar0.data(), discard.data(), root_acceleration);
+            } else {
+                crba_mvp_vjp_pass<false>(model, workspace, zero_v.data(), x, y_bar, y, q_bar, x_bar,
+                    tau0.data(), q_bar0.data(), discard.data(), root_acceleration);
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                y[i] -= tau0[i];
+                q_bar[i] -= q_bar0[i];
+            }
+        }
+
+    } // namespace detail
+
+    // clang-format off
+    /**
+     * @brief Compute @f$y=M(q)x@f$ and the cotangents @f$(\bar q,\bar x)@f$ of a given @f$\bar
+     * y@f$, for every robot in the batch.
+     *
+     * @param model Shared articulated model (mimic joints are supported).
+     * @param workspace SIMD workspace built for `model` and the batch size.
+     * @param q Configurations, `q[coordinate * batch_size + env]`.
+     * @param x Input vector, same layout.
+     * @param y_bar Cotangent on `y`, same layout.
+     * @param y Output @f$y=M(q)x@f$, same layout (same as `crba_mvp(..., x, y)`).
+     * @param q_bar Output cotangent on `q` (same tangent layout as `v`), same layout.
+     * @param x_bar Output cotangent on `x`, same layout.
+     *
+     * @see articulus::crba_mvp_vjp, crba_mvp, crba_vjp, rnea_vjp
+     */
+    // clang-format on
+    template <class T, int Width = native_width_v<T>>
+    void crba_mvp_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x,
+        const T* y_bar, T* y, T* q_bar, T* x_bar)
+    {
+        detail::crba_mvp_vjp_impl<true>(model, workspace, q, x, y_bar, y, q_bar, x_bar);
+    }
+
+    namespace detail
+    {
+
+        template <bool Validate, class T, int Width>
+        void crba_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+            const T* x, const T* z_bar, T* z, T* q_bar, T* x_bar)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if constexpr (Validate) {
+                detail::validate_workspace(model, workspace);
+                const auto n = static_cast<std::size_t>(workspace.batch_size());
+                articulus::detail::require_buffer(q, n * model.nq(), "q input");
+                articulus::detail::require_buffer(x, n * model.nv(), "x input");
+                articulus::detail::require_buffer(z_bar, n * model.nv(), "z_bar input");
+                articulus::detail::require_buffer(z, n * model.nv(), "z output");
+                articulus::detail::require_buffer(q_bar, n * model.nv(), "q_bar output");
+                articulus::detail::require_buffer(x_bar, n * model.nv(), "x_bar output");
+            }
+#else
+            (void)Validate;
+#endif
+            const std::size_t n = static_cast<std::size_t>(workspace.batch_size()) * model.nv();
+            crba_jvp(model, workspace, q, x, z);
+            crba_jvp(model, workspace, q, z_bar, x_bar);
+            std::vector<T> discard_y(n), discard_x_bar(n);
+            crba_mvp_vjp(
+                model, workspace, q, z, x_bar, discard_y.data(), q_bar, discard_x_bar.data());
+            for (std::size_t i = 0; i < n; ++i) {
+                q_bar[i] = -q_bar[i];
+            }
+        }
+
+    } // namespace detail
+
+    // clang-format off
+    /**
+     * @brief Compute @f$z=M(q)^{-1}x@f$ and the cotangents @f$(\bar q,\bar x)@f$ of a given
+     * @f$\bar z@f$, for every robot in the batch.
+     *
+     * @param model Shared articulated model (mimic joints are supported).
+     * @param workspace SIMD workspace built for `model` and the batch size.
+     * @param q Configurations, `q[coordinate * batch_size + env]`.
+     * @param x Input vector, same layout.
+     * @param z_bar Cotangent on `z`, same layout.
+     * @param z Output @f$z=M(q)^{-1}x@f$, same layout (same as `crba_jvp(..., x, z)`).
+     * @param q_bar Output cotangent on `q` (same tangent layout as `v`), same layout.
+     * @param x_bar Output cotangent on `x`, same layout.
+     *
+     * @see articulus::crba_vjp, crba_jvp, crba_mvp_vjp, aba_vjp
+     */
+    // clang-format on
+    template <class T, int Width = native_width_v<T>>
+    void crba_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x,
+        const T* z_bar, T* z, T* q_bar, T* x_bar)
+    {
+        detail::crba_vjp_impl<true>(model, workspace, q, x, z_bar, z, q_bar, x_bar);
+    }
+
+} // namespace articulus::simd

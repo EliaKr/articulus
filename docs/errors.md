@@ -42,7 +42,7 @@ structural checks in the shipped default configuration.
 | `std::invalid_argument` | The supplied object, dimensions, buffer, or scalar parameter is not an acceptable input. | null non-empty buffer, mismatched `BatchState`, negative batch size, non-finite `dt`, invalid limits, workspace/model mismatch |
 | `std::out_of_range` | An index or named model element is outside the model. | invalid body/frame index, unknown body/frame name, invalid `BatchState::q_at()` index |
 | `std::logic_error` | The inputs may be well-formed, but the requested operation is not valid for the current workspace state. | `update_frames` before FK, frame motion update before body motion propagation, downloading a result that has not been computed |
-| `std::domain_error` | The requested numerical operation has no valid result for the supplied model. | single-robot `aba`, `mass_matrix_inverse` and `aba_derivatives` detect a non-positive-definite joint-space inertia, **only when per-call validation is enabled** (batched calls never throw; see [ABA failure reporting](#aba-failure-reporting)) |
+| `std::domain_error` | The requested numerical operation has no valid result for the supplied model. | single-robot `aba`, `crba_derivatives` and `aba_derivatives` detect a non-positive-definite joint-space inertia, **only when per-call validation is enabled** (batched calls never throw; see [ABA failure reporting](#aba-failure-reporting)) |
 | `std::runtime_error` | A backend or external-resource operation failed. | CUDA runtime/launch failure, failure to open a URDF file |
 
 Enumerations are validated as well: an unknown `ReferenceFrame` value is a
@@ -145,9 +145,9 @@ How the failure is signalled depends on whether there is one robot or many:
 | `aba` (single robot) | throws `std::domain_error` | all NaN (filled before the throw, so a caught error cannot expose stale values) |
 | `simd::aba` (batch, `Batch`, `BatchView`, `Workspace`) | does not throw | all NaN |
 | `cuda::aba` (batch) | none (a kernel cannot throw) | all NaN after synchronization |
-| `mass_matrix_inverse`, `aba_derivatives` (single robot) | throws `std::domain_error` | every output (the matrix; for `aba_derivatives` the primal acceleration and all three matrices) is NaN, filled before the exception leaves the call |
-| `simd::mass_matrix_inverse`, `simd::aba_derivatives` | does not throw | every output of the failed lanes is NaN |
-| `cuda::mass_matrix_inverse`, `cuda::aba_derivatives` | none | every output of the failed robot is NaN after synchronization |
+| `crba_derivatives`, `aba_derivatives` (single robot) | throws `std::domain_error` | every output (the matrix; for `aba_derivatives` the primal acceleration and all three matrices) is NaN, filled before the exception leaves the call |
+| `simd::crba_derivatives`, `simd::aba_derivatives` | does not throw | every output of the failed lanes is NaN |
+| `cuda::crba_derivatives`, `cuda::aba_derivatives` | none | every output of the failed robot is NaN after synchronization |
 
 The batched APIs deliberately do not throw for a numerical failure: a single
 diverged environment must not discard the results of the others, and the SIMD

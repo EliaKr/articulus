@@ -415,7 +415,7 @@ measured 5-40% slower there (see `docs/crba_performance_investigation.md`).
 
 ## Analytical derivatives
 
-`rnea_derivatives` (`d tau / d q`, `d tau / d v`), `mass_matrix_inverse` (`Minv`) and
+`rnea_derivatives` (`d tau / d q`, `d tau / d v`), `crba_derivatives` (`Minv`) and
 `aba_derivatives` (`d a / d q`, `d a / d v`, `d a / d tau`; fused, so it includes its
 own `Minv`) are compared with Pinocchio's `computeRNEADerivatives`, `computeMinverse`
 and `computeABADerivatives`. Every backend is measured: the scalar CPU, the SIMD batch

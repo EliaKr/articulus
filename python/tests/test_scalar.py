@@ -13,7 +13,7 @@ def test_dynamics_identities(seed, floating, mimic):
     np.testing.assert_allclose(arti.aba(model, q, v, tau), a, atol=1e-8)
     mass = arti.crba(model, q)
     np.testing.assert_allclose(mass, mass.T, atol=1e-10)
-    np.testing.assert_allclose(arti.mass_matrix_inverse(model, q) @ mass, np.eye(model.nv), atol=1e-8)
+    np.testing.assert_allclose(arti.crba_derivatives(model, q) @ mass, np.eye(model.nv), atol=1e-8)
     # tau = M a + h(q, v): linear in a.
     bias = arti.rnea(model, q, v, np.zeros(model.nv))
     np.testing.assert_allclose(tau, mass @ a + bias, atol=1e-8)
@@ -41,7 +41,7 @@ def test_derivatives_match_finite_differences(seed, floating, mimic):
     tau = arti.rnea(model, q, v, a)
     ddq, ddv, ddtau, acc = arti.aba_derivatives(model, q, v, tau)
     np.testing.assert_allclose(acc, a, atol=1e-8)
-    np.testing.assert_allclose(ddtau, arti.mass_matrix_inverse(model, q), atol=1e-8)
+    np.testing.assert_allclose(ddtau, arti.crba_derivatives(model, q), atol=1e-8)
     fd = np.empty_like(ddq)
     for k in range(model.nv):
         e = np.zeros(model.nv)

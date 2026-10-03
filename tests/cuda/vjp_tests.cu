@@ -2,6 +2,7 @@
 
 #include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/algorithm/configuration.hpp>
+#include <articulus/algorithm/crba_vjp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
 
 #include <cuda_runtime_api.h>
@@ -180,8 +181,117 @@ template <class T> void test_cuda_vjp_match_scalar()
     compare(a_bar_out, e_a_bar, "CUDA rnea_vjp a_bar differs from CPU");
 }
 
+// Oracle: the scalar crba_mvp_vjp/crba_vjp (themselves already verified against the
+// adjoint dot-product identity via finite differences, see
+// articulus/algorithm/crba_vjp.hpp). Isolates the device kernels' context, indexing and
+// Batch scratch buffers. batch_size is not a multiple of a block size.
+template <class T> void test_cuda_crba_vjp_match_scalar()
+{
+    const articulus::Model<T> model = make_test_model<T>();
+    constexpr int batch_size = 37;
+    const int nq = model.nq();
+    const int nv = model.nv();
+
+    articulus::BatchState<T> state(model, batch_size);
+    articulus::Workspace<T> workspace(model);
+    articulus::VjpWorkspace<T> vjp(model);
+    std::vector<T> x(static_cast<std::size_t>(nv) * batch_size), y_bar(x);
+    std::vector<T> e_y(x), e_q_bar(x), e_x_bar(x), e_z(x), e_qz_bar(x), e_xz_bar(x);
+
+    for (int environment = 0; environment < batch_size; ++environment) {
+        const T scale = T(environment % 9 + 1);
+        std::vector<T> q(static_cast<std::size_t>(nq));
+        articulus::neutral(model, q.data());
+        const auto ball_rotation
+            = articulus::Quaternion<T>::exp({ T(0.05) * scale, T(-0.03) * scale, T(0.02) * scale });
+        const auto free_rotation
+            = articulus::Quaternion<T>::exp({ T(-0.02) * scale, T(0.04) * scale, T(0.01) * scale });
+        q[0] = T(0.1) * scale;
+        q[1] = ball_rotation.w;
+        q[2] = ball_rotation.x;
+        q[3] = ball_rotation.y;
+        q[4] = ball_rotation.z;
+        q[5] = free_rotation.w;
+        q[6] = free_rotation.x;
+        q[7] = free_rotation.y;
+        q[8] = free_rotation.z;
+        q[9] = T(0.03) * scale;
+        q[10] = T(-0.02) * scale;
+        q[11] = T(0.01) * scale;
+        q[12] = T(-0.2) * scale;
+        q[13] = T(0.15) * scale;
+        std::vector<T> x_env(static_cast<std::size_t>(nv)), y_bar_env(x_env);
+        for (int dof = 0; dof < nv; ++dof) {
+            x_env[dof] = T(0.2) * T((dof * 5 + environment) % 7 - 3);
+            y_bar_env[dof] = T(0.15) * T((dof * 2 + environment * 5) % 8 - 4);
+            const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
+            x[idx] = x_env[static_cast<std::size_t>(dof)];
+            y_bar[idx] = y_bar_env[static_cast<std::size_t>(dof)];
+        }
+        for (int coordinate = 0; coordinate < nq; ++coordinate) {
+            state.q_at(coordinate)[environment] = q[coordinate];
+        }
+
+        std::vector<T> y(static_cast<std::size_t>(nv)), q_bar(y), x_bar(y);
+        articulus::crba_mvp_vjp(model, workspace, vjp, q.data(), x_env.data(), y_bar_env.data(),
+            y.data(), q_bar.data(), x_bar.data());
+        std::vector<T> z(static_cast<std::size_t>(nv)), qz_bar(z), xz_bar(z);
+        articulus::crba_vjp(model, workspace, vjp, q.data(), x_env.data(), y_bar_env.data(),
+            z.data(), qz_bar.data(), xz_bar.data());
+
+        for (int dof = 0; dof < nv; ++dof) {
+            const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
+            e_y[idx] = y[static_cast<std::size_t>(dof)];
+            e_q_bar[idx] = q_bar[static_cast<std::size_t>(dof)];
+            e_x_bar[idx] = x_bar[static_cast<std::size_t>(dof)];
+            e_z[idx] = z[static_cast<std::size_t>(dof)];
+            e_qz_bar[idx] = qz_bar[static_cast<std::size_t>(dof)];
+            e_xz_bar[idx] = xz_bar[static_cast<std::size_t>(dof)];
+        }
+    }
+
+    articulus::cuda::DeviceModel<T> device_model(model);
+    articulus::cuda::Batch<T> batch(
+        device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
+    batch.upload_state(state);
+
+    const T tolerance = std::is_same_v<T, float> ? T(2e-3) : T(1e-9);
+    const auto compare
+        = [&](const std::vector<T>& actual, const std::vector<T>& expected, const char* message) {
+              for (std::size_t index = 0; index < expected.size(); ++index) {
+                  expect_near(actual[index], expected[index], tolerance, message);
+              }
+          };
+
+    batch.upload_da(x);
+    batch.upload_crba_vjp_y_bar(y_bar);
+    articulus::cuda::crba_mvp_vjp(device_model, batch);
+    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA CRBA-MVP-VJP synchronization");
+    std::vector<T> y, q_bar, x_bar;
+    batch.download(batch.crba_mvp_Mx_device(), y);
+    batch.download(batch.crba_mvp_vjp_q_bar_device(), q_bar);
+    batch.download(batch.crba_mvp_vjp_x_bar_device(), x_bar);
+    compare(y, e_y, "CUDA crba_mvp_vjp y differs from CPU");
+    compare(q_bar, e_q_bar, "CUDA crba_mvp_vjp q_bar differs from CPU");
+    compare(x_bar, e_x_bar, "CUDA crba_mvp_vjp x_bar differs from CPU");
+
+    batch.upload_dtau(x);
+    batch.upload_crba_vjp_y_bar(y_bar);
+    articulus::cuda::crba_vjp(device_model, batch);
+    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA CRBA-VJP synchronization");
+    std::vector<T> z, qz_bar, xz_bar;
+    batch.download(batch.crba_jvp_Mx_device(), z);
+    batch.download(batch.crba_vjp_q_bar_device(), qz_bar);
+    batch.download(batch.crba_vjp_x_bar_device(), xz_bar);
+    compare(z, e_z, "CUDA crba_vjp z differs from CPU");
+    compare(qz_bar, e_qz_bar, "CUDA crba_vjp q_bar differs from CPU");
+    compare(xz_bar, e_xz_bar, "CUDA crba_vjp x_bar differs from CPU");
+}
+
 void run_cuda_vjp_tests()
 {
     test_cuda_vjp_match_scalar<float>();
     test_cuda_vjp_match_scalar<double>();
+    test_cuda_crba_vjp_match_scalar<float>();
+    test_cuda_crba_vjp_match_scalar<double>();
 }

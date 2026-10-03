@@ -1,7 +1,7 @@
 #include "common.hpp"
 
 #include <articulus/algorithm/aba_derivatives.hpp>
-#include <articulus/algorithm/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/crba_derivatives.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 
 #include <random>
@@ -534,10 +534,10 @@ namespace articulus_py
                 "model"_a, "q"_a, nb::kw_only(), "workspace"_a = none, "out"_a = none,
                 "The (nv, nv) joint-space mass matrix M(q).");
             m.def(
-                "mass_matrix_inverse",
+                "crba_derivatives",
                 [](Handle& h, const In1<T>& q, W* workspace, const nb::object& out) {
                     auto inverse = matrix_output<T>(out, nv(h), nv(h));
-                    articulus::mass_matrix_inverse(
+                    articulus::crba_derivatives(
                         h.model, pick_workspace(h, workspace), q.data(), inverse.data);
                     return inverse.object;
                 },

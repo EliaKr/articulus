@@ -60,7 +60,7 @@ def test_batch_matches_scalar(seed, floating, mimic, count):
     np.testing.assert_allclose(tau, per_robot(lambda x, y, z: arti.rnea(model, x, y, z), q, v, a), **tol)
     np.testing.assert_allclose(batch.aba(ws, q, v, tau), a, atol=1e-8)
     np.testing.assert_allclose(batch.crba(ws, q), per_robot(lambda x: arti.crba(model, x), q), **tol)
-    np.testing.assert_allclose(batch.mass_matrix_inverse(ws, q), per_robot(lambda x: arti.mass_matrix_inverse(model, x), q), **tol)
+    np.testing.assert_allclose(batch.crba_derivatives(ws, q), per_robot(lambda x: arti.crba_derivatives(model, x), q), **tol)
     dq, dv = batch.rnea_derivatives(ws, q, v, a)
     sdq = [arti.rnea_derivatives(model, q[:, i], v[:, i], a[:, i]) for i in range(count)]
     np.testing.assert_allclose(dq, np.stack([s[0] for s in sdq], axis=-1), **tol)

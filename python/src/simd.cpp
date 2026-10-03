@@ -1,7 +1,7 @@
 #include "common.hpp"
 
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
-#include <articulus/algorithm/simd/mass_matrix_inverse.hpp>
+#include <articulus/algorithm/simd/crba_derivatives.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/simd.hpp>
 
@@ -512,12 +512,12 @@ namespace articulus_py
                 "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true,
                 "Mass matrices, shape (nv, nv, batch).");
             sub.def(
-                "mass_matrix_inverse",
+                "crba_derivatives",
                 [](B& b, const In2<T>& q, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     MatOut<T> inverse(b, b.nv(), b.nv(), true);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::mass_matrix_inverse(b.model(), b.workspace, pq, inverse.data());
+                        simd::crba_derivatives(b.model(), b.workspace, pq, inverse.data());
                     });
                     return inverse.object;
                 },

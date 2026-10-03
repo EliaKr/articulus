@@ -101,6 +101,8 @@ namespace articulus::cuda
 
     template <class T> void rnea_vjp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
     template <class T> void aba_vjp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void crba_mvp_vjp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
+    template <class T> void crba_vjp(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
     template <class T>
     void integrate(const DeviceModel<T>&, Batch<T>&, const T*, const T*, T, T*, cudaStream_t);
@@ -586,6 +588,14 @@ namespace articulus::cuda
             cudaFree(aba_vjp_q_bar_);
             cudaFree(aba_vjp_v_bar_);
             cudaFree(vjp_discard_);
+            cudaFree(crba_vjp_zero_v_);
+            cudaFree(crba_vjp_y_bar_);
+            cudaFree(crba_mvp_vjp_q_bar_);
+            cudaFree(crba_mvp_vjp_x_bar_);
+            cudaFree(crba_vjp_q_bar_);
+            cudaFree(crba_vjp_x_bar_);
+            cudaFree(crba_vjp_q_bar0_);
+            cudaFree(crba_vjp_tau0_);
         }
 
         int batch_size() const { return batch_size_; }
@@ -651,6 +661,8 @@ namespace articulus::cuda
             automatic_crba_jvp_threads_ = 0;
             automatic_rnea_vjp_threads_ = 0;
             automatic_aba_vjp_threads_ = 0;
+            automatic_crba_mvp_vjp_threads_ = 0;
+            automatic_crba_vjp_threads_ = 0;
             automatic_configuration_integrate_threads_ = 0;
             automatic_configuration_interpolate_threads_ = 0;
             automatic_configuration_difference_threads_ = 0;
@@ -944,6 +956,81 @@ namespace articulus::cuda
                     = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
             }
             return vjp_discard_;
+        }
+
+        // crba_mvp_vjp()/crba_vjp() scratch and I/O, allocated together on first use.
+        void ensure_crba_vjp_scratch_storage()
+        {
+            if (crba_vjp_zero_v_ != nullptr) {
+                return;
+            }
+            const std::size_t count = static_cast<std::size_t>(model_.nv) * batch_size_;
+            crba_vjp_zero_v_ = detail::allocate_zeroed<T>(count);
+            crba_vjp_y_bar_ = detail::allocate<T>(count);
+            crba_mvp_vjp_q_bar_ = detail::allocate<T>(count);
+            crba_mvp_vjp_x_bar_ = detail::allocate<T>(count);
+            crba_vjp_q_bar_ = detail::allocate<T>(count);
+            crba_vjp_x_bar_ = detail::allocate<T>(count);
+            crba_vjp_q_bar0_ = detail::allocate<T>(count);
+            crba_vjp_tau0_ = detail::allocate<T>(count);
+        }
+
+        // Cotangent input shared by both entry points: crba_mvp_vjp's own y_bar
+        // (cotangent on crba_mvp_Mx_device()) and crba_vjp's own z_bar (cotangent on
+        // crba_jvp_Mx_device()). Same coordinate-major, environment-fastest layout.
+        void upload_crba_vjp_y_bar(const std::vector<T>& values)
+        {
+            ensure_crba_vjp_scratch_storage();
+            detail::copy_to_device(
+                crba_vjp_y_bar_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+
+        T* crba_vjp_y_bar_data()
+        {
+            ensure_crba_vjp_scratch_storage();
+            return crba_vjp_y_bar_;
+        }
+
+        T* crba_vjp_zero_v_device()
+        {
+            ensure_crba_vjp_scratch_storage();
+            return crba_vjp_zero_v_;
+        }
+
+        T* crba_mvp_vjp_q_bar_device()
+        {
+            ensure_crba_vjp_scratch_storage();
+            return crba_mvp_vjp_q_bar_;
+        }
+
+        T* crba_mvp_vjp_x_bar_device()
+        {
+            ensure_crba_vjp_scratch_storage();
+            return crba_mvp_vjp_x_bar_;
+        }
+
+        T* crba_vjp_q_bar_device()
+        {
+            ensure_crba_vjp_scratch_storage();
+            return crba_vjp_q_bar_;
+        }
+
+        T* crba_vjp_x_bar_device()
+        {
+            ensure_crba_vjp_scratch_storage();
+            return crba_vjp_x_bar_;
+        }
+
+        T* crba_vjp_q_bar0_device()
+        {
+            ensure_crba_vjp_scratch_storage();
+            return crba_vjp_q_bar0_;
+        }
+
+        T* crba_vjp_tau0_device()
+        {
+            ensure_crba_vjp_scratch_storage();
+            return crba_vjp_tau0_;
         }
 
         // Downloads any of the nv x batch JVP outputs above (or the primal
@@ -1424,6 +1511,25 @@ namespace articulus::cuda
         T* aba_vjp_q_bar_ { };
         T* aba_vjp_v_bar_ { };
         T* vjp_discard_ { };
+        // crba_mvp_vjp()/crba_vjp() scratch and I/O, allocated together on first use
+        // (nv x batch each). crba_vjp_zero_v_ is a persistent zero buffer (never
+        // written again after allocation): crba_mvp_vjp has no v of its own, but its
+        // internal rnea() primal pass still dereferences a real v pointer.
+        // crba_vjp_y_bar_ is shared by both entry points (same role: a cotangent on
+        // the respective function's own nv output). crba_vjp_q_bar0_/crba_vjp_tau0_
+        // are the second internal rnea_vjp pass's own q_bar/tau outputs (see
+        // articulus::crba_mvp_vjp's own derivation), combined into the first pass's
+        // buffers by the host wrapper.
+        T* crba_vjp_zero_v_ { };
+        T* crba_vjp_y_bar_ { };
+        T* crba_mvp_vjp_q_bar_ { };
+        T* crba_mvp_vjp_x_bar_ { };
+        T* crba_vjp_q_bar_ { };
+        T* crba_vjp_x_bar_ { };
+        T* crba_vjp_q_bar0_ { };
+        T* crba_vjp_tau0_ { };
+        int automatic_crba_mvp_vjp_threads_ { };
+        int automatic_crba_vjp_threads_ { };
         bool minv_valid_ { false };
         bool rnea_derivatives_valid_ { false };
         bool aba_derivatives_valid_ { false };
@@ -2095,6 +2201,8 @@ namespace articulus::cuda
         template <class U> friend void crba_jvp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U> friend void rnea_vjp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U> friend void aba_vjp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U> friend void crba_mvp_vjp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U> friend void crba_vjp(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>
         friend void integrate(
             const DeviceModel<U>&, Batch<U>&, const U*, const U*, U, U*, cudaStream_t);

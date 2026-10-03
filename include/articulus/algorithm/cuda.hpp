@@ -20,6 +20,7 @@
 #include <articulus/algorithm/cuda/crba_derivatives.hpp>
 #include <articulus/algorithm/cuda/crba_jvp.hpp>
 #include <articulus/algorithm/cuda/crba_mvp.hpp>
+#include <articulus/algorithm/cuda/crba_vjp.hpp>
 #include <articulus/algorithm/cuda/jacobian.hpp>
 #include <articulus/algorithm/cuda/jacobian_time_derivative.hpp>
 #include <articulus/algorithm/cuda/kinematics.hpp>

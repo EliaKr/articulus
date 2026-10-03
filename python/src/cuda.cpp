@@ -231,7 +231,7 @@ namespace articulus_py
             const auto fetch_minv = [](B& b, bool release) {
                 Owned<T> d(b.nv() * b.nv() * b.robots());
                 run_native(
-                    b.mutex, release, [&] { b.batch.download_mass_matrix_inverse(*d.storage); });
+                    b.mutex, release, [&] { b.batch.download_crba_derivatives(*d.storage); });
                 return row_major_batch(d, b.nv(), b.nv(), b.robots());
             };
             const auto fetch_jac = [](B& b, bool release) {
@@ -297,7 +297,7 @@ namespace articulus_py
             download_method("download_accelerations", fetch_acc,
                 "Accelerations of the last aba / aba_derivatives, (nv, batch).");
             download_method("download_mass_matrix", fetch_mass, "Mass matrices, (nv, nv, batch).");
-            download_method("download_mass_matrix_inverse", fetch_minv,
+            download_method("download_crba_derivatives", fetch_minv,
                 "Inverse mass matrices, (nv, nv, batch).");
             download_method(
                 "download_rnea_derivatives", fetch_rnea_derivatives, "(dtau/dq, dtau/dv).");
@@ -362,8 +362,8 @@ namespace articulus_py
                 "crba", [](B& b) { cu::crba(b.model.device, b.batch); }, fetch_mass,
                 "Mass matrices, (nv, nv, batch).");
             simple(
-                "mass_matrix_inverse",
-                [](B& b) { cu::mass_matrix_inverse(b.model.device, b.batch); }, fetch_minv,
+                "crba_derivatives",
+                [](B& b) { cu::crba_derivatives(b.model.device, b.batch); }, fetch_minv,
                 "Inverse mass matrices, (nv, nv, batch).");
             simple(
                 "rnea_derivatives", [](B& b) { cu::rnea_derivatives(b.model.device, b.batch); },

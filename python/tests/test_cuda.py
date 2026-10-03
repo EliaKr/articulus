@@ -59,7 +59,7 @@ def test_cuda_matches_scalar(seed, floating, mimic):
     b.upload(tau=tau)
     np.testing.assert_allclose(cu.aba(b), a, atol=1e-7)
     np.testing.assert_allclose(cu.crba(b), per_robot(lambda x: arti.crba(model, x), q), **tol)
-    np.testing.assert_allclose(cu.mass_matrix_inverse(b), per_robot(lambda x: arti.mass_matrix_inverse(model, x), q), **tol)
+    np.testing.assert_allclose(cu.crba_derivatives(b), per_robot(lambda x: arti.crba_derivatives(model, x), q), **tol)
     dq, dv = cu.rnea_derivatives(b)
     sdq = [arti.rnea_derivatives(model, q[:, i], v[:, i], a[:, i]) for i in range(count)]
     np.testing.assert_allclose(dq, np.stack([s[0] for s in sdq], axis=-1), **tol)

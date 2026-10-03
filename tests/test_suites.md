@@ -155,7 +155,7 @@ plus randomly generated trees.
   `LocalWorldAligned` and `World` conventions, and that assembly from the cached joint Jacobians
   equals direct assembly.
 - `test_aba_and_minv_match_reduced_dynamics` checks ABA against the reduced dynamics
-  $M_r^{-1}(\tau-h_r)$ with $M_r=G^TMG$, that ABA inverts RNEA, and that `mass_matrix_inverse`
+  $M_r^{-1}(\tau-h_r)$ with $M_r=G^TMG$, that ABA inverts RNEA, and that `crba_derivatives`
   inverts $G^TMG$.
 - `test_complex_clusters` runs `check_against_full` (RNEA, ABA, $M^{-1}$) and
   `check_crba_and_derivatives` (CRBA against $G^TMG$, and every analytical derivative against
@@ -293,7 +293,7 @@ Source: [`core/property/algorithm_tests.cpp`](core/property/algorithm_tests.cpp)
   validation errors, fixed-body kinematics, split versus combined frame updates,
   finite-difference Jacobians in local/world-aligned forms, gravity gradients, mass-matrix
   symmetry/application, batch-state initialization, and zero-sized batches.
-- `test_analytical_derivatives` checks `mass_matrix_inverse`, `rnea_derivatives` and
+- `test_analytical_derivatives` checks `crba_derivatives`, `rnea_derivatives` and
   `aba_derivatives` on scalar chains and branching trees, including a fixed body in the middle of a
   chain. $M$ is built column by column from RNEA (the derivative of RNEA with respect to $a$) and
   must be inverted by $M^{-1}$; the derivatives are compared with central finite differences of
@@ -301,7 +301,7 @@ Source: [`core/property/algorithm_tests.cpp`](core/property/algorithm_tests.cpp)
   ($\left(\partial\tau/\partial v\right)v=2\left(\mathrm{RNEA}(q,v,a)-\mathrm{RNEA}(q,0,a)\right)$, exact). A reused `DerivativeWorkspace` is
   dirtied first, and the dense outputs must be rewritten even when the caller's buffers hold stale
   values.
-- `test_inverse_failure_policy` checks that `mass_matrix_inverse` and `aba_derivatives` report a
+- `test_inverse_failure_policy` checks that `crba_derivatives` and `aba_derivatives` report a
   non-positive joint-space inertia like ABA does: the call throws and every output is NaN, never
   stale or partly written.
 
@@ -421,7 +421,7 @@ Source: [`simd/crba_tests.cpp`](simd/crba_tests.cpp)
 
 Source: [`simd/derivatives_tests.cpp`](simd/derivatives_tests.cpp)
 
-- `test_derivatives_match_scalar` compares SIMD `mass_matrix_inverse`, `rnea_derivatives` and
+- `test_derivatives_match_scalar` compares SIMD `crba_derivatives`, `rnea_derivatives` and
   `aba_derivatives` ($\partial\tau/\partial q$, $\partial\tau/\partial v$, $M^{-1}$,
   $\partial a/\partial q$, $\partial a/\partial v$, $\partial a/\partial\tau$ and the primal
   acceleration) with the scalar results on a tree with a revolute, a spherical and a floating-base
@@ -445,7 +445,7 @@ Source: [`simd/mimic_tests.cpp`](simd/mimic_tests.cpp)
 - `test_matches_scalar` builds a tree with a six-DoF joint between a leader and its follower, two
   overlapping clusters, followers in sibling branches and a leader that is not an ancestor of its
   follower, and compares SIMD poses, velocities, the `World` body Jacobian, RNEA, ABA, CRBA,
-  `mass_matrix_inverse`, `rnea_derivatives` and `aba_derivatives` (with external forces) with the
+  `crba_derivatives`, `rnea_derivatives` and `aba_derivatives` (with external forces) with the
   scalar results on a batch of width + 1. It runs at native width in `float` and `double`, with two
   worker threads, at width 1, and with a free-floating base (`float` with one thread, `double` with
   two).
@@ -607,7 +607,7 @@ Source: [`cuda/crba_tests.cu`](cuda/crba_tests.cu)
 
 Source: [`cuda/derivatives_tests.cu`](cuda/derivatives_tests.cu)
 
-- `test_cuda_derivatives_match_scalar` compares `rnea_derivatives`, `mass_matrix_inverse` and
+- `test_cuda_derivatives_match_scalar` compares `rnea_derivatives`, `crba_derivatives` and
   `aba_derivatives` (and the acceleration returned by the latter) with the scalar results on the
   same revolute, spherical, floating-base and branching model as the SIMD test, on 37 robots.
 
@@ -625,7 +625,7 @@ Source: [`cuda/mimic_tests.cu`](cuda/mimic_tests.cu)
 
 - `test_cuda_mimic_matches_scalar` (`float` and `double`, fixed and floating base) builds the same
   tree as the SIMD mimic test and compares CUDA poses, the `World` body Jacobian, RNEA, ABA, CRBA,
-  `mass_matrix_inverse`, `rnea_derivatives` and `aba_derivatives` (with external forces) with the
+  `crba_derivatives`, `rnea_derivatives` and `aba_derivatives` (with external forces) with the
   scalar results on 37 robots. The kernels test for mimic joints at run time.
 
 ### Batch-size boundaries
@@ -752,7 +752,7 @@ Source: [`assets/algorithm_tests.cpp`](assets/algorithm_tests.cpp)
 - `test_mimic_asset` loads each asset with `constrain_mimic_joints` (Panda and Talos have mimic
   joints; the test fails if fewer than two assets do) and compares it with the independent-joint model
   at the expanded state: RNEA against $G^T\mathrm{RNEA}_{\mathrm{full}}$, ABA recovering the acceleration given to RNEA, CRBA against
-  $G^TM_{\mathrm{full}}G$, and `mass_matrix_inverse` against the inverse of $G^TMG$.
+  $G^TM_{\mathrm{full}}G$, and `crba_derivatives` against the inverse of $G^TMG$.
 
 ## Pinocchio comparison backend
 
