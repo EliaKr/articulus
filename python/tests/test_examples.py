@@ -35,6 +35,10 @@ CASES = [
     ["10_visualize_robot.py"],
     ["10_visualize_robot.py", "--robot", "panda"],
     ["11_multi_robot_viewer.py", "--seconds", "0.5"],
+    ["12_dynamics_derivatives.py"],
+    ["13_directional_derivatives_jvp.py"],
+    ["13_directional_derivatives_jvp.py", "--robot", "a1"],
+    ["14_cotangents_vjp.py"],
 ]
 
 

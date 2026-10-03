@@ -104,8 +104,8 @@ Real robots load the same way: `arti.load_urdf("robot.urdf")`.
 The same algorithms run batched on CPU SIMD lanes or on the GPU through the matching
 `articulus::simd`/CUDA entry points (C++) or `articulus.cuda` (Python) and a shared
 `BatchState` layout; see [docs/usage.md](docs/usage.md) and [docs/python.md](docs/python.md).
-Eleven guided examples, identical in both languages, cover the basics through SIMD/CUDA
-batches and a multi-robot viewer (see [docs/examples.md](docs/examples.md)).
+Fourteen guided examples, identical in both languages, cover the basics through SIMD/CUDA
+batches, a multi-robot viewer, and the analytical-derivative APIs (see [docs/examples.md](docs/examples.md)).
 
 ## Benchmarks
 
@@ -149,7 +149,7 @@ and the optional Pinocchio comparison tests — is in [docs/build.md](docs/build
 | Doc | Covers |
 |---|---|
 | [docs/usage.md](docs/usage.md) | Step-by-step API guide: one robot, a SIMD batch, a CUDA batch |
-| [docs/examples.md](docs/examples.md) | The eleven guided C++/Python examples |
+| [docs/examples.md](docs/examples.md) | The fourteen guided C++/Python examples, one page each in `docs/examples/` |
 | [docs/python.md](docs/python.md) | The Python bindings |
 | [docs/build.md](docs/build.md) | Every build option, backend, and dependency mode |
 | [docs/core.md](docs/core.md) | Implementation contracts: frames, storage layouts, manifolds, limits |

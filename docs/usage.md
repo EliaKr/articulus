@@ -12,10 +12,11 @@ resides.
 
 ## Guided examples
 
-The runnable examples are in `examples/cpp` and `examples/python`, the same eleven programs in both languages: the
+The runnable examples are in `examples/cpp` and `examples/python`, the same fourteen programs in both languages: the
 basics, fixed- and floating-base simulation, inverse kinematics, inverse-dynamics control, gravity compensation,
-whole-body control of a floating base, SIMD and CUDA batches, a robot viewer, and a multi-robot viewer scene. See
-[examples.md](examples.md) for what each shows and how to build and run them:
+whole-body control of a floating base, SIMD and CUDA batches, a robot viewer, a multi-robot viewer scene, and the
+dense/JVP/VJP analytical-derivative APIs. See [examples.md](examples.md) for the index (with a detailed walkthrough
+page per example) and how to build and run them:
 
 ```sh
 cmake -S . -B build-examples -DCMAKE_BUILD_TYPE=Release -DARTICULUS_BUILD_EXAMPLES=ON   # add -DARTICULUS_BUILD_CUDA=ON for the GPU one

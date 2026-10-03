@@ -1,6 +1,6 @@
 # Examples
 
-Eleven guided examples, each in C++ (`cpp/`) and Python (`python/`) with the same structure and the same numbers:
+Fourteen guided examples, each in C++ (`cpp/`) and Python (`python/`) with the same structure and the same numbers:
 
 | # | Example | Topic |
 |---|---|---|
@@ -15,7 +15,11 @@ Eleven guided examples, each in C++ (`cpp/`) and Python (`python/`) with the sam
 | 09 | `cuda_batch` | many robots at once on the GPU |
 | 10 | `visualize_robot` | animate and inspect a URDF in the browser |
 | 11 | `multi_robot_viewer` | view two robots and independent objects in one browser scene |
+| 12 | `dynamics_derivatives` | solving for an equilibrium and linearizing the dynamics with `rnea_derivatives`/`aba_derivatives`/`crba_derivatives` |
+| 13 | `directional_derivatives_jvp` | one directional derivative at a time, no dense Jacobian (`rnea_jvp`/`crba_mvp`/`aba_jvp`/`crba_jvp`) |
+| 14 | `cotangents_vjp` | backpropagating a loss gradient through the dynamics (`rnea_vjp`/`aba_vjp`/`crba_mvp_vjp`/`crba_vjp`) |
 
 Every example runs headless, checks its own results (non-zero exit on failure) and, where it makes sense, takes
 `--viewer`. How to build and run them, the common options and the design notes are in
-[../docs/examples.md](../docs/examples.md). `common.hpp` / `common.py` hold the shared helpers.
+[../docs/examples.md](../docs/examples.md), with one detailed walkthrough page per example in
+[../docs/examples/](../docs/examples/). `common.hpp` / `common.py` hold the shared helpers.
