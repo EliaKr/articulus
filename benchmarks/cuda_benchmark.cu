@@ -411,6 +411,32 @@ namespace
                   << std::setprecision(2) << (rnea_deriv_compute + crba_compute) / rnea_vjp_compute
                   << "x\n";
 
+        // crba_mvp_vjp()/crba_vjp(): the reverse-mode companions of crba_mvp()/
+        // crba_jvp() themselves (M(q)x and M(q)^-1 x), not of RNEA/ABA's own dense
+        // Jacobians above -- no dense d M(q)/d q oracle exists in this library (see
+        // articulus/algorithm/crba_vjp.hpp), so unlike the rows above there is no
+        // meaningful dense-assembly time to report a speed-up against; x already
+        // uploaded as crba_mvp's own da/crba_jvp's own dtau above.
+        std::vector<T> y_bar_mvp(nv_count);
+        for (std::size_t i = 0; i < nv_count; ++i) {
+            y_bar_mvp[i] = T(0.1) * T(static_cast<int>(i % 14) - 6);
+        }
+        batch.upload_crba_vjp_y_bar(y_bar_mvp);
+
+        const double crba_mvp_vjp_compute
+            = time_cuda([&] { articulus::cuda::crba_mvp_vjp(device_model, batch); }, options.warmup,
+                options.iterations);
+        batch.download(batch.crba_mvp_vjp_q_bar_device(), vjp_output);
+        checksum = vjp_output.empty() ? 0.0 : vjp_output[0];
+        print_result(options.robots, "compute", "CRBA-mvp-vjp", crba_mvp_vjp_compute, checksum);
+
+        const double crba_vjp_compute
+            = time_cuda([&] { articulus::cuda::crba_vjp(device_model, batch); }, options.warmup,
+                options.iterations);
+        batch.download(batch.crba_vjp_q_bar_device(), vjp_output);
+        checksum = vjp_output.empty() ? 0.0 : vjp_output[0];
+        print_result(options.robots, "compute", "CRBA-vjp", crba_vjp_compute, checksum);
+
         // rnea_jvp()/rnea_vjp() left tau_data() holding their own output; restore the
         // original state for the measurements below.
         batch.upload_state(source);

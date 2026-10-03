@@ -4,22 +4,27 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/configuration.hpp>
 #include <articulus/algorithm/crba.hpp>
 #include <articulus/algorithm/crba_derivatives.hpp>
 #include <articulus/algorithm/crba_jvp.hpp>
 #include <articulus/algorithm/crba_mvp.hpp>
+#include <articulus/algorithm/crba_vjp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/aba_jvp.hpp>
 #include <articulus/algorithm/simd/aba_vjp.hpp>
+#include <articulus/algorithm/simd/configuration.hpp>
 #include <articulus/algorithm/simd/crba_derivatives.hpp>
 #include <articulus/algorithm/simd/crba_jvp.hpp>
 #include <articulus/algorithm/simd/crba_mvp.hpp>
+#include <articulus/algorithm/simd/crba_vjp.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/rnea_jvp.hpp>
 #include <articulus/algorithm/simd/rnea_vjp.hpp>
+#include <articulus/math/constants.hpp>
 #include <articulus/simd.hpp>
 
 #include <algorithm>
@@ -517,6 +522,156 @@ namespace
                   << aba_full_time / aba_vjp_time
                   << "x, max |aba_vjp - (full+matvec^T)| = " << std::scientific
                   << aba_vjp_max_difference << std::defaultfloat << '\n';
+
+        // crba_mvp_vjp()/crba_vjp() are the reverse-mode companions of crba_mvp()/
+        // crba_jvp() themselves (M(q)x and M(q)^-1 x), not of RNEA/ABA's own dense
+        // Jacobians -- no dense d M(q)/d q oracle exists in this library (the reason
+        // their own correctness tests use finite differences instead of a dense
+        // check; see crba_vjp.hpp). The fair "without crba_mvp_vjp/crba_vjp" baseline
+        // for q_bar is therefore central finite differences of crba_mvp()/crba_jvp()
+        // across every column of q (2 * nv calls); x_bar has a dense equivalent
+        // (crba()'s M / crba_derivatives()'s Minv, since x_bar = M(q)^T . y_bar =
+        // M(q) . y_bar by symmetry, and likewise for M^-1).
+        const T eps = articulus::math::constants<T>::finite_difference_step;
+        articulus::JvpWorkspace<T> fd_jvp(model);
+        std::vector<T> dq_unit(static_cast<std::size_t>(nv), T(0));
+        std::vector<T> q_plus(static_cast<std::size_t>(model.nq()));
+        std::vector<T> q_minus(static_cast<std::size_t>(model.nq()));
+
+        std::vector<T> x_mvp(static_cast<std::size_t>(nv));
+        std::vector<T> y_bar_mvp(static_cast<std::size_t>(nv));
+        for (int i = 0; i < nv; ++i) {
+            x_mvp[static_cast<std::size_t>(i)] = static_cast<T>(uniform(rng));
+            y_bar_mvp[static_cast<std::size_t>(i)] = static_cast<T>(uniform(rng));
+        }
+        std::vector<T> y_mvp(static_cast<std::size_t>(nv));
+        std::vector<T> q_bar_mvp(static_cast<std::size_t>(nv));
+        std::vector<T> x_bar_mvp(static_cast<std::size_t>(nv));
+        const double crba_mvp_vjp_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::crba_mvp_vjp(model, workspace, vjp, q.data(), x_mvp.data(),
+                    y_bar_mvp.data(), y_mvp.data(), q_bar_mvp.data(), x_bar_mvp.data());
+                return static_cast<double>(q_bar_mvp.empty() ? T(0) : q_bar_mvp[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(q_bar_mvp);
+        articulus::benchmarks::print_result(
+            "CPU", 1, "compute", "CRBA-mvp-vjp", crba_mvp_vjp_time, checksum);
+
+        std::vector<T> x_bar_mvp_full(static_cast<std::size_t>(nv));
+        std::vector<T> q_bar_mvp_full(static_cast<std::size_t>(nv));
+        std::vector<T> Mx_plus(static_cast<std::size_t>(nv));
+        std::vector<T> Mx_minus(static_cast<std::size_t>(nv));
+        const double crba_mvp_vjp_full_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::crba(model, workspace, q.data(), M.data());
+                simd_matvec(M.data(), y_bar_mvp.data(), x_bar_mvp_full.data(), nv);
+                for (int i = 0; i < nv; ++i) {
+                    dq_unit[static_cast<std::size_t>(i)] = T(1);
+                    articulus::integrate(model, q.data(), dq_unit.data(), eps, q_plus.data());
+                    articulus::integrate(model, q.data(), dq_unit.data(), -eps, q_minus.data());
+                    articulus::crba_mvp(
+                        model, workspace, fd_jvp, q_plus.data(), x_mvp.data(), Mx_plus.data());
+                    articulus::crba_mvp(
+                        model, workspace, fd_jvp, q_minus.data(), x_mvp.data(), Mx_minus.data());
+                    T dot = T(0);
+                    for (int j = 0; j < nv; ++j) {
+                        dot += y_bar_mvp[static_cast<std::size_t>(j)]
+                            * (Mx_plus[static_cast<std::size_t>(j)]
+                                - Mx_minus[static_cast<std::size_t>(j)]);
+                    }
+                    q_bar_mvp_full[static_cast<std::size_t>(i)] = dot / (T(2) * eps);
+                    dq_unit[static_cast<std::size_t>(i)] = T(0);
+                }
+                return static_cast<double>(q_bar_mvp_full.empty() ? T(0) : q_bar_mvp_full[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(q_bar_mvp_full);
+        articulus::benchmarks::print_result(
+            "CPU", 1, "compute", "CRBA+FD(2nv)+matvec^T", crba_mvp_vjp_full_time, checksum);
+
+        double crba_mvp_vjp_max_difference = 0.0;
+        for (int i = 0; i < nv; ++i) {
+            const double difference
+                = std::max(std::abs(static_cast<double>(q_bar_mvp[static_cast<std::size_t>(i)])
+                               - static_cast<double>(q_bar_mvp_full[static_cast<std::size_t>(i)])),
+                    std::abs(static_cast<double>(x_bar_mvp[static_cast<std::size_t>(i)])
+                        - static_cast<double>(x_bar_mvp_full[static_cast<std::size_t>(i)])));
+            crba_mvp_vjp_max_difference = std::max(crba_mvp_vjp_max_difference, difference);
+        }
+        std::cout << "  speed-up (CRBA+FD(2nv)+matvec^T / crba_mvp_vjp) = " << std::fixed
+                  << std::setprecision(2) << crba_mvp_vjp_full_time / crba_mvp_vjp_time
+                  << "x, max |crba_mvp_vjp - (CRBA+FD(2nv)+matvec^T)| = " << std::scientific
+                  << crba_mvp_vjp_max_difference << std::defaultfloat << '\n';
+
+        // crba_vjp(): mirrors crba_mvp_vjp() above but for M(q)^-1 . x; x_bar's dense
+        // equivalent is crba_derivatives()'s own Minv instead of crba()'s M, and the
+        // FD baseline for q_bar perturbs crba_jvp() instead of crba_mvp().
+        std::vector<T> x_jvp2(static_cast<std::size_t>(nv));
+        std::vector<T> z_bar(static_cast<std::size_t>(nv));
+        for (int i = 0; i < nv; ++i) {
+            x_jvp2[static_cast<std::size_t>(i)] = static_cast<T>(uniform(rng));
+            z_bar[static_cast<std::size_t>(i)] = static_cast<T>(uniform(rng));
+        }
+        std::vector<T> z_vjp(static_cast<std::size_t>(nv));
+        std::vector<T> qz_bar_vjp(static_cast<std::size_t>(nv));
+        std::vector<T> xz_bar_vjp(static_cast<std::size_t>(nv));
+        const double crba_vjp_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::crba_vjp(model, workspace, vjp, q.data(), x_jvp2.data(), z_bar.data(),
+                    z_vjp.data(), qz_bar_vjp.data(), xz_bar_vjp.data());
+                return static_cast<double>(qz_bar_vjp.empty() ? T(0) : qz_bar_vjp[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(qz_bar_vjp);
+        articulus::benchmarks::print_result(
+            "CPU", 1, "compute", "CRBA-vjp", crba_vjp_time, checksum);
+
+        std::vector<T> xz_bar_full(static_cast<std::size_t>(nv));
+        std::vector<T> qz_bar_full(static_cast<std::size_t>(nv));
+        std::vector<T> z_plus(static_cast<std::size_t>(nv));
+        std::vector<T> z_minus(static_cast<std::size_t>(nv));
+        const double crba_vjp_full_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::crba_derivatives(model, workspace, q.data(), Minv.data());
+                simd_matvec(Minv.data(), z_bar.data(), xz_bar_full.data(), nv);
+                for (int i = 0; i < nv; ++i) {
+                    dq_unit[static_cast<std::size_t>(i)] = T(1);
+                    articulus::integrate(model, q.data(), dq_unit.data(), eps, q_plus.data());
+                    articulus::integrate(model, q.data(), dq_unit.data(), -eps, q_minus.data());
+                    articulus::crba_jvp(
+                        model, workspace, fd_jvp, q_plus.data(), x_jvp2.data(), z_plus.data());
+                    articulus::crba_jvp(
+                        model, workspace, fd_jvp, q_minus.data(), x_jvp2.data(), z_minus.data());
+                    T dot = T(0);
+                    for (int j = 0; j < nv; ++j) {
+                        dot += z_bar[static_cast<std::size_t>(j)]
+                            * (z_plus[static_cast<std::size_t>(j)]
+                                - z_minus[static_cast<std::size_t>(j)]);
+                    }
+                    qz_bar_full[static_cast<std::size_t>(i)] = dot / (T(2) * eps);
+                    dq_unit[static_cast<std::size_t>(i)] = T(0);
+                }
+                return static_cast<double>(qz_bar_full.empty() ? T(0) : qz_bar_full[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = articulus::benchmarks::checksum_entries(qz_bar_full);
+        articulus::benchmarks::print_result(
+            "CPU", 1, "compute", "Minv+FD(2nv)+matvec^T", crba_vjp_full_time, checksum);
+
+        double crba_vjp_max_difference = 0.0;
+        for (int i = 0; i < nv; ++i) {
+            const double difference
+                = std::max(std::abs(static_cast<double>(qz_bar_vjp[static_cast<std::size_t>(i)])
+                               - static_cast<double>(qz_bar_full[static_cast<std::size_t>(i)])),
+                    std::abs(static_cast<double>(xz_bar_vjp[static_cast<std::size_t>(i)])
+                        - static_cast<double>(xz_bar_full[static_cast<std::size_t>(i)])));
+            crba_vjp_max_difference = std::max(crba_vjp_max_difference, difference);
+        }
+        std::cout << "  speed-up (Minv+FD(2nv)+matvec^T / crba_vjp) = " << std::fixed
+                  << std::setprecision(2) << crba_vjp_full_time / crba_vjp_time
+                  << "x, max |crba_vjp - (Minv+FD(2nv)+matvec^T)| = " << std::scientific
+                  << crba_vjp_max_difference << std::defaultfloat << '\n';
     }
 
     // Same four comparisons as benchmark_jvp() above, but batched: Width independent
@@ -820,6 +975,136 @@ namespace
                   << std::max(max_difference(tau_bar_vjp, tau_bar2_full),
                          std::max(max_difference(q_bar2_vjp, q_bar2_full),
                              max_difference(v_bar2_vjp, v_bar2_full)))
+                  << std::defaultfloat << '\n';
+
+        // crba_mvp_vjp()/crba_vjp(), batched: same FD-vs-dense-M comparison as
+        // benchmark_vjp()'s own crba_mvp_vjp/crba_vjp section, run for every robot.
+        const T eps = articulus::math::constants<T>::finite_difference_step;
+        std::vector<T> dq_unit(nv_count, T(0));
+        std::vector<T> q_plus(static_cast<std::size_t>(model.nq()) * robots);
+        std::vector<T> q_minus(static_cast<std::size_t>(model.nq()) * robots);
+
+        std::vector<T> x_mvp(nv_count), y_bar_mvp(nv_count);
+        for (std::size_t i = 0; i < nv_count; ++i) {
+            x_mvp[i] = static_cast<T>(uniform(rng));
+            y_bar_mvp[i] = static_cast<T>(uniform(rng));
+        }
+        std::vector<T> y_mvp(nv_count), q_bar_mvp(nv_count), x_bar_mvp(nv_count);
+        const double crba_mvp_vjp_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::crba_mvp_vjp(model, workspace, source.q.data(), x_mvp.data(),
+                    y_bar_mvp.data(), y_mvp.data(), q_bar_mvp.data(), x_bar_mvp.data());
+                return static_cast<double>(q_bar_mvp.empty() ? T(0) : q_bar_mvp[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = robot0(q_bar_mvp);
+        articulus::benchmarks::print_result(
+            "SIMD", robots, "compute", "CRBA-mvp-vjp", crba_mvp_vjp_time, checksum);
+
+        std::vector<T> x_bar_mvp_full(nv_count), q_bar_mvp_full(nv_count);
+        std::vector<T> Mx_plus(nv_count), Mx_minus(nv_count);
+        const double crba_mvp_vjp_full_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::crba(model, workspace, source.q.data(), M.data());
+                batched_matvec<T, Width>(
+                    M.data(), y_bar_mvp.data(), x_bar_mvp_full.data(), nv, robots);
+                for (int i = 0; i < nv; ++i) {
+                    for (int r = 0; r < robots; ++r) {
+                        dq_unit[static_cast<std::size_t>(i) * robots + r] = T(1);
+                    }
+                    articulus::simd::integrate(
+                        model, workspace, source.q.data(), dq_unit.data(), eps, q_plus.data());
+                    articulus::simd::integrate(
+                        model, workspace, source.q.data(), dq_unit.data(), -eps, q_minus.data());
+                    articulus::simd::crba_mvp(
+                        model, workspace, q_plus.data(), x_mvp.data(), Mx_plus.data());
+                    articulus::simd::crba_mvp(
+                        model, workspace, q_minus.data(), x_mvp.data(), Mx_minus.data());
+                    for (int r = 0; r < robots; ++r) {
+                        T dot = T(0);
+                        for (int j = 0; j < nv; ++j) {
+                            const std::size_t idx = static_cast<std::size_t>(j) * robots + r;
+                            dot += y_bar_mvp[idx] * (Mx_plus[idx] - Mx_minus[idx]);
+                        }
+                        q_bar_mvp_full[static_cast<std::size_t>(i) * robots + r]
+                            = dot / (T(2) * eps);
+                    }
+                    for (int r = 0; r < robots; ++r) {
+                        dq_unit[static_cast<std::size_t>(i) * robots + r] = T(0);
+                    }
+                }
+                return static_cast<double>(q_bar_mvp_full.empty() ? T(0) : q_bar_mvp_full[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = robot0(q_bar_mvp_full);
+        articulus::benchmarks::print_result(
+            "SIMD", robots, "compute", "CRBA+FD(2nv)+matvec^T", crba_mvp_vjp_full_time, checksum);
+        std::cout << "  speed-up (CRBA+FD(2nv)+matvec^T / crba_mvp_vjp) = " << std::fixed
+                  << std::setprecision(2) << crba_mvp_vjp_full_time / crba_mvp_vjp_time
+                  << "x, max |crba_mvp_vjp - (CRBA+FD(2nv)+matvec^T)| = " << std::scientific
+                  << std::max(max_difference(q_bar_mvp, q_bar_mvp_full),
+                         max_difference(x_bar_mvp, x_bar_mvp_full))
+                  << std::defaultfloat << '\n';
+
+        // crba_vjp(), batched: mirrors crba_mvp_vjp above but for M(q)^-1 . x.
+        std::vector<T> x_jvp2(nv_count), z_bar(nv_count);
+        for (std::size_t i = 0; i < nv_count; ++i) {
+            x_jvp2[i] = static_cast<T>(uniform(rng));
+            z_bar[i] = static_cast<T>(uniform(rng));
+        }
+        std::vector<T> z_vjp(nv_count), qz_bar_vjp(nv_count), xz_bar_vjp(nv_count);
+        const double crba_vjp_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::crba_vjp(model, workspace, source.q.data(), x_jvp2.data(),
+                    z_bar.data(), z_vjp.data(), qz_bar_vjp.data(), xz_bar_vjp.data());
+                return static_cast<double>(qz_bar_vjp.empty() ? T(0) : qz_bar_vjp[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = robot0(qz_bar_vjp);
+        articulus::benchmarks::print_result(
+            "SIMD", robots, "compute", "CRBA-vjp", crba_vjp_time, checksum);
+
+        std::vector<T> xz_bar_full(nv_count), qz_bar_full(nv_count);
+        std::vector<T> z_plus(nv_count), z_minus(nv_count);
+        const double crba_vjp_full_time = articulus::benchmarks::time_host(
+            [&] {
+                articulus::simd::crba_derivatives(model, workspace, source.q.data(), Minv.data());
+                batched_matvec<T, Width>(Minv.data(), z_bar.data(), xz_bar_full.data(), nv, robots);
+                for (int i = 0; i < nv; ++i) {
+                    for (int r = 0; r < robots; ++r) {
+                        dq_unit[static_cast<std::size_t>(i) * robots + r] = T(1);
+                    }
+                    articulus::simd::integrate(
+                        model, workspace, source.q.data(), dq_unit.data(), eps, q_plus.data());
+                    articulus::simd::integrate(
+                        model, workspace, source.q.data(), dq_unit.data(), -eps, q_minus.data());
+                    articulus::simd::crba_jvp(
+                        model, workspace, q_plus.data(), x_jvp2.data(), z_plus.data());
+                    articulus::simd::crba_jvp(
+                        model, workspace, q_minus.data(), x_jvp2.data(), z_minus.data());
+                    for (int r = 0; r < robots; ++r) {
+                        T dot = T(0);
+                        for (int j = 0; j < nv; ++j) {
+                            const std::size_t idx = static_cast<std::size_t>(j) * robots + r;
+                            dot += z_bar[idx] * (z_plus[idx] - z_minus[idx]);
+                        }
+                        qz_bar_full[static_cast<std::size_t>(i) * robots + r] = dot / (T(2) * eps);
+                    }
+                    for (int r = 0; r < robots; ++r) {
+                        dq_unit[static_cast<std::size_t>(i) * robots + r] = T(0);
+                    }
+                }
+                return static_cast<double>(qz_bar_full.empty() ? T(0) : qz_bar_full[0]);
+            },
+            options.warmup, options.iterations, checksum);
+        checksum = robot0(qz_bar_full);
+        articulus::benchmarks::print_result(
+            "SIMD", robots, "compute", "Minv+FD(2nv)+matvec^T", crba_vjp_full_time, checksum);
+        std::cout << "  speed-up (Minv+FD(2nv)+matvec^T / crba_vjp) = " << std::fixed
+                  << std::setprecision(2) << crba_vjp_full_time / crba_vjp_time
+                  << "x, max |crba_vjp - (Minv+FD(2nv)+matvec^T)| = " << std::scientific
+                  << std::max(max_difference(qz_bar_vjp, qz_bar_full),
+                         max_difference(xz_bar_vjp, xz_bar_full))
                   << std::defaultfloat << '\n';
     }
 
