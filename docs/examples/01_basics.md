@@ -1,4 +1,4 @@
-# 01 — basics
+# 01 — basics {#ex01}
 
 ## The big picture
 
@@ -63,10 +63,19 @@ forward_frame_kinematics(model, workspace, q.data(), body_poses.data(), frame_po
 > body; either output pointer may be `nullptr` if not needed. `model.frame_index(name)` looks up a
 > frame's integer index once, so the hot path never does a string lookup.
 
-With poses available, the three dynamics algorithms are run and cross-checked against each other —
-not against a reference library, against *each other*. `crba` gives the dense mass matrix; `rnea`
-called twice (once with the real acceleration, once at zero) separates the inertia term from
-everything else (gravity, Coriolis, centrifugal):
+Every dynamics call from here on evaluates or inverts one equation, the joint-space equations of
+motion:
+```math
+M(q)\dot v + h(q, v) = \tau,\qquad h(q,v) = C(q,v)v + g(q),
+```
+where $h$ bundles the velocity-dependent Coriolis/centrifugal terms and gravity, and $M(q)$ is the
+joint-space mass matrix. `rnea(q, v, a)` evaluates the left-hand side at a *given* acceleration — it
+returns $M(q)a + h(q,v)$ — which is affine in `a`, so calling it once with the real `a` and once with
+`a = 0` cleanly separates $M(q)a$ from $h(q,v)$ without needing `M` itself. With poses available, the
+three dynamics algorithms are run and cross-checked against each other — not against a reference
+library, against *each other*. `crba` gives the dense mass matrix $M(q)$ directly; `rnea` called
+twice (once with the real acceleration, once at zero) separates the inertia term from everything else
+(gravity, Coriolis, centrifugal):
 
 ```cpp
 Vec M(nv * nv), Minv(nv * nv), bias(nv), rebuilt(nv), a_forward(nv);
@@ -88,8 +97,11 @@ rnea(model, workspace, q.data(), v.data(), zero.data(), bias.data());   // gravi
 > with the real `a`, once with zero) cleanly separates `M @ a` from everything else.
 
 `tau` is rebuilt from `M @ a + bias` and compared against the `tau` RNEA returned directly for the
-real `a` — two unrelated code paths that must produce the same number. Then `aba` is checked as the
-exact inverse of `rnea`: feeding its own output `tau` back in must reproduce the original `a`:
+real `a` — two unrelated code paths that must produce the same number. Solving the equation of
+motion above for the acceleration gives $\dot v = M(q)^{-1}(\tau - h(q,v))$ — that is exactly what
+`aba` computes, via an $O(N_b)$ recursion that never forms $M(q)^{-1}$ explicitly, rather than by
+building `M`/`Minv` and multiplying. So `aba` is checked as the exact inverse of `rnea`: feeding its
+own output `tau` back in must reproduce the original `a`:
 
 ```cpp
 aba(model, workspace, q.data(), v.data(), tau.data(), a_forward.data());
@@ -102,9 +114,11 @@ aba(model, workspace, q.data(), v.data(), tau.data(), a_forward.data());
 `crba`'s `M` and `crba_derivatives`'s `Minv` get one more cross-check, `M @ Minv = I` (not shown here
 — see the source), closing the loop between the two independent recursions.
 
-Next, the frame Jacobian — the linear map from joint velocities to a frame's spatial velocity — is
-checked against a finite difference of the kinematics themselves, which is a check that needs no
-dynamics at all, only `integrate` and `forward_frame_kinematics` again:
+Next, a different equation entirely — pure kinematics, no mass or force anywhere. A frame's spatial
+velocity is *linear* in the joint velocity, $\dot x = J(q)v$, which is both the definition of the
+Jacobian and the thing the next check verifies by computing $\dot x$ two unrelated ways: once as
+`J @ v`, and once as a finite difference of the kinematics themselves (`integrate` and
+`forward_frame_kinematics` again, no dynamics involved):
 
 ```cpp
 Vec J(6 * nv), Jdot(6 * nv);
@@ -128,9 +142,14 @@ forward_frame_kinematics(model, other, q_minus.data(), no_bodies, fm.data());
 > to perturb a configuration; plain `q + h*v` is wrong whenever a joint's `nq != nv` (the floating
 > base here).
 
-`J @ v` is compared to the central difference `(fp - fm) / (2h)` of the frame's world position. The
-Jacobian *time derivative* is checked one level up, the same way, against a finite difference of
-`frame_jacobian` itself rather than of the kinematics:
+`J @ v` is compared to the central difference `(fp - fm) / (2h)` of the frame's world position.
+Differentiating $\dot x = J(q)v$ once more in time gives the frame's spatial *acceleration*,
+$\ddot x = J(q)\dot v + \dot J(q,v)v$ — a second term, $\dot J v$, that has no counterpart in the
+velocity equation and exists only because $J$ itself changes as the tree moves ($x$ is an ordinary
+Euclidean quantity, so $\ddot x$ is a literal second time derivative here; $\dot v$, not $\ddot q$, is
+the generalized acceleration, since `q` itself only admits a well-defined second time derivative when
+every joint's `nq == nv`). That $\dot J$ is checked one level up from the velocity check, the same
+finite-difference idea applied to `frame_jacobian` itself rather than to the kinematics:
 
 ```cpp
 frame_jacobian_time_derivative(model, workspace, q.data(), v.data(), frame, Jdot.data(),

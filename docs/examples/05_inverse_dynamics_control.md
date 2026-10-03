@@ -1,4 +1,4 @@
-# 05 — inverse_dynamics_control
+# 05 — inverse_dynamics_control {#ex05}
 
 ## The big picture
 
@@ -23,11 +23,20 @@ const auto a_ref = [&](double t, int i) {
 };
 ```
 
-The inverse-dynamics law has two steps: an ordinary PD computes a *desired acceleration*, then RNEA
-turns "this is the acceleration I want" into "this is the torque that produces it, given the actual
-current dynamics." Because RNEA's model of gravity, Coriolis forces, and inertia coupling between
-joints is exact (for the part of the dynamics it knows about), every joint ends up behaving like the
-same clean, decoupled second-order system regardless of the arm's pose:
+The plant obeys $M(q)\dot v + h(q,v) = \tau$ (acceleration here is $\dot v$, the derivative of the
+generalized velocity `v`, which is what `a_ref`/`a_cmd` are in the code below — not literally
+$\ddot q$, since `q` alone doesn't admit a well-defined second time derivative on every joint type).
+If `rnea`'s model of $M$ and $h$ is exact and the commanded torque is exactly
+$\tau = \mathrm{RNEA}(q,v,a_{\mathrm{cmd}}) = M(q)a_{\mathrm{cmd}} + h(q,v)$, substituting back into
+the plant equation and cancelling $M(q)$ (invertible) gives $\dot v = a_{\mathrm{cmd}}$ *exactly*,
+regardless of pose — the nonlinear, coupled dynamics disappear completely from the closed loop.
+Choosing $a_{\mathrm{cmd}} = a_{\mathrm{ref}} + k_p e + k_d \dot e$ (code: `a_cmd = a_ref + kp*e +
+kd*ed`) then turns $\dot v = a_{\mathrm{cmd}}$ into a linear, decoupled error equation
+$\ddot e + k_d\dot e + k_p e = 0$ per joint — critically damped (no overshoot, fastest non-oscillating
+return to zero error) exactly when $k_d = 2\sqrt{k_p}$, which is why the code below derives `kd` from
+`kp` that way rather than taking it as an independent parameter. So the law has two steps: an
+ordinary PD computes the desired acceleration $a_{\mathrm{cmd}}$, then RNEA turns "this is the
+acceleration I want" into "this is the torque that produces it, given the actual current dynamics":
 
 ```cpp
 for (int i = 0; i < nv; ++i) {

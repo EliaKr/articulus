@@ -1,4 +1,4 @@
-# 06 — gravity_compensation
+# 06 — gravity_compensation {#ex06}
 
 ## The big picture
 
@@ -37,9 +37,10 @@ if (t < hold_end) {
 ```
 
 **Push**: a velocity kick on the first three joints, then pure joint viscous damping *on top of*
-gravity compensation — nothing drives the arm toward any particular pose, so it should simply coast
-to a stop wherever the damping leaves it, the same damping-only idea as example 02 but now riding on
-top of a gravity-compensated arm instead of a bare one:
+gravity compensation. Substituting $\tau = g(q) - cv$ into $M(q)\dot v + h(q,v) = \tau$ and using
+$h(q,v) = C(q,v)v + g(q)$ cancels $g(q)$ from both sides, leaving $M(q)\dot v + C(q,v)v = -cv$ — the
+same damped, gravity-free dynamics as example 02's pendulum, just now embedded in a full arm with no
+particular pose driving it. So it should simply coast to a stop wherever the damping leaves it:
 
 ```cpp
 if (!pushed) {
@@ -69,6 +70,12 @@ for (int i = 0; i < nv; ++i) {
 > reconstructs `q2`; here it plays the role of `q_target - q` in an ordinary PD law, generalized to
 > work on any manifold joint. All three phases feed their resulting `tau` into the same unchanged
 > `step_dynamics` call from example 02's walkthrough.
+
+Substituting this `tau` the same way as above leaves $M(q)\dot v + C(q,v)v = k_pe - k_dv$ — unlike
+example 05's inverse-dynamics law, $M(q)$ is never cancelled here (only gravity is), so the closed
+loop is *not* the clean decoupled $\ddot e + k_d\dot e + k_pe = 0$ example 05 achieves; it only
+behaves approximately like one, close to the target and at low speed where $C(q,v)v$ stays small.
+That gap between the two control architectures is exactly what example 05 exists to make explicit.
 
 ## Options
 

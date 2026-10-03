@@ -1,4 +1,4 @@
-# 02 — fixed_base_simulation
+# 02 — fixed_base_simulation {#ex02}
 
 ## The big picture
 
@@ -25,7 +25,13 @@ q[3] += 0.4;
 > **`neutral(model, q)`** — fills `q` with the model's reference configuration (every joint at its
 > zero/identity position); a plain starting point to offset from.
 
-The energy function is called at `t = 0`, then again at the end, so it needs to recompute both terms
+The equation of motion being integrated is $M(q)\dot v + h(q,v) = \tau$, with $\tau$ set below to
+pure joint damping. Multiplying both sides by $v^\mathsf{T}$ and using the standard identity
+$v^\mathsf{T}(M(q)\dot v + h(q,v)) = \frac{d}{dt}\big(\tfrac12 v^\mathsf{T}M(q)v + V(q)\big)$ (kinetic
+plus potential energy — the Coriolis/centrifugal part of $h$ does no net work, by construction) gives
+$\dot E = v^\mathsf{T}\tau$: the mechanical energy's rate of change is exactly the power the
+generalized force delivers. That is the one identity this whole example checks numerically. The
+energy function is called at `t = 0`, then again at the end, so it needs to recompute both terms
 from whatever `(q, v)` happen to be at the time — nothing is cached between calls:
 
 ```cpp
@@ -49,9 +55,11 @@ const auto energy = [&] {
 > since velocity/acceleration aren't needed for potential energy); `model.gravity()` points down, so
 > `-mass * gravity.dot(com)` works out to $+mgh$ with the usual sign convention.
 
-The control law is pure joint viscous damping — nothing else acts on the arm, which is exactly what
-makes the energy balance a clean check (every joule lost has one explicit, analytically-tracked
-cause):
+The control law is pure joint viscous damping, $\tau = -c v$ — nothing else acts on the arm, which
+is exactly what makes the energy balance a clean check. Substituting into $\dot E = v^\mathsf{T}\tau$
+gives $\dot E = -c\,v^\mathsf{T}v \le 0$: the energy is monotonically non-increasing, and its exact
+rate of loss is the same quantity accumulated on the right below, so integrating $-\dot E$ over the
+run should reproduce `dissipated` to within the integrator's own error:
 
 ```cpp
 for (int i = 0; i < nv; ++i) {
@@ -60,8 +68,9 @@ for (int i = 0; i < nv; ++i) {
 }
 ```
 
-`dissipated` accumulates the energy the damping removes in the same loop that applies it, rather
-than being inferred from the trajectory afterward. The one physics call per step is
+`dissipated` accumulates $c\,v^\mathsf{T}v\,dt$ — a forward-Euler approximation of $\int -\dot E\,dt$
+— in the same loop that applies the torque, rather than being inferred from the trajectory
+afterward. The one physics call per step is
 `step_dynamics`, an example-local helper (not part of the library) that bundles the whole
 semi-implicit Euler update:
 
@@ -84,10 +93,12 @@ inline void step_dynamics(const Model<double>& model, Workspace<double>& workspa
 > updated* `v` — this ordering is what keeps the scheme's energy drift bounded rather than growing
 > without limit, unlike the plain (explicit) Euler ordering.
 
-The quantity worth looking at afterward is `energy(T) + dissipated - energy(0)`: what's left plus
-what the damping removed should equal what you started with. Semi-implicit Euler doesn't conserve
-energy exactly (it has a known first-order drift), which is why this check uses a tolerance rather
-than requiring an exact match.
+The quantity worth looking at afterward is `energy(T) + dissipated - energy(0)`: by the power-balance
+identity above, this should be zero in continuous time — what's left plus what the damping removed
+should equal what you started with. Semi-implicit Euler doesn't satisfy $\dot E = v^\mathsf{T}\tau$
+exactly at any finite `dt` (it has a known first-order energy-drift error, the price of being an
+explicit, symplectic-like scheme rather than an implicit one), which is why this check uses a
+tolerance rather than requiring an exact match.
 
 ## Options
 

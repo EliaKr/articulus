@@ -1,4 +1,4 @@
-# 14 — cotangents_vjp
+# 14 — cotangents_vjp {#ex14}
 
 ## The big picture
 
@@ -18,7 +18,7 @@ for these two functions, now shown directly in example code.
 ## Walkthrough
 
 **`aba_vjp`**: a tracking loss, $L(q, v, \tau) = \tfrac12|\mathrm{ABA}(q,v,\tau) - \dot v_{\mathrm{target}}|^2$
-(a "come to rest" objective, target zero). The cotangent seed is $\partial L/\partial\ddot q$,
+(a "come to rest" objective, target zero). The cotangent seed is $\partial L/\partial\dot v$,
 computed by hand since `L`'s only output-side dependence is through `qddot`:
 
 ```cpp
@@ -82,10 +82,15 @@ Same finite-difference check as above, this time perturbing `(q, v, a)` and comp
 
 **`crba_mvp_vjp`/`crba_vjp`**: for `y = M(q) @ x`, there's no scalar loss to differentiate — `y` is
 a vector, not a number — so instead of a loss gradient check, the adjoint identity itself is
-verified directly: for *any* cotangent $\bar y$ and *any* tangent $(\delta q,\delta x)$,
-$\bar y\cdot\delta y=\bar q\cdot\delta q+\bar x\cdot\delta x$ must hold, where $\delta y$ is how `y`
-actually changes along $(\delta q,\delta x)$ — obtained here from a central finite difference of
-the same dense-`M`-plus-matvec computation examples 12/13 already used:
+verified directly. A VJP's defining property, for any map $y=f(q,x)$ with Jacobian
+$J=[\partial y/\partial q\ \ \partial y/\partial x]$, is that it returns $(\bar q,\bar x)=J^\mathsf{T}\bar y$;
+substituting $\delta y = J(\delta q,\delta x)$ (the first-order Taylor expansion) into
+$\bar y\cdot\delta y$ and using $\bar y^\mathsf{T}J=(J^\mathsf{T}\bar y)^\mathsf{T}$ gives
+$\bar y\cdot\delta y = \bar q\cdot\delta q+\bar x\cdot\delta x$ for *every* $(\delta q,\delta x)$ —
+not an approximation, an algebraic identity that must hold exactly. That is what's checked below,
+with $\delta y$ obtained from a central finite difference of the same dense-`M`-plus-matvec
+computation examples 12/13 already used, rather than from $J(\delta q,\delta x)$ directly, since no
+dense $J$ is ever formed:
 
 ```cpp
 Vec y(nv), q_bar3(nv), x_bar3(nv);

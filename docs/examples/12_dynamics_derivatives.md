@@ -1,4 +1,4 @@
-# 12 — dynamics_derivatives
+# 12 — dynamics_derivatives {#ex12}
 
 ## The big picture
 
@@ -43,9 +43,13 @@ rnea_derivatives(model, workspace, derivatives, q.data(), zero.data(), zero.data
 > `DerivativeWorkspace` scratch object, constructed once and reused like `Workspace`. Only `dtau_dq`
 > is used here (at `v=0`, `dtau_dv` isn't needed for this particular equilibrium condition).
 
-`dtau_dq` is square but not symmetric, so the Newton step is formed as the square Gauss-Newton
-normal equations $(J^\mathsf{T}J+\lambda^2 I)\,\delta = J^\mathsf{T}r$ — for invertible $J$ this
-$\delta$ is exactly $J^{-1}r$, the plain Newton step, obtained using only a symmetric-positive-definite
+This is Newton's method for the root-finding problem $g(q)-\tau_{\mathrm{cmd}}=0$: linearizing
+$g(q+\delta)\approx g(q) + J\delta$ with $J=$ `dtau_dq` (the tangent-space differential, which is
+exactly why the step below is applied with `integrate` rather than plain addition), the step that
+would zero the linearized residual solves $J\delta = r$, $r=\tau_{\mathrm{cmd}}-g(q)$. `dtau_dq` is
+square but not symmetric, so that system is instead formed as the square Gauss-Newton normal
+equations $(J^\mathsf{T}J+\lambda^2 I)\,\delta = J^\mathsf{T}r$ — for invertible $J$ this $\delta$ is
+exactly $J^{-1}r$, the plain Newton step, obtained using only a symmetric-positive-definite
 solve rather than a general linear solve the library doesn't provide:
 
 ```cpp
@@ -80,8 +84,8 @@ aba_derivatives(model, workspace, derivatives, q.data(), zero.data(), tau_cmd.da
 ```
 
 > **`aba_derivatives(model, workspace, derivatives, q, v, tau, ddq_dq, ddq_dv, ddq_dtau, [a])`** —
-> $\partial\ddot q/\partial q$, $\partial\ddot q/\partial v$, and $\partial\ddot q/\partial\tau =
-> M(q)^{-1}$ for the acceleration `aba` would produce at this state, all from one fused traversal
+> $\partial\dot v/\partial q$, $\partial\dot v/\partial v$, and $\partial\dot v/\partial\tau = M(q)^{-1}$
+> for the acceleration `aba` would produce at this state, all from one fused traversal
 > (calling `aba`, `rnea_derivatives`, and `crba_derivatives` separately would repeat the underlying
 > kinematics and articulated-body pass); the optional trailing `a` pointer returns that primal
 > acceleration too, at no extra cost.

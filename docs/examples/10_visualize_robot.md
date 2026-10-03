@@ -1,4 +1,4 @@
-# 10 — visualize_robot
+# 10 — visualize_robot {#ex10}
 
 ## The big picture
 
@@ -9,9 +9,15 @@ dynamics here at all — just kinematics and the viewer.
 
 ## Walkthrough
 
-Velocity, not position, is written every frame; `integrate` applies it to `q`, staying valid for any
-joint type (a plain `q[i] += v[i] * dt` would silently denormalize a quaternion joint on a floating
-base):
+`q` lives on a manifold, not a vector space — concretely, a quaternion joint's four numbers are
+constrained to unit norm, so `q` doesn't admit plain addition the way `v` (a genuine tangent vector)
+does. `integrate(q, v, dt)` is the manifold's retraction: for a revolute/prismatic joint it reduces
+to ordinary $q+v\,dt$, but for a quaternion joint it means $q\leftarrow q\otimes\exp(\tfrac12 v\,dt)$
+(quaternion multiplication by the exponential of the angular velocity) — a step that stays exactly on
+the unit sphere by construction, rather than one that drifts off it and needs renormalizing
+afterward. Velocity, not position, is written every frame; `integrate` applies it to `q`, staying
+valid for any joint type (a plain `q[i] += v[i] * dt` would silently denormalize a quaternion joint
+on a floating base):
 
 ```cpp
 for (int i = 0; i < nv; ++i) {

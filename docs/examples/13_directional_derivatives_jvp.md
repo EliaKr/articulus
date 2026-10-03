@@ -1,4 +1,4 @@
-# 13 — directional_derivatives_jvp
+# 13 — directional_derivatives_jvp {#ex13}
 
 ## The big picture
 
@@ -11,6 +11,15 @@ for `aba_jvp`, and the input vector for `crba_jvp` again. A floating base is use
 specifically to prove the tangent-length convention holds even when `nq != nv`.
 
 ## Walkthrough
+
+Formally, a JVP evaluates the directional derivative of a map $f$ at $x$ along a direction
+$\delta x$:
+```math
+\mathrm df(x)[\delta x] = \left.\frac{d}{d\varepsilon}\right|_{\varepsilon=0} f(x+\varepsilon\,\delta x) = Jf(x)\,\delta x,
+```
+computed without ever forming the Jacobian $Jf$ — only the (cheap) one-sided limit along one
+direction. The four functions below are four different $f$'s sharing this one definition, all fed
+the same random $\delta x = (dq, dv, dx)$:
 
 ```cpp
 Vec q(nq), v(nv), a(nv), dq(nv), dv(nv), dx(nv);

@@ -1,4 +1,4 @@
-# 07 — floating_base_control
+# 07 — floating_base_control {#ex07}
 
 ## The big picture
 
@@ -50,8 +50,15 @@ const auto a_ref = [&](double t) {
 > manifold" that works for `v_ref` here and, one level up, for `a_ref` from `v_ref` the same way,
 > without ever needing a joint-type-specific derivative formula.
 
-One error vector, one RNEA call, over every coordinate including the six base ones — there is
-nothing distinguishing the base from a leg joint as far as this call is concerned:
+The same closed-loop derivation from example 05 applies unchanged here, just with $v$, $\tau$, and
+the generalized acceleration $\dot v$ now spanning all `nv` coordinates — six base ones plus the
+legs. Choosing $a_{\mathrm{cmd}} = a_{\mathrm{ref}} + k_pe + k_d\dot e$ and commanding
+$\tau = \mathrm{RNEA}(q,v,a_{\mathrm{cmd}}) = M(q)a_{\mathrm{cmd}} + h(q,v)$ gives
+$\dot v = a_{\mathrm{cmd}}$ exactly (an ideal model), decoupling *every* coordinate's error dynamics
+into $\ddot e+k_d\dot e+k_pe=0$ — including the six base ones, as if the base had its own six-axis
+actuator, which is the fiction this example runs with. One error vector, one RNEA call, over every
+coordinate including the six base ones — there is nothing distinguishing the base from a leg joint as
+far as this call is concerned:
 
 ```cpp
 difference(model, q.data(), qr.data(), e.data());   // [rotation error; position error; leg errors]

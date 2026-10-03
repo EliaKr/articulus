@@ -1,4 +1,4 @@
-# 04 — inverse_kinematics
+# 04 — inverse_kinematics {#ex04}
 
 ## The big picture
 
@@ -44,9 +44,16 @@ const auto entry = [&](int row, int column) { return J[6 * column + first_row + 
 > iteration already made, rather than recomputing them; the overload that does take `q` would redo
 > that work.
 
-The damped least-squares (Levenberg-Marquardt) step solves a `rows × rows` system — `rows` is 3 or 6,
-not `nv` — because on most robots there are more joints than error dimensions, so solving in the
-smaller space and mapping back is both cheaper and well-posed near a singularity:
+Linearizing the pose error around the current `q`, a step $\delta q$ changes it by
+$e(q+\delta q)\approx e(q) - J(q)\,\delta q$ — so driving the error to zero in one Newton step means
+solving $J\,\delta q = e$ for $\delta q$. With more joints than error rows (`nv > rows` on most
+robots), this is underdetermined; among all solutions, the minimum-norm one is
+$\delta q = J^\mathsf{T}(JJ^\mathsf{T})^{-1}e$ (the Moore-Penrose pseudoinverse for a wide $J$), and
+adding $\lambda^2 I$ before inverting is the Levenberg-Marquardt damping that keeps the solve
+well-posed as $J$ loses rank near a singularity, at the cost of no longer hitting the target in
+exactly one step. The code solves the `rows × rows` system $(JJ^\mathsf{T}+\lambda^2I)y=e$ for $y$
+first, then recovers $\delta q = J^\mathsf{T}y$ — cheaper than forming or inverting anything
+`nv × nv`, and well-posed near a singularity by the same damping argument:
 
 ```cpp
 std::vector<double> A(rows * rows, 0.0);
@@ -68,9 +75,9 @@ for (int k = 0; k < nv; ++k) {
 ```
 
 > **`solve_spd(A, b)`** (example helper, `common.hpp`, not part of the library) — a Cholesky solve of
-> a symmetric positive-definite system; `A = J Jᵀ + λ²I` is SPD by construction, which is what makes
-> this cheap solve valid. `dq = Jᵀy` is then `Jᵀ(JJᵀ+λ²I)⁻¹e`, the minimum-norm solution of the
-> underdetermined `J dq = e` — the standard Levenberg-Marquardt damped step.
+> a symmetric positive-definite system; `A = J Jᵀ + λ²I` is SPD by construction (any `J Jᵀ` is
+> positive semi-definite, and `λ²I` with `λ > 0` makes it strictly positive-definite), which is what
+> makes this cheap solve valid in place of a general linear solve the library doesn't provide.
 
 The step is bounded (a far target would otherwise overshoot the linearization this is all based on),
 then applied with `integrate` — never `q += dq` — and joint limits are clamped coordinate-wise:

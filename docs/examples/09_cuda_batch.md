@@ -1,4 +1,4 @@
-# 09 — cuda_batch
+# 09 — cuda_batch {#ex09}
 
 ## The big picture
 
@@ -54,8 +54,10 @@ batch.download_jacobian(J);
 > `download_jacobian`** copy results device-to-host — but only correctly if a synchronization
 > happened first, which `wait()` (a thin wrapper over `cudaDeviceSynchronize`) provides here.
 
-The same `ABA(RNEA(a)) = a` round trip as examples 01/08, now reading the `tau` that `cuda::rnea`
-left resident on the device without any host involvement in between:
+The same $\mathrm{ABA}(q,v,\mathrm{RNEA}(q,v,a)) = a$ identity as examples 01/08 — again, nothing
+about the identity itself depends on where the arithmetic runs, only on $M(q)^{-1}$ and $M(q)$ truly
+being inverse operations — now reading the `tau` that `cuda::rnea` left resident on the device
+without any host involvement in between:
 
 ```cpp
 cuda::aba(device_model, batch);     // reads the device's q, v and the tau RNEA just left there

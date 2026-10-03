@@ -1,4 +1,4 @@
-# 11 — multi_robot_viewer
+# 11 — multi_robot_viewer {#ex11}
 
 ## The big picture
 
@@ -31,9 +31,11 @@ scene.objects.push_back({ "box", box_pose, { box } });
 > **`load_urdf_visual_geometry(urdf_path, model)`** — parses the URDF's visual meshes into the
 > viewer's geometry format, matched up with the already-loaded `model`'s body indices.
 
-Each robot gets its own velocity profile and its own `integrate` call, with its own joint-limit
-clamping — they do not share a workspace or a configuration, which is what makes it safe to animate
-two structurally different robots (a floating-base quadruped and a fixed-base arm) in the same loop:
+Each robot gets its own velocity profile and its own `integrate` call — two independent applications
+of the same manifold retraction example 10 describes, each advancing its own `q` on its own model's
+manifold with its own joint-limit clamping. They do not share a workspace or a configuration, which
+is what makes it safe to animate two structurally different robots (a floating-base quadruped and a
+fixed-base arm) in the same loop — nothing about one robot's retraction depends on the other's:
 
 ```cpp
 for (int i = 0; i < moving.model.nv(); ++i) {
