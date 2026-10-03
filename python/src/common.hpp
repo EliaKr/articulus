@@ -3,6 +3,8 @@
 // Shared helpers of the nanobind bindings: model wrapper, array conversions and output handling.
 
 #include <articulus/algorithm/derivative_workspace.hpp>
+#include <articulus/algorithm/jvp_workspace.hpp>
+#include <articulus/algorithm/vjp_workspace.hpp>
 #include <articulus/articulus.hpp>
 
 #include <nanobind/nanobind.h>
@@ -81,6 +83,8 @@ namespace articulus_py
         articulus::Model<T> model;
         std::unique_ptr<articulus::Workspace<T>> workspace;
         std::unique_ptr<articulus::DerivativeWorkspace<T>> derivatives;
+        std::unique_ptr<articulus::JvpWorkspace<T>> jvp;
+        std::unique_ptr<articulus::VjpWorkspace<T>> vjp;
 
         PyModel() = default;
         explicit PyModel(articulus::Model<T> value) : model(std::move(value)) { }
@@ -91,6 +95,8 @@ namespace articulus_py
         {
             workspace.reset();
             derivatives.reset();
+            jvp.reset();
+            vjp.reset();
         }
 
         articulus::Workspace<T>& default_workspace()
@@ -108,6 +114,22 @@ namespace articulus_py
             }
             return *derivatives;
         }
+
+        articulus::JvpWorkspace<T>& default_jvp()
+        {
+            if (!jvp) {
+                jvp = std::make_unique<articulus::JvpWorkspace<T>>(model);
+            }
+            return *jvp;
+        }
+
+        articulus::VjpWorkspace<T>& default_vjp()
+        {
+            if (!vjp) {
+                vjp = std::make_unique<articulus::VjpWorkspace<T>>(model);
+            }
+            return *vjp;
+        }
     };
 
     // The Python `Workspace`: scratch for one model, for callers that need their own (one per
@@ -116,7 +138,10 @@ namespace articulus_py
     {
         articulus::Workspace<T> workspace;
         articulus::DerivativeWorkspace<T> derivatives;
-        explicit PyWorkspace(PyModel<T>& model) : workspace(model.model), derivatives(model.model)
+        articulus::JvpWorkspace<T> jvp;
+        articulus::VjpWorkspace<T> vjp;
+        explicit PyWorkspace(PyModel<T>& model) :
+            workspace(model.model), derivatives(model.model), jvp(model.model), vjp(model.model)
         { }
         PyWorkspace(const PyWorkspace&) = delete;
         PyWorkspace& operator=(const PyWorkspace&) = delete;
@@ -133,6 +158,18 @@ namespace articulus_py
         PyModel<T>& model, PyWorkspace<T>* workspace)
     {
         return workspace != nullptr ? workspace->derivatives : model.default_derivatives();
+    }
+
+    template <class T>
+    articulus::JvpWorkspace<T>& pick_jvp(PyModel<T>& model, PyWorkspace<T>* workspace)
+    {
+        return workspace != nullptr ? workspace->jvp : model.default_jvp();
+    }
+
+    template <class T>
+    articulus::VjpWorkspace<T>& pick_vjp(PyModel<T>& model, PyWorkspace<T>* workspace)
+    {
+        return workspace != nullptr ? workspace->vjp : model.default_vjp();
     }
 
     // Runs native code that touches no Python object. With `release_gil` the GIL is released around

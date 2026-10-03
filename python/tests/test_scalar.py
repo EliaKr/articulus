@@ -52,6 +52,60 @@ def test_derivatives_match_finite_differences(seed, floating, mimic):
 
 
 @pytest.mark.parametrize("seed,floating,mimic", TREES)
+def test_jvp_vjp_match_primals_and_adjoint_identity(seed, floating, mimic):
+    model = make_tree(seed, floating, mimic)
+    q, v, a = random_state(model, seed)
+    tau = arti.rnea(model, q, v, a)
+    rng = np.random.default_rng(seed + 1000)
+    dq, dv, da, dtau = [rng.uniform(-1, 1, model.nv) for _ in range(4)]
+
+    # rnea_jvp/aba_jvp: primal output matches the plain algorithm.
+    tau_jvp, dtau_jvp = arti.rnea_jvp(model, q, v, a, dq, dv, da)
+    np.testing.assert_allclose(tau_jvp, tau, atol=1e-10)
+    qddot_jvp, dqddot_jvp = arti.aba_jvp(model, q, v, tau, dq, dv, dtau)
+    np.testing.assert_allclose(qddot_jvp, arti.aba(model, q, v, tau), atol=1e-8)
+
+    # crba_mvp/crba_jvp: M(q) @ x and M(q)^-1 @ x without assembling the matrix.
+    mass = arti.crba(model, q)
+    minv = arti.crba_derivatives(model, q)
+    np.testing.assert_allclose(arti.crba_mvp(model, q, da), mass @ da, atol=1e-8)
+    np.testing.assert_allclose(arti.crba_jvp(model, q, dtau), minv @ dtau, atol=1e-8)
+
+    # rnea_vjp/aba_vjp: primal matches, and the adjoint identity holds exactly against
+    # the JVPs above (bar . d(output) == sum of bar . d(input) for every tangent direction).
+    tau_bar = rng.uniform(-1, 1, model.nv)
+    tau_vjp, q_bar, v_bar, a_bar = arti.rnea_vjp(model, q, v, a, tau_bar)
+    np.testing.assert_allclose(tau_vjp, tau, atol=1e-10)
+    lhs = tau_bar @ dtau_jvp
+    rhs = q_bar @ dq + v_bar @ dv + a_bar @ da
+    assert lhs == pytest.approx(rhs, abs=1e-8)
+
+    a_bar_in = rng.uniform(-1, 1, model.nv)
+    qddot_vjp, tau_bar2, q_bar2, v_bar2 = arti.aba_vjp(model, q, v, tau, a_bar_in)
+    np.testing.assert_allclose(qddot_vjp, arti.aba(model, q, v, tau), atol=1e-8)
+    lhs2 = a_bar_in @ dqddot_jvp
+    rhs2 = q_bar2 @ dq + v_bar2 @ dv + tau_bar2 @ dtau
+    assert lhs2 == pytest.approx(rhs2, abs=1e-8)
+
+    # crba_mvp_vjp/crba_vjp: primal matches crba_mvp/crba_jvp, and (since there is no dense
+    # dM(q)/dq oracle to contract against) the adjoint identity is checked against a finite
+    # difference of crba_mvp/crba_jvp themselves.
+    y_bar = rng.uniform(-1, 1, model.nv)
+    y, qb, xb = arti.crba_mvp_vjp(model, q, da, y_bar)
+    np.testing.assert_allclose(y, arti.crba_mvp(model, q, da), atol=1e-10)
+    h = 1e-6
+    dmx = (arti.crba_mvp(model, arti.integrate(model, q, dq, h), da + h * dtau)
+           - arti.crba_mvp(model, arti.integrate(model, q, dq, -h), da - h * dtau)) / (2 * h)
+    assert y_bar @ dmx == pytest.approx(qb @ dq + xb @ dtau, abs=1e-4)
+
+    z, qbz, xbz = arti.crba_vjp(model, q, da, y_bar)
+    np.testing.assert_allclose(z, arti.crba_jvp(model, q, da), atol=1e-10)
+    dz = (arti.crba_jvp(model, arti.integrate(model, q, dq, h), da + h * dtau)
+          - arti.crba_jvp(model, arti.integrate(model, q, dq, -h), da - h * dtau)) / (2 * h)
+    assert y_bar @ dz == pytest.approx(qbz @ dq + xbz @ dtau, abs=1e-4)
+
+
+@pytest.mark.parametrize("seed,floating,mimic", TREES)
 def test_kinematics_jacobians_and_com(seed, floating, mimic):
     model = make_tree(seed, floating, mimic)
     q, v, a = random_state(model, seed)

@@ -203,7 +203,73 @@ namespace articulus_py
                     },
                     "forces"_a, nb::kw_only(), "release_gil"_a = true,
                     "Body-local wrenches (moment, force) of shape (num_bodies, 6, batch).")
-                .def("clear_external_forces", [](B& b) { b.batch.clear_external_forces(); });
+                .def("clear_external_forces", [](B& b) { b.batch.clear_external_forces(); })
+                .def(
+                    "upload_tangents",
+                    [](B& b, const std::optional<In2<T>>& dq, const std::optional<In2<T>>& dv,
+                        const std::optional<In2<T>>& da, const std::optional<In2<T>>& dtau,
+                        bool release_gil) {
+                        run_native(b.mutex, release_gil, [&] {
+                            if (dq) {
+                                b.batch.upload_dq(
+                                    std::vector<T>(dq->data(), dq->data() + dq->size()));
+                            }
+                            if (dv) {
+                                b.batch.upload_dv(
+                                    std::vector<T>(dv->data(), dv->data() + dv->size()));
+                            }
+                            if (da) {
+                                b.batch.upload_da(
+                                    std::vector<T>(da->data(), da->data() + da->size()));
+                            }
+                            if (dtau) {
+                                b.batch.upload_dtau(
+                                    std::vector<T>(dtau->data(), dtau->data() + dtau->size()));
+                            }
+                        });
+                    },
+                    "dq"_a = none, "dv"_a = none, "da"_a = none, "dtau"_a = none, nb::kw_only(),
+                    "release_gil"_a = true,
+                    "Tangent directions for the JVP (forward-mode) calls below: dq/dv for "
+                    "rnea_jvp/aba_jvp; da is also crba_mvp's own x; dtau is also crba_jvp's own "
+                    "x. The others keep their last uploaded values.")
+                .def(
+                    "upload_external_force_tangents",
+                    [](B& b, const In3<T>& forces, bool release_gil) {
+                        run_native(b.mutex, release_gil, [&] {
+                            b.batch.upload_external_force_tangent(
+                                std::vector<T>(forces.data(), forces.data() + forces.size()));
+                        });
+                    },
+                    "forces"_a, nb::kw_only(), "release_gil"_a = true,
+                    "Tangent direction for the external wrenches, shape (num_bodies, 6, batch) "
+                    "(used by rnea_jvp/aba_jvp when external_forces are also uploaded).")
+                .def(
+                    "upload_cotangents",
+                    [](B& b, const std::optional<In2<T>>& tau_bar,
+                        const std::optional<In2<T>>& a_bar, const std::optional<In2<T>>& y_bar,
+                        bool release_gil) {
+                        run_native(b.mutex, release_gil, [&] {
+                            if (tau_bar) {
+                                b.batch.upload_tau_bar(std::vector<T>(
+                                    tau_bar->data(), tau_bar->data() + tau_bar->size()));
+                            }
+                            if (a_bar) {
+                                b.batch.upload_a_bar(
+                                    std::vector<T>(a_bar->data(), a_bar->data() + a_bar->size()));
+                            }
+                            if (y_bar) {
+                                b.batch.upload_crba_vjp_y_bar(
+                                    std::vector<T>(y_bar->data(), y_bar->data() + y_bar->size()));
+                            }
+                        });
+                    },
+                    "tau_bar"_a = none, "a_bar"_a = none, "y_bar"_a = none, nb::kw_only(),
+                    "release_gil"_a = true,
+                    "Cotangent inputs for the VJP (reverse-mode) calls below: tau_bar for "
+                    "rnea_vjp, a_bar for aba_vjp, y_bar for crba_mvp_vjp (cotangent on "
+                    "M(q) @ x) and crba_vjp (cotangent on M(q)^-1 @ x). The others keep their "
+                    "last uploaded values.");
 
             // ---- result fetchers: allocate (GIL), download (native, GIL released), wrap (GIL)
             // ---- Each raises RuntimeError if its result was not computed.
@@ -281,6 +347,30 @@ namespace articulus_py
                 return nb::make_tuple(row_major_batch(dq, b.nv(), b.nv(), b.robots()),
                     row_major_batch(dv, b.nv(), b.nv(), b.robots()));
             };
+            const auto fetch_rnea_jvp_dtau = [](B& b, bool release) {
+                Owned<T> d(b.nv() * b.robots());
+                run_native(b.mutex, release,
+                    [&] { b.batch.download(b.batch.rnea_jvp_dtau_device(), *d.storage); });
+                return rows_by_batch(d, b.nv(), b.robots());
+            };
+            const auto fetch_crba_mvp_Mx = [](B& b, bool release) {
+                Owned<T> d(b.nv() * b.robots());
+                run_native(b.mutex, release,
+                    [&] { b.batch.download(b.batch.crba_mvp_Mx_device(), *d.storage); });
+                return rows_by_batch(d, b.nv(), b.robots());
+            };
+            const auto fetch_aba_jvp_dqddot = [](B& b, bool release) {
+                Owned<T> d(b.nv() * b.robots());
+                run_native(b.mutex, release,
+                    [&] { b.batch.download(b.batch.aba_jvp_dqddot_device(), *d.storage); });
+                return rows_by_batch(d, b.nv(), b.robots());
+            };
+            const auto fetch_crba_jvp_Mx = [](B& b, bool release) {
+                Owned<T> d(b.nv() * b.robots());
+                run_native(b.mutex, release,
+                    [&] { b.batch.download(b.batch.crba_jvp_Mx_device(), *d.storage); });
+                return rows_by_batch(d, b.nv(), b.robots());
+            };
 
             // Downloads as methods of the batch (results kept on the device by download=False).
             const auto download_method = [&](const char* method, auto fetch, const char* doc) {
@@ -297,10 +387,18 @@ namespace articulus_py
             download_method("download_accelerations", fetch_acc,
                 "Accelerations of the last aba / aba_derivatives, (nv, batch).");
             download_method("download_mass_matrix", fetch_mass, "Mass matrices, (nv, nv, batch).");
-            download_method("download_crba_derivatives", fetch_minv,
-                "Inverse mass matrices, (nv, nv, batch).");
+            download_method(
+                "download_crba_derivatives", fetch_minv, "Inverse mass matrices, (nv, nv, batch).");
             download_method(
                 "download_rnea_derivatives", fetch_rnea_derivatives, "(dtau/dq, dtau/dv).");
+            download_method(
+                "download_rnea_jvp_dtau", fetch_rnea_jvp_dtau, "rnea_jvp's dtau, (nv, batch).");
+            download_method(
+                "download_crba_mvp", fetch_crba_mvp_Mx, "crba_mvp's M(q) @ x, (nv, batch).");
+            download_method(
+                "download_aba_jvp_dqddot", fetch_aba_jvp_dqddot, "aba_jvp's dqddot, (nv, batch).");
+            download_method(
+                "download_crba_jvp", fetch_crba_jvp_Mx, "crba_jvp's M(q)^-1 @ x, (nv, batch).");
             download_method(
                 "download_jacobian", fetch_jac, "The last body/frame Jacobian, (6, nv, batch).");
             download_method("download_jacobian_time_derivative", fetch_jdot,
@@ -362,9 +460,8 @@ namespace articulus_py
                 "crba", [](B& b) { cu::crba(b.model.device, b.batch); }, fetch_mass,
                 "Mass matrices, (nv, nv, batch).");
             simple(
-                "crba_derivatives",
-                [](B& b) { cu::crba_derivatives(b.model.device, b.batch); }, fetch_minv,
-                "Inverse mass matrices, (nv, nv, batch).");
+                "crba_derivatives", [](B& b) { cu::crba_derivatives(b.model.device, b.batch); },
+                fetch_minv, "Inverse mass matrices, (nv, nv, batch).");
             simple(
                 "rnea_derivatives", [](B& b) { cu::rnea_derivatives(b.model.device, b.batch); },
                 fetch_rnea_derivatives, "(dtau/dq, dtau/dv), each (nv, nv, batch).");
@@ -387,6 +484,135 @@ namespace articulus_py
                 },
                 "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true,
                 "(da/dq, da/dv, da/dtau, a): each matrix (nv, nv, batch), a (nv, batch).");
+
+            // ---- forward-mode (JVP) and reverse-mode (VJP) companions ----------------------
+            m.def(
+                "rnea_jvp",
+                [=](B& b, bool download, bool release) -> nb::object {
+                    launch(b, release, [&] { cu::rnea_jvp(b.model.device, b.batch); });
+                    if (!download) {
+                        return nb::none();
+                    }
+                    sync(b, release);
+                    return nb::make_tuple(fetch_tau(b, release), fetch_rnea_jvp_dtau(b, release));
+                },
+                "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true,
+                "Forward-mode (JVP) companion to rnea: (tau, dtau). Needs dq/dv/da uploaded via "
+                "upload_tangents (and optionally external_force_tangents); overwrites tau the "
+                "same way rnea() itself does.");
+            simple(
+                "crba_mvp", [](B& b) { cu::crba_mvp(b.model.device, b.batch); }, fetch_crba_mvp_Mx,
+                "M(q) @ x directly, without assembling M, (nv, batch). Needs x uploaded via "
+                "upload_tangents(da=...).");
+            m.def(
+                "aba_jvp",
+                [=](B& b, bool download, bool release) -> nb::object {
+                    launch(b, release, [&] { cu::aba_jvp(b.model.device, b.batch); });
+                    if (!download) {
+                        return nb::none();
+                    }
+                    sync(b, release);
+                    return nb::make_tuple(fetch_acc(b, release), fetch_aba_jvp_dqddot(b, release));
+                },
+                "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true,
+                "Forward-mode (JVP) companion to aba: (qddot, dqddot). Needs dq/dv/dtau "
+                "uploaded via upload_tangents; overwrites the accelerations the same way aba() "
+                "itself does.");
+            simple(
+                "crba_jvp", [](B& b) { cu::crba_jvp(b.model.device, b.batch); }, fetch_crba_jvp_Mx,
+                "M(q)^-1 @ x directly, without assembling the inverse mass matrix, (nv, batch). "
+                "Needs x uploaded via upload_tangents(dtau=...).");
+            m.def(
+                "rnea_vjp",
+                [=](B& b, bool download, bool release) -> nb::object {
+                    launch(b, release, [&] { cu::rnea_vjp(b.model.device, b.batch); });
+                    if (!download) {
+                        return nb::none();
+                    }
+                    sync(b, release);
+                    Owned<T> q_bar(b.nv() * b.robots()), v_bar(b.nv() * b.robots()),
+                        a_bar(b.nv() * b.robots());
+                    run_native(b.mutex, release, [&] {
+                        b.batch.download(b.batch.rnea_vjp_q_bar_device(), *q_bar.storage);
+                        b.batch.download(b.batch.rnea_vjp_v_bar_device(), *v_bar.storage);
+                        b.batch.download(b.batch.rnea_vjp_a_bar_device(), *a_bar.storage);
+                    });
+                    return nb::make_tuple(fetch_tau(b, release),
+                        rows_by_batch(q_bar, b.nv(), b.robots()),
+                        rows_by_batch(v_bar, b.nv(), b.robots()),
+                        rows_by_batch(a_bar, b.nv(), b.robots()));
+                },
+                "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true,
+                "Reverse-mode (VJP) companion to rnea: (tau, q_bar, v_bar, a_bar). Needs "
+                "tau_bar uploaded via upload_cotangents; overwrites tau the same way rnea() "
+                "itself does.");
+            m.def(
+                "aba_vjp",
+                [=](B& b, bool download, bool release) -> nb::object {
+                    launch(b, release, [&] { cu::aba_vjp(b.model.device, b.batch); });
+                    if (!download) {
+                        return nb::none();
+                    }
+                    sync(b, release);
+                    Owned<T> tau_bar(b.nv() * b.robots()), q_bar(b.nv() * b.robots()),
+                        v_bar(b.nv() * b.robots());
+                    run_native(b.mutex, release, [&] {
+                        b.batch.download(b.batch.aba_vjp_tau_bar_device(), *tau_bar.storage);
+                        b.batch.download(b.batch.aba_vjp_q_bar_device(), *q_bar.storage);
+                        b.batch.download(b.batch.aba_vjp_v_bar_device(), *v_bar.storage);
+                    });
+                    return nb::make_tuple(fetch_acc(b, release),
+                        rows_by_batch(tau_bar, b.nv(), b.robots()),
+                        rows_by_batch(q_bar, b.nv(), b.robots()),
+                        rows_by_batch(v_bar, b.nv(), b.robots()));
+                },
+                "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true,
+                "Reverse-mode (VJP) companion to aba: (qddot, tau_bar, q_bar, v_bar). Needs "
+                "a_bar uploaded via upload_cotangents; overwrites the accelerations the same "
+                "way aba() itself does.");
+            m.def(
+                "crba_mvp_vjp",
+                [=](B& b, bool download, bool release) -> nb::object {
+                    launch(b, release, [&] { cu::crba_mvp_vjp(b.model.device, b.batch); });
+                    if (!download) {
+                        return nb::none();
+                    }
+                    sync(b, release);
+                    Owned<T> q_bar(b.nv() * b.robots()), x_bar(b.nv() * b.robots());
+                    run_native(b.mutex, release, [&] {
+                        b.batch.download(b.batch.crba_mvp_vjp_q_bar_device(), *q_bar.storage);
+                        b.batch.download(b.batch.crba_mvp_vjp_x_bar_device(), *x_bar.storage);
+                    });
+                    return nb::make_tuple(fetch_crba_mvp_Mx(b, release),
+                        rows_by_batch(q_bar, b.nv(), b.robots()),
+                        rows_by_batch(x_bar, b.nv(), b.robots()));
+                },
+                "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true,
+                "Reverse-mode (VJP) companion to crba_mvp: (y, q_bar, x_bar) for y = M(q) @ x. "
+                "Needs x uploaded via upload_tangents(da=...) and the cotangent via "
+                "upload_cotangents(y_bar=...).");
+            m.def(
+                "crba_vjp",
+                [=](B& b, bool download, bool release) -> nb::object {
+                    launch(b, release, [&] { cu::crba_vjp(b.model.device, b.batch); });
+                    if (!download) {
+                        return nb::none();
+                    }
+                    sync(b, release);
+                    Owned<T> q_bar(b.nv() * b.robots()), x_bar(b.nv() * b.robots());
+                    run_native(b.mutex, release, [&] {
+                        b.batch.download(b.batch.crba_vjp_q_bar_device(), *q_bar.storage);
+                        b.batch.download(b.batch.crba_vjp_x_bar_device(), *x_bar.storage);
+                    });
+                    return nb::make_tuple(fetch_crba_jvp_Mx(b, release),
+                        rows_by_batch(q_bar, b.nv(), b.robots()),
+                        rows_by_batch(x_bar, b.nv(), b.robots()));
+                },
+                "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true,
+                "Reverse-mode (VJP) companion to crba_jvp: (z, q_bar, x_bar) for "
+                "z = M(q)^-1 @ x. Needs x uploaded via upload_tangents(dtau=...) and the "
+                "cotangent via upload_cotangents(y_bar=...).");
+
             simple(
                 "forward_kinematics", [](B& b) { cu::forward_kinematics(b.model.device, b.batch); },
                 [](B& b, bool release) { return download_poses(b, release); },

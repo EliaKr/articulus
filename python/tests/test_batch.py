@@ -90,6 +90,57 @@ def test_batch_matches_scalar(seed, floating, mimic, count):
         **tol)
 
 
+@pytest.mark.parametrize("seed,floating,mimic,count", CASES)
+def test_batch_jvp_vjp_matches_scalar(seed, floating, mimic, count):
+    model = make_tree(seed, floating, mimic)
+    ws = batch.BatchWorkspace(model, count)
+    q, v, a = states(model, count, seed)
+    tau = batch.rnea(ws, q, v, a)
+    rng = np.random.default_rng(seed + 2000)
+    dq, dv, da, dtau = [rng.uniform(-1, 1, (model.nv, count)) for _ in range(4)]
+    tol = dict(rtol=1e-8, atol=1e-8)
+
+    tau_jvp, dtau_jvp = batch.rnea_jvp(ws, q, v, a, dq, dv, da)
+    np.testing.assert_allclose(tau_jvp, tau, **tol)
+    np.testing.assert_allclose(dtau_jvp,
+        per_robot(lambda *x: arti.rnea_jvp(model, *x)[1], q, v, a, dq, dv, da), **tol)
+
+    np.testing.assert_allclose(batch.crba_mvp(ws, q, da),
+        per_robot(lambda x, y: arti.crba_mvp(model, x, y), q, da), **tol)
+    np.testing.assert_allclose(batch.crba_jvp(ws, q, dtau),
+        per_robot(lambda x, y: arti.crba_jvp(model, x, y), q, dtau), **tol)
+
+    qddot_jvp, dqddot_jvp = batch.aba_jvp(ws, q, v, tau, dq, dv, dtau)
+    np.testing.assert_allclose(qddot_jvp, batch.aba(ws, q, v, tau), **tol)
+    np.testing.assert_allclose(dqddot_jvp,
+        per_robot(lambda *x: arti.aba_jvp(model, *x)[1], q, v, tau, dq, dv, dtau), **tol)
+
+    tau_bar = rng.uniform(-1, 1, (model.nv, count))
+    tau_vjp, q_bar, v_bar, a_bar = batch.rnea_vjp(ws, q, v, a, tau_bar)
+    np.testing.assert_allclose(tau_vjp, tau, **tol)
+    for got, k in ((q_bar, 1), (v_bar, 2), (a_bar, 3)):
+        np.testing.assert_allclose(got,
+            per_robot(lambda *x, k=k: arti.rnea_vjp(model, *x)[k], q, v, a, tau_bar), **tol)
+
+    a_bar_in = rng.uniform(-1, 1, (model.nv, count))
+    qddot_vjp, tau_bar2, q_bar2, v_bar2 = batch.aba_vjp(ws, q, v, tau, a_bar_in)
+    np.testing.assert_allclose(qddot_vjp, batch.aba(ws, q, v, tau), **tol)
+    for got, k in ((tau_bar2, 1), (q_bar2, 2), (v_bar2, 3)):
+        np.testing.assert_allclose(got,
+            per_robot(lambda *x, k=k: arti.aba_vjp(model, *x)[k], q, v, tau, a_bar_in), **tol)
+
+    y_bar = rng.uniform(-1, 1, (model.nv, count))
+    y, qb, xb = batch.crba_mvp_vjp(ws, q, da, y_bar)
+    for got, k in ((y, 0), (qb, 1), (xb, 2)):
+        np.testing.assert_allclose(got,
+            per_robot(lambda *x, k=k: arti.crba_mvp_vjp(model, *x)[k], q, da, y_bar), **tol)
+
+    z, qbz, xbz = batch.crba_vjp(ws, q, da, y_bar)
+    for got, k in ((z, 0), (qbz, 1), (xbz, 2)):
+        np.testing.assert_allclose(got,
+            per_robot(lambda *x, k=k: arti.crba_vjp(model, *x)[k], q, da, y_bar), **tol)
+
+
 def test_native_layout_is_used_in_place():
     model = make_tree(3, floating=True)
     ws = batch.BatchWorkspace(model, 6)

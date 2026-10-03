@@ -71,6 +71,74 @@ def test_cuda_matches_scalar(seed, floating, mimic):
         np.testing.assert_allclose(got, np.stack([s[k] for s in sd], axis=-1), rtol=1e-7, atol=1e-7)
 
 
+@pytest.mark.parametrize("seed,floating,mimic", TREES)
+def test_cuda_jvp_vjp_matches_scalar(seed, floating, mimic):
+    model = make_tree(seed, floating, mimic)
+    count = 37  # not a multiple of any block size
+    device, b, q, v, a = make_batch(model, count, seed)
+    tol = dict(rtol=1e-6, atol=1e-6)
+
+    tau = cu.rnea(b)
+    b.upload(tau=tau)
+    rng = np.random.default_rng(seed + 3000)
+    dq, dv, da, dtau = [rng.uniform(-1, 1, (model.nv, count)) for _ in range(4)]
+
+    b.upload_tangents(dq=dq, dv=dv, da=da)
+    tau_jvp, dtau_jvp = cu.rnea_jvp(b)
+    np.testing.assert_allclose(tau_jvp, tau, **tol)
+    np.testing.assert_allclose(dtau_jvp,
+        per_robot(lambda *x: arti.rnea_jvp(model, *x)[1], q, v, a, dq, dv, da), **tol)
+
+    b.upload(q=q, v=v, a=a, tau=tau)
+    np.testing.assert_allclose(cu.crba_mvp(b),
+        per_robot(lambda x, y: arti.crba_mvp(model, x, y), q, da), **tol)
+
+    b.upload_tangents(dtau=dtau)
+    np.testing.assert_allclose(cu.crba_jvp(b),
+        per_robot(lambda x, y: arti.crba_jvp(model, x, y), q, dtau), **tol)
+
+    b.upload_tangents(dq=dq, dv=dv, dtau=dtau)
+    qddot_jvp, dqddot_jvp = cu.aba_jvp(b)
+    b.upload(a=qddot_jvp)
+    np.testing.assert_allclose(qddot_jvp, cu.aba(b), **tol)
+    np.testing.assert_allclose(dqddot_jvp,
+        per_robot(lambda *x: arti.aba_jvp(model, *x)[1], q, v, tau, dq, dv, dtau), **tol)
+
+    b.upload(q=q, v=v, a=a, tau=tau)
+    tau_bar = rng.uniform(-1, 1, (model.nv, count))
+    b.upload_cotangents(tau_bar=tau_bar)
+    tau_vjp, q_bar, v_bar, a_bar = cu.rnea_vjp(b)
+    np.testing.assert_allclose(tau_vjp, tau, **tol)
+    for got, k in ((q_bar, 1), (v_bar, 2), (a_bar, 3)):
+        np.testing.assert_allclose(got,
+            per_robot(lambda *x, k=k: arti.rnea_vjp(model, *x)[k], q, v, a, tau_bar), **tol)
+
+    b.upload(q=q, v=v, a=a, tau=tau)
+    a_bar_in = rng.uniform(-1, 1, (model.nv, count))
+    b.upload_cotangents(a_bar=a_bar_in)
+    qddot_vjp, tau_bar2, q_bar2, v_bar2 = cu.aba_vjp(b)
+    b.upload(a=qddot_vjp)
+    np.testing.assert_allclose(qddot_vjp, cu.aba(b), **tol)
+    for got, k in ((tau_bar2, 1), (q_bar2, 2), (v_bar2, 3)):
+        np.testing.assert_allclose(got,
+            per_robot(lambda *x, k=k: arti.aba_vjp(model, *x)[k], q, v, tau, a_bar_in), **tol)
+
+    b.upload(q=q, v=v, a=a, tau=tau)
+    b.upload_tangents(da=da)
+    y_bar = rng.uniform(-1, 1, (model.nv, count))
+    b.upload_cotangents(y_bar=y_bar)
+    y, qb, xb = cu.crba_mvp_vjp(b)
+    for got, k in ((y, 0), (qb, 1), (xb, 2)):
+        np.testing.assert_allclose(got,
+            per_robot(lambda *x, k=k: arti.crba_mvp_vjp(model, *x)[k], q, da, y_bar), **tol)
+
+    b.upload_tangents(dtau=da)
+    z, qbz, xbz = cu.crba_vjp(b)
+    for got, k in ((z, 0), (qbz, 1), (xbz, 2)):
+        np.testing.assert_allclose(got,
+            per_robot(lambda *x, k=k: arti.crba_vjp(model, *x)[k], q, da, y_bar), **tol)
+
+
 def test_cuda_external_forces_and_state_persistence():
     model = make_tree(2, floating=True, mimic=True)
     count = 9

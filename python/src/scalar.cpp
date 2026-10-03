@@ -1,8 +1,15 @@
 #include "common.hpp"
 
 #include <articulus/algorithm/aba_derivatives.hpp>
+#include <articulus/algorithm/aba_jvp.hpp>
+#include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/algorithm/crba_derivatives.hpp>
+#include <articulus/algorithm/crba_jvp.hpp>
+#include <articulus/algorithm/crba_mvp.hpp>
+#include <articulus/algorithm/crba_vjp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
+#include <articulus/algorithm/rnea_jvp.hpp>
+#include <articulus/algorithm/rnea_vjp.hpp>
 
 #include <random>
 
@@ -79,8 +86,8 @@ namespace articulus_py
             const auto view = model.view();
             for (std::size_t i = 0; i < count; ++i) {
                 write_motion(articulus::express_motion(motions[i],
-                                 articulus::detail::frame_pose_in_world(view, workspace,
-                                     static_cast<int>(i)),
+                                 articulus::detail::frame_pose_in_world(
+                                     view, workspace, static_cast<int>(i)),
                                  reference),
                     out + 6 * i);
             }
@@ -208,8 +215,7 @@ namespace articulus_py
                     const std::size_t count = bodies(h);
                     auto output = matrix_output<T>(out, count, 6);
                     auto& ws = pick_workspace(h, workspace);
-                    articulus::forward_velocities(
-                        h.model, ws, q.data(), v.data(),
+                    articulus::forward_velocities(h.model, ws, q.data(), v.data(),
                         static_cast<articulus::SpatialMotion<T>*>(nullptr), reference);
                     write_motions(ws.v, ws.pose, reference, output.data, count);
                     return output.object;
@@ -224,8 +230,7 @@ namespace articulus_py
                     const std::size_t count = bodies(h);
                     auto output = matrix_output<T>(out, count, 6);
                     auto& ws = pick_workspace(h, workspace);
-                    articulus::forward_accelerations(
-                        h.model, ws, q.data(), v.data(), a.data(),
+                    articulus::forward_accelerations(h.model, ws, q.data(), v.data(), a.data(),
                         static_cast<articulus::SpatialMotion<T>*>(nullptr), reference);
                     write_motions(ws.a, ws.pose, reference, output.data, count);
                     return output.object;
@@ -262,8 +267,8 @@ namespace articulus_py
                     auto body_output = matrix_output<T>(nb::none(), body_count, 6);
                     auto frame_output = matrix_output<T>(nb::none(), frame_count, 6);
                     auto& ws = pick_workspace(h, workspace);
-                    articulus::forward_frame_accelerations(h.model, ws, q.data(), v.data(), a.data(),
-                        static_cast<articulus::SpatialMotion<T>*>(nullptr),
+                    articulus::forward_frame_accelerations(h.model, ws, q.data(), v.data(),
+                        a.data(), static_cast<articulus::SpatialMotion<T>*>(nullptr),
                         static_cast<articulus::SpatialMotion<T>*>(nullptr), reference);
                     write_motions(ws.a, ws.pose, reference, body_output.data, body_count);
                     write_frame_motions(
@@ -577,6 +582,137 @@ namespace articulus_py
                 "workspace"_a = none,
                 "(da/dq, da/dv, da/dtau, a): the derivatives of the forward dynamics (da/dtau is "
                 "the inverse mass matrix) and the acceleration itself.");
+
+            // ---- forward-mode (JVP) and reverse-mode (VJP) companions ----------------------
+            m.def(
+                "rnea_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a, const In1<T>& dq,
+                    const In1<T>& dv, const In1<T>& da,
+                    const std::optional<In2<T>>& external_forces,
+                    const std::optional<In2<T>>& external_force_tangents, W* workspace) {
+                    ExternalForces<T> external(h, external_forces);
+                    ExternalForces<T> external_tangent(h, external_force_tangents);
+                    auto tau = vector_output<T>(nb::none(), nv(h));
+                    auto dtau = vector_output<T>(nb::none(), nv(h));
+                    articulus::rnea_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), v.data(), a.data(), dq.data(), dv.data(),
+                        da.data(), external.data, external_tangent.data, tau.data, dtau.data);
+                    return nb::make_tuple(tau.object, dtau.object);
+                },
+                "model"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
+                "external_forces"_a = none, "external_force_tangents"_a = none,
+                "workspace"_a = none,
+                "Forward-mode (JVP) companion to rnea: (tau, dtau) for the tangent direction "
+                "(dq, dv, da).");
+            m.def(
+                "crba_mvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& x, W* workspace,
+                    const nb::object& out) {
+                    auto Mx = vector_output<T>(out, nv(h));
+                    articulus::crba_mvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), x.data(), Mx.data);
+                    return Mx.object;
+                },
+                "model"_a, "q"_a, "x"_a, nb::kw_only(), "workspace"_a = none, "out"_a = none,
+                "M(q) @ x directly, without assembling M.");
+            m.def(
+                "aba_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& tau, const In1<T>& dq,
+                    const In1<T>& dv, const In1<T>& dtau,
+                    const std::optional<In2<T>>& external_forces,
+                    const std::optional<In2<T>>& external_force_tangents, W* workspace) {
+                    ExternalForces<T> external(h, external_forces);
+                    ExternalForces<T> external_tangent(h, external_force_tangents);
+                    auto qddot = vector_output<T>(nb::none(), nv(h));
+                    auto dqddot = vector_output<T>(nb::none(), nv(h));
+                    articulus::aba_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), v.data(), tau.data(), dq.data(),
+                        dv.data(), dtau.data(), external.data, external_tangent.data, qddot.data,
+                        dqddot.data);
+                    return nb::make_tuple(qddot.object, dqddot.object);
+                },
+                "model"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, nb::kw_only(),
+                "external_forces"_a = none, "external_force_tangents"_a = none,
+                "workspace"_a = none,
+                "Forward-mode (JVP) companion to aba: (qddot, dqddot) for the tangent direction "
+                "(dq, dv, dtau).");
+            m.def(
+                "crba_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& x, W* workspace,
+                    const nb::object& out) {
+                    auto Mx = vector_output<T>(out, nv(h));
+                    articulus::crba_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), x.data(), Mx.data);
+                    return Mx.object;
+                },
+                "model"_a, "q"_a, "x"_a, nb::kw_only(), "workspace"_a = none, "out"_a = none,
+                "M(q)^-1 @ x directly, without assembling the inverse mass matrix.");
+            m.def(
+                "rnea_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
+                    const In1<T>& tau_bar, const std::optional<In2<T>>& external_forces,
+                    W* workspace) {
+                    ExternalForces<T> external(h, external_forces);
+                    auto tau = vector_output<T>(nb::none(), nv(h));
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    auto v_bar = vector_output<T>(nb::none(), nv(h));
+                    auto a_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::rnea_vjp(h.model, pick_workspace(h, workspace),
+                        pick_vjp(h, workspace), q.data(), v.data(), a.data(), tau_bar.data(),
+                        external.data, tau.data, q_bar.data, v_bar.data, a_bar.data);
+                    return nb::make_tuple(tau.object, q_bar.object, v_bar.object, a_bar.object);
+                },
+                "model"_a, "q"_a, "v"_a, "a"_a, "tau_bar"_a, nb::kw_only(),
+                "external_forces"_a = none, "workspace"_a = none,
+                "Reverse-mode (VJP) companion to rnea: (tau, q_bar, v_bar, a_bar) for the "
+                "cotangent tau_bar.");
+            m.def(
+                "aba_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& tau,
+                    const In1<T>& a_bar, const std::optional<In2<T>>& external_forces,
+                    W* workspace) {
+                    ExternalForces<T> external(h, external_forces);
+                    auto qddot = vector_output<T>(nb::none(), nv(h));
+                    auto tau_bar = vector_output<T>(nb::none(), nv(h));
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    auto v_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::aba_vjp(h.model, pick_workspace(h, workspace),
+                        pick_vjp(h, workspace), q.data(), v.data(), tau.data(), a_bar.data(),
+                        external.data, qddot.data, tau_bar.data, q_bar.data, v_bar.data);
+                    return nb::make_tuple(qddot.object, tau_bar.object, q_bar.object, v_bar.object);
+                },
+                "model"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
+                "external_forces"_a = none, "workspace"_a = none,
+                "Reverse-mode (VJP) companion to aba: (qddot, tau_bar, q_bar, v_bar) for the "
+                "cotangent a_bar.");
+            m.def(
+                "crba_mvp_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& x, const In1<T>& y_bar, W* workspace) {
+                    auto y = vector_output<T>(nb::none(), nv(h));
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    auto x_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::crba_mvp_vjp(h.model, pick_workspace(h, workspace),
+                        pick_vjp(h, workspace), q.data(), x.data(), y_bar.data(), y.data,
+                        q_bar.data, x_bar.data);
+                    return nb::make_tuple(y.object, q_bar.object, x_bar.object);
+                },
+                "model"_a, "q"_a, "x"_a, "y_bar"_a, nb::kw_only(), "workspace"_a = none,
+                "Reverse-mode (VJP) companion to crba_mvp: (y, q_bar, x_bar) for y = M(q) @ x "
+                "and the cotangent y_bar.");
+            m.def(
+                "crba_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& x, const In1<T>& z_bar, W* workspace) {
+                    auto z = vector_output<T>(nb::none(), nv(h));
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    auto x_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::crba_vjp(h.model, pick_workspace(h, workspace),
+                        pick_vjp(h, workspace), q.data(), x.data(), z_bar.data(), z.data,
+                        q_bar.data, x_bar.data);
+                    return nb::make_tuple(z.object, q_bar.object, x_bar.object);
+                },
+                "model"_a, "q"_a, "x"_a, "z_bar"_a, nb::kw_only(), "workspace"_a = none,
+                "Reverse-mode (VJP) companion to crba_jvp: (z, q_bar, x_bar) for "
+                "z = M(q)^-1 @ x and the cotangent z_bar.");
         }
 
     } // namespace
