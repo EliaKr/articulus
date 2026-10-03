@@ -1,12 +1,17 @@
 # 11 — multi_robot_viewer
 
-Two different robot models and two independent scene objects in one viewer scene, each animated on
-its own schedule. Snippets below are C++; the Python port is a line-for-line translation.
+## The big picture
+
+Example 10 showed one model in one viewer. Real use cases need more than that — two robots at
+different placements, plus scene geometry that belongs to neither (a box, a cylinder) — so this
+example builds a `ViewerScene` with two models and two objects, animates each robot independently,
+and demonstrates batching several simultaneous pose updates into one WebSocket frame rather than
+sending them one at a time.
 
 ## Walkthrough
 
-A `ViewerScene` places each model at its own world pose and adds freestanding objects (a box, a
-cylinder) in their own local frames, independent of either robot:
+A `ViewerScene` places each model at its own world pose and adds freestanding objects in their own
+local frames, independent of either robot:
 
 ```cpp
 viz::ViewerScene scene;
@@ -21,8 +26,14 @@ box.box_size = { 0.5, 0.5, 0.3 };
 scene.objects.push_back({ "box", box_pose, { box } });
 ```
 
+> **`viz::ViewerScene`** — a list of `{name, model, visual geometry, world pose}` model entries plus
+> a list of `ViewerObject`s (primitive shapes with their own pose, unrelated to any model).
+> **`load_urdf_visual_geometry(urdf_path, model)`** — parses the URDF's visual meshes into the
+> viewer's geometry format, matched up with the already-loaded `model`'s body indices.
+
 Each robot gets its own velocity profile and its own `integrate` call, with its own joint-limit
-clamping — they do not share a workspace or a configuration:
+clamping — they do not share a workspace or a configuration, which is what makes it safe to animate
+two structurally different robots (a floating-base quadruped and a fixed-base arm) in the same loop:
 
 ```cpp
 for (int i = 0; i < moving.model.nv(); ++i) {
@@ -33,7 +44,7 @@ integrate(arm.model, arm_q.data(), arm_v.data(), dt, arm_q.data());
 ```
 
 A model pose change, two model configuration updates, and an object pose change are staged into one
-`Update` and applied together — one WebSocket frame for a connected tab, not four:
+`Update` and applied together — one WebSocket frame for a connected tab, not four separate ones:
 
 ```cpp
 viz::Viewer::Update update;
@@ -44,8 +55,13 @@ update.model_pose(1, arm_pose)
 viewer->apply(update);
 ```
 
+> **`Viewer::Update`** — a builder that stages several scene changes (`model`, `model_pose`,
+> `object_pose`, each returning `*this` for chaining); **`Viewer::apply(update)`** sends them all as
+> one consistent frame, so a connected tab never renders a half-updated scene.
+
 The viewer-only code is guarded so the exact same two animations run headlessly when `--viewer` is
-not given:
+not given — the check that matters (both final configurations are valid) does not depend on whether
+anyone is watching:
 
 ```cpp
 #if defined(ARTICULUS_EXAMPLE_HAS_VIEWER)

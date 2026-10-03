@@ -1,13 +1,19 @@
 # 06 — gravity_compensation
 
+## The big picture
+
 $g(q) = \mathrm{RNEA}(q, 0, 0)$ is exactly the joint torque that holds a fixed-base arm still against
-gravity at configuration `q`. Three phases, same `g(q)` call reused in all of them. Snippets below
-are C++; the Python port is a line-for-line translation.
+gravity at configuration `q` — RNEA's inertia and velocity-dependent terms both vanish at zero
+velocity and acceleration, leaving only the gravity contribution. The example builds three
+increasingly complete controllers on top of that single fact, in order: compensate gravity alone and
+show the arm doesn't drift (hold); add pure damping and show it coasts to a stop after a push (push);
+add a PD term on top and show it now tracks a target (regulate). All three phases call the exact same
+`step_dynamics` from example 02 — only the formula for `tau` changes between them.
 
 ## Walkthrough
 
-Gravity compensation is one RNEA call at zero velocity and acceleration — every Coriolis and inertia
-term cancels, leaving only gravity:
+Gravity compensation is one RNEA call at zero velocity and acceleration, wrapped in a lambda since
+it's recomputed every step as `q` changes:
 
 ```cpp
 Workspace<double> workspace(model), plant(model);
@@ -16,8 +22,13 @@ const auto gravity_torque
     = [&] { rnea(model, workspace, q.data(), zero.data(), zero.data(), g.data()); };
 ```
 
-**Hold**: `tau = g(q)` alone, every step — no feedback, no stiffness term. If `g(q)` really is the
-gravity-canceling torque, the arm should not drift even without anything holding it to a pose:
+> **`rnea(model, workspace, q, v, a, tau)`** with `v = a = 0` — every Coriolis and inertia term in
+> the full RNEA expression is multiplied by `v` or `a` and therefore drops out, leaving `tau` equal to
+> exactly the gravity torque `g(q)`. This is the whole example's premise, not an approximation of it.
+
+**Hold**: `tau = g(q)` alone, every step — no feedback, no stiffness term of any kind. If `g(q)`
+really is the exact gravity-canceling torque, the arm should not drift even though nothing is holding
+it to a pose — this is the strongest and simplest test of the premise above:
 
 ```cpp
 if (t < hold_end) {
@@ -26,8 +37,9 @@ if (t < hold_end) {
 ```
 
 **Push**: a velocity kick on the first three joints, then pure joint viscous damping *on top of*
-gravity compensation — nothing drives the arm toward a particular pose, so it should simply coast to
-a stop wherever the damping leaves it:
+gravity compensation — nothing drives the arm toward any particular pose, so it should simply coast
+to a stop wherever the damping leaves it, the same damping-only idea as example 02 but now riding on
+top of a gravity-compensated arm instead of a bare one:
 
 ```cpp
 if (!pushed) {
@@ -42,8 +54,8 @@ for (int i = 0; i < nv; ++i) {
 ```
 
 **Regulate**: an ordinary PD law added on top of the gravity term, now actually biased toward a
-target — `difference` gives the tangent-space error, the same manifold-correct pattern used
-throughout the examples:
+target. `difference` gives the tangent-space error (never a plain subtraction, since some joints'
+`q` is not a vector space):
 
 ```cpp
 Vec e(nv);
@@ -53,8 +65,10 @@ for (int i = 0; i < nv; ++i) {
 }
 ```
 
-All three phases feed `tau` into the same unchanged `step_dynamics` call; only how `tau` is computed
-differs.
+> **`difference(model, q1, q2, out)`** — the tangent vector such that `integrate(q1, out, 1.0)`
+> reconstructs `q2`; here it plays the role of `q_target - q` in an ordinary PD law, generalized to
+> work on any manifold joint. All three phases feed their resulting `tau` into the same unchanged
+> `step_dynamics` call from example 02's walkthrough.
 
 ## Options
 

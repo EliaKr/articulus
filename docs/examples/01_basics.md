@@ -1,9 +1,15 @@
 # 01 — basics
 
-A tour of the scalar API in the order a new user would reach for it: load a model, run kinematics,
-Jacobians, center of mass, and the three dynamics algorithms, cross-checking each against an
-identity or a finite difference instead of a precomputed number. Snippets below are C++; the Python
-port (`examples/python/01_basics.py`) is a line-for-line translation.
+## The big picture
+
+This example is a tour of the scalar API in the order a new user would reach for it, and its design
+goal is to need *no* reference data: every quantity it computes is checked against another quantity
+computed a different way (an algebraic identity, or a finite difference), so the example proves the
+API is internally consistent rather than asking you to trust a hard-coded number. The flow is: load a
+model → kinematics → the three dynamics algorithms cross-checked against each other → Jacobians
+cross-checked against finite differences of the kinematics → center of mass → one column of the
+dense analytical derivatives. Snippets below are C++; the Python port
+(`examples/python/01_basics.py`) is a line-for-line translation.
 
 ## Walkthrough
 
@@ -16,8 +22,16 @@ const Model<double>& model = robot.model;
 const int nq = model.nq(), nv = model.nv();
 ```
 
+> **`load_robot(name, free_floating_base)`** (example helper, `common.hpp`) — wraps
+> `articulus::urdf::load_file` with the options every example shares (merge fixed links,
+> enforce mimic joints) and optionally synthesizes an `SE(3)` root. `model.nq()`/`model.nv()` are the
+> configuration and tangent (velocity/acceleration/force) dimensions — equal for an all-revolute
+> robot, but `nq = nv + 1` here because the floating base's quaternion has 4 numbers for 3 degrees of
+> freedom.
+
 A random valid state. `random_configuration` is the one draw that is bit-for-bit identical between
-the C++ and Python ports for the same seed; `v`/`a` come from each language's own RNG:
+the C++ and Python ports for the same seed; `v`/`a` come from each language's own RNG, since there is
+no equivalent "valid velocity" concept to sample from — any real vector is a valid tangent:
 
 ```cpp
 std::mt19937_64 rng(static_cast<unsigned>(seed));
@@ -30,7 +44,13 @@ for (int i = 0; i < nv; ++i) {
 }
 ```
 
-Forward kinematics fills body *and* frame poses in one pass:
+> **`random_configuration(model, rng, q)`** — fills `q` with a uniformly random configuration that
+> respects every joint's limits and manifold structure (e.g. a properly normalized unit quaternion
+> for the floating base, not a random 4-vector).
+
+Now that there's a state, the next step is to see where the robot actually is. `forward_kinematics`
+would give body poses only; this example also wants one named frame, so it uses the combined call
+that fills both in a single tree pass:
 
 ```cpp
 const int frame = model.frame_index(frame_name);
@@ -38,8 +58,15 @@ std::vector<SE3<double>> body_poses(model.num_bodies()), frame_poses(model.num_f
 forward_frame_kinematics(model, workspace, q.data(), body_poses.data(), frame_poses.data());
 ```
 
-The three dynamics algorithms, cross-checked against each other: `crba` gives the dense mass matrix,
-`rnea` at `(q, v, a)` and at `(q, v, 0)` gives `tau` and the pure bias term `h = tau - M a`:
+> **`forward_frame_kinematics(model, workspace, q, body_poses, frame_poses)`** — propagates body
+> poses down the kinematic tree from `q`, then transforms every registered frame from its parent
+> body; either output pointer may be `nullptr` if not needed. `model.frame_index(name)` looks up a
+> frame's integer index once, so the hot path never does a string lookup.
+
+With poses available, the three dynamics algorithms are run and cross-checked against each other —
+not against a reference library, against *each other*. `crba` gives the dense mass matrix; `rnea`
+called twice (once with the real acceleration, once at zero) separates the inertia term from
+everything else (gravity, Coriolis, centrifugal):
 
 ```cpp
 Vec M(nv * nv), Minv(nv * nv), bias(nv), rebuilt(nv), a_forward(nv);
@@ -50,19 +77,34 @@ const Vec zero(nv, 0.0);
 rnea(model, workspace, q.data(), v.data(), zero.data(), bias.data());   // gravity + Coriolis
 ```
 
-`tau` is rebuilt as `M @ a + bias` and compared against the `tau` RNEA returned directly — the same
-quantity, two different ways of getting there. `aba` is then checked as the exact inverse: feeding
-its own `tau` back in must reproduce the original `a`:
+> **`crba(model, workspace, q, M)`** — the composite-rigid-body algorithm: the dense joint-space mass
+> matrix $M(q)$, row-major, `nv x nv`. It only reads `q` (no `v`, `a`, or `tau`).
+> **`crba_derivatives(model, workspace, q, Minv)`** — a *separate*, dedicated recursion that returns
+> $M(q)^{-1}$ directly; it never forms, factorizes, or solves against the dense `M` above — the two
+> functions compute related but independently-derived quantities, which is exactly what the next
+> check verifies.
+> **`rnea(model, workspace, q, v, a, tau)`** — inverse dynamics: the generalized force `tau` needed to
+> produce acceleration `a` at state `(q, v)`. It is affine in `a`, which is why calling it twice (once
+> with the real `a`, once with zero) cleanly separates `M @ a` from everything else.
+
+`tau` is rebuilt from `M @ a + bias` and compared against the `tau` RNEA returned directly for the
+real `a` — two unrelated code paths that must produce the same number. Then `aba` is checked as the
+exact inverse of `rnea`: feeding its own output `tau` back in must reproduce the original `a`:
 
 ```cpp
 aba(model, workspace, q.data(), v.data(), tau.data(), a_forward.data());
 ```
 
-`crba`'s `M` and `crba_derivatives`'s `Minv` are checked against each other too (`M @ Minv = I`, not
-shown here — see the source).
+> **`aba(model, workspace, q, v, tau, a)`** — the articulated-body algorithm: forward dynamics, the
+> acceleration `a` produced by generalized force `tau` at state `(q, v)`. It is the mathematical
+> inverse of `rnea` for the acceleration argument: `aba(q, v, rnea(q, v, a)) == a`.
 
-The frame Jacobian (`LocalWorldAligned`: world axes at the frame origin, so `J @ v` is the frame
-origin's world-frame velocity) against a finite difference of the kinematics themselves:
+`crba`'s `M` and `crba_derivatives`'s `Minv` get one more cross-check, `M @ Minv = I` (not shown here
+— see the source), closing the loop between the two independent recursions.
+
+Next, the frame Jacobian — the linear map from joint velocities to a frame's spatial velocity — is
+checked against a finite difference of the kinematics themselves, which is a check that needs no
+dynamics at all, only `integrate` and `forward_frame_kinematics` again:
 
 ```cpp
 Vec J(6 * nv), Jdot(6 * nv);
@@ -77,11 +119,29 @@ forward_frame_kinematics(model, other, q_plus.data(), no_bodies, fp.data());
 forward_frame_kinematics(model, other, q_minus.data(), no_bodies, fm.data());
 ```
 
-`J @ v` is compared to `(fp - fm) / (2h)`. The Jacobian *time derivative* is checked the same way, one
-level up: `frame_jacobian_time_derivative` against a finite difference of `frame_jacobian` itself at
-`q_plus`/`q_minus`.
+> **`frame_jacobian(model, workspace, q, frame, J, reference_frame)`** — the `6 x nv` Jacobian of one
+> frame's spatial velocity, column-major (rows 0-2 angular, 3-5 linear). `ReferenceFrame::
+> LocalWorldAligned` expresses it in world-aligned axes located at the frame's current origin, so
+> `J @ v` is directly the frame origin's velocity in world coordinates.
+> **`integrate(model, q, v, dt, q_out)`** — applies the tangent vector `v` to `q` for a (signed) time
+> `dt`, staying on the configuration manifold (e.g. renormalizing a quaternion) — the only correct way
+> to perturb a configuration; plain `q + h*v` is wrong whenever a joint's `nq != nv` (the floating
+> base here).
 
-Center of mass with velocity, checked against the COM Jacobian:
+`J @ v` is compared to the central difference `(fp - fm) / (2h)` of the frame's world position. The
+Jacobian *time derivative* is checked one level up, the same way, against a finite difference of
+`frame_jacobian` itself rather than of the kinematics:
+
+```cpp
+frame_jacobian_time_derivative(model, workspace, q.data(), v.data(), frame, Jdot.data(),
+    ReferenceFrame::LocalWorldAligned);
+```
+
+> **`frame_jacobian_time_derivative(model, workspace, q, v, frame, Jdot, reference_frame)`** —
+> $\dot J$, such that $Ja+\dot Jv$ is the frame's spatial acceleration; needs `v` in addition to `q`
+> because the Jacobian's own rate of change depends on how fast the tree is moving.
+
+Center of mass, with its own Jacobian cross-check:
 
 ```cpp
 Vec3<double> com, vcom, acom;
@@ -90,9 +150,14 @@ Vec Jcom(3 * nv);
 center_of_mass_jacobian(model, workspace, q.data(), Jcom.data());
 ```
 
-Finally, one column of the dense analytical derivative `dtau_dv`, checked against a central
-difference of `rnea` in velocity — a preview of what examples 12-14 do at length for the rest of the
-derivative API:
+> **`center_of_mass(model, workspace, q, v, a, com, vcom, acom)`** — the world-frame center of mass
+> and (through the optional trailing output pointers) its velocity and *classical* acceleration (no
+> gravity offset folded in). **`center_of_mass_jacobian(model, workspace, q, Jcom)`** — the `3 x nv`
+> Jacobian such that `Jcom @ v` is the center of mass velocity, checked against `vcom` above.
+
+Finally, a preview of what examples 12-14 do at length for the rest of the derivative API: one
+column of the dense analytical derivative `dtau_dq`'s velocity counterpart, checked against a central
+difference of `rnea` in velocity:
 
 ```cpp
 DerivativeWorkspace<double> derivatives(model);
@@ -100,6 +165,11 @@ Vec dtau_dq(nv * nv), dtau_dv(nv * nv);
 rnea_derivatives(model, workspace, derivatives, q.data(), v.data(), a.data(),
     dtau_dq.data(), dtau_dv.data());
 ```
+
+> **`rnea_derivatives(model, workspace, derivatives, q, v, a, dtau_dq, dtau_dv)`** — the dense
+> analytical Jacobians $\partial\tau/\partial q$ and $\partial\tau/\partial v$ at the given state,
+> computed in closed form (not finite-differenced, not autodiff). It needs its own
+> `DerivativeWorkspace` scratch object, constructed once and reused like `Workspace`.
 
 ## Options
 

@@ -1,12 +1,17 @@
 # 10 — visualize_robot
 
-Animate every joint of a robot with a smooth velocity profile and watch it in the browser. Snippets
-below are C++; the Python port is a line-for-line translation.
+## The big picture
+
+This is the smallest useful way to sanity-check that a URDF loaded the way you expect: animate every
+joint with a smooth, deterministic velocity profile, and either watch it in the browser or (headless)
+check that the animated configuration never leaves the manifold or the joint limits. There's no
+dynamics here at all — just kinematics and the viewer.
 
 ## Walkthrough
 
 Velocity, not position, is written every frame; `integrate` applies it to `q`, staying valid for any
-joint type (a plain `q[i] += v[i] * dt` would silently denormalize a quaternion joint):
+joint type (a plain `q[i] += v[i] * dt` would silently denormalize a quaternion joint on a floating
+base):
 
 ```cpp
 for (int i = 0; i < nv; ++i) {
@@ -15,8 +20,13 @@ for (int i = 0; i < nv; ++i) {
 integrate(model, q.data(), v.data(), dt, q.data());
 ```
 
+> **`integrate(model, q, v, dt, q_out)`** — the manifold-correct way to advance a configuration by a
+> tangent velocity over a time step; used here purely for animation, with no dynamics behind `v` at
+> all (it's just a hand-picked function of time, not the output of `aba`).
+
 `integrate` does not know about joint limits, so each coordinate with a finite limit is clamped
-after the fact, and the largest single-step correction is tracked:
+after the fact, and the largest single-step correction is tracked — a large value would mean the
+velocity profile is too aggressive for this robot's limits:
 
 ```cpp
 for (int i = 0; i < nq; ++i) {
@@ -26,14 +36,21 @@ for (int i = 0; i < nq; ++i) {
 }
 ```
 
-With `--viewer`, `Display::show` pushes `q` at up to 60 Hz; `--collision` swaps the visual meshes for
-the collision geometry, which is how the viewer is told which geometry to load:
+> **`model.lower_q_limits()`/`model.upper_q_limits()`** — per-coordinate joint limits from the URDF
+> (infinite where a joint is unbounded, e.g. a continuous revolute joint or the floating base).
+
+With `--viewer`, `Display::show` pushes `q` to the browser at up to 60 Hz; `--collision` swaps the
+visual meshes for the collision geometry, decided once at construction:
 
 ```cpp
 Display display(robot, args);
 ...
 display.show(t, q.data());
 ```
+
+> **`Display`** (example helper, wraps `articulus::viz::Viewer`) — `--viewer` opens a WebSocket
+> server and serves either `load_urdf_visual_geometry` or `load_urdf_collision_geometry` depending on
+> `--collision`; without `--viewer`, `show` is a no-op and the loop runs as fast as possible.
 
 ## Options
 

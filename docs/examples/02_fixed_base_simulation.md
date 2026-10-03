@@ -1,7 +1,14 @@
 # 02 — fixed_base_simulation
 
-A damped arm simulated with ABA and semi-implicit Euler. Snippets below are C++; the Python port is
-a line-for-line translation.
+## The big picture
+
+The goal is the simplest possible closed-loop simulation — release an arm under gravity with joint
+damping and let it swing — verified not by eyeballing a trajectory but by a physical invariant: the
+mechanical energy at any instant, plus whatever the damping has removed so far, must equal the energy
+at the start. That means the example needs three things wired together every step: a way to measure
+energy from `(q, v)` alone, a control law (`tau = -damping * v`), and the forward-dynamics
+integrator that advances the state. Snippets below are C++; the Python port is a line-for-line
+translation.
 
 ## Walkthrough
 
@@ -15,9 +22,11 @@ q[1] += 0.6;
 q[3] += 0.4;
 ```
 
-The mechanical energy at the current `(q, v)`: `crba` gives the mass matrix for the kinetic term,
-`center_of_mass` gives the height for the potential term. `model.gravity()` points down, so
-`-mass * gravity.dot(com)` is `+mgh` with the usual sign:
+> **`neutral(model, q)`** — fills `q` with the model's reference configuration (every joint at its
+> zero/identity position); a plain starting point to offset from.
+
+The energy function is called at `t = 0`, then again at the end, so it needs to recompute both terms
+from whatever `(q, v)` happen to be at the time — nothing is cached between calls:
 
 ```cpp
 const auto energy = [&] {
@@ -34,7 +43,15 @@ const auto energy = [&] {
 };
 ```
 
-The control law is pure joint viscous damping — nothing else acts on the arm:
+> **`crba(model, workspace, q, M)`** — the dense joint-space mass matrix $M(q)$ (row-major, `nv x
+> nv`); here it supplies the kinetic-energy quadratic form $\tfrac12 v^\mathsf{T}Mv$.
+> **`center_of_mass(model, workspace, q, com)`** — the world-frame center of mass (position only,
+> since velocity/acceleration aren't needed for potential energy); `model.gravity()` points down, so
+> `-mass * gravity.dot(com)` works out to $+mgh$ with the usual sign convention.
+
+The control law is pure joint viscous damping — nothing else acts on the arm, which is exactly what
+makes the energy balance a clean check (every joule lost has one explicit, analytically-tracked
+cause):
 
 ```cpp
 for (int i = 0; i < nv; ++i) {
@@ -43,9 +60,10 @@ for (int i = 0; i < nv; ++i) {
 }
 ```
 
-`dissipated` accumulates the energy the damping removes analytically, in the same loop, rather than
-being recovered from the trajectory after the fact. `step_dynamics` (`common.hpp`/`common.py`) is the
-loop's one physics call — `a = aba(q, v, tau)`, `v += dt a`, `q = integrate(q, v, dt)`:
+`dissipated` accumulates the energy the damping removes in the same loop that applies it, rather
+than being inferred from the trajectory afterward. The one physics call per step is
+`step_dynamics`, an example-local helper (not part of the library) that bundles the whole
+semi-implicit Euler update:
 
 ```cpp
 inline void step_dynamics(const Model<double>& model, Workspace<double>& workspace, Vec& q,
@@ -60,10 +78,16 @@ inline void step_dynamics(const Model<double>& model, Workspace<double>& workspa
 }
 ```
 
+> **`step_dynamics(model, workspace, q, v, tau, dt, external)`** (example helper, `common.hpp`) —
+> `a = aba(q, v, tau)` (forward dynamics: the acceleration produced by `tau`), then
+> semi-implicit Euler: `v += dt * a` first, then `q = integrate(q, v, dt)` using the *already
+> updated* `v` — this ordering is what keeps the scheme's energy drift bounded rather than growing
+> without limit, unlike the plain (explicit) Euler ordering.
+
 The quantity worth looking at afterward is `energy(T) + dissipated - energy(0)`: what's left plus
 what the damping removed should equal what you started with. Semi-implicit Euler doesn't conserve
-energy exactly (it has a known first-order drift), which is why this is a tolerance check rather than
-an exact one.
+energy exactly (it has a known first-order drift), which is why this check uses a tolerance rather
+than requiring an exact match.
 
 ## Options
 

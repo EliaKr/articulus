@@ -1,14 +1,16 @@
 # 13 — directional_derivatives_jvp
 
-Forward-mode JVPs (`rnea_jvp`, `crba_mvp`, `aba_jvp`, `crba_jvp`): one directional derivative,
-computed directly in $O(N_b)$, without ever assembling the dense Jacobian or mass matrix the
-corresponding dense derivative would need. Snippets below are C++; the Python port is a line-for-line
-translation.
+## The big picture
+
+When only one directional derivative is needed — not the full `nv x nv` Jacobian or mass matrix —
+computing it directly with a JVP is cheaper than building the dense object and contracting it. The
+example makes that concrete by reusing a *single* random direction across four unrelated-looking
+quantities, since a JVP is nothing more than "the derivative along one direction": the same vector
+plays the acceleration tangent for `rnea_jvp`, the input vector for `crba_mvp`, the torque tangent
+for `aba_jvp`, and the input vector for `crba_jvp` again. A floating base is used throughout
+specifically to prove the tangent-length convention holds even when `nq != nv`.
 
 ## Walkthrough
-
-A single random vector `dx` plays several different roles below — JVPs don't know or care what you
-call the direction, only that it's a vector in the tangent space:
 
 ```cpp
 Vec q(nq), v(nv), a(nv), dq(nv), dv(nv), dx(nv);
@@ -23,14 +25,23 @@ for (int i = 0; i < nv; ++i) {
 JvpWorkspace<double> jvp(model);
 ```
 
-**`rnea_jvp`**: `tau` and its directional derivative along `(dq, dv, da = dx)` in one call —`tau`
-comes out equal to plain `rnea(q, v, a)` for free:
+> **`JvpWorkspace<T>(model)`** — scratch storage shared by all four JVP functions below, paired with
+> `model` and reused across calls like `Workspace`, constructed once outside any loop.
+
+**`rnea_jvp`**: `tau` and its directional derivative along `(dq, dv, da = dx)` in one call — `tau`
+comes out equal to plain `rnea(q, v, a)` for free, since the primal result falls out of the same
+tree pass that computes the derivative:
 
 ```cpp
 Vec tau(nv), dtau(nv);
 rnea_jvp(model, workspace, jvp, q.data(), v.data(), a.data(), dq.data(), dv.data(),
     dx.data(), tau.data(), dtau.data());
 ```
+
+> **`rnea_jvp(model, workspace, jvp, q, v, a, dq, dv, da, tau, dtau)`** — the directional derivative
+> of `rnea`'s output along tangent direction `(dq, dv, da)`, computed in one extra `O(N_b)` tree
+> pass over `rnea` itself — never building the dense `dtau_dq`/`dtau_dv` that
+> `rnea_derivatives` would need for the same information.
 
 `dtau` is checked against a central finite difference of `rnea` itself, perturbing `q` with
 `integrate(q, dq, ±h)` — the manifold-correct way, since `q ± h·dq` would be wrong whenever
@@ -44,16 +55,22 @@ rnea(model, workspace, q_minus.data(), v_minus.data(), a_minus.data(), tau_minus
 dtau_fd[i] = (tau_plus[i] - tau_minus[i]) / (2 * h);
 ```
 
-**`crba_mvp`**: `M(q) @ x`, with `x = dx`, never assembling `M`:
+**`crba_mvp`**: `M(q) @ x`, with `x = dx`, never assembling `M` — the special case of `rnea_jvp`
+with `dq = dv = 0`, `da = x` (RNEA is affine in its acceleration argument), but implemented as its
+own cheaper recursion rather than literally calling `rnea_jvp` that way:
 
 ```cpp
 Vec Mx(nv);
 crba_mvp(model, workspace, jvp, q.data(), dx.data(), Mx.data());
 ```
 
+> **`crba_mvp(model, workspace, jvp, q, x, Mx)`** — `M(q) @ x` directly, skipping both the
+> then-provably-zero velocity tangent and the primal `rnea` pass that `rnea_jvp` would otherwise do;
+> it needs only `q` and `x`.
+
 **`aba_jvp`**: `tau` is first made physically consistent with a random `a` via `rnea`, so the primal
-`qddot` from `aba_jvp` has a known answer — it must equal that same `a` (the
-`ABA(RNEA(a)) = a` identity from example 01, now exercised through the JVP path):
+`qddot` from `aba_jvp` has a known answer — it must equal that same `a` (the `ABA(RNEA(a)) = a`
+identity from example 01, now exercised through the JVP path rather than the plain scalar one):
 
 ```cpp
 Vec tau_consistent(nv);
@@ -63,12 +80,22 @@ aba_jvp(model, workspace, jvp, q.data(), v.data(), tau_consistent.data(), dq.dat
     dv.data(), dx.data(), qddot.data(), dqddot.data());
 ```
 
-**`crba_jvp`**: `M(q)^-1 @ x`, with `x = dx`, never assembling `Minv`:
+> **`aba_jvp(model, workspace, jvp, q, v, tau, dq, dv, dtau, qddot, dqddot)`** — the directional
+> derivative of `aba`'s output along `(dq, dv, dtau)`; internally built from `rnea_jvp` plus a
+> matrix-free application of $M(q)^{-1}$ that *reuses* (not recomputes) the articulated-inertia
+> factorization `aba` itself leaves behind — never building a dense `Minv`.
+
+**`crba_jvp`**: `M(q)^-1 @ x`, with `x = dx`, never assembling `Minv` — `aba_jvp`'s own chain rule
+with `dq = dv = 0`, so no primal `aba`/`rnea` pass runs at all:
 
 ```cpp
 Vec Minv_x(nv);
 crba_jvp(model, workspace, jvp, q.data(), dx.data(), Minv_x.data());
 ```
+
+> **`crba_jvp(model, workspace, jvp, q, x, Mx)`** — `M(q)^{-1} @ x` directly, using only the
+> position-only articulated-inertia factorization `crba_derivatives` itself already builds, followed
+> by the same matrix-free solve `aba_jvp` uses.
 
 ## Options
 

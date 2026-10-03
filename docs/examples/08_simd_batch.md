@@ -1,13 +1,18 @@
 # 08 — simd_batch
 
-N robots at once, packed into SIMD lanes: `simd::rnea`/`simd::aba`/`simd::crba` run the same
-algorithms as the scalar API on `Width` independent robots per register. Snippets below are C++; the
-Python port is a line-for-line translation.
+## The big picture
+
+The point is to run the same algorithms on many robots at once by packing them into SIMD lanes,
+and to prove two things about doing so: the packed result is identical to running the scalar API in
+a loop, and it's actually faster. The file is structured around that proof — upload a batch of
+random states once, run the batched algorithms, pull three sample robots back out and compare them
+against the scalar functions, then time the batch against an equivalent scalar loop.
 
 ## Walkthrough
 
 `random_states` builds a `BatchState` in coordinate-major layout — the batch is the *last* axis, so
-one SIMD register loads contiguous values across robots for one coordinate:
+one SIMD register loads contiguous values across robots for a single coordinate rather than across
+coordinates of a single robot:
 
 ```cpp
 const BatchState<double> state = random_states(model, robots, 1);
@@ -15,8 +20,14 @@ simd::Batch<double> batch(model, robots, threads);
 batch.upload_state(state);
 ```
 
-`upload_state` is the only host-to-host copy into the batch's packed storage; everything after this
-reads the batch directly, without further copying:
+> **`simd::Batch<T>(model, robots, threads)`** — owns the packed state and workspace for `robots`
+> independent robots; `threads` controls how many worker threads split the packed groups (`1` =
+> serial, `0` = hardware concurrency). **`Batch::upload_state(state)`** — a host-to-host copy from
+> the plain `BatchState` into the batch's internal packed layout; after this call the batch, not
+> `state`, is what the algorithms below read.
+
+Three algorithms are run back to back on the already-uploaded batch, each writing into the batch's
+own storage or a caller-provided buffer:
 
 ```cpp
 simd::rnea(model, batch);                      // tau = RNEA(q, v, a) for every robot
@@ -26,9 +37,14 @@ simd::frame_jacobian(model, batch, frame);      // Jacobians (in the local frame
 batch.download_jacobian(J);
 ```
 
-Three sample robots (first, middle, last — chosen to catch an off-by-one at a SIMD-group boundary)
-are extracted from the batch and compared against the scalar algorithms called on that one robot's
-own state:
+> **`simd::rnea(model, batch)`** / **`simd::crba(model, batch, M)`** / **`simd::frame_jacobian(model,
+> batch, frame)`** — the batched counterparts of the scalar `rnea`/`crba`/`frame_jacobian`, each
+> processing every robot in the batch with packed SIMD arithmetic. `Batch::download_tau`/
+> `download_jacobian` copy the requested result back into a plain host array/`BatchState`.
+
+Correctness is checked by extracting three sample robots (first, middle, last — chosen to catch an
+off-by-one at a SIMD-group boundary) and comparing them to the scalar algorithms called on that one
+robot's own state:
 
 ```cpp
 for (const int sample : { 0, robots / 2, robots - 1 }) {
@@ -37,16 +53,18 @@ for (const int sample : { 0, robots / 2, robots - 1 }) {
 }
 ```
 
-`simd::aba` reads the batch's resident `q`, `v`, and the `tau` that `simd::rnea` just wrote — the
-same `ABA(RNEA(a)) = a` round trip as example 01, now exercised batch-wide:
+Then the same `ABA(RNEA(a)) = a` round trip from example 01 is run batch-wide: `simd::aba` reads the
+batch's resident `q`, `v`, and the `tau` that `simd::rnea` just wrote there, and must reproduce the
+original `a` for *every* robot, not just the three samples:
 
 ```cpp
 simd::aba(model, batch);
 batch.download_accelerations(result);
 ```
 
-Speed is measured against a scalar loop over up to 256 robots (capped, so the baseline measurement
-itself doesn't dominate the timed run):
+Finally, speed is measured against a scalar loop over up to 256 robots (capped, so the baseline
+measurement itself doesn't dominate the timed run) — the comparison that actually justifies using
+the batched API in the first place:
 
 ```cpp
 const auto scalar_loop = [&] {

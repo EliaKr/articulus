@@ -1,14 +1,19 @@
 # 04 — inverse_kinematics
 
-Newton-Raphson on `SE(3)` targets: measure a pose error, solve a damped least-squares step with the
-frame Jacobian, apply it on the manifold. Snippets below are C++; the Python port is a line-for-line
-translation.
+## The big picture
+
+Inverse kinematics is an optimization problem on a manifold: find `q` such that a frame reaches a
+target pose. The example solves it with the standard recipe — linearize the forward map with a
+Jacobian, solve a damped least-squares step in the tangent space, apply the step with `integrate`,
+repeat until the error is small — and the whole file is really just that loop, called once per
+target, with the targets themselves generated so that every one is guaranteed reachable (interpolated
+from a random nearby configuration, not placed adversarially).
 
 ## Walkthrough
 
 The error is a proper tangent-space quantity, not a quaternion or matrix difference: position is a
 plain subtraction, orientation is the rotation vector that takes the current orientation to the
-target one (the SO(3) logarithm):
+target one:
 
 ```cpp
 const Vec3<double> e_position = target.translation - pose.translation;
@@ -18,9 +23,15 @@ Vec e = position_only ? Vec { e_position.x, e_position.y, e_position.z }
                             e_position.y, e_position.z };
 ```
 
-`frame_jacobian` in `LocalWorldAligned` coordinates matches that layout (rows 0-2 angular, 3-5
-linear); the poses are already in the workspace from the kinematics call above, so this only builds
-the support path, not a fresh forward pass:
+> **`SE3::log()`** — the `SO(3)`/`SE(3)` logarithm: for a rotation, the rotation vector (axis times
+> angle) that, exponentiated, gives that rotation back. `target.rotation * pose.rotation.inverse()`
+> is "the rotation that takes the current orientation to the target one," and its logarithm is
+> therefore a genuine 3-vector orientation error, safe to feed into a least-squares solve the way a
+> quaternion or matrix difference would not be.
+
+`frame_jacobian` in `LocalWorldAligned` coordinates matches that `[rotation; position]` layout (rows
+0-2 angular, 3-5 linear); the poses are already in the workspace from the kinematics call just
+before this, so the call only builds the support path, not a fresh forward pass:
 
 ```cpp
 frame_jacobian(model, workspace, frame, J.data(), ReferenceFrame::LocalWorldAligned);
@@ -28,8 +39,14 @@ const int first_row = position_only ? 3 : 0;
 const auto entry = [&](int row, int column) { return J[6 * column + first_row + row]; };
 ```
 
+> **`frame_jacobian(model, workspace, frame, J, reference_frame)`** (the overload without `q`) —
+> reads the body poses already cached in `workspace` from the `forward_frame_kinematics` call this
+> iteration already made, rather than recomputing them; the overload that does take `q` would redo
+> that work.
+
 The damped least-squares (Levenberg-Marquardt) step solves a `rows × rows` system — `rows` is 3 or 6,
-not `nv` — because on most robots there are more joints than error dimensions:
+not `nv` — because on most robots there are more joints than error dimensions, so solving in the
+smaller space and mapping back is both cheaper and well-posed near a singularity:
 
 ```cpp
 std::vector<double> A(rows * rows, 0.0);
@@ -50,9 +67,13 @@ for (int k = 0; k < nv; ++k) {
 }
 ```
 
-`dq = Jᵀ y` is `Jᵀ (J Jᵀ + λ² I)⁻¹ e`: the minimum-norm solution of the underdetermined `J dq = e`.
-The step is bounded (a far target would otherwise overshoot the linearization), then applied with
-`integrate` — never `q += dq` — and joint limits are clamped coordinate-wise:
+> **`solve_spd(A, b)`** (example helper, `common.hpp`, not part of the library) — a Cholesky solve of
+> a symmetric positive-definite system; `A = J Jᵀ + λ²I` is SPD by construction, which is what makes
+> this cheap solve valid. `dq = Jᵀy` is then `Jᵀ(JJᵀ+λ²I)⁻¹e`, the minimum-norm solution of the
+> underdetermined `J dq = e` — the standard Levenberg-Marquardt damped step.
+
+The step is bounded (a far target would otherwise overshoot the linearization this is all based on),
+then applied with `integrate` — never `q += dq` — and joint limits are clamped coordinate-wise:
 
 ```cpp
 double largest = 0;
@@ -69,6 +90,11 @@ for (int i = 0; i < model.nq(); ++i) {
 }
 ```
 
+> **`integrate(model, q, v, dt, q_out)`** with `dt = 1.0` — applies the full computed step `dq` in
+> one call; the manifold-correct way to move `q`, as opposed to `q += dq`, which would be wrong for
+> any joint whose `nq != nv` (none on the panda used here, but the right habit regardless, since
+> `integrate` always applies, even where it happens to coincide with plain addition).
+
 Each target is the pose of the same frame at a nearby random configuration (interpolated 70% of the
 way from neutral), so solving from the neutral pose is a fair, always-reachable test rather than an
 adversarial one:
@@ -79,6 +105,11 @@ interpolate(model, q_start.data(), q_random.data(), 0.7, q_goal.data());
 forward_frame_kinematics(model, scratch, q_goal.data(), no_bodies, frames.data());
 const SE3<double> goal = frames[frame];
 ```
+
+> **`interpolate(model, q1, q2, alpha, q_out)`** — the manifold-correct blend between two
+> configurations at fraction `alpha` (e.g. spherical interpolation for a quaternion, not a linear
+> blend of its four numbers); `alpha = 0.7` biases the target most of the way toward the random pose
+> while staying closer to it than a full step would.
 
 ## Options
 

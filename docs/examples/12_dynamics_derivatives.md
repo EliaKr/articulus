@@ -1,10 +1,14 @@
 # 12 — dynamics_derivatives
 
-The dense analytical derivatives (`rnea_derivatives`, `aba_derivatives`, `crba_derivatives`) used for
-something real, rather than only checked against finite differences in isolation. Three phases, all
-at the same found configuration `q*`. Snippets below are C++; the Python port is a line-for-line
-translation (using `np.linalg.solve` where C++ uses `solve_spd`, since Python already depends on
-numpy for linear algebra).
+## The big picture
+
+The dense analytical derivatives (`rnea_derivatives`, `aba_derivatives`, `crba_derivatives`) are
+usually introduced as "closed-form Jacobians of the dynamics," which doesn't say *why* you'd want
+one. This example answers that by using them for something concrete, in one continuous story at a
+single found configuration `q*`: first, `dtau_dq` is a real Newton-method Jacobian that *solves for*
+an equilibrium; then `aba_derivatives`'s three matrices build a local linear model that *predicts*
+nonlinear dynamics to measurable accuracy; finally, two independently-derived ways of getting
+`M(q)^-1` are shown to agree, closing the loop back to `crba`'s own dense `M`.
 
 ## Walkthrough
 
@@ -22,7 +26,8 @@ Vec tau_cmd(nv, 0.0);
 tau_cmd[1] = 0.5;
 ```
 
-At $v=a=0$, `rnea_derivatives`'s `dtau_dq` is exactly $\partial g/\partial q$:
+At $v=a=0$, `rnea_derivatives`'s `dtau_dq` is exactly $\partial g/\partial q$ — the Jacobian a
+Newton solver needs for the root-finding problem $g(q)-\tau_{\mathrm{cmd}}=0$:
 
 ```cpp
 rnea(model, workspace, q.data(), zero.data(), zero.data(), g.data());
@@ -32,9 +37,16 @@ rnea_derivatives(model, workspace, derivatives, q.data(), zero.data(), zero.data
     dtau_dq.data(), dtau_dv.data());
 ```
 
+> **`rnea_derivatives(model, workspace, derivatives, q, v, a, dtau_dq, dtau_dv)`** — the dense,
+> closed-form (not finite-differenced, not autodiff) Jacobians $\partial\tau/\partial q$ and
+> $\partial\tau/\partial v$ of `rnea`'s own output at the given state; needs its own
+> `DerivativeWorkspace` scratch object, constructed once and reused like `Workspace`. Only `dtau_dq`
+> is used here (at `v=0`, `dtau_dv` isn't needed for this particular equilibrium condition).
+
 `dtau_dq` is square but not symmetric, so the Newton step is formed as the square Gauss-Newton
 normal equations $(J^\mathsf{T}J+\lambda^2 I)\,\delta = J^\mathsf{T}r$ — for invertible $J$ this
-$\delta$ is exactly $J^{-1}r$, the plain Newton step, using only an SPD solve:
+$\delta$ is exactly $J^{-1}r$, the plain Newton step, obtained using only a symmetric-positive-definite
+solve rather than a general linear solve the library doesn't provide:
 
 ```cpp
 for (int r = 0; r < nv; ++r) {
@@ -54,11 +66,12 @@ const Vec delta = solve_spd(A, rhs);
 integrate(model, q.data(), delta.data(), 1.0, q.data());
 ```
 
-The loop repeats until the residual is tiny; convergence is quadratic (a handful of iterations).
+The loop repeats until the residual is tiny; convergence is quadratic (a handful of iterations) once
+near the solution, the hallmark of a correctly-implemented Newton step.
 
 At `(q*, v=0, tau_cmd)`, `aba_derivatives` returns the three Jacobians of the forward dynamics *and*,
 through its optional trailing output, the primal acceleration — which should be (near) zero, since
-that is what "equilibrium" means:
+that is what "equilibrium" means, a free correctness check on the Newton solve above:
 
 ```cpp
 Vec ddq_dq(nv * nv), ddq_dv(nv * nv), ddq_dtau(nv * nv), a_star(nv);
@@ -66,9 +79,17 @@ aba_derivatives(model, workspace, derivatives, q.data(), zero.data(), tau_cmd.da
     ddq_dq.data(), ddq_dv.data(), ddq_dtau.data(), a_star.data());
 ```
 
+> **`aba_derivatives(model, workspace, derivatives, q, v, tau, ddq_dq, ddq_dv, ddq_dtau, [a])`** —
+> $\partial\ddot q/\partial q$, $\partial\ddot q/\partial v$, and $\partial\ddot q/\partial\tau =
+> M(q)^{-1}$ for the acceleration `aba` would produce at this state, all from one fused traversal
+> (calling `aba`, `rnea_derivatives`, and `crba_derivatives` separately would repeat the underlying
+> kinematics and articulated-body pass); the optional trailing `a` pointer returns that primal
+> acceleration too, at no extra cost.
+
 The linear model built from those three matrices predicts the acceleration after a small
 perturbation `(dq, dv, dtau)`; it's compared against nonlinear `aba` at the perturbed state, at two
-step sizes, specifically to see the error scale like $O(h^2)$ (not just "be small" at one `h`):
+step sizes, specifically to see the error scale like $O(h^2)$ — the signature of a linearization
+that's actually correct, as opposed to one that merely happens to match at a single arbitrary `h`:
 
 ```cpp
 const auto linearized_prediction_error = [&](double h) {
@@ -93,8 +114,10 @@ const double error_h = linearized_prediction_error(h);
 const double error_2h = linearized_prediction_error(2 * h);
 ```
 
-Finally, `ddq_dtau` (from the fused ABA-derivatives pass) and `crba_derivatives`'s `Minv` (a
-dedicated, cheaper-than-`crba`+solve recursion) are the same $M(q)^{-1}$ computed two different ways:
+Finally, `ddq_dtau` (from the fused ABA-derivatives pass above) and `crba_derivatives`'s `Minv` (its
+own dedicated, cheaper-than-`crba`+solve recursion) are the same $M(q)^{-1}$ computed two completely
+different ways — a cross-check between two independent implementations of the same mathematical
+object:
 
 ```cpp
 crba_derivatives(model, workspace, q.data(), Minv.data());
@@ -102,6 +125,10 @@ crba_derivatives(model, workspace, q.data(), Minv.data());
 crba(model, workspace, q.data(), M.data());
 // M @ Minv should be the identity
 ```
+
+> **`crba_derivatives(model, workspace, q, Minv)`** — $M(q)^{-1}$ directly, via Featherstone's
+> articulated-body recursion; it never forms, factorizes, or solves against the dense `M` that
+> `crba` builds.
 
 ## Options
 

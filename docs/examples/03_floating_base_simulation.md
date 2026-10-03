@@ -1,8 +1,14 @@
 # 03 — floating_base_simulation
 
-A quadruped's six base degrees of freedom are not actuated, so something external has to hold it up
-— either an `external_forces` wrench or generalized forces folded into `tau` through a Jacobian
-transpose. Snippets below are C++; the Python port is a line-for-line translation.
+## The big picture
+
+A quadruped's six base degrees of freedom have no motor behind them, so the simulation only works if
+*something* external supplies the missing support — this example shows the two unrelated ways to do
+that within the same API: a wrench applied directly to a body (`external_forces`, the `--support
+gantry` mode) and a contact force turned into generalized joint torques through a Jacobian transpose
+(the `--support ground` mode). Both modes share the same leg controller (PD + a gravity
+feed-forward computed once) and feed into the same `step_dynamics` call from example 02 — only how
+`tau`/`external` are built differs between them.
 
 ## Walkthrough
 
@@ -18,6 +24,10 @@ for (int i = 0; i < 4; ++i) {
     q_stand[coordinate_of(model, std::string(legs[i]) + "_calf")] = -1.6;
 }
 ```
+
+> **`coordinate_of(model, body_name)`** (example helper, `common.hpp`) — looks up a body's name,
+> then returns its `q`-index via `model.q_index()`; a convenience over writing out numeric joint
+> indices by hand.
 
 **`--support gantry`**: one wrench on the base body, expressed in the base's *own* frame (what
 `external_forces` expects) — weight support at the center of mass plus a spring-damper pulling the
@@ -37,6 +47,13 @@ const Vec3<double> moment_body
 external[base] = SpatialForce<double>(moment_body, base_pose.rotation.inverse().act(force));
 ```
 
+> **`external_forces`** — one `SpatialForce` (`moment`, `force`) per body, including the universe
+> (body 0), expressed in *that body's own frame*, not the world frame — which is why every world
+> vector above gets passed through `base_pose.rotation.inverse().act(...)` before being stored.
+> `SE3::act(vec)` rotates a vector by a pose's rotation (and, for a point, also translates it);
+> `.inverse().act(...)` is therefore "world → body." `rnea`/`aba`/`step_dynamics` all accept this same
+> array as an optional trailing argument.
+
 **`--support ground`**: for each foot, `frame_jacobian`'s linear rows do double duty — the foot's
 world velocity (`J @ v`, for the contact's damping term) and, transposed, turning a desired foot
 force directly into generalized joint forces:
@@ -53,9 +70,16 @@ for (int k = 0; k < nv; ++k) {   // tau += J_linear^T f
 }
 ```
 
+> **`frame_jacobian(model, workspace, q, frame, J, reference_frame)`** — the `6 x nv` Jacobian of a
+> frame's spatial velocity (rows 0-2 angular, 3-5 linear, column-major); `LocalWorldAligned` is used
+> here so the linear rows map joint velocities directly to the foot's world-frame velocity. The
+> transpose of just those linear rows (`J_linear^T`) is exactly the map from a world-frame force at
+> that point to the generalized joint forces that produce it — the principle of virtual work, used
+> here instead of a dedicated library function because it's a three-line loop.
+
 The normal force is a one-sided spring-damper (never pulls); friction is a "bristle" spring anchored
 to the point the foot last touched down, clamped to the Coulomb cone and dragged along once it
-slips:
+slips — this is the example's own contact model, not a library feature:
 
 ```cpp
 const double normal = std::max(0.0, contact_k * -p.z - contact_d * velocity.z);
@@ -71,8 +95,8 @@ if (magnitude > limit && magnitude > 0) {   // slipping: clamp and drag the anch
 ```
 
 Both modes drive the legs with the same PD + gravity feed-forward, where the feed-forward term is
-computed *once* at the standing pose (not every step, since RNEA at zero velocity/acceleration is
-just `g(q)` and recomputing it at a fixed reference pose would be wasted work):
+computed *once* at the standing pose rather than every step — valid because `rnea` at zero velocity
+and acceleration is purely `g(q)`, and the reference pose it's evaluated at never changes:
 
 ```cpp
 Vec tau_gravity(nv), zero_v(nv, 0.0), zero_a(nv, 0.0);
@@ -86,6 +110,12 @@ for (int i = 6; i < nv; ++i) {
 }
 std::fill(tau.begin(), tau.begin() + 6, 0.0);   // the base is not actuated
 ```
+
+> **`difference(model, q1, q2, out)`** — the tangent vector that `integrate(q1, out, 1.0)` would turn
+> back into `q2`; the manifold-correct replacement for `q2 - q1`, needed here because the base
+> coordinate includes a quaternion that a plain subtraction would corrupt. `tau[0:6]` is left exactly
+> zero (not driven by anything) because the base has no actuator in this model — only the legs
+> (indices 6 and up) are.
 
 ## Options
 
