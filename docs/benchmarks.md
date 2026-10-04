@@ -37,6 +37,28 @@ intentionally excluded. With both backends enabled, the script also performs
 untimed checksum and maximum-difference checks, including the necessary
 linear/angular Jacobian row-order conversion.
 
+A second, CUDA-only cross-library benchmark is provided by
+[`scripts/benchmarks/grid_benchmark.py`](../scripts/benchmarks/grid_benchmark.py), comparing
+[GRiD](https://github.com/A2R-Lab/GRiD) with Articulus CUDA for G1 and Go2, for RNEA, ABA, CRBA,
+and Minv. It feeds Articulus's own Go2/G1 URDF assets into GRiD's code generator (not GRiD's
+bundled copies) so both libraries load byte-identical models, with GRiD registered once per
+(model, precision), before any timed region, using an explicit `algorithm_list` restricted to
+the four algorithms compared (GRiD's default registration also builds every second-order-
+derivative/Hessian kernel, which this benchmark does not need and which, for a floating base,
+can take many minutes to compile). There is no Jacobian row: GRiD's analogue is
+end-effector-specific, not an arbitrary-frame `frame_jacobian`, so it is intentionally excluded,
+the same way the Bard comparison excludes Panda and Talos above. GRiD's numpy handle has no
+device-resident/no-download mode, so every GRiD timing is inherently end-to-end; Articulus is
+timed in both its compute-only and end-to-end modes for context, but only the end-to-end row is
+the fair comparison. GRiD/Pinocchio and Articulus disagree on two floating-base layouts, which
+the script converts between outside every timed region: configuration is `[qw,qx,qy,qz,
+px,py,pz, joints...]` in Articulus versus `[px,py,pz, qx,qy,qz,qw, joints...]` in GRiD/Pinocchio
+(quaternion xyzw, position first), and the floating base's first six tangent entries (velocity,
+acceleration, generalized force, and the corresponding rows/columns of `M`/`Minv`) are
+`[angular; linear]` in Articulus versus `[linear; angular]` in GRiD/Pinocchio; the joint portion
+is identical in both and needs no conversion. Install GRiD separately as described by its
+upstream project: https://github.com/A2R-Lab/GRiD.
+
 The main report tables are produced by two scripts (see "Reproducing" at the end),
 run with the scripts' own defaults:
 
