@@ -50,7 +50,7 @@ separate implementations. The public core API is header-only, with no mandatory 
 and statically embedded during the Articulus build itself: there is nothing to install separately
 and no shared SLEEF runtime library to ship.
 
-Pinocchio and Bard are the two libraries Articulus is continuously tested and benchmarked
+Pinocchio, Bard, and GRiD are the three libraries Articulus is continuously tested and benchmarked
 against (see [Benchmarks](#benchmarks)); the mimic-joint row reflects a real discrepancy found
 and documented while building this project's own Pinocchio comparison tests, not a general
 claim about Pinocchio. Articulus' CUDA backend is a single generic kernel that reads any
@@ -127,10 +127,12 @@ CRBA on scalar CPU is roughly on par with Pinocchio rather than a clean win (see
 RNEA and ABA are already ahead before SIMD or CUDA get involved, and both backends add a further
 order of magnitude on top of all three.
 
-An optional cross-library comparison against [Bard](https://github.com/YueWang996/bard-pytorch-dynamics)
-is in `scripts/benchmarks/bard_benchmark.py`; see
+Optional cross-library comparisons are also in `scripts/benchmarks/`: against
+[Bard](https://github.com/YueWang996/bard-pytorch-dynamics) in `bard_benchmark.py`, and against
+[GRiD](https://github.com/A2R-Lab/GRiD) (RNEA/ABA/CRBA/Minv, fed Articulus's own Go2/G1 URDFs so
+both libraries load byte-identical models) in `grid_benchmark.py`; see
 [docs/benchmarks.md](docs/benchmarks.md#running-the-benchmark-executables-directly) for the exact
-invocation.
+invocations.
 
 ## Build and test
 
@@ -198,6 +200,13 @@ ends with two reference lists, the scientific literature and the software and co
   ([doi:10.1109/TRO.2025.3593081](https://doi.org/10.1109/TRO.2025.3593081),
   [arXiv:2311.13732](https://arxiv.org/abs/2311.13732)): a recursive forward-dynamics formulation for
   closed-loop systems, the more general problem mimic joints are a restricted case of.
+- S. Singh, R. P. Russell, P. M. Wensing, "On Second-Order Derivatives of Rigid-Body Dynamics: Theory and
+  Implementation", *IEEE Transactions on Robotics* 40, 2024, pp. 2233–2253
+  ([doi:10.1109/TRO.2024.3370002](https://doi.org/10.1109/TRO.2024.3370002),
+  [arXiv:2302.06001](https://arxiv.org/abs/2302.06001)): analytical second-order rigid-body-dynamics
+  derivatives — the kind of result GRiD's own second-order kernels build on; Articulus's analytical
+  derivative support is first-order (JVP/VJP) only, included here as context for the wider analytical-
+  derivatives literature this project sits alongside.
 
 Third-party code: SLEEF (optional AVX2 sine/cosine), TinyXML2 (URDF loader), the CUDA toolkit (CUDA backend), and,
 for the optional comparison tests and benchmarks only, Pinocchio with Eigen, Boost, urdfdom, and console_bridge.
