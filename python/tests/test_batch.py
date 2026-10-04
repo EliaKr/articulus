@@ -110,9 +110,9 @@ def test_batch_jvp_vjp_matches_scalar(seed, floating, mimic, count):
     np.testing.assert_allclose(batch.crba_jvp(ws, q, dtau),
         per_robot(lambda x, y: arti.crba_jvp(model, x, y), q, dtau), **tol)
 
-    qddot_jvp, dqddot_jvp = batch.aba_jvp(ws, q, v, tau, dq, dv, dtau)
-    np.testing.assert_allclose(qddot_jvp, batch.aba(ws, q, v, tau), **tol)
-    np.testing.assert_allclose(dqddot_jvp,
+    a_jvp, da_jvp = batch.aba_jvp(ws, q, v, tau, dq, dv, dtau)
+    np.testing.assert_allclose(a_jvp, batch.aba(ws, q, v, tau), **tol)
+    np.testing.assert_allclose(da_jvp,
         per_robot(lambda *x: arti.aba_jvp(model, *x)[1], q, v, tau, dq, dv, dtau), **tol)
 
     tau_bar = rng.uniform(-1, 1, (model.nv, count))
@@ -123,8 +123,8 @@ def test_batch_jvp_vjp_matches_scalar(seed, floating, mimic, count):
             per_robot(lambda *x, k=k: arti.rnea_vjp(model, *x)[k], q, v, a, tau_bar), **tol)
 
     a_bar_in = rng.uniform(-1, 1, (model.nv, count))
-    qddot_vjp, tau_bar2, q_bar2, v_bar2 = batch.aba_vjp(ws, q, v, tau, a_bar_in)
-    np.testing.assert_allclose(qddot_vjp, batch.aba(ws, q, v, tau), **tol)
+    a_vjp, tau_bar2, q_bar2, v_bar2 = batch.aba_vjp(ws, q, v, tau, a_bar_in)
+    np.testing.assert_allclose(a_vjp, batch.aba(ws, q, v, tau), **tol)
     for got, k in ((tau_bar2, 1), (q_bar2, 2), (v_bar2, 3)):
         np.testing.assert_allclose(got,
             per_robot(lambda *x, k=k: arti.aba_vjp(model, *x)[k], q, v, tau, a_bar_in), **tol)

@@ -50,17 +50,17 @@ Mx = arti.crba_mvp(model, q, dx, workspace=workspace)
 M = arti.crba(model, q, workspace=workspace)
 report.small(float(np.linalg.norm(Mx - M @ dx)), 1e-9, "crba_mvp(q, x) = M(q) @ x  [vs. dense CRBA + matvec]")
 
-# ---- aba_jvp: qddot and its directional derivative along (dq, dv, dtau = dx) -----------------
+# ---- aba_jvp: a and its directional derivative along (dq, dv, dtau = dx) -----------------
 tau_consistent = arti.rnea(model, q, v, a, workspace=workspace)   # physically consistent with a
-qddot, dqddot = arti.aba_jvp(model, q, v, tau_consistent, dq, dv, dx, workspace=workspace)
-report.small(float(np.linalg.norm(qddot - a)), 1e-8, "aba_jvp's qddot = ABA(q, v, RNEA(q, v, a)) = a")
+aba_a, da = arti.aba_jvp(model, q, v, tau_consistent, dq, dv, dx, workspace=workspace)
+report.small(float(np.linalg.norm(aba_a - a)), 1e-8, "aba_jvp's a = ABA(q, v, RNEA(q, v, a)) = a")
 
 tau_plus2, tau_minus2 = tau_consistent + h * dx, tau_consistent - h * dx
-qddot_plus = arti.aba(model, q_plus, v_plus, tau_plus2, workspace=workspace)
-qddot_minus = arti.aba(model, q_minus, v_minus, tau_minus2, workspace=workspace)
-dqddot_fd = (qddot_plus - qddot_minus) / (2 * h)
-report.small(float(np.linalg.norm(dqddot - dqddot_fd)), 1e-4,
-             "aba_jvp's dqddot along (dq, dv, dtau)  [vs. finite differences of ABA]")
+aba_a_plus = arti.aba(model, q_plus, v_plus, tau_plus2, workspace=workspace)
+aba_a_minus = arti.aba(model, q_minus, v_minus, tau_minus2, workspace=workspace)
+da_fd = (aba_a_plus - aba_a_minus) / (2 * h)
+report.small(float(np.linalg.norm(da - da_fd)), 1e-4,
+             "aba_jvp's da along (dq, dv, dtau)  [vs. finite differences of ABA]")
 
 # ---- crba_jvp: M(q)^-1 . x, with x = dx, never assembling Minv ------------------------------
 Minv_x = arti.crba_jvp(model, q, dx, workspace=workspace)

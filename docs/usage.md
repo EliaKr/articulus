@@ -343,9 +343,9 @@ articulus::rnea_jvp(model, workspace, jvp, q, v, a, dq, dv, da, tau.data(), dtau
 std::vector<double> Mx(nv);
 articulus::crba_mvp(model, workspace, jvp, q, dq_direction, Mx.data());   // M(q) . x, no M
 
-std::vector<double> qddot(nv), dqddot(nv);
+std::vector<double> aba_a(nv), aba_da(nv);
 articulus::aba_jvp(model, workspace, jvp, q, v, tau_input, dq, dv, dtau,
-                   qddot.data(), dqddot.data());
+                   aba_a.data(), aba_da.data());
 
 std::vector<double> Minv_x(nv);
 articulus::crba_jvp(model, workspace, jvp, q, dtau.data(), Minv_x.data());   // M(q)^-1 . x, no Minv
@@ -361,8 +361,8 @@ articulus::crba_jvp(model, workspace, jvp, q, dtau.data(), Minv_x.data());   // 
   case of `rnea_jvp` with `dq = dv = 0`, `da = x` (RNEA is affine in its acceleration
   argument), implemented as its own cheaper recursion that skips the then-provably-zero
   velocity tangent and the primal `rnea` pass entirely — it needs only `q` and `x`.
-* `aba_jvp` returns `qddot` (same as `aba`) and `dqddot`, the directional derivative of
-  `qddot` in direction `(dq, dv, dtau)`. It is built from `rnea_jvp`, evaluated at the
+* `aba_jvp` returns `a` (same as `aba`) and `da`, the directional derivative of
+  `a` in direction `(dq, dv, dtau)`. It is built from `rnea_jvp`, evaluated at the
   ABA-consistent acceleration with `da = 0`, plus a matrix-free application of `M(q)^{-1}`
   that reuses (not recomputes) the articulated-inertia factorization `aba` itself already
   leaves behind — never building `ddq_dq`/`ddq_dv` or a dense `Minv`. Models with mimic
@@ -385,7 +385,7 @@ articulus::crba_jvp(model, workspace, jvp, q, dtau.data(), Minv_x.data());   // 
   `simd::rnea_jvp(model, workspace, q, v, a, dq, dv, da[, external_forces,
   external_force_tangents], tau, dtau)`, `simd::crba_mvp(model, workspace, q, x, Mx)`,
   `simd::aba_jvp(model, workspace, q, v, tau, dq, dv, dtau[, external_forces,
-  external_force_tangents], qddot, dqddot)`, `simd::crba_jvp(model,
+  external_force_tangents], a, da)`, `simd::crba_jvp(model,
   workspace, q, x, Mx)`. They take no separate workspace of their own: the tangent scratch
   lives inside `Workspace<T, Width>`, allocated lazily on first use like the Minv/derivative
   scratch.
@@ -396,7 +396,7 @@ articulus::crba_jvp(model, workspace, jvp, q, dtau.data(), Minv_x.data());   // 
   `cuda::crba_jvp(model, batch)` (each with an optional trailing
   `cudaStream_t`). Tangent inputs go through `Batch::upload_dq`/`upload_dv`/`upload_da`/
   `upload_dtau`/`upload_external_force_tangent` and results through
-  `Batch::rnea_jvp_dtau_device`/`crba_mvp_Mx_device`/`aba_jvp_dqddot_device`/
+  `Batch::rnea_jvp_dtau_device`/`crba_mvp_Mx_device`/`aba_jvp_da_device`/
   `crba_jvp_Mx_device` (or the generic `Batch::download`). `da` doubles as `crba_mvp`'s own
   input direction `x`, and `dtau` doubles as `crba_jvp`'s own `x`, the same
   role each plays on the scalar/SIMD backends; `aba_jvp`/`rnea_jvp` legitimately overwrite
@@ -408,7 +408,7 @@ articulus::crba_jvp(model, workspace, jvp, q, dtau.data(), Minv_x.data());   // 
 #### VJP: one cotangent without the Jacobian
 
 The reverse-mode companion to JVP: given a cotangent on `rnea`'s or `aba`'s own output
-(e.g. the gradient of a scalar loss with respect to `tau` or `qddot`, backpropagated this
+(e.g. the gradient of a scalar loss with respect to `tau` or `a`, backpropagated this
 far), compute the cotangents on every input directly, again without ever assembling a
 Jacobian:
 
@@ -421,9 +421,9 @@ std::vector<double> tau(nv), q_bar(nv), v_bar(nv), a_bar(nv);
 articulus::rnea_vjp(model, workspace, vjp, q, v, a, tau_bar, tau.data(),
                     q_bar.data(), v_bar.data(), a_bar.data());
 
-std::vector<double> qddot(nv), tau_bar_out(nv), q_bar2(nv), v_bar2(nv);
+std::vector<double> aba_a(nv), tau_bar_out(nv), q_bar2(nv), v_bar2(nv);
 articulus::aba_vjp(model, workspace, vjp, q, v, tau_input, a_bar,
-                   qddot.data(), tau_bar_out.data(), q_bar2.data(), v_bar2.data());
+                   aba_a.data(), tau_bar_out.data(), q_bar2.data(), v_bar2.data());
 ```
 
 * `rnea_vjp` returns `tau` (same as `rnea`) and `(q_bar, v_bar, a_bar)`, the cotangents of
@@ -436,8 +436,8 @@ articulus::aba_vjp(model, workspace, vjp, q, v, tau_input, a_bar,
   to a finite-difference step). Models with mimic joints are supported: a mimic body's
   cotangent reduces onto its source scaled by the mimic multiplier, the adjoint of the
   forward projection `rnea`'s own mimic torque accumulation performs.
-* `aba_vjp` returns `qddot` (same as `aba`) and `(tau_bar, q_bar, v_bar)`, the cotangents of
-  `a_bar` (a cotangent on `qddot`) with respect to `(tau, q, v)`. From differentiating the
+* `aba_vjp` returns `a` (same as `aba`) and `(tau_bar, q_bar, v_bar)`, the cotangents of
+  `a_bar` (a cotangent on `a`) with respect to `(tau, q, v)`. From differentiating the
   identity $\mathrm{RNEA}(q,v,\mathrm{ABA}(q,v,\tau))\equiv\tau$ and dualizing:
   $\bar\tau=M(q)^{-1}\bar a=:z$ (the same matrix-free solve `aba_jvp` uses, reusing `aba`'s
   own cached articulated-inertia factorization — never building a dense `Minv`), then
@@ -450,7 +450,7 @@ articulus::aba_vjp(model, workspace, vjp, q, v, tau_input, a_bar,
   per pack, including mimic-model support, with the same batch layout as `simd::rnea_jvp`/
   `aba_jvp` — `simd::rnea_vjp(model, workspace, q, v, a, tau_bar[, external_forces], tau,
   q_bar, v_bar, a_bar)`, `simd::aba_vjp(model, workspace, q, v, tau, a_bar[,
-  external_forces], qddot, tau_bar, q_bar, v_bar)`. No separate workspace: the cotangent
+  external_forces], a, tau_bar, q_bar, v_bar)`. No separate workspace: the cotangent
   scratch lives inside `Workspace<T, Width>`, allocated lazily on first use.
 * Both also have a CUDA batch backend (headers `algorithm/cuda/rnea_vjp.hpp`,
   `aba_vjp.hpp`), one thread per robot: `cuda::rnea_vjp(model, batch)`, `cuda::aba_vjp(model,
@@ -472,7 +472,7 @@ articulus::aba_vjp(model, workspace, vjp, q, v, tau_input, a_bar,
 derivative is not a new thing to differentiate, it is already exactly the (transposed) body
 Jacobian. By virtual work, $\partial\tau/\partial F_{\mathrm{ext},B}=J_B(q)^{\mathsf T}$ (the
 body Jacobian of `jacobian.hpp`, transposed) and
-$\partial\ddot q/\partial F_{\mathrm{ext},B}=M(q)^{-1}J_B(q)^{\mathsf T}$, so a dedicated
+$\partial\dot v/\partial F_{\mathrm{ext},B}=M(q)^{-1}J_B(q)^{\mathsf T}$, so a dedicated
 function would only ever be a thin wrapper composing `jacobian`/`crba_derivatives`
 calls that already exist — not a new RNEA/ABA-style recursion.
 
@@ -482,7 +482,7 @@ directional derivative in `O(N_b)`, with no `J_B` or `Minv` ever formed. Backwar
 one unit wrench component at body `B` through the tree (the same transfer `rnea`'s own force
 propagation already does) produces that column of `J_B^{\mathsf T}` for free, and `aba_jvp`'s
 matrix-free $M(q)^{-1}$ solve (reusing `aba`'s own cached $U$/$D$-factor) turns it directly
-into the matching column of $\partial\ddot q/\partial F_{\mathrm{ext},B}$ — so the dense
+into the matching column of $\partial\dot v/\partial F_{\mathrm{ext},B}$ — so the dense
 $n_v\times 6$ block for one body is six `rnea_jvp`/`aba_jvp` calls (one per wrench
 component, `dq = dv = dtau = 0`, a unit `external_force_tangent`), each `O(N_b)`, not a new
 recursion or a dense `Minv`. Articulus does not ship that looping wrapper; build it at the

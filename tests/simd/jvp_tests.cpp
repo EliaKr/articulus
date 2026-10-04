@@ -72,7 +72,7 @@ namespace articulus_test::simd_jvp
 
         struct Expected
         {
-            std::vector<T> tau, dtau, qddot, dqddot, Mx, Mx_inv;
+            std::vector<T> tau, dtau, a, da, Mx, Mx_inv;
         };
         std::vector<Expected> expected(static_cast<std::size_t>(batch_size));
 
@@ -140,8 +140,8 @@ namespace articulus_test::simd_jvp
             Expected& e = expected[static_cast<std::size_t>(environment)];
             e.tau.resize(static_cast<std::size_t>(nv));
             e.dtau.resize(static_cast<std::size_t>(nv));
-            e.qddot.resize(static_cast<std::size_t>(nv));
-            e.dqddot.resize(static_cast<std::size_t>(nv));
+            e.a.resize(static_cast<std::size_t>(nv));
+            e.da.resize(static_cast<std::size_t>(nv));
             e.Mx.resize(static_cast<std::size_t>(nv));
             e.Mx_inv.resize(static_cast<std::size_t>(nv));
             articulus::rnea_jvp(model, scalar_workspace, scalar_jvp, q_env.data(), v_env.data(),
@@ -149,7 +149,7 @@ namespace articulus_test::simd_jvp
                 external_tangent_env.data(), e.tau.data(), e.dtau.data());
             articulus::aba_jvp(model, scalar_workspace, scalar_jvp, q_env.data(), v_env.data(),
                 tau_env.data(), dq_env.data(), dv_env.data(), dtau_env.data(), external_env.data(),
-                external_tangent_env.data(), e.qddot.data(), e.dqddot.data());
+                external_tangent_env.data(), e.a.data(), e.da.data());
             articulus::crba_mvp(
                 model, scalar_workspace, scalar_jvp, q_env.data(), x_env.data(), e.Mx.data());
             articulus::crba_jvp(
@@ -157,13 +157,13 @@ namespace articulus_test::simd_jvp
         }
 
         articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
-        std::vector<T> tau_out(v), dtau_out(v), qddot(v), dqddot(v), Mx(v), Mx_inv(v);
+        std::vector<T> tau_out(v), dtau_out(v), a(v), da(v), Mx(v), Mx_inv(v);
         articulus::simd::rnea_jvp(model, workspace, q.data(), v.data(), tau.data(), dq.data(),
             dv.data(), dtau.data(), external.data(), external_tangent.data(), tau_out.data(),
             dtau_out.data());
         articulus::simd::aba_jvp(model, workspace, q.data(), v.data(), tau.data(), dq.data(),
-            dv.data(), dtau.data(), external.data(), external_tangent.data(), qddot.data(),
-            dqddot.data());
+            dv.data(), dtau.data(), external.data(), external_tangent.data(), a.data(),
+            da.data());
         articulus::simd::crba_mvp(model, workspace, q.data(), x.data(), Mx.data());
         articulus::simd::crba_jvp(model, workspace, q.data(), x.data(), Mx_inv.data());
 
@@ -176,10 +176,10 @@ namespace articulus_test::simd_jvp
                     "SIMD rnea_jvp tau does not match scalar");
                 expect_near(dtau_out[idx], e.dtau[static_cast<std::size_t>(dof)], tolerance,
                     "SIMD rnea_jvp dtau does not match scalar");
-                expect_near(qddot[idx], e.qddot[static_cast<std::size_t>(dof)], tolerance,
-                    "SIMD aba_jvp qddot does not match scalar");
-                expect_near(dqddot[idx], e.dqddot[static_cast<std::size_t>(dof)], tolerance,
-                    "SIMD aba_jvp dqddot does not match scalar");
+                expect_near(a[idx], e.a[static_cast<std::size_t>(dof)], tolerance,
+                    "SIMD aba_jvp a does not match scalar");
+                expect_near(da[idx], e.da[static_cast<std::size_t>(dof)], tolerance,
+                    "SIMD aba_jvp da does not match scalar");
                 expect_near(Mx[idx], e.Mx[static_cast<std::size_t>(dof)], tolerance,
                     "SIMD crba_mvp Mx does not match scalar");
                 expect_near(Mx_inv[idx], e.Mx_inv[static_cast<std::size_t>(dof)], tolerance,

@@ -78,18 +78,20 @@ crba_mvp(model, workspace, jvp, q.data(), dx.data(), Mx.data());
 > it needs only `q` and `x`.
 
 **`aba_jvp`**: `tau` is first made physically consistent with a random `a` via `rnea`, so the primal
-`qddot` from `aba_jvp` has a known answer — it must equal that same `a` (the `ABA(RNEA(a)) = a`
-identity from example 01, now exercised through the JVP path rather than the plain scalar one):
+output of `aba_jvp` has a known answer — it must equal that same `a` (the `ABA(RNEA(a)) = a`
+identity from example 01, now exercised through the JVP path rather than the plain scalar one).
+Named `aba_a` in the snippet only to avoid shadowing the file's own `a` (the random acceleration
+`rnea` was fed above), not because the function itself has a different output name:
 
 ```cpp
 Vec tau_consistent(nv);
 rnea(model, workspace, q.data(), v.data(), a.data(), tau_consistent.data());
-Vec qddot(nv), dqddot(nv);
+Vec aba_a(nv), da(nv);
 aba_jvp(model, workspace, jvp, q.data(), v.data(), tau_consistent.data(), dq.data(),
-    dv.data(), dx.data(), qddot.data(), dqddot.data());
+    dv.data(), dx.data(), aba_a.data(), da.data());
 ```
 
-> **`aba_jvp(model, workspace, jvp, q, v, tau, dq, dv, dtau, qddot, dqddot)`** — the directional
+> **`aba_jvp(model, workspace, jvp, q, v, tau, dq, dv, dtau, a, da)`** — the directional
 > derivative of `aba`'s output along `(dq, dv, dtau)`; internally built from `rnea_jvp` plus a
 > matrix-free application of $M(q)^{-1}$ that *reuses* (not recomputes) the articulated-inertia
 > factorization `aba` itself leaves behind — never building a dense `Minv`.

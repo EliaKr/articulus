@@ -45,7 +45,7 @@ namespace articulus
         template <class T>
         void aba_vjp_mimic_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
             VjpWorkspace<T>& vjp, const T* q, const T* v, const T* tau, const T* a_bar,
-            const SpatialForce<T>* external_forces, T* qddot, T* tau_bar, T* q_bar, T* v_bar)
+            const SpatialForce<T>* external_forces, T* a, T* tau_bar, T* q_bar, T* v_bar)
         {
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
@@ -54,7 +54,7 @@ namespace articulus
             DynamicsContext<T, true> context { model, v, nullptr, workspace.Xup.data(),
                 workspace.v.data(), workspace.a.data(), workspace.c.data(),
                 workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
-                external_forces, nullptr, tau, qddot, workspace.articulated_inertia.data(),
+                external_forces, nullptr, tau, a, workspace.articulated_inertia.data(),
                 workspace.articulated_U.data(), workspace.articulated_bias.data(),
                 workspace.articulated_D_factor.data(),
                 workspace.articulated_D_inverse_scalar.data(), workspace.articulated_u.data() };
@@ -79,7 +79,7 @@ namespace articulus
                     context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
                 context.finish_aba();
 
-                context.a_input = qddot;
+                context.a_input = a;
                 context.acceleration_bar_input = a_bar;
                 context.tau_output = tau_bar; // primal RNEA force recompute, discarded.
                 context.dtau_output = tau_bar; // a_bar written here via store_torque_tangent.
@@ -99,7 +99,7 @@ namespace articulus
                 context.a_bar_output = vjp.discard_a_bar_data();
                 algorithm_core::aba_vjp_reverse_clustered(context);
             } catch (...) {
-                std::fill(qddot, qddot + model.nv, std::numeric_limits<T>::quiet_NaN());
+                std::fill(a, a + model.nv, std::numeric_limits<T>::quiet_NaN());
                 std::fill(tau_bar, tau_bar + model.nv, std::numeric_limits<T>::quiet_NaN());
                 std::fill(q_bar, q_bar + model.nv, std::numeric_limits<T>::quiet_NaN());
                 std::fill(v_bar, v_bar + model.nv, std::numeric_limits<T>::quiet_NaN());
@@ -110,11 +110,11 @@ namespace articulus
         template <class T>
         void aba_vjp_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
             VjpWorkspace<T>& vjp, const T* q, const T* v, const T* tau, const T* a_bar,
-            const SpatialForce<T>* external_forces, T* qddot, T* tau_bar, T* q_bar, T* v_bar)
+            const SpatialForce<T>* external_forces, T* a, T* tau_bar, T* q_bar, T* v_bar)
         {
             if (model.nmimic > 0) {
                 aba_vjp_mimic_unchecked(model, workspace, vjp, q, v, tau, a_bar, external_forces,
-                    qddot, tau_bar, q_bar, v_bar);
+                    a, tau_bar, q_bar, v_bar);
                 return;
             }
 
@@ -124,7 +124,7 @@ namespace articulus
             DynamicsContext<T, false> context { model, v, nullptr, workspace.Xup.data(),
                 workspace.v.data(), workspace.a.data(), workspace.c.data(),
                 workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data(),
-                external_forces, nullptr, tau, qddot, workspace.articulated_inertia.data(),
+                external_forces, nullptr, tau, a, workspace.articulated_inertia.data(),
                 workspace.articulated_U.data(), workspace.articulated_bias.data(),
                 workspace.articulated_D_factor.data(),
                 workspace.articulated_D_inverse_scalar.data(), workspace.articulated_u.data() };
@@ -139,7 +139,7 @@ namespace articulus
                     context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
                 context.finish_aba();
 
-                context.a_input = qddot;
+                context.a_input = a;
                 context.acceleration_bar_input = a_bar;
                 context.tau_output = tau_bar;
                 context.dtau_output = tau_bar;
@@ -158,7 +158,7 @@ namespace articulus
                 context.a_bar_output = vjp.discard_a_bar_data();
                 algorithm_core::aba_vjp_reverse(context);
             } catch (...) {
-                std::fill(qddot, qddot + model.nv, std::numeric_limits<T>::quiet_NaN());
+                std::fill(a, a + model.nv, std::numeric_limits<T>::quiet_NaN());
                 std::fill(tau_bar, tau_bar + model.nv, std::numeric_limits<T>::quiet_NaN());
                 std::fill(q_bar, q_bar + model.nv, std::numeric_limits<T>::quiet_NaN());
                 std::fill(v_bar, v_bar + model.nv, std::numeric_limits<T>::quiet_NaN());
@@ -178,10 +178,10 @@ namespace articulus
      * @param q Configuration, length `nq`.
      * @param v Generalized velocity, length `nv`.
      * @param tau Applied generalized forces, length `nv`.
-     * @param a_bar Cotangent on `qddot`, length `nv`.
+     * @param a_bar Cotangent on `a`, length `nv`.
      * @param external_forces Optional body-frame wrench per body; `nullptr` for none.
-     * @param qddot Output generalized acceleration, length `nv` (same as `aba(model, workspace, q,
-     *        v, tau, external_forces, qddot)`).
+     * @param a Output generalized acceleration, length `nv` (same as `aba(model, workspace, q,
+     *        v, tau, external_forces, a)`).
      * @param tau_bar Output cotangent on `tau`, length `nv`.
      * @param q_bar Output cotangent on `q` (same tangent layout as `v`), length `nv`.
      * @param v_bar Output cotangent on `v`, length `nv`.
@@ -211,7 +211,7 @@ namespace articulus
     template <class T>
     void aba_vjp(const ModelView<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp,
         const T* q, const T* v, const T* tau, const T* a_bar,
-        const SpatialForce<T>* external_forces, T* qddot, T* tau_bar, T* q_bar, T* v_bar)
+        const SpatialForce<T>* external_forces, T* a, T* tau_bar, T* q_bar, T* v_bar)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
@@ -220,13 +220,13 @@ namespace articulus
         detail::require_buffer(v, static_cast<std::size_t>(model.nv), "v input");
         detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
         detail::require_buffer(a_bar, static_cast<std::size_t>(model.nv), "a_bar input");
-        detail::require_buffer(qddot, static_cast<std::size_t>(model.nv), "qddot output");
+        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a output");
         detail::require_buffer(tau_bar, static_cast<std::size_t>(model.nv), "tau_bar output");
         detail::require_buffer(q_bar, static_cast<std::size_t>(model.nv), "q_bar output");
         detail::require_buffer(v_bar, static_cast<std::size_t>(model.nv), "v_bar output");
 #endif
         detail::aba_vjp_unchecked(
-            model, workspace, vjp, q, v, tau, a_bar, external_forces, qddot, tau_bar, q_bar, v_bar);
+            model, workspace, vjp, q, v, tau, a_bar, external_forces, a, tau_bar, q_bar, v_bar);
     }
 
     // clang-format off
@@ -236,7 +236,7 @@ namespace articulus
     // clang-format on
     template <class T>
     void aba_vjp(const Model<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp, const T* q,
-        const T* v, const T* tau, const T* a_bar, const SpatialForce<T>* external_forces, T* qddot,
+        const T* v, const T* tau, const T* a_bar, const SpatialForce<T>* external_forces, T* a,
         T* tau_bar, T* q_bar, T* v_bar)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -246,13 +246,13 @@ namespace articulus
         detail::require_buffer(v, static_cast<std::size_t>(model.nv()), "v input");
         detail::require_buffer(tau, static_cast<std::size_t>(model.nv()), "tau input");
         detail::require_buffer(a_bar, static_cast<std::size_t>(model.nv()), "a_bar input");
-        detail::require_buffer(qddot, static_cast<std::size_t>(model.nv()), "qddot output");
+        detail::require_buffer(a, static_cast<std::size_t>(model.nv()), "a output");
         detail::require_buffer(tau_bar, static_cast<std::size_t>(model.nv()), "tau_bar output");
         detail::require_buffer(q_bar, static_cast<std::size_t>(model.nv()), "q_bar output");
         detail::require_buffer(v_bar, static_cast<std::size_t>(model.nv()), "v_bar output");
 #endif
         detail::aba_vjp_unchecked(model.view(), workspace, vjp, q, v, tau, a_bar, external_forces,
-            qddot, tau_bar, q_bar, v_bar);
+            a, tau_bar, q_bar, v_bar);
     }
 
     // clang-format off
@@ -263,11 +263,11 @@ namespace articulus
     // clang-format on
     template <class T>
     void aba_vjp(const ModelView<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp,
-        const T* q, const T* v, const T* tau, const T* a_bar, T* qddot, T* tau_bar, T* q_bar,
+        const T* q, const T* v, const T* tau, const T* a_bar, T* a, T* tau_bar, T* q_bar,
         T* v_bar)
     {
         aba_vjp(model, workspace, vjp, q, v, tau, a_bar,
-            static_cast<const SpatialForce<T>*>(nullptr), qddot, tau_bar, q_bar, v_bar);
+            static_cast<const SpatialForce<T>*>(nullptr), a, tau_bar, q_bar, v_bar);
     }
 
     // clang-format off
@@ -277,10 +277,10 @@ namespace articulus
     // clang-format on
     template <class T>
     void aba_vjp(const Model<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp, const T* q,
-        const T* v, const T* tau, const T* a_bar, T* qddot, T* tau_bar, T* q_bar, T* v_bar)
+        const T* v, const T* tau, const T* a_bar, T* a, T* tau_bar, T* q_bar, T* v_bar)
     {
         aba_vjp(model, workspace, vjp, q, v, tau, a_bar,
-            static_cast<const SpatialForce<T>*>(nullptr), qddot, tau_bar, q_bar, v_bar);
+            static_cast<const SpatialForce<T>*>(nullptr), a, tau_bar, q_bar, v_bar);
     }
 
 } // namespace articulus

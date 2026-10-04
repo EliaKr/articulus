@@ -19,27 +19,28 @@ for these two functions, now shown directly in example code.
 
 **`aba_vjp`**: a tracking loss, $L(q, v, \tau) = \tfrac12|\mathrm{ABA}(q,v,\tau) - \dot v_{\mathrm{target}}|^2$
 (a "come to rest" objective, target zero). The cotangent seed is $\partial L/\partial\dot v$,
-computed by hand since `L`'s only output-side dependence is through `qddot`:
+computed by hand since `L`'s only output-side dependence is through `aba_a`:
 
 ```cpp
-Vec qddot(nv), a_bar(nv);
-aba(model, workspace, q.data(), v.data(), tau.data(), qddot.data());
+Vec aba_a(nv), a_bar(nv);
+aba(model, workspace, q.data(), v.data(), tau.data(), aba_a.data());
 for (int i = 0; i < nv; ++i) {
-    a_bar[i] = qddot[i] - qddot_target[i];   // dL/dqddot
+    a_bar[i] = aba_a[i] - a_target[i]; // dL/da
 }
-Vec qddot_out(nv), tau_bar(nv), q_bar(nv), v_bar(nv);
+Vec a_out(nv), tau_bar(nv), q_bar(nv), v_bar(nv);
 aba_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(), a_bar.data(),
-    qddot_out.data(), tau_bar.data(), q_bar.data(), v_bar.data());
+    a_out.data(), tau_bar.data(), q_bar.data(), v_bar.data());
 ```
 
 > **`VjpWorkspace<T>(model)`** — scratch storage shared by all VJP functions below, paired with
 > `model` and constructed once, like `Workspace`/`JvpWorkspace`.
 >
-> **`aba_vjp(model, workspace, vjp, q, v, tau, a_bar, qddot, tau_bar, q_bar, v_bar)`** — given a
+> **`aba_vjp(model, workspace, vjp, q, v, tau, a_bar, a, tau_bar, q_bar, v_bar)`** — given a
 > cotangent `a_bar` on `aba`'s output, returns the cotangents on all three inputs,
 > `(tau_bar, q_bar, v_bar) = dL/d(tau, q, v)` for whatever scalar `L` `a_bar` came from, in one
-> extra $O(N_b)$ reverse pass; `qddot` (the primal output) comes back too, at no extra cost, same
-> as the primal-for-free pattern in `rnea_jvp`.
+> extra $O(N_b)$ reverse pass; `a` (the primal output, named `aba_a` in the snippet above only to
+> avoid shadowing the file's own `a`) comes back too, at no extra cost, same as the
+> primal-for-free pattern in `rnea_jvp`.
 
 `(tau_bar, q_bar, v_bar)` is checked against a per-component central finite difference of `L`
 itself — `tau`/`v` perturbed with plain `±h` (both already live in `Rⁿᵛ`), `q` perturbed with
@@ -139,7 +140,7 @@ rather than checking each gradient component separately.
 ./articulus_example_14_cotangents_vjp --seed 7
 ```
 
-Swap `qddot_target` for something other than zero (e.g. a target acceleration from a reference
+Swap `a_target` for something other than zero (e.g. a target acceleration from a reference
 trajectory) to see `aba_vjp` produce the gradient of a real tracking objective instead of a "come to
-rest" one — `aba_vjp` never looks at `qddot_target` itself, only at the cotangent you hand it, so the
+rest" one — `aba_vjp` never looks at `a_target` itself, only at the cotangent you hand it, so the
 finite-difference check still has to hold regardless of what `L` is.

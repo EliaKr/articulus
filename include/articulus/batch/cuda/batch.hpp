@@ -574,7 +574,7 @@ namespace articulus::cuda
             cudaFree(external_force_tangent_);
             cudaFree(rnea_jvp_dtau_);
             cudaFree(crba_mvp_Mx_);
-            cudaFree(aba_jvp_dqddot_);
+            cudaFree(aba_jvp_da_);
             cudaFree(crba_jvp_Mx_);
             cudaFree(vjp_velocity_cotangent_);
             cudaFree(vjp_acceleration_cotangent_);
@@ -840,13 +840,13 @@ namespace articulus::cuda
             return crba_mvp_Mx_;
         }
 
-        T* aba_jvp_dqddot_device()
+        T* aba_jvp_da_device()
         {
-            if (aba_jvp_dqddot_ == nullptr) {
-                aba_jvp_dqddot_
+            if (aba_jvp_da_ == nullptr) {
+                aba_jvp_da_
                     = detail::allocate<T>(static_cast<std::size_t>(model_.nv) * batch_size_);
             }
-            return aba_jvp_dqddot_;
+            return aba_jvp_da_;
         }
 
         T* crba_jvp_Mx_device()
@@ -1491,7 +1491,7 @@ namespace articulus::cuda
         // JVP outputs (each allocated independently on first use, nv x batch).
         T* rnea_jvp_dtau_ { };
         T* crba_mvp_Mx_ { };
-        T* aba_jvp_dqddot_ { };
+        T* aba_jvp_da_ { };
         T* crba_jvp_Mx_ { };
         // VJP cotangent scratch (allocated on first use): one spatial quantity per
         // body, like jvp_tangent_*_ above. aba_vjp()'s own matrix-free mass solve

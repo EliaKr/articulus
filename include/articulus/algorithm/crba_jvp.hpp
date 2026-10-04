@@ -143,7 +143,7 @@ namespace articulus
      * @hint
      * Exact check without finite differences (@f$M^{-1}@f$ is linear, not approximated):
      * equals `crba_derivatives(..., Minv); Minv . x` and equals
-     * `aba_jvp(q, v, tau, dq=0, dv=0, dtau=x, qddot, dqddot).dqddot` for any `(v, tau)`.
+     * `aba_jvp(q, v, tau, dq=0, dv=0, dtau=x, a, da).da` for any `(v, tau)`.
      *
      * @see crba_derivatives, aba_jvp, crba_mvp
      * @guide{Section "Analytical derivatives"}

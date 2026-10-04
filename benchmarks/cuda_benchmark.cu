@@ -344,7 +344,7 @@ namespace
             = time_cuda([&] { articulus::cuda::aba_jvp(device_model, batch); }, options.warmup,
                 options.iterations);
         std::vector<T> jvp_output(nv_count);
-        batch.download(batch.aba_jvp_dqddot_device(), jvp_output);
+        batch.download(batch.aba_jvp_da_device(), jvp_output);
         checksum = jvp_output.empty() ? 0.0 : jvp_output[0];
         print_result(options.robots, "compute", "ABA-jvp", aba_jvp_compute, checksum);
 

@@ -72,7 +72,7 @@ template <class T> void test_cuda_jvp_match_scalar()
     articulus::Workspace<T> workspace(model);
     articulus::JvpWorkspace<T> jvp(model);
     std::vector<T> dq(static_cast<std::size_t>(nv) * batch_size), dv(dq), dtau(dq), x(dq);
-    std::vector<T> e_tau(dq), e_dtau(dq), e_qddot(dq), e_dqddot(dq), e_Mx(dq), e_Mxinv(dq);
+    std::vector<T> e_tau(dq), e_dtau(dq), e_a(dq), e_da(dq), e_Mx(dq), e_Mxinv(dq);
 
     for (int environment = 0; environment < batch_size; ++environment) {
         const T scale = T(environment % 9 + 1);
@@ -128,9 +128,9 @@ template <class T> void test_cuda_jvp_match_scalar()
         std::vector<T> tau_out(static_cast<std::size_t>(nv)), dtau_out(tau_out);
         articulus::rnea_jvp(model, workspace, jvp, q.data(), v.data(), a.data(), dq_env.data(),
             dv_env.data(), x_env.data(), tau_out.data(), dtau_out.data());
-        std::vector<T> qddot(static_cast<std::size_t>(nv)), dqddot(qddot);
+        std::vector<T> aba_a(static_cast<std::size_t>(nv)), da(aba_a);
         articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(), dq_env.data(),
-            dv_env.data(), dtau_env.data(), qddot.data(), dqddot.data());
+            dv_env.data(), dtau_env.data(), aba_a.data(), da.data());
         std::vector<T> Mx(static_cast<std::size_t>(nv));
         articulus::crba_mvp(model, workspace, jvp, q.data(), x_env.data(), Mx.data());
         std::vector<T> Mxinv(static_cast<std::size_t>(nv));
@@ -142,8 +142,8 @@ template <class T> void test_cuda_jvp_match_scalar()
             const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
             e_tau[idx] = tau_out[static_cast<std::size_t>(dof)];
             e_dtau[idx] = dtau_out[static_cast<std::size_t>(dof)];
-            e_qddot[idx] = qddot[static_cast<std::size_t>(dof)];
-            e_dqddot[idx] = dqddot[static_cast<std::size_t>(dof)];
+            e_a[idx] = aba_a[static_cast<std::size_t>(dof)];
+            e_da[idx] = da[static_cast<std::size_t>(dof)];
             e_Mx[idx] = Mx[static_cast<std::size_t>(dof)];
             e_Mxinv[idx] = Mxinv[static_cast<std::size_t>(dof)];
         }
@@ -169,11 +169,11 @@ template <class T> void test_cuda_jvp_match_scalar()
 
     articulus::cuda::aba_jvp(device_model, batch);
     articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA ABA-JVP synchronization");
-    std::vector<T> qddot, dqddot;
-    batch.download(batch.a_data(), qddot);
-    batch.download(batch.aba_jvp_dqddot_device(), dqddot);
-    compare(qddot, e_qddot, "CUDA aba_jvp qddot differs from CPU");
-    compare(dqddot, e_dqddot, "CUDA aba_jvp dqddot differs from CPU");
+    std::vector<T> a, da;
+    batch.download(batch.a_data(), a);
+    batch.download(batch.aba_jvp_da_device(), da);
+    compare(a, e_a, "CUDA aba_jvp a differs from CPU");
+    compare(da, e_da, "CUDA aba_jvp da differs from CPU");
 
     // rnea_jvp() legitimately overwrites tau_data() (same as plain rnea() then aba()):
     // restore the original (q, v, a, tau) this test uploaded before checking it.

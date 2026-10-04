@@ -98,10 +98,10 @@ def test_cuda_jvp_vjp_matches_scalar(seed, floating, mimic):
         per_robot(lambda x, y: arti.crba_jvp(model, x, y), q, dtau), **tol)
 
     b.upload_tangents(dq=dq, dv=dv, dtau=dtau)
-    qddot_jvp, dqddot_jvp = cu.aba_jvp(b)
-    b.upload(a=qddot_jvp)
-    np.testing.assert_allclose(qddot_jvp, cu.aba(b), **tol)
-    np.testing.assert_allclose(dqddot_jvp,
+    a_jvp, da_jvp = cu.aba_jvp(b)
+    b.upload(a=a_jvp)
+    np.testing.assert_allclose(a_jvp, cu.aba(b), **tol)
+    np.testing.assert_allclose(da_jvp,
         per_robot(lambda *x: arti.aba_jvp(model, *x)[1], q, v, tau, dq, dv, dtau), **tol)
 
     b.upload(q=q, v=v, a=a, tau=tau)
@@ -116,9 +116,9 @@ def test_cuda_jvp_vjp_matches_scalar(seed, floating, mimic):
     b.upload(q=q, v=v, a=a, tau=tau)
     a_bar_in = rng.uniform(-1, 1, (model.nv, count))
     b.upload_cotangents(a_bar=a_bar_in)
-    qddot_vjp, tau_bar2, q_bar2, v_bar2 = cu.aba_vjp(b)
-    b.upload(a=qddot_vjp)
-    np.testing.assert_allclose(qddot_vjp, cu.aba(b), **tol)
+    a_vjp, tau_bar2, q_bar2, v_bar2 = cu.aba_vjp(b)
+    b.upload(a=a_vjp)
+    np.testing.assert_allclose(a_vjp, cu.aba(b), **tol)
     for got, k in ((tau_bar2, 1), (q_bar2, 2), (v_bar2, 3)):
         np.testing.assert_allclose(got,
             per_robot(lambda *x, k=k: arti.aba_vjp(model, *x)[k], q, v, tau, a_bar_in), **tol)

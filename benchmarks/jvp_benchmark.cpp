@@ -277,7 +277,7 @@ namespace
                   << "x, max |crba_mvp - (CRBA+matvec)| = " << std::scientific
                   << crba_max_difference << std::defaultfloat << '\n';
 
-        // aba_jvp(): d(qddot) directly, without assembling ddq_dq/ddq_dv or a
+        // aba_jvp(): d(a) directly, without assembling ddq_dq/ddq_dv or a
         // dense Minv (for a mimic model, via a matrix-free solve against the
         // cluster ABA's own constraint-embedding factorization).
         std::vector<T> tau_aba(static_cast<std::size_t>(nv));
@@ -286,16 +286,16 @@ namespace
             tau_aba[static_cast<std::size_t>(i)] = uniform(rng);
             dtau[static_cast<std::size_t>(i)] = static_cast<T>(uniform(rng));
         }
-        std::vector<T> qddot(static_cast<std::size_t>(nv));
-        std::vector<T> dqddot_jvp(static_cast<std::size_t>(nv));
+        std::vector<T> aba_a(static_cast<std::size_t>(nv));
+        std::vector<T> da_jvp(static_cast<std::size_t>(nv));
         const double aba_jvp_time = articulus::benchmarks::time_host(
             [&] {
                 articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau_aba.data(),
-                    dq.data(), dv.data(), dtau.data(), qddot.data(), dqddot_jvp.data());
-                return static_cast<double>(dqddot_jvp.empty() ? T(0) : dqddot_jvp[0]);
+                    dq.data(), dv.data(), dtau.data(), aba_a.data(), da_jvp.data());
+                return static_cast<double>(da_jvp.empty() ? T(0) : da_jvp[0]);
             },
             options.warmup, options.iterations, checksum);
-        checksum = articulus::benchmarks::checksum_entries(dqddot_jvp);
+        checksum = articulus::benchmarks::checksum_entries(da_jvp);
         articulus::benchmarks::print_result("CPU", 1, "compute", "ABA-jvp", aba_jvp_time, checksum);
 
         std::vector<T> ddq_dq(nv2);
@@ -305,7 +305,7 @@ namespace
         std::vector<T> y_ddq_dq(static_cast<std::size_t>(nv));
         std::vector<T> y_ddq_dv(static_cast<std::size_t>(nv));
         std::vector<T> y_minv(static_cast<std::size_t>(nv));
-        std::vector<T> dqddot_full(static_cast<std::size_t>(nv));
+        std::vector<T> da_full(static_cast<std::size_t>(nv));
         const double aba_full_time = articulus::benchmarks::time_host(
             [&] {
                 articulus::aba_derivatives(model, workspace, derivatives, q.data(), v.data(),
@@ -314,22 +314,22 @@ namespace
                 simd_matvec(ddq_dv.data(), dv.data(), y_ddq_dv.data(), nv);
                 simd_matvec(Minv.data(), dtau.data(), y_minv.data(), nv);
                 for (int i = 0; i < nv; ++i) {
-                    dqddot_full[static_cast<std::size_t>(i)] = y_ddq_dq[static_cast<std::size_t>(i)]
+                    da_full[static_cast<std::size_t>(i)] = y_ddq_dq[static_cast<std::size_t>(i)]
                         + y_ddq_dv[static_cast<std::size_t>(i)]
                         + y_minv[static_cast<std::size_t>(i)];
                 }
-                return static_cast<double>(dqddot_full.empty() ? T(0) : dqddot_full[0]);
+                return static_cast<double>(da_full.empty() ? T(0) : da_full[0]);
             },
             options.warmup, options.iterations, checksum);
-        checksum = articulus::benchmarks::checksum_entries(dqddot_full);
+        checksum = articulus::benchmarks::checksum_entries(da_full);
         articulus::benchmarks::print_result(
             "CPU", 1, "compute", "full+matvec", aba_full_time, checksum);
 
         double aba_max_difference = 0.0;
         for (int i = 0; i < nv; ++i) {
             const double difference
-                = std::abs(static_cast<double>(dqddot_jvp[static_cast<std::size_t>(i)])
-                    - static_cast<double>(dqddot_full[static_cast<std::size_t>(i)]));
+                = std::abs(static_cast<double>(da_jvp[static_cast<std::size_t>(i)])
+                    - static_cast<double>(da_full[static_cast<std::size_t>(i)]));
             aba_max_difference = std::max(aba_max_difference, difference);
         }
         std::cout << "  speed-up (full+matvec / aba_jvp) = " << std::fixed << std::setprecision(2)
@@ -471,14 +471,14 @@ namespace
             tau_aba[static_cast<std::size_t>(i)] = static_cast<T>(uniform(rng));
             a_bar[static_cast<std::size_t>(i)] = static_cast<T>(uniform(rng));
         }
-        std::vector<T> qddot(static_cast<std::size_t>(nv));
+        std::vector<T> aba_a(static_cast<std::size_t>(nv));
         std::vector<T> tau_bar_vjp(static_cast<std::size_t>(nv));
         std::vector<T> q_bar2_vjp(static_cast<std::size_t>(nv));
         std::vector<T> v_bar2_vjp(static_cast<std::size_t>(nv));
         const double aba_vjp_time = articulus::benchmarks::time_host(
             [&] {
                 articulus::aba_vjp(model, workspace, vjp, q.data(), v.data(), tau_aba.data(),
-                    a_bar.data(), qddot.data(), tau_bar_vjp.data(), q_bar2_vjp.data(),
+                    a_bar.data(), aba_a.data(), tau_bar_vjp.data(), q_bar2_vjp.data(),
                     v_bar2_vjp.data());
                 return static_cast<double>(q_bar2_vjp.empty() ? T(0) : q_bar2_vjp[0]);
             },
@@ -789,22 +789,22 @@ namespace
                   << max_difference(Mx_jvp, Mx_full) << std::defaultfloat << '\n';
 
         // ABA-jvp vs aba_derivatives()+matvec.
-        std::vector<T> qddot(nv_count), dqddot_jvp(nv_count);
+        std::vector<T> a(nv_count), da_jvp(nv_count);
         const double aba_jvp_time = articulus::benchmarks::time_host(
             [&] {
                 articulus::simd::aba_jvp(model, workspace, source.q.data(), source.v.data(),
-                    tau_aba.data(), dq.data(), dv.data(), dtau.data(), qddot.data(),
-                    dqddot_jvp.data());
-                return static_cast<double>(dqddot_jvp.empty() ? T(0) : dqddot_jvp[0]);
+                    tau_aba.data(), dq.data(), dv.data(), dtau.data(), a.data(),
+                    da_jvp.data());
+                return static_cast<double>(da_jvp.empty() ? T(0) : da_jvp[0]);
             },
             options.warmup, options.iterations, checksum);
-        checksum = robot0(dqddot_jvp);
+        checksum = robot0(da_jvp);
         articulus::benchmarks::print_result(
             "SIMD", robots, "compute", "ABA-jvp", aba_jvp_time, checksum);
 
         std::vector<T> ddq_dq(nv2_count), ddq_dv(nv2_count), Minv(nv2_count), acc(nv_count);
         std::vector<T> y_ddq_dq(nv_count), y_ddq_dv(nv_count), y_minv(nv_count),
-            dqddot_full(nv_count);
+            da_full(nv_count);
         const double aba_full_time = articulus::benchmarks::time_host(
             [&] {
                 articulus::simd::aba_derivatives(model, workspace, source.q.data(), source.v.data(),
@@ -813,18 +813,18 @@ namespace
                 batched_matvec<T, Width>(ddq_dv.data(), dv.data(), y_ddq_dv.data(), nv, robots);
                 batched_matvec<T, Width>(Minv.data(), dtau.data(), y_minv.data(), nv, robots);
                 for (std::size_t i = 0; i < nv_count; ++i) {
-                    dqddot_full[i] = y_ddq_dq[i] + y_ddq_dv[i] + y_minv[i];
+                    da_full[i] = y_ddq_dq[i] + y_ddq_dv[i] + y_minv[i];
                 }
-                return static_cast<double>(dqddot_full.empty() ? T(0) : dqddot_full[0]);
+                return static_cast<double>(da_full.empty() ? T(0) : da_full[0]);
             },
             options.warmup, options.iterations, checksum);
-        checksum = robot0(dqddot_full);
+        checksum = robot0(da_full);
         articulus::benchmarks::print_result(
             "SIMD", robots, "compute", "full+matvec", aba_full_time, checksum);
         std::cout << "  speed-up (full+matvec / aba_jvp) = " << std::fixed << std::setprecision(2)
                   << aba_full_time / aba_jvp_time
                   << "x, max |aba_jvp - (full+matvec)| = " << std::scientific
-                  << max_difference(dqddot_jvp, dqddot_full) << std::defaultfloat << '\n';
+                  << max_difference(da_jvp, da_full) << std::defaultfloat << '\n';
 
         // Minv-jvp vs crba_derivatives()+matvec.
         std::vector<T> Minv_x_jvp(nv_count);
@@ -937,12 +937,12 @@ namespace
                   << std::defaultfloat << '\n';
 
         // ABA-vjp vs aba_derivatives()+matvec^T.
-        std::vector<T> qddot(nv_count), tau_bar_vjp(nv_count), q_bar2_vjp(nv_count),
+        std::vector<T> a(nv_count), tau_bar_vjp(nv_count), q_bar2_vjp(nv_count),
             v_bar2_vjp(nv_count);
         const double aba_vjp_time = articulus::benchmarks::time_host(
             [&] {
                 articulus::simd::aba_vjp(model, workspace, source.q.data(), source.v.data(),
-                    tau_aba.data(), a_bar.data(), qddot.data(), tau_bar_vjp.data(),
+                    tau_aba.data(), a_bar.data(), a.data(), tau_bar_vjp.data(),
                     q_bar2_vjp.data(), v_bar2_vjp.data());
                 return static_cast<double>(q_bar2_vjp.empty() ? T(0) : q_bar2_vjp[0]);
             },

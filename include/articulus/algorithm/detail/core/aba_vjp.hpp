@@ -7,14 +7,14 @@ namespace articulus::detail::algorithm_core
 {
 
     // Reverse-mode (VJP) companion to aba(): given a cotangent a_bar on
-    // aba()'s own output qddot, computes tau_bar, q_bar, v_bar such that for
-    // every tangent direction (dq, dv, dtau), a_bar . d(qddot) = tau_bar .
+    // aba()'s own output a, computes tau_bar, q_bar, v_bar such that for
+    // every tangent direction (dq, dv, dtau), a_bar . d(a) = tau_bar .
     // dtau + q_bar . dq + v_bar . dv -- the adjoint of aba_jvp()'s own
-    // d(qddot) = M(q)^-1 (dtau - g).
+    // d(a) = M(q)^-1 (dtau - g).
     //
     // From RNEA(q, v, ABA(q, v, tau)) = tau holding identically for every
     // (q, v, tau), differentiate in each argument and dualize (M(q) =
-    // dRNEA/dqddot is symmetric):
+    // dRNEA/da is symmetric):
     //   d(ABA)/d(tau) = M^-1                => tau_bar = M(q)^-1 . a_bar =: z
     //   M . d(ABA)/d(q) = -dtau_dq          => q_bar = -dtau_dq^T . z
     //   M . d(ABA)/d(v) = -dtau_dv          => v_bar = -dtau_dv^T . z
@@ -42,7 +42,7 @@ namespace articulus::detail::algorithm_core
 
         // aba()'s own primal pass never computes context.force(body) (the
         // Newton-Euler force rnea_vjp_reverse()'s backward pass needs):
-        // recompute it here at the ABA-consistent (q, v, a = qddot) point,
+        // recompute it here at the ABA-consistent (q, v, a = a) point,
         // same as aba_jvp_tangent() does for its own rnea_jvp tangent pass.
         // Must run BEFORE the mass solve below: context.tau_output aliases
         // the same buffer context.ddq_output writes z into (see aba_vjp.hpp

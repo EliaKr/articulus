@@ -71,7 +71,7 @@ template <class T> void test_cuda_vjp_match_scalar()
     articulus::VjpWorkspace<T> vjp(model);
     std::vector<T> tau_bar(static_cast<std::size_t>(nv) * batch_size), a_bar(tau_bar);
     std::vector<T> e_tau(tau_bar), e_q_bar(tau_bar), e_v_bar(tau_bar), e_a_bar(tau_bar),
-        e_qddot(tau_bar), e_tau_bar_out(tau_bar), e_q_bar2(tau_bar), e_v_bar2(tau_bar);
+        e_a(tau_bar), e_tau_bar_out(tau_bar), e_q_bar2(tau_bar), e_v_bar2(tau_bar);
 
     for (int environment = 0; environment < batch_size; ++environment) {
         const T scale = T(environment % 9 + 1);
@@ -117,10 +117,10 @@ template <class T> void test_cuda_vjp_match_scalar()
             a_bar_out(tau_out);
         articulus::rnea_vjp(model, workspace, vjp, q.data(), v.data(), a.data(), tau_bar_env.data(),
             tau_out.data(), q_bar.data(), v_bar.data(), a_bar_out.data());
-        std::vector<T> qddot(static_cast<std::size_t>(nv)), tau_bar_out(qddot), q_bar2(qddot),
-            v_bar2(qddot);
+        std::vector<T> aba_a(static_cast<std::size_t>(nv)), tau_bar_out(aba_a), q_bar2(aba_a),
+            v_bar2(aba_a);
         articulus::aba_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(), a_bar_env.data(),
-            qddot.data(), tau_bar_out.data(), q_bar2.data(), v_bar2.data());
+            aba_a.data(), tau_bar_out.data(), q_bar2.data(), v_bar2.data());
 
         for (int dof = 0; dof < nv; ++dof) {
             const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
@@ -128,7 +128,7 @@ template <class T> void test_cuda_vjp_match_scalar()
             e_q_bar[idx] = q_bar[static_cast<std::size_t>(dof)];
             e_v_bar[idx] = v_bar[static_cast<std::size_t>(dof)];
             e_a_bar[idx] = a_bar_out[static_cast<std::size_t>(dof)];
-            e_qddot[idx] = qddot[static_cast<std::size_t>(dof)];
+            e_a[idx] = aba_a[static_cast<std::size_t>(dof)];
             e_tau_bar_out[idx] = tau_bar_out[static_cast<std::size_t>(dof)];
             e_q_bar2[idx] = q_bar2[static_cast<std::size_t>(dof)];
             e_v_bar2[idx] = v_bar2[static_cast<std::size_t>(dof)];
@@ -153,12 +153,12 @@ template <class T> void test_cuda_vjp_match_scalar()
 
     articulus::cuda::aba_vjp(device_model, batch);
     articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA ABA-VJP synchronization");
-    std::vector<T> qddot, tau_bar_out, q_bar2, v_bar2;
-    batch.download(batch.a_data(), qddot);
+    std::vector<T> a, tau_bar_out, q_bar2, v_bar2;
+    batch.download(batch.a_data(), a);
     batch.download(batch.aba_vjp_tau_bar_device(), tau_bar_out);
     batch.download(batch.aba_vjp_q_bar_device(), q_bar2);
     batch.download(batch.aba_vjp_v_bar_device(), v_bar2);
-    compare(qddot, e_qddot, "CUDA aba_vjp qddot differs from CPU");
+    compare(a, e_a, "CUDA aba_vjp a differs from CPU");
     compare(tau_bar_out, e_tau_bar_out, "CUDA aba_vjp tau_bar differs from CPU");
     compare(q_bar2, e_q_bar2, "CUDA aba_vjp q_bar differs from CPU");
     compare(v_bar2, e_v_bar2, "CUDA aba_vjp v_bar differs from CPU");

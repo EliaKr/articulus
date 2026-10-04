@@ -7,14 +7,14 @@ namespace articulus::detail::algorithm_core
 {
 
     // Forward-mode (JVP) companion to aba(): given a tangent direction
-    // (dq, dv, dtau), computes d(qddot) WITHOUT ever assembling an n_v x n_v
+    // (dq, dv, dtau), computes d(a) WITHOUT ever assembling an n_v x n_v
     // Jacobian or a dense Minv, by combining two pieces that already exist:
     //
     //   1. rnea_jvp()'s own tangent pass, evaluated at the ABA-consistent
-    //      primal state (q, v, a = qddot) with da = 0. RNEA is affine in its
+    //      primal state (q, v, a = a) with da = 0. RNEA is affine in its
     //      acceleration argument, so this single call already gives
     //      g = dtau_dq.dq + dtau_dv.dv -- correctly including the dM(q)/dq
-    //      . qddot term, since it differentiates RNEA at the TRUE qddot, not
+    //      . a term, since it differentiates RNEA at the TRUE a, not
     //      at a = 0.
     //   2. A matrix-free solve of M(q) . ddq = (dtau - g), reusing the U,
     //      D-factor/Dinv that a completed backward_aba() already left
@@ -24,8 +24,8 @@ namespace articulus::detail::algorithm_core
     //
     // This identity follows from differentiating RNEA(q, v, ABA(q,v,tau)) =
     // tau in direction (dq, dv, dtau):
-    //   M(q) d(qddot) + [dtau_dq.dq + dtau_dv.dv] = dtau
-    //   d(qddot) = M(q)^{-1} (dtau - g)
+    //   M(q) d(a) + [dtau_dq.dq + dtau_dv.dv] = dtau
+    //   d(a) = M(q)^{-1} (dtau - g)
     //
     // The solve below mirrors backward_aba()/forward_aba()'s own structure,
     // minus every bias/c/velocity term (M(q)^{-1} r is a pure linear solve,
@@ -148,15 +148,15 @@ namespace articulus::detail::algorithm_core
         // Newton-Euler force propagate_rnea_forces_jvp()'s backward transfer
         // needs): initialize_aba()/backward_aba() build articulated_bias
         // instead, a different (already-eliminated) quantity. Recompute it
-        // here at the ABA-consistent (q, v, a = qddot) point (context.a_input
-        // must already point at qddot; see aba_jvp.hpp). context.tau_output
+        // here at the ABA-consistent (q, v, a = a) point (context.a_input
+        // must already point at a; see aba_jvp.hpp). context.tau_output
         // must point at a scratch buffer: its contents are discarded (RNEA
         // recomputing the original tau here is merely a byproduct of needing
         // force(body), not something this JVP reads back).
         initialize_rnea_forces(context);
         propagate_rnea_forces(context);
 
-        // g = dtau_dq.dq + dtau_dv.dv, evaluated at the true (q, v, qddot):
+        // g = dtau_dq.dq + dtau_dv.dv, evaluated at the true (q, v, a):
         // rnea_jvp's own tangent pass, with da = 0 (joint_acceleration_tangent
         // reads da_input, left null/zero by the caller for this step).
         forward_velocities_jvp(context);

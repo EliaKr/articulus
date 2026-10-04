@@ -86,7 +86,7 @@ namespace articulus::cuda
         template <class T>
         __global__ void aba_vjp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* tau, const T* a_bar, const T* external_forces,
-            T* qddot, T* tau_bar, T* q_bar, T* v_bar, T* discard)
+            T* a, T* tau_bar, T* q_bar, T* v_bar, T* discard)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -97,7 +97,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
             detail::DynamicsContext<T, false> context { model, workspace, v, nullptr, env,
-                external_forces, nullptr, tau, qddot };
+                external_forces, nullptr, tau, a };
             articulus::detail::algorithm_core::forward_velocities(context);
             articulus::detail::algorithm_core::initialize_aba(context);
             const bool ok = articulus::detail::algorithm_core::backward_aba(context);
@@ -108,7 +108,7 @@ namespace articulus::cuda
             }
             context.finish_aba();
 
-            context.a_input = qddot;
+            context.a_input = a;
             context.acceleration_bar_input = a_bar;
             context.tau_output = tau_bar;
             context.dtau_output = tau_bar;
@@ -137,7 +137,7 @@ namespace articulus::cuda
         template <class T>
         __global__ void aba_vjp_mimic_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* tau, const T* a_bar, const T* external_forces,
-            T* qddot, T* tau_bar, T* q_bar, T* v_bar, T* discard)
+            T* a, T* tau_bar, T* q_bar, T* v_bar, T* discard)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -148,7 +148,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
             detail::DynamicsContext<T, true> context { model, workspace, v, nullptr, env,
-                external_forces, nullptr, tau, qddot };
+                external_forces, nullptr, tau, a };
             articulus::detail::algorithm_core::forward_velocities(context);
             articulus::detail::algorithm_core::initialize_aba(context);
             articulus::detail::algorithm_core::initialize_mimic_clusters(context);
@@ -162,7 +162,7 @@ namespace articulus::cuda
             }
             context.finish_aba();
 
-            context.a_input = qddot;
+            context.a_input = a;
             context.acceleration_bar_input = a_bar;
             context.tau_output = tau_bar;
             context.dtau_output = tau_bar;

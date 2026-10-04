@@ -10,7 +10,7 @@
  * own cached articulated-inertia factorization) with one thread per robot, in the same kernel
  * invocation as the primal `aba` pass.
  * @failure Positivity checks run only with `ARTICULUS_ENABLE_RUNTIME_VALIDATION`; a robot with a
- * non-positive joint-space inertia gets NaN for both `qddot` and `dqddot`. Nothing is thrown.
+ * non-positive joint-space inertia gets NaN for both `a` and `da`. Nothing is thrown.
  * @see articulus::aba_jvp
  */
 // clang-format on
@@ -26,8 +26,8 @@ namespace articulus::cuda
      * uploaded via `Batch::upload_dq`/`upload_dv`/`upload_dtau`
      * (`Batch::upload_external_force_tangent` optionally).
      *
-     * Reads uploaded `q`, `v`, `tau` (and `dq`/`dv`/`dtau`), writes the primal `qddot` to
-     * `Batch::a_data` and the tangent to `Batch::aba_jvp_dqddot_device`.
+     * Reads uploaded `q`, `v`, `tau` (and `dq`/`dv`/`dtau`), writes the primal `a` to
+     * `Batch::a_data` and the tangent to `Batch::aba_jvp_da_device`.
      *
      * @layout Coordinate-major, environment-fastest, like `aba`.
      * @impl One thread per robot, asynchronous on the batch stream; mimic joints are

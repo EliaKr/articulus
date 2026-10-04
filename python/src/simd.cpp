@@ -615,19 +615,19 @@ namespace articulus_py
                     const T* pdq = input(b, dq, b.nv(), "dq");
                     const T* pdv = input(b, dv, b.nv(), "dv");
                     const T* pdtau = input(b, dtau, b.nv(), "dtau");
-                    VecOut<T> qddot(b, b.nv()), dqddot(b, b.nv());
+                    VecOut<T> a(b, b.nv()), da(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
                         simd::aba_jvp(b.model(), b.workspace, pq, pv, ptau, pdq, pdv, pdtau,
                             external_forces_data(external_forces),
-                            external_forces_data(external_force_tangents), qddot.data(),
-                            dqddot.data());
+                            external_forces_data(external_force_tangents), a.data(),
+                            da.data());
                     });
-                    return nb::make_tuple(qddot.object, dqddot.object);
+                    return nb::make_tuple(a.object, da.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, nb::kw_only(),
                 "external_forces"_a = none, "external_force_tangents"_a = none,
                 "release_gil"_a = true,
-                "Forward-mode (JVP) companion to aba: (qddot, dqddot), each (nv, batch).");
+                "Forward-mode (JVP) companion to aba: (a, da), each (nv, batch).");
             sub.def(
                 "crba_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& x, bool release_gil) {
@@ -669,18 +669,18 @@ namespace articulus_py
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* ptau = input(b, tau, b.nv(), "tau");
                     const T* pa_bar = input(b, a_bar, b.nv(), "a_bar");
-                    VecOut<T> qddot(b, b.nv()), tau_bar(b, b.nv()), q_bar(b, b.nv()),
+                    VecOut<T> a(b, b.nv()), tau_bar(b, b.nv()), q_bar(b, b.nv()),
                         v_bar(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
                         simd::aba_vjp(b.model(), b.workspace, pq, pv, ptau, pa_bar,
-                            external_forces_data(external_forces), qddot.data(), tau_bar.data(),
+                            external_forces_data(external_forces), a.data(), tau_bar.data(),
                             q_bar.data(), v_bar.data());
                     });
-                    return nb::make_tuple(qddot.object, tau_bar.object, q_bar.object, v_bar.object);
+                    return nb::make_tuple(a.object, tau_bar.object, q_bar.object, v_bar.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
                 "external_forces"_a = none, "release_gil"_a = true,
-                "Reverse-mode (VJP) companion to aba: (qddot, tau_bar, q_bar, v_bar), each (nv, "
+                "Reverse-mode (VJP) companion to aba: (a, tau_bar, q_bar, v_bar), each (nv, "
                 "batch).");
             sub.def(
                 "crba_mvp_vjp",

@@ -666,7 +666,7 @@ namespace articulus::cuda::detail
         }
 
         // A kernel cannot throw: like handle_aba_failure(), but for a caller-given
-        // nv-length batch buffer (aba_jvp()/crba_jvp()'s own dqddot/Mx
+        // nv-length batch buffer (aba_jvp()/crba_jvp()'s own da/Mx
         // output) instead of acceleration_output -- that buffer is poisoned already by
         // the time the JVP's own matrix-free solve runs, but the JVP answer computed
         // from it needs its own, separate poisoning pass over its own buffer.
@@ -713,7 +713,7 @@ namespace articulus::cuda::detail
                 + environment];
         }
 
-        // aba_vjp() only: the cotangent on aba()'s own output qddot.
+        // aba_vjp() only: the cotangent on aba()'s own output a.
         __device__ T acceleration_bar(int body, int column) const
         {
             return acceleration_bar_input[(model.v_index[body] + column) * workspace.batch_size

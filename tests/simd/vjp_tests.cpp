@@ -65,7 +65,7 @@ namespace articulus_test::simd_vjp
 
         struct Expected
         {
-            std::vector<T> tau, q_bar, v_bar, a_bar_out, qddot, tau_bar_out, q_bar2, v_bar2;
+            std::vector<T> tau, q_bar, v_bar, a_bar_out, a, tau_bar_out, q_bar2, v_bar2;
         };
         std::vector<Expected> expected(static_cast<std::size_t>(batch_size));
 
@@ -116,7 +116,7 @@ namespace articulus_test::simd_vjp
             e.q_bar.resize(static_cast<std::size_t>(nv));
             e.v_bar.resize(static_cast<std::size_t>(nv));
             e.a_bar_out.resize(static_cast<std::size_t>(nv));
-            e.qddot.resize(static_cast<std::size_t>(nv));
+            e.a.resize(static_cast<std::size_t>(nv));
             e.tau_bar_out.resize(static_cast<std::size_t>(nv));
             e.q_bar2.resize(static_cast<std::size_t>(nv));
             e.v_bar2.resize(static_cast<std::size_t>(nv));
@@ -125,7 +125,7 @@ namespace articulus_test::simd_vjp
                 a_env.data(), tau_bar_env.data(), e.tau.data(), e.q_bar.data(), e.v_bar.data(),
                 e.a_bar_out.data());
             articulus::aba_vjp(model, scalar_workspace, scalar_vjp, q_env.data(), v_env.data(),
-                tau_in_env.data(), a_bar_env.data(), e.qddot.data(), e.tau_bar_out.data(),
+                tau_in_env.data(), a_bar_env.data(), e.a.data(), e.tau_bar_out.data(),
                 e.q_bar2.data(), e.v_bar2.data());
         }
 
@@ -135,9 +135,9 @@ namespace articulus_test::simd_vjp
         articulus::simd::rnea_vjp(model, workspace, q.data(), v.data(), a_zero.data(),
             tau_bar.data(), tau_out.data(), q_bar_out.data(), v_bar_out.data(), a_bar_out.data());
 
-        std::vector<T> qddot(v), tau_bar_out(v), q_bar_out2(v), v_bar_out2(v);
+        std::vector<T> a(v), tau_bar_out(v), q_bar_out2(v), v_bar_out2(v);
         articulus::simd::aba_vjp(model, workspace, q.data(), v.data(), tau_in.data(), a_bar.data(),
-            qddot.data(), tau_bar_out.data(), q_bar_out2.data(), v_bar_out2.data());
+            a.data(), tau_bar_out.data(), q_bar_out2.data(), v_bar_out2.data());
 
         const T tolerance = std::is_same_v<T, float> ? T(2e-3) : T(1e-9);
         for (int environment = 0; environment < batch_size; ++environment) {
@@ -152,8 +152,8 @@ namespace articulus_test::simd_vjp
                     "SIMD rnea_vjp v_bar does not match scalar");
                 expect_near(a_bar_out[idx], e.a_bar_out[static_cast<std::size_t>(dof)], tolerance,
                     "SIMD rnea_vjp a_bar does not match scalar");
-                expect_near(qddot[idx], e.qddot[static_cast<std::size_t>(dof)], tolerance,
-                    "SIMD aba_vjp qddot does not match scalar");
+                expect_near(a[idx], e.a[static_cast<std::size_t>(dof)], tolerance,
+                    "SIMD aba_vjp a does not match scalar");
                 expect_near(tau_bar_out[idx], e.tau_bar_out[static_cast<std::size_t>(dof)],
                     tolerance, "SIMD aba_vjp tau_bar does not match scalar");
                 expect_near(q_bar_out2[idx], e.q_bar2[static_cast<std::size_t>(dof)], tolerance,

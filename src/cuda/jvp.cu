@@ -122,14 +122,14 @@ namespace articulus::cuda
         // detail/core/aba_jvp.hpp). Unlike the scalar backend (which throws on failure
         // and never reaches the JVP phase) or SIMD (which records a per-lane mask), this
         // thread's primal backward_aba() result is captured directly: on failure,
-        // handle_aba_failure() has already poisoned qddot (so the JVP phase computes a
+        // handle_aba_failure() has already poisoned a (so the JVP phase computes a
         // tangent of already-NaN data, which is still explicitly re-poisoned below rather
         // than relying on that propagation, since forward_aba() having been skipped
         // leaves some primal workspace entries at whatever was there before this call).
         template <class T>
         __global__ void aba_jvp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
-            const T* external_forces, const T* external_force_tangents, T* qddot, T* dqddot)
+            const T* external_forces, const T* external_force_tangents, T* a, T* da)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -140,7 +140,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
             detail::DynamicsContext<T, false> context { model, workspace, v, nullptr, env,
-                external_forces, nullptr, tau, qddot };
+                external_forces, nullptr, tau, a };
             articulus::detail::algorithm_core::forward_velocities(context);
             articulus::detail::algorithm_core::initialize_aba(context);
             const bool ok = articulus::detail::algorithm_core::backward_aba(context);
@@ -151,7 +151,7 @@ namespace articulus::cuda
             }
             context.finish_aba();
 
-            context.a_input = qddot;
+            context.a_input = a;
             context.dq_input = dq;
             context.dv_input = dv;
             context.da_input = nullptr;
@@ -159,20 +159,20 @@ namespace articulus::cuda
             // Scratch for aba_jvp_tangent()'s own RNEA force recompute
             // (initialize_rnea_forces/propagate_rnea_forces): its tau_output is
             // discarded, only force(body) is read back.
-            context.tau_output = dqddot;
-            context.dtau_output = dqddot;
-            context.ddq_output = dqddot;
+            context.tau_output = da;
+            context.dtau_output = da;
+            context.ddq_output = da;
             context.tau_input = dtau;
             articulus::detail::algorithm_core::aba_jvp_tangent(context);
             if (!ok) {
-                context.poison(dqddot);
+                context.poison(da);
             }
         }
 
         template <class T>
         __global__ void aba_jvp_mimic_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
-            const T* external_forces, const T* external_force_tangents, T* qddot, T* dqddot)
+            const T* external_forces, const T* external_force_tangents, T* a, T* da)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -183,7 +183,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
             detail::DynamicsContext<T, true> context { model, workspace, v, nullptr, env,
-                external_forces, nullptr, tau, qddot };
+                external_forces, nullptr, tau, a };
             articulus::detail::algorithm_core::forward_velocities(context);
             articulus::detail::algorithm_core::initialize_aba(context);
             articulus::detail::algorithm_core::initialize_mimic_clusters(context);
@@ -197,18 +197,18 @@ namespace articulus::cuda
             }
             context.finish_aba();
 
-            context.a_input = qddot;
+            context.a_input = a;
             context.dq_input = dq;
             context.dv_input = dv;
             context.da_input = nullptr;
             context.external_force_tangents = external_force_tangents;
-            context.tau_output = dqddot;
-            context.dtau_output = dqddot;
-            context.ddq_output = dqddot;
+            context.tau_output = da;
+            context.dtau_output = da;
+            context.ddq_output = da;
             context.tau_input = dtau;
             articulus::detail::algorithm_core::aba_jvp_tangent_clustered(context);
             if (!ok) {
-                context.poison(dqddot);
+                context.poison(da);
             }
         }
 
@@ -347,7 +347,7 @@ namespace articulus::cuda
             "ABA-JVP kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
             batch.v_data(), batch.tau_data(), batch.dq_data(), batch.dv_data(), batch.dtau_data(),
             batch.external_forces_device(), batch.external_force_tangent_device(), batch.a_data(),
-            batch.aba_jvp_dqddot_device());
+            batch.aba_jvp_da_device());
         batch.invalidate_computed_state();
         batch.mark_generalized_accelerations();
     }

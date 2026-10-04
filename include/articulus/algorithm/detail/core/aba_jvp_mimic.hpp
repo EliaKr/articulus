@@ -6,7 +6,7 @@
 // Constraint-embedding companion to aba_jvp_mimic.hpp's matrix-free M(q)^-1 solve,
 // for a model with mimic joints. The identity is unchanged (see aba_jvp.hpp):
 // differentiating RNEA(q, v, ABA(q, v, tau)) = tau still gives
-// M_y(q) . d(qddot) = dtau - g, with g = rnea_jvp's own tangent pass (da = 0),
+// M_y(q) . d(a) = dtau - g, with g = rnea_jvp's own tangent pass (da = 0),
 // evaluated in the model's INDEPENDENT (public) coordinates y. What changes is
 // only the linear solve: M_y is no longer factored by plain backward_aba/
 // forward_aba, but by the constraint-embedding recursion of aba_mimic.hpp
@@ -253,7 +253,7 @@ namespace articulus::detail::algorithm_core
 
     // Full aba_jvp() for a mimic model: assumes aba_clustered() has already run
     // successfully on this context (U, D-factor/Dinv, Ub, Ustar, Dstar cached,
-    // qddot written), exactly as run_aba_mimic() leaves it.
+    // a written), exactly as run_aba_mimic() leaves it.
     template <class Context> ARTICULUS_HD void aba_jvp_tangent_clustered(Context& context)
     {
         using T = typename Context::value_type;

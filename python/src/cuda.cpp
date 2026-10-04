@@ -359,10 +359,10 @@ namespace articulus_py
                     [&] { b.batch.download(b.batch.crba_mvp_Mx_device(), *d.storage); });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
-            const auto fetch_aba_jvp_dqddot = [](B& b, bool release) {
+            const auto fetch_aba_jvp_da = [](B& b, bool release) {
                 Owned<T> d(b.nv() * b.robots());
                 run_native(b.mutex, release,
-                    [&] { b.batch.download(b.batch.aba_jvp_dqddot_device(), *d.storage); });
+                    [&] { b.batch.download(b.batch.aba_jvp_da_device(), *d.storage); });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
             const auto fetch_crba_jvp_Mx = [](B& b, bool release) {
@@ -396,7 +396,7 @@ namespace articulus_py
             download_method(
                 "download_crba_mvp", fetch_crba_mvp_Mx, "crba_mvp's M(q) @ x, (nv, batch).");
             download_method(
-                "download_aba_jvp_dqddot", fetch_aba_jvp_dqddot, "aba_jvp's dqddot, (nv, batch).");
+                "download_aba_jvp_da", fetch_aba_jvp_da, "aba_jvp's da, (nv, batch).");
             download_method(
                 "download_crba_jvp", fetch_crba_jvp_Mx, "crba_jvp's M(q)^-1 @ x, (nv, batch).");
             download_method(
@@ -512,10 +512,10 @@ namespace articulus_py
                         return nb::none();
                     }
                     sync(b, release);
-                    return nb::make_tuple(fetch_acc(b, release), fetch_aba_jvp_dqddot(b, release));
+                    return nb::make_tuple(fetch_acc(b, release), fetch_aba_jvp_da(b, release));
                 },
                 "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true,
-                "Forward-mode (JVP) companion to aba: (qddot, dqddot). Needs dq/dv/dtau "
+                "Forward-mode (JVP) companion to aba: (a, da). Needs dq/dv/dtau "
                 "uploaded via upload_tangents; overwrites the accelerations the same way aba() "
                 "itself does.");
             simple(
@@ -567,7 +567,7 @@ namespace articulus_py
                         rows_by_batch(v_bar, b.nv(), b.robots()));
                 },
                 "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true,
-                "Reverse-mode (VJP) companion to aba: (qddot, tau_bar, q_bar, v_bar). Needs "
+                "Reverse-mode (VJP) companion to aba: (a, tau_bar, q_bar, v_bar). Needs "
                 "a_bar uploaded via upload_cotangents; overwrites the accelerations the same "
                 "way aba() itself does.");
             m.def(

@@ -62,8 +62,8 @@ def test_jvp_vjp_match_primals_and_adjoint_identity(seed, floating, mimic):
     # rnea_jvp/aba_jvp: primal output matches the plain algorithm.
     tau_jvp, dtau_jvp = arti.rnea_jvp(model, q, v, a, dq, dv, da)
     np.testing.assert_allclose(tau_jvp, tau, atol=1e-10)
-    qddot_jvp, dqddot_jvp = arti.aba_jvp(model, q, v, tau, dq, dv, dtau)
-    np.testing.assert_allclose(qddot_jvp, arti.aba(model, q, v, tau), atol=1e-8)
+    a_jvp, da_jvp = arti.aba_jvp(model, q, v, tau, dq, dv, dtau)
+    np.testing.assert_allclose(a_jvp, arti.aba(model, q, v, tau), atol=1e-8)
 
     # crba_mvp/crba_jvp: M(q) @ x and M(q)^-1 @ x without assembling the matrix.
     mass = arti.crba(model, q)
@@ -81,9 +81,9 @@ def test_jvp_vjp_match_primals_and_adjoint_identity(seed, floating, mimic):
     assert lhs == pytest.approx(rhs, abs=1e-8)
 
     a_bar_in = rng.uniform(-1, 1, model.nv)
-    qddot_vjp, tau_bar2, q_bar2, v_bar2 = arti.aba_vjp(model, q, v, tau, a_bar_in)
-    np.testing.assert_allclose(qddot_vjp, arti.aba(model, q, v, tau), atol=1e-8)
-    lhs2 = a_bar_in @ dqddot_jvp
+    a_vjp, tau_bar2, q_bar2, v_bar2 = arti.aba_vjp(model, q, v, tau, a_bar_in)
+    np.testing.assert_allclose(a_vjp, arti.aba(model, q, v, tau), atol=1e-8)
+    lhs2 = a_bar_in @ da_jvp
     rhs2 = q_bar2 @ dq + v_bar2 @ dv + tau_bar2 @ dtau
     assert lhs2 == pytest.approx(rhs2, abs=1e-8)
 

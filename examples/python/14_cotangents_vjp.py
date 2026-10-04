@@ -30,17 +30,17 @@ h = 1e-6
 
 # ---- aba_vjp: backprop a tracking loss through the forward dynamics ------------------------
 tau = arti.rnea(model, q, v, a, workspace=workspace)   # a physically consistent tau
-qddot_target = np.zeros(nv)   # the loss wants zero acceleration (a "come to rest" objective)
+a_target = np.zeros(nv)   # the loss wants zero acceleration (a "come to rest" objective)
 
 
 def tracking_loss(qi, vi, taui):
-    qddot = arti.aba(model, qi, vi, taui, workspace=workspace)
-    error = qddot - qddot_target
+    aba_a = arti.aba(model, qi, vi, taui, workspace=workspace)
+    error = aba_a - a_target
     return 0.5 * float(error @ error)
 
 
-qddot = arti.aba(model, q, v, tau, workspace=workspace)
-a_bar = qddot - qddot_target   # dL/dqddot
+aba_a = arti.aba(model, q, v, tau, workspace=workspace)
+a_bar = aba_a - a_target   # dL/da
 _, tau_bar, q_bar, v_bar = arti.aba_vjp(model, q, v, tau, a_bar, workspace=workspace)
 
 grad_tau_fd = np.array([(tracking_loss(q, v, tau + h * e) - tracking_loss(q, v, tau - h * e)) / (2 * h)

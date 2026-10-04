@@ -1376,7 +1376,7 @@ namespace articulus_test::property_algorithm
     // (ddq_dq.dq + ddq_dv.dv + Minv.dtau), a direct central finite
     // difference of aba() (manifold-aware via integrate()), and an exact
     // (not approximate) round trip through rnea_jvp: feeding the computed
-    // (dq, dv, dqddot) back in must reproduce dtau exactly, since
+    // (dq, dv, da) back in must reproduce dtau exactly, since
     // RNEA(q, v, ABA(q, v, tau)) = tau identically. aba_derivatives() has no
     // external-force-tangent concept (external forces are held fixed), so
     // the Jacobian cross-check uses a zero external-force tangent while the
@@ -1414,19 +1414,19 @@ namespace articulus_test::property_algorithm
 
             articulus::Workspace<T> workspace(model);
             articulus::JvpWorkspace<T> jvp(model);
-            std::vector<T> qddot(static_cast<std::size_t>(nv));
-            std::vector<T> dqddot(static_cast<std::size_t>(nv));
+            std::vector<T> a(static_cast<std::size_t>(nv));
+            std::vector<T> da(static_cast<std::size_t>(nv));
             articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(), dq.data(),
-                dv.data(), dtau.data(), external.data(), external_tangent.data(), qddot.data(),
-                dqddot.data());
+                dv.data(), dtau.data(), external.data(), external_tangent.data(), a.data(),
+                da.data());
 
-            std::vector<T> qddot_reference(static_cast<std::size_t>(nv));
+            std::vector<T> a_reference(static_cast<std::size_t>(nv));
             articulus::aba(model, workspace, q.data(), v.data(), tau.data(), external.data(),
-                qddot_reference.data());
+                a_reference.data());
             for (int row = 0; row < nv; ++row) {
-                expect_near(qddot[static_cast<std::size_t>(row)],
-                    qddot_reference[static_cast<std::size_t>(row)], T(1e-12),
-                    "aba_jvp primal qddot");
+                expect_near(a[static_cast<std::size_t>(row)],
+                    a_reference[static_cast<std::size_t>(row)], T(1e-12),
+                    "aba_jvp primal a");
             }
 
             // Oracle 1: the full analytical Jacobian (zero external-force
@@ -1439,12 +1439,12 @@ namespace articulus_test::property_algorithm
             articulus::aba_derivatives(model, workspace, derivatives, q.data(), v.data(),
                 tau.data(), external.data(), ddq_dq.data(), ddq_dv.data(), ddq_dtau.data(),
                 acc.data());
-            std::vector<T> dqddot_zero_ext(static_cast<std::size_t>(nv));
+            std::vector<T> da_zero_ext(static_cast<std::size_t>(nv));
             std::vector<articulus::SpatialForce<T>> no_external_tangent(
                 static_cast<std::size_t>(bodies));
             articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(), dq.data(),
-                dv.data(), dtau.data(), external.data(), no_external_tangent.data(), qddot.data(),
-                dqddot_zero_ext.data());
+                dv.data(), dtau.data(), external.data(), no_external_tangent.data(), a.data(),
+                da_zero_ext.data());
             for (int row = 0; row < nv; ++row) {
                 T expected { };
                 for (int column = 0; column < nv; ++column) {
@@ -1455,7 +1455,7 @@ namespace articulus_test::property_algorithm
                         + ddq_dv[index] * dv[static_cast<std::size_t>(column)]
                         + ddq_dtau[index] * dtau[static_cast<std::size_t>(column)];
                 }
-                expect_near(dqddot_zero_ext[static_cast<std::size_t>(row)], expected, T(1e-8),
+                expect_near(da_zero_ext[static_cast<std::size_t>(row)], expected, T(1e-8),
                     "aba_jvp vs full analytical Jacobian contraction");
             }
 
@@ -1491,24 +1491,24 @@ namespace articulus_test::property_algorithm
                 external_minus[idx].force
                     = external[idx].force - external_tangent[idx].force * epsilon;
             }
-            std::vector<T> qddot_plus(static_cast<std::size_t>(nv));
-            std::vector<T> qddot_minus(static_cast<std::size_t>(nv));
+            std::vector<T> a_plus(static_cast<std::size_t>(nv));
+            std::vector<T> a_minus(static_cast<std::size_t>(nv));
             articulus::aba(model, workspace, q_plus.data(), v_plus.data(), tau_plus.data(),
-                external_plus.data(), qddot_plus.data());
+                external_plus.data(), a_plus.data());
             articulus::aba(model, workspace, q_minus.data(), v_minus.data(), tau_minus.data(),
-                external_minus.data(), qddot_minus.data());
+                external_minus.data(), a_minus.data());
             for (int row = 0; row < nv; ++row) {
                 const std::size_t r = static_cast<std::size_t>(row);
-                const T fd = (qddot_plus[r] - qddot_minus[r]) / (T(2) * epsilon);
-                expect_near(dqddot[r], fd, T(2e-5), "aba_jvp vs finite difference");
+                const T fd = (a_plus[r] - a_minus[r]) / (T(2) * epsilon);
+                expect_near(da[r], fd, T(2e-5), "aba_jvp vs finite difference");
             }
 
             // Oracle 3: the exact RNEA round trip, with the external-force
             // tangent included.
             std::vector<T> tau_reconstructed(static_cast<std::size_t>(nv));
             std::vector<T> dtau_reconstructed(static_cast<std::size_t>(nv));
-            articulus::rnea_jvp(model, workspace, jvp, q.data(), v.data(), qddot.data(), dq.data(),
-                dv.data(), dqddot.data(), external.data(), external_tangent.data(),
+            articulus::rnea_jvp(model, workspace, jvp, q.data(), v.data(), a.data(), dq.data(),
+                dv.data(), da.data(), external.data(), external_tangent.data(),
                 tau_reconstructed.data(), dtau_reconstructed.data());
             for (int row = 0; row < nv; ++row) {
                 expect_near(dtau_reconstructed[static_cast<std::size_t>(row)],
@@ -1570,13 +1570,13 @@ namespace articulus_test::property_algorithm
             for (auto& value : tau) {
                 value = random.uniform(-1.0, 1.0);
             }
-            std::vector<T> qddot(static_cast<std::size_t>(nv));
-            std::vector<T> dqddot(static_cast<std::size_t>(nv));
+            std::vector<T> a(static_cast<std::size_t>(nv));
+            std::vector<T> da(static_cast<std::size_t>(nv));
             articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(), zero.data(),
-                zero.data(), x.data(), qddot.data(), dqddot.data());
+                zero.data(), x.data(), a.data(), da.data());
             for (int row = 0; row < nv; ++row) {
                 const std::size_t r = static_cast<std::size_t>(row);
-                expect_near(Mx[r], dqddot[r], T(1e-9), "crba_jvp vs aba_jvp(dq=dv=0)");
+                expect_near(Mx[r], da[r], T(1e-9), "crba_jvp vs aba_jvp(dq=dv=0)");
             }
         };
 
@@ -1679,7 +1679,7 @@ namespace articulus_test::property_algorithm
     // aba_vjp() must agree with two independent oracles, mirroring
     // test_aba_jvp(): the dense aba_derivatives() Jacobians contracted with
     // a_bar, and the adjoint dot-product identity against the independent
-    // forward-mode aba_jvp(): a_bar . dqddot = tau_bar . dtau + q_bar . dq +
+    // forward-mode aba_jvp(): a_bar . da = tau_bar . dtau + q_bar . dq +
     // v_bar . dv for every tangent direction. Both the mimic and non-mimic
     // cluster paths are checked (unlike aba_jvp's own test, aba_vjp needs no
     // separate "no_mimic" case solely for a model aba_jvp would reject --
@@ -1705,20 +1705,20 @@ namespace articulus_test::property_algorithm
 
             articulus::Workspace<T> workspace(model);
             articulus::VjpWorkspace<T> vjp(model);
-            std::vector<T> qddot(static_cast<std::size_t>(nv));
+            std::vector<T> a(static_cast<std::size_t>(nv));
             std::vector<T> tau_bar(static_cast<std::size_t>(nv));
             std::vector<T> q_bar(static_cast<std::size_t>(nv));
             std::vector<T> v_bar(static_cast<std::size_t>(nv));
             articulus::aba_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(), a_bar.data(),
-                qddot.data(), tau_bar.data(), q_bar.data(), v_bar.data());
+                a.data(), tau_bar.data(), q_bar.data(), v_bar.data());
 
-            std::vector<T> qddot_reference(static_cast<std::size_t>(nv));
+            std::vector<T> a_reference(static_cast<std::size_t>(nv));
             articulus::aba(
-                model, workspace, q.data(), v.data(), tau.data(), qddot_reference.data());
+                model, workspace, q.data(), v.data(), tau.data(), a_reference.data());
             for (int row = 0; row < nv; ++row) {
-                expect_near(qddot[static_cast<std::size_t>(row)],
-                    qddot_reference[static_cast<std::size_t>(row)], T(1e-12),
-                    "aba_vjp primal qddot");
+                expect_near(a[static_cast<std::size_t>(row)],
+                    a_reference[static_cast<std::size_t>(row)], T(1e-12),
+                    "aba_vjp primal a");
             }
 
             articulus::DerivativeWorkspace<T> derivatives(model);
@@ -1752,14 +1752,14 @@ namespace articulus_test::property_algorithm
                     value = random.uniform(-1.0, 1.0);
                 }
             }
-            std::vector<T> qddot2(static_cast<std::size_t>(nv));
-            std::vector<T> dqddot(static_cast<std::size_t>(nv));
+            std::vector<T> a2(static_cast<std::size_t>(nv));
+            std::vector<T> da(static_cast<std::size_t>(nv));
             articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(), dq.data(),
-                dv.data(), dtau.data(), qddot2.data(), dqddot.data());
+                dv.data(), dtau.data(), a2.data(), da.data());
             T lhs { }, rhs { };
             for (int i = 0; i < nv; ++i) {
                 const std::size_t idx = static_cast<std::size_t>(i);
-                lhs += a_bar[idx] * dqddot[idx];
+                lhs += a_bar[idx] * da[idx];
                 rhs += tau_bar[idx] * dtau[idx] + q_bar[idx] * dq[idx] + v_bar[idx] * dv[idx];
             }
             expect_near(lhs, rhs, T(1e-7), "aba_vjp/aba_jvp adjoint dot-product identity");

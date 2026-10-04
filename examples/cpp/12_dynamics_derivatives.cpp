@@ -139,7 +139,7 @@ int main(int argc, char** argv)
         std::printf("linearized prediction error: h=%.3g -> %.3e, h=%.3g -> %.3e (ratio %.2f, "
                     "expect ~4 for a quadratic error term)\n",
             h, error_h, 2 * h, error_2h, error_2h / error_h);
-        report.small(error_h, 1e-3, "linearized qddot prediction error at h");
+        report.small(error_h, 1e-3, "linearized a prediction error at h");
         report.check(error_2h / error_h > 2.5 && error_2h / error_h < 6.0,
             "doubling the step roughly quadruples the error (O(h^2), not O(h))");
 

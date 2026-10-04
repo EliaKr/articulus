@@ -104,10 +104,10 @@ namespace articulus_test::simd_mimic
             std::vector<articulus::SE3<T>> pose;
             std::vector<articulus::SpatialMotion<T>> velocity;
             std::vector<T> jacobian, rnea, aba, M, minv, dq, dv, ddq, ddv, ddtau, acc;
-            std::vector<T> rnea_jvp_tau, rnea_jvp_dtau, aba_jvp_qddot, aba_jvp_dqddot, crba_mvp_Mx,
+            std::vector<T> rnea_jvp_tau, rnea_jvp_dtau, aba_jvp_a, aba_jvp_da, crba_mvp_Mx,
                 crba_jvp_Mx;
             std::vector<T> rnea_vjp_tau, rnea_vjp_q_bar, rnea_vjp_v_bar, rnea_vjp_a_bar,
-                aba_vjp_qddot, aba_vjp_tau_bar, aba_vjp_q_bar, aba_vjp_v_bar;
+                aba_vjp_a, aba_vjp_tau_bar, aba_vjp_q_bar, aba_vjp_v_bar;
         };
         std::vector<Expected> expected(static_cast<std::size_t>(batch_size));
 
@@ -170,13 +170,13 @@ namespace articulus_test::simd_mimic
             for (auto* m : { &e.M, &e.minv, &e.dq, &e.dv, &e.ddq, &e.ddv, &e.ddtau }) {
                 m->resize(nv2);
             }
-            for (auto* m : { &e.rnea_jvp_tau, &e.rnea_jvp_dtau, &e.aba_jvp_qddot, &e.aba_jvp_dqddot,
+            for (auto* m : { &e.rnea_jvp_tau, &e.rnea_jvp_dtau, &e.aba_jvp_a, &e.aba_jvp_da,
                      &e.crba_mvp_Mx, &e.crba_jvp_Mx }) {
                 m->resize(static_cast<std::size_t>(nv));
             }
             for (auto* m :
                 { &e.rnea_vjp_tau, &e.rnea_vjp_q_bar, &e.rnea_vjp_v_bar, &e.rnea_vjp_a_bar,
-                    &e.aba_vjp_qddot, &e.aba_vjp_tau_bar, &e.aba_vjp_q_bar, &e.aba_vjp_v_bar }) {
+                    &e.aba_vjp_a, &e.aba_vjp_tau_bar, &e.aba_vjp_q_bar, &e.aba_vjp_v_bar }) {
                 m->resize(static_cast<std::size_t>(nv));
             }
             articulus::forward_kinematics(model, scalar_workspace, q_env.data(), e.pose.data());
@@ -200,7 +200,7 @@ namespace articulus_test::simd_mimic
                 external_tangent_env.data(), e.rnea_jvp_tau.data(), e.rnea_jvp_dtau.data());
             articulus::aba_jvp(model, scalar_workspace, scalar_jvp, q_env.data(), v_env.data(),
                 tau_env.data(), dq_env.data(), dv_env.data(), dtau_env.data(), external_env.data(),
-                external_tangent_env.data(), e.aba_jvp_qddot.data(), e.aba_jvp_dqddot.data());
+                external_tangent_env.data(), e.aba_jvp_a.data(), e.aba_jvp_da.data());
             articulus::crba_mvp(model, scalar_workspace, scalar_jvp, q_env.data(), x_env.data(),
                 e.crba_mvp_Mx.data());
             articulus::crba_jvp(model, scalar_workspace, scalar_jvp, q_env.data(), x_env.data(),
@@ -209,7 +209,7 @@ namespace articulus_test::simd_mimic
                 a_env.data(), tau_bar_env.data(), e.rnea_vjp_tau.data(), e.rnea_vjp_q_bar.data(),
                 e.rnea_vjp_v_bar.data(), e.rnea_vjp_a_bar.data());
             articulus::aba_vjp(model, scalar_workspace, scalar_vjp, q_env.data(), v_env.data(),
-                tau_env.data(), a_bar_env.data(), e.aba_vjp_qddot.data(), e.aba_vjp_tau_bar.data(),
+                tau_env.data(), a_bar_env.data(), e.aba_vjp_a.data(), e.aba_vjp_tau_bar.data(),
                 e.aba_vjp_q_bar.data(), e.aba_vjp_v_bar.data());
         }
 
@@ -221,10 +221,10 @@ namespace articulus_test::simd_mimic
             acc(rnea.size());
         std::vector<T> M(nv2 * batch_size), minv(M), dq_dense(M), dv_dense(M), ddq(M), ddv(M),
             ddtau(M);
-        std::vector<T> rnea_jvp_tau(rnea), rnea_jvp_dtau(rnea), aba_jvp_qddot(rnea),
-            aba_jvp_dqddot(rnea), crba_mvp_Mx(rnea), crba_jvp_Mx(rnea);
+        std::vector<T> rnea_jvp_tau(rnea), rnea_jvp_dtau(rnea), aba_jvp_a(rnea),
+            aba_jvp_da(rnea), crba_mvp_Mx(rnea), crba_jvp_Mx(rnea);
         std::vector<T> rnea_vjp_tau(rnea), rnea_vjp_q_bar(rnea), rnea_vjp_v_bar(rnea),
-            rnea_vjp_a_bar(rnea), aba_vjp_qddot(rnea), aba_vjp_tau_bar(rnea), aba_vjp_q_bar(rnea),
+            rnea_vjp_a_bar(rnea), aba_vjp_a(rnea), aba_vjp_tau_bar(rnea), aba_vjp_q_bar(rnea),
             aba_vjp_v_bar(rnea);
         articulus::simd::forward_kinematics(model, workspace, q.data(), poses.data());
         articulus::simd::forward_velocities(
@@ -245,15 +245,15 @@ namespace articulus_test::simd_mimic
             dv.data(), x.data(), external.data(), external_tangent.data(), rnea_jvp_tau.data(),
             rnea_jvp_dtau.data());
         articulus::simd::aba_jvp(model, workspace, q.data(), v.data(), tau.data(), dq.data(),
-            dv.data(), dtau.data(), external.data(), external_tangent.data(), aba_jvp_qddot.data(),
-            aba_jvp_dqddot.data());
+            dv.data(), dtau.data(), external.data(), external_tangent.data(), aba_jvp_a.data(),
+            aba_jvp_da.data());
         articulus::simd::crba_mvp(model, workspace, q.data(), x.data(), crba_mvp_Mx.data());
         articulus::simd::crba_jvp(model, workspace, q.data(), x.data(), crba_jvp_Mx.data());
         articulus::simd::rnea_vjp(model, workspace, q.data(), v.data(), a.data(), tau_bar.data(),
             rnea_vjp_tau.data(), rnea_vjp_q_bar.data(), rnea_vjp_v_bar.data(),
             rnea_vjp_a_bar.data());
         articulus::simd::aba_vjp(model, workspace, q.data(), v.data(), tau.data(), a_bar.data(),
-            aba_vjp_qddot.data(), aba_vjp_tau_bar.data(), aba_vjp_q_bar.data(),
+            aba_vjp_a.data(), aba_vjp_tau_bar.data(), aba_vjp_q_bar.data(),
             aba_vjp_v_bar.data());
 
         const T tolerance = std::is_same_v<T, float> ? T(5e-3) : T(1e-9);
@@ -305,10 +305,10 @@ namespace articulus_test::simd_mimic
                     tolerance, "SIMD mimic rnea_jvp tau");
                 expect_near(rnea_jvp_dtau[index], e.rnea_jvp_dtau[static_cast<std::size_t>(dof)],
                     tolerance, "SIMD mimic rnea_jvp dtau");
-                expect_near(aba_jvp_qddot[index], e.aba_jvp_qddot[static_cast<std::size_t>(dof)],
-                    tolerance, "SIMD mimic aba_jvp qddot");
-                expect_near(aba_jvp_dqddot[index], e.aba_jvp_dqddot[static_cast<std::size_t>(dof)],
-                    tolerance, "SIMD mimic aba_jvp dqddot");
+                expect_near(aba_jvp_a[index], e.aba_jvp_a[static_cast<std::size_t>(dof)],
+                    tolerance, "SIMD mimic aba_jvp a");
+                expect_near(aba_jvp_da[index], e.aba_jvp_da[static_cast<std::size_t>(dof)],
+                    tolerance, "SIMD mimic aba_jvp da");
                 expect_near(crba_mvp_Mx[index], e.crba_mvp_Mx[static_cast<std::size_t>(dof)],
                     tolerance, "SIMD mimic crba_mvp Mx");
                 expect_near(crba_jvp_Mx[index], e.crba_jvp_Mx[static_cast<std::size_t>(dof)],
@@ -321,8 +321,8 @@ namespace articulus_test::simd_mimic
                     tolerance, "SIMD mimic rnea_vjp v_bar");
                 expect_near(rnea_vjp_a_bar[index], e.rnea_vjp_a_bar[static_cast<std::size_t>(dof)],
                     tolerance, "SIMD mimic rnea_vjp a_bar");
-                expect_near(aba_vjp_qddot[index], e.aba_vjp_qddot[static_cast<std::size_t>(dof)],
-                    tolerance, "SIMD mimic aba_vjp qddot");
+                expect_near(aba_vjp_a[index], e.aba_vjp_a[static_cast<std::size_t>(dof)],
+                    tolerance, "SIMD mimic aba_vjp a");
                 expect_near(aba_vjp_tau_bar[index],
                     e.aba_vjp_tau_bar[static_cast<std::size_t>(dof)], tolerance,
                     "SIMD mimic aba_vjp tau_bar");

@@ -103,37 +103,37 @@ int main(int argc, char** argv)
         }
         report.small(norm(Mx_diff), 1e-9, "crba_mvp(q, x) = M(q) @ x  [vs. dense CRBA + matvec]");
 
-        // ---- aba_jvp: qddot and its directional derivative along (dq, dv, dtau = dx)
+        // ---- aba_jvp: a and its directional derivative along (dq, dv, dtau = dx)
         // ---------
         Vec tau_consistent(nv); // make tau physically consistent with a, like 01_basics
         rnea(model, workspace, q.data(), v.data(), a.data(), tau_consistent.data());
-        Vec qddot(nv), dqddot(nv);
+        Vec aba_a(nv), da(nv);
         aba_jvp(model, workspace, jvp, q.data(), v.data(), tau_consistent.data(), dq.data(),
-            dv.data(), dx.data(), qddot.data(), dqddot.data());
-        Vec qddot_diff(nv);
+            dv.data(), dx.data(), aba_a.data(), da.data());
+        Vec a_diff(nv);
         for (int i = 0; i < nv; ++i) {
-            qddot_diff[i] = qddot[i] - a[i]; // ABA(RNEA(a)) = a
+            a_diff[i] = aba_a[i] - a[i]; // ABA(RNEA(a)) = a
         }
-        report.small(norm(qddot_diff), 1e-8, "aba_jvp's qddot = ABA(q, v, RNEA(q, v, a)) = a");
+        report.small(norm(a_diff), 1e-8, "aba_jvp's a = ABA(q, v, RNEA(q, v, a)) = a");
 
         Vec tau_plus2(nv), tau_minus2(nv);
         for (int i = 0; i < nv; ++i) {
             tau_plus2[i] = tau_consistent[i] + h * dx[i];
             tau_minus2[i] = tau_consistent[i] - h * dx[i];
         }
-        Vec qddot_plus(nv), qddot_minus(nv), dqddot_fd(nv);
-        aba(model, workspace, q_plus.data(), v_plus.data(), tau_plus2.data(), qddot_plus.data());
+        Vec aba_a_plus(nv), aba_a_minus(nv), da_fd(nv);
+        aba(model, workspace, q_plus.data(), v_plus.data(), tau_plus2.data(), aba_a_plus.data());
         aba(model, workspace, q_minus.data(), v_minus.data(), tau_minus2.data(),
-            qddot_minus.data());
+            aba_a_minus.data());
         for (int i = 0; i < nv; ++i) {
-            dqddot_fd[i] = (qddot_plus[i] - qddot_minus[i]) / (2 * h);
+            da_fd[i] = (aba_a_plus[i] - aba_a_minus[i]) / (2 * h);
         }
-        Vec dqddot_diff(nv);
+        Vec da_diff(nv);
         for (int i = 0; i < nv; ++i) {
-            dqddot_diff[i] = dqddot[i] - dqddot_fd[i];
+            da_diff[i] = da[i] - da_fd[i];
         }
-        report.small(norm(dqddot_diff), 1e-4,
-            "aba_jvp's dqddot along (dq, dv, dtau)  [vs. finite differences of ABA]");
+        report.small(norm(da_diff), 1e-4,
+            "aba_jvp's da along (dq, dv, dtau)  [vs. finite differences of ABA]");
 
         // ---- crba_jvp: M(q)^-1 . x, with x = dx, never assembling Minv
         // --------------------

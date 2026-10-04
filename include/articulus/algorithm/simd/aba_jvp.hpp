@@ -16,7 +16,7 @@
  * constraint-embedding cluster ABA's own RHS-only matrix-free solve).
  *
  * @failure Positivity of the joint-space inertia is checked only when
- * `ARTICULUS_ENABLE_RUNTIME_VALIDATION` is on; a failed lane's whole `qddot` AND `dqddot`
+ * `ARTICULUS_ENABLE_RUNTIME_VALIDATION` is on; a failed lane's whole `a` AND `da`
  * become NaN, other lanes are unaffected, and nothing throws.
  *
  * @see articulus::aba_jvp
@@ -37,7 +37,7 @@ namespace articulus::simd
         template <bool HasMimic, class T, int Width>
         void aba_jvp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* v,
             const T* tau, const T* dq, const T* dv, const T* dtau, const T* external_forces,
-            const T* external_force_tangents, T* qddot, T* dqddot,
+            const T* external_force_tangents, T* a, T* da,
             const SpatialMotion<Pack<T, Width>>& root_acceleration)
         {
             auto& jvp_storage = workspace.jvp_storage();
@@ -46,14 +46,14 @@ namespace articulus::simd
                 workspace.parallel_for(
                     workspace.packed_batch_size(), [&](int packed_robot, int worker) {
                         DynamicsContext<T, Width, true> context { model, workspace, v, nullptr,
-                            packed_robot, external_forces, nullptr, tau, qddot };
+                            packed_robot, external_forces, nullptr, tau, a };
                         context.mimic_storage = &clusters;
                         context.slot = worker;
                         articulus::detail::algorithm_core::forward_velocities(context);
                         articulus::detail::algorithm_core::aba_clustered(
                             context, root_acceleration);
 
-                        context.a_input = qddot;
+                        context.a_input = a;
                         context.dq_input = dq;
                         context.dv_input = dv;
                         context.da_input = nullptr;
@@ -62,22 +62,22 @@ namespace articulus::simd
                         // Scratch for aba_jvp_tangent_clustered()'s own RNEA force
                         // recompute (initialize_rnea_forces/propagate_rnea_forces):
                         // its tau_output is discarded, only force(body) is read back.
-                        context.tau_output = dqddot;
-                        context.dtau_output = dqddot;
-                        context.ddq_output = dqddot;
+                        context.tau_output = da;
+                        context.dtau_output = da;
+                        context.ddq_output = da;
                         context.tau_input = dtau;
                         articulus::detail::algorithm_core::aba_jvp_tangent_clustered(context);
-                        context.poison(dqddot);
+                        context.poison(da);
                     });
             } else {
                 workspace.parallel_for(
                     workspace.packed_batch_size(), [&](int packed_robot, int worker) {
                         DynamicsContext<T, Width> context { model, workspace, v, nullptr,
-                            packed_robot, external_forces, nullptr, tau, qddot };
+                            packed_robot, external_forces, nullptr, tau, a };
                         articulus::detail::algorithm_core::forward_velocities(context);
                         articulus::detail::algorithm_core::aba(context, root_acceleration);
 
-                        context.a_input = qddot;
+                        context.a_input = a;
                         context.dq_input = dq;
                         context.dv_input = dv;
                         context.da_input = nullptr;
@@ -87,12 +87,12 @@ namespace articulus::simd
                         // Scratch for aba_jvp_tangent()'s own RNEA force recompute
                         // (initialize_rnea_forces/propagate_rnea_forces): its
                         // tau_output is discarded, only force(body) is read back.
-                        context.tau_output = dqddot;
-                        context.dtau_output = dqddot;
-                        context.ddq_output = dqddot;
+                        context.tau_output = da;
+                        context.dtau_output = da;
+                        context.ddq_output = da;
                         context.tau_input = dtau;
                         articulus::detail::algorithm_core::aba_jvp_tangent(context);
-                        context.poison(dqddot);
+                        context.poison(da);
                     });
             }
         }
@@ -100,7 +100,7 @@ namespace articulus::simd
         template <bool Validate, class T, int Width>
         void aba_jvp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
-            const T* external_forces, const T* external_force_tangents, T* qddot, T* dqddot)
+            const T* external_forces, const T* external_force_tangents, T* a, T* da)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if constexpr (Validate) {
@@ -112,8 +112,8 @@ namespace articulus::simd
                 articulus::detail::require_buffer(dq, n * model.nv(), "dq input");
                 articulus::detail::require_buffer(dv, n * model.nv(), "dv input");
                 articulus::detail::require_buffer(dtau, n * model.nv(), "dtau input");
-                articulus::detail::require_buffer(qddot, n * model.nv(), "qddot output");
-                articulus::detail::require_buffer(dqddot, n * model.nv(), "dqddot output");
+                articulus::detail::require_buffer(a, n * model.nv(), "a output");
+                articulus::detail::require_buffer(da, n * model.nv(), "da output");
             }
 #else
             (void)Validate;
@@ -129,10 +129,10 @@ namespace articulus::simd
                 { -gravity_x, -gravity_y, -gravity_z } };
             if (model.num_mimic_joints() > 0) {
                 aba_jvp_pass<true>(model, workspace, v, tau, dq, dv, dtau, external_forces,
-                    external_force_tangents, qddot, dqddot, root_acceleration);
+                    external_force_tangents, a, da, root_acceleration);
             } else {
                 aba_jvp_pass<false>(model, workspace, v, tau, dq, dv, dtau, external_forces,
-                    external_force_tangents, qddot, dqddot, root_acceleration);
+                    external_force_tangents, a, da, root_acceleration);
             }
         }
 
@@ -146,7 +146,7 @@ namespace articulus::simd
      * @param model Shared articulated model (mimic joints are supported).
      * @param workspace SIMD workspace built for `model` and the batch size.
      * @param q Configurations, `q[coordinate * batch_size + env]`.
-     * @param v Velocities, same layout as `tau`/`qddot`.
+     * @param v Velocities, same layout as `tau`/`a`.
      * @param tau Applied generalized forces, same layout.
      * @param dq Tangent direction for `q` (same tangent layout as `v`).
      * @param dv Tangent direction for `v`.
@@ -155,8 +155,8 @@ namespace articulus::simd
      *        for none.
      * @param external_force_tangents Optional tangent direction for `external_forces`, same
      *        layout; `nullptr` for none.
-     * @param qddot Output generalized acceleration (same as `aba`).
-     * @param dqddot Output directional derivative, same layout.
+     * @param a Output generalized acceleration (same as `aba`).
+     * @param da Output directional derivative, same layout.
      *
      * @see articulus::aba_jvp, aba, rnea_jvp, crba_jvp
      */
@@ -164,10 +164,10 @@ namespace articulus::simd
     template <class T, int Width = native_width_v<T>>
     void aba_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const T* dq, const T* dv, const T* dtau, const T* external_forces,
-        const T* external_force_tangents, T* qddot, T* dqddot)
+        const T* external_force_tangents, T* a, T* da)
     {
         detail::aba_jvp_impl<true>(model, workspace, q, v, tau, dq, dv, dtau, external_forces,
-            external_force_tangents, qddot, dqddot);
+            external_force_tangents, a, da);
     }
 
     // clang-format off
@@ -178,10 +178,10 @@ namespace articulus::simd
     // clang-format on
     template <class T, int Width = native_width_v<T>>
     void aba_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-        const T* tau, const T* dq, const T* dv, const T* dtau, T* qddot, T* dqddot)
+        const T* tau, const T* dq, const T* dv, const T* dtau, T* a, T* da)
     {
         aba_jvp(model, workspace, q, v, tau, dq, dv, dtau, static_cast<const T*>(nullptr),
-            static_cast<const T*>(nullptr), qddot, dqddot);
+            static_cast<const T*>(nullptr), a, da);
     }
 
 } // namespace articulus::simd

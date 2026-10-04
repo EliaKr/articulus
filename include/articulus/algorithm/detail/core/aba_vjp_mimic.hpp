@@ -20,7 +20,7 @@ namespace articulus::detail::algorithm_core
 {
 
     // Requires aba_clustered() to have already run successfully on this
-    // context (U, D-factor/Dinv, Ub, Ustar, Dstar cached, qddot written),
+    // context (U, D-factor/Dinv, Ub, Ustar, Dstar cached, a written),
     // exactly as run_aba_mimic() leaves it, and context.acceleration_cotangent_data/
     // velocity_cotangent_data/force_cotangent_data zero-initialized at every body.
     template <class Context> ARTICULUS_HD void aba_vjp_reverse_clustered(Context& context)

@@ -10,7 +10,7 @@
  * pass seeded with that solve's result) with one thread per robot.
  *
  * @failure Positivity of the joint-space inertia is checked only when
- * `ARTICULUS_ENABLE_RUNTIME_VALIDATION` is on; a failed thread's whole `qddot`, `tau_bar`,
+ * `ARTICULUS_ENABLE_RUNTIME_VALIDATION` is on; a failed thread's whole `a`, `tau_bar`,
  * `q_bar`, and `v_bar` become NaN, other threads are unaffected, and nothing throws.
  *
  * @see articulus::aba_vjp
@@ -27,7 +27,7 @@ namespace articulus::cuda
      * @brief Compute @f$(\bar\tau,\bar q,\bar v)@f$ for every environment in `batch`, given a
      * cotangent uploaded via `Batch::upload_a_bar`.
      *
-     * Reads uploaded `q`, `v`, `tau` (and `a_bar`), writes the primal `qddot` to
+     * Reads uploaded `q`, `v`, `tau` (and `a_bar`), writes the primal `a` to
      * `Batch::a_data` and the cotangents to `Batch::aba_vjp_tau_bar_device`/
      * `aba_vjp_q_bar_device`/`aba_vjp_v_bar_device`.
      *

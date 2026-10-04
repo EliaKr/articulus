@@ -62,24 +62,24 @@ int main(int argc, char** argv)
         Vec tau(nv);
         rnea(model, workspace, q.data(), v.data(), a.data(),
             tau.data()); // a physically consistent tau
-        Vec qddot_target(nv, 0.0); // the loss wants zero acceleration (a "come to rest" objective)
+        Vec a_target(nv, 0.0); // the loss wants zero acceleration (a "come to rest" objective)
         const auto tracking_loss = [&](const Vec& qi, const Vec& vi, const Vec& taui) {
-            Vec qddot(nv);
-            aba(model, workspace, qi.data(), vi.data(), taui.data(), qddot.data());
+            Vec a(nv);
+            aba(model, workspace, qi.data(), vi.data(), taui.data(), a.data());
             Vec error(nv);
             for (int i = 0; i < nv; ++i) {
-                error[i] = qddot[i] - qddot_target[i];
+                error[i] = a[i] - a_target[i];
             }
             return 0.5 * dot(error, error);
         };
-        Vec qddot(nv), a_bar(nv);
-        aba(model, workspace, q.data(), v.data(), tau.data(), qddot.data());
+        Vec aba_a(nv), a_bar(nv);
+        aba(model, workspace, q.data(), v.data(), tau.data(), aba_a.data());
         for (int i = 0; i < nv; ++i) {
-            a_bar[i] = qddot[i] - qddot_target[i]; // dL/dqddot
+            a_bar[i] = aba_a[i] - a_target[i]; // dL/da
         }
-        Vec qddot_out(nv), tau_bar(nv), q_bar(nv), v_bar(nv);
+        Vec a_out(nv), tau_bar(nv), q_bar(nv), v_bar(nv);
         aba_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(), a_bar.data(),
-            qddot_out.data(), tau_bar.data(), q_bar.data(), v_bar.data());
+            a_out.data(), tau_bar.data(), q_bar.data(), v_bar.data());
 
         Vec grad_tau_fd(nv), grad_v_fd(nv), grad_q_fd(nv);
         for (int i = 0; i < nv; ++i) {

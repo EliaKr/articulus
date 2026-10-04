@@ -623,18 +623,18 @@ namespace articulus_py
                     const std::optional<In2<T>>& external_force_tangents, W* workspace) {
                     ExternalForces<T> external(h, external_forces);
                     ExternalForces<T> external_tangent(h, external_force_tangents);
-                    auto qddot = vector_output<T>(nb::none(), nv(h));
-                    auto dqddot = vector_output<T>(nb::none(), nv(h));
+                    auto a = vector_output<T>(nb::none(), nv(h));
+                    auto da = vector_output<T>(nb::none(), nv(h));
                     articulus::aba_jvp(h.model, pick_workspace(h, workspace),
                         pick_jvp(h, workspace), q.data(), v.data(), tau.data(), dq.data(),
-                        dv.data(), dtau.data(), external.data, external_tangent.data, qddot.data,
-                        dqddot.data);
-                    return nb::make_tuple(qddot.object, dqddot.object);
+                        dv.data(), dtau.data(), external.data, external_tangent.data, a.data,
+                        da.data);
+                    return nb::make_tuple(a.object, da.object);
                 },
                 "model"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, nb::kw_only(),
                 "external_forces"_a = none, "external_force_tangents"_a = none,
                 "workspace"_a = none,
-                "Forward-mode (JVP) companion to aba: (qddot, dqddot) for the tangent direction "
+                "Forward-mode (JVP) companion to aba: (a, da) for the tangent direction "
                 "(dq, dv, dtau).");
             m.def(
                 "crba_jvp",
@@ -672,18 +672,18 @@ namespace articulus_py
                     const In1<T>& a_bar, const std::optional<In2<T>>& external_forces,
                     W* workspace) {
                     ExternalForces<T> external(h, external_forces);
-                    auto qddot = vector_output<T>(nb::none(), nv(h));
+                    auto a = vector_output<T>(nb::none(), nv(h));
                     auto tau_bar = vector_output<T>(nb::none(), nv(h));
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
                     auto v_bar = vector_output<T>(nb::none(), nv(h));
                     articulus::aba_vjp(h.model, pick_workspace(h, workspace),
                         pick_vjp(h, workspace), q.data(), v.data(), tau.data(), a_bar.data(),
-                        external.data, qddot.data, tau_bar.data, q_bar.data, v_bar.data);
-                    return nb::make_tuple(qddot.object, tau_bar.object, q_bar.object, v_bar.object);
+                        external.data, a.data, tau_bar.data, q_bar.data, v_bar.data);
+                    return nb::make_tuple(a.object, tau_bar.object, q_bar.object, v_bar.object);
                 },
                 "model"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
                 "external_forces"_a = none, "workspace"_a = none,
-                "Reverse-mode (VJP) companion to aba: (qddot, tau_bar, q_bar, v_bar) for the "
+                "Reverse-mode (VJP) companion to aba: (a, tau_bar, q_bar, v_bar) for the "
                 "cotangent a_bar.");
             m.def(
                 "crba_mvp_vjp",

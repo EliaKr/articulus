@@ -133,7 +133,7 @@ namespace articulus::detail
         // output/v_bar_output/a_bar_output are nv-length outputs the caller
         // must zero-initialize (every stage accumulates onto them with +=).
         const T* tau_bar_input { nullptr };
-        // aba_vjp() only: the cotangent on aba()'s own output qddot (the
+        // aba_vjp() only: the cotangent on aba()'s own output a (the
         // "a_bar" ABA takes as an argument, as opposed to q_bar_output/
         // v_bar_output/a_bar_output above, which are rnea_vjp()'s own
         // outputs reused internally by aba_vjp_reverse()).

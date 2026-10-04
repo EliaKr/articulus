@@ -74,7 +74,7 @@ h = 5e-3
 error_h, error_2h = linearized_prediction_error(h), linearized_prediction_error(2 * h)
 print(f"linearized prediction error: h={h:g} -> {error_h:.3e}, h={2*h:g} -> {error_2h:.3e} "
       f"(ratio {error_2h / error_h:.2f}, expect ~4 for a quadratic error term)")
-report.small(error_h, 1e-3, "linearized qddot prediction error at h")
+report.small(error_h, 1e-3, "linearized a prediction error at h")
 report.check(2.5 < error_2h / error_h < 6.0, "doubling the step roughly quadruples the error (O(h^2), not O(h))")
 
 # ---- 3. ddq_dtau and crba_derivatives agree; both invert CRBA's own M -----------------------

@@ -726,8 +726,8 @@ namespace articulus::simd::detail
 
         // Like finish_aba(), but for a caller-given nv-length batch buffer instead of
         // acceleration_output: aba_jvp()/crba_jvp() run their own matrix-
-        // free solve AFTER finish_aba() has already poisoned the primal qddot of a
-        // failed lane, so the JVP answer computed from that poisoned qddot (dqddot, or
+        // free solve AFTER finish_aba() has already poisoned the primal a of a
+        // failed lane, so the JVP answer computed from that poisoned a (da, or
         // Minv . x) needs its own, separate poisoning pass over its own buffer.
         void poison(T* buffer) const
         {
@@ -777,7 +777,7 @@ namespace articulus::simd::detail
                 workspace.batch_size(), packed_robot * Width);
         }
 
-        // aba_vjp() only: the cotangent on aba()'s own output qddot.
+        // aba_vjp() only: the cotangent on aba()'s own output a.
         value_type acceleration_bar(int body, int column) const
         {
             return load_coordinate<T, Width>(acceleration_bar_input, model.v_index()[body] + column,

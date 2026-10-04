@@ -98,14 +98,14 @@ namespace
         std::vector<T> dq_batch(static_cast<std::size_t>(nv) * batch_size), dv_batch(dq_batch),
             dtau_batch(dq_batch), x_batch(dq_batch);
         std::vector<T> e_rnea_jvp_tau(static_cast<std::size_t>(nv) * batch_size),
-            e_rnea_jvp_dtau(e_rnea_jvp_tau), e_aba_jvp_qddot(e_rnea_jvp_tau),
-            e_aba_jvp_dqddot(e_rnea_jvp_tau), e_crba_mvp_Mx(e_rnea_jvp_tau),
+            e_rnea_jvp_dtau(e_rnea_jvp_tau), e_aba_jvp_a(e_rnea_jvp_tau),
+            e_aba_jvp_da(e_rnea_jvp_tau), e_crba_mvp_Mx(e_rnea_jvp_tau),
             e_crba_jvp_Mx(e_rnea_jvp_tau);
         std::vector<T> tau_bar_batch(static_cast<std::size_t>(nv) * batch_size),
             a_bar_batch(tau_bar_batch);
         std::vector<T> e_rnea_vjp_tau(tau_bar_batch), e_rnea_vjp_q_bar(tau_bar_batch),
             e_rnea_vjp_v_bar(tau_bar_batch), e_rnea_vjp_a_bar(tau_bar_batch),
-            e_aba_vjp_qddot(tau_bar_batch), e_aba_vjp_tau_bar(tau_bar_batch),
+            e_aba_vjp_a(tau_bar_batch), e_aba_vjp_tau_bar(tau_bar_batch),
             e_aba_vjp_q_bar(tau_bar_batch), e_aba_vjp_v_bar(tau_bar_batch);
 
         std::mt19937_64 rng(3);
@@ -199,11 +199,11 @@ namespace
             articulus::rnea_jvp(model, workspace, jvp, q.data(), v.data(), a.data(), dq_env.data(),
                 dv_env.data(), x_env.data(), external_env.data(), external_env.data(),
                 rnea_jvp_tau.data(), rnea_jvp_dtau.data());
-            std::vector<T> aba_jvp_qddot(static_cast<std::size_t>(nv)),
-                aba_jvp_dqddot(aba_jvp_qddot);
+            std::vector<T> aba_jvp_a(static_cast<std::size_t>(nv)),
+                aba_jvp_da(aba_jvp_a);
             articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(), dq_env.data(),
                 dv_env.data(), dtau_env.data(), external_env.data(), external_env.data(),
-                aba_jvp_qddot.data(), aba_jvp_dqddot.data());
+                aba_jvp_a.data(), aba_jvp_da.data());
             std::vector<T> crba_mvp_Mx(static_cast<std::size_t>(nv));
             articulus::crba_mvp(model, workspace, jvp, q.data(), x_env.data(), crba_mvp_Mx.data());
             std::vector<T> crba_jvp_Mx(static_cast<std::size_t>(nv));
@@ -213,8 +213,8 @@ namespace
                 const std::size_t index = static_cast<std::size_t>(dof) * batch_size + environment;
                 e_rnea_jvp_tau[index] = rnea_jvp_tau[static_cast<std::size_t>(dof)];
                 e_rnea_jvp_dtau[index] = rnea_jvp_dtau[static_cast<std::size_t>(dof)];
-                e_aba_jvp_qddot[index] = aba_jvp_qddot[static_cast<std::size_t>(dof)];
-                e_aba_jvp_dqddot[index] = aba_jvp_dqddot[static_cast<std::size_t>(dof)];
+                e_aba_jvp_a[index] = aba_jvp_a[static_cast<std::size_t>(dof)];
+                e_aba_jvp_da[index] = aba_jvp_da[static_cast<std::size_t>(dof)];
                 e_crba_mvp_Mx[index] = crba_mvp_Mx[static_cast<std::size_t>(dof)];
                 e_crba_jvp_Mx[index] = crba_jvp_Mx[static_cast<std::size_t>(dof)];
             }
@@ -224,11 +224,11 @@ namespace
             articulus::rnea_vjp(model, workspace, vjp, q.data(), v.data(), a.data(),
                 tau_bar_env.data(), external_env.data(), rnea_vjp_tau.data(), rnea_vjp_q_bar.data(),
                 rnea_vjp_v_bar.data(), rnea_vjp_a_bar.data());
-            std::vector<T> aba_vjp_qddot(static_cast<std::size_t>(nv)),
-                aba_vjp_tau_bar(aba_vjp_qddot), aba_vjp_q_bar(aba_vjp_qddot),
-                aba_vjp_v_bar(aba_vjp_qddot);
+            std::vector<T> aba_vjp_a(static_cast<std::size_t>(nv)),
+                aba_vjp_tau_bar(aba_vjp_a), aba_vjp_q_bar(aba_vjp_a),
+                aba_vjp_v_bar(aba_vjp_a);
             articulus::aba_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(),
-                a_bar_env.data(), external_env.data(), aba_vjp_qddot.data(), aba_vjp_tau_bar.data(),
+                a_bar_env.data(), external_env.data(), aba_vjp_a.data(), aba_vjp_tau_bar.data(),
                 aba_vjp_q_bar.data(), aba_vjp_v_bar.data());
             for (int dof = 0; dof < nv; ++dof) {
                 const std::size_t index = static_cast<std::size_t>(dof) * batch_size + environment;
@@ -236,7 +236,7 @@ namespace
                 e_rnea_vjp_q_bar[index] = rnea_vjp_q_bar[static_cast<std::size_t>(dof)];
                 e_rnea_vjp_v_bar[index] = rnea_vjp_v_bar[static_cast<std::size_t>(dof)];
                 e_rnea_vjp_a_bar[index] = rnea_vjp_a_bar[static_cast<std::size_t>(dof)];
-                e_aba_vjp_qddot[index] = aba_vjp_qddot[static_cast<std::size_t>(dof)];
+                e_aba_vjp_a[index] = aba_vjp_a[static_cast<std::size_t>(dof)];
                 e_aba_vjp_tau_bar[index] = aba_vjp_tau_bar[static_cast<std::size_t>(dof)];
                 e_aba_vjp_q_bar[index] = aba_vjp_q_bar[static_cast<std::size_t>(dof)];
                 e_aba_vjp_v_bar[index] = aba_vjp_v_bar[static_cast<std::size_t>(dof)];
@@ -351,12 +351,12 @@ namespace
 
         articulus::cuda::aba_jvp(device_model, batch);
         sync();
-        std::vector<T> aba_jvp_qddot_batch, aba_jvp_dqddot_batch;
-        batch.download(batch.a_data(), aba_jvp_qddot_batch);
-        batch.download(batch.aba_jvp_dqddot_device(), aba_jvp_dqddot_batch);
-        compare(aba_jvp_qddot_batch, e_aba_jvp_qddot, "CUDA mimic aba_jvp qddot differs from CPU");
+        std::vector<T> aba_jvp_a_batch, aba_jvp_da_batch;
+        batch.download(batch.a_data(), aba_jvp_a_batch);
+        batch.download(batch.aba_jvp_da_device(), aba_jvp_da_batch);
+        compare(aba_jvp_a_batch, e_aba_jvp_a, "CUDA mimic aba_jvp a differs from CPU");
         compare(
-            aba_jvp_dqddot_batch, e_aba_jvp_dqddot, "CUDA mimic aba_jvp dqddot differs from CPU");
+            aba_jvp_da_batch, e_aba_jvp_da, "CUDA mimic aba_jvp da differs from CPU");
 
         batch.upload_state(state);
         batch.upload_tau(state);
@@ -385,13 +385,13 @@ namespace
 
         articulus::cuda::aba_vjp(device_model, batch);
         sync();
-        std::vector<T> aba_vjp_qddot_batch, aba_vjp_tau_bar_batch, aba_vjp_q_bar_batch,
+        std::vector<T> aba_vjp_a_batch, aba_vjp_tau_bar_batch, aba_vjp_q_bar_batch,
             aba_vjp_v_bar_batch;
-        batch.download(batch.a_data(), aba_vjp_qddot_batch);
+        batch.download(batch.a_data(), aba_vjp_a_batch);
         batch.download(batch.aba_vjp_tau_bar_device(), aba_vjp_tau_bar_batch);
         batch.download(batch.aba_vjp_q_bar_device(), aba_vjp_q_bar_batch);
         batch.download(batch.aba_vjp_v_bar_device(), aba_vjp_v_bar_batch);
-        compare(aba_vjp_qddot_batch, e_aba_vjp_qddot, "CUDA mimic aba_vjp qddot differs from CPU");
+        compare(aba_vjp_a_batch, e_aba_vjp_a, "CUDA mimic aba_vjp a differs from CPU");
         compare(aba_vjp_tau_bar_batch, e_aba_vjp_tau_bar,
             "CUDA mimic aba_vjp tau_bar differs from CPU");
         compare(aba_vjp_q_bar_batch, e_aba_vjp_q_bar, "CUDA mimic aba_vjp q_bar differs from CPU");

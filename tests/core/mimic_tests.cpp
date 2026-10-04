@@ -721,29 +721,29 @@ namespace articulus_test::scalar_mimic
 
         articulus::Workspace<T> workspace(model);
         articulus::JvpWorkspace<T> jvp(model);
-        std::vector<T> qddot(static_cast<std::size_t>(n)), dqddot(static_cast<std::size_t>(n));
+        std::vector<T> a(static_cast<std::size_t>(n)), da(static_cast<std::size_t>(n));
         articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(), dq.data(),
-            dv.data(), dtau.data(), external.data(), external_tangent.data(), qddot.data(),
-            dqddot.data());
+            dv.data(), dtau.data(), external.data(), external_tangent.data(), a.data(),
+            da.data());
 
-        std::vector<T> qddot_reference(static_cast<std::size_t>(n));
+        std::vector<T> a_reference(static_cast<std::size_t>(n));
         articulus::aba(model, workspace, q.data(), v.data(), tau.data(), external.data(),
-            qddot_reference.data());
+            a_reference.data());
         for (int row = 0; row < n; ++row) {
             const std::size_t r = static_cast<std::size_t>(row);
             expect_near(
-                qddot[r], qddot_reference[r], 1e-12, std::string(name) + " aba_jvp primal qddot");
+                a[r], a_reference[r], 1e-12, std::string(name) + " aba_jvp primal a");
         }
 
         // Oracle 1: dq = dv = dExternal = 0 must give exactly Minv . dtau,
         // independent of rnea_jvp.
         {
             std::vector<T> zero(static_cast<std::size_t>(n), T(0));
-            std::vector<T> qddot_only(static_cast<std::size_t>(n)),
-                dqddot_only(static_cast<std::size_t>(n));
+            std::vector<T> a_only(static_cast<std::size_t>(n)),
+                da_only(static_cast<std::size_t>(n));
             articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(), zero.data(),
                 zero.data(), dtau.data(), external.data(), zero_external_tangent.data(),
-                qddot_only.data(), dqddot_only.data());
+                a_only.data(), da_only.data());
             std::vector<T> minv(static_cast<std::size_t>(n) * static_cast<std::size_t>(n));
             articulus::crba_derivatives(model, workspace, q.data(), minv.data());
             for (int row = 0; row < n; ++row) {
@@ -752,7 +752,7 @@ namespace articulus_test::scalar_mimic
                     expected += minv[static_cast<std::size_t>(row) * n + column]
                         * dtau[static_cast<std::size_t>(column)];
                 }
-                expect_near(dqddot_only[static_cast<std::size_t>(row)], expected, 1e-9,
+                expect_near(da_only[static_cast<std::size_t>(row)], expected, 1e-9,
                     std::string(name) + " aba_jvp dq=dv=0 exact Minv . dtau");
             }
         }
@@ -766,11 +766,11 @@ namespace articulus_test::scalar_mimic
             articulus::aba_derivatives(model, workspace, derivatives, q.data(), v.data(),
                 tau.data(), external.data(), ddq_dq.data(), ddq_dv.data(), ddq_dtau.data(),
                 acc.data());
-            std::vector<T> qddot_zero(static_cast<std::size_t>(n)),
-                dqddot_zero_ext(static_cast<std::size_t>(n));
+            std::vector<T> a_zero(static_cast<std::size_t>(n)),
+                da_zero_ext(static_cast<std::size_t>(n));
             articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(), dq.data(),
                 dv.data(), dtau.data(), external.data(), zero_external_tangent.data(),
-                qddot_zero.data(), dqddot_zero_ext.data());
+                a_zero.data(), da_zero_ext.data());
             for (int row = 0; row < n; ++row) {
                 T expected { };
                 for (int column = 0; column < n; ++column) {
@@ -780,7 +780,7 @@ namespace articulus_test::scalar_mimic
                         + ddq_dv[idx] * dv[static_cast<std::size_t>(column)]
                         + ddq_dtau[idx] * dtau[static_cast<std::size_t>(column)];
                 }
-                expect_near(dqddot_zero_ext[static_cast<std::size_t>(row)], expected, 1e-7,
+                expect_near(da_zero_ext[static_cast<std::size_t>(row)], expected, 1e-7,
                     std::string(name) + " aba_jvp vs full analytical Jacobian contraction");
             }
         }
@@ -821,17 +821,17 @@ namespace articulus_test::scalar_mimic
                 external_minus[idx].force
                     = external[idx].force - external_tangent[idx].force * epsilon;
             }
-            std::vector<T> qddot_plus(static_cast<std::size_t>(n)),
-                qddot_minus(static_cast<std::size_t>(n));
+            std::vector<T> a_plus(static_cast<std::size_t>(n)),
+                a_minus(static_cast<std::size_t>(n));
             articulus::aba(model, workspace, q_plus.data(), v_plus.data(), tau_plus.data(),
-                external_plus.data(), qddot_plus.data());
+                external_plus.data(), a_plus.data());
             articulus::aba(model, workspace, q_minus.data(), v_minus.data(), tau_minus.data(),
-                external_minus.data(), qddot_minus.data());
+                external_minus.data(), a_minus.data());
             for (int row = 0; row < n; ++row) {
                 const std::size_t r = static_cast<std::size_t>(row);
-                const T fd = (qddot_plus[r] - qddot_minus[r]) / (T(2) * epsilon);
+                const T fd = (a_plus[r] - a_minus[r]) / (T(2) * epsilon);
                 expect_near(
-                    dqddot[r], fd, 2e-5, std::string(name) + " aba_jvp vs finite difference");
+                    da[r], fd, 2e-5, std::string(name) + " aba_jvp vs finite difference");
             }
         }
 
@@ -840,8 +840,8 @@ namespace articulus_test::scalar_mimic
         {
             std::vector<T> tau_reconstructed(static_cast<std::size_t>(n)),
                 dtau_reconstructed(static_cast<std::size_t>(n));
-            articulus::rnea_jvp(model, workspace, jvp, q.data(), v.data(), qddot.data(), dq.data(),
-                dv.data(), dqddot.data(), external.data(), external_tangent.data(),
+            articulus::rnea_jvp(model, workspace, jvp, q.data(), v.data(), a.data(), dq.data(),
+                dv.data(), da.data(), external.data(), external_tangent.data(),
                 tau_reconstructed.data(), dtau_reconstructed.data());
             for (int row = 0; row < n; ++row) {
                 expect_near(dtau_reconstructed[static_cast<std::size_t>(row)],
