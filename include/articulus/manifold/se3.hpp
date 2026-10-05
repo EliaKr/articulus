@@ -123,6 +123,75 @@ namespace articulus
             const Vec3<T> angular = rotation.act(twist.angular);
             return { angular, rotation.act(twist.linear) + translation.cross(angular) };
         }
+
+        // clang-format off
+        /**
+         * @brief Matrix-free action of the exponential's right Jacobian, @f$J_r^{\SE}(\xi)\delta\xi@f$.
+         *
+         * @f$\mathrm{Exp}(\xi+\delta\xi)\approx\mathrm{Exp}(\xi)\,\mathrm{Exp}(J_r^{\SE}(\xi)\delta\xi)@f$.
+         *
+         * @math With @f$\xi=(\phi,\rho)@f$ (this file's angular-first order) and
+         * @f$p=J_l(\phi)\rho@f$:
+         * @f[
+         *   J_r^{\SE}(\xi)(\delta\phi,\delta\rho)
+         *   =\bigl(J_r(\phi)\delta\phi,\ J_r(\phi)[\delta\rho-Q(\phi,\rho)\delta\phi]\bigr),
+         * @f]
+         * where @f$Q(\phi,\rho)\delta\phi@f$ is the derivative of @f$\phi\mapsto J_l(\phi)\rho@f$
+         * in direction @f$\delta\phi@f$, evaluated matrix-free (see `exp_right_jacobian_transpose_action`
+         * for its transpose).
+         * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+         */
+        // clang-format on
+        ARTICULUS_HD static Twist6<T> exp_right_jacobian_action(
+            const Twist6<T>& tangent, const Twist6<T>& direction)
+        {
+            const Vec3<T>& phi = tangent.angular;
+            const Vec3<T>& rho = tangent.linear;
+            const T theta2 = phi.squared_norm();
+            const Mat3<T> jr = SO3<T>::right_jacobian(phi);
+            const Vec3<T> p = SO3<T>::left_jacobian(phi) * rho;
+            const T phi_dot_p = phi.dot(p);
+            const T beta = SO3<T>::inverse_jacobian_coefficients(theta2).beta;
+            const T beta_dot = SO3<T>::right_jacobian_beta_dot_over_theta(theta2);
+
+            const Vec3<T>& dphi = direction.angular;
+            const Vec3<T>& drho = direction.linear;
+            const Vec3<T> q_dphi = p.cross(dphi) * T(0.5)
+                + phi * (beta_dot * phi_dot_p * phi.dot(dphi))
+                - p * ((theta2 * beta_dot + T(2) * beta) * phi.dot(dphi))
+                + dphi * (phi_dot_p * beta) + phi * (beta * p.dot(dphi));
+
+            return { jr * dphi, jr * (drho - q_dphi) };
+        }
+
+        // clang-format off
+        /**
+         * @brief Transpose action of the exponential's right Jacobian, @f$J_r^{\SE}(\xi)^{\mathsf T}\bar y@f$.
+         * @see exp_right_jacobian_action
+         * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+         */
+        // clang-format on
+        ARTICULUS_HD static Twist6<T> exp_right_jacobian_transpose_action(
+            const Twist6<T>& tangent, const Twist6<T>& cotangent)
+        {
+            const Vec3<T>& phi = tangent.angular;
+            const Vec3<T>& rho = tangent.linear;
+            const T theta2 = phi.squared_norm();
+            const Mat3<T> jl = SO3<T>::left_jacobian(phi);
+            const Vec3<T> p = jl * rho;
+            const T phi_dot_p = phi.dot(p);
+            const T beta = SO3<T>::inverse_jacobian_coefficients(theta2).beta;
+            const T beta_dot = SO3<T>::right_jacobian_beta_dot_over_theta(theta2);
+
+            const Vec3<T>& dphi_bar = cotangent.angular;
+            const Vec3<T>& drho_bar = cotangent.linear;
+            const Vec3<T> u = jl * drho_bar;
+            const Vec3<T> qt_u = p.cross(u) * T(-0.5) + phi * (beta_dot * phi_dot_p * phi.dot(u))
+                - phi * ((theta2 * beta_dot + T(2) * beta) * p.dot(u)) + u * (phi_dot_p * beta)
+                + p * (beta * phi.dot(u));
+
+            return { jl * dphi_bar - qt_u, u };
+        }
     };
 
 } // namespace articulus

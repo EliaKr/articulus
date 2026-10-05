@@ -349,6 +349,28 @@ namespace articulus
         {
             return left_jacobian_inverse(-tangent);
         }
+
+        // clang-format off
+        /**
+         * @brief Derivative of `inverse_jacobian_coefficients().beta` with respect to
+         * @f$\theta@f$, divided by @f$\theta@f$. Used only by `SE3::exp_right_jacobian_action`
+         * and its transpose (the SE(3) exponential's Jacobian "Q" block).
+         * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+         */
+        // clang-format on
+        ARTICULUS_HD static T right_jacobian_beta_dot_over_theta(T theta2)
+        {
+            if (theta2 < math::constants<T>::small_angle_squared) {
+                return T(1) / T(360);
+            }
+            const T theta = math::sqrt(theta2);
+            const T half_sine = math::sin(theta * T(0.5));
+            const T half_cosine = math::cos(theta * T(0.5));
+            const T sine = T(2) * half_sine * half_cosine;
+            const T one_minus_cosine = T(2) * half_sine * half_sine;
+            const T theta4 = theta2 * theta2;
+            return T(-2) / theta4 + (T(1) + sine / theta) / (T(2) * theta2 * one_minus_cosine);
+        }
     };
 
 } // namespace articulus

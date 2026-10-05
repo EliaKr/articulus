@@ -392,10 +392,90 @@ namespace articulus_test::pinocchio_manifold
         }
     }
 
+    void test_se3_exp_jacobian_against_pinocchio()
+    {
+        using T = double;
+        std::mt19937 rng(7);
+        std::uniform_real_distribution<T> uniform(-1.0, 1.0);
+        const auto random_vec3 = [&]() {
+            return articulus::Vec3<T> { uniform(rng), uniform(rng), uniform(rng) };
+        };
+
+        // A few fixed angles (including near-zero and near-pi) plus random ones, each with a
+        // random translation part and a random perturbation direction.
+        std::vector<T> angles { 0.0, 1e-7, 1e-4, 0.8, -2.4, articulus::math::constants<T>::pi - 1e-2 };
+        for (int i = 0; i < 20; ++i) {
+            angles.push_back(uniform(rng) * articulus::math::constants<T>::pi);
+        }
+
+        for (const T angle : angles) {
+            const articulus::Vec3<T> axis = random_vec3().normalized();
+            const articulus::Twist6<T> tangent { axis * angle, random_vec3() };
+            const articulus::Twist6<T> direction { random_vec3(), random_vec3() };
+
+            // Against Pinocchio's Jexp6 (right Jacobian of exp6, (linear, angular) tangent order).
+            const pinocchio::Motion nu(
+                to_eigen(tangent.linear), to_eigen(tangent.angular));
+            const Eigen::Matrix<T, 6, 6> jacobian = pinocchio::Jexp6(nu);
+            Eigen::Matrix<T, 6, 1> direction_pin;
+            direction_pin << to_eigen(direction.linear), to_eigen(direction.angular);
+            const Eigen::Matrix<T, 6, 1> expected_pin = jacobian * direction_pin;
+
+            const articulus::Twist6<T> actual
+                = articulus::SE3<T>::exp_right_jacobian_action(tangent, direction);
+
+            expect_near(actual.linear.x, expected_pin[0], 1e-9,
+                "SE(3) exp right-Jacobian linear part differs from Pinocchio");
+            expect_near(actual.linear.y, expected_pin[1], 1e-9,
+                "SE(3) exp right-Jacobian linear part differs from Pinocchio");
+            expect_near(actual.linear.z, expected_pin[2], 1e-9,
+                "SE(3) exp right-Jacobian linear part differs from Pinocchio");
+            expect_near(actual.angular.x, expected_pin[3], 1e-9,
+                "SE(3) exp right-Jacobian angular part differs from Pinocchio");
+            expect_near(actual.angular.y, expected_pin[4], 1e-9,
+                "SE(3) exp right-Jacobian angular part differs from Pinocchio");
+            expect_near(actual.angular.z, expected_pin[5], 1e-9,
+                "SE(3) exp right-Jacobian angular part differs from Pinocchio");
+
+            // Against a finite difference of exp itself (independent of Pinocchio's convention).
+            constexpr T eps = 1e-6;
+            const articulus::SE3<T> base = articulus::SE3<T>::exp(tangent);
+            const articulus::Twist6<T> perturbed_tangent {
+                tangent.angular + direction.angular * eps,
+                tangent.linear + direction.linear * eps,
+            };
+            const articulus::SE3<T> perturbed = articulus::SE3<T>::exp(perturbed_tangent);
+            const articulus::Twist6<T> finite_difference = (base.inverse() * perturbed).log();
+            expect_near(actual.angular.x, finite_difference.angular.x / eps, 2e-4,
+                "SE(3) exp right-Jacobian angular part differs from finite difference");
+            expect_near(actual.angular.y, finite_difference.angular.y / eps, 2e-4,
+                "SE(3) exp right-Jacobian angular part differs from finite difference");
+            expect_near(actual.angular.z, finite_difference.angular.z / eps, 2e-4,
+                "SE(3) exp right-Jacobian angular part differs from finite difference");
+            expect_near(actual.linear.x, finite_difference.linear.x / eps, 2e-4,
+                "SE(3) exp right-Jacobian linear part differs from finite difference");
+            expect_near(actual.linear.y, finite_difference.linear.y / eps, 2e-4,
+                "SE(3) exp right-Jacobian linear part differs from finite difference");
+            expect_near(actual.linear.z, finite_difference.linear.z / eps, 2e-4,
+                "SE(3) exp right-Jacobian linear part differs from finite difference");
+
+            // Adjoint consistency: <ybar, J v> == <J^T ybar, v>, independent of both references.
+            const articulus::Twist6<T> cotangent { random_vec3(), random_vec3() };
+            const T lhs
+                = cotangent.angular.dot(actual.angular) + cotangent.linear.dot(actual.linear);
+            const articulus::Twist6<T> transposed
+                = articulus::SE3<T>::exp_right_jacobian_transpose_action(tangent, cotangent);
+            const T rhs = transposed.angular.dot(direction.angular)
+                + transposed.linear.dot(direction.linear);
+            expect_near(lhs, rhs, 1e-9, "SE(3) exp right-Jacobian transpose is not the adjoint");
+        }
+    }
+
     void run()
     {
         test_manifold_joints_against_pinocchio();
         test_se3_log_against_pinocchio();
+        test_se3_exp_jacobian_against_pinocchio();
     }
 
 } // namespace articulus_test::pinocchio_manifold
