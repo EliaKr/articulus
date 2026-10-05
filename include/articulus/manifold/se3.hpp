@@ -9,6 +9,8 @@
 
 #include <articulus/manifold/so3.hpp>
 
+#include <utility>
+
 namespace articulus
 {
 
@@ -125,6 +127,43 @@ namespace articulus
         }
 
         // clang-format off
+        /** @brief Transpose action of the adjoint, @f$\mathrm{Ad}_g^{\mathsf T}\bar y@f$. */
+        // clang-format on
+        ARTICULUS_HD ARTICULUS_FORCEINLINE Twist6<T> adjoint_transpose(const Twist6<T>& cotangent) const
+        {
+            const SO3<T> inverse_rotation = rotation.inverse();
+            return { inverse_rotation.act(cotangent.angular - translation.cross(cotangent.linear)),
+                inverse_rotation.act(cotangent.linear) };
+        }
+
+        // The correction term shared by the exponential's and the logarithm's right Jacobians:
+        // the matrix-free action of
+        //   0.5*skew(p) + beta_dot*(w.p)*w*w^T - (theta2*beta_dot+2*beta)*p*w^T
+        //   + beta*w*p^T + beta*(w.p)*I,
+        // where theta2 = |w|^2 and beta, beta_dot are SO3::inverse_jacobian_coefficients(theta2).beta
+        // and SO3::right_jacobian_beta_dot_over_theta(theta2). `exp_right_jacobian_action` passes
+        // w=phi (the exponential's own tangent) and p=J_l(phi)*rho; `log_right_jacobian_action`
+        // passes w=this->rotation.log() and p=this->translation directly.
+        ARTICULUS_HD static Vec3<T> jacobian_correction_action(
+            const Vec3<T>& w, const Vec3<T>& p, T beta, T beta_dot, T theta2, const Vec3<T>& u)
+        {
+            const T w_dot_p = w.dot(p);
+            return p.cross(u) * T(0.5) + w * (beta_dot * w_dot_p * w.dot(u))
+                - p * ((theta2 * beta_dot + T(2) * beta) * w.dot(u)) + u * (w_dot_p * beta)
+                + w * (beta * p.dot(u));
+        }
+
+        // Transpose of jacobian_correction_action's matrix.
+        ARTICULUS_HD static Vec3<T> jacobian_correction_transpose_action(
+            const Vec3<T>& w, const Vec3<T>& p, T beta, T beta_dot, T theta2, const Vec3<T>& u)
+        {
+            const T w_dot_p = w.dot(p);
+            return p.cross(u) * T(-0.5) + w * (beta_dot * w_dot_p * w.dot(u))
+                - w * ((theta2 * beta_dot + T(2) * beta) * p.dot(u)) + u * (w_dot_p * beta)
+                + p * (beta * w.dot(u));
+        }
+
+        // clang-format off
         /**
          * @brief Matrix-free action of the exponential's right Jacobian, @f$J_r^{\SE}(\xi)\delta\xi@f$.
          *
@@ -137,8 +176,8 @@ namespace articulus
          *   =\bigl(J_r(\phi)\delta\phi,\ J_r(\phi)[\delta\rho-Q(\phi,\rho)\delta\phi]\bigr),
          * @f]
          * where @f$Q(\phi,\rho)\delta\phi@f$ is the derivative of @f$\phi\mapsto J_l(\phi)\rho@f$
-         * in direction @f$\delta\phi@f$, evaluated matrix-free (see `exp_right_jacobian_transpose_action`
-         * for its transpose).
+         * in direction @f$\delta\phi@f$, evaluated matrix-free by `jacobian_correction_action`
+         * (see `exp_right_jacobian_transpose_action` for its transpose).
          * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
          */
         // clang-format on
@@ -150,18 +189,14 @@ namespace articulus
             const T theta2 = phi.squared_norm();
             const Mat3<T> jr = SO3<T>::right_jacobian(phi);
             const Vec3<T> p = SO3<T>::left_jacobian(phi) * rho;
-            const T phi_dot_p = phi.dot(p);
             const T beta = SO3<T>::inverse_jacobian_coefficients(theta2).beta;
             const T beta_dot = SO3<T>::right_jacobian_beta_dot_over_theta(theta2);
 
             const Vec3<T>& dphi = direction.angular;
             const Vec3<T>& drho = direction.linear;
-            const Vec3<T> q_dphi = p.cross(dphi) * T(0.5)
-                + phi * (beta_dot * phi_dot_p * phi.dot(dphi))
-                - p * ((theta2 * beta_dot + T(2) * beta) * phi.dot(dphi))
-                + dphi * (phi_dot_p * beta) + phi * (beta * p.dot(dphi));
+            const Vec3<T> correction = jacobian_correction_action(phi, p, beta, beta_dot, theta2, dphi);
 
-            return { jr * dphi, jr * (drho - q_dphi) };
+            return { jr * dphi, jr * (drho - correction) };
         }
 
         // clang-format off
@@ -179,18 +214,187 @@ namespace articulus
             const T theta2 = phi.squared_norm();
             const Mat3<T> jl = SO3<T>::left_jacobian(phi);
             const Vec3<T> p = jl * rho;
-            const T phi_dot_p = phi.dot(p);
             const T beta = SO3<T>::inverse_jacobian_coefficients(theta2).beta;
             const T beta_dot = SO3<T>::right_jacobian_beta_dot_over_theta(theta2);
 
             const Vec3<T>& dphi_bar = cotangent.angular;
             const Vec3<T>& drho_bar = cotangent.linear;
             const Vec3<T> u = jl * drho_bar;
-            const Vec3<T> qt_u = p.cross(u) * T(-0.5) + phi * (beta_dot * phi_dot_p * phi.dot(u))
-                - phi * ((theta2 * beta_dot + T(2) * beta) * p.dot(u)) + u * (phi_dot_p * beta)
-                + p * (beta * phi.dot(u));
+            const Vec3<T> correction
+                = jacobian_correction_transpose_action(phi, p, beta, beta_dot, theta2, u);
 
-            return { jl * dphi_bar - qt_u, u };
+            return { jl * dphi_bar - correction, u };
+        }
+
+        // clang-format off
+        /**
+         * @brief Matrix-free action of this pose's own logarithm's right Jacobian,
+         * @f$J_r^{\log}(M)\delta m@f$, where @f$M=@f$ `*this` and @f$\delta m@f$ is @f$M@f$'s own
+         * body tangent.
+         *
+         * @f$\mathrm{Log}(M\,\mathrm{Exp}(\delta m))\approx\mathrm{Log}(M)+J_r^{\log}(M)\delta m@f$;
+         * equivalently @f$J_r^{\log}(M)=\bigl[J_r^{\SE}(\mathrm{Log}(M))\bigr]^{-1}@f$. With
+         * @f$w=@f$ this rotation's logarithm and @f$p=@f$ this translation:
+         * @f[
+         *   J_r^{\log}(M)(\delta\phi,\delta\rho)
+         *   =\bigl(J_r(w)^{-1}\delta\phi,\ J_r(w)^{-1}\delta\rho+Q(w,p)[J_r(w)^{-1}\delta\phi]\bigr).
+         * @f]
+         * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+         */
+        // clang-format on
+        ARTICULUS_HD Twist6<T> log_right_jacobian_action(const Twist6<T>& direction) const
+        {
+            const Vec3<T> w = rotation.log();
+            const T theta2 = w.squared_norm();
+            const Mat3<T> jlog = SO3<T>::right_jacobian_inverse(w);
+            const T beta = SO3<T>::inverse_jacobian_coefficients(theta2).beta;
+            const T beta_dot = SO3<T>::right_jacobian_beta_dot_over_theta(theta2);
+
+            const Vec3<T> angular_out = jlog * direction.angular;
+            const Vec3<T> correction
+                = jacobian_correction_action(w, translation, beta, beta_dot, theta2, angular_out);
+
+            return { angular_out, jlog * direction.linear + correction };
+        }
+
+        // clang-format off
+        /**
+         * @brief Transpose action of this pose's own logarithm's right Jacobian.
+         * @see log_right_jacobian_action
+         * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+         */
+        // clang-format on
+        ARTICULUS_HD Twist6<T> log_right_jacobian_transpose_action(const Twist6<T>& cotangent) const
+        {
+            const Vec3<T> w = rotation.log();
+            const T theta2 = w.squared_norm();
+            // right_jacobian_inverse(w)^T == left_jacobian_inverse(w).
+            const Mat3<T> jlog_transpose = SO3<T>::left_jacobian_inverse(w);
+            const T beta = SO3<T>::inverse_jacobian_coefficients(theta2).beta;
+            const T beta_dot = SO3<T>::right_jacobian_beta_dot_over_theta(theta2);
+
+            const Vec3<T>& dphi_bar = cotangent.angular;
+            const Vec3<T>& drho_bar = cotangent.linear;
+            const Vec3<T> correction = jacobian_correction_transpose_action(
+                w, translation, beta, beta_dot, theta2, drho_bar);
+
+            return { jlog_transpose * (dphi_bar + correction), jlog_transpose * drho_bar };
+        }
+
+        // clang-format off
+        /**
+         * @brief JVP of @f$C=AB@f$ with respect to both arguments' own body tangents,
+         * @f$\delta c=\mathrm{Ad}_{B^{-1}}\delta a+\delta b@f$. Depends only on @f$B@f$.
+         * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+         */
+        // clang-format on
+        ARTICULUS_HD static Twist6<T> compose_jvp(
+            const SE3& b, const Twist6<T>& delta_a, const Twist6<T>& delta_b)
+        {
+            const Twist6<T> ad = b.inverse().adjoint(delta_a);
+            return { ad.angular + delta_b.angular, ad.linear + delta_b.linear };
+        }
+
+        // clang-format off
+        /**
+         * @brief VJP of @f$C=AB@f$: @f$(\bar a,\bar b)=(\mathrm{Ad}_{B^{-1}}^{\mathsf T}\bar c,\ \bar c)@f$.
+         * @see compose_jvp
+         */
+        // clang-format on
+        ARTICULUS_HD static std::pair<Twist6<T>, Twist6<T>> compose_vjp(
+            const SE3& b, const Twist6<T>& cotangent)
+        {
+            return { b.inverse().adjoint_transpose(cotangent), cotangent };
+        }
+
+        // clang-format off
+        /**
+         * @brief JVP of @f$Y=T^{-1}@f$: @f$\delta y=-\mathrm{Ad}_T\delta\tau@f$.
+         * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+         */
+        // clang-format on
+        ARTICULUS_HD Twist6<T> inverse_jvp(const Twist6<T>& delta_tau) const
+        {
+            const Twist6<T> ad = adjoint(delta_tau);
+            return { -ad.angular, -ad.linear };
+        }
+
+        // clang-format off
+        /** @brief VJP of @f$Y=T^{-1}@f$: @f$\bar\tau=-\mathrm{Ad}_T^{\mathsf T}\bar y@f$. */
+        // clang-format on
+        ARTICULUS_HD Twist6<T> inverse_vjp(const Twist6<T>& y_bar) const
+        {
+            const Twist6<T> ad = adjoint_transpose(y_bar);
+            return { -ad.angular, -ad.linear };
+        }
+
+        // clang-format off
+        /**
+         * @brief JVP of the point action @f$y=Tp@f$: @f$\delta y=R(\delta p+\delta v+\delta\omega\times p)@f$,
+         * with @f$\delta\tau=(\delta\omega,\delta v)@f$ (this file's angular-first order).
+         * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+         */
+        // clang-format on
+        ARTICULUS_HD Vec3<T> act_jvp(
+            const Vec3<T>& point, const Twist6<T>& delta_tau, const Vec3<T>& delta_point) const
+        {
+            return rotation.act(
+                delta_point + delta_tau.linear + delta_tau.angular.cross(point));
+        }
+
+        // clang-format off
+        /**
+         * @brief VJP of the point action: with @f$h=R^{\mathsf T}\bar y@f$,
+         * @f$\bar v=h@f$, @f$\bar\omega=p\times h@f$, @f$\bar p=h@f$.
+         * @see act_jvp
+         */
+        // clang-format on
+        ARTICULUS_HD std::pair<Twist6<T>, Vec3<T>> act_vjp(
+            const Vec3<T>& point, const Vec3<T>& y_bar) const
+        {
+            const Vec3<T> h = rotation.inverse().act(y_bar);
+            return { Twist6<T> { point.cross(h), h }, h };
+        }
+
+        // clang-format off
+        /**
+         * @brief Logarithmic residual between two poses, @f$\operatorname{log3}(P,Q)=\mathrm{Log}(Q^{-1}P)@f$.
+         * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+         */
+        // clang-format on
+        ARTICULUS_HD static Twist6<T> log3(const SE3& p, const SE3& q) { return (q.inverse() * p).log(); }
+
+        // clang-format off
+        /**
+         * @brief JVP of @f$\operatorname{log3}@f$: with @f$E=Q^{-1}P@f$ and
+         * @f$\delta e=\delta p-\mathrm{Ad}_{E^{-1}}\delta q@f$, @f$\delta r=J_r^{\log}(E)\delta e@f$.
+         * @see log_right_jacobian_action
+         */
+        // clang-format on
+        ARTICULUS_HD static Twist6<T> log3_jvp(
+            const SE3& p, const SE3& q, const Twist6<T>& delta_p, const Twist6<T>& delta_q)
+        {
+            const SE3 e = q.inverse() * p;
+            const Twist6<T> ad = e.inverse().adjoint(delta_q);
+            const Twist6<T> delta_e { delta_p.angular - ad.angular, delta_p.linear - ad.linear };
+            return e.log_right_jacobian_action(delta_e);
+        }
+
+        // clang-format off
+        /**
+         * @brief VJP of @f$\operatorname{log3}@f$: with @f$E=Q^{-1}P@f$ and
+         * @f$\bar e=J_r^{\log}(E)^{\mathsf T}\bar r@f$, @f$\bar p=\bar e@f$,
+         * @f$\bar q=-\mathrm{Ad}_{E^{-1}}^{\mathsf T}\bar e@f$.
+         * @see log_right_jacobian_transpose_action
+         */
+        // clang-format on
+        ARTICULUS_HD static std::pair<Twist6<T>, Twist6<T>> log3_vjp(
+            const SE3& p, const SE3& q, const Twist6<T>& r_bar)
+        {
+            const SE3 e = q.inverse() * p;
+            const Twist6<T> e_bar = e.log_right_jacobian_transpose_action(r_bar);
+            const Twist6<T> ad = e.inverse().adjoint_transpose(e_bar);
+            return { e_bar, { -ad.angular, -ad.linear } };
         }
     };
 
