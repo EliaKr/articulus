@@ -218,3 +218,46 @@ def test_gradcheck_aba_with_se3_so3_se2_and_revolute_joints():
     args = (leaf((n, 6), 90), leaf((n, 3), 91), leaf((n, 3), 92), leaf((n, 1), 93),
             leaf((n, model.nv), 94), leaf((n, model.nv), 95))
     assert torch.autograd.gradcheck(f, args, eps=1e-6, atol=1e-4)
+
+
+def test_gradcheck_rnea_with_se3_so3_se2_and_revolute_joints():
+    model = manifold_joint_model()
+    n = 3
+
+    def f(xi_base, xi_ball, xi_planar, angle, v, a):
+        config = at.Configuration(model)
+        config[1] = at.SE3.exp(xi_base)
+        config[2] = at.SO3.exp(xi_ball)
+        config[3] = at.SE2.exp(xi_planar)
+        config[4] = angle
+        return at.rnea(model, config, v, a)
+
+    args = (leaf((n, 6), 100), leaf((n, 3), 101), leaf((n, 3), 102), leaf((n, 1), 103),
+            leaf((n, model.nv), 104), leaf((n, model.nv), 105))
+    assert torch.autograd.gradcheck(f, args, eps=1e-6, atol=1e-4)
+
+
+def test_gradcheck_mass_matvec_and_inverse_with_se3_so3_se2_and_revolute_joints():
+    model = manifold_joint_model()
+    n = 3
+
+    def mass(xi_base, xi_ball, xi_planar, angle, x):
+        config = at.Configuration(model)
+        config[1] = at.SE3.exp(xi_base)
+        config[2] = at.SO3.exp(xi_ball)
+        config[3] = at.SE2.exp(xi_planar)
+        config[4] = angle
+        return at.mass_matvec(model, config, x)
+
+    def inverse_mass(xi_base, xi_ball, xi_planar, angle, x):
+        config = at.Configuration(model)
+        config[1] = at.SE3.exp(xi_base)
+        config[2] = at.SO3.exp(xi_ball)
+        config[3] = at.SE2.exp(xi_planar)
+        config[4] = angle
+        return at.inverse_mass_matvec(model, config, x)
+
+    args = (leaf((n, 6), 110), leaf((n, 3), 111), leaf((n, 3), 112), leaf((n, 1), 113),
+            leaf((n, model.nv), 114))
+    assert torch.autograd.gradcheck(mass, args, eps=1e-6, atol=1e-4)
+    assert torch.autograd.gradcheck(inverse_mass, args, eps=1e-6, atol=1e-4)

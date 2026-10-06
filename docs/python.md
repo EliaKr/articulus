@@ -313,10 +313,12 @@ works directly in place of a `Configuration`.
 
 `SO3` (a `(..., 4)` quaternion value plus a `(..., 3)` carrier) and `SE2` (a `(..., 3)`
 `(angle, translation[2])` value plus a `(..., 3)` carrier) work exactly like `SE3`, scaled down:
-`.exp`, `.compose`/`@`, `.inverse()`, `.act()`, and `log3()`/`se2_log()` (the SE(3)-style
-`log(p, other=None)` -- `so3`'s own two-rotation residual is named `log3`, not `log`, since
-that name is reserved: see `docs/core.md`'s naming note). There is no Gram-Schmidt decoder for
-`SO3`/`SE2` yet (only the exponential-coordinate one).
+`.exp`, `.from_gram_schmidt`, `.compose`/`@`, `.inverse()`, `.act()`, and `log3()`/`se2_log()` (the
+SE(3)-style `log(p, other=None)` -- `so3`'s own two-rotation residual is named `log3`, not `log`,
+since that name is reserved: see `docs/core.md`'s naming note). `SO3.from_gram_schmidt(z)` takes
+`(..., 6)` raw coordinates `(a,b)` (SE(3)'s decoder with the translation trimmed off);
+`SE2.from_gram_schmidt(z)` takes `(..., 4)` raw coordinates `(a,t)` (no second direction vector or
+Q-correction is needed in 2D, since SO(2) is abelian).
 
 `threads=` (default `1`) is forwarded to the underlying `BatchWorkspace`, cached per
 `(model, batch size, threads)` the same way the C++/plain-batch API caches its own workspaces.

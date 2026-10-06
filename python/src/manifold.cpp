@@ -121,6 +121,32 @@ namespace articulus_py
             out[1] = v.y;
         }
 
+        // z = (a, b), the SO(3) Gram-Schmidt decoder's raw six coordinates.
+        template <class T> articulus::RotationGramSchmidtTangent<T> unpack_rotation_gram_schmidt(const T* z)
+        {
+            return { unpack_vec3(z), unpack_vec3(z + 3) };
+        }
+
+        template <class T>
+        void pack_rotation_gram_schmidt(const articulus::RotationGramSchmidtTangent<T>& z, T* out)
+        {
+            pack_vec3(z.a, out);
+            pack_vec3(z.b, out + 3);
+        }
+
+        // z = (a, t), the SE(2) Gram-Schmidt decoder's raw four coordinates.
+        template <class T> articulus::PlanarGramSchmidtTangent<T> unpack_planar_gram_schmidt(const T* z)
+        {
+            return { unpack_vec2(z), unpack_vec2(z + 2) };
+        }
+
+        template <class T>
+        void pack_planar_gram_schmidt(const articulus::PlanarGramSchmidtTangent<T>& z, T* out)
+        {
+            pack_vec2(z.a, out);
+            pack_vec2(z.t, out + 2);
+        }
+
         template <class T> std::size_t batch_size(const In2<T>& array, std::size_t cols, const char* name)
         {
             require(array.shape(1) == cols,
@@ -529,6 +555,54 @@ namespace articulus_py
                 "xi"_a, "tau_bar"_a, nb::kw_only(), "out"_a = nb::none(),
                 "VJP of so3_exp: (batch, 3), (batch, 3) cotangent -> (batch, 3) cotangent on xi.");
             m.def(
+                "so3_gram_schmidt",
+                [](const In2<T>& z, const nb::object& out) {
+                    const std::size_t n = batch_size(z, 6, "z");
+                    auto result = matrix_output<T>(out, n, 4);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_so3(articulus::SO3<T>::from_gram_schmidt(
+                                     unpack_rotation_gram_schmidt(z.data() + 6 * i)),
+                            result.data + 4 * i);
+                    }
+                    return result.object;
+                },
+                "z"_a, nb::kw_only(), "out"_a = nb::none(),
+                "The 6D-rotation Gram-Schmidt decoder: (batch, 6) z=(a,b) -> (batch, 4) "
+                "quaternions.");
+            m.def(
+                "so3_gram_schmidt_jvp",
+                [](const In2<T>& z, const In2<T>& dz, const nb::object& out) {
+                    const std::size_t n = batch_size(z, 6, "z");
+                    require_same_batch(n, dz, "dz");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_vec3(articulus::SO3<T>::from_gram_schmidt_jvp(
+                                      unpack_rotation_gram_schmidt(z.data() + 6 * i),
+                                      unpack_rotation_gram_schmidt(dz.data() + 6 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "z"_a, "dz"_a, nb::kw_only(), "out"_a = nb::none(),
+                "JVP of so3_gram_schmidt: (batch, 6), (batch, 6) -> (batch, 3).");
+            m.def(
+                "so3_gram_schmidt_vjp",
+                [](const In2<T>& z, const In2<T>& tau_bar, const nb::object& out) {
+                    const std::size_t n = batch_size(z, 6, "z");
+                    require_same_batch(n, tau_bar, "tau_bar");
+                    auto result = matrix_output<T>(out, n, 6);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_rotation_gram_schmidt(articulus::SO3<T>::from_gram_schmidt_vjp(
+                                                        unpack_rotation_gram_schmidt(z.data() + 6 * i),
+                                                        unpack_vec3(tau_bar.data() + 3 * i)),
+                            result.data + 6 * i);
+                    }
+                    return result.object;
+                },
+                "z"_a, "tau_bar"_a, nb::kw_only(), "out"_a = nb::none(),
+                "VJP of so3_gram_schmidt: (batch, 6), (batch, 3) cotangent -> (batch, 6) "
+                "cotangent on z.");
+            m.def(
                 "so3_log3",
                 [](const In2<T>& pose, const std::optional<In2<T>>& other, const nb::object& out) {
                     const std::size_t n = batch_size(pose, 4, "pose");
@@ -815,6 +889,54 @@ namespace articulus_py
                 },
                 "xi"_a, "tau_bar"_a, nb::kw_only(), "out"_a = nb::none(),
                 "VJP of se2_exp: (batch, 3), (batch, 3) cotangent -> (batch, 3) cotangent on xi.");
+            m.def(
+                "se2_gram_schmidt",
+                [](const In2<T>& z, const nb::object& out) {
+                    const std::size_t n = batch_size(z, 4, "z");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_se2(articulus::SE2<T>::from_gram_schmidt(
+                                     unpack_planar_gram_schmidt(z.data() + 4 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "z"_a, nb::kw_only(), "out"_a = nb::none(),
+                "The planar Gram-Schmidt decoder: (batch, 4) z=(a,t) -> (batch, 3) (angle, "
+                "translation) poses.");
+            m.def(
+                "se2_gram_schmidt_jvp",
+                [](const In2<T>& z, const In2<T>& dz, const nb::object& out) {
+                    const std::size_t n = batch_size(z, 4, "z");
+                    require_same_batch(n, dz, "dz");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_twist3(articulus::SE2<T>::from_gram_schmidt_jvp(
+                                        unpack_planar_gram_schmidt(z.data() + 4 * i),
+                                        unpack_planar_gram_schmidt(dz.data() + 4 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "z"_a, "dz"_a, nb::kw_only(), "out"_a = nb::none(),
+                "JVP of se2_gram_schmidt: (batch, 4), (batch, 4) -> (batch, 3).");
+            m.def(
+                "se2_gram_schmidt_vjp",
+                [](const In2<T>& z, const In2<T>& tau_bar, const nb::object& out) {
+                    const std::size_t n = batch_size(z, 4, "z");
+                    require_same_batch(n, tau_bar, "tau_bar");
+                    auto result = matrix_output<T>(out, n, 4);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_planar_gram_schmidt(articulus::SE2<T>::from_gram_schmidt_vjp(
+                                                      unpack_planar_gram_schmidt(z.data() + 4 * i),
+                                                      unpack_twist3(tau_bar.data() + 3 * i)),
+                            result.data + 4 * i);
+                    }
+                    return result.object;
+                },
+                "z"_a, "tau_bar"_a, nb::kw_only(), "out"_a = nb::none(),
+                "VJP of se2_gram_schmidt: (batch, 4), (batch, 3) cotangent -> (batch, 4) "
+                "cotangent on z.");
             m.def(
                 "se2_log",
                 [](const In2<T>& pose, const std::optional<In2<T>>& other, const nb::object& out) {

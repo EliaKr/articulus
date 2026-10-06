@@ -40,6 +40,20 @@ namespace articulus
      * zero and the half-angle form of @f$b@f$ elsewhere.
      */
     // clang-format on
+    // clang-format off
+    /**
+     * @brief Raw coordinates @f$z=(a,t)@f$ of the planar Gram-Schmidt decoder (see
+     * `SE2::from_gram_schmidt`): a direction @f$a\in\R^2@f$ and a translation @f$t\in\R^2@f$.
+     * Two-dimensional rotation needs only one direction (unlike @f$\SO(3)@f$'s two,
+     * `RotationGramSchmidtTangent`): the second basis vector is the unique perpendicular one.
+     */
+    // clang-format on
+    template <class T> struct PlanarGramSchmidtTangent
+    {
+        Vec2<T> a { };
+        Vec2<T> t { };
+    };
+
     template <class T> struct SE2
     {
         SO2<T> rotation { };
@@ -285,6 +299,68 @@ namespace articulus
         {
             const auto [dp, dq] = SE3<T>::log_vjp(p.to_se3(), q.to_se3(), to_twist6(r_bar));
             return { from_twist6(dp), from_twist6(dq) };
+        }
+
+        // clang-format off
+        /**
+         * @brief The planar Gram-Schmidt decoder: @f$z=(a,t)\in\R^4@f$ to a pose, with
+         * @f$\theta=\mathrm{atan2}(a_y,a_x)@f$ (the direction of @f$a@f$) and translation
+         * @f$t@f$ directly. Derived directly (not by embedding into @f$\SE(3)@f$, unlike the
+         * functions above): planar rotation needs only one direction, so there is no
+         * Gram-Schmidt projection step at all, and no @f$Q@f$-style correction term, since
+         * @f$\SO(2)@f$ is abelian.
+         * @guide{Section "Differentiating composition, inversion, point action, pose residuals, and the Gram-Schmidt decoder"}
+         */
+        // clang-format on
+        ARTICULUS_HD static SE2 from_gram_schmidt(const PlanarGramSchmidtTangent<T>& z)
+        {
+            return { SO2<T>(math::atan2(z.a.y, z.a.x)), z.t };
+        }
+
+        // clang-format off
+        /**
+         * @brief JVP of `from_gram_schmidt`. With @f$r_1=a/\|a\|@f$, @f$r_2=(-r_{1,y},r_{1,x})@f$,
+         * @f$\delta r_1=(I-r_1r_1^{\mathsf T})\delta a/\|a\|@f$: @f$\delta\omega=r_2\cdot\delta r_1@f$,
+         * @f$\delta v=R^{\mathsf T}\delta t@f$.
+         */
+        // clang-format on
+        ARTICULUS_HD static Twist3<T> from_gram_schmidt_jvp(
+            const PlanarGramSchmidtTangent<T>& z, const PlanarGramSchmidtTangent<T>& dz)
+        {
+            const T a_norm = z.a.norm();
+            const Vec2<T> r1 = z.a / a_norm;
+            const Vec2<T> r2 { -r1.y, r1.x };
+            const Vec2<T> delta_r1
+                = (dz.a - r1 * (r1.x * dz.a.x + r1.y * dz.a.y)) / a_norm;
+            const T delta_omega = r2.x * delta_r1.x + r2.y * delta_r1.y;
+
+            const T c = r1.x;
+            const T s = r1.y; // (cos theta, sin theta) == r1, by construction
+            const Vec2<T> delta_v { c * dz.t.x + s * dz.t.y, -s * dz.t.x + c * dz.t.y };
+            return { delta_omega, delta_v };
+        }
+
+        // clang-format off
+        /** @brief VJP of `from_gram_schmidt`: @f$\bar a=(I-r_1r_1^{\mathsf T})(\bar\omega r_2)/\|a\|@f$, @f$\bar t=R\bar v@f$. */
+        // clang-format on
+        ARTICULUS_HD static PlanarGramSchmidtTangent<T> from_gram_schmidt_vjp(
+            const PlanarGramSchmidtTangent<T>& z, const Twist3<T>& tau_bar)
+        {
+            const T a_norm = z.a.norm();
+            const Vec2<T> r1 = z.a / a_norm;
+            const Vec2<T> r2 { -r1.y, r1.x };
+
+            const Vec2<T> delta_r1_bar = r2 * tau_bar.angular;
+            const Vec2<T> a_bar
+                = (delta_r1_bar - r1 * (r1.x * delta_r1_bar.x + r1.y * delta_r1_bar.y)) / a_norm;
+
+            const T c = r1.x;
+            const T s = r1.y;
+            const Vec2<T> t_bar {
+                c * tau_bar.linear.x - s * tau_bar.linear.y,
+                s * tau_bar.linear.x + c * tau_bar.linear.y,
+            };
+            return { a_bar, t_bar };
         }
     };
 

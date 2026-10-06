@@ -25,6 +25,33 @@ def test_so3_exp_matches_manifold_module():
     assert not rotation.value.requires_grad
 
 
+def so3_gram_schmidt_z(shape, seed):
+    rng = np.random.default_rng(seed)
+    z = rng.uniform(-1, 1, shape)
+    z[..., 0] += 2.0   # a, b kept away from the collinear degeneracy
+    z[..., 3] += 2.0
+    return torch.tensor(z, dtype=torch.float64, requires_grad=True)
+
+
+def test_so3_from_gram_schmidt_matches_manifold_module():
+    z = so3_gram_schmidt_z((4, 6), 5)
+    rotation = at.SO3.from_gram_schmidt(z)
+    expected = mf.so3_gram_schmidt(z.detach().numpy())
+    np.testing.assert_allclose(rotation.value.detach().numpy(), expected, atol=1e-9)
+    assert not rotation.value.requires_grad
+
+
+def test_so3_gradcheck_gram_schmidt():
+    identity_value = torch.zeros(3, 4, dtype=torch.float64)
+    identity_value[:, 0] = 1.0
+    identity = at.SO3.from_value(identity_value)
+
+    def f(z):
+        return at.log3(at.SO3.from_gram_schmidt(z), identity)
+
+    assert torch.autograd.gradcheck(f, (so3_gram_schmidt_z((3, 6), 6),), eps=1e-6, atol=1e-4)
+
+
 def test_so3_compose_act_log3_match_manifold_module():
     xi_a, xi_b = leaf((4, 3), 2), leaf((4, 3), 3)
     point = leaf((4, 3), 4)
@@ -93,6 +120,30 @@ def test_se2_exp_matches_manifold_module():
     expected = mf.se2_exp(xi.detach().numpy())
     np.testing.assert_allclose(pose.value.detach().numpy(), expected, atol=1e-9)
     assert not pose.value.requires_grad
+
+
+def se2_gram_schmidt_z(shape, seed):
+    rng = np.random.default_rng(seed)
+    z = rng.uniform(-1, 1, shape)
+    z[..., 0] += 2.0   # a kept away from the zero-norm degeneracy
+    return torch.tensor(z, dtype=torch.float64, requires_grad=True)
+
+
+def test_se2_from_gram_schmidt_matches_manifold_module():
+    z = se2_gram_schmidt_z((4, 4), 34)
+    pose = at.SE2.from_gram_schmidt(z)
+    expected = mf.se2_gram_schmidt(z.detach().numpy())
+    np.testing.assert_allclose(pose.value.detach().numpy(), expected, atol=1e-9)
+    assert not pose.value.requires_grad
+
+
+def test_se2_gradcheck_gram_schmidt():
+    identity = at.SE2.from_value(torch.zeros(3, 3, dtype=torch.float64))
+
+    def f(z):
+        return at.se2_log(at.SE2.from_gram_schmidt(z), identity)
+
+    assert torch.autograd.gradcheck(f, (se2_gram_schmidt_z((3, 4), 35),), eps=1e-6, atol=1e-4)
 
 
 def test_se2_compose_act_log_match_manifold_module():

@@ -1083,6 +1083,96 @@ namespace articulus_test::pinocchio_manifold
         }
     }
 
+    void test_so3_gram_schmidt_derivatives()
+    {
+        using T = double;
+        std::mt19937 rng(37);
+        std::uniform_real_distribution<T> uniform(-1.0, 1.0);
+        const auto random_vec3 = [&]() {
+            return articulus::Vec3<T> { uniform(rng), uniform(rng), uniform(rng) };
+        };
+        constexpr T eps = 1e-6;
+
+        for (int i = 0; i < 30; ++i) {
+            const articulus::Vec3<T> a = random_vec3() + articulus::Vec3<T> { 2.0, 0.0, 0.0 };
+            const articulus::Vec3<T> b = random_vec3() + articulus::Vec3<T> { 0.0, 2.0, 0.0 };
+            const articulus::RotationGramSchmidtTangent<T> z { a, b };
+
+            const articulus::SO3<T> rotation = articulus::SO3<T>::from_gram_schmidt(z);
+            const articulus::Mat3<T>& R = rotation.matrix();
+            const articulus::Mat3<T> RtR = R.transpose() * R;
+            for (int row = 0; row < 3; ++row) {
+                for (int col = 0; col < 3; ++col) {
+                    expect_near(RtR(row, col), row == col ? T(1) : T(0), 1e-12,
+                        "SO(3) from_gram_schmidt's rotation is not orthonormal");
+                }
+            }
+            expect_near(R.determinant(), 1.0, 1e-12, "SO(3) from_gram_schmidt's rotation is not proper");
+
+            const articulus::RotationGramSchmidtTangent<T> dz { random_vec3(), random_vec3() };
+            const articulus::Vec3<T> actual
+                = articulus::SO3<T>::from_gram_schmidt_jvp(z, dz);
+
+            const articulus::RotationGramSchmidtTangent<T> z2 { z.a + dz.a * eps, z.b + dz.b * eps };
+            const articulus::Vec3<T> finite_difference
+                = (rotation.inverse() * articulus::SO3<T>::from_gram_schmidt(z2)).log();
+            expect_near(actual.x, finite_difference.x / eps, 2e-4,
+                "SO(3) from_gram_schmidt_jvp differs from finite difference");
+            expect_near(actual.y, finite_difference.y / eps, 2e-4,
+                "SO(3) from_gram_schmidt_jvp differs from finite difference");
+            expect_near(actual.z, finite_difference.z / eps, 2e-4,
+                "SO(3) from_gram_schmidt_jvp differs from finite difference");
+
+            const articulus::Vec3<T> cotangent = random_vec3();
+            const T lhs = cotangent.dot(actual);
+            const articulus::RotationGramSchmidtTangent<T> z_bar
+                = articulus::SO3<T>::from_gram_schmidt_vjp(z, cotangent);
+            const T rhs = z_bar.a.dot(dz.a) + z_bar.b.dot(dz.b);
+            expect_near(
+                lhs, rhs, 1e-8, "SO(3) from_gram_schmidt_vjp is not the adjoint of from_gram_schmidt_jvp");
+        }
+    }
+
+    void test_se2_gram_schmidt_derivatives()
+    {
+        using T = double;
+        std::mt19937 rng(41);
+        std::uniform_real_distribution<T> uniform(-1.0, 1.0);
+        const auto random_vec2 = [&]() { return articulus::Vec2<T> { uniform(rng), uniform(rng) }; };
+        constexpr T eps = 1e-6;
+
+        for (int i = 0; i < 30; ++i) {
+            const articulus::Vec2<T> a = random_vec2() + articulus::Vec2<T> { 2.0, 0.0 };
+            const articulus::Vec2<T> t = random_vec2();
+            const articulus::PlanarGramSchmidtTangent<T> z { a, t };
+
+            const articulus::SE2<T> pose = articulus::SE2<T>::from_gram_schmidt(z);
+            expect_near(pose.translation.x, t.x, 1e-15, "SE(2) from_gram_schmidt's translation differs from t");
+            expect_near(pose.translation.y, t.y, 1e-15, "SE(2) from_gram_schmidt's translation differs from t");
+
+            const articulus::PlanarGramSchmidtTangent<T> dz { random_vec2(), random_vec2() };
+            const articulus::Twist3<T> actual = articulus::SE2<T>::from_gram_schmidt_jvp(z, dz);
+
+            const articulus::PlanarGramSchmidtTangent<T> z2 { a + dz.a * eps, t + dz.t * eps };
+            const articulus::Twist3<T> finite_difference
+                = (pose.inverse() * articulus::SE2<T>::from_gram_schmidt(z2)).log();
+            expect_near(actual.angular, finite_difference.angular / eps, 2e-4,
+                "SE(2) from_gram_schmidt_jvp differs from finite difference");
+            expect_near(actual.linear.x, finite_difference.linear.x / eps, 2e-4,
+                "SE(2) from_gram_schmidt_jvp differs from finite difference");
+            expect_near(actual.linear.y, finite_difference.linear.y / eps, 2e-4,
+                "SE(2) from_gram_schmidt_jvp differs from finite difference");
+
+            const articulus::Twist3<T> cotangent { uniform(rng), random_vec2() };
+            const T lhs = cotangent.angular * actual.angular + dot2(cotangent.linear, actual.linear);
+            const articulus::PlanarGramSchmidtTangent<T> z_bar
+                = articulus::SE2<T>::from_gram_schmidt_vjp(z, cotangent);
+            const T rhs = dot2(z_bar.a, dz.a) + dot2(z_bar.t, dz.t);
+            expect_near(
+                lhs, rhs, 1e-7, "SE(2) from_gram_schmidt_vjp is not the adjoint of from_gram_schmidt_jvp");
+        }
+    }
+
     void run()
     {
         test_manifold_joints_against_pinocchio();
@@ -1094,6 +1184,8 @@ namespace articulus_test::pinocchio_manifold
         test_se3_gram_schmidt_derivatives();
         test_so3_derivatives();
         test_se2_derivatives();
+        test_so3_gram_schmidt_derivatives();
+        test_se2_gram_schmidt_derivatives();
     }
 
 } // namespace articulus_test::pinocchio_manifold

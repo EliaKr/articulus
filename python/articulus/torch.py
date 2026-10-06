@@ -40,12 +40,11 @@ the same way: `q`'s gradient is, in general, the wrong *shape* for a plain tenso
 has a floating base or a ball joint (`model.nq != model.nv` for that joint: the quaternion's four
 ambient numbers have no four-dimensional cotangent, only the three-dimensional body-angular-
 velocity one). `Configuration` is the carrier-aware `q`: it knows each body's joint kind
-(`model.joint_kinds`) and automatically treats an `se3` joint's block as an `SE3` (so its carrier
-threads straight back into whatever `SE3.exp`/`.from_gram_schmidt`/`.compose` produced it) and
-every other kind as a plain tensor (ambient and tangent coincide 1:1 for all of them except
-`so3`/`se2`, not yet supported here) -- callers never slice `q` by hand. For a model with no
-`so3`/`se2`/`se3` joint at all, a plain `(batch, nq)` tensor works directly in place of a
-`Configuration`.
+(`model.joint_kinds`) and automatically treats an `se3`/`so3`/`se2` joint's block as the matching
+`SE3`/`SO3`/`SE2` (so its carrier threads straight back into whatever `.exp`/`.from_gram_schmidt`/
+`.compose` produced it) and every other kind as a plain tensor (ambient and tangent coincide 1:1
+for all of them) -- callers never slice `q` by hand. For a model with no `se3`/`so3`/`se2` joint
+at all, a plain `(batch, nq)` tensor works directly in place of a `Configuration`.
 
 Like the rest of Articulus's PyTorch support, `torch` is imported lazily: the rest of the
 package does not need it installed.
@@ -298,6 +297,32 @@ class _SO3ExpImpl:
         return _unflatten(torch, grad_xi_native, ctx.batch_shape, ctx.dtype)
 
 
+class _SO3GramSchmidtImpl:
+    """gram_schmidt_ad(z) -> (value, carrier): the only differentiable input is z (the six raw
+    coordinates (a, b), concatenated the way a single nn.Linear(in, 6) head would emit them)."""
+
+    @staticmethod
+    def forward(ctx, z):
+        torch = _require_torch()
+        _check_tensor(torch, z, "z", 6)
+        z_native, batch_shape = _flatten(z)
+        ctx.z_native = z_native
+        ctx.batch_shape = batch_shape
+        ctx.dtype = z.dtype
+        value_native = _manifold.so3_gram_schmidt(z_native)
+        value = _unflatten(torch, value_native, batch_shape, z.dtype)
+        carrier = torch.empty(*batch_shape, 3, dtype=z.dtype)
+        ctx.mark_non_differentiable(value)
+        return value, carrier
+
+    @staticmethod
+    def backward(ctx, grad_value, grad_carrier):
+        torch = _require_torch()
+        grad_carrier_native, _ = _flatten(grad_carrier)
+        grad_z_native = _manifold.so3_gram_schmidt_vjp(ctx.z_native, grad_carrier_native)
+        return _unflatten(torch, grad_z_native, ctx.batch_shape, ctx.dtype)
+
+
 class _SO3ComposeImpl:
     """compose_ad(av, ac, bv, bc) -> (cv, cc): depends only on av, bv; ac, bc only carry the
     autograd edge back to whatever produced a and b."""
@@ -431,6 +456,32 @@ class _SE2ExpImpl:
         grad_carrier_native, _ = _flatten(grad_carrier)
         grad_xi_native = _manifold.se2_exp_vjp(ctx.xi_native, grad_carrier_native)
         return _unflatten(torch, grad_xi_native, ctx.batch_shape, ctx.dtype)
+
+
+class _SE2GramSchmidtImpl:
+    """gram_schmidt_ad(z) -> (value, carrier): the only differentiable input is z (the four raw
+    coordinates (a, t), concatenated the way a single nn.Linear(in, 4) head would emit them)."""
+
+    @staticmethod
+    def forward(ctx, z):
+        torch = _require_torch()
+        _check_tensor(torch, z, "z", 4)
+        z_native, batch_shape = _flatten(z)
+        ctx.z_native = z_native
+        ctx.batch_shape = batch_shape
+        ctx.dtype = z.dtype
+        value_native = _manifold.se2_gram_schmidt(z_native)
+        value = _unflatten(torch, value_native, batch_shape, z.dtype)
+        carrier = torch.empty(*batch_shape, 3, dtype=z.dtype)
+        ctx.mark_non_differentiable(value)
+        return value, carrier
+
+    @staticmethod
+    def backward(ctx, grad_value, grad_carrier):
+        torch = _require_torch()
+        grad_carrier_native, _ = _flatten(grad_carrier)
+        grad_z_native = _manifold.se2_gram_schmidt_vjp(ctx.z_native, grad_carrier_native)
+        return _unflatten(torch, grad_z_native, ctx.batch_shape, ctx.dtype)
 
 
 class _SE2ComposeImpl:
@@ -638,6 +689,15 @@ class SO3:
         return SO3(value, carrier)
 
     @staticmethod
+    def from_gram_schmidt(z) -> "SO3":
+        """The 6D-rotation decoder: `z` is `(..., 6)`, the concatenated raw coordinates `(a, b)`
+        a single `nn.Linear(in, 6)` head would emit. Degenerate when `a` is near zero, or `a` and
+        `b` are nearly collinear (see `SO3::from_gram_schmidt`)."""
+        torch = _require_torch()
+        value, carrier = _get_function(torch, _SO3GramSchmidtImpl).apply(z)
+        return SO3(value, carrier)
+
+    @staticmethod
     def from_value(value) -> "SO3":
         """A constant rotation: no gradient flows through it."""
         torch = _require_torch()
@@ -687,6 +747,15 @@ class SE2:
     def exp(xi) -> "SE2":
         torch = _require_torch()
         value, carrier = _get_function(torch, _SE2ExpImpl).apply(xi)
+        return SE2(value, carrier)
+
+    @staticmethod
+    def from_gram_schmidt(z) -> "SE2":
+        """The direction-plus-translation decoder: `z` is `(..., 4)`, the concatenated raw
+        coordinates `(a, t)` a single `nn.Linear(in, 4)` head would emit. Degenerate only when
+        `a` is near zero (see `SE2::from_gram_schmidt`)."""
+        torch = _require_torch()
+        value, carrier = _get_function(torch, _SE2GramSchmidtImpl).apply(z)
         return SE2(value, carrier)
 
     @staticmethod

@@ -46,6 +46,18 @@ namespace articulus
      * @guide{Section "The rotation and rigid-motion manifolds" and the SO(3) derivation}
      */
     // clang-format on
+    // clang-format off
+    /**
+     * @brief Raw coordinates @f$z=(a,b)@f$ of the 6D-rotation Gram-Schmidt decoder (see
+     * `SO3::from_gram_schmidt`): one `Vec3<T>` per raw coordinate.
+     */
+    // clang-format on
+    template <class T> struct RotationGramSchmidtTangent
+    {
+        Vec3<T> a { };
+        Vec3<T> b { };
+    };
+
     template <class T> struct SO3
     {
         Mat3<T> rotation = Mat3<T>::identity();
@@ -522,6 +534,71 @@ namespace articulus
             const Vec3<T> e_bar = e.log_right_jacobian_transpose_action(r_bar);
             const Vec3<T> ad = e.inverse().adjoint_transpose(e_bar);
             return { e_bar, -ad };
+        }
+
+        // clang-format off
+        /**
+         * @brief The 6D-rotation Gram-Schmidt decoder: @f$z=(a,b)\in\R^6@f$ to a rotation,
+         * @f$R=[r_1\ r_2\ r_3]@f$ with @f$r_1=a/\|a\|@f$, @f$r_2=c/\|c\|@f$,
+         * @f$c=b-(r_1\cdot b)r_1@f$, @f$r_3=r_1\times r_2@f$ -- the rotation-only case of
+         * `SE3::from_gram_schmidt` (translation dropped).
+         * @guide{Section "Differentiating composition, inversion, point action, pose residuals, and the Gram-Schmidt decoder"}
+         */
+        // clang-format on
+        ARTICULUS_HD static SO3 from_gram_schmidt(const RotationGramSchmidtTangent<T>& z)
+        {
+            const Vec3<T> r1 = z.a.normalized();
+            const Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            const Vec3<T> r2 = c.normalized();
+            const Vec3<T> r3 = r1.cross(r2);
+            return SO3(Mat3<T> { r1.x, r2.x, r3.x, r1.y, r2.y, r3.y, r1.z, r2.z, r3.z });
+        }
+
+        // clang-format off
+        /** @brief JVP of `from_gram_schmidt`: the rotation-only case of `SE3::from_gram_schmidt_jvp`. */
+        // clang-format on
+        ARTICULUS_HD static Vec3<T> from_gram_schmidt_jvp(
+            const RotationGramSchmidtTangent<T>& z, const RotationGramSchmidtTangent<T>& dz)
+        {
+            const T a_norm = z.a.norm();
+            const Vec3<T> r1 = z.a / a_norm;
+            const Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            const T c_norm = c.norm();
+            const Vec3<T> r2 = c / c_norm;
+            const Vec3<T> r3 = r1.cross(r2);
+
+            const Vec3<T> delta_r1 = (dz.a - r1 * r1.dot(dz.a)) / a_norm;
+            const Vec3<T> delta_c = (dz.b - r1 * r1.dot(dz.b)) - delta_r1 * r1.dot(z.b)
+                - r1 * z.b.dot(delta_r1);
+            const Vec3<T> delta_r2 = (delta_c - r2 * r2.dot(delta_c)) / c_norm;
+            const Vec3<T> delta_r3 = delta_r1.cross(r2) + r1.cross(delta_r2);
+
+            return { r3.dot(delta_r2), r1.dot(delta_r3), r2.dot(delta_r1) };
+        }
+
+        // clang-format off
+        /** @brief VJP of `from_gram_schmidt`: the rotation-only case of `SE3::from_gram_schmidt_vjp`. */
+        // clang-format on
+        ARTICULUS_HD static RotationGramSchmidtTangent<T> from_gram_schmidt_vjp(
+            const RotationGramSchmidtTangent<T>& z, const Vec3<T>& tau_bar)
+        {
+            const T a_norm = z.a.norm();
+            const Vec3<T> r1 = z.a / a_norm;
+            const Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            const T c_norm = c.norm();
+            const Vec3<T> r2 = c / c_norm;
+            const Vec3<T> r3 = r1.cross(r2);
+
+            const Vec3<T> delta_r2_bar = r3 * tau_bar.x;
+            const Vec3<T> delta_r3_bar = r1 * tau_bar.y;
+            Vec3<T> delta_r1_bar = r2 * tau_bar.z + r2.cross(delta_r3_bar);
+
+            const Vec3<T> delta_c_bar = delta_r2_bar / c_norm;
+            const Vec3<T> b_bar = delta_c_bar - r1 * r1.dot(delta_c_bar);
+            delta_r1_bar += -delta_c_bar * r1.dot(z.b) - z.b * r1.dot(delta_c_bar);
+
+            const Vec3<T> a_bar = (delta_r1_bar - r1 * r1.dot(delta_r1_bar)) / a_norm;
+            return { a_bar, b_bar };
         }
     };
 

@@ -290,6 +290,50 @@ def test_so3_compose_inverse_act_adjoint():
     np.testing.assert_allclose(dot(cotangent, adjoint), dot(transposed, twist), atol=1e-9)
 
 
+def random_so3_gram_schmidt_z(rng, n):
+    # a, b kept away from the collinear degeneracy, same as SE(3)'s decoder.
+    z = rng.uniform(-1, 1, (n, 6))
+    z[:, 0] += 2.0
+    z[:, 3] += 2.0
+    return z
+
+
+def test_so3_gram_schmidt_rotation_is_orthonormal():
+    rng = np.random.default_rng(102)
+    n = 6
+    z = random_so3_gram_schmidt_z(rng, n)
+    rotation = mf.so3_gram_schmidt(z)
+    norms = np.linalg.norm(rotation, axis=1)
+    np.testing.assert_allclose(norms, np.ones(n), atol=1e-10)
+
+
+def test_so3_gram_schmidt_jvp_matches_finite_difference():
+    rng = np.random.default_rng(103)
+    n = 6
+    z = random_so3_gram_schmidt_z(rng, n)
+    direction = rng.uniform(-1, 1, (n, 6))
+    tau = mf.so3_gram_schmidt_jvp(z, direction)
+
+    eps = 1e-6
+    p1 = mf.so3_gram_schmidt(z)
+    p2 = mf.so3_gram_schmidt(z + eps * direction)
+    finite_difference = mf.so3_log3(p2, p1) / eps
+    np.testing.assert_allclose(tau, finite_difference, atol=2e-4, rtol=2e-4)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_so3_gram_schmidt_jvp_vjp_are_adjoint(seed):
+    rng = np.random.default_rng(seed + 103)
+    n = 5
+    z = random_so3_gram_schmidt_z(rng, n)
+    direction = rng.uniform(-1, 1, (n, 6))
+    cotangent = random_quaternion_xi(rng, n)
+
+    tau = mf.so3_gram_schmidt_jvp(z, direction)
+    z_bar = mf.so3_gram_schmidt_vjp(z, cotangent)
+    np.testing.assert_allclose(dot(cotangent, tau), dot(z_bar, direction), atol=1e-9)
+
+
 # ---- SE(2): same checks, (batch, 3) ambient (angle, tx, ty) / (batch, 3) angular-first tangent -
 
 
@@ -353,3 +397,47 @@ def test_se2_compose_inverse_act_adjoint():
     adjoint = mf.se2_adjoint(a, twist)
     transposed = mf.se2_adjoint_transpose(a, cotangent)
     np.testing.assert_allclose(dot(cotangent, adjoint), dot(transposed, twist), atol=1e-8)
+
+
+def random_se2_gram_schmidt_z(rng, n):
+    # a kept away from the zero-norm degeneracy; no collinearity constraint needed in 2D.
+    z = rng.uniform(-1, 1, (n, 4))
+    z[:, 0] += 2.0
+    return z
+
+
+def test_se2_gram_schmidt_pose_is_valid():
+    rng = np.random.default_rng(112)
+    n = 6
+    z = random_se2_gram_schmidt_z(rng, n)
+    pose = mf.se2_gram_schmidt(z)
+    np.testing.assert_allclose(pose[:, 1:], z[:, 2:], atol=1e-12)
+    # exp(log(pose)) == pose confirms the angle extracted from (a.x, a.y) round-trips.
+    np.testing.assert_allclose(mf.se2_exp(mf.se2_log(pose)), pose, atol=1e-9)
+
+
+def test_se2_gram_schmidt_jvp_matches_finite_difference():
+    rng = np.random.default_rng(113)
+    n = 6
+    z = random_se2_gram_schmidt_z(rng, n)
+    direction = rng.uniform(-1, 1, (n, 4))
+    tau = mf.se2_gram_schmidt_jvp(z, direction)
+
+    eps = 1e-6
+    p1 = mf.se2_gram_schmidt(z)
+    p2 = mf.se2_gram_schmidt(z + eps * direction)
+    finite_difference = mf.se2_log(p2, p1) / eps
+    np.testing.assert_allclose(tau, finite_difference, atol=2e-4, rtol=2e-4)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_se2_gram_schmidt_jvp_vjp_are_adjoint(seed):
+    rng = np.random.default_rng(seed + 113)
+    n = 5
+    z = random_se2_gram_schmidt_z(rng, n)
+    direction = rng.uniform(-1, 1, (n, 4))
+    cotangent = random_se2_xi(rng, n)
+
+    tau = mf.se2_gram_schmidt_jvp(z, direction)
+    z_bar = mf.se2_gram_schmidt_vjp(z, cotangent)
+    np.testing.assert_allclose(dot(cotangent, tau), dot(z_bar, direction), atol=1e-9)

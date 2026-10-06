@@ -82,3 +82,35 @@ Replace `log6(pose, target).square().sum()` with a robust loss (e.g. a Huber nor
 residual) to see the same `SE3`/`log6` machinery drive a different objective -- `log6`'s VJP does
 not know or care what loss consumes its output, only the cotangent it is handed, exactly like
 `aba_vjp`/`rnea_vjp` in example 14.
+
+## Part 2: differentiable dynamics through `Configuration`
+
+Part 1 only exercised the pose algebra (`exp`/`compose`/`log6`); the actual point of
+`articulus.torch` is differentiating `aba`/`rnea` themselves. Part 2 builds a small model with
+one joint of each manifold kind -- a floating `SE3` base, an `SO3` ball joint, an `SE2` planar
+joint -- plus an ordinary revolute hinge, and wraps its configuration in `at.Configuration`:
+
+```python
+model = arti.Model()
+base = model.add_free_floating_base("base", ...)
+model.add_body("ball", base, arti.Joint.so3(), np.eye(4), link_inertia)
+model.add_body("planar", base, arti.Joint.se2(), np.eye(4), link_inertia)
+model.add_body("hinge", base, arti.Joint.revolute([0, 0, 1]), np.eye(4), link_inertia)
+
+config = at.Configuration(model)
+config[1] = at.SE3.exp(xi_base)
+config[2] = at.SO3.exp(xi_ball)
+config[3] = at.SE2.exp(xi_planar)
+config[4] = angle
+```
+
+> **`Configuration(model)`** -- reads `model.joint_kinds` once and, per body, treats an
+> `se3`/`so3`/`se2` joint's block as the matching `SE3`/`SO3`/`SE2` (so its carrier threads
+> straight back into whatever `.exp`/`.compose` produced it) and every other kind -- here, the
+> revolute hinge -- as a plain tensor. Bodies are set by index (or name); `aba`/`rnea` read a
+> `Configuration` directly in place of a plain `q`.
+
+`torch.autograd.gradcheck` on `at.aba(model, config, v, tau)` and `at.rnea(model, config, v, a)`
+confirms gradients reach all four leaves (`xi_base`, `xi_ball`, `xi_planar`, `angle`) correctly --
+the same finite-difference methodology as Part 1 and example 14, now exercised end to end through
+the dynamics rather than through pose algebra alone.

@@ -273,6 +273,17 @@ two different low-risk routes rather than two fresh derivations:
   reproduces SE(2)'s own native `exp`/`log`/`compose`/`act` exactly, then the
   same finite-difference/adjoint-identity checks as everywhere else.
 
+`SO3::from_gram_schmidt`/`_jvp`/`_vjp` and `SE2::from_gram_schmidt`/`_jvp`/`_vjp` extend the
+decoder to those two groups as well, by two different routes again:
+
+- `SO3`'s is an exact textual trim of `SE3::from_gram_schmidt`'s own formulas (the translation
+  terms `t`/`δv` simply removed): six raw coordinates $z=(a,b)$ in place of nine.
+- `SE2`'s is new, direct math rather than an SE(3) embedding: 2D rotation needs only one
+  direction vector, so there is no Gram-Schmidt projection step and no "Q"-correction term at all
+  (`SO(2)` is abelian) -- four raw coordinates $z=(a,t)$. Checked by finite difference of the
+  primal plus the JVP/VJP adjoint identity, since neither Pinocchio nor the SE(3)-embedding trick
+  gives an independent cross-check for this one function.
+
 ## Joint collection and layouts
 
 `JointModel<T>` owns one member of a closed static `std::variant` collection.

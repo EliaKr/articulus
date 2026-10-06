@@ -2,9 +2,11 @@
 gradient descent so that their composition a @ b matches a target pose, through the
 six-dimensional log6 residual -- end to end with ordinary `loss.backward()`, with no quaternion
 ever carrying a gradient (see docs/python.md, "Differentiable SE(3) poses (PyTorch)", and the
-guide's SE(3)-derivative sections). This is Python-only: PyTorch is an optional dependency the
-rest of Articulus does not need, so this example prints a message and exits 0 if it is not
-installed, the same way 09_cuda_batch does for a missing CUDA device."""
+guide's SE(3)-derivative sections). A second part does the same for `aba`/`rnea` on a model with
+a floating (SE3) base, a ball (SO3) joint and a planar (SE2) joint, via `at.Configuration` --
+checked the same way, with `torch.autograd.gradcheck`. This is Python-only: PyTorch is an
+optional dependency the rest of Articulus does not need, so this example prints a message and
+exits 0 if it is not installed, the same way 09_cuda_batch does for a missing CUDA device."""
 import argparse
 import sys
 
@@ -18,6 +20,7 @@ except ImportError:
     print("PyTorch is not installed (pip install torch): skipping this example.")
     sys.exit(0)
 
+import articulus as arti
 import articulus.torch as at
 
 parser = argparse.ArgumentParser(description=__doc__.splitlines()[0],
@@ -83,5 +86,53 @@ with torch.no_grad():
     moved_fitted, moved_target = fitted.act(points), target.act(points)
 report.small(float((moved_fitted - moved_target).abs().max()), 1e-3,
              "the fitted pose acts on points the same way the target pose does")
+
+# ---- Part 2: aba/rnea through a Configuration, with SE3/SO3/SE2/revolute joints ----------------
+# `Configuration` auto-wraps each body's q-block by its joint kind (`model.joint_kinds`): an SE3
+# for the floating base, an SO3 for the ball joint, an SE2 for the planar one, and a plain tensor
+# for the revolute hinge -- callers never slice q by hand (see docs/python.md, "Differentiable
+# dynamics (PyTorch)"). Gradients flow from aba's/rnea's output straight back into xi_base,
+# xi_ball, xi_planar and angle, through the same carrier mechanism Part 1 used for SE3 alone.
+model = arti.Model()
+base = model.add_free_floating_base("base", arti.Inertia(2.0, np.array([0.05, 0, 0]), np.eye(3) * 0.02))
+link_inertia = arti.Inertia(0.5, np.array([0.05, 0, 0]), np.eye(3) * 0.01)
+model.add_body("ball", base, arti.Joint.so3(), np.eye(4), link_inertia)
+model.add_body("planar", base, arti.Joint.se2(), np.eye(4), link_inertia)
+model.add_body("hinge", base, arti.Joint.revolute(np.array([0.0, 0.0, 1.0])), np.eye(4), link_inertia)
+
+
+def build_dynamics_config(xi_base, xi_ball, xi_planar, angle):
+    config = at.Configuration(model)
+    config[1] = at.SE3.exp(xi_base)
+    config[2] = at.SO3.exp(xi_ball)
+    config[3] = at.SE2.exp(xi_planar)
+    config[4] = angle
+    return config
+
+
+def dynamics_args():
+    return (leaf((args.batch, 6)), leaf((args.batch, 3)), leaf((args.batch, 3)), leaf((args.batch, 1)),
+            leaf((args.batch, model.nv)), leaf((args.batch, model.nv)))
+
+
+def aba_loss(xi_base, xi_ball, xi_planar, angle, v, tau):
+    return at.aba(model, build_dynamics_config(xi_base, xi_ball, xi_planar, angle), v, tau)
+
+
+def rnea_loss(xi_base, xi_ball, xi_planar, angle, v, a):
+    return at.rnea(model, build_dynamics_config(xi_base, xi_ball, xi_planar, angle), v, a)
+
+
+aba_gradcheck_ok = torch.autograd.gradcheck(aba_loss, dynamics_args(), eps=1e-6, atol=1e-4,
+                                            raise_exception=False)
+report.check(aba_gradcheck_ok,
+             "aba through Configuration (SE3+SO3+SE2+revolute) matches a finite difference  "
+             "[torch.autograd.gradcheck]")
+
+rnea_gradcheck_ok = torch.autograd.gradcheck(rnea_loss, dynamics_args(), eps=1e-6, atol=1e-4,
+                                             raise_exception=False)
+report.check(rnea_gradcheck_ok,
+             "rnea through Configuration (SE3+SO3+SE2+revolute) matches a finite difference  "
+             "[torch.autograd.gradcheck]")
 
 sys.exit(report.finish())
