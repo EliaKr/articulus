@@ -212,6 +212,33 @@ exponential and the left Jacobian share one sine/cosine (`SO3::exp_coefficients`
 and `SE3::exp` applies the Jacobian to the translation without forming the
 matrix.
 
+### Manifold Jacobians for differentiation
+
+Beyond `exp`/`log`/`integrate`/`difference`, `SO3`/`SE3` expose the matrix-free
+building blocks needed to differentiate through pose-valued quantities without
+ever materializing a dense $6\times6$ (or $3\times3$) Jacobian, and without the
+quaternion--translation storage itself carrying a gradient:
+
+- `SE3::exp_right_jacobian_action`/`_transpose_action`: the JVP/VJP of `exp`,
+  $J_r^{\mathrm{SE}(3)}(\xi)\,\delta\xi$ and its transpose.
+- `SE3::log_right_jacobian_action`/`_transpose_action`: the same for `log`,
+  equal to $[J_r^{\mathrm{SE}(3)}(\log g)]^{-1}$ but evaluated by its own
+  closed form (reusing `SO3::right_jacobian_inverse`), not by inverting the
+  exponential's Jacobian.
+- `SE3::adjoint_transpose`: the transpose of `adjoint`.
+- `SE3::compose_jvp`/`compose_vjp`, `inverse_jvp`/`inverse_vjp`,
+  `act_jvp`/`act_vjp`, and `log3`/`log3_jvp`/`log3_vjp` (the logarithmic
+  residual $\log(Q^{-1}P)$ between two poses): each a short combination of the
+  above, so the only new closed-form math is in the two right-Jacobian
+  functions.
+
+Every one of these is checked against Pinocchio's `Jexp6`/`Jlog6`, against
+finite differences of the corresponding primal operation, and against the
+JVP/VJP adjoint identity $\langle\bar y,Jv\rangle=\langle J^\mathsf{T}\bar
+y,v\rangle$, in `tests/pinocchio/manifold_tests.cpp`. Derivations are in the
+guide (Section "Derivation of the SE(3) exponential and its Jacobians" and
+"Differentiating composition, inversion, point action, and pose residuals").
+
 ## Joint collection and layouts
 
 `JointModel<T>` owns one member of a closed static `std::variant` collection.

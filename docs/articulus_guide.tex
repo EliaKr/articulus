@@ -957,6 +957,57 @@ manifold operations (composition, difference, interpolation) with respect to the
 arguments, for instance to verify them by finite differences on the manifold
 (Section~\ref{sec:guide-derivative-tests}) or to build optimizers on $\SE(3)$.
 
+\paragraph{Right Jacobian, matrix-free.} Composing, inverting, and differentiating through a pose
+(Section~\ref{sec:se3-differentiation}) need $J_r^{\SE(3)}(\xi)=J_l^{\SE(3)}(-\xi)$ applied to a
+vector, not the $6\times6$ matrix itself. It has the same block-triangular shape,
+\begin{equation}
+  J_r^{\SE(3)}(\xi)=\begin{bmatrix}J_r(\phi)&0\\-J_r(\phi)\,Q_r(\phi,\rho)&J_r(\phi)\end{bmatrix},
+  \label{eq:se3-right-jacobian}
+\end{equation}
+with $Q_r$ playing $Q$'s role in equation~\eqref{eq:se3-Q} at $-\xi$. A form of $Q_r$ convenient
+for a matrix-free action reuses $p=J_l(\phi)\rho$ (the Jacobian coupling already computed by
+$\Exp_{\SE(3)}$, equation~\eqref{eq:se3-exp}) and one coefficient beyond $D(\theta)$ above --- its
+derivative with respect to $\theta$, divided by $\theta$:
+\begin{equation}
+  \dot D(\theta)=
+  \begin{cases}
+    \dfrac1{360}+O(\theta^2), & \theta\to0,\\[6pt]
+    -\dfrac2{\theta^4}+\dfrac{1+\sin\theta/\theta}{2\theta^2(1-\cos\theta)}, & \text{otherwise.}
+  \end{cases}
+  \label{eq:se3-right-jacobian-d-dot}
+\end{equation}
+Then, for any vector $u$,
+\begin{equation}
+  Q_r(\phi,\rho)\,u
+  =\tfrac12(p\times u)+\dot D\,(\phi\cdot p)(\phi\cdot u)\,\phi
+   -\bigl(\theta^2\dot D+2D\bigr)(\phi\cdot u)\,p+D(\phi\cdot p)\,u+D(p\cdot u)\,\phi,
+  \label{eq:se3-right-jacobian-correction}
+\end{equation}
+so that $J_r^{\SE(3)}(\xi)(\delta\phi,\delta\rho)=\bigl(J_r(\phi)\delta\phi,\ J_r(\phi)[\delta\rho-
+Q_r(\phi,\rho)\delta\phi]\bigr)$; its transpose action swaps the roles of $\phi$ and $p$ in the
+last two terms of equation~\eqref{eq:se3-right-jacobian-correction} and negates the cross-product
+term. This is algebraically the same $Q_r$ as equation~\eqref{eq:se3-Q} at $-\xi$, just regrouped
+around $D,\dot D$ instead of the direct $\theta$-series --- which is what lets the implementation
+share its coefficients with $J_l(\phi)^{-1}$ and avoid ever building a cross-product matrix. Both
+forms are checked to agree, and against finite differences of $\Exp_{\SE(3)}$, in
+\code{tests/pinocchio/manifold\_tests.cpp}.
+
+\paragraph{The logarithm's own right Jacobian.} Differentiating $\log_{\SE(3)}$ at a pose
+$g=(R,p)$ needs $J_r^{\log}(g)$, defined by $\log(g\,\Exp(\delta))\approx\log(g)+J_r^{\log}(g)\,
+\delta$, which equals $\bigl[J_r^{\SE(3)}(\log g)\bigr]^{-1}$ but is evaluated by its own closed
+form rather than by inverting equation~\eqref{eq:se3-right-jacobian}. With $w=\log R$ and $Q_r$
+from equation~\eqref{eq:se3-right-jacobian-correction} evaluated at $(w,p)$ --- $p$ now $g$'s own
+translation, in place of $J_l(\phi)\rho$ ---
+\begin{equation}
+  J_r^{\log}(g)(\delta\phi,\delta\rho)
+  =\Bigl(J_r(w)^{-1}\delta\phi,\ J_r(w)^{-1}\delta\rho+Q_r(w,p)\bigl[J_r(w)^{-1}\delta\phi\bigr]\Bigr),
+  \label{eq:se3-log-jacobian}
+\end{equation}
+using $J_r(\phi)^{-1}=J_l(-\phi)^{-1}$ as in Section~\ref{sec:so3-derivation}. This, too, is
+checked against finite differences of $\log_{\SE(3)}$ and against the JVP/VJP adjoint identity
+$\langle\bar y,Jv\rangle=\langle J\transpose\bar y,v\rangle$ in
+\code{tests/pinocchio/manifold\_tests.cpp}.
+
 \subsection{Trivialization and configuration operations}
 
 Articulus uses a right increment for group-valued joint integration, the basic step of
@@ -1162,6 +1213,95 @@ This is the adjoint of $\SE(3)$~\cite{murray1994,lynch2017}, useful conceptually
 hot-path transform is written in the $({}^{C}\!R_P,{}^{P}\!r_C)$ convention of
 equations~\eqref{eq:motion-transform}--\eqref{eq:force-transform}, because
 that convention matches the parent-to-child recursion.
+
+Its transpose, needed below, follows the same block bookkeeping: writing $\bar y=
+\twist{\bar\omega}{\bar v}$ for a cotangent on the output,
+\begin{equation}
+  \operatorname{Ad}_g\!{}^{\mathsf T}\bar y
+  =\twist{R\transpose(\bar\omega-p\times\bar v)}{R\transpose\bar v}.
+  \label{eq:adjoint-transpose}
+\end{equation}
+
+\subsection{Differentiating composition, inversion, point action, and pose residuals}
+\label{sec:se3-differentiation}
+
+The adjoint above and the right Jacobians of Section~\ref{sec:se3-derivation} are the only new
+closed-form math needed to differentiate every other pose operation: each rule below is a short
+combination of them, every incoming or outgoing quantity is a body tangent $\delta\tau,\bar\tau\in
+\mathbb R^6$ (or $\mathbb R^3$ for a point), and the quaternion--translation storage itself is
+never differentiated.
+
+\paragraph{Composition.} For $c=ab$, perturbing both arguments in their own body frames,
+$a'=a\Exp(\delta a)$, $b'=b\Exp(\delta b)$, gives $c'=c\Exp(\delta c)$ with
+\begin{equation}
+  \delta c=\operatorname{Ad}_{b^{-1}}\delta a+\delta b,
+  \label{eq:compose-jvp}
+\end{equation}
+since $c'=a\Exp(\delta a)b\Exp(\delta b)=ab\bigl(b^{-1}\Exp(\delta a)b\bigr)\Exp(\delta b)\approx
+c\Exp\bigl(\operatorname{Ad}_{b^{-1}}\delta a+\delta b\bigr)$, using $b^{-1}\Exp(\delta a)b=
+\Exp(\operatorname{Ad}_{b^{-1}}\delta a)$. Given a cotangent $\bar c$, the pairing
+$\langle\bar c,\delta c\rangle=\langle\bar a,\delta a\rangle+\langle\bar b,\delta b\rangle$ for
+every $\delta a,\delta b$ gives
+\begin{equation}
+  \bar a=\operatorname{Ad}_{b^{-1}}\!{}^{\mathsf T}\bar c,
+  \qquad
+  \bar b=\bar c.
+  \label{eq:compose-vjp}
+\end{equation}
+
+\paragraph{Inversion.} For $y=g^{-1}$, $g'=g\Exp(\delta\tau)$ gives $y'=(g')^{-1}=\Exp(-\delta\tau)
+g^{-1}=g^{-1}\bigl(g\Exp(-\delta\tau)g^{-1}\bigr)=y\Exp\bigl(-\operatorname{Ad}_g\delta\tau\bigr)$,
+so
+\begin{equation}
+  \delta y=-\operatorname{Ad}_g\delta\tau,
+  \qquad
+  \bar\tau=-\operatorname{Ad}_g\!{}^{\mathsf T}\bar y.
+  \label{eq:inverse-jvp-vjp}
+\end{equation}
+
+\paragraph{Point action.} For $y=gp=Rp+t$, a body perturbation $\delta\tau=\twist{\delta\omega}
+{\delta v}$ of $g$, and a perturbation $\delta p$ of the point,
+\begin{equation}
+  \delta y=R\bigl(\delta p+\delta v+\delta\omega\times p\bigr),
+  \label{eq:act-jvp}
+\end{equation}
+since $g'p'=R\Exp(\delta\omega)(p+\delta p)+t+R\delta v\approx Rp+t+R(\delta p+\delta v+\delta
+\omega\times p)$. With $h=R\transpose\bar y$,
+\begin{equation}
+  \bar v=h,
+  \qquad
+  \bar\omega=p\times h,
+  \qquad
+  \bar p=h,
+  \label{eq:act-vjp}
+\end{equation}
+using $\langle h,\delta\omega\times p\rangle=\langle p\times h,\delta\omega\rangle$.
+
+\paragraph{Pose residual.} Define $\operatorname{log3}(P,Q)=\log(Q^{-1}P)$, the six-dimensional
+residual between two pose-valued outputs. Writing $E=Q^{-1}P=\Exp(r)$ and perturbing both poses
+in their own body frames, equations~\eqref{eq:compose-jvp} and~\eqref{eq:inverse-jvp-vjp} applied
+to $E=Q^{-1}P$ give $E$'s own body perturbation,
+\begin{equation}
+  \delta e=\delta p-\operatorname{Ad}_{E^{-1}}\delta q,
+  \qquad
+  \delta r=J_r^{\log}(E)\,\delta e,
+  \label{eq:log3-jvp}
+\end{equation}
+the second step because $r=\log E$ (Section~\ref{sec:se3-derivation}). Given a residual cotangent
+$\bar r$,
+\begin{equation}
+  \bar e=J_r^{\log}(E)\!{}^{\mathsf T}\bar r,
+  \qquad
+  \bar p=\bar e,
+  \qquad
+  \bar q=-\operatorname{Ad}_{E^{-1}}\!{}^{\mathsf T}\bar e.
+  \label{eq:log3-vjp}
+\end{equation}
+
+Every JVP/VJP pair above, including the adjoint transpose of equation~\eqref{eq:adjoint-transpose},
+is checked against finite differences of the corresponding primal operation and against the
+adjoint identity $\langle\bar y,Jv\rangle=\langle J\transpose\bar y,v\rangle$, in
+\code{tests/pinocchio/manifold\_tests.cpp}.
 
 \part{Rigid-body algorithms}
 \label{part:algorithms}
