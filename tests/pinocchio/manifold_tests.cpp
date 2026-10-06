@@ -588,11 +588,12 @@ namespace articulus_test::pinocchio_manifold
         }
     }
 
-    // compose/inverse/act/log3's JVPs and VJPs are thin combinations of exp_right_jacobian,
-    // log_right_jacobian, adjoint and adjoint_transpose -- each already checked directly against
-    // Pinocchio above. This checks the combinations themselves, against finite differences of the
-    // primal operations and against JVP/VJP adjoint consistency, independent of Pinocchio.
-    void test_se3_compose_inverse_act_log3_derivatives()
+    // compose/inverse/act/log's two-pose overload's JVPs and VJPs are thin combinations of
+    // exp_right_jacobian, log_right_jacobian, adjoint and adjoint_transpose -- each already
+    // checked directly against Pinocchio above. This checks the combinations themselves, against
+    // finite differences of the primal operations and against JVP/VJP adjoint consistency,
+    // independent of Pinocchio.
+    void test_se3_compose_inverse_act_log_derivatives()
     {
         using T = double;
         std::mt19937 rng(17);
@@ -684,28 +685,28 @@ namespace articulus_test::pinocchio_manifold
                 expect_near(lhs, rhs, 1e-9, "act VJP is not the adjoint of act JVP");
             }
 
-            // log3
+            // log (two-pose overload)
             {
-                const articulus::Twist6<T> r = articulus::SE3<T>::log3(a, b);
+                const articulus::Twist6<T> r = articulus::SE3<T>::log(a, b);
                 const articulus::SE3<T> a2 = a * articulus::SE3<T>::exp(
                     { delta_a.angular * eps, delta_a.linear * eps });
                 const articulus::SE3<T> b2 = b * articulus::SE3<T>::exp(
                     { delta_b.angular * eps, delta_b.linear * eps });
-                const articulus::Twist6<T> r2 = articulus::SE3<T>::log3(a2, b2);
+                const articulus::Twist6<T> r2 = articulus::SE3<T>::log(a2, b2);
                 const articulus::Twist6<T> actual
-                    = articulus::SE3<T>::log3_jvp(a, b, delta_a, delta_b);
+                    = articulus::SE3<T>::log_jvp(a, b, delta_a, delta_b);
                 expect_near(actual.angular.x, (r2.angular.x - r.angular.x) / eps, 2e-4,
-                    "log3 JVP differs from finite difference");
+                    "log JVP differs from finite difference");
                 expect_near(actual.linear.x, (r2.linear.x - r.linear.x) / eps, 2e-4,
-                    "log3 JVP differs from finite difference");
+                    "log JVP differs from finite difference");
 
                 const articulus::Twist6<T> cotangent = random_twist();
                 const T lhs
                     = cotangent.angular.dot(actual.angular) + cotangent.linear.dot(actual.linear);
-                const auto [a_bar, b_bar] = articulus::SE3<T>::log3_vjp(a, b, cotangent);
+                const auto [a_bar, b_bar] = articulus::SE3<T>::log_vjp(a, b, cotangent);
                 const T rhs = a_bar.angular.dot(delta_a.angular) + a_bar.linear.dot(delta_a.linear)
                     + b_bar.angular.dot(delta_b.angular) + b_bar.linear.dot(delta_b.linear);
-                expect_near(lhs, rhs, 1e-7, "log3 VJP is not the adjoint of log3 JVP");
+                expect_near(lhs, rhs, 1e-7, "log VJP is not the adjoint of log JVP");
             }
         }
     }
@@ -717,7 +718,7 @@ namespace articulus_test::pinocchio_manifold
         test_se3_exp_jacobian_against_pinocchio();
         test_se3_adjoint_against_pinocchio();
         test_se3_log_jacobian_against_pinocchio();
-        test_se3_compose_inverse_act_log3_derivatives();
+        test_se3_compose_inverse_act_log_derivatives();
     }
 
 } // namespace articulus_test::pinocchio_manifold

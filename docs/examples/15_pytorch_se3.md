@@ -8,8 +8,8 @@ it is missing, the same way 09_cuda_batch does for a missing CUDA device).
 
 Example 14 backpropagated a scalar loss through the dynamics by hand, calling `aba_vjp`/`rnea_vjp`
 directly. This example shows the same idea one layer up: `articulus.torch`'s `SE3` type lets
-ordinary PyTorch code -- `a @ b`, `log3(...)`, `loss.backward()` -- differentiate through
-pose-valued quantities, with `SE3.exp`/`.compose`/`.inverse`/`.act`/`log3` each calling into
+ordinary PyTorch code -- `a @ b`, `log6(...)`, `loss.backward()` -- differentiate through
+pose-valued quantities, with `SE3.exp`/`.compose`/`.inverse`/`.act`/`log6` each calling into
 `articulus.manifold`'s analytic, matrix-free JVPs/VJPs (`include/articulus/manifold/se3.hpp`)
 under the hood. The quaternion-translation storage inside an `SE3` never gets a PyTorch gradient;
 what `.backward()` actually propagates is the pose's intrinsic six-dimensional body tangent,
@@ -35,7 +35,7 @@ confirms `loss.backward()`'s gradient on `xi_a`/`xi_b` is right:
 ```python
 def loss(xi_a, xi_b):
     pose = at.SE3.exp(xi_a).compose(at.SE3.exp(xi_b))
-    return at.log3(pose, target).square().sum()
+    return at.log6(pose, target).square().sum()
 
 gradcheck_ok = torch.autograd.gradcheck(loss, (leaf((args.batch, 6)), leaf((args.batch, 6))),
                                         eps=1e-6, atol=1e-4, raise_exception=False)
@@ -45,10 +45,10 @@ gradcheck_ok = torch.autograd.gradcheck(loss, (leaf((args.batch, 6)), leaf((args
 >
 > **`a.compose(b)` / `a @ b`** -- pose composition.
 >
-> **`log3(p, q)`** -- the six-dimensional residual `log(q^-1 p)`, zero exactly when `p == q`.
+> **`log6(p, q)`** -- the six-dimensional residual `log(q^-1 p)`, zero exactly when `p == q`.
 
 **Fitting by gradient descent.** `xi_a`, `xi_b` start at zero (the identity pose, far from the
-truth that produced `target`) and are optimized with Adam on the same `log3` residual:
+truth that produced `target`) and are optimized with Adam on the same `log6` residual:
 
 ```python
 xi_a = torch.zeros(args.batch, 6, dtype=torch.float64, requires_grad=True)
@@ -57,14 +57,14 @@ optimizer = torch.optim.Adam([xi_a, xi_b], lr=args.lr)
 for _ in range(args.steps):
     optimizer.zero_grad()
     pose = at.SE3.exp(xi_a).compose(at.SE3.exp(xi_b))
-    loss = at.log3(pose, target).square().sum()
+    loss = at.log6(pose, target).square().sum()
     loss.backward()
     optimizer.step()
 ```
 
 With the defaults the loss drops about sixteen orders of magnitude in 400 steps. `a @ b` is not
 expected to recover the specific `a`, `b` that generated `target` (many pairs compose to the same
-pose), only the composition itself -- checked directly via `log3`, and independently by applying
+pose), only the composition itself -- checked directly via `log6`, and independently by applying
 the fitted and target poses to the same random points with `.act()` and comparing where they land.
 
 ## Options
@@ -78,7 +78,7 @@ the fitted and target poses to the same random points with `.act()` and comparin
 python 15_pytorch_se3.py --steps 1000 --lr 0.1
 ```
 
-Replace `log3(pose, target).square().sum()` with a robust loss (e.g. a Huber norm of the
-residual) to see the same `SE3`/`log3` machinery drive a different objective -- `log3`'s VJP does
+Replace `log6(pose, target).square().sum()` with a robust loss (e.g. a Huber norm of the
+residual) to see the same `SE3`/`log6` machinery drive a different objective -- `log6`'s VJP does
 not know or care what loss consumes its output, only the cotangent it is handed, exactly like
 `aba_vjp`/`rnea_vjp` in example 14.

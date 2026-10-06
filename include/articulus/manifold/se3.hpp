@@ -358,20 +358,22 @@ namespace articulus
 
         // clang-format off
         /**
-         * @brief Logarithmic residual between two poses, @f$\operatorname{log3}(P,Q)=\mathrm{Log}(Q^{-1}P)@f$.
+         * @brief Logarithmic residual between two poses, @f$\log(P,Q)=\mathrm{Log}(Q^{-1}P)@f$
+         * (an overload of `log()` above: `log(p)` is the plain logarithm, `log(p, q)` the
+         * relative one -- `log(p) == log(p, identity)`).
          * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
          */
         // clang-format on
-        ARTICULUS_HD static Twist6<T> log3(const SE3& p, const SE3& q) { return (q.inverse() * p).log(); }
+        ARTICULUS_HD static Twist6<T> log(const SE3& p, const SE3& q) { return (q.inverse() * p).log(); }
 
         // clang-format off
         /**
-         * @brief JVP of @f$\operatorname{log3}@f$: with @f$E=Q^{-1}P@f$ and
+         * @brief JVP of the two-pose `log`: with @f$E=Q^{-1}P@f$ and
          * @f$\delta e=\delta p-\mathrm{Ad}_{E^{-1}}\delta q@f$, @f$\delta r=J_r^{\log}(E)\delta e@f$.
          * @see log_right_jacobian_action
          */
         // clang-format on
-        ARTICULUS_HD static Twist6<T> log3_jvp(
+        ARTICULUS_HD static Twist6<T> log_jvp(
             const SE3& p, const SE3& q, const Twist6<T>& delta_p, const Twist6<T>& delta_q)
         {
             const SE3 e = q.inverse() * p;
@@ -382,13 +384,13 @@ namespace articulus
 
         // clang-format off
         /**
-         * @brief VJP of @f$\operatorname{log3}@f$: with @f$E=Q^{-1}P@f$ and
+         * @brief VJP of the two-pose `log`: with @f$E=Q^{-1}P@f$ and
          * @f$\bar e=J_r^{\log}(E)^{\mathsf T}\bar r@f$, @f$\bar p=\bar e@f$,
          * @f$\bar q=-\mathrm{Ad}_{E^{-1}}^{\mathsf T}\bar e@f$.
          * @see log_right_jacobian_transpose_action
          */
         // clang-format on
-        ARTICULUS_HD static std::pair<Twist6<T>, Twist6<T>> log3_vjp(
+        ARTICULUS_HD static std::pair<Twist6<T>, Twist6<T>> log_vjp(
             const SE3& p, const SE3& q, const Twist6<T>& r_bar)
         {
             const SE3 e = q.inverse() * p;

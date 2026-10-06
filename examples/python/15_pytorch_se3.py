@@ -1,6 +1,6 @@
 """Differentiable SE(3) poses with PyTorch (`articulus.torch`): fit two unknown poses a, b by
 gradient descent so that their composition a @ b matches a target pose, through the
-six-dimensional log3 residual -- end to end with ordinary `loss.backward()`, with no quaternion
+six-dimensional log6 residual -- end to end with ordinary `loss.backward()`, with no quaternion
 ever carrying a gradient (see docs/python.md, "Differentiable SE(3) poses (PyTorch)", and the
 guide's SE(3)-derivative sections). This is Python-only: PyTorch is an optional dependency the
 rest of Articulus does not need, so this example prints a message and exits 0 if it is not
@@ -46,7 +46,7 @@ target = at.SE3.from_value(at.SE3.exp(leaf((args.batch, 6))).compose(at.SE3.exp(
 
 def loss(xi_a, xi_b):
     pose = at.SE3.exp(xi_a).compose(at.SE3.exp(xi_b))
-    return at.log3(pose, target).square().sum()
+    return at.log6(pose, target).square().sum()
 
 
 gradcheck_ok = torch.autograd.gradcheck(loss, (leaf((args.batch, 6)), leaf((args.batch, 6))),
@@ -64,7 +64,7 @@ initial_loss = None
 for _ in range(args.steps):
     optimizer.zero_grad()
     pose = at.SE3.exp(xi_a).compose(at.SE3.exp(xi_b))
-    loss = at.log3(pose, target).square().sum()
+    loss = at.log6(pose, target).square().sum()
     if initial_loss is None:
         initial_loss = float(loss.detach())
     loss.backward()
@@ -73,8 +73,8 @@ final_loss = float(loss.detach())
 
 print(f"fitting loss over {args.steps} Adam steps: {initial_loss:.6g} -> {final_loss:.6g}")
 report.check(final_loss < initial_loss * 1e-8,
-             f"gradient descent through SE3.exp/compose/log3 converges ({initial_loss:.3g} -> {final_loss:.3g})")
-report.small(final_loss, 1e-8, "fitted composition a @ b matches the target pose  [log3 residual^2]")
+             f"gradient descent through SE3.exp/compose/log6 converges ({initial_loss:.3g} -> {final_loss:.3g})")
+report.small(final_loss, 1e-8, "fitted composition a @ b matches the target pose  [log6 residual^2]")
 
 # The fitted pose should also act on points the same way the (otherwise unseen) target does.
 points = torch.tensor(rng.uniform(-1, 1, (args.batch, 3)), dtype=torch.float64)

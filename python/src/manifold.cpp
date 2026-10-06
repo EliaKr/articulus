@@ -117,20 +117,6 @@ namespace articulus_py
                 "xi"_a, "tau_bar"_a, nb::kw_only(), "out"_a = nb::none(),
                 "VJP of se3_exp: (batch, 6), (batch, 6) cotangent -> (batch, 6) cotangent on xi.");
 
-            // ---- logarithm --------------------------------------------------------------------
-            m.def(
-                "se3_log",
-                [](const In2<T>& pose, const nb::object& out) {
-                    const std::size_t n = batch_size(pose, 7, "pose");
-                    auto result = matrix_output<T>(out, n, 6);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist(unpack_pose(pose.data() + 7 * i).log(), result.data + 6 * i);
-                    }
-                    return result.object;
-                },
-                "pose"_a, nb::kw_only(), "out"_a = nb::none(),
-                "Batched SE(3) logarithm: (batch, 7) poses -> (batch, 6) angular-first tangent.");
-
             // ---- composition --------------------------------------------------------------------
             m.def(
                 "se3_compose",
@@ -317,24 +303,32 @@ namespace articulus_py
                 "pose"_a, "cotangent"_a, nb::kw_only(), "out"_a = nb::none(),
                 "Transpose of the adjoint action: (batch, 7), (batch, 6) -> (batch, 6).");
 
-            // ---- logarithmic residual between two poses ----------------------------------------
+            // ---- logarithm: the plain SE(3) logarithm when `other` is omitted, the relative
+            // ---- logarithm log(other^-1 pose) when it is given (log6(p) == log6(p, identity)) --
             m.def(
-                "se3_log3",
-                [](const In2<T>& p, const In2<T>& q, const nb::object& out) {
-                    const std::size_t n = batch_size(p, 7, "p");
-                    require_same_batch(n, q, "q");
+                "se3_log6",
+                [](const In2<T>& pose, const std::optional<In2<T>>& other, const nb::object& out) {
+                    const std::size_t n = batch_size(pose, 7, "pose");
                     auto result = matrix_output<T>(out, n, 6);
-                    for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist(articulus::SE3<T>::log3(
-                                       unpack_pose(p.data() + 7 * i), unpack_pose(q.data() + 7 * i)),
-                            result.data + 6 * i);
+                    if (other) {
+                        require_same_batch(n, *other, "other");
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist(articulus::SE3<T>::log(unpack_pose(pose.data() + 7 * i),
+                                           unpack_pose(other->data() + 7 * i)),
+                                result.data + 6 * i);
+                        }
+                    } else {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist(unpack_pose(pose.data() + 7 * i).log(), result.data + 6 * i);
+                        }
                     }
                     return result.object;
                 },
-                "p"_a, "q"_a, nb::kw_only(), "out"_a = nb::none(),
-                "Logarithmic residual log(q^-1 p): (batch, 7), (batch, 7) -> (batch, 6).");
+                "pose"_a, "other"_a = nb::none(), nb::kw_only(), "out"_a = nb::none(),
+                "The SE(3) logarithm: (batch, 7) -> (batch, 6). With `other`, the relative "
+                "logarithm log(other^-1 pose) instead (log6(p) == log6(p, identity)).");
             m.def(
-                "se3_log3_jvp",
+                "se3_log6_jvp",
                 [](const In2<T>& p, const In2<T>& q, const In2<T>& delta_p, const In2<T>& delta_q,
                     const nb::object& out) {
                     const std::size_t n = batch_size(p, 7, "p");
@@ -343,7 +337,7 @@ namespace articulus_py
                     require_same_batch(n, delta_q, "delta_q");
                     auto result = matrix_output<T>(out, n, 6);
                     for (std::size_t i = 0; i < n; ++i) {
-                        pack_twist(articulus::SE3<T>::log3_jvp(unpack_pose(p.data() + 7 * i),
+                        pack_twist(articulus::SE3<T>::log_jvp(unpack_pose(p.data() + 7 * i),
                                        unpack_pose(q.data() + 7 * i), unpack_twist(delta_p.data() + 6 * i),
                                        unpack_twist(delta_q.data() + 6 * i)),
                             result.data + 6 * i);
@@ -351,9 +345,9 @@ namespace articulus_py
                     return result.object;
                 },
                 "p"_a, "q"_a, "delta_p"_a, "delta_q"_a, nb::kw_only(), "out"_a = nb::none(),
-                "JVP of se3_log3: (batch, 7), (batch, 7), (batch, 6), (batch, 6) -> (batch, 6).");
+                "JVP of se3_log6: (batch, 7), (batch, 7), (batch, 6), (batch, 6) -> (batch, 6).");
             m.def(
-                "se3_log3_vjp",
+                "se3_log6_vjp",
                 [](const In2<T>& p, const In2<T>& q, const In2<T>& r_bar) {
                     const std::size_t n = batch_size(p, 7, "p");
                     require_same_batch(n, q, "q");
@@ -361,7 +355,7 @@ namespace articulus_py
                     auto p_bar = matrix_output<T>(nb::none(), n, 6);
                     auto q_bar = matrix_output<T>(nb::none(), n, 6);
                     for (std::size_t i = 0; i < n; ++i) {
-                        const auto [dp, dq] = articulus::SE3<T>::log3_vjp(unpack_pose(p.data() + 7 * i),
+                        const auto [dp, dq] = articulus::SE3<T>::log_vjp(unpack_pose(p.data() + 7 * i),
                             unpack_pose(q.data() + 7 * i), unpack_twist(r_bar.data() + 6 * i));
                         pack_twist(dp, p_bar.data + 6 * i);
                         pack_twist(dq, q_bar.data + 6 * i);
@@ -369,7 +363,7 @@ namespace articulus_py
                     return nb::make_tuple(p_bar.object, q_bar.object);
                 },
                 "p"_a, "q"_a, "r_bar"_a,
-                "VJP of se3_log3: (batch, 7), (batch, 7), (batch, 6) cotangent -> (p_bar, q_bar), "
+                "VJP of se3_log6: (batch, 7), (batch, 7), (batch, 6) cotangent -> (p_bar, q_bar), "
                 "each (batch, 6).");
         }
 

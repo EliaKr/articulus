@@ -227,10 +227,16 @@ quaternion--translation storage itself carrying a gradient:
   exponential's Jacobian.
 - `SE3::adjoint_transpose`: the transpose of `adjoint`.
 - `SE3::compose_jvp`/`compose_vjp`, `inverse_jvp`/`inverse_vjp`,
-  `act_jvp`/`act_vjp`, and `log3`/`log3_jvp`/`log3_vjp` (the logarithmic
-  residual $\log(Q^{-1}P)$ between two poses): each a short combination of the
-  above, so the only new closed-form math is in the two right-Jacobian
-  functions.
+  `act_jvp`/`act_vjp`, and `log`/`log_jvp`/`log_vjp` (an overload of `log()`
+  taking two poses, the logarithmic residual $\log(Q^{-1}P)$ -- `log(P) ==
+  log(P, identity)`): each a short combination of the above, so the only new
+  closed-form math is in the two right-Jacobian functions.
+
+In C++ this two-pose logarithm is an overload named `log`, like the one-pose
+form (`SO(3)`'s `log3`/`SE(3)`'s `log6` naming convention -- 3 or 6 output
+numbers -- only applies to the Python bindings' function *names*, where
+overloading on argument count isn't available: `articulus.manifold.se3_log6`
+and `articulus.torch.log6` both take an optional second pose).
 
 Every one of these is checked against Pinocchio's `Jexp6`/`Jlog6`, against
 finite differences of the corresponding primal operation, and against the

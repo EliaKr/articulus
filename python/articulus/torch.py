@@ -22,16 +22,18 @@ This means ordinary code
 
     a = f1(x1)          # SE3, from SE3.exp(xi) on some NN output xi
     b = f2(x2)          # SE3
-    r = articulus.torch.log3(a @ b, c)
+    r = articulus.torch.log6(a @ b, c)
     r.square().sum().backward()
 
 propagates six-dimensional Lie-group cotangents end to end, through PyTorch's native
 `loss.backward()`, without ever differentiating the quaternion storage or needing a "pullback".
 
 Only `SE3.exp` (the exponential-coordinate decoder), `.compose`/`@`, `.inverse()`, `.act()` and
-`log3()` are provided; a Gram-Schmidt decoder is not implemented here (it would need its own
-analytic VJP, not yet written in C++). `SE3.from_value` wraps a plain, non-differentiable pose
-(a constant, or a value computed outside this module) for use as an operand.
+`log6()` are provided; a Gram-Schmidt decoder is not implemented here (it would need its own
+analytic VJP, not yet written in C++). `log6(p)` is the plain SE(3) logarithm; `log6(p, other)`
+is the relative logarithm `log(other^-1 p)` (`log6(p) == log6(p, identity)`). `SE3.from_value`
+wraps a plain, non-differentiable pose (a constant, or a value computed outside this module) for
+use as an operand.
 
 Like the rest of Articulus's PyTorch support, `torch` is imported lazily: the rest of the
 package does not need it installed.
@@ -48,7 +50,7 @@ from . import manifold as _manifold
 if TYPE_CHECKING:
     import torch as _torch_module
 
-__all__ = ["SE3", "log3"]
+__all__ = ["SE3", "log6"]
 
 
 def _require_torch() -> "_torch_module":
@@ -200,8 +202,8 @@ class _ActImpl:
         return None, tau_bar, point_bar
 
 
-class _Log3Impl:
-    """log3_ad(pv, pc, qv, qc) -> r: the residual is already an ordinary R^6 vector, so it needs
+class _Log6Impl:
+    """log6_ad(pv, pc, qv, qc) -> r: the residual is already an ordinary R^6 vector, so it needs
     no carrier of its own."""
 
     @staticmethod
@@ -215,14 +217,14 @@ class _Log3Impl:
         ctx.qv_native = qv_native
         ctx.batch_shape = batch_shape
         ctx.dtype = pv.dtype
-        r_native = _manifold.se3_log3(pv_native, qv_native)
+        r_native = _manifold.se3_log6(pv_native, qv_native)
         return _unflatten(torch, r_native, batch_shape, pv.dtype)
 
     @staticmethod
     def backward(ctx, grad_r):
         torch = _require_torch()
         grad_r_native, _ = _flatten(grad_r)
-        dp_native, dq_native = _manifold.se3_log3_vjp(ctx.pv_native, ctx.qv_native, grad_r_native)
+        dp_native, dq_native = _manifold.se3_log6_vjp(ctx.pv_native, ctx.qv_native, grad_r_native)
         dp = _unflatten(torch, dp_native, ctx.batch_shape, ctx.dtype)
         dq = _unflatten(torch, dq_native, ctx.batch_shape, ctx.dtype)
         return None, dp, None, dq
@@ -285,7 +287,12 @@ class SE3:
         return _get_function(torch, _ActImpl).apply(self.value, self.carrier, point)
 
 
-def log3(p: SE3, q: SE3):
-    """The six-dimensional logarithmic residual log(q^-1 p) between two poses."""
+def log6(p: SE3, other: "SE3 | None" = None):
+    """The SE(3) logarithm of p; with `other`, the relative logarithm log(other^-1 p) instead
+    (log6(p) == log6(p, identity)), the six-dimensional residual between two poses."""
     torch = _require_torch()
-    return _get_function(torch, _Log3Impl).apply(p.value, p.carrier, q.value, q.carrier)
+    if other is None:
+        identity_value = torch.zeros_like(p.value)
+        identity_value[..., 0] = 1.0
+        other = SE3.from_value(identity_value)
+    return _get_function(torch, _Log6Impl).apply(p.value, p.carrier, other.value, other.carrier)

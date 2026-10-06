@@ -1277,15 +1277,16 @@ since $g'p'=R\Exp(\delta\omega)(p+\delta p)+t+R\delta v\approx Rp+t+R(\delta p+\
 \end{equation}
 using $\langle h,\delta\omega\times p\rangle=\langle p\times h,\delta\omega\rangle$.
 
-\paragraph{Pose residual.} Define $\operatorname{log3}(P,Q)=\log(Q^{-1}P)$, the six-dimensional
-residual between two pose-valued outputs. Writing $E=Q^{-1}P=\Exp(r)$ and perturbing both poses
-in their own body frames, equations~\eqref{eq:compose-jvp} and~\eqref{eq:inverse-jvp-vjp} applied
-to $E=Q^{-1}P$ give $E$'s own body perturbation,
+\paragraph{Pose residual.} Define $\log(P,Q)=\log(Q^{-1}P)$ (an overload of the one-pose $\log$
+above, taking two poses instead of one -- $\log(P)=\log(P,\mathrm{identity})$), the
+six-dimensional residual between two pose-valued outputs. Writing $E=Q^{-1}P=\Exp(r)$ and
+perturbing both poses in their own body frames, equations~\eqref{eq:compose-jvp}
+and~\eqref{eq:inverse-jvp-vjp} applied to $E=Q^{-1}P$ give $E$'s own body perturbation,
 \begin{equation}
   \delta e=\delta p-\operatorname{Ad}_{E^{-1}}\delta q,
   \qquad
   \delta r=J_r^{\log}(E)\,\delta e,
-  \label{eq:log3-jvp}
+  \label{eq:log-jvp}
 \end{equation}
 the second step because $r=\log E$ (Section~\ref{sec:se3-derivation}). Given a residual cotangent
 $\bar r$,
@@ -1295,8 +1296,10 @@ $\bar r$,
   \bar p=\bar e,
   \qquad
   \bar q=-\operatorname{Ad}_{E^{-1}}\!{}^{\mathsf T}\bar e.
-  \label{eq:log3-vjp}
+  \label{eq:log-vjp}
 \end{equation}
+(The Python bindings, lacking C++-style overloading, name this two-pose form \code{log6} -- see
+docs/python.md.)
 
 Every JVP/VJP pair above, including the adjoint transpose of equation~\eqref{eq:adjoint-transpose},
 is checked against finite differences of the corresponding primal operation and against the

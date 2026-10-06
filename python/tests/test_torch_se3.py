@@ -14,6 +14,16 @@ def leaf(shape, seed):
     return torch.tensor(rng.uniform(-1, 1, shape), dtype=torch.float64, requires_grad=True)
 
 
+def test_log6_without_other_matches_identity():
+    pose = at.SE3.exp(leaf((4, 6), 9))
+    identity_value = torch.zeros(4, 7, dtype=torch.float64)
+    identity_value[:, 0] = 1.0
+    identity = at.SE3.from_value(identity_value)
+
+    np.testing.assert_allclose(
+        at.log6(pose).detach().numpy(), at.log6(pose, identity).detach().numpy(), atol=1e-12)
+
+
 def test_exp_matches_manifold_module():
     xi = leaf((4, 6), 1)
     pose = at.SE3.exp(xi)
@@ -23,7 +33,7 @@ def test_exp_matches_manifold_module():
     assert not pose.value.requires_grad
 
 
-def test_compose_act_log3_match_manifold_module():
+def test_compose_act_log6_match_manifold_module():
     xi_a, xi_b = leaf((4, 6), 2), leaf((4, 6), 3)
     point = leaf((4, 3), 4)
     a, b = at.SE3.exp(xi_a), at.SE3.exp(xi_b)
@@ -42,20 +52,20 @@ def test_compose_act_log3_match_manifold_module():
         atol=1e-9,
     )
 
-    r = at.log3(a, b)
+    r = at.log6(a, b)
     np.testing.assert_allclose(
         r.detach().numpy(),
-        mf.se3_log3(a.value.detach().numpy(), b.value.detach().numpy()),
+        mf.se3_log6(a.value.detach().numpy(), b.value.detach().numpy()),
         atol=1e-9,
     )
 
 
 def test_end_to_end_example_from_the_guide():
-    """a = f1(x1); b = f2(x2); c = f3(x3); r = log3(a @ b, c); r.square().sum().backward()."""
+    """a = f1(x1); b = f2(x2); c = f3(x3); r = log6(a @ b, c); r.square().sum().backward()."""
     xi1, xi2, xi3 = leaf((5, 6), 10), leaf((5, 6), 11), leaf((5, 6), 12)
     a, b, c = at.SE3.exp(xi1), at.SE3.exp(xi2), at.SE3.exp(xi3)
 
-    r = at.log3(a @ b, c)
+    r = at.log6(a @ b, c)
     loss = r.square().sum()
     loss.backward()
 
@@ -65,10 +75,10 @@ def test_end_to_end_example_from_the_guide():
 
 
 @pytest.mark.parametrize("seed", [1, 2, 3])
-def test_gradcheck_exp_compose_log3(seed):
+def test_gradcheck_exp_compose_log6(seed):
     def f(xi1, xi2, xi3):
         a, b, c = at.SE3.exp(xi1), at.SE3.exp(xi2), at.SE3.exp(xi3)
-        return at.log3(a @ b, c)
+        return at.log6(a @ b, c)
 
     args = (leaf((2, 6), seed), leaf((2, 6), seed + 100), leaf((2, 6), seed + 200))
     assert torch.autograd.gradcheck(f, args, eps=1e-6, atol=1e-4)
@@ -87,7 +97,7 @@ def test_gradcheck_inverse():
     identity = at.SE3.from_value(identity_value)
 
     def f(xi):
-        return at.log3(at.SE3.exp(xi).inverse(), identity)
+        return at.log6(at.SE3.exp(xi).inverse(), identity)
 
     assert torch.autograd.gradcheck(f, (leaf((3, 6), 22),), eps=1e-6, atol=1e-4)
 
@@ -98,7 +108,7 @@ def test_from_value_constant_gets_no_gradient():
     constant = at.SE3.from_value(value)
     moving = at.SE3.exp(leaf((3, 6), 23))
 
-    r = at.log3(moving, constant)
+    r = at.log6(moving, constant)
     r.square().sum().backward()
     assert constant.carrier.grad is None  # not a leaf requiring grad: nothing to accumulate into
 

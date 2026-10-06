@@ -32,10 +32,21 @@ def test_exp_log_roundtrip(dtype):
     xi = random_xi(rng, 6).astype(dtype)
     pose = mf.se3_exp(xi)
     assert pose.dtype == dtype
-    xi2 = mf.se3_log(pose)
+    xi2 = mf.se3_log6(pose)
     pose2 = mf.se3_exp(xi2)
     tol = 1e-5 if dtype == np.float32 else 1e-9
     np.testing.assert_allclose(pose, pose2, atol=tol, rtol=tol)
+
+
+def test_log6_with_and_without_other_agree():
+    rng = np.random.default_rng(11)
+    n = 5
+    pose = random_pose(rng, n)
+    identity = np.zeros((n, 7))
+    identity[:, 0] = 1.0
+
+    # log6(p) == log6(p, identity).
+    np.testing.assert_allclose(mf.se3_log6(pose), mf.se3_log6(pose, identity), atol=1e-12)
 
 
 def test_exp_jvp_matches_finite_difference():
@@ -48,7 +59,7 @@ def test_exp_jvp_matches_finite_difference():
     eps = 1e-6
     p1 = mf.se3_exp(xi)
     p2 = mf.se3_exp(xi + eps * direction)
-    finite_difference = mf.se3_log3(p2, p1) / eps
+    finite_difference = mf.se3_log6(p2, p1) / eps
     np.testing.assert_allclose(tau, finite_difference, atol=2e-4, rtol=2e-4)
 
 
@@ -124,7 +135,7 @@ def test_act_matches_matrix_and_adjoint():
     np.testing.assert_allclose(lhs, rhs, atol=1e-9)
 
 
-def test_log3_jvp_vjp_are_adjoint():
+def test_log6_jvp_vjp_are_adjoint():
     rng = np.random.default_rng(7)
     n = 5
     p = random_pose(rng, n)
@@ -133,14 +144,14 @@ def test_log3_jvp_vjp_are_adjoint():
     delta_q = random_twist(rng, n)
     cotangent = random_twist(rng, n)
 
-    dr = mf.se3_log3_jvp(p, q, delta_p, delta_q)
-    p_bar, q_bar = mf.se3_log3_vjp(p, q, cotangent)
+    dr = mf.se3_log6_jvp(p, q, delta_p, delta_q)
+    p_bar, q_bar = mf.se3_log6_vjp(p, q, cotangent)
     lhs = dot(cotangent, dr)
     rhs = dot(p_bar, delta_p) + dot(q_bar, delta_q)
     np.testing.assert_allclose(lhs, rhs, atol=1e-9)
 
-    # log3(p, p) is the zero residual.
-    np.testing.assert_allclose(mf.se3_log3(p, p), np.zeros((n, 6)), atol=1e-9)
+    # log6(p, p) is the zero residual.
+    np.testing.assert_allclose(mf.se3_log6(p, p), np.zeros((n, 6)), atol=1e-9)
 
 
 def test_adjoint_matches_compose_with_identity_translation():
