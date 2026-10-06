@@ -1,9 +1,11 @@
 """articulus.torch -- differentiable SE(3) poses for PyTorch.
 
-CPU-only, built on `articulus.manifold`'s batched primal operations and their analytic,
-matrix-free JVPs/VJPs (see `include/articulus/manifold/se3.hpp` and the guide's "Derivation of
-the SE(3) exponential and its Jacobians" / "Differentiating composition, inversion, point
-action, and pose residuals" sections).
+The `SE3`/`SO3`/`SE2` manifold types are CPU-only, built on `articulus.manifold`'s batched
+primal operations and their analytic, matrix-free JVPs/VJPs (see
+`include/articulus/manifold/se3.hpp` and the guide's "Derivation of the SE(3) exponential and
+its Jacobians" / "Differentiating composition, inversion, point action, and pose residuals"
+sections). `aba`/`rnea`/`mass_matvec`/`inverse_mass_matvec` are not: each also has a CUDA path
+(see their own paragraph below and `docs/python.md`'s "Differentiable dynamics (PyTorch)").
 
 The central design question for a pose-valued PyTorch layer is: a pose's persistent storage
 `(quaternion, translation) in R^7` and its intrinsic local perturbation `R^6` have different
@@ -46,6 +48,17 @@ velocity one). `Configuration` is the carrier-aware `q`: it knows each body's jo
 for all of them) -- callers never slice `q` by hand. For a model with no `se3`/`so3`/`se2` joint
 at all, a plain `(batch, nq)` tensor works directly in place of a `Configuration`.
 
+Each of the four dynamics ops also has a CUDA path: pass CUDA tensors for `q`/`v`/`tau`/etc. and
+the call stays entirely device-resident (no host round trip at all) and is enqueued on PyTorch's
+own current CUDA stream (`torch.cuda.current_stream()`), the same correctness contract any other
+custom CUDA PyTorch op follows -- it is only correctly ordered against work on *that* stream, so
+crossing streams without synchronizing first is the caller's responsibility, same as anywhere
+else in CUDA. The CUDA path does not support `Configuration`/manifold joints (`se3`/`so3`/`se2`)
+-- there is no CUDA implementation of the manifold math above, so a CUDA `q` for a model that
+needs one raises `NotImplementedError` rather than silently paying a hidden host round trip just
+for the manifold blocks; use the CPU path for those models. `threads` (CPU worker threads) and
+`threads_per_block` (CUDA, `0` = occupancy-based) each only affect their own backend.
+
 Like the rest of Articulus's PyTorch support, `torch` is imported lazily: the rest of the
 package does not need it installed.
 """
@@ -58,6 +71,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from . import batch as _batch
+from . import cuda as _cuda
 from . import manifold as _manifold
 
 if TYPE_CHECKING:
@@ -92,10 +106,27 @@ def _check_tensor(torch, tensor: Any, name: str, last_dim: int) -> None:
     if not isinstance(tensor, torch.Tensor):
         raise TypeError(f"{name} must be a torch.Tensor; got {type(tensor).__name__}")
     if tensor.device.type != "cpu":
-        raise ValueError(f"{name} must be a CPU tensor (articulus.torch is CPU-only)")
+        raise ValueError(f"{name} must be a CPU tensor here (the SE3/SO3/SE2 manifold ops are "
+                         f"CPU-only; for aba/rnea/mass_matvec/inverse_mass_matvec, either pass "
+                         f"CUDA tensors for every argument to use the CUDA path, or CPU tensors "
+                         f"for all of them)")
     _native_dtype(torch, tensor.dtype)
     if tensor.ndim == 0 or tensor.shape[-1] != last_dim:
         raise ValueError(f"{name} must have last dimension {last_dim}; got shape {tuple(tensor.shape)}")
+
+
+def _check_cuda_tensor(torch, tensor: Any, name: str, last_dim: int) -> None:
+    """The CUDA counterpart of `_check_tensor`, for the four dynamics ops' CUDA path only -- the
+    manifold ops (SE3/SO3/SE2) have no CUDA implementation and keep `_check_tensor`'s CPU-only
+    check."""
+    if not isinstance(tensor, torch.Tensor):
+        raise TypeError(f"{name} must be a torch.Tensor; got {type(tensor).__name__}")
+    if not tensor.is_cuda:
+        raise ValueError(f"{name} must be a CUDA tensor")
+    _native_dtype(torch, tensor.dtype)
+    if tensor.ndim != 2 or tensor.shape[-1] != last_dim:
+        raise ValueError(
+            f"{name} must have shape (batch, {last_dim}); got shape {tuple(tensor.shape)}")
 
 
 def _flatten(tensor) -> tuple[np.ndarray, tuple[int, ...]]:
@@ -824,6 +855,48 @@ def _workspace(model: Any, batch_size: int, threads: int):
     return workspace
 
 
+# The CUDA counterpart of _WORKSPACE_CACHE/_workspace: same shape (a plain dict, cleared eagerly
+# via atexit, looked up fresh inside every _Cuda*Impl.forward rather than closed over at class-
+# definition time) to avoid repeating the nanobind refcount-leak hazard this exact caching
+# pattern already hit once at script scope (see examples/python/16_pytorch_policy_training.py's
+# main()-wrapping fix). Keyed by device index too, in addition to the CPU key's (model,
+# batch_size, threads): a `cu.Batch` is built against one CUDA device and must not be reused
+# across devices.
+_CUDA_WORKSPACE_CACHE: dict[tuple[int, int, int, int], tuple[Any, Any, Any]] = {}
+
+
+def _clear_cuda_workspace_cache() -> None:
+    import gc
+    _CUDA_WORKSPACE_CACHE.clear()
+    gc.collect()
+
+
+atexit.register(_clear_cuda_workspace_cache)
+
+
+def _cuda_workspace(model: Any, batch_size: int, threads_per_block: int, device_index: int):
+    key = (id(model), batch_size, threads_per_block, device_index)
+    cached = _CUDA_WORKSPACE_CACHE.get(key)
+    if cached is not None and cached[0] is model:
+        return cached[1], cached[2]
+    torch = _require_torch()
+    device_model_type = _cuda.DeviceModel32 if _is_float32(model) else _cuda.DeviceModel
+    batch_type = _cuda.Batch32 if _is_float32(model) else _cuda.Batch
+    # DeviceModel/Batch each record whatever CUDA's "current device" is at construction time
+    # (PyDeviceModel's own device_id, in python/src/cuda.cpp) and allocate there; torch.cuda.device
+    # makes that `device_index`, so a cache entry for device N actually lives on device N even on
+    # a multi-GPU box, regardless of what the caller's ambient current device happened to be.
+    with torch.cuda.device(device_index):
+        device_model = device_model_type(model)
+        cuda_batch = batch_type(device_model, model, batch_size, threads_per_block)
+    _CUDA_WORKSPACE_CACHE[key] = (model, device_model, cuda_batch)
+    return device_model, cuda_batch
+
+
+def _current_stream_handle(torch, device_index: int) -> int:
+    return torch.cuda.current_stream(device_index).cuda_stream
+
+
 def _to_native_batch_last(tensor) -> np.ndarray:
     """(batch, dims) torch -> (dims, batch) numpy, articulus.batch's own native layout."""
     if tensor.ndim != 2:
@@ -949,6 +1022,49 @@ def _resolve_q(model: Any, q: Any) -> tuple[Any, Any]:
     return q, q
 
 
+def _resolve_q_cpu_or_raise(model: Any, q: Any) -> tuple[Any, Any]:
+    """`_resolve_q`, but with a clear `NotImplementedError` (instead of `_check_tensor`'s generic
+    CPU-only message) when `q` is a `Configuration` that assembled to CUDA tensors -- used by the
+    four dynamics ops' CPU branch, which only ever runs for a CPU-destined `q`."""
+    q_value, q_carrier = _resolve_q(model, q)
+    if q_value.is_cuda:
+        raise NotImplementedError(
+            "CUDA dynamics do not support Configuration (se3/so3/se2 joints) yet -- "
+            "articulus.torch has no CUDA manifold math (see the module docstring). Use the CPU "
+            "path instead.")
+    return q_value, q_carrier
+
+
+def _use_cuda_dynamics(model: Any, q: Any) -> bool:
+    """Whether `aba`/`rnea`/`mass_matvec`/`inverse_mass_matvec` should dispatch `q` (and its
+    companion tensors) to the CUDA path: `q` is a plain CUDA tensor, never a `Configuration`
+    (CUDA has no manifold-joint support yet -- `_resolve_q_cpu_or_raise` raises for that case on
+    the CPU branch instead, once `q`'s blocks are actually assembled and their device is known).
+    Raises `NotImplementedError` up front if `q` is already a plain CUDA tensor for a model that
+    needs a `Configuration` (so3/se2/se3 joint), since there is no later assemble() step that
+    would otherwise catch it."""
+    use_cuda = not isinstance(q, Configuration) and getattr(q, "is_cuda", False)
+    if use_cuda and _requires_configuration(model):
+        raise NotImplementedError(
+            "this model has an so3/se2/se3 joint; the CUDA path does not support it yet "
+            "(articulus.torch has no CUDA manifold math -- see the module docstring). Use the "
+            "CPU path instead.")
+    return use_cuda
+
+
+def _check_cuda_companions(torch, q: Any, *tensors_and_names: tuple[Any, str], nv: int) -> None:
+    """Shape/device checks shared by every dynamics op's CUDA branch: `q` and every
+    `(tensor, name)` in `tensors_and_names` must each be a (batch, nv) CUDA tensor on the same
+    device as `q` (`model.nq == model.nv` whenever the CUDA path applies at all -- it only
+    dispatches for a model with no `se3`/`so3`/`se2` joint, exactly the models `_resolve_q`'s own
+    CPU plain-tensor branch already checks against `model.nv`, not `model.nq`)."""
+    _check_cuda_tensor(torch, q, "q", nv)
+    for tensor, name in tensors_and_names:
+        _check_cuda_tensor(torch, tensor, name, nv)
+        if tensor.device != q.device:
+            raise ValueError(f"q and {name} must be on the same CUDA device")
+
+
 class _AbaImpl:
     """q is (value, carrier): value is this model's full ambient q (plain data, used for the
     native call); carrier is the full tangent-shaped q whose gradient -- aba_vjp's own q_bar,
@@ -983,12 +1099,52 @@ class _AbaImpl:
         )
 
 
-def aba(model: Any, q: Any, v: Any, tau: Any, *, threads: int = 1):
+class _CudaAbaImpl:
+    """The CUDA counterpart of _AbaImpl: q/v/tau are plain CUDA (batch, nv) tensors (no
+    Configuration -- the manifold ops have no CUDA implementation). Nothing here keeps the
+    cached cu.Batch's own device buffers alive across forward/backward by relying on them still
+    holding forward's values: q/v/tau are saved and re-uploaded in backward, because the cached
+    batch is shared scratch another forward() call may have overwritten by the time backward()
+    runs (e.g. several graphs kept alive before any of them call .backward())."""
+
+    @staticmethod
+    def forward(ctx, q, v, tau, model, threads_per_block):
+        torch = _require_torch()
+        _check_cuda_tensor(torch, v, "v", model.nv)
+        _check_cuda_tensor(torch, tau, "tau", model.nv)
+        device_index = q.device.index
+        ctx.device_index = device_index
+        ctx.device_model, ctx.cuda_batch = _cuda_workspace(
+            model, v.shape[0], threads_per_block, device_index)
+        stream = _current_stream_handle(torch, device_index)
+        q_c, v_c, tau_c = q.contiguous(), v.contiguous(), tau.contiguous()
+        ctx.save_for_backward(q_c, v_c, tau_c)
+        ctx.cuda_batch.upload_cuda(q=q_c, v=v_c, tau=tau_c, stream=stream)
+        return _cuda.aba_cuda(ctx.cuda_batch, stream=stream)
+
+    @staticmethod
+    def backward(ctx, grad_a):
+        torch = _require_torch()
+        q_c, v_c, tau_c = ctx.saved_tensors
+        stream = _current_stream_handle(torch, ctx.device_index)
+        ctx.cuda_batch.upload_cuda(q=q_c, v=v_c, tau=tau_c, stream=stream)
+        ctx.cuda_batch.upload_cotangents_cuda(a_bar=grad_a.contiguous(), stream=stream)
+        _, tau_bar, q_bar, v_bar = _cuda.aba_vjp_cuda(ctx.cuda_batch, stream=stream)
+        return q_bar, v_bar, tau_bar, None, None
+
+
+def aba(model: Any, q: Any, v: Any, tau: Any, *, threads: int = 1, threads_per_block: int = 0):
     """Forward dynamics: (q, v, tau) -> a. `q` is a `Configuration`, or a plain `(batch, nv)`
-    tensor if `model` has no `so3`/`se2`/`se3` joint."""
+    tensor if `model` has no `so3`/`se2`/`se3` joint. `threads` (CPU worker threads) and
+    `threads_per_block` (CUDA, 0 = occupancy-based) only apply to their own backend; a CUDA `q`
+    dispatches to the CUDA path (plain tensors only -- CUDA has no Configuration/manifold
+    support yet, see the module docstring), a CPU `q`/`Configuration` to the CPU path."""
     torch = _require_torch()
-    q_value, q_carrier = _resolve_q(model, q)
-    return _get_function(torch, _AbaImpl).apply(q_value, q_carrier, v, tau, model, threads)
+    if not _use_cuda_dynamics(model, q):
+        q_value, q_carrier = _resolve_q_cpu_or_raise(model, q)
+        return _get_function(torch, _AbaImpl).apply(q_value, q_carrier, v, tau, model, threads)
+    _check_cuda_companions(torch, q, (v, "v"), (tau, "tau"), nv=model.nv)
+    return _get_function(torch, _CudaAbaImpl).apply(q, v, tau, model, threads_per_block)
 
 
 class _RneaImpl:
@@ -1021,12 +1177,45 @@ class _RneaImpl:
         )
 
 
-def rnea(model: Any, q: Any, v: Any, a: Any, *, threads: int = 1):
+class _CudaRneaImpl:
+    """The CUDA counterpart of _RneaImpl; see _CudaAbaImpl for why q/v/a are saved and
+    re-uploaded in backward rather than trusting the cached batch's own buffers."""
+
+    @staticmethod
+    def forward(ctx, q, v, a, model, threads_per_block):
+        torch = _require_torch()
+        _check_cuda_tensor(torch, v, "v", model.nv)
+        _check_cuda_tensor(torch, a, "a", model.nv)
+        device_index = q.device.index
+        ctx.device_index = device_index
+        ctx.device_model, ctx.cuda_batch = _cuda_workspace(
+            model, v.shape[0], threads_per_block, device_index)
+        stream = _current_stream_handle(torch, device_index)
+        q_c, v_c, a_c = q.contiguous(), v.contiguous(), a.contiguous()
+        ctx.save_for_backward(q_c, v_c, a_c)
+        ctx.cuda_batch.upload_cuda(q=q_c, v=v_c, a=a_c, stream=stream)
+        return _cuda.rnea_cuda(ctx.cuda_batch, stream=stream)
+
+    @staticmethod
+    def backward(ctx, grad_tau):
+        torch = _require_torch()
+        q_c, v_c, a_c = ctx.saved_tensors
+        stream = _current_stream_handle(torch, ctx.device_index)
+        ctx.cuda_batch.upload_cuda(q=q_c, v=v_c, a=a_c, stream=stream)
+        ctx.cuda_batch.upload_cotangents_cuda(tau_bar=grad_tau.contiguous(), stream=stream)
+        _, q_bar, v_bar, a_bar = _cuda.rnea_vjp_cuda(ctx.cuda_batch, stream=stream)
+        return q_bar, v_bar, a_bar, None, None
+
+
+def rnea(model: Any, q: Any, v: Any, a: Any, *, threads: int = 1, threads_per_block: int = 0):
     """Inverse dynamics: (q, v, a) -> tau. `q` is a `Configuration`, or a plain `(batch, nv)`
-    tensor if `model` has no `so3`/`se2`/`se3` joint."""
+    tensor if `model` has no `so3`/`se2`/`se3` joint. `threads`/`threads_per_block`: see `aba`."""
     torch = _require_torch()
-    q_value, q_carrier = _resolve_q(model, q)
-    return _get_function(torch, _RneaImpl).apply(q_value, q_carrier, v, a, model, threads)
+    if not _use_cuda_dynamics(model, q):
+        q_value, q_carrier = _resolve_q_cpu_or_raise(model, q)
+        return _get_function(torch, _RneaImpl).apply(q_value, q_carrier, v, a, model, threads)
+    _check_cuda_companions(torch, q, (v, "v"), (a, "a"), nv=model.nv)
+    return _get_function(torch, _CudaRneaImpl).apply(q, v, a, model, threads_per_block)
 
 
 class _MassMatvecImpl:
@@ -1056,12 +1245,47 @@ class _MassMatvecImpl:
         )
 
 
-def mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 1):
+class _CudaMassMatvecImpl:
+    """The CUDA counterpart of _MassMatvecImpl; see _CudaAbaImpl for why q/x are saved and
+    re-uploaded in backward."""
+
+    @staticmethod
+    def forward(ctx, q, x, model, threads_per_block):
+        torch = _require_torch()
+        _check_cuda_tensor(torch, x, "x", model.nv)
+        device_index = q.device.index
+        ctx.device_index = device_index
+        ctx.device_model, ctx.cuda_batch = _cuda_workspace(
+            model, x.shape[0], threads_per_block, device_index)
+        stream = _current_stream_handle(torch, device_index)
+        q_c, x_c = q.contiguous(), x.contiguous()
+        ctx.save_for_backward(q_c, x_c)
+        ctx.cuda_batch.upload_cuda(q=q_c, stream=stream)
+        ctx.cuda_batch.upload_tangents_cuda(da=x_c, stream=stream)
+        return _cuda.crba_mvp_cuda(ctx.cuda_batch, stream=stream)
+
+    @staticmethod
+    def backward(ctx, grad_y):
+        torch = _require_torch()
+        q_c, x_c = ctx.saved_tensors
+        stream = _current_stream_handle(torch, ctx.device_index)
+        ctx.cuda_batch.upload_cuda(q=q_c, stream=stream)
+        ctx.cuda_batch.upload_tangents_cuda(da=x_c, stream=stream)
+        ctx.cuda_batch.upload_cotangents_cuda(y_bar=grad_y.contiguous(), stream=stream)
+        _, q_bar, x_bar = _cuda.crba_mvp_vjp_cuda(ctx.cuda_batch, stream=stream)
+        return q_bar, x_bar, None, None
+
+
+def mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 1, threads_per_block: int = 0):
     """M(q) @ x, differentiable in both q and x. `q` is a `Configuration`, or a plain
-    `(batch, nv)` tensor if `model` has no `so3`/`se2`/`se3` joint."""
+    `(batch, nv)` tensor if `model` has no `so3`/`se2`/`se3` joint. `threads`/`threads_per_block`:
+    see `aba`."""
     torch = _require_torch()
-    q_value, q_carrier = _resolve_q(model, q)
-    return _get_function(torch, _MassMatvecImpl).apply(q_value, q_carrier, x, model, threads)
+    if not _use_cuda_dynamics(model, q):
+        q_value, q_carrier = _resolve_q_cpu_or_raise(model, q)
+        return _get_function(torch, _MassMatvecImpl).apply(q_value, q_carrier, x, model, threads)
+    _check_cuda_companions(torch, q, (x, "x"), nv=model.nv)
+    return _get_function(torch, _CudaMassMatvecImpl).apply(q, x, model, threads_per_block)
 
 
 class _InverseMassMatvecImpl:
@@ -1090,9 +1314,46 @@ class _InverseMassMatvecImpl:
         )
 
 
-def inverse_mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 1):
+class _CudaInverseMassMatvecImpl:
+    """The CUDA counterpart of _InverseMassMatvecImpl; see _CudaAbaImpl for why q/x are saved and
+    re-uploaded in backward."""
+
+    @staticmethod
+    def forward(ctx, q, x, model, threads_per_block):
+        torch = _require_torch()
+        _check_cuda_tensor(torch, x, "x", model.nv)
+        device_index = q.device.index
+        ctx.device_index = device_index
+        ctx.device_model, ctx.cuda_batch = _cuda_workspace(
+            model, x.shape[0], threads_per_block, device_index)
+        stream = _current_stream_handle(torch, device_index)
+        q_c, x_c = q.contiguous(), x.contiguous()
+        ctx.save_for_backward(q_c, x_c)
+        ctx.cuda_batch.upload_cuda(q=q_c, stream=stream)
+        ctx.cuda_batch.upload_tangents_cuda(dtau=x_c, stream=stream)
+        return _cuda.crba_jvp_cuda(ctx.cuda_batch, stream=stream)
+
+    @staticmethod
+    def backward(ctx, grad_z):
+        torch = _require_torch()
+        q_c, x_c = ctx.saved_tensors
+        stream = _current_stream_handle(torch, ctx.device_index)
+        ctx.cuda_batch.upload_cuda(q=q_c, stream=stream)
+        ctx.cuda_batch.upload_tangents_cuda(dtau=x_c, stream=stream)
+        ctx.cuda_batch.upload_cotangents_cuda(y_bar=grad_z.contiguous(), stream=stream)
+        _, q_bar, x_bar = _cuda.crba_vjp_cuda(ctx.cuda_batch, stream=stream)
+        return q_bar, x_bar, None, None
+
+
+def inverse_mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 1,
+                        threads_per_block: int = 0):
     """M(q)^-1 @ x, differentiable in both q and x. `q` is a `Configuration`, or a plain
-    `(batch, nv)` tensor if `model` has no `so3`/`se2`/`se3` joint."""
+    `(batch, nv)` tensor if `model` has no `so3`/`se2`/`se3` joint. `threads`/`threads_per_block`:
+    see `aba`."""
     torch = _require_torch()
-    q_value, q_carrier = _resolve_q(model, q)
-    return _get_function(torch, _InverseMassMatvecImpl).apply(q_value, q_carrier, x, model, threads)
+    if not _use_cuda_dynamics(model, q):
+        q_value, q_carrier = _resolve_q_cpu_or_raise(model, q)
+        return _get_function(torch, _InverseMassMatvecImpl).apply(
+            q_value, q_carrier, x, model, threads)
+    _check_cuda_companions(torch, q, (x, "x"), nv=model.nv)
+    return _get_function(torch, _CudaInverseMassMatvecImpl).apply(q, x, model, threads_per_block)

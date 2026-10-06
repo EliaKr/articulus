@@ -5,3 +5,4 @@
 // clang-format on
 
 #include <articulus/batch/cuda/batch.hpp>
+#include <articulus/batch/cuda/layout.hpp>

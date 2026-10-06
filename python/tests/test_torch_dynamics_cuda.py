@@ -1,0 +1,171 @@
+import numpy as np
+import pytest
+
+import articulus as arti
+
+torch = pytest.importorskip("torch")
+import articulus.torch as at  # noqa: E402
+
+cu = arti.cuda
+pytestmark = pytest.mark.skipif(
+    cu is None or not cu.is_available() or not torch.cuda.is_available(),
+    reason="no CUDA build or device available (for articulus, or for PyTorch)")
+
+# "No host round trip" is a property of the implementation (every value stays device-resident,
+# verifiable by code review or an nsys trace of python/src/cuda.cpp's "_cuda"-suffixed bindings),
+# not something a unit test can assert directly -- what these tests check is correctness: the
+# CUDA path agrees with the CPU path, its gradient is right, and it is correctly ordered against
+# a caller's own CUDA stream.
+
+
+def fixed_base_model(count=3):
+    model = arti.Model()
+    model.add_root()
+    inertia = arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02)
+    placement = np.eye(4)
+    placement[:3, 3] = [0.1, 0.0, 0.1]
+    for i in range(count):
+        axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
+        parent = 0 if i == 0 else model.num_bodies - 1
+        model.add_body(f"link{i}", parent, arti.Joint.revolute(axis), placement, inertia)
+    return model
+
+
+def floating_base_model():
+    model = arti.Model()
+    model.add_free_floating_base(
+        "base", arti.Inertia(2.0, np.array([0.05, 0, 0]), np.eye(3) * 0.02))
+    return model
+
+
+def leaf_cuda(shape, seed):
+    rng = np.random.default_rng(seed)
+    return torch.tensor(rng.uniform(-1, 1, shape), dtype=torch.float64, device="cuda",
+                        requires_grad=True)
+
+
+def leaf_cpu(shape, seed):
+    rng = np.random.default_rng(seed)
+    return torch.tensor(rng.uniform(-1, 1, shape), dtype=torch.float64)
+
+
+# ---- parity with the CPU path -------------------------------------------------------------------
+
+
+def test_aba_cuda_matches_cpu():
+    model = fixed_base_model()
+    n = 6
+    q, v, tau = leaf_cpu((n, model.nv), 1), leaf_cpu((n, model.nv), 2), leaf_cpu((n, model.nv), 3)
+    a_cpu = at.aba(model, q, v, tau)
+    a_cuda = at.aba(model, q.cuda(), v.cuda(), tau.cuda())
+    assert a_cuda.is_cuda
+    np.testing.assert_allclose(a_cuda.cpu().numpy(), a_cpu.numpy(), atol=1e-9)
+
+
+def test_rnea_cuda_matches_cpu():
+    model = fixed_base_model()
+    n = 6
+    q, v, a = leaf_cpu((n, model.nv), 4), leaf_cpu((n, model.nv), 5), leaf_cpu((n, model.nv), 6)
+    tau_cpu = at.rnea(model, q, v, a)
+    tau_cuda = at.rnea(model, q.cuda(), v.cuda(), a.cuda())
+    assert tau_cuda.is_cuda
+    np.testing.assert_allclose(tau_cuda.cpu().numpy(), tau_cpu.numpy(), atol=1e-9)
+
+
+def test_mass_matvec_cuda_matches_cpu():
+    model = fixed_base_model()
+    n = 6
+    q, x = leaf_cpu((n, model.nv), 7), leaf_cpu((n, model.nv), 8)
+    y_cpu = at.mass_matvec(model, q, x)
+    y_cuda = at.mass_matvec(model, q.cuda(), x.cuda())
+    assert y_cuda.is_cuda
+    np.testing.assert_allclose(y_cuda.cpu().numpy(), y_cpu.numpy(), atol=1e-9)
+
+
+def test_inverse_mass_matvec_cuda_matches_cpu():
+    model = fixed_base_model()
+    n = 6
+    q, x = leaf_cpu((n, model.nv), 9), leaf_cpu((n, model.nv), 10)
+    z_cpu = at.inverse_mass_matvec(model, q, x)
+    z_cuda = at.inverse_mass_matvec(model, q.cuda(), x.cuda())
+    assert z_cuda.is_cuda
+    np.testing.assert_allclose(z_cuda.cpu().numpy(), z_cpu.numpy(), atol=1e-9)
+
+
+# ---- gradcheck: loss.backward() matches a finite difference, on CUDA tensors -------------------
+
+
+def test_gradcheck_aba_cuda():
+    model = fixed_base_model()
+    n = 3
+    args = (leaf_cuda((n, model.nv), 11), leaf_cuda((n, model.nv), 12), leaf_cuda((n, model.nv), 13))
+    assert torch.autograd.gradcheck(lambda q, v, tau: at.aba(model, q, v, tau), args,
+                                    eps=1e-6, atol=1e-4)
+
+
+def test_gradcheck_rnea_cuda():
+    model = fixed_base_model()
+    n = 3
+    args = (leaf_cuda((n, model.nv), 14), leaf_cuda((n, model.nv), 15), leaf_cuda((n, model.nv), 16))
+    assert torch.autograd.gradcheck(lambda q, v, a: at.rnea(model, q, v, a), args,
+                                    eps=1e-6, atol=1e-4)
+
+
+def test_gradcheck_mass_matvec_cuda():
+    model = fixed_base_model()
+    n = 3
+    args = (leaf_cuda((n, model.nv), 17), leaf_cuda((n, model.nv), 18))
+    assert torch.autograd.gradcheck(lambda q, x: at.mass_matvec(model, q, x), args,
+                                    eps=1e-6, atol=1e-4)
+
+
+def test_gradcheck_inverse_mass_matvec_cuda():
+    model = fixed_base_model()
+    n = 3
+    args = (leaf_cuda((n, model.nv), 19), leaf_cuda((n, model.nv), 20))
+    assert torch.autograd.gradcheck(lambda q, x: at.inverse_mass_matvec(model, q, x), args,
+                                    eps=1e-6, atol=1e-4)
+
+
+# ---- stream correctness: a fresh, non-default stream, never synchronized explicitly ------------
+
+
+def test_aba_cuda_on_a_non_default_stream():
+    """The whole point of threading a stream through: as long as every consumer (including this
+    test's own .cpu() read) stays on the same stream the producer used, no explicit synchronize()
+    is needed -- stream order alone is enough. Crossing streams without synchronizing is a
+    separate, well-known CUDA hazard this is not testing."""
+    model = fixed_base_model()
+    n = 9
+    q, v, tau = leaf_cpu((n, model.nv), 21), leaf_cpu((n, model.nv), 22), leaf_cpu((n, model.nv), 23)
+    expected = at.aba(model, q, v, tau).numpy()
+
+    side_stream = torch.cuda.Stream()
+    with torch.cuda.stream(side_stream):
+        got = at.aba(model, q.cuda(), v.cuda(), tau.cuda()).cpu().numpy()
+    np.testing.assert_allclose(got, expected, atol=1e-9)
+
+
+# ---- dispatch / error behavior ------------------------------------------------------------------
+
+
+def test_aba_cuda_raises_for_a_manifold_model():
+    model = floating_base_model()
+    n = 2
+    q = torch.zeros(n, model.nv, device="cuda", dtype=torch.float64)
+    v = torch.zeros(n, model.nv, device="cuda", dtype=torch.float64)
+    tau = torch.zeros(n, model.nv, device="cuda", dtype=torch.float64)
+    with pytest.raises(NotImplementedError, match="so3/se2/se3"):
+        at.aba(model, q, v, tau)
+
+
+def test_aba_cuda_rejects_a_cpu_companion_tensor():
+    """Once `q` is CUDA, every companion tensor must be too -- a stray CPU tensor (e.g. `v`
+    never moved to the GPU) is rejected rather than silently triggering a host round trip."""
+    model = fixed_base_model()
+    n = 2
+    q = torch.zeros(n, model.nv, device="cuda", dtype=torch.float64)
+    v = torch.zeros(n, model.nv, dtype=torch.float64)   # CPU, not CUDA
+    tau = torch.zeros(n, model.nv, device="cuda", dtype=torch.float64)
+    with pytest.raises(ValueError, match="CUDA tensor"):
+        at.aba(model, q, v, tau)

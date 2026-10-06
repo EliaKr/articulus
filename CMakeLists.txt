@@ -286,6 +286,7 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/jacobian_time_derivative.cu
         src/cuda/jvp.cu
         src/cuda/kinematics.cu
+        src/cuda/layout.cu
         src/cuda/rnea.cu
         src/cuda/vjp.cu
     )

@@ -1,7 +1,7 @@
 # Examples
 
 Fourteen guided examples, each in C++ (`cpp/`) and Python (`python/`) with the same structure and the same numbers,
-plus two Python-only examples (15, 16, PyTorch):
+plus three Python-only examples (15, 16, 17, PyTorch):
 
 | # | Example | Topic |
 |---|---|---|
@@ -21,6 +21,7 @@ plus two Python-only examples (15, 16, PyTorch):
 | 14 | `cotangents_vjp` | backpropagating a loss gradient through the dynamics (`rnea_vjp`/`aba_vjp`/`crba_mvp_vjp`/`crba_vjp`) |
 | 15 | `pytorch_se3` (Python only) | fitting SE(3) poses, then `aba`/`rnea` through a mixed SE3/SO3/SE2/revolute `Configuration`, with PyTorch (`articulus.torch`) gradients flowing through `loss.backward()` |
 | 16 | `pytorch_policy_training` (Python only) | training a small MLP policy through an unrolled `aba`/`rnea` rollout with `torch.optim.Adam`: `aba`/`rnea` as one differentiable layer inside a longer training loop |
+| 17 | `pytorch_cuda_dynamics` (Python only) | the CUDA path of `at.aba`/`at.rnea`: identical call signature, entirely device-resident, checked against the CPU path, `torch.autograd.gradcheck`ed on CUDA tensors, and timed per robot at a large batch size |
 
 Every example runs headless, checks its own results (non-zero exit on failure) and, where it makes sense, takes
 `--viewer`. How to build and run them, the common options and the design notes are in

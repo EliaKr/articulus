@@ -21,13 +21,36 @@ namespace articulus_py
 
         void synchronize() { cu::detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize"); }
 
+        // `stream` is the raw cudaStream_t handle as a Python int (e.g.
+        // torch.cuda.current_stream().cuda_stream); 0 means the null/legacy stream.
+        inline cudaStream_t to_stream(std::uintptr_t stream)
+        {
+            return stream == 0 ? nullptr : reinterpret_cast<cudaStream_t>(stream);
+        }
+
+        inline int current_device_id()
+        {
+            int device = 0;
+            cu::detail::check(cudaGetDevice(&device), "cudaGetDevice");
+            return device;
+        }
+
+        // Every CUDA-resident ("_cuda"-suffixed) binding calls this first: a PyDeviceModel/
+        // PyCudaBatch records the device it was built on (device_id below), but CUDA's "current
+        // device" is a per-thread global the caller (or unrelated code running on the same
+        // thread in between calls) could have changed since -- so each call must set it back
+        // before touching this batch, rather than trusting whatever happens to be current.
+        inline void select_device(int device_id) { cu::detail::check(cudaSetDevice(device_id), "cudaSetDevice"); }
+
         // The device copy of a model.
         template <class T> struct PyDeviceModel
         {
+            int device_id;
             cu::DeviceModel<T> device;
             int nq, nv, bodies, frames;
 
             explicit PyDeviceModel(PyModel<T>& model) :
+                device_id(current_device_id()),
                 device(model.model),
                 nq(model.model.nq()),
                 nv(model.model.nv()),
@@ -48,11 +71,19 @@ namespace articulus_py
             articulus::BatchState<T> state;
             std::mutex mutex; // serializes concurrent use of this batch (see run_native)
 
+            // select_device() first: cu::Batch's own constructor cudaMalloc's its scratch
+            // buffers, which must land on the same device as the DeviceModel it is paired with.
+            static cu::DeviceModel<T>& selected(PyDeviceModel<T>& m)
+            {
+                select_device(m.device_id);
+                return m.device;
+            }
+
             PyCudaBatch(PyDeviceModel<T>& device_model, int size, int threads_per_block,
                 articulus::Model<T>& host_model) :
                 model(device_model),
                 batch_size(size),
-                batch(device_model.device, size, cu::LaunchConfig { threads_per_block }),
+                batch(selected(device_model), size, cu::LaunchConfig { threads_per_block }),
                 state(host_model, size)
             { }
 
@@ -69,6 +100,51 @@ namespace articulus_py
         {
             return nb::cast(
                 nb::ndarray<nb::numpy, T, nb::ndim<2>>(d.data(), { rows, batch }, d.owner));
+        }
+
+        // A read-only CUDA input: accepted directly from a torch CUDA tensor's existing device
+        // memory (no copy to access it -- nanobind imports it via DLPack), ordinary (batch, dims)
+        // row-major; see batch_major_to_coordinate_major for the device-side transpose into
+        // Batch's own coordinate-major layout.
+        template <class T>
+        using CudaIn2 = nb::ndarray<const T, nb::ndim<2>, nb::device::cuda, nb::c_contig>;
+
+        // A fresh (batch, dims) CUDA tensor, allocated by calling back into torch.empty rather
+        // than cudaMalloc directly: a raw cudaMalloc'd buffer wrapped as a tensor would bypass
+        // PyTorch's own caching allocator, so PyTorch would have no record of which stream last
+        // wrote it -- a later cross-stream consumer (e.g. a plain .cpu() called from the default
+        // stream after this was produced on a side stream) could then race the producing kernel
+        // and read stale memory, since nothing would tell PyTorch to wait first. Allocating via
+        // torch.empty keeps the tensor inside PyTorch's own allocator/stream-tracking, exactly
+        // like a native PyTorch CUDA op's output, so every consumer waits correctly.
+        template <class T> nb::object new_cuda_tensor(std::size_t batch, std::size_t dims, int device_id)
+        {
+            static nb::object* torch_module = new nb::object(nb::module_::import_("torch"));
+            static nb::object* empty = new nb::object(torch_module->attr("empty"));
+            static nb::object* dtype = new nb::object(
+                torch_module->attr(std::is_same_v<T, double> ? "float64" : "float32"));
+            nb::object device = torch_module->attr("device")("cuda", device_id);
+            return (*empty)(nb::make_tuple(batch, dims), "dtype"_a = *dtype, "device"_a = device);
+        }
+
+        template <class T> T* cuda_tensor_data(nb::object& tensor)
+        {
+            return reinterpret_cast<T*>(nb::cast<std::uintptr_t>(tensor.attr("data_ptr")()));
+        }
+
+        // Fetch a (dims, batch) coordinate-major device result into a fresh (batch, dims)
+        // row-major CUDA tensor -- the user-facing layout, transposed on the device, no host
+        // round trip. `source` is one of Batch's own raw-pointer accessors (a_data(), tau_data(),
+        // ...).
+        template <class T>
+        nb::object cuda_batch_by_dims(const T* source, std::size_t dims, std::size_t batch,
+            int device_id, cudaStream_t stream)
+        {
+            nb::object tensor = new_cuda_tensor<T>(batch, dims, device_id);
+            cu::coordinate_major_to_batch_major(
+                cuda_tensor_data<T>(tensor), source, static_cast<int>(dims),
+                static_cast<int>(batch), stream);
+            return tensor;
         }
 
         // Entry (r, c) of robot k at (rows * c + r) * batch + k: (rows, cols, batch) strided view.
@@ -193,6 +269,143 @@ namespace articulus_py
                     "Upload the given arrays; the others keep their last uploaded values (zero at "
                     "first). "
                     "Uploading q, v or a invalidates the computed state.")
+                .def(
+                    "upload_cuda",
+                    [](B& b, const std::optional<CudaIn2<T>>& q,
+                        const std::optional<CudaIn2<T>>& v, const std::optional<CudaIn2<T>>& a,
+                        const std::optional<CudaIn2<T>>& tau, std::uintptr_t stream) {
+                        // Ordinary (batch, dims) row-major tensors (e.g. straight from PyTorch),
+                        // transposed into Batch's own (dims, batch) layout on the device via
+                        // batch_major_to_coordinate_major, enqueued on the caller's stream (e.g.
+                        // torch.cuda.current_stream().cuda_stream) for correct ordering against
+                        // whatever produced these tensors.
+                        const cudaStream_t cuda_stream = to_stream(stream);
+                        const auto check_shape
+                            = [&](const CudaIn2<T>& array, std::size_t dims, const char* name) {
+                                  require(array.shape(0) == b.robots() && array.shape(1) == dims,
+                                      std::string(name) + " must have shape (batch, " + name
+                                          + "_dim)");
+                              };
+                        if (q) {
+                            check_shape(*q, b.nq(), "q");
+                        }
+                        if (v) {
+                            check_shape(*v, b.nv(), "v");
+                        }
+                        if (a) {
+                            check_shape(*a, b.nv(), "a");
+                        }
+                        if (tau) {
+                            check_shape(*tau, b.nv(), "tau");
+                        }
+                        select_device(b.model.device_id);
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        if (q) {
+                            cu::batch_major_to_coordinate_major(b.batch.q_data(), q->data(),
+                                static_cast<int>(b.nq()), static_cast<int>(b.robots()),
+                                cuda_stream);
+                        }
+                        if (v) {
+                            cu::batch_major_to_coordinate_major(b.batch.v_data(), v->data(),
+                                static_cast<int>(b.nv()), static_cast<int>(b.robots()),
+                                cuda_stream);
+                        }
+                        if (a) {
+                            cu::batch_major_to_coordinate_major(b.batch.a_data(), a->data(),
+                                static_cast<int>(b.nv()), static_cast<int>(b.robots()),
+                                cuda_stream);
+                        }
+                        if (tau) {
+                            cu::batch_major_to_coordinate_major(b.batch.tau_data(), tau->data(),
+                                static_cast<int>(b.nv()), static_cast<int>(b.robots()),
+                                cuda_stream);
+                        }
+                        if (q || v || a) {
+                            // No synchronize: every kernel this batch launches is enqueued on
+                            // `cuda_stream`, so stream order alone guarantees correctness against
+                            // whatever else the caller has also enqueued there (the whole point
+                            // of threading a stream through at all).
+                            b.batch.invalidate_body_state();
+                        }
+                    },
+                    "q"_a = none, "v"_a = none, "a"_a = none, "tau"_a = none, nb::kw_only(),
+                    "stream"_a = 0,
+                    "Upload CUDA-resident (batch, dims) tensors directly into the batch's own "
+                    "device buffers (device-to-device transpose, no host round trip), enqueued "
+                    "on `stream` (a raw cudaStream_t, e.g. "
+                    "torch.cuda.current_stream().cuda_stream; 0 = the null/legacy stream).")
+                .def(
+                    "upload_tangents_cuda",
+                    [](B& b, const std::optional<CudaIn2<T>>& da,
+                        const std::optional<CudaIn2<T>>& dtau, std::uintptr_t stream) {
+                        const cudaStream_t cuda_stream = to_stream(stream);
+                        if (da) {
+                            require(da->shape(0) == b.robots() && da->shape(1) == b.nv(),
+                                "da must have shape (batch, nv)");
+                        }
+                        if (dtau) {
+                            require(dtau->shape(0) == b.robots() && dtau->shape(1) == b.nv(),
+                                "dtau must have shape (batch, nv)");
+                        }
+                        select_device(b.model.device_id);
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        if (da) {
+                            cu::batch_major_to_coordinate_major(b.batch.da_data(), da->data(),
+                                static_cast<int>(b.nv()), static_cast<int>(b.robots()),
+                                cuda_stream);
+                        }
+                        if (dtau) {
+                            cu::batch_major_to_coordinate_major(b.batch.dtau_data(), dtau->data(),
+                                static_cast<int>(b.nv()), static_cast<int>(b.robots()),
+                                cuda_stream);
+                        }
+                    },
+                    "da"_a = none, "dtau"_a = none, nb::kw_only(), "stream"_a = 0,
+                    "Tangent inputs for crba_mvp_cuda's own x (da) and crba_jvp_cuda's own x "
+                    "(dtau), CUDA-resident, enqueued on `stream`.")
+                .def(
+                    "upload_cotangents_cuda",
+                    [](B& b, const std::optional<CudaIn2<T>>& tau_bar,
+                        const std::optional<CudaIn2<T>>& a_bar,
+                        const std::optional<CudaIn2<T>>& y_bar, std::uintptr_t stream) {
+                        const cudaStream_t cuda_stream = to_stream(stream);
+                        const auto check_shape = [&](const CudaIn2<T>& array, const char* name) {
+                            require(array.shape(0) == b.robots() && array.shape(1) == b.nv(),
+                                std::string(name) + " must have shape (batch, nv)");
+                        };
+                        if (tau_bar) {
+                            check_shape(*tau_bar, "tau_bar");
+                        }
+                        if (a_bar) {
+                            check_shape(*a_bar, "a_bar");
+                        }
+                        if (y_bar) {
+                            check_shape(*y_bar, "y_bar");
+                        }
+                        select_device(b.model.device_id);
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        if (tau_bar) {
+                            cu::batch_major_to_coordinate_major(b.batch.vjp_tau_bar_data(),
+                                tau_bar->data(), static_cast<int>(b.nv()),
+                                static_cast<int>(b.robots()), cuda_stream);
+                        }
+                        if (a_bar) {
+                            cu::batch_major_to_coordinate_major(b.batch.vjp_a_bar_data(),
+                                a_bar->data(), static_cast<int>(b.nv()),
+                                static_cast<int>(b.robots()), cuda_stream);
+                        }
+                        if (y_bar) {
+                            cu::batch_major_to_coordinate_major(b.batch.crba_vjp_y_bar_data(),
+                                y_bar->data(), static_cast<int>(b.nv()),
+                                static_cast<int>(b.robots()), cuda_stream);
+                        }
+                    },
+                    "tau_bar"_a = none, "a_bar"_a = none, "y_bar"_a = none, nb::kw_only(),
+                    "stream"_a = 0,
+                    "Cotangent inputs for the VJP (reverse-mode) calls (CUDA-resident, "
+                    "(batch, nv), no host round trip), enqueued on `stream`: tau_bar for "
+                    "rnea_vjp_cuda, a_bar for aba_vjp_cuda, y_bar for crba_mvp_vjp_cuda "
+                    "(cotangent on M(q) @ x) and crba_vjp_cuda (cotangent on M(q)^-1 @ x).")
                 .def(
                     "upload_external_forces",
                     [](B& b, const In3<T>& forces, bool release_gil) {
@@ -452,10 +665,89 @@ namespace articulus_py
                 "rnea", [](B& b) { cu::rnea(b.model.device, b.batch); }, fetch_tau,
                 "Inverse dynamics (uses q, v, a and any uploaded external forces): torques (nv, "
                 "batch).");
+            m.def(
+                "rnea_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::rnea(b.model.device, b.batch, cuda_stream);
+                    return cuda_batch_by_dims<T>(
+                        b.batch.tau_data(), b.nv(), b.robots(), b.model.device_id, cuda_stream);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "Inverse dynamics, entirely on the device (uses q/v/a uploaded via "
+                "upload_cuda): a fresh CUDA (batch, nv) tensor, enqueued on `stream` (no "
+                "backward yet).");
+            m.def(
+                "rnea_vjp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::rnea_vjp(b.model.device, b.batch, cuda_stream);
+                    const int device_id = b.model.device_id;
+                    return nb::make_tuple(
+                        cuda_batch_by_dims<T>(
+                            b.batch.tau_data(), b.nv(), b.robots(), device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(
+                            b.batch.rnea_vjp_q_bar_device(), b.nv(), b.robots(), device_id,
+                            cuda_stream),
+                        cuda_batch_by_dims<T>(
+                            b.batch.rnea_vjp_v_bar_device(), b.nv(), b.robots(), device_id,
+                            cuda_stream),
+                        cuda_batch_by_dims<T>(
+                            b.batch.rnea_vjp_a_bar_device(), b.nv(), b.robots(), device_id,
+                            cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "Reverse-mode (VJP) companion to rnea_cuda, entirely on the device: "
+                "(tau, q_bar, v_bar, a_bar), each a fresh CUDA (batch, nv) tensor. Needs tau_bar "
+                "uploaded via upload_cotangents_cuda; overwrites tau the same way rnea_cuda() "
+                "itself does.");
             simple(
                 "aba", [](B& b) { cu::aba(b.model.device, b.batch); }, fetch_acc,
                 "Forward dynamics (uses q, v, tau and any external forces): accelerations (nv, "
                 "batch).");
+            m.def(
+                "aba_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::aba(b.model.device, b.batch, cuda_stream);
+                    return cuda_batch_by_dims<T>(
+                        b.batch.a_data(), b.nv(), b.robots(), b.model.device_id, cuda_stream);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "Forward dynamics, entirely on the device (uses q/v/tau uploaded via "
+                "upload_cuda): a fresh CUDA (batch, nv) tensor, enqueued on `stream` (no "
+                "backward yet).");
+            m.def(
+                "aba_vjp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::aba_vjp(b.model.device, b.batch, cuda_stream);
+                    const int device_id = b.model.device_id;
+                    return nb::make_tuple(
+                        cuda_batch_by_dims<T>(
+                            b.batch.a_data(), b.nv(), b.robots(), device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.aba_vjp_tau_bar_device(), b.nv(),
+                            b.robots(), device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(
+                            b.batch.aba_vjp_q_bar_device(), b.nv(), b.robots(), device_id,
+                            cuda_stream),
+                        cuda_batch_by_dims<T>(
+                            b.batch.aba_vjp_v_bar_device(), b.nv(), b.robots(), device_id,
+                            cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "Reverse-mode (VJP) companion to aba_cuda, entirely on the device: "
+                "(a, tau_bar, q_bar, v_bar), each a fresh CUDA (batch, nv) tensor. Needs a_bar "
+                "uploaded via upload_cotangents_cuda; overwrites the accelerations the same way "
+                "aba_cuda() itself does.");
             simple(
                 "crba", [](B& b) { cu::crba(b.model.device, b.batch); }, fetch_mass,
                 "Mass matrices, (nv, nv, batch).");
@@ -505,6 +797,42 @@ namespace articulus_py
                 "M(q) @ x directly, without assembling M, (nv, batch). Needs x uploaded via "
                 "upload_tangents(da=...).");
             m.def(
+                "crba_mvp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::crba_mvp(b.model.device, b.batch, cuda_stream);
+                    return cuda_batch_by_dims<T>(b.batch.crba_mvp_Mx_device(), b.nv(), b.robots(),
+                        b.model.device_id, cuda_stream);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "M(q) @ x directly, entirely on the device, without assembling M: a fresh CUDA "
+                "(batch, nv) tensor. Needs x uploaded via upload_tangents_cuda(da=...).");
+            m.def(
+                "crba_mvp_vjp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::crba_mvp_vjp(b.model.device, b.batch, cuda_stream);
+                    const int device_id = b.model.device_id;
+                    return nb::make_tuple(
+                        cuda_batch_by_dims<T>(b.batch.crba_mvp_Mx_device(), b.nv(), b.robots(),
+                            device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(
+                            b.batch.crba_mvp_vjp_q_bar_device(), b.nv(), b.robots(), device_id,
+                            cuda_stream),
+                        cuda_batch_by_dims<T>(
+                            b.batch.crba_mvp_vjp_x_bar_device(), b.nv(), b.robots(), device_id,
+                            cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "Reverse-mode (VJP) companion to crba_mvp_cuda, entirely on the device: "
+                "(y, q_bar, x_bar) for y = M(q) @ x, each a fresh CUDA (batch, nv) tensor. Needs "
+                "x uploaded via upload_tangents_cuda(da=...) and the cotangent via "
+                "upload_cotangents_cuda(y_bar=...).");
+            m.def(
                 "aba_jvp",
                 [=](B& b, bool download, bool release) -> nb::object {
                     launch(b, release, [&] { cu::aba_jvp(b.model.device, b.batch); });
@@ -522,6 +850,43 @@ namespace articulus_py
                 "crba_jvp", [](B& b) { cu::crba_jvp(b.model.device, b.batch); }, fetch_crba_jvp_Mx,
                 "M(q)^-1 @ x directly, without assembling the inverse mass matrix, (nv, batch). "
                 "Needs x uploaded via upload_tangents(dtau=...).");
+            m.def(
+                "crba_jvp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::crba_jvp(b.model.device, b.batch, cuda_stream);
+                    return cuda_batch_by_dims<T>(b.batch.crba_jvp_Mx_device(), b.nv(), b.robots(),
+                        b.model.device_id, cuda_stream);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "M(q)^-1 @ x directly, entirely on the device, without assembling the inverse "
+                "mass matrix: a fresh CUDA (batch, nv) tensor. Needs x uploaded via "
+                "upload_tangents_cuda(dtau=...).");
+            m.def(
+                "crba_vjp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::crba_vjp(b.model.device, b.batch, cuda_stream);
+                    const int device_id = b.model.device_id;
+                    return nb::make_tuple(
+                        cuda_batch_by_dims<T>(b.batch.crba_jvp_Mx_device(), b.nv(), b.robots(),
+                            device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(
+                            b.batch.crba_vjp_q_bar_device(), b.nv(), b.robots(), device_id,
+                            cuda_stream),
+                        cuda_batch_by_dims<T>(
+                            b.batch.crba_vjp_x_bar_device(), b.nv(), b.robots(), device_id,
+                            cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "Reverse-mode (VJP) companion to crba_jvp_cuda, entirely on the device: "
+                "(z, q_bar, x_bar) for z = M(q)^-1 @ x, each a fresh CUDA (batch, nv) tensor. "
+                "Needs x uploaded via upload_tangents_cuda(dtau=...) and the cotangent via "
+                "upload_cotangents_cuda(y_bar=...).");
             m.def(
                 "rnea_vjp",
                 [=](B& b, bool download, bool release) -> nb::object {

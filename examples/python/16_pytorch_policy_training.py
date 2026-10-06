@@ -138,6 +138,13 @@ def main():
     return report.finish()
 
 
+# Everything that creates a Model/Workspace/Batch lives inside main(), not at module scope: once
+# main() returns, those locals drop to zero refcount immediately (while the extension modules are
+# still fully alive to destroy them normally), rather than surviving to interpreter shutdown, whose
+# module-teardown order is unspecified and can otherwise trip nanobind's own leak check with a
+# "leaked ... instances!" warning that is not an actual memory leak (see docs/python.md,
+# "Differentiable dynamics (PyTorch)"). gc.collect() sweeps up anything still held only via a
+# reference cycle (e.g. an autograd graph referencing its own saved context).
 status = main()
 gc.collect()
 sys.exit(status)

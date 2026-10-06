@@ -592,6 +592,17 @@ device generator, honors scalar position limits, and produces valid
 principal-angle and quaternion representations without adding a cuRAND
 dependency.
 
+`Batch`'s own buffers (`q_data()`, `v_data()`, ...) are coordinate-major, environment-fastest --
+bit-identical to a row-major `(dims, batch)` array -- while an external caller's own layout is
+often `(batch, dims)` row-major (a framework tensor's default, e.g. PyTorch's), the opposite axis
+order: not a reinterpretation, a genuine transpose. `cuda::batch_major_to_coordinate_major`/
+`coordinate_major_to_batch_major` (`include/articulus/batch/cuda/layout.hpp`) do that transpose
+entirely on the device (one thread per element, asynchronous on a caller-given stream), so an
+external buffer in either layout can be copied into or out of `Batch`'s own buffers without a
+host round trip. This is what `articulus.torch`'s CUDA path (`python/src/cuda.cpp`'s
+`upload_cuda`/`*_cuda` bindings, see `docs/python.md`'s "Differentiable dynamics (PyTorch)") uses
+to accept and return ordinary `(batch, dims)` PyTorch CUDA tensors.
+
 The CPU SIMD API uses `articulus::simd::Batch<T, Width>` as the convenient
 state-owning façade around one reusable `articulus::simd::Workspace<T, Width>`.
 Each SIMD lane is an independent robot; the workspace owns packed body

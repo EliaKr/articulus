@@ -323,6 +323,70 @@ Q-correction is needed in 2D, since SO(2) is abelian).
 `threads=` (default `1`) is forwarded to the underlying `BatchWorkspace`, cached per
 `(model, batch size, threads)` the same way the C++/plain-batch API caches its own workspaces.
 
+### CUDA
+
+Each of the four dynamics ops also has a CUDA path: pass CUDA tensors for every argument and the
+call stays entirely device-resident -- uploaded, computed and downloaded without ever leaving
+device memory -- instead of `articulus.torch`'s CPU path, which round-trips every call through
+numpy. The dispatch is automatic and the call signature is identical:
+
+```python
+a_cpu = at.aba(model, q, v, tau)                          # CPU tensors -> the CPU path
+a_cuda = at.aba(model, q.cuda(), v.cuda(), tau.cuda())     # CUDA tensors -> the CUDA path
+```
+
+Every argument must be on the same device (all CPU, or all CUDA on the same device index) --
+mixing raises `ValueError`. `threads_per_block=` (default `0`, occupancy-based, matching
+`cu.Batch`'s own constructor default) is the CUDA counterpart of `threads=`; each only affects
+its own backend.
+
+The CUDA path's correctness contract is the same one any custom CUDA PyTorch op follows: every
+call is enqueued on PyTorch's own *current* CUDA stream (`torch.cuda.current_stream()`) at the
+time it is made, so it is only guaranteed correctly ordered against other work on *that* stream.
+Mixing streams without synchronizing first (e.g. consuming a result on a different stream than
+the one that produced it, with no `wait_stream`/`synchronize()` in between) is a general CUDA
+hazard, not something this layer -- or any CUDA code -- papers over. The ordinary pattern of
+always working through PyTorch's own ambient current stream (never switching streams mid
+computation) never hits this.
+
+The CUDA path does **not** support `at.Configuration` or any `se3`/`so3`/`se2` joint: the
+`SE3`/`SO3`/`SE2` manifold math (`.exp`, `.compose`, `log6()`, ...) has no CUDA implementation,
+so a CUDA `q` for a model that needs a `Configuration` raises `NotImplementedError` rather than
+silently paying a hidden host round trip just to assemble the manifold blocks. Use the CPU path
+for those models; `articulus.torch`'s CUDA support applies only to models with no manifold
+joint, where `q` is a plain `(batch, nv)` tensor either way.
+
+See `examples/python/17_pytorch_cuda_dynamics.py` for a worked example (correctness against the
+CPU path, `torch.autograd.gradcheck` on CUDA tensors, and a CPU-vs-CUDA timing comparison at a
+large batch size).
+
+**If a script prints `nanobind: leaked ... instances!` on exit** after using `articulus.torch`
+(or `articulus.batch`/`articulus.cuda` directly) at module/script scope, it is not a real memory
+leak: a `Model`/`Workspace`/`Batch` kept alive only by a script's top-level globals (e.g.
+`model = arti.Model()` written directly in the script body) survives until CPython's interpreter
+shutdown, whose module-teardown order is not guaranteed -- nanobind's own per-module leak check
+can then see live objects it expected to already be gone. Wrapping the script body in a function
+fixes it, because every local then drops to zero refcount the moment the function returns, while
+the extension modules are still fully alive to process destruction normally; follow with a
+`gc.collect()` to also sweep up anything held only via a reference cycle (an autograd graph
+referencing its own saved context, for instance):
+
+```python
+def main():
+    model = arti.Model()
+    ...                      # build/run everything in here, not at module scope
+    return exit_code
+
+status = main()
+gc.collect()
+sys.exit(status)
+```
+
+This is why every example under `examples/python/` that uses the dynamics (e.g.
+`16_pytorch_policy_training.py`) is structured this way. It never comes up inside `pytest` (or
+any caller that already keeps these objects as function locals), since each test function's
+locals go out of scope the same way at the end of the function.
+
 ## Viewer
 
 `arti.viz` (`None` when the package was built without `ARTICULUS_BUILD_VIEWER`; the wheel enables it) serves a live
