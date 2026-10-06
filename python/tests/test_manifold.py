@@ -22,6 +22,14 @@ def random_point(rng, n):
     return rng.uniform(-1, 1, (n, 3))
 
 
+def random_gram_schmidt_z(rng, n):
+    # a, b kept away from the collinear degeneracy documented on se3_gram_schmidt.
+    z = rng.uniform(-1, 1, (n, 9))
+    z[:, 0] += 2.0
+    z[:, 4] += 2.0
+    return z
+
+
 def dot(a, b):
     return np.sum(a * b, axis=-1)
 
@@ -61,6 +69,45 @@ def test_exp_jvp_matches_finite_difference():
     p2 = mf.se3_exp(xi + eps * direction)
     finite_difference = mf.se3_log6(p2, p1) / eps
     np.testing.assert_allclose(tau, finite_difference, atol=2e-4, rtol=2e-4)
+
+
+def test_gram_schmidt_rotation_is_orthonormal():
+    rng = np.random.default_rng(10)
+    n = 6
+    z = random_gram_schmidt_z(rng, n)
+    pose = mf.se3_gram_schmidt(z)
+    quaternion, translation = pose[:, :4], pose[:, 4:]
+
+    norms = np.linalg.norm(quaternion, axis=1)
+    np.testing.assert_allclose(norms, np.ones(n), atol=1e-10)
+    np.testing.assert_allclose(translation, z[:, 6:], atol=1e-12)
+
+
+def test_gram_schmidt_jvp_matches_finite_difference():
+    rng = np.random.default_rng(12)
+    n = 6
+    z = random_gram_schmidt_z(rng, n)
+    direction = rng.uniform(-1, 1, (n, 9))
+    tau = mf.se3_gram_schmidt_jvp(z, direction)
+
+    eps = 1e-6
+    p1 = mf.se3_gram_schmidt(z)
+    p2 = mf.se3_gram_schmidt(z + eps * direction)
+    finite_difference = mf.se3_log6(p2, p1) / eps
+    np.testing.assert_allclose(tau, finite_difference, atol=2e-4, rtol=2e-4)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_gram_schmidt_jvp_vjp_are_adjoint(seed):
+    rng = np.random.default_rng(seed + 20)
+    n = 5
+    z = random_gram_schmidt_z(rng, n)
+    direction = rng.uniform(-1, 1, (n, 9))
+    cotangent = random_twist(rng, n)
+
+    tau = mf.se3_gram_schmidt_jvp(z, direction)
+    z_bar = mf.se3_gram_schmidt_vjp(z, cotangent)
+    np.testing.assert_allclose(dot(cotangent, tau), dot(z_bar, direction), atol=1e-9)
 
 
 @pytest.mark.parametrize("seed", [1, 2, 3])

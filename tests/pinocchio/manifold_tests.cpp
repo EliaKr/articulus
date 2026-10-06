@@ -711,6 +711,71 @@ namespace articulus_test::pinocchio_manifold
         }
     }
 
+    // from_gram_schmidt's JVP/VJP are new closed-form math (not combinations of the above), so
+    // they get the same three-way check: finite difference of the primal, JVP/VJP adjoint
+    // consistency, and a direct orthonormality check on the decoded rotation.
+    void test_se3_gram_schmidt_derivatives()
+    {
+        using T = double;
+        std::mt19937 rng(23);
+        std::uniform_real_distribution<T> uniform(-1.0, 1.0);
+        const auto random_vec3 = [&]() {
+            return articulus::Vec3<T> { uniform(rng), uniform(rng), uniform(rng) };
+        };
+        constexpr T eps = 1e-6;
+
+        for (int i = 0; i < 30; ++i) {
+            // a, b kept away from the collinear degeneracy documented on from_gram_schmidt.
+            const articulus::Vec3<T> a = random_vec3() + articulus::Vec3<T> { 2.0, 0.0, 0.0 };
+            const articulus::Vec3<T> b = random_vec3() + articulus::Vec3<T> { 0.0, 2.0, 0.0 };
+            const articulus::GramSchmidtTangent<T> z { a, b, random_vec3() };
+
+            const articulus::SE3<T> pose = articulus::SE3<T>::from_gram_schmidt(z);
+            const articulus::Mat3<T>& R = pose.rotation.matrix();
+            const articulus::Mat3<T> RtR = R.transpose() * R;
+            for (int row = 0; row < 3; ++row) {
+                for (int col = 0; col < 3; ++col) {
+                    expect_near(RtR(row, col), row == col ? T(1) : T(0), 1e-12,
+                        "from_gram_schmidt's rotation is not orthonormal");
+                }
+            }
+            expect_near(R.determinant(), 1.0, 1e-12, "from_gram_schmidt's rotation is not proper");
+            expect_near(pose.translation.x, z.t.x, 1e-15, "from_gram_schmidt's translation differs from t");
+
+            const articulus::GramSchmidtTangent<T> dz { random_vec3(), random_vec3(), random_vec3() };
+            const articulus::Twist6<T> actual = articulus::SE3<T>::from_gram_schmidt_jvp(z, dz);
+
+            const articulus::GramSchmidtTangent<T> z2 {
+                z.a + dz.a * eps,
+                z.b + dz.b * eps,
+                z.t + dz.t * eps,
+            };
+            const articulus::Twist6<T> finite_difference
+                = (pose.inverse() * articulus::SE3<T>::from_gram_schmidt(z2)).log();
+            expect_near(actual.angular.x, finite_difference.angular.x / eps, 2e-4,
+                "from_gram_schmidt_jvp's angular part differs from finite difference");
+            expect_near(actual.angular.y, finite_difference.angular.y / eps, 2e-4,
+                "from_gram_schmidt_jvp's angular part differs from finite difference");
+            expect_near(actual.angular.z, finite_difference.angular.z / eps, 2e-4,
+                "from_gram_schmidt_jvp's angular part differs from finite difference");
+            expect_near(actual.linear.x, finite_difference.linear.x / eps, 2e-4,
+                "from_gram_schmidt_jvp's linear part differs from finite difference");
+            expect_near(actual.linear.y, finite_difference.linear.y / eps, 2e-4,
+                "from_gram_schmidt_jvp's linear part differs from finite difference");
+            expect_near(actual.linear.z, finite_difference.linear.z / eps, 2e-4,
+                "from_gram_schmidt_jvp's linear part differs from finite difference");
+
+            const articulus::Twist6<T> cotangent { random_vec3(), random_vec3() };
+            const T lhs
+                = cotangent.angular.dot(actual.angular) + cotangent.linear.dot(actual.linear);
+            const articulus::GramSchmidtTangent<T> z_bar
+                = articulus::SE3<T>::from_gram_schmidt_vjp(z, cotangent);
+            const T rhs = z_bar.a.dot(dz.a) + z_bar.b.dot(dz.b) + z_bar.t.dot(dz.t);
+            expect_near(
+                lhs, rhs, 1e-8, "from_gram_schmidt_vjp is not the adjoint of from_gram_schmidt_jvp");
+        }
+    }
+
     void run()
     {
         test_manifold_joints_against_pinocchio();
@@ -719,6 +784,7 @@ namespace articulus_test::pinocchio_manifold
         test_se3_adjoint_against_pinocchio();
         test_se3_log_jacobian_against_pinocchio();
         test_se3_compose_inverse_act_log_derivatives();
+        test_se3_gram_schmidt_derivatives();
     }
 
 } // namespace articulus_test::pinocchio_manifold

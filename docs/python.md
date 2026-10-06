@@ -237,15 +237,16 @@ the configuration operations (`integrate`, `random_configuration`, ...) and fram
 ## Differentiable SE(3) poses (PyTorch)
 
 `arti.manifold` is a model-free submodule of batched pose algebra: the primal SE(3) operations
-(`se3_exp`, `se3_log6`, `se3_compose`, `se3_inverse`, `se3_act`, `se3_adjoint`) and their
-analytic, matrix-free JVPs/VJPs (`*_jvp`/`*_vjp`, and `se3_adjoint_transpose`), each over a
+(`se3_exp`, `se3_gram_schmidt`, `se3_log6`, `se3_compose`, `se3_inverse`, `se3_act`,
+`se3_adjoint`) and their analytic, matrix-free JVPs/VJPs (`*_jvp`/`*_vjp`, and
+`se3_adjoint_transpose`), each over a
 `(batch, 7)` array of `(quaternion[w,x,y,z], translation[3])` poses, a `(batch, 6)` array of
 angular-first tangents/cotangents, or a `(batch, 3)` array of points (float32 and float64, CPU
 only; no `Model` is involved). `se3_log6(pose)` is the plain SE(3) logarithm; `se3_log6(pose,
 other)` is the relative logarithm `log(other^-1 pose)` (`log6(p) == log6(p, identity)`) -- in
 C++, both are the same overloaded `SE3::log`, named `log6` only at this outer boundary (see
 `docs/core.md`'s naming note, and the guide's "Differentiating composition, inversion, point
-action, and pose residuals").
+action, pose residuals, and the Gram-Schmidt decoder").
 
 `articulus.torch` (imported separately; requires PyTorch, which is not a dependency of the rest
 of the package) builds a differentiable `SE3` type on top of it:
@@ -267,9 +268,12 @@ loss.backward()                # xi1.grad, xi2.grad, xi3.grad: ordinary PyTorch
 object differentiated is always the pose's intrinsic six-dimensional body tangent, carried
 through `.backward()` by a same-shaped `(..., 6)` "carrier" tensor whose own forward numerical
 contents are irrelevant (see the module docstring in `python/articulus/torch.py`, and the guide's
-"PyTorch Representation and the 6D Autograd Carrier"-equivalent sections). `.compose()`/`@`,
-`.inverse()` and `.act()` are provided; `SE3.from_value(pose)` wraps a constant (non-differentiable)
-pose. A Gram-Schmidt decoder is not implemented yet (it needs its own analytic VJP).
+"Derivation of the SE(3) exponential and its Jacobians" and "Differentiating composition,
+inversion, point action, pose residuals, and the Gram-Schmidt decoder" sections). `SE3.exp(xi)`
+(exponential coordinates, `(..., 6)`) and `SE3.from_gram_schmidt(z)` (`(..., 9)` raw Gram-Schmidt coordinates `(a,b,t)`,
+degenerate when `a` is near zero or `a`,`b` are nearly collinear) each decode an unconstrained NN
+output into an `SE3`; `.compose()`/`@`, `.inverse()` and `.act()` operate on `SE3`s;
+`SE3.from_value(pose)` wraps a constant (non-differentiable) pose.
 
 ## Viewer
 

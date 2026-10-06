@@ -1222,7 +1222,7 @@ Its transpose, needed below, follows the same block bookkeeping: writing $\bar y
   \label{eq:adjoint-transpose}
 \end{equation}
 
-\subsection{Differentiating composition, inversion, point action, and pose residuals}
+\subsection{Differentiating composition, inversion, point action, pose residuals, and the Gram-Schmidt decoder}
 \label{sec:se3-differentiation}
 
 The adjoint above and the right Jacobians of Section~\ref{sec:se3-derivation} are the only new
@@ -1300,6 +1300,87 @@ $\bar r$,
 \end{equation}
 (The Python bindings, lacking C++-style overloading, name this two-pose form \code{log6} -- see
 docs/python.md.)
+
+\paragraph{The Gram-Schmidt decoder.} A second pose decoder lets a network output nine
+unconstrained numbers $z=(a,b,t)$, $a,b,t\in\R^3$, instead of the six exponential coordinates
+above:
+\begin{equation}
+  r_1=\frac{a}{\norm a},
+  \qquad
+  c=b-(r_1\cdot b)r_1,
+  \qquad
+  r_2=\frac{c}{\norm c},
+  \qquad
+  r_3=r_1\times r_2,
+  \qquad
+  T(z)=\bigl([r_1\ r_2\ r_3],\,t\bigr).
+  \label{eq:gram-schmidt}
+\end{equation}
+By construction $[r_1\ r_2\ r_3]$ is orthonormal with determinant $1$, so $T(z)\in\SE(3)$ for
+every $z$ with $a\ne0$ and $c\ne0$; it degenerates when $a\approx0$ or when $a,b$ are nearly
+collinear (then $c\approx0$).
+
+\emph{JVP.} Differentiating equation~\eqref{eq:gram-schmidt} with $P_1=I-r_1r_1\transpose$,
+$P_2=I-r_2r_2\transpose$ the projectors onto the orthogonal complements of $r_1,r_2$:
+\begin{equation}
+  \delta r_1=\frac{P_1\delta a}{\norm a},
+  \qquad
+  \delta c=P_1\delta b-(r_1\cdot b)\delta r_1-(b\cdot\delta r_1)r_1,
+  \qquad
+  \delta r_2=\frac{P_2\delta c}{\norm c},
+  \qquad
+  \delta r_3=\delta r_1\times r_2+r_1\times\delta r_2.
+  \label{eq:gram-schmidt-jvp-columns}
+\end{equation}
+The decoded pose's body tangent $\delta\tau=(\delta\omega,\delta v)$ follows from $\delta v=
+R\transpose\delta t$ as before, and from $\delta\omega=\mathrm{vee}(R\transpose\delta R)$ with
+$R=[r_1\ r_2\ r_3]$, whose three components are the matrix entries $(R\transpose\delta
+R)_{32},(R\transpose\delta R)_{13},(R\transpose\delta R)_{21}$:
+\begin{equation}
+  \delta\omega=\bigl(r_3\cdot\delta r_2,\ r_1\cdot\delta r_3,\ r_2\cdot\delta r_1\bigr).
+  \label{eq:gram-schmidt-jvp}
+\end{equation}
+No derivative of the quaternion storage conversion is needed: equations~\eqref{eq:gram-schmidt-jvp-columns}
+and~\eqref{eq:gram-schmidt-jvp} work entirely with $r_1,r_2,r_3$ and never convert $R$ to a
+quaternion.
+
+\emph{VJP.} Given a cotangent $\bar\tau=(\bar\omega,\bar v)$, reverse each step of
+equations~\eqref{eq:gram-schmidt-jvp-columns}--\eqref{eq:gram-schmidt-jvp} in turn. The
+$\mathrm{vee}$ step (equation~\eqref{eq:gram-schmidt-jvp}) is linear in $(\delta r_1,\delta
+r_2,\delta r_3)$, so its adjoint reads the coefficients directly off the dot products:
+\begin{equation}
+  \bar t=R\bar v,
+  \qquad
+  \bar r_2^{\,(\omega)}=\bar\omega_1r_3,
+  \qquad
+  \bar r_3^{\,(\omega)}=\bar\omega_2r_1,
+  \qquad
+  \bar r_1^{\,(\omega)}=\bar\omega_3r_2.
+  \label{eq:gram-schmidt-vjp-vee}
+\end{equation}
+Reversing $\delta r_3=\delta r_1\times r_2+r_1\times\delta r_2$ against $\bar r_3^{\,(\omega)}$,
+using $a\cdot(b\times c)=b\cdot(c\times a)=c\cdot(a\times b)$, adds $r_2\times\bar
+r_3^{\,(\omega)}$ to $\bar r_1$ and $-r_1\times\bar r_3^{\,(\omega)}$ to $\bar r_2$; substituting
+$\bar r_3^{\,(\omega)}=\bar\omega_2r_1$ and $r_2\times r_1=-r_3$, $r_1\times r_1=0$ collapses this
+to
+\begin{equation}
+  \bar r_1=\bar\omega_3r_2-\bar\omega_2r_3,
+  \qquad
+  \bar r_2=\bar\omega_1r_3.
+  \label{eq:gram-schmidt-vjp-r12}
+\end{equation}
+Reversing $\delta r_2=P_2\delta c/\norm c$ ($P_2$ symmetric) gives $\bar c=P_2\bar r_2/\norm c$;
+since $r_2\cdot r_3=0$, the projection term vanishes exactly and $\bar c=\bar r_2/\norm c=
+\bar\omega_1r_3/\norm c$. Reversing $\delta c=P_1\delta b-(r_1\cdot b)\delta r_1-(b\cdot\delta
+r_1)r_1$ gives $\bar b=P_1\bar c$ and adds $-(r_1\cdot b)\bar c-(r_1\cdot\bar c)b$ to $\bar r_1$
+from equation~\eqref{eq:gram-schmidt-vjp-r12}. Finally, reversing $\delta r_1=P_1\delta a/\norm a$
+gives
+\begin{equation}
+  \bar a=\frac{P_1\bar r_1}{\norm a}.
+  \label{eq:gram-schmidt-vjp-final}
+\end{equation}
+Every step above is a projection, a scaling, or a cross product -- no $3\times3$ or $9\times6$
+Jacobian is ever built, matching the matrix-free discipline of the rest of this section.
 
 Every JVP/VJP pair above, including the adjoint transpose of equation~\eqref{eq:adjoint-transpose},
 is checked against finite differences of the corresponding primal operation and against the

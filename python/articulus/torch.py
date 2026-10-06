@@ -28,9 +28,9 @@ This means ordinary code
 propagates six-dimensional Lie-group cotangents end to end, through PyTorch's native
 `loss.backward()`, without ever differentiating the quaternion storage or needing a "pullback".
 
-Only `SE3.exp` (the exponential-coordinate decoder), `.compose`/`@`, `.inverse()`, `.act()` and
-`log6()` are provided; a Gram-Schmidt decoder is not implemented here (it would need its own
-analytic VJP, not yet written in C++). `log6(p)` is the plain SE(3) logarithm; `log6(p, other)`
+`SE3.exp` (the exponential-coordinate decoder) and `SE3.from_gram_schmidt` (the 6D-rotation
+decoder) each produce an `SE3` from an unconstrained NN output; `.compose`/`@`, `.inverse()`,
+`.act()` and `log6()` operate on `SE3`s. `log6(p)` is the plain SE(3) logarithm; `log6(p, other)`
 is the relative logarithm `log(other^-1 p)` (`log6(p) == log6(p, identity)`). `SE3.from_value`
 wraps a plain, non-differentiable pose (a constant, or a value computed outside this module) for
 use as an operand.
@@ -118,6 +118,32 @@ class _ExpImpl:
         grad_carrier_native, _ = _flatten(grad_carrier)
         grad_xi_native = _manifold.se3_exp_vjp(ctx.xi_native, grad_carrier_native)
         return _unflatten(torch, grad_xi_native, ctx.batch_shape, ctx.dtype)
+
+
+class _GramSchmidtImpl:
+    """gram_schmidt_ad(z) -> (value, carrier): the only differentiable input is z (the nine raw
+    coordinates (a, b, t), concatenated the way a single nn.Linear(in, 9) head would emit them)."""
+
+    @staticmethod
+    def forward(ctx, z):
+        torch = _require_torch()
+        _check_tensor(torch, z, "z", 9)
+        z_native, batch_shape = _flatten(z)
+        ctx.z_native = z_native
+        ctx.batch_shape = batch_shape
+        ctx.dtype = z.dtype
+        value_native = _manifold.se3_gram_schmidt(z_native)
+        value = _unflatten(torch, value_native, batch_shape, z.dtype)
+        carrier = torch.empty(*batch_shape, 6, dtype=z.dtype)
+        ctx.mark_non_differentiable(value)
+        return value, carrier
+
+    @staticmethod
+    def backward(ctx, grad_value, grad_carrier):
+        torch = _require_torch()
+        grad_carrier_native, _ = _flatten(grad_carrier)
+        grad_z_native = _manifold.se3_gram_schmidt_vjp(ctx.z_native, grad_carrier_native)
+        return _unflatten(torch, grad_z_native, ctx.batch_shape, ctx.dtype)
 
 
 class _ComposeImpl:
@@ -259,6 +285,15 @@ class SE3:
     def exp(xi) -> "SE3":
         torch = _require_torch()
         value, carrier = _get_function(torch, _ExpImpl).apply(xi)
+        return SE3(value, carrier)
+
+    @staticmethod
+    def from_gram_schmidt(z) -> "SE3":
+        """The 6D-rotation-plus-translation decoder: `z` is `(..., 9)`, the concatenated raw
+        coordinates `(a, b, t)` a single `nn.Linear(in, 9)` head would emit. Degenerate when `a`
+        is near zero, or `a` and `b` are nearly collinear (see `SE3::from_gram_schmidt`)."""
+        torch = _require_torch()
+        value, carrier = _get_function(torch, _GramSchmidtImpl).apply(z)
         return SE3(value, carrier)
 
     @staticmethod

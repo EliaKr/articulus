@@ -33,6 +33,33 @@ def test_exp_matches_manifold_module():
     assert not pose.value.requires_grad
 
 
+def gram_schmidt_z(shape, seed):
+    rng = np.random.default_rng(seed)
+    z = rng.uniform(-1, 1, shape)
+    z[..., 0] += 2.0   # a, b kept away from the collinear degeneracy
+    z[..., 4] += 2.0
+    return torch.tensor(z, dtype=torch.float64, requires_grad=True)
+
+
+def test_from_gram_schmidt_matches_manifold_module():
+    z = gram_schmidt_z((4, 9), 5)
+    pose = at.SE3.from_gram_schmidt(z)
+    expected = mf.se3_gram_schmidt(z.detach().numpy())
+    np.testing.assert_allclose(pose.value.detach().numpy(), expected, atol=1e-9)
+    assert not pose.value.requires_grad
+
+
+def test_gradcheck_gram_schmidt():
+    identity_value = torch.zeros(3, 7, dtype=torch.float64)
+    identity_value[:, 0] = 1.0
+    identity = at.SE3.from_value(identity_value)
+
+    def f(z):
+        return at.log6(at.SE3.from_gram_schmidt(z), identity)
+
+    assert torch.autograd.gradcheck(f, (gram_schmidt_z((3, 9), 6),), eps=1e-6, atol=1e-4)
+
+
 def test_compose_act_log6_match_manifold_module():
     xi_a, xi_b = leaf((4, 6), 2), leaf((4, 6), 3)
     point = leaf((4, 3), 4)

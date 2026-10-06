@@ -55,6 +55,21 @@ namespace articulus_py
             out[2] = v.z;
         }
 
+        // z = (a, b, t), the Gram-Schmidt decoder's raw nine coordinates (SE3::from_gram_schmidt),
+        // concatenated the way a single nn.Linear(in, 9) head would emit them.
+        template <class T> articulus::GramSchmidtTangent<T> unpack_gram_schmidt(const T* z)
+        {
+            return { unpack_vec3(z), unpack_vec3(z + 3), unpack_vec3(z + 6) };
+        }
+
+        template <class T>
+        void pack_gram_schmidt(const articulus::GramSchmidtTangent<T>& z, T* out)
+        {
+            pack_vec3(z.a, out);
+            pack_vec3(z.b, out + 3);
+            pack_vec3(z.t, out + 6);
+        }
+
         template <class T> std::size_t batch_size(const In2<T>& array, std::size_t cols, const char* name)
         {
             require(array.shape(1) == cols,
@@ -116,6 +131,56 @@ namespace articulus_py
                 },
                 "xi"_a, "tau_bar"_a, nb::kw_only(), "out"_a = nb::none(),
                 "VJP of se3_exp: (batch, 6), (batch, 6) cotangent -> (batch, 6) cotangent on xi.");
+
+            // ---- 6D Gram-Schmidt rotation + translation decoder --------------------------------
+            m.def(
+                "se3_gram_schmidt",
+                [](const In2<T>& z, const nb::object& out) {
+                    const std::size_t n = batch_size(z, 9, "z");
+                    auto result = matrix_output<T>(out, n, 7);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_pose(articulus::SE3<T>::from_gram_schmidt(
+                                       unpack_gram_schmidt(z.data() + 9 * i)),
+                            result.data + 7 * i);
+                    }
+                    return result.object;
+                },
+                "z"_a, nb::kw_only(), "out"_a = nb::none(),
+                "The 6D-rotation-plus-translation decoder: (batch, 9) z=(a,b,t) -> (batch, 7) "
+                "poses. Degenerate when a is near zero, or a and b are nearly collinear.");
+            m.def(
+                "se3_gram_schmidt_jvp",
+                [](const In2<T>& z, const In2<T>& dz, const nb::object& out) {
+                    const std::size_t n = batch_size(z, 9, "z");
+                    require_same_batch(n, dz, "dz");
+                    auto result = matrix_output<T>(out, n, 6);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_twist(articulus::SE3<T>::from_gram_schmidt_jvp(
+                                       unpack_gram_schmidt(z.data() + 9 * i),
+                                       unpack_gram_schmidt(dz.data() + 9 * i)),
+                            result.data + 6 * i);
+                    }
+                    return result.object;
+                },
+                "z"_a, "dz"_a, nb::kw_only(), "out"_a = nb::none(),
+                "JVP of se3_gram_schmidt: (batch, 9), (batch, 9) -> (batch, 6) body tangent.");
+            m.def(
+                "se3_gram_schmidt_vjp",
+                [](const In2<T>& z, const In2<T>& tau_bar, const nb::object& out) {
+                    const std::size_t n = batch_size(z, 9, "z");
+                    require_same_batch(n, tau_bar, "tau_bar");
+                    auto result = matrix_output<T>(out, n, 9);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_gram_schmidt(articulus::SE3<T>::from_gram_schmidt_vjp(
+                                              unpack_gram_schmidt(z.data() + 9 * i),
+                                              unpack_twist(tau_bar.data() + 6 * i)),
+                            result.data + 9 * i);
+                    }
+                    return result.object;
+                },
+                "z"_a, "tau_bar"_a, nb::kw_only(), "out"_a = nb::none(),
+                "VJP of se3_gram_schmidt: (batch, 9), (batch, 6) cotangent -> (batch, 9) cotangent "
+                "on z.");
 
             // ---- composition --------------------------------------------------------------------
             m.def(

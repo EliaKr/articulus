@@ -29,6 +29,19 @@ namespace articulus
 
     // clang-format off
     /**
+     * @brief Nine-dimensional tangent of the Gram-Schmidt decoder's raw coordinates
+     * @f$z=(a,b,t)@f$ (see `SE3::from_gram_schmidt`): one `Vec3<T>` per raw coordinate.
+     */
+    // clang-format on
+    template <class T> struct GramSchmidtTangent
+    {
+        Vec3<T> a { };
+        Vec3<T> b { };
+        Vec3<T> t { };
+    };
+
+    // clang-format off
+    /**
      * @brief Spatial rigid transform mapping child points into parent points.
      *
      * `translation` is the child origin expressed in the parent frame. The
@@ -397,6 +410,106 @@ namespace articulus
             const Twist6<T> e_bar = e.log_right_jacobian_transpose_action(r_bar);
             const Twist6<T> ad = e.inverse().adjoint_transpose(e_bar);
             return { e_bar, { -ad.angular, -ad.linear } };
+        }
+
+        // clang-format off
+        /**
+         * @brief The 6D-rotation-plus-translation decoder: @f$z=(a,b,t)\in\R^9@f$ to a pose,
+         * @f$R=[r_1\ r_2\ r_3]@f$ with @f$r_1=a/\|a\|@f$, @f$r_2=c/\|c\|@f$,
+         * @f$c=b-(r_1\cdot b)r_1@f$, @f$r_3=r_1\times r_2@f$, and translation @f$t@f$ directly.
+         * Degenerate when @f$a\approx0@f$ or @f$a,b@f$ are nearly collinear (then @f$c\approx0@f$).
+         * @guide{Section "Differentiating composition, inversion, point action, and pose residuals"}
+         */
+        // clang-format on
+        ARTICULUS_HD static SE3 from_gram_schmidt(const GramSchmidtTangent<T>& z)
+        {
+            const Vec3<T> r1 = z.a.normalized();
+            const Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            const Vec3<T> r2 = c.normalized();
+            const Vec3<T> r3 = r1.cross(r2);
+            return { SO3<T>(Mat3<T> { r1.x, r2.x, r3.x, r1.y, r2.y, r3.y, r1.z, r2.z, r3.z }), z.t };
+        }
+
+        // clang-format off
+        /**
+         * @brief JVP of `from_gram_schmidt`: the body tangent @f$\delta\tau=(\delta\omega,\delta v)@f$
+         * for a perturbation @f$\delta z=(\delta a,\delta b,\delta t)@f$, matrix-free (no dense
+         * Jacobian, no cross-product matrix).
+         *
+         * @math With @f$P_1=I-r_1r_1^{\mathsf T}@f$, @f$P_2=I-r_2r_2^{\mathsf T}@f$:
+         * @f$\delta r_1=P_1\delta a/\|a\|@f$,
+         * @f$\delta c=P_1\delta b-(r_1\cdot b)\delta r_1-(b\cdot\delta r_1)r_1@f$,
+         * @f$\delta r_2=P_2\delta c/\|c\|@f$, @f$\delta r_3=\delta r_1\times r_2+r_1\times\delta r_2@f$;
+         * @f$\delta\omega=(r_3\cdot\delta r_2,\ r_1\cdot\delta r_3,\ r_2\cdot\delta r_1)@f$
+         * (the three components of @f$\mathrm{vee}(R^{\mathsf T}\delta R)@f$) and
+         * @f$\delta v=R^{\mathsf T}\delta t@f$.
+         * @guide{Section "Differentiating composition, inversion, point action, and pose residuals"}
+         */
+        // clang-format on
+        ARTICULUS_HD static Twist6<T> from_gram_schmidt_jvp(
+            const GramSchmidtTangent<T>& z, const GramSchmidtTangent<T>& dz)
+        {
+            const T a_norm = z.a.norm();
+            const Vec3<T> r1 = z.a / a_norm;
+            const Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            const T c_norm = c.norm();
+            const Vec3<T> r2 = c / c_norm;
+            const Vec3<T> r3 = r1.cross(r2);
+
+            const Vec3<T> delta_r1 = (dz.a - r1 * r1.dot(dz.a)) / a_norm;
+            const Vec3<T> delta_c = (dz.b - r1 * r1.dot(dz.b)) - delta_r1 * r1.dot(z.b)
+                - r1 * z.b.dot(delta_r1);
+            const Vec3<T> delta_r2 = (delta_c - r2 * r2.dot(delta_c)) / c_norm;
+            const Vec3<T> delta_r3 = delta_r1.cross(r2) + r1.cross(delta_r2);
+
+            return {
+                { r3.dot(delta_r2), r1.dot(delta_r3), r2.dot(delta_r1) },
+                { r1.dot(dz.t), r2.dot(dz.t), r3.dot(dz.t) },
+            };
+        }
+
+        // clang-format off
+        /**
+         * @brief VJP of `from_gram_schmidt`: @f$\bar z=(\bar a,\bar b,\bar t)@f$ for a cotangent
+         * @f$\bar\tau=(\bar\omega,\bar v)@f$ on the decoded pose, obtained by reversing the same
+         * normalizations, projection and cross products as the JVP.
+         * @see from_gram_schmidt_jvp
+         */
+        // clang-format on
+        ARTICULUS_HD static GramSchmidtTangent<T> from_gram_schmidt_vjp(
+            const GramSchmidtTangent<T>& z, const Twist6<T>& tau_bar)
+        {
+            const T a_norm = z.a.norm();
+            const Vec3<T> r1 = z.a / a_norm;
+            const Vec3<T> c = z.b - r1 * r1.dot(z.b);
+            const T c_norm = c.norm();
+            const Vec3<T> r2 = c / c_norm;
+            const Vec3<T> r3 = r1.cross(r2);
+
+            const Vec3<T>& omega_bar = tau_bar.angular;
+            const Vec3<T>& v_bar = tau_bar.linear;
+
+            const Vec3<T> t_bar = r1 * v_bar.x + r2 * v_bar.y + r3 * v_bar.z;
+
+            // Reverse vee(R^T dR) and delta_r3 = delta_r1 x r2 + r1 x delta_r2: delta_r2_bar gets
+            // no extra term from delta_r3_bar, since -r1 x delta_r3_bar = -r1 x (omega_bar.y r1)
+            // is exactly zero.
+            const Vec3<T> delta_r2_bar = r3 * omega_bar.x;
+            const Vec3<T> delta_r3_bar = r1 * omega_bar.y;
+            Vec3<T> delta_r1_bar = r2 * omega_bar.z + r2.cross(delta_r3_bar);
+
+            // Reverse delta_r2 = P2 delta_c / |c| (P2 symmetric; r2.r3 == 0, so the projection
+            // term in delta_c_bar vanishes exactly).
+            const Vec3<T> delta_c_bar = delta_r2_bar / c_norm;
+
+            // Reverse delta_c = P1 delta_b - (r1.b) delta_r1 - (b.delta_r1) r1.
+            const Vec3<T> b_bar = delta_c_bar - r1 * r1.dot(delta_c_bar);
+            delta_r1_bar += -delta_c_bar * r1.dot(z.b) - z.b * r1.dot(delta_c_bar);
+
+            // Reverse delta_r1 = P1 delta_a / |a|.
+            const Vec3<T> a_bar = (delta_r1_bar - r1 * r1.dot(delta_r1_bar)) / a_norm;
+
+            return { a_bar, b_bar, t_bar };
         }
     };
 

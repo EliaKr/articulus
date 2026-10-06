@@ -231,6 +231,12 @@ quaternion--translation storage itself carrying a gradient:
   taking two poses, the logarithmic residual $\log(Q^{-1}P)$ -- `log(P) ==
   log(P, identity)`): each a short combination of the above, so the only new
   closed-form math is in the two right-Jacobian functions.
+- `SE3::from_gram_schmidt`/`_jvp`/`_vjp`: the 6D-rotation-plus-translation
+  decoder (nine raw coordinates $z=(a,b,t)$, a Gram-Schmidt-orthonormalized
+  rotation plus a direct translation) and its own matrix-free JVP/VJP -- new
+  closed-form math (not a combination of the functions above), derived from
+  reversing the same normalizations, projection and cross products as the
+  forward map.
 
 In C++ this two-pose logarithm is an overload named `log`, like the one-pose
 form (`SO(3)`'s `log3`/`SE(3)`'s `log6` naming convention -- 3 or 6 output
@@ -243,7 +249,8 @@ finite differences of the corresponding primal operation, and against the
 JVP/VJP adjoint identity $\langle\bar y,Jv\rangle=\langle J^\mathsf{T}\bar
 y,v\rangle$, in `tests/pinocchio/manifold_tests.cpp`. Derivations are in the
 guide (Section "Derivation of the SE(3) exponential and its Jacobians" and
-"Differentiating composition, inversion, point action, and pose residuals").
+"Differentiating composition, inversion, point action, pose residuals, and
+the Gram-Schmidt decoder").
 
 ## Joint collection and layouts
 
