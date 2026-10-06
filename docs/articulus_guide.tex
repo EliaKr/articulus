@@ -1387,6 +1387,40 @@ is checked against finite differences of the corresponding primal operation and 
 adjoint identity $\langle\bar y,Jv\rangle=\langle J\transpose\bar y,v\rangle$, in
 \code{tests/pinocchio/manifold\_tests.cpp}.
 
+\paragraph{$\SO(3)$ and $\SE(2)$: the same derivatives, without two fresh derivations.}
+$\SO(3)$ and $\SE(2)$ have the identical family of functions above (the right Jacobian of
+\code{exp} and of \code{log}, \code{adjoint}/\code{adjoint\_transpose}, and
+\code{compose}/\code{inverse}/\code{act}'s JVP/VJP), obtained by two different low-risk routes
+rather than by repeating the derivation twice more.
+
+$\SO(3)$'s are a direct simplification of $\SE(3)$'s with every translation term dropped: its
+right-Jacobian action is simply $J_r(\phi)\delta\phi$ (equation~\eqref{eq:so3-jacobian-definition}'s
+Jacobian applied directly, with no $Q_r$ correction, since there is no translation for a tangent
+perturbation to couple into), and its adjoint is simply $\mathrm{Ad}_R(\omega)=R\omega$ (no
+translation term in equation~\eqref{eq:adjoint} either). Checked against Pinocchio's
+\code{Jexp3}/\code{Jlog3} directly, the same way $\SE(3)$'s were checked against
+\code{Jexp6}/\code{Jlog6}.
+
+$\SE(2)$'s are computed by embedding the planar pose and tangent as the $z$-axis-rotation,
+zero-$z$-translation subgroup of $\SE(3)$ --- $(\theta,\rho)\mapsto\bigl(\Exp((0,0,\theta)),
+(\rho_x,\rho_y,0)\bigr)$ for the pose, and the analogous embedding for tangents --- and calling
+$\SE(3)$'s already-validated functions, rather than re-deriving $\SE(2)$'s own Jacobian
+coefficients from scratch. This is exact, not an approximation: for $\phi=(0,0,\theta)$ and
+$\rho=(\rho_x,\rho_y,0)$, $\SE(3)$'s own $J_l(\phi)\rho$ (equation~\eqref{eq:se3-exp}) works out,
+restricted to the $xy$ plane, to exactly
+\begin{equation}
+  J_l(\phi)\rho
+  =\bigl((1-C\theta^2)\rho_x-B\theta\rho_y,\ B\theta\rho_x+(1-C\theta^2)\rho_y,\ 0\bigr),
+  \label{eq:se2-embedding}
+\end{equation}
+with $B,C$ from equation~\eqref{eq:so3-jacobian}; using $B\theta=(1-\cos\theta)/\theta=b$ and
+$1-C\theta^2=\sin\theta/\theta=a$ (the identity $C\theta^2=1-a$ from the $J_l^{-1}$ derivation,
+Section~\ref{sec:so3-derivation}) turns the right-hand side into exactly $\SE(2)$'s own
+$V(\theta)\rho=(a\rho_x-b\rho_y,\ b\rho_x+a\rho_y)$ from the $\SE(2)$ subsection above. Checked by
+first confirming the embedding reproduces $\SE(2)$'s own native \code{exp}/\code{log}/
+\code{compose}/\code{act} exactly, then the same finite-difference and adjoint-identity checks
+as every other function in this section.
+
 \part{Rigid-body algorithms}
 \label{part:algorithms}
 

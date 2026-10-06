@@ -1,5 +1,6 @@
 #include "common.hpp"
 
+#include <articulus/manifold/se2.hpp>
 #include <articulus/manifold/se3.hpp>
 
 namespace articulus_py
@@ -68,6 +69,56 @@ namespace articulus_py
             pack_vec3(z.a, out);
             pack_vec3(z.b, out + 3);
             pack_vec3(z.t, out + 6);
+        }
+
+        // An SO(3) pose is a quaternion[w,x,y,z]; its tangent/cotangent is a plain Vec3.
+        template <class T> articulus::SO3<T> unpack_so3(const T* q)
+        {
+            const articulus::Quaternion<T> quaternion { q[0], q[1], q[2], q[3] };
+            return articulus::SO3<T>(quaternion.matrix());
+        }
+
+        template <class T> void pack_so3(const articulus::SO3<T>& rotation, T* out)
+        {
+            const articulus::Quaternion<T> quaternion = rotation.quaternion();
+            out[0] = quaternion.w;
+            out[1] = quaternion.x;
+            out[2] = quaternion.y;
+            out[3] = quaternion.z;
+        }
+
+        // An SE(2) pose is (angle, translation[2]); its tangent/cotangent (Twist3) is
+        // (angular, linear[2]) -- angular-first, matching every other spatial vector.
+        template <class T> articulus::SE2<T> unpack_se2(const T* q)
+        {
+            return { articulus::SO2<T>(q[0]), { q[1], q[2] } };
+        }
+
+        template <class T> void pack_se2(const articulus::SE2<T>& pose, T* out)
+        {
+            out[0] = pose.rotation.angle;
+            out[1] = pose.translation.x;
+            out[2] = pose.translation.y;
+        }
+
+        template <class T> articulus::Twist3<T> unpack_twist3(const T* t)
+        {
+            return { t[0], { t[1], t[2] } };
+        }
+
+        template <class T> void pack_twist3(const articulus::Twist3<T>& twist, T* out)
+        {
+            out[0] = twist.angular;
+            out[1] = twist.linear.x;
+            out[2] = twist.linear.y;
+        }
+
+        template <class T> articulus::Vec2<T> unpack_vec2(const T* p) { return { p[0], p[1] }; }
+
+        template <class T> void pack_vec2(const articulus::Vec2<T>& v, T* out)
+        {
+            out[0] = v.x;
+            out[1] = v.y;
         }
 
         template <class T> std::size_t batch_size(const In2<T>& array, std::size_t cols, const char* name)
@@ -430,6 +481,578 @@ namespace articulus_py
                 "p"_a, "q"_a, "r_bar"_a,
                 "VJP of se3_log6: (batch, 7), (batch, 7), (batch, 6) cotangent -> (p_bar, q_bar), "
                 "each (batch, 6).");
+
+            // ================================================================================
+            // SO(3): pose = quaternion[w,x,y,z] (batch, 4); tangent/cotangent = (batch, 3).
+            // ================================================================================
+            m.def(
+                "so3_exp",
+                [](const In2<T>& xi, const nb::object& out) {
+                    const std::size_t n = batch_size(xi, 3, "xi");
+                    auto result = matrix_output<T>(out, n, 4);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_so3(
+                            articulus::SO3<T>::exp(unpack_vec3(xi.data() + 3 * i)), result.data + 4 * i);
+                    }
+                    return result.object;
+                },
+                "xi"_a, nb::kw_only(), "out"_a = nb::none(),
+                "Batched SO(3) exponential: (batch, 3) -> (batch, 4) quaternions.");
+            m.def(
+                "so3_exp_jvp",
+                [](const In2<T>& xi, const In2<T>& dxi, const nb::object& out) {
+                    const std::size_t n = batch_size(xi, 3, "xi");
+                    require_same_batch(n, dxi, "dxi");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_vec3(articulus::SO3<T>::exp_right_jacobian_action(
+                                      unpack_vec3(xi.data() + 3 * i), unpack_vec3(dxi.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "xi"_a, "dxi"_a, nb::kw_only(), "out"_a = nb::none(),
+                "JVP of so3_exp: (batch, 3), (batch, 3) -> (batch, 3).");
+            m.def(
+                "so3_exp_vjp",
+                [](const In2<T>& xi, const In2<T>& tau_bar, const nb::object& out) {
+                    const std::size_t n = batch_size(xi, 3, "xi");
+                    require_same_batch(n, tau_bar, "tau_bar");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_vec3(articulus::SO3<T>::exp_right_jacobian_transpose_action(
+                                      unpack_vec3(xi.data() + 3 * i), unpack_vec3(tau_bar.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "xi"_a, "tau_bar"_a, nb::kw_only(), "out"_a = nb::none(),
+                "VJP of so3_exp: (batch, 3), (batch, 3) cotangent -> (batch, 3) cotangent on xi.");
+            m.def(
+                "so3_log3",
+                [](const In2<T>& pose, const std::optional<In2<T>>& other, const nb::object& out) {
+                    const std::size_t n = batch_size(pose, 4, "pose");
+                    auto result = matrix_output<T>(out, n, 3);
+                    if (other) {
+                        require_same_batch(n, *other, "other");
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_vec3(articulus::SO3<T>::log(unpack_so3(pose.data() + 4 * i),
+                                          unpack_so3(other->data() + 4 * i)),
+                                result.data + 3 * i);
+                        }
+                    } else {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_vec3(unpack_so3(pose.data() + 4 * i).log(), result.data + 3 * i);
+                        }
+                    }
+                    return result.object;
+                },
+                "pose"_a, "other"_a = nb::none(), nb::kw_only(), "out"_a = nb::none(),
+                "The SO(3) logarithm: (batch, 4) -> (batch, 3). With `other`, the relative "
+                "logarithm log(other^-1 pose) instead (log3(p) == log3(p, identity)).");
+            m.def(
+                "so3_log3_jvp",
+                [](const In2<T>& p, const In2<T>& q, const In2<T>& delta_p, const In2<T>& delta_q,
+                    const nb::object& out) {
+                    const std::size_t n = batch_size(p, 4, "p");
+                    require_same_batch(n, q, "q");
+                    require_same_batch(n, delta_p, "delta_p");
+                    require_same_batch(n, delta_q, "delta_q");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_vec3(articulus::SO3<T>::log_jvp(unpack_so3(p.data() + 4 * i),
+                                      unpack_so3(q.data() + 4 * i), unpack_vec3(delta_p.data() + 3 * i),
+                                      unpack_vec3(delta_q.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "p"_a, "q"_a, "delta_p"_a, "delta_q"_a, nb::kw_only(), "out"_a = nb::none(),
+                "JVP of so3_log3: (batch, 4), (batch, 4), (batch, 3), (batch, 3) -> (batch, 3).");
+            m.def(
+                "so3_log3_vjp",
+                [](const In2<T>& p, const In2<T>& q, const In2<T>& r_bar) {
+                    const std::size_t n = batch_size(p, 4, "p");
+                    require_same_batch(n, q, "q");
+                    require_same_batch(n, r_bar, "r_bar");
+                    auto p_bar = matrix_output<T>(nb::none(), n, 3);
+                    auto q_bar = matrix_output<T>(nb::none(), n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        const auto [dp, dq] = articulus::SO3<T>::log_vjp(unpack_so3(p.data() + 4 * i),
+                            unpack_so3(q.data() + 4 * i), unpack_vec3(r_bar.data() + 3 * i));
+                        pack_vec3(dp, p_bar.data + 3 * i);
+                        pack_vec3(dq, q_bar.data + 3 * i);
+                    }
+                    return nb::make_tuple(p_bar.object, q_bar.object);
+                },
+                "p"_a, "q"_a, "r_bar"_a,
+                "VJP of so3_log3: (batch, 4), (batch, 4), (batch, 3) cotangent -> (p_bar, q_bar), "
+                "each (batch, 3).");
+            m.def(
+                "so3_compose",
+                [](const In2<T>& a, const In2<T>& b, const nb::object& out) {
+                    const std::size_t n = batch_size(a, 4, "a");
+                    require_same_batch(n, b, "b");
+                    auto result = matrix_output<T>(out, n, 4);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_so3(unpack_so3(a.data() + 4 * i) * unpack_so3(b.data() + 4 * i),
+                            result.data + 4 * i);
+                    }
+                    return result.object;
+                },
+                "a"_a, "b"_a, nb::kw_only(), "out"_a = nb::none(),
+                "Batched rotation composition: (batch, 4), (batch, 4) -> (batch, 4).");
+            m.def(
+                "so3_compose_jvp",
+                [](const In2<T>& b, const In2<T>& delta_a, const In2<T>& delta_b, const nb::object& out) {
+                    const std::size_t n = batch_size(b, 4, "b");
+                    require_same_batch(n, delta_a, "delta_a");
+                    require_same_batch(n, delta_b, "delta_b");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_vec3(articulus::SO3<T>::compose_jvp(unpack_so3(b.data() + 4 * i),
+                                      unpack_vec3(delta_a.data() + 3 * i), unpack_vec3(delta_b.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "b"_a, "delta_a"_a, "delta_b"_a, nb::kw_only(), "out"_a = nb::none(),
+                "JVP of composition (depends only on b): (batch, 4), (batch, 3), (batch, 3) -> "
+                "(batch, 3).");
+            m.def(
+                "so3_compose_vjp",
+                [](const In2<T>& b, const In2<T>& cotangent) {
+                    const std::size_t n = batch_size(b, 4, "b");
+                    require_same_batch(n, cotangent, "cotangent");
+                    auto a_bar = matrix_output<T>(nb::none(), n, 3);
+                    auto b_bar = matrix_output<T>(nb::none(), n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        const auto [da, db] = articulus::SO3<T>::compose_vjp(
+                            unpack_so3(b.data() + 4 * i), unpack_vec3(cotangent.data() + 3 * i));
+                        pack_vec3(da, a_bar.data + 3 * i);
+                        pack_vec3(db, b_bar.data + 3 * i);
+                    }
+                    return nb::make_tuple(a_bar.object, b_bar.object);
+                },
+                "b"_a, "cotangent"_a,
+                "VJP of composition: (batch, 4), (batch, 3) cotangent -> (a_bar, b_bar), each "
+                "(batch, 3).");
+            m.def(
+                "so3_inverse",
+                [](const In2<T>& pose, const nb::object& out) {
+                    const std::size_t n = batch_size(pose, 4, "pose");
+                    auto result = matrix_output<T>(out, n, 4);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_so3(unpack_so3(pose.data() + 4 * i).inverse(), result.data + 4 * i);
+                    }
+                    return result.object;
+                },
+                "pose"_a, nb::kw_only(), "out"_a = nb::none(),
+                "Batched rotation inverse: (batch, 4) -> (batch, 4).");
+            m.def(
+                "so3_inverse_jvp",
+                [](const In2<T>& pose, const In2<T>& delta_tau, const nb::object& out) {
+                    const std::size_t n = batch_size(pose, 4, "pose");
+                    require_same_batch(n, delta_tau, "delta_tau");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_vec3(unpack_so3(pose.data() + 4 * i)
+                                      .inverse_jvp(unpack_vec3(delta_tau.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "pose"_a, "delta_tau"_a, nb::kw_only(), "out"_a = nb::none(),
+                "JVP of inverse: (batch, 4), (batch, 3) -> (batch, 3).");
+            m.def(
+                "so3_inverse_vjp",
+                [](const In2<T>& pose, const In2<T>& y_bar, const nb::object& out) {
+                    const std::size_t n = batch_size(pose, 4, "pose");
+                    require_same_batch(n, y_bar, "y_bar");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_vec3(unpack_so3(pose.data() + 4 * i)
+                                      .inverse_vjp(unpack_vec3(y_bar.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "pose"_a, "y_bar"_a, nb::kw_only(), "out"_a = nb::none(),
+                "VJP of inverse: (batch, 4), (batch, 3) cotangent -> (batch, 3) cotangent on tau.");
+            m.def(
+                "so3_act",
+                [](const In2<T>& pose, const In2<T>& point, const nb::object& out) {
+                    const std::size_t n = batch_size(pose, 4, "pose");
+                    require_same_batch(n, point, "point");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_vec3(unpack_so3(pose.data() + 4 * i).act(unpack_vec3(point.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "pose"_a, "point"_a, nb::kw_only(), "out"_a = nb::none(),
+                "Batched point action: (batch, 4), (batch, 3) -> (batch, 3).");
+            m.def(
+                "so3_act_jvp",
+                [](const In2<T>& pose, const In2<T>& point, const In2<T>& delta_tau,
+                    const In2<T>& delta_point, const nb::object& out) {
+                    const std::size_t n = batch_size(pose, 4, "pose");
+                    require_same_batch(n, point, "point");
+                    require_same_batch(n, delta_tau, "delta_tau");
+                    require_same_batch(n, delta_point, "delta_point");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_vec3(unpack_so3(pose.data() + 4 * i)
+                                      .act_jvp(unpack_vec3(point.data() + 3 * i),
+                                          unpack_vec3(delta_tau.data() + 3 * i),
+                                          unpack_vec3(delta_point.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "pose"_a, "point"_a, "delta_tau"_a, "delta_point"_a, nb::kw_only(),
+                "out"_a = nb::none(),
+                "JVP of point action: (batch, 4), (batch, 3), (batch, 3), (batch, 3) -> (batch, "
+                "3).");
+            m.def(
+                "so3_act_vjp",
+                [](const In2<T>& pose, const In2<T>& point, const In2<T>& y_bar) {
+                    const std::size_t n = batch_size(pose, 4, "pose");
+                    require_same_batch(n, point, "point");
+                    require_same_batch(n, y_bar, "y_bar");
+                    auto tau_bar = matrix_output<T>(nb::none(), n, 3);
+                    auto point_bar = matrix_output<T>(nb::none(), n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        const auto [dtau, dpoint] = unpack_so3(pose.data() + 4 * i)
+                                                         .act_vjp(unpack_vec3(point.data() + 3 * i),
+                                                             unpack_vec3(y_bar.data() + 3 * i));
+                        pack_vec3(dtau, tau_bar.data + 3 * i);
+                        pack_vec3(dpoint, point_bar.data + 3 * i);
+                    }
+                    return nb::make_tuple(tau_bar.object, point_bar.object);
+                },
+                "pose"_a, "point"_a, "y_bar"_a,
+                "VJP of point action: (batch, 4), (batch, 3), (batch, 3) cotangent -> (tau_bar, "
+                "point_bar), each (batch, 3).");
+            m.def(
+                "so3_adjoint",
+                [](const In2<T>& pose, const In2<T>& twist, const nb::object& out) {
+                    const std::size_t n = batch_size(pose, 4, "pose");
+                    require_same_batch(n, twist, "twist");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_vec3(unpack_so3(pose.data() + 4 * i)
+                                      .adjoint(unpack_vec3(twist.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "pose"_a, "twist"_a, nb::kw_only(), "out"_a = nb::none(),
+                "Batched adjoint action: (batch, 4), (batch, 3) -> (batch, 3).");
+            m.def(
+                "so3_adjoint_transpose",
+                [](const In2<T>& pose, const In2<T>& cotangent, const nb::object& out) {
+                    const std::size_t n = batch_size(pose, 4, "pose");
+                    require_same_batch(n, cotangent, "cotangent");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_vec3(unpack_so3(pose.data() + 4 * i)
+                                      .adjoint_transpose(unpack_vec3(cotangent.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "pose"_a, "cotangent"_a, nb::kw_only(), "out"_a = nb::none(),
+                "Transpose of the adjoint action: (batch, 4), (batch, 3) -> (batch, 3).");
+
+            // ================================================================================
+            // SE(2): pose = (angle, translation[2]) (batch, 3); tangent/cotangent = (batch, 3)
+            // angular-first (angular, linear[2]).
+            // ================================================================================
+            m.def(
+                "se2_exp",
+                [](const In2<T>& xi, const nb::object& out) {
+                    const std::size_t n = batch_size(xi, 3, "xi");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_se2(articulus::SE2<T>::exp(unpack_twist3(xi.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "xi"_a, nb::kw_only(), "out"_a = nb::none(),
+                "Batched SE(2) exponential: (batch, 3) angular-first tangent -> (batch, 3) "
+                "(angle, translation) poses.");
+            m.def(
+                "se2_exp_jvp",
+                [](const In2<T>& xi, const In2<T>& dxi, const nb::object& out) {
+                    const std::size_t n = batch_size(xi, 3, "xi");
+                    require_same_batch(n, dxi, "dxi");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_twist3(articulus::SE2<T>::exp_right_jacobian_action(
+                                        unpack_twist3(xi.data() + 3 * i), unpack_twist3(dxi.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "xi"_a, "dxi"_a, nb::kw_only(), "out"_a = nb::none(),
+                "JVP of se2_exp: (batch, 3), (batch, 3) -> (batch, 3).");
+            m.def(
+                "se2_exp_vjp",
+                [](const In2<T>& xi, const In2<T>& tau_bar, const nb::object& out) {
+                    const std::size_t n = batch_size(xi, 3, "xi");
+                    require_same_batch(n, tau_bar, "tau_bar");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_twist3(articulus::SE2<T>::exp_right_jacobian_transpose_action(
+                                        unpack_twist3(xi.data() + 3 * i),
+                                        unpack_twist3(tau_bar.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "xi"_a, "tau_bar"_a, nb::kw_only(), "out"_a = nb::none(),
+                "VJP of se2_exp: (batch, 3), (batch, 3) cotangent -> (batch, 3) cotangent on xi.");
+            m.def(
+                "se2_log",
+                [](const In2<T>& pose, const std::optional<In2<T>>& other, const nb::object& out) {
+                    const std::size_t n = batch_size(pose, 3, "pose");
+                    auto result = matrix_output<T>(out, n, 3);
+                    if (other) {
+                        require_same_batch(n, *other, "other");
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist3(articulus::SE2<T>::log(unpack_se2(pose.data() + 3 * i),
+                                            unpack_se2(other->data() + 3 * i)),
+                                result.data + 3 * i);
+                        }
+                    } else {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            pack_twist3(unpack_se2(pose.data() + 3 * i).log(), result.data + 3 * i);
+                        }
+                    }
+                    return result.object;
+                },
+                "pose"_a, "other"_a = nb::none(), nb::kw_only(), "out"_a = nb::none(),
+                "The SE(2) logarithm: (batch, 3) -> (batch, 3). With `other`, the relative "
+                "logarithm log(other^-1 pose) instead (log(p) == log(p, identity)).");
+            m.def(
+                "se2_log_jvp",
+                [](const In2<T>& p, const In2<T>& q, const In2<T>& delta_p, const In2<T>& delta_q,
+                    const nb::object& out) {
+                    const std::size_t n = batch_size(p, 3, "p");
+                    require_same_batch(n, q, "q");
+                    require_same_batch(n, delta_p, "delta_p");
+                    require_same_batch(n, delta_q, "delta_q");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_twist3(articulus::SE2<T>::log_jvp(unpack_se2(p.data() + 3 * i),
+                                        unpack_se2(q.data() + 3 * i), unpack_twist3(delta_p.data() + 3 * i),
+                                        unpack_twist3(delta_q.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "p"_a, "q"_a, "delta_p"_a, "delta_q"_a, nb::kw_only(), "out"_a = nb::none(),
+                "JVP of se2_log: (batch, 3), (batch, 3), (batch, 3), (batch, 3) -> (batch, 3).");
+            m.def(
+                "se2_log_vjp",
+                [](const In2<T>& p, const In2<T>& q, const In2<T>& r_bar) {
+                    const std::size_t n = batch_size(p, 3, "p");
+                    require_same_batch(n, q, "q");
+                    require_same_batch(n, r_bar, "r_bar");
+                    auto p_bar = matrix_output<T>(nb::none(), n, 3);
+                    auto q_bar = matrix_output<T>(nb::none(), n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        const auto [dp, dq] = articulus::SE2<T>::log_vjp(unpack_se2(p.data() + 3 * i),
+                            unpack_se2(q.data() + 3 * i), unpack_twist3(r_bar.data() + 3 * i));
+                        pack_twist3(dp, p_bar.data + 3 * i);
+                        pack_twist3(dq, q_bar.data + 3 * i);
+                    }
+                    return nb::make_tuple(p_bar.object, q_bar.object);
+                },
+                "p"_a, "q"_a, "r_bar"_a,
+                "VJP of se2_log: (batch, 3), (batch, 3), (batch, 3) cotangent -> (p_bar, q_bar), "
+                "each (batch, 3).");
+            m.def(
+                "se2_compose",
+                [](const In2<T>& a, const In2<T>& b, const nb::object& out) {
+                    const std::size_t n = batch_size(a, 3, "a");
+                    require_same_batch(n, b, "b");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_se2(unpack_se2(a.data() + 3 * i) * unpack_se2(b.data() + 3 * i),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "a"_a, "b"_a, nb::kw_only(), "out"_a = nb::none(),
+                "Batched pose composition: (batch, 3), (batch, 3) -> (batch, 3).");
+            m.def(
+                "se2_compose_jvp",
+                [](const In2<T>& b, const In2<T>& delta_a, const In2<T>& delta_b, const nb::object& out) {
+                    const std::size_t n = batch_size(b, 3, "b");
+                    require_same_batch(n, delta_a, "delta_a");
+                    require_same_batch(n, delta_b, "delta_b");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_twist3(articulus::SE2<T>::compose_jvp(unpack_se2(b.data() + 3 * i),
+                                        unpack_twist3(delta_a.data() + 3 * i),
+                                        unpack_twist3(delta_b.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "b"_a, "delta_a"_a, "delta_b"_a, nb::kw_only(), "out"_a = nb::none(),
+                "JVP of composition (depends only on b): (batch, 3), (batch, 3), (batch, 3) -> "
+                "(batch, 3).");
+            m.def(
+                "se2_compose_vjp",
+                [](const In2<T>& b, const In2<T>& cotangent) {
+                    const std::size_t n = batch_size(b, 3, "b");
+                    require_same_batch(n, cotangent, "cotangent");
+                    auto a_bar = matrix_output<T>(nb::none(), n, 3);
+                    auto b_bar = matrix_output<T>(nb::none(), n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        const auto [da, db] = articulus::SE2<T>::compose_vjp(
+                            unpack_se2(b.data() + 3 * i), unpack_twist3(cotangent.data() + 3 * i));
+                        pack_twist3(da, a_bar.data + 3 * i);
+                        pack_twist3(db, b_bar.data + 3 * i);
+                    }
+                    return nb::make_tuple(a_bar.object, b_bar.object);
+                },
+                "b"_a, "cotangent"_a,
+                "VJP of composition: (batch, 3), (batch, 3) cotangent -> (a_bar, b_bar), each "
+                "(batch, 3).");
+            m.def(
+                "se2_inverse",
+                [](const In2<T>& pose, const nb::object& out) {
+                    const std::size_t n = batch_size(pose, 3, "pose");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_se2(unpack_se2(pose.data() + 3 * i).inverse(), result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "pose"_a, nb::kw_only(), "out"_a = nb::none(),
+                "Batched pose inverse: (batch, 3) -> (batch, 3).");
+            m.def(
+                "se2_inverse_jvp",
+                [](const In2<T>& pose, const In2<T>& delta_tau, const nb::object& out) {
+                    const std::size_t n = batch_size(pose, 3, "pose");
+                    require_same_batch(n, delta_tau, "delta_tau");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_twist3(unpack_se2(pose.data() + 3 * i)
+                                        .inverse_jvp(unpack_twist3(delta_tau.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "pose"_a, "delta_tau"_a, nb::kw_only(), "out"_a = nb::none(),
+                "JVP of inverse: (batch, 3), (batch, 3) -> (batch, 3).");
+            m.def(
+                "se2_inverse_vjp",
+                [](const In2<T>& pose, const In2<T>& y_bar, const nb::object& out) {
+                    const std::size_t n = batch_size(pose, 3, "pose");
+                    require_same_batch(n, y_bar, "y_bar");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_twist3(unpack_se2(pose.data() + 3 * i)
+                                        .inverse_vjp(unpack_twist3(y_bar.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "pose"_a, "y_bar"_a, nb::kw_only(), "out"_a = nb::none(),
+                "VJP of inverse: (batch, 3), (batch, 3) cotangent -> (batch, 3) cotangent on tau.");
+            m.def(
+                "se2_act",
+                [](const In2<T>& pose, const In2<T>& point, const nb::object& out) {
+                    const std::size_t n = batch_size(pose, 3, "pose");
+                    require_same_batch(n, point, "point");
+                    auto result = matrix_output<T>(out, n, 2);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_vec2(unpack_se2(pose.data() + 3 * i).act(unpack_vec2(point.data() + 2 * i)),
+                            result.data + 2 * i);
+                    }
+                    return result.object;
+                },
+                "pose"_a, "point"_a, nb::kw_only(), "out"_a = nb::none(),
+                "Batched point action: (batch, 3), (batch, 2) -> (batch, 2).");
+            m.def(
+                "se2_act_jvp",
+                [](const In2<T>& pose, const In2<T>& point, const In2<T>& delta_tau,
+                    const In2<T>& delta_point, const nb::object& out) {
+                    const std::size_t n = batch_size(pose, 3, "pose");
+                    require_same_batch(n, point, "point");
+                    require_same_batch(n, delta_tau, "delta_tau");
+                    require_same_batch(n, delta_point, "delta_point");
+                    auto result = matrix_output<T>(out, n, 2);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_vec2(unpack_se2(pose.data() + 3 * i)
+                                      .act_jvp(unpack_vec2(point.data() + 2 * i),
+                                          unpack_twist3(delta_tau.data() + 3 * i),
+                                          unpack_vec2(delta_point.data() + 2 * i)),
+                            result.data + 2 * i);
+                    }
+                    return result.object;
+                },
+                "pose"_a, "point"_a, "delta_tau"_a, "delta_point"_a, nb::kw_only(),
+                "out"_a = nb::none(),
+                "JVP of point action: (batch, 3), (batch, 2), (batch, 3), (batch, 2) -> (batch, "
+                "2).");
+            m.def(
+                "se2_act_vjp",
+                [](const In2<T>& pose, const In2<T>& point, const In2<T>& y_bar) {
+                    const std::size_t n = batch_size(pose, 3, "pose");
+                    require_same_batch(n, point, "point");
+                    require_same_batch(n, y_bar, "y_bar");
+                    auto tau_bar = matrix_output<T>(nb::none(), n, 3);
+                    auto point_bar = matrix_output<T>(nb::none(), n, 2);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        const auto [dtau, dpoint] = unpack_se2(pose.data() + 3 * i)
+                                                         .act_vjp(unpack_vec2(point.data() + 2 * i),
+                                                             unpack_vec2(y_bar.data() + 2 * i));
+                        pack_twist3(dtau, tau_bar.data + 3 * i);
+                        pack_vec2(dpoint, point_bar.data + 2 * i);
+                    }
+                    return nb::make_tuple(tau_bar.object, point_bar.object);
+                },
+                "pose"_a, "point"_a, "y_bar"_a,
+                "VJP of point action: (batch, 3), (batch, 2), (batch, 2) cotangent -> (tau_bar, "
+                "point_bar), (batch, 3) and (batch, 2).");
+            m.def(
+                "se2_adjoint",
+                [](const In2<T>& pose, const In2<T>& twist, const nb::object& out) {
+                    const std::size_t n = batch_size(pose, 3, "pose");
+                    require_same_batch(n, twist, "twist");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_twist3(unpack_se2(pose.data() + 3 * i)
+                                        .adjoint(unpack_twist3(twist.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "pose"_a, "twist"_a, nb::kw_only(), "out"_a = nb::none(),
+                "Batched adjoint action: (batch, 3), (batch, 3) -> (batch, 3).");
+            m.def(
+                "se2_adjoint_transpose",
+                [](const In2<T>& pose, const In2<T>& cotangent, const nb::object& out) {
+                    const std::size_t n = batch_size(pose, 3, "pose");
+                    require_same_batch(n, cotangent, "cotangent");
+                    auto result = matrix_output<T>(out, n, 3);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        pack_twist3(unpack_se2(pose.data() + 3 * i)
+                                        .adjoint_transpose(unpack_twist3(cotangent.data() + 3 * i)),
+                            result.data + 3 * i);
+                    }
+                    return result.object;
+                },
+                "pose"_a, "cotangent"_a, nb::kw_only(), "out"_a = nb::none(),
+                "Transpose of the adjoint action: (batch, 3), (batch, 3) -> (batch, 3).");
         }
 
     } // namespace

@@ -23,6 +23,7 @@ def test_building_and_metadata():
     assert model.body_names == ["universe", "link"] and model.frame_names == ["tool"]
     assert model.parents.tolist() == [-1, 0]
     assert model.q_index.tolist() == [-1, 0] and model.v_index.tolist() == [-1, 0]
+    assert model.joint_kinds == ["fixed", "revolute"]
     assert model.inertia(1).mass == 2.0
     np.testing.assert_allclose(model.inertia(1).com, [1, 0, 0])
     np.testing.assert_allclose(model.gravity, [0, 0, -9.81])
@@ -73,6 +74,31 @@ def test_precision_conversion():
     back = single.to_float64()
     assert isinstance(back, arti.Model) and back.nv == model.nv
     assert single.gravity.dtype == np.float32 and model.gravity.dtype == np.float64
+
+
+def test_joint_kinds_cover_every_kind():
+    model = arti.Model()
+    base = model.add_free_floating_base(
+        "base", arti.Inertia(2.0, np.array([0.05, 0, 0]), np.eye(3) * 0.02))
+    inertia = arti.Inertia(0.5, np.array([0.05, 0, 0]), np.eye(3) * 0.01)
+    axis = np.array([0.0, 0.0, 1.0])
+    placement = np.eye(4)
+    joints = {
+        "revolute": arti.Joint.revolute(axis),
+        "continuous": arti.Joint.continuous(axis),
+        "prismatic": arti.Joint.prismatic(axis),
+        "so3": arti.Joint.so3(),
+        "se2": arti.Joint.se2(),
+        "se3": arti.Joint.se3(),
+    }
+    for name, joint in joints.items():
+        model.add_body(name, base, joint, placement, inertia)
+
+    kinds = model.joint_kinds
+    assert kinds[0] == "fixed" and kinds[1] == "se3"   # universe, floating base
+    for name, kind in joints.items():
+        body = model.body_index(name)
+        assert kinds[body] == name, f"body {name}: expected kind {name!r}, got {kinds[body]!r}"
 
 
 def test_mimic_table_and_independent_copy():

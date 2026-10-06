@@ -10,6 +10,8 @@
 #include <articulus/manifold/quaternion.hpp>
 #include <articulus/math/detail/functions.hpp>
 
+#include <utility>
+
 namespace articulus
 {
 
@@ -370,6 +372,156 @@ namespace articulus
             const T one_minus_cosine = T(2) * half_sine * half_sine;
             const T theta4 = theta2 * theta2;
             return T(-2) / theta4 + (T(1) + sine / theta) / (T(2) * theta2 * one_minus_cosine);
+        }
+
+        // clang-format off
+        /** @brief Adjoint action on a tangent vector: @f$\mathrm{Ad}_R(\omega)=R\omega@f$ (SO(3) is unimodular). */
+        // clang-format on
+        ARTICULUS_HD ARTICULUS_FORCEINLINE Vec3<T> adjoint(const Vec3<T>& tangent) const
+        {
+            return act(tangent);
+        }
+
+        // clang-format off
+        /** @brief Transpose action of the adjoint, @f$\mathrm{Ad}_R^{\mathsf T}\bar y=R^{\mathsf T}\bar y@f$. */
+        // clang-format on
+        ARTICULUS_HD ARTICULUS_FORCEINLINE Vec3<T> adjoint_transpose(const Vec3<T>& cotangent) const
+        {
+            return inverse().act(cotangent);
+        }
+
+        // clang-format off
+        /**
+         * @brief JVP of `exp`: @f$J_r(\phi)\delta\phi@f$.
+         * @guide{Section "Derivation of the SO(3) exponential and its Jacobians"}
+         */
+        // clang-format on
+        ARTICULUS_HD static Vec3<T> exp_right_jacobian_action(
+            const Vec3<T>& phi, const Vec3<T>& direction)
+        {
+            return right_jacobian(phi) * direction;
+        }
+
+        // clang-format off
+        /** @brief VJP of `exp`: @f$J_r(\phi)^{\mathsf T}\bar\tau=J_l(\phi)\bar\tau@f$. */
+        // clang-format on
+        ARTICULUS_HD static Vec3<T> exp_right_jacobian_transpose_action(
+            const Vec3<T>& phi, const Vec3<T>& cotangent)
+        {
+            return left_jacobian(phi) * cotangent;
+        }
+
+        // clang-format off
+        /**
+         * @brief Matrix-free action of this rotation's own logarithm's right Jacobian,
+         * @f$J_r^{\log}(R)=[J_r^{\exp}(\log R)]^{-1}@f$, evaluated by its own closed form
+         * (`right_jacobian_inverse`) rather than by inverting `exp_right_jacobian_action`.
+         */
+        // clang-format on
+        ARTICULUS_HD Vec3<T> log_right_jacobian_action(const Vec3<T>& direction) const
+        {
+            return right_jacobian_inverse(log()) * direction;
+        }
+
+        // clang-format off
+        /** @brief Transpose action: @f$[J_r^{\log}(R)]^{\mathsf T}=J_l^{-1}(\log R)@f$. */
+        // clang-format on
+        ARTICULUS_HD Vec3<T> log_right_jacobian_transpose_action(const Vec3<T>& cotangent) const
+        {
+            return left_jacobian_inverse(log()) * cotangent;
+        }
+
+        // clang-format off
+        /**
+         * @brief JVP of composition @f$c=ab@f$ (depends only on @f$b@f$):
+         * @f$\delta c=\mathrm{Ad}_{b^{-1}}\delta a+\delta b@f$.
+         */
+        // clang-format on
+        ARTICULUS_HD static Vec3<T> compose_jvp(
+            const SO3& b, const Vec3<T>& delta_a, const Vec3<T>& delta_b)
+        {
+            return b.inverse().adjoint(delta_a) + delta_b;
+        }
+
+        // clang-format off
+        /** @brief VJP of composition: @f$(\bar a,\bar b)=(\mathrm{Ad}_{b^{-1}}^{\mathsf T}\bar c,\ \bar c)@f$. */
+        // clang-format on
+        ARTICULUS_HD static std::pair<Vec3<T>, Vec3<T>> compose_vjp(
+            const SO3& b, const Vec3<T>& cotangent)
+        {
+            return { b.inverse().adjoint_transpose(cotangent), cotangent };
+        }
+
+        // clang-format off
+        /** @brief JVP of `inverse`: @f$\delta y=-\mathrm{Ad}_R\delta\tau@f$. */
+        // clang-format on
+        ARTICULUS_HD Vec3<T> inverse_jvp(const Vec3<T>& delta_tau) const { return -adjoint(delta_tau); }
+
+        // clang-format off
+        /** @brief VJP of `inverse`: @f$\bar\tau=-\mathrm{Ad}_R^{\mathsf T}\bar y@f$. */
+        // clang-format on
+        ARTICULUS_HD Vec3<T> inverse_vjp(const Vec3<T>& y_bar) const
+        {
+            return -adjoint_transpose(y_bar);
+        }
+
+        // clang-format off
+        /** @brief JVP of the point action @f$y=Rp@f$: @f$\delta y=R(\delta p+\delta\omega\times p)@f$. */
+        // clang-format on
+        ARTICULUS_HD Vec3<T> act_jvp(
+            const Vec3<T>& point, const Vec3<T>& delta_tau, const Vec3<T>& delta_point) const
+        {
+            return act(delta_point + delta_tau.cross(point));
+        }
+
+        // clang-format off
+        /**
+         * @brief VJP of the point action: with @f$h=R^{\mathsf T}\bar y@f$, @f$\bar\omega=p\times h@f$,
+         * @f$\bar p=h@f$.
+         */
+        // clang-format on
+        ARTICULUS_HD std::pair<Vec3<T>, Vec3<T>> act_vjp(
+            const Vec3<T>& point, const Vec3<T>& y_bar) const
+        {
+            const Vec3<T> h = inverse().act(y_bar);
+            return { point.cross(h), h };
+        }
+
+        // clang-format off
+        /**
+         * @brief Logarithmic residual between two rotations, @f$\log(P,Q)=\log(Q^{-1}P)@f$ (an
+         * overload of `log()` above: `log(p) == log(p, identity)`).
+         */
+        // clang-format on
+        ARTICULUS_HD static Vec3<T> log(const SO3& p, const SO3& q) { return (q.inverse() * p).log(); }
+
+        // clang-format off
+        /**
+         * @brief JVP of the two-rotation `log`: with @f$E=Q^{-1}P@f$ and
+         * @f$\delta e=\delta p-\mathrm{Ad}_{E^{-1}}\delta q@f$, @f$\delta r=J_r^{\log}(E)\delta e@f$.
+         */
+        // clang-format on
+        ARTICULUS_HD static Vec3<T> log_jvp(
+            const SO3& p, const SO3& q, const Vec3<T>& delta_p, const Vec3<T>& delta_q)
+        {
+            const SO3 e = q.inverse() * p;
+            const Vec3<T> ad = e.inverse().adjoint(delta_q);
+            return e.log_right_jacobian_action(delta_p - ad);
+        }
+
+        // clang-format off
+        /**
+         * @brief VJP of the two-rotation `log`: @f$\bar e=J_r^{\log}(E)^{\mathsf T}\bar r@f$,
+         * @f$\bar p=\bar e@f$, @f$\bar q=-\mathrm{Ad}_{E^{-1}}^{\mathsf T}\bar e@f$.
+         */
+        // clang-format on
+        ARTICULUS_HD static std::pair<Vec3<T>, Vec3<T>> log_vjp(
+            const SO3& p, const SO3& q, const Vec3<T>& r_bar)
+        {
+            const SO3 e = q.inverse() * p;
+            const Vec3<T> e_bar = e.log_right_jacobian_transpose_action(r_bar);
+            const Vec3<T> ad = e.inverse().adjoint_transpose(e_bar);
+            return { e_bar, -ad };
         }
     };
 

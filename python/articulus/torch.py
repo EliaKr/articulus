@@ -35,22 +35,39 @@ is the relative logarithm `log(other^-1 p)` (`log6(p) == log6(p, identity)`). `S
 wraps a plain, non-differentiable pose (a constant, or a value computed outside this module) for
 use as an operand.
 
+`aba`/`rnea`/`mass_matvec`/`inverse_mass_matvec` are `articulus.batch`'s dynamics, differentiable
+the same way: `q`'s gradient is, in general, the wrong *shape* for a plain tensor whenever a model
+has a floating base or a ball joint (`model.nq != model.nv` for that joint: the quaternion's four
+ambient numbers have no four-dimensional cotangent, only the three-dimensional body-angular-
+velocity one). `Configuration` is the carrier-aware `q`: it knows each body's joint kind
+(`model.joint_kinds`) and automatically treats an `se3` joint's block as an `SE3` (so its carrier
+threads straight back into whatever `SE3.exp`/`.from_gram_schmidt`/`.compose` produced it) and
+every other kind as a plain tensor (ambient and tangent coincide 1:1 for all of them except
+`so3`/`se2`, not yet supported here) -- callers never slice `q` by hand. For a model with no
+`so3`/`se2`/`se3` joint at all, a plain `(batch, nq)` tensor works directly in place of a
+`Configuration`.
+
 Like the rest of Articulus's PyTorch support, `torch` is imported lazily: the rest of the
 package does not need it installed.
 """
 from __future__ import annotations
 
+import atexit
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from . import batch as _batch
 from . import manifold as _manifold
 
 if TYPE_CHECKING:
     import torch as _torch_module
 
-__all__ = ["SE3", "log6"]
+__all__ = [
+    "SE3", "log6", "SO3", "log3", "SE2", "se2_log",
+    "Configuration", "aba", "rnea", "mass_matvec", "inverse_mass_matvec",
+]
 
 
 def _require_torch() -> "_torch_module":
@@ -256,6 +273,276 @@ class _Log6Impl:
         return None, dp, None, dq
 
 
+class _SO3ExpImpl:
+    """exp_ad(xi) -> (value, carrier): the only differentiable input is xi."""
+
+    @staticmethod
+    def forward(ctx, xi):
+        torch = _require_torch()
+        _check_tensor(torch, xi, "xi", 3)
+        xi_native, batch_shape = _flatten(xi)
+        ctx.xi_native = xi_native
+        ctx.batch_shape = batch_shape
+        ctx.dtype = xi.dtype
+        value_native = _manifold.so3_exp(xi_native)
+        value = _unflatten(torch, value_native, batch_shape, xi.dtype)
+        carrier = torch.empty_like(xi)
+        ctx.mark_non_differentiable(value)
+        return value, carrier
+
+    @staticmethod
+    def backward(ctx, grad_value, grad_carrier):
+        torch = _require_torch()
+        grad_carrier_native, _ = _flatten(grad_carrier)
+        grad_xi_native = _manifold.so3_exp_vjp(ctx.xi_native, grad_carrier_native)
+        return _unflatten(torch, grad_xi_native, ctx.batch_shape, ctx.dtype)
+
+
+class _SO3ComposeImpl:
+    """compose_ad(av, ac, bv, bc) -> (cv, cc): depends only on av, bv; ac, bc only carry the
+    autograd edge back to whatever produced a and b."""
+
+    @staticmethod
+    def forward(ctx, av, ac, bv, bc):
+        torch = _require_torch()
+        _check_tensor(torch, av, "a.value", 4)
+        _check_tensor(torch, bv, "b.value", 4)
+        av_native, batch_shape = _flatten(av)
+        bv_native, _ = _flatten(bv)
+        ctx.bv_native = bv_native
+        ctx.batch_shape = batch_shape
+        ctx.dtype = av.dtype
+        cv_native = _manifold.so3_compose(av_native, bv_native)
+        cv = _unflatten(torch, cv_native, batch_shape, av.dtype)
+        cc = torch.empty_like(ac)
+        ctx.mark_non_differentiable(cv)
+        return cv, cc
+
+    @staticmethod
+    def backward(ctx, grad_cv, grad_cc):
+        torch = _require_torch()
+        grad_cc_native, _ = _flatten(grad_cc)
+        da_native, db_native = _manifold.so3_compose_vjp(ctx.bv_native, grad_cc_native)
+        da = _unflatten(torch, da_native, ctx.batch_shape, ctx.dtype)
+        db = _unflatten(torch, db_native, ctx.batch_shape, ctx.dtype)
+        return None, da, None, db
+
+
+class _SO3InverseImpl:
+    @staticmethod
+    def forward(ctx, value, carrier):
+        torch = _require_torch()
+        _check_tensor(torch, value, "value", 4)
+        value_native, batch_shape = _flatten(value)
+        ctx.value_native = value_native
+        ctx.batch_shape = batch_shape
+        ctx.dtype = value.dtype
+        out_native = _manifold.so3_inverse(value_native)
+        out_value = _unflatten(torch, out_native, batch_shape, value.dtype)
+        out_carrier = torch.empty_like(carrier)
+        ctx.mark_non_differentiable(out_value)
+        return out_value, out_carrier
+
+    @staticmethod
+    def backward(ctx, grad_value, grad_carrier):
+        torch = _require_torch()
+        grad_carrier_native, _ = _flatten(grad_carrier)
+        grad_tau_native = _manifold.so3_inverse_vjp(ctx.value_native, grad_carrier_native)
+        return None, _unflatten(torch, grad_tau_native, ctx.batch_shape, ctx.dtype)
+
+
+class _SO3ActImpl:
+    """act_ad(value, carrier, point) -> point: the output is already an ordinary point, so it
+    needs no carrier of its own."""
+
+    @staticmethod
+    def forward(ctx, value, carrier, point):
+        torch = _require_torch()
+        _check_tensor(torch, value, "pose.value", 4)
+        _check_tensor(torch, point, "point", 3)
+        value_native, batch_shape = _flatten(value)
+        point_native, _ = _flatten(point)
+        ctx.value_native = value_native
+        ctx.point_native = point_native
+        ctx.batch_shape = batch_shape
+        ctx.dtype = value.dtype
+        out_native = _manifold.so3_act(value_native, point_native)
+        return _unflatten(torch, out_native, batch_shape, value.dtype)
+
+    @staticmethod
+    def backward(ctx, grad_out):
+        torch = _require_torch()
+        grad_out_native, _ = _flatten(grad_out)
+        tau_bar_native, point_bar_native = _manifold.so3_act_vjp(
+            ctx.value_native, ctx.point_native, grad_out_native)
+        tau_bar = _unflatten(torch, tau_bar_native, ctx.batch_shape, ctx.dtype)
+        point_bar = _unflatten(torch, point_bar_native, ctx.batch_shape, ctx.dtype)
+        return None, tau_bar, point_bar
+
+
+class _SO3Log3Impl:
+    """log3_ad(pv, pc, qv, qc) -> r: the residual is already an ordinary R^3 vector, so it needs
+    no carrier of its own."""
+
+    @staticmethod
+    def forward(ctx, pv, pc, qv, qc):
+        torch = _require_torch()
+        _check_tensor(torch, pv, "p.value", 4)
+        _check_tensor(torch, qv, "q.value", 4)
+        pv_native, batch_shape = _flatten(pv)
+        qv_native, _ = _flatten(qv)
+        ctx.pv_native = pv_native
+        ctx.qv_native = qv_native
+        ctx.batch_shape = batch_shape
+        ctx.dtype = pv.dtype
+        r_native = _manifold.so3_log3(pv_native, qv_native)
+        return _unflatten(torch, r_native, batch_shape, pv.dtype)
+
+    @staticmethod
+    def backward(ctx, grad_r):
+        torch = _require_torch()
+        grad_r_native, _ = _flatten(grad_r)
+        dp_native, dq_native = _manifold.so3_log3_vjp(ctx.pv_native, ctx.qv_native, grad_r_native)
+        dp = _unflatten(torch, dp_native, ctx.batch_shape, ctx.dtype)
+        dq = _unflatten(torch, dq_native, ctx.batch_shape, ctx.dtype)
+        return None, dp, None, dq
+
+
+class _SE2ExpImpl:
+    """exp_ad(xi) -> (value, carrier): the only differentiable input is xi."""
+
+    @staticmethod
+    def forward(ctx, xi):
+        torch = _require_torch()
+        _check_tensor(torch, xi, "xi", 3)
+        xi_native, batch_shape = _flatten(xi)
+        ctx.xi_native = xi_native
+        ctx.batch_shape = batch_shape
+        ctx.dtype = xi.dtype
+        value_native = _manifold.se2_exp(xi_native)
+        value = _unflatten(torch, value_native, batch_shape, xi.dtype)
+        carrier = torch.empty_like(xi)
+        ctx.mark_non_differentiable(value)
+        return value, carrier
+
+    @staticmethod
+    def backward(ctx, grad_value, grad_carrier):
+        torch = _require_torch()
+        grad_carrier_native, _ = _flatten(grad_carrier)
+        grad_xi_native = _manifold.se2_exp_vjp(ctx.xi_native, grad_carrier_native)
+        return _unflatten(torch, grad_xi_native, ctx.batch_shape, ctx.dtype)
+
+
+class _SE2ComposeImpl:
+    """compose_ad(av, ac, bv, bc) -> (cv, cc): depends only on av, bv; ac, bc only carry the
+    autograd edge back to whatever produced a and b."""
+
+    @staticmethod
+    def forward(ctx, av, ac, bv, bc):
+        torch = _require_torch()
+        _check_tensor(torch, av, "a.value", 3)
+        _check_tensor(torch, bv, "b.value", 3)
+        av_native, batch_shape = _flatten(av)
+        bv_native, _ = _flatten(bv)
+        ctx.bv_native = bv_native
+        ctx.batch_shape = batch_shape
+        ctx.dtype = av.dtype
+        cv_native = _manifold.se2_compose(av_native, bv_native)
+        cv = _unflatten(torch, cv_native, batch_shape, av.dtype)
+        cc = torch.empty_like(ac)
+        ctx.mark_non_differentiable(cv)
+        return cv, cc
+
+    @staticmethod
+    def backward(ctx, grad_cv, grad_cc):
+        torch = _require_torch()
+        grad_cc_native, _ = _flatten(grad_cc)
+        da_native, db_native = _manifold.se2_compose_vjp(ctx.bv_native, grad_cc_native)
+        da = _unflatten(torch, da_native, ctx.batch_shape, ctx.dtype)
+        db = _unflatten(torch, db_native, ctx.batch_shape, ctx.dtype)
+        return None, da, None, db
+
+
+class _SE2InverseImpl:
+    @staticmethod
+    def forward(ctx, value, carrier):
+        torch = _require_torch()
+        _check_tensor(torch, value, "value", 3)
+        value_native, batch_shape = _flatten(value)
+        ctx.value_native = value_native
+        ctx.batch_shape = batch_shape
+        ctx.dtype = value.dtype
+        out_native = _manifold.se2_inverse(value_native)
+        out_value = _unflatten(torch, out_native, batch_shape, value.dtype)
+        out_carrier = torch.empty_like(carrier)
+        ctx.mark_non_differentiable(out_value)
+        return out_value, out_carrier
+
+    @staticmethod
+    def backward(ctx, grad_value, grad_carrier):
+        torch = _require_torch()
+        grad_carrier_native, _ = _flatten(grad_carrier)
+        grad_tau_native = _manifold.se2_inverse_vjp(ctx.value_native, grad_carrier_native)
+        return None, _unflatten(torch, grad_tau_native, ctx.batch_shape, ctx.dtype)
+
+
+class _SE2ActImpl:
+    """act_ad(value, carrier, point) -> point: the output is already an ordinary point, so it
+    needs no carrier of its own."""
+
+    @staticmethod
+    def forward(ctx, value, carrier, point):
+        torch = _require_torch()
+        _check_tensor(torch, value, "pose.value", 3)
+        _check_tensor(torch, point, "point", 2)
+        value_native, batch_shape = _flatten(value)
+        point_native, _ = _flatten(point)
+        ctx.value_native = value_native
+        ctx.point_native = point_native
+        ctx.batch_shape = batch_shape
+        ctx.dtype = value.dtype
+        out_native = _manifold.se2_act(value_native, point_native)
+        return _unflatten(torch, out_native, batch_shape, value.dtype)
+
+    @staticmethod
+    def backward(ctx, grad_out):
+        torch = _require_torch()
+        grad_out_native, _ = _flatten(grad_out)
+        tau_bar_native, point_bar_native = _manifold.se2_act_vjp(
+            ctx.value_native, ctx.point_native, grad_out_native)
+        tau_bar = _unflatten(torch, tau_bar_native, ctx.batch_shape, ctx.dtype)
+        point_bar = _unflatten(torch, point_bar_native, ctx.batch_shape, ctx.dtype)
+        return None, tau_bar, point_bar
+
+
+class _SE2LogImpl:
+    """log_ad(pv, pc, qv, qc) -> r: the residual is already an ordinary R^3 vector, so it needs
+    no carrier of its own."""
+
+    @staticmethod
+    def forward(ctx, pv, pc, qv, qc):
+        torch = _require_torch()
+        _check_tensor(torch, pv, "p.value", 3)
+        _check_tensor(torch, qv, "q.value", 3)
+        pv_native, batch_shape = _flatten(pv)
+        qv_native, _ = _flatten(qv)
+        ctx.pv_native = pv_native
+        ctx.qv_native = qv_native
+        ctx.batch_shape = batch_shape
+        ctx.dtype = pv.dtype
+        r_native = _manifold.se2_log(pv_native, qv_native)
+        return _unflatten(torch, r_native, batch_shape, pv.dtype)
+
+    @staticmethod
+    def backward(ctx, grad_r):
+        torch = _require_torch()
+        grad_r_native, _ = _flatten(grad_r)
+        dp_native, dq_native = _manifold.se2_log_vjp(ctx.pv_native, ctx.qv_native, grad_r_native)
+        dp = _unflatten(torch, dp_native, ctx.batch_shape, ctx.dtype)
+        dq = _unflatten(torch, dq_native, ctx.batch_shape, ctx.dtype)
+        return None, dp, None, dq
+
+
 _FUNCTION_CACHE: dict[str, Any] = {}
 
 
@@ -331,3 +618,412 @@ def log6(p: SE3, other: "SE3 | None" = None):
         identity_value[..., 0] = 1.0
         other = SE3.from_value(identity_value)
     return _get_function(torch, _Log6Impl).apply(p.value, p.carrier, other.value, other.carrier)
+
+
+@dataclass(frozen=True, slots=True)
+class SO3:
+    """A differentiable SO(3) rotation: a `(..., 4)` quaternion value plus a `(..., 3)` autograd
+    carrier -- the same carrier mechanism as `SE3`, with no translation. `.exp(xi)` is the
+    exponential-coordinate decoder; `.compose`/`@`, `.inverse()` and `.act()` operate on `SO3`s;
+    `log3()` is the SO(3) logarithm (3 numbers -- "log3"/"log6" is Pinocchio's own convention for
+    SO(3) vs. SE(3), and the only place it applies here, since SO(3) is the rotation-only case)."""
+
+    value: Any
+    carrier: Any
+
+    @staticmethod
+    def exp(xi) -> "SO3":
+        torch = _require_torch()
+        value, carrier = _get_function(torch, _SO3ExpImpl).apply(xi)
+        return SO3(value, carrier)
+
+    @staticmethod
+    def from_value(value) -> "SO3":
+        """A constant rotation: no gradient flows through it."""
+        torch = _require_torch()
+        _check_tensor(torch, value, "value", 4)
+        return SO3(value, torch.zeros(*value.shape[:-1], 3, dtype=value.dtype))
+
+    def compose(self, other: "SO3") -> "SO3":
+        torch = _require_torch()
+        value, carrier = _get_function(torch, _SO3ComposeImpl).apply(
+            self.value, self.carrier, other.value, other.carrier)
+        return SO3(value, carrier)
+
+    __matmul__ = compose
+
+    def inverse(self) -> "SO3":
+        torch = _require_torch()
+        value, carrier = _get_function(torch, _SO3InverseImpl).apply(self.value, self.carrier)
+        return SO3(value, carrier)
+
+    def act(self, point):
+        torch = _require_torch()
+        return _get_function(torch, _SO3ActImpl).apply(self.value, self.carrier, point)
+
+
+def log3(p: SO3, other: "SO3 | None" = None):
+    """The SO(3) logarithm of p; with `other`, the relative logarithm log(other^-1 p) instead
+    (log3(p) == log3(p, identity)), the three-dimensional residual between two rotations."""
+    torch = _require_torch()
+    if other is None:
+        identity_value = torch.zeros_like(p.value)
+        identity_value[..., 0] = 1.0
+        other = SO3.from_value(identity_value)
+    return _get_function(torch, _SO3Log3Impl).apply(p.value, p.carrier, other.value, other.carrier)
+
+
+@dataclass(frozen=True, slots=True)
+class SE2:
+    """A differentiable SE(2) (planar) pose: a `(..., 3)` `(angle, translation[2])` value plus a
+    `(..., 3)` angular-first `(angular, linear[2])` autograd carrier -- the same carrier mechanism
+    as `SE3`, in the plane. `.exp(xi)` is the exponential-coordinate decoder; `.compose`/`@`,
+    `.inverse()` and `.act()` operate on `SE2`s; `se2_log()` is the SE(2) logarithm."""
+
+    value: Any
+    carrier: Any
+
+    @staticmethod
+    def exp(xi) -> "SE2":
+        torch = _require_torch()
+        value, carrier = _get_function(torch, _SE2ExpImpl).apply(xi)
+        return SE2(value, carrier)
+
+    @staticmethod
+    def from_value(value) -> "SE2":
+        """A constant pose: no gradient flows through it."""
+        torch = _require_torch()
+        _check_tensor(torch, value, "value", 3)
+        return SE2(value, torch.zeros_like(value))
+
+    def compose(self, other: "SE2") -> "SE2":
+        torch = _require_torch()
+        value, carrier = _get_function(torch, _SE2ComposeImpl).apply(
+            self.value, self.carrier, other.value, other.carrier)
+        return SE2(value, carrier)
+
+    __matmul__ = compose
+
+    def inverse(self) -> "SE2":
+        torch = _require_torch()
+        value, carrier = _get_function(torch, _SE2InverseImpl).apply(self.value, self.carrier)
+        return SE2(value, carrier)
+
+    def act(self, point):
+        torch = _require_torch()
+        return _get_function(torch, _SE2ActImpl).apply(self.value, self.carrier, point)
+
+
+def se2_log(p: SE2, other: "SE2 | None" = None):
+    """The SE(2) logarithm of p; with `other`, the relative logarithm log(other^-1 p) instead
+    (se2_log(p) == se2_log(p, identity)), the three-dimensional residual between two poses."""
+    torch = _require_torch()
+    if other is None:
+        other = SE2.from_value(torch.zeros_like(p.value))
+    return _get_function(torch, _SE2LogImpl).apply(p.value, p.carrier, other.value, other.carrier)
+
+
+# ============================================================================================
+# Dynamics: aba, rnea, mass_matvec, inverse_mass_matvec, and the Configuration type that
+# removes the ambient-vs-tangent bookkeeping from q.
+# ============================================================================================
+
+_WORKSPACE_CACHE: dict[tuple[int, int, int], tuple[Any, Any]] = {}
+
+
+def _clear_workspace_cache() -> None:
+    import gc
+    _WORKSPACE_CACHE.clear()
+    gc.collect()
+
+
+atexit.register(_clear_workspace_cache)
+
+
+def _is_float32(model: Any) -> bool:
+    return type(model).__name__ == "Model32"
+
+
+def _workspace(model: Any, batch_size: int, threads: int):
+    key = (id(model), batch_size, threads)
+    cached = _WORKSPACE_CACHE.get(key)
+    if cached is not None and cached[0] is model:
+        return cached[1]
+    workspace_type = _batch.BatchWorkspace32 if _is_float32(model) else _batch.BatchWorkspace
+    workspace = workspace_type(model, batch_size, threads=threads)
+    _WORKSPACE_CACHE[key] = (model, workspace)
+    return workspace
+
+
+def _to_native_batch_last(tensor) -> np.ndarray:
+    """(batch, dims) torch -> (dims, batch) numpy, articulus.batch's own native layout."""
+    if tensor.ndim != 2:
+        raise ValueError(
+            f"expected a (batch, dims) tensor for the dynamics (articulus.batch is 2D, "
+            f"batch-last natively); got shape {tuple(tensor.shape)}")
+    return np.ascontiguousarray(tensor.detach().numpy().T)
+
+
+def _from_native_batch_last(torch, array: np.ndarray, dtype) -> "_torch_module.Tensor":
+    """(dims, batch) numpy -> (batch, dims) torch."""
+    return torch.from_numpy(np.ascontiguousarray(array.T)).to(dtype=dtype)
+
+
+# Joint kinds whose ambient (nq) and tangent (nv) coordinates coincide 1:1: a plain tensor is a
+# correct carrier for them (SE3Joint/SO3Joint/SE2Joint are the only ones excluded -- they need
+# the carrier-based SE3/SO3/SE2 wrapper, below).
+_TRIVIAL_JOINT_KINDS = frozenset({
+    "fixed", "revolute", "continuous", "prismatic", "translation3", "screw", "cylindrical", "so2",
+})
+# Each manifold joint kind's required wrapper type.
+_MANIFOLD_JOINT_KINDS = {"se3": SE3, "so3": SO3, "se2": SE2}
+
+
+def _block_layout(model: Any) -> list[tuple[int, str, int, int, int, int]]:
+    """[(body, kind, q_offset, nq_i, v_offset, nv_i), ...], one entry per body that owns
+    coordinates (skipping fixed and mimic bodies, whose q_index is -1)."""
+    kinds = list(model.joint_kinds)
+    q_index = list(model.q_index)
+    v_index = list(model.v_index)
+    owning = [body for body in range(len(kinds)) if q_index[body] >= 0]
+    layout = []
+    for position, body in enumerate(owning):
+        has_next = position + 1 < len(owning)
+        next_q = q_index[owning[position + 1]] if has_next else model.nq
+        next_v = v_index[owning[position + 1]] if has_next else model.nv
+        layout.append((body, kinds[body], q_index[body], next_q - q_index[body], v_index[body],
+            next_v - v_index[body]))
+    return layout
+
+
+class Configuration:
+    """A model's configuration `q`, assembled from per-body blocks without the caller doing any
+    ambient-vs-tangent bookkeeping: an `se3`/`so3`/`se2` joint's block is an `SE3`/`SO3`/`SE2`
+    (so its carrier threads back into whatever produced it); every other joint kind takes a
+    plain `(batch, nv_i)` tensor (ambient and tangent coincide 1:1 for all of them).
+
+    ```python
+    config = Configuration(model)
+    config[0] = at.SE3.exp(xi)          # body 0: an se3 (floating-base) joint
+    config[1] = angle                   # body 1: a revolute joint, plain (batch, 1) tensor
+    a = at.aba(model, config, v, tau)
+    ```
+
+    Bodies may be indexed by number or by name. Every joint-owning body must be assigned before
+    `aba`/`rnea`/`mass_matvec`/`inverse_mass_matvec` read it (via `.assemble()`).
+    """
+
+    __slots__ = ("model", "_layout", "_values")
+
+    def __init__(self, model: Any):
+        self.model = model
+        self._layout = _block_layout(model)
+        self._values: dict[int, Any] = {}
+
+    def _resolve(self, body: Any) -> int:
+        return self.model.body_index(body) if isinstance(body, str) else int(body)
+
+    def __setitem__(self, body: Any, value: Any) -> None:
+        self._values[self._resolve(body)] = value
+
+    def __getitem__(self, body: Any) -> Any:
+        return self._values[self._resolve(body)]
+
+    def assemble(self) -> tuple[Any, Any]:
+        """-> (value, carrier), each `(batch, nq)` / `(batch, nv)`, ready for aba/rnea/etc."""
+        torch = _require_torch()
+        values, carriers = [], []
+        for body, kind, _q_offset, _nq_i, _v_offset, nv_i in self._layout:
+            if body not in self._values:
+                raise ValueError(
+                    f"Configuration is missing a value for body {body} "
+                    f"({self.model.body_names[body]!r}, a {kind!r} joint)")
+            block = self._values[body]
+            wrapper = _MANIFOLD_JOINT_KINDS.get(kind)
+            if wrapper is not None:
+                if not isinstance(block, wrapper):
+                    raise TypeError(
+                        f"body {body} ({self.model.body_names[body]!r}) is a {kind!r} joint; "
+                        f"expected {wrapper.__name__}, got {type(block).__name__}")
+                values.append(block.value)
+                carriers.append(block.carrier)
+            else:
+                assert kind in _TRIVIAL_JOINT_KINDS
+                _check_tensor(torch, block, f"body {body}", nv_i)
+                values.append(block)
+                carriers.append(block)
+        value = torch.cat(values, dim=-1)
+        if value.ndim != 2:
+            raise ValueError(f"Configuration's blocks must be (batch, dims); got batch shape "
+                f"{tuple(value.shape[:-1])}")
+        return value, torch.cat(carriers, dim=-1)
+
+
+def _requires_configuration(model: Any) -> bool:
+    return any(kind in _MANIFOLD_JOINT_KINDS for kind in model.joint_kinds)
+
+
+def _resolve_q(model: Any, q: Any) -> tuple[Any, Any]:
+    if isinstance(q, Configuration):
+        if q.model is not model:
+            raise ValueError("q's Configuration was built for a different model")
+        return q.assemble()
+    if _requires_configuration(model):
+        raise TypeError(
+            "this model has an so3/se2/se3 joint; q must be an articulus.torch.Configuration, "
+            "not a plain tensor (a plain tensor would silently give the wrong gradient for that "
+            "joint)")
+    torch = _require_torch()
+    _check_tensor(torch, q, "q", model.nv)
+    if q.ndim != 2:
+        raise ValueError(f"q must be (batch, nv); got shape {tuple(q.shape)}")
+    return q, q
+
+
+class _AbaImpl:
+    """q is (value, carrier): value is this model's full ambient q (plain data, used for the
+    native call); carrier is the full tangent-shaped q whose gradient -- aba_vjp's own q_bar,
+    unchanged -- is handed straight back to it, exactly like SE3's own carrier."""
+
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, v, tau, model, threads):
+        torch = _require_torch()
+        _check_tensor(torch, v, "v", model.nv)
+        _check_tensor(torch, tau, "tau", model.nv)
+        ctx.model = model
+        ctx.workspace = _workspace(model, v.shape[0], threads)
+        ctx.dtype = v.dtype
+        ctx.q_native = _to_native_batch_last(q_value)
+        ctx.v_native = _to_native_batch_last(v)
+        ctx.tau_native = _to_native_batch_last(tau)
+        a_native = _batch.aba(ctx.workspace, ctx.q_native, ctx.v_native, ctx.tau_native)
+        return _from_native_batch_last(torch, np.asarray(a_native), v.dtype)
+
+    @staticmethod
+    def backward(ctx, grad_a):
+        torch = _require_torch()
+        a_bar_native = _to_native_batch_last(grad_a)
+        _, tau_bar, q_bar, v_bar = _batch.aba_vjp(
+            ctx.workspace, ctx.q_native, ctx.v_native, ctx.tau_native, a_bar_native)
+        return (
+            None,
+            _from_native_batch_last(torch, np.asarray(q_bar), ctx.dtype),
+            _from_native_batch_last(torch, np.asarray(v_bar), ctx.dtype),
+            _from_native_batch_last(torch, np.asarray(tau_bar), ctx.dtype),
+            None, None,
+        )
+
+
+def aba(model: Any, q: Any, v: Any, tau: Any, *, threads: int = 1):
+    """Forward dynamics: (q, v, tau) -> a. `q` is a `Configuration`, or a plain `(batch, nv)`
+    tensor if `model` has no `so3`/`se2`/`se3` joint."""
+    torch = _require_torch()
+    q_value, q_carrier = _resolve_q(model, q)
+    return _get_function(torch, _AbaImpl).apply(q_value, q_carrier, v, tau, model, threads)
+
+
+class _RneaImpl:
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, v, a, model, threads):
+        torch = _require_torch()
+        _check_tensor(torch, v, "v", model.nv)
+        _check_tensor(torch, a, "a", model.nv)
+        ctx.model = model
+        ctx.workspace = _workspace(model, v.shape[0], threads)
+        ctx.dtype = v.dtype
+        ctx.q_native = _to_native_batch_last(q_value)
+        ctx.v_native = _to_native_batch_last(v)
+        ctx.a_native = _to_native_batch_last(a)
+        tau_native = _batch.rnea(ctx.workspace, ctx.q_native, ctx.v_native, ctx.a_native)
+        return _from_native_batch_last(torch, np.asarray(tau_native), v.dtype)
+
+    @staticmethod
+    def backward(ctx, grad_tau):
+        torch = _require_torch()
+        tau_bar_native = _to_native_batch_last(grad_tau)
+        _, q_bar, v_bar, a_bar = _batch.rnea_vjp(
+            ctx.workspace, ctx.q_native, ctx.v_native, ctx.a_native, tau_bar_native)
+        return (
+            None,
+            _from_native_batch_last(torch, np.asarray(q_bar), ctx.dtype),
+            _from_native_batch_last(torch, np.asarray(v_bar), ctx.dtype),
+            _from_native_batch_last(torch, np.asarray(a_bar), ctx.dtype),
+            None, None,
+        )
+
+
+def rnea(model: Any, q: Any, v: Any, a: Any, *, threads: int = 1):
+    """Inverse dynamics: (q, v, a) -> tau. `q` is a `Configuration`, or a plain `(batch, nv)`
+    tensor if `model` has no `so3`/`se2`/`se3` joint."""
+    torch = _require_torch()
+    q_value, q_carrier = _resolve_q(model, q)
+    return _get_function(torch, _RneaImpl).apply(q_value, q_carrier, v, a, model, threads)
+
+
+class _MassMatvecImpl:
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, x, model, threads):
+        torch = _require_torch()
+        _check_tensor(torch, x, "x", model.nv)
+        ctx.model = model
+        ctx.workspace = _workspace(model, x.shape[0], threads)
+        ctx.dtype = x.dtype
+        ctx.q_native = _to_native_batch_last(q_value)
+        ctx.x_native = _to_native_batch_last(x)
+        y_native = _batch.crba_mvp(ctx.workspace, ctx.q_native, ctx.x_native)
+        return _from_native_batch_last(torch, np.asarray(y_native), x.dtype)
+
+    @staticmethod
+    def backward(ctx, grad_y):
+        torch = _require_torch()
+        y_bar_native = _to_native_batch_last(grad_y)
+        _, q_bar, x_bar = _batch.crba_mvp_vjp(
+            ctx.workspace, ctx.q_native, ctx.x_native, y_bar_native)
+        return (
+            None,
+            _from_native_batch_last(torch, np.asarray(q_bar), ctx.dtype),
+            _from_native_batch_last(torch, np.asarray(x_bar), ctx.dtype),
+            None, None,
+        )
+
+
+def mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 1):
+    """M(q) @ x, differentiable in both q and x. `q` is a `Configuration`, or a plain
+    `(batch, nv)` tensor if `model` has no `so3`/`se2`/`se3` joint."""
+    torch = _require_torch()
+    q_value, q_carrier = _resolve_q(model, q)
+    return _get_function(torch, _MassMatvecImpl).apply(q_value, q_carrier, x, model, threads)
+
+
+class _InverseMassMatvecImpl:
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, x, model, threads):
+        torch = _require_torch()
+        _check_tensor(torch, x, "x", model.nv)
+        ctx.model = model
+        ctx.workspace = _workspace(model, x.shape[0], threads)
+        ctx.dtype = x.dtype
+        ctx.q_native = _to_native_batch_last(q_value)
+        ctx.x_native = _to_native_batch_last(x)
+        z_native = _batch.crba_jvp(ctx.workspace, ctx.q_native, ctx.x_native)
+        return _from_native_batch_last(torch, np.asarray(z_native), x.dtype)
+
+    @staticmethod
+    def backward(ctx, grad_z):
+        torch = _require_torch()
+        z_bar_native = _to_native_batch_last(grad_z)
+        _, q_bar, x_bar = _batch.crba_vjp(ctx.workspace, ctx.q_native, ctx.x_native, z_bar_native)
+        return (
+            None,
+            _from_native_batch_last(torch, np.asarray(q_bar), ctx.dtype),
+            _from_native_batch_last(torch, np.asarray(x_bar), ctx.dtype),
+            None, None,
+        )
+
+
+def inverse_mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 1):
+    """M(q)^-1 @ x, differentiable in both q and x. `q` is a `Configuration`, or a plain
+    `(batch, nv)` tensor if `model` has no `so3`/`se2`/`se3` joint."""
+    torch = _require_torch()
+    q_value, q_carrier = _resolve_q(model, q)
+    return _get_function(torch, _InverseMassMatvecImpl).apply(q_value, q_carrier, x, model, threads)

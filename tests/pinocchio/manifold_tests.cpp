@@ -776,6 +776,313 @@ namespace articulus_test::pinocchio_manifold
         }
     }
 
+    // SO(3)'s exp/log right-Jacobian actions, checked against Pinocchio's Jexp3/Jlog3 directly,
+    // against finite differences of exp/log, and against JVP/VJP adjoint consistency; then
+    // adjoint/compose/inverse/act/log(two-rotation), checked against finite differences and
+    // adjoint consistency (the same combinations as SE(3)'s, so no new closed-form math beyond
+    // the two right-Jacobian functions).
+    void test_so3_derivatives()
+    {
+        using T = double;
+        std::mt19937 rng(29);
+        std::uniform_real_distribution<T> uniform(-1.0, 1.0);
+        const auto random_vec3 = [&]() {
+            return articulus::Vec3<T> { uniform(rng), uniform(rng), uniform(rng) };
+        };
+        constexpr T eps = 1e-6;
+
+        std::vector<T> angles { 1e-7, 1e-4, 0.8, -2.4, articulus::math::constants<T>::pi - 1e-2 };
+        for (int i = 0; i < 20; ++i) {
+            angles.push_back(uniform(rng) * articulus::math::constants<T>::pi);
+        }
+
+        for (const T angle : angles) {
+            const articulus::Vec3<T> phi = random_vec3().normalized() * angle;
+            const articulus::Vec3<T> direction = random_vec3();
+            const articulus::SO3<T> rotation = articulus::SO3<T>::exp(phi);
+
+            // exp's right Jacobian vs Pinocchio's Jexp3, and vs a finite difference of exp.
+            Eigen::Matrix<T, 3, 3> jacobian;
+            pinocchio::Jexp3(to_eigen(phi), jacobian);
+            const Eigen::Matrix<T, 3, 1> expected = jacobian * to_eigen(direction);
+            const articulus::Vec3<T> actual
+                = articulus::SO3<T>::exp_right_jacobian_action(phi, direction);
+            expect_near(actual.x, expected[0], 1e-9, "SO(3) exp right-Jacobian differs from Pinocchio");
+            expect_near(actual.y, expected[1], 1e-9, "SO(3) exp right-Jacobian differs from Pinocchio");
+            expect_near(actual.z, expected[2], 1e-9, "SO(3) exp right-Jacobian differs from Pinocchio");
+
+            const articulus::SO3<T> perturbed = articulus::SO3<T>::exp(phi + direction * eps);
+            const articulus::Vec3<T> finite_difference = (rotation.inverse() * perturbed).log();
+            expect_near(actual.x, finite_difference.x / eps, 2e-4,
+                "SO(3) exp right-Jacobian differs from finite difference");
+            expect_near(actual.y, finite_difference.y / eps, 2e-4,
+                "SO(3) exp right-Jacobian differs from finite difference");
+            expect_near(actual.z, finite_difference.z / eps, 2e-4,
+                "SO(3) exp right-Jacobian differs from finite difference");
+
+            const articulus::Vec3<T> cotangent = random_vec3();
+            const articulus::Vec3<T> transposed
+                = articulus::SO3<T>::exp_right_jacobian_transpose_action(phi, cotangent);
+            expect_near(cotangent.dot(actual), transposed.dot(direction), 1e-9,
+                "SO(3) exp right-Jacobian transpose is not the adjoint");
+
+            // log's own right Jacobian vs Pinocchio's Jlog3, and vs a finite difference of log.
+            Eigen::Matrix<T, 3, 3> log_jacobian;
+            pinocchio::Jlog3(to_eigen(rotation.matrix()), log_jacobian);
+            const Eigen::Matrix<T, 3, 1> expected_log = log_jacobian * to_eigen(direction);
+            const articulus::Vec3<T> actual_log = rotation.log_right_jacobian_action(direction);
+            expect_near(actual_log.x, expected_log[0], 1e-8, "SO(3) log right-Jacobian differs from Pinocchio");
+            expect_near(actual_log.y, expected_log[1], 1e-8, "SO(3) log right-Jacobian differs from Pinocchio");
+            expect_near(actual_log.z, expected_log[2], 1e-8, "SO(3) log right-Jacobian differs from Pinocchio");
+
+            const articulus::Vec3<T> base_log = rotation.log();
+            const articulus::SO3<T> perturbed_rotation
+                = rotation * articulus::SO3<T>::exp(direction * eps);
+            const articulus::Vec3<T> perturbed_log = perturbed_rotation.log();
+            expect_near(actual_log.x, (perturbed_log.x - base_log.x) / eps, 2e-4,
+                "SO(3) log right-Jacobian differs from finite difference");
+            expect_near(actual_log.y, (perturbed_log.y - base_log.y) / eps, 2e-4,
+                "SO(3) log right-Jacobian differs from finite difference");
+            expect_near(actual_log.z, (perturbed_log.z - base_log.z) / eps, 2e-4,
+                "SO(3) log right-Jacobian differs from finite difference");
+
+            const articulus::Vec3<T> log_cotangent = random_vec3();
+            const articulus::Vec3<T> log_transposed
+                = rotation.log_right_jacobian_transpose_action(log_cotangent);
+            expect_near(log_cotangent.dot(actual_log), log_transposed.dot(direction), 1e-8,
+                "SO(3) log right-Jacobian transpose is not the adjoint");
+        }
+
+        for (int i = 0; i < 30; ++i) {
+            const articulus::SO3<T> a = articulus::SO3<T>::exp(random_vec3() * (uniform(rng) * 3.0));
+            const articulus::SO3<T> b = articulus::SO3<T>::exp(random_vec3() * (uniform(rng) * 3.0));
+            const articulus::Vec3<T> delta_a = random_vec3();
+            const articulus::Vec3<T> delta_b = random_vec3();
+
+            // adjoint, against Pinocchio's rotation action (Ad_R(w) = Rw for SO(3)).
+            {
+                const articulus::Vec3<T> actual = a.adjoint(delta_a);
+                expect_near(actual.x, a.act(delta_a).x, 1e-12, "SO(3) adjoint differs from R w");
+                const articulus::Vec3<T> cotangent = random_vec3();
+                const T lhs = cotangent.dot(actual);
+                const articulus::Vec3<T> transposed = a.adjoint_transpose(cotangent);
+                const T rhs = transposed.dot(delta_a);
+                expect_near(lhs, rhs, 1e-9, "SO(3) adjoint transpose is not the adjoint's adjoint");
+            }
+
+            // compose
+            {
+                const articulus::SO3<T> c = a * b;
+                const articulus::SO3<T> a2 = a * articulus::SO3<T>::exp(delta_a * eps);
+                const articulus::SO3<T> b2 = b * articulus::SO3<T>::exp(delta_b * eps);
+                const articulus::Vec3<T> finite_difference = (c.inverse() * (a2 * b2)).log();
+                const articulus::Vec3<T> actual = articulus::SO3<T>::compose_jvp(b, delta_a, delta_b);
+                expect_near(actual.x, finite_difference.x / eps, 2e-4, "SO(3) compose JVP differs from finite difference");
+
+                const articulus::Vec3<T> cotangent = random_vec3();
+                const T lhs = cotangent.dot(actual);
+                const auto [a_bar, b_bar] = articulus::SO3<T>::compose_vjp(b, cotangent);
+                const T rhs = a_bar.dot(delta_a) + b_bar.dot(delta_b);
+                expect_near(lhs, rhs, 1e-8, "SO(3) compose VJP is not the adjoint of compose JVP");
+            }
+
+            // inverse
+            {
+                const articulus::SO3<T> y = a.inverse();
+                const articulus::SO3<T> a2 = a * articulus::SO3<T>::exp(delta_a * eps);
+                const articulus::Vec3<T> finite_difference = (y.inverse() * a2.inverse()).log();
+                const articulus::Vec3<T> actual = a.inverse_jvp(delta_a);
+                expect_near(actual.x, finite_difference.x / eps, 2e-4, "SO(3) inverse JVP differs from finite difference");
+
+                const articulus::Vec3<T> cotangent = random_vec3();
+                const T lhs = cotangent.dot(actual);
+                const articulus::Vec3<T> transposed = a.inverse_vjp(cotangent);
+                const T rhs = transposed.dot(delta_a);
+                expect_near(lhs, rhs, 1e-8, "SO(3) inverse VJP is not the adjoint of inverse JVP");
+            }
+
+            // point action
+            {
+                const articulus::Vec3<T> point = random_vec3();
+                const articulus::Vec3<T> delta_point = random_vec3();
+                const articulus::Vec3<T> y = a.act(point);
+                const articulus::SO3<T> a2 = a * articulus::SO3<T>::exp(delta_a * eps);
+                const articulus::Vec3<T> y2 = a2.act(point + delta_point * eps);
+                const articulus::Vec3<T> finite_difference = (y2 - y) / eps;
+                const articulus::Vec3<T> actual = a.act_jvp(point, delta_a, delta_point);
+                expect_near(actual.x, finite_difference.x, 2e-4, "SO(3) act JVP differs from finite difference");
+                expect_near(actual.y, finite_difference.y, 2e-4, "SO(3) act JVP differs from finite difference");
+                expect_near(actual.z, finite_difference.z, 2e-4, "SO(3) act JVP differs from finite difference");
+
+                const articulus::Vec3<T> y_bar = random_vec3();
+                const T lhs = y_bar.dot(actual);
+                const auto [tau_bar, point_bar] = a.act_vjp(point, y_bar);
+                const T rhs = tau_bar.dot(delta_a) + point_bar.dot(delta_point);
+                expect_near(lhs, rhs, 1e-9, "SO(3) act VJP is not the adjoint of act JVP");
+            }
+
+            // log (two-rotation overload)
+            {
+                const articulus::Vec3<T> r = articulus::SO3<T>::log(a, b);
+                const articulus::SO3<T> a2 = a * articulus::SO3<T>::exp(delta_a * eps);
+                const articulus::SO3<T> b2 = b * articulus::SO3<T>::exp(delta_b * eps);
+                const articulus::Vec3<T> r2 = articulus::SO3<T>::log(a2, b2);
+                const articulus::Vec3<T> actual = articulus::SO3<T>::log_jvp(a, b, delta_a, delta_b);
+                expect_near(actual.x, (r2.x - r.x) / eps, 2e-4, "SO(3) log JVP differs from finite difference");
+
+                const articulus::Vec3<T> cotangent = random_vec3();
+                const T lhs = cotangent.dot(actual);
+                const auto [a_bar, b_bar] = articulus::SO3<T>::log_vjp(a, b, cotangent);
+                const T rhs = a_bar.dot(delta_a) + b_bar.dot(delta_b);
+                expect_near(lhs, rhs, 1e-7, "SO(3) log VJP is not the adjoint of log JVP");
+            }
+        }
+    }
+
+    // SE(2)'s new Jacobian/adjoint/compose/inverse/act/log derivatives are implemented by
+    // embedding into SE(3) (see se2.hpp); this first checks that embedding is faithful for the
+    // *primal* operations SE(2) already had (exp, log, compose, inverse, act, adjoint), then
+    // checks the new derivatives against finite differences and adjoint consistency exactly like
+    // SE(3)'s own tests.
+    template <class T> T dot2(const articulus::Vec2<T>& a, const articulus::Vec2<T>& b)
+    {
+        return a.x * b.x + a.y * b.y;
+    }
+
+    void test_se2_derivatives()
+    {
+        using T = double;
+        std::mt19937 rng(31);
+        std::uniform_real_distribution<T> uniform(-1.0, 1.0);
+        const auto random_vec2 = [&]() { return articulus::Vec2<T> { uniform(rng), uniform(rng) }; };
+        const auto random_twist3 = [&]() {
+            return articulus::Twist3<T> { uniform(rng) * 3.0, random_vec2() };
+        };
+        const auto random_pose = [&]() { return articulus::SE2<T>::exp(random_twist3()); };
+        constexpr T eps = 1e-6;
+
+        for (int i = 0; i < 30; ++i) {
+            const articulus::SE2<T> a = random_pose();
+            const articulus::SE2<T> b = random_pose();
+
+            // The embedding is faithful for every primal operation SE(2) already had.
+            {
+                const articulus::Twist3<T> tangent = random_twist3();
+                const articulus::SE2<T> exp_direct = articulus::SE2<T>::exp(tangent);
+                const articulus::SE3<T> exp_embedded
+                    = articulus::SE3<T>::exp(articulus::SE2<T>::to_twist6(tangent));
+                const articulus::Vec3<T> embedded_rotation_log = exp_embedded.rotation.log();
+                expect_near(exp_direct.rotation.angle, embedded_rotation_log.z, 1e-12,
+                    "SE(2) exp differs from its SE(3) embedding");
+                expect_near(embedded_rotation_log.x, 0.0, 1e-12,
+                    "SE(2)-embedded SE(3) pose has nonzero x rotation");
+                expect_near(embedded_rotation_log.y, 0.0, 1e-12,
+                    "SE(2)-embedded SE(3) pose has nonzero y rotation");
+                expect_near(exp_direct.translation.x, exp_embedded.translation.x, 1e-12,
+                    "SE(2) exp differs from its SE(3) embedding");
+                expect_near(exp_direct.translation.y, exp_embedded.translation.y, 1e-12,
+                    "SE(2) exp differs from its SE(3) embedding");
+                expect_near(exp_embedded.translation.z, 0.0, 1e-12,
+                    "SE(2)-embedded SE(3) pose has nonzero z translation");
+
+                const articulus::Twist3<T> log_direct = a.log();
+                const articulus::Twist3<T> log_embedded
+                    = articulus::SE2<T>::from_twist6(a.to_se3().log());
+                expect_near(log_direct.angular, log_embedded.angular, 1e-11,
+                    "SE(2) log differs from its SE(3) embedding");
+                expect_near(log_direct.linear.x, log_embedded.linear.x, 1e-11,
+                    "SE(2) log differs from its SE(3) embedding");
+                expect_near(log_direct.linear.y, log_embedded.linear.y, 1e-11,
+                    "SE(2) log differs from its SE(3) embedding");
+
+                const articulus::SE2<T> composed_direct = a * b;
+                const articulus::SE3<T> composed_embedded = a.to_se3() * b.to_se3();
+                expect_near(composed_direct.translation.x, composed_embedded.translation.x, 1e-11,
+                    "SE(2) compose differs from its SE(3) embedding");
+                expect_near(composed_direct.translation.y, composed_embedded.translation.y, 1e-11,
+                    "SE(2) compose differs from its SE(3) embedding");
+
+                const articulus::Vec2<T> point = random_vec2();
+                const articulus::Vec2<T> act_direct = a.act(point);
+                const articulus::Vec3<T> act_embedded = a.to_se3().act({ point.x, point.y, T(0) });
+                expect_near(act_direct.x, act_embedded.x, 1e-11, "SE(2) act differs from its SE(3) embedding");
+                expect_near(act_direct.y, act_embedded.y, 1e-11, "SE(2) act differs from its SE(3) embedding");
+                expect_near(act_embedded.z, 0.0, 1e-11, "SE(2)-embedded point action has nonzero z");
+            }
+
+            const articulus::Twist3<T> delta_a = random_twist3();
+            const articulus::Twist3<T> delta_b = random_twist3();
+
+            // exp's right Jacobian vs a finite difference of exp.
+            {
+                const articulus::Twist3<T> direction = random_twist3();
+                const articulus::Twist3<T> tangent = random_twist3();
+                const articulus::Twist3<T> actual
+                    = articulus::SE2<T>::exp_right_jacobian_action(tangent, direction);
+                const articulus::SE2<T> base = articulus::SE2<T>::exp(tangent);
+                const articulus::SE2<T> perturbed = articulus::SE2<T>::exp(
+                    { tangent.angular + direction.angular * eps,
+                        { tangent.linear.x + direction.linear.x * eps,
+                            tangent.linear.y + direction.linear.y * eps } });
+                const articulus::Twist3<T> finite_difference = (base.inverse() * perturbed).log();
+                expect_near(actual.angular, finite_difference.angular / eps, 2e-4,
+                    "SE(2) exp right-Jacobian differs from finite difference");
+                expect_near(actual.linear.x, finite_difference.linear.x / eps, 2e-4,
+                    "SE(2) exp right-Jacobian differs from finite difference");
+                expect_near(actual.linear.y, finite_difference.linear.y / eps, 2e-4,
+                    "SE(2) exp right-Jacobian differs from finite difference");
+
+                const articulus::Twist3<T> cotangent = random_twist3();
+                const articulus::Twist3<T> transposed
+                    = articulus::SE2<T>::exp_right_jacobian_transpose_action(tangent, cotangent);
+                const T lhs = cotangent.angular * actual.angular + dot2(cotangent.linear, actual.linear);
+                const T rhs
+                    = transposed.angular * direction.angular + dot2(transposed.linear, direction.linear);
+                expect_near(lhs, rhs, 1e-8, "SE(2) exp right-Jacobian transpose is not the adjoint");
+            }
+
+            // compose
+            {
+                const articulus::SE2<T> c = a * b;
+                const articulus::SE2<T> a2 = a * articulus::SE2<T>::exp(
+                    { delta_a.angular * eps, { delta_a.linear.x * eps, delta_a.linear.y * eps } });
+                const articulus::SE2<T> b2 = b * articulus::SE2<T>::exp(
+                    { delta_b.angular * eps, { delta_b.linear.x * eps, delta_b.linear.y * eps } });
+                const articulus::Twist3<T> finite_difference = (c.inverse() * (a2 * b2)).log();
+                const articulus::Twist3<T> actual = articulus::SE2<T>::compose_jvp(b, delta_a, delta_b);
+                expect_near(actual.angular, finite_difference.angular / eps, 2e-4,
+                    "SE(2) compose JVP differs from finite difference");
+
+                const articulus::Twist3<T> cotangent = random_twist3();
+                const T lhs = cotangent.angular * actual.angular + dot2(cotangent.linear, actual.linear);
+                const auto [a_bar, b_bar] = articulus::SE2<T>::compose_vjp(b, cotangent);
+                const T rhs = a_bar.angular * delta_a.angular + dot2(a_bar.linear, delta_a.linear)
+                    + b_bar.angular * delta_b.angular + dot2(b_bar.linear, delta_b.linear);
+                expect_near(lhs, rhs, 1e-7, "SE(2) compose VJP is not the adjoint of compose JVP");
+            }
+
+            // log (two-pose overload)
+            {
+                const articulus::Twist3<T> r = articulus::SE2<T>::log(a, b);
+                const articulus::SE2<T> a2 = a * articulus::SE2<T>::exp(
+                    { delta_a.angular * eps, { delta_a.linear.x * eps, delta_a.linear.y * eps } });
+                const articulus::SE2<T> b2 = b * articulus::SE2<T>::exp(
+                    { delta_b.angular * eps, { delta_b.linear.x * eps, delta_b.linear.y * eps } });
+                const articulus::Twist3<T> r2 = articulus::SE2<T>::log(a2, b2);
+                const articulus::Twist3<T> actual = articulus::SE2<T>::log_jvp(a, b, delta_a, delta_b);
+                expect_near(actual.angular, (r2.angular - r.angular) / eps, 2e-4,
+                    "SE(2) log JVP differs from finite difference");
+
+                const articulus::Twist3<T> cotangent = random_twist3();
+                const T lhs = cotangent.angular * actual.angular + dot2(cotangent.linear, actual.linear);
+                const auto [a_bar, b_bar] = articulus::SE2<T>::log_vjp(a, b, cotangent);
+                const T rhs = a_bar.angular * delta_a.angular + dot2(a_bar.linear, delta_a.linear)
+                    + b_bar.angular * delta_b.angular + dot2(b_bar.linear, delta_b.linear);
+                expect_near(lhs, rhs, 1e-7, "SE(2) log VJP is not the adjoint of log JVP");
+            }
+        }
+    }
+
     void run()
     {
         test_manifold_joints_against_pinocchio();
@@ -785,6 +1092,8 @@ namespace articulus_test::pinocchio_manifold
         test_se3_log_jacobian_against_pinocchio();
         test_se3_compose_inverse_act_log_derivatives();
         test_se3_gram_schmidt_derivatives();
+        test_so3_derivatives();
+        test_se2_derivatives();
     }
 
 } // namespace articulus_test::pinocchio_manifold

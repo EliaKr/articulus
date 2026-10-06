@@ -8,9 +8,12 @@
 // clang-format on
 
 #include <articulus/config.hpp>
+#include <articulus/manifold/se3.hpp>
 #include <articulus/manifold/so2.hpp>
 #include <articulus/math/detail/functions.hpp>
 #include <articulus/math/vec2.hpp>
+
+#include <utility>
 
 namespace articulus
 {
@@ -126,6 +129,162 @@ namespace articulus
             return { twist.angular,
                 { rotated.x + translation.y * twist.angular,
                     rotated.y - translation.x * twist.angular } };
+        }
+
+        // The right-Jacobian/adjoint derivatives below are obtained by embedding SE(2) as the
+        // z-axis-rotation, zero-z-translation subgroup of SE(3) and reusing SE3's own (already
+        // validated) derivations, rather than re-deriving the SE(2)-specific Jacobian
+        // coefficients: for phi=(0,0,theta), SE3's J_l(phi) applied to (rho_x,rho_y,0) works out
+        // to exactly SE2's own V(theta) (both reduce to the same a,b coefficients above), and
+        // every other operation used here (compose, inverse, act, adjoint) is an ordinary group
+        // operation that a planar embedding preserves exactly.
+        ARTICULUS_HD SE3<T> to_se3() const
+        {
+            return { SO3<T>::exp({ T(0), T(0), rotation.angle }),
+                { translation.x, translation.y, T(0) } };
+        }
+
+        ARTICULUS_HD static Twist6<T> to_twist6(const Twist3<T>& tangent)
+        {
+            return { { T(0), T(0), tangent.angular }, { tangent.linear.x, tangent.linear.y, T(0) } };
+        }
+
+        ARTICULUS_HD static Twist3<T> from_twist6(const Twist6<T>& tangent)
+        {
+            return { tangent.angular.z, { tangent.linear.x, tangent.linear.y } };
+        }
+
+        // clang-format off
+        /** @brief Transpose of the adjoint action. */
+        // clang-format on
+        ARTICULUS_HD Twist3<T> adjoint_transpose(const Twist3<T>& cotangent) const
+        {
+            return from_twist6(to_se3().adjoint_transpose(to_twist6(cotangent)));
+        }
+
+        // clang-format off
+        /** @brief JVP of `exp`: @f$J_r^{\SE(2)}(\xi)\delta\xi@f$. */
+        // clang-format on
+        ARTICULUS_HD static Twist3<T> exp_right_jacobian_action(
+            const Twist3<T>& tangent, const Twist3<T>& direction)
+        {
+            return from_twist6(
+                SE3<T>::exp_right_jacobian_action(to_twist6(tangent), to_twist6(direction)));
+        }
+
+        // clang-format off
+        /** @brief VJP of `exp`. */
+        // clang-format on
+        ARTICULUS_HD static Twist3<T> exp_right_jacobian_transpose_action(
+            const Twist3<T>& tangent, const Twist3<T>& cotangent)
+        {
+            return from_twist6(
+                SE3<T>::exp_right_jacobian_transpose_action(to_twist6(tangent), to_twist6(cotangent)));
+        }
+
+        // clang-format off
+        /** @brief Matrix-free action of this pose's own logarithm's right Jacobian. */
+        // clang-format on
+        ARTICULUS_HD Twist3<T> log_right_jacobian_action(const Twist3<T>& direction) const
+        {
+            return from_twist6(to_se3().log_right_jacobian_action(to_twist6(direction)));
+        }
+
+        // clang-format off
+        /** @brief Transpose action of this pose's own logarithm's right Jacobian. */
+        // clang-format on
+        ARTICULUS_HD Twist3<T> log_right_jacobian_transpose_action(const Twist3<T>& cotangent) const
+        {
+            return from_twist6(to_se3().log_right_jacobian_transpose_action(to_twist6(cotangent)));
+        }
+
+        // clang-format off
+        /** @brief JVP of composition @f$c=ab@f$ (depends only on @f$b@f$). */
+        // clang-format on
+        ARTICULUS_HD static Twist3<T> compose_jvp(
+            const SE2& b, const Twist3<T>& delta_a, const Twist3<T>& delta_b)
+        {
+            return from_twist6(
+                SE3<T>::compose_jvp(b.to_se3(), to_twist6(delta_a), to_twist6(delta_b)));
+        }
+
+        // clang-format off
+        /** @brief VJP of composition. */
+        // clang-format on
+        ARTICULUS_HD static std::pair<Twist3<T>, Twist3<T>> compose_vjp(
+            const SE2& b, const Twist3<T>& cotangent)
+        {
+            const auto [da, db] = SE3<T>::compose_vjp(b.to_se3(), to_twist6(cotangent));
+            return { from_twist6(da), from_twist6(db) };
+        }
+
+        // clang-format off
+        /** @brief JVP of `inverse`. */
+        // clang-format on
+        ARTICULUS_HD Twist3<T> inverse_jvp(const Twist3<T>& delta_tau) const
+        {
+            return from_twist6(to_se3().inverse_jvp(to_twist6(delta_tau)));
+        }
+
+        // clang-format off
+        /** @brief VJP of `inverse`. */
+        // clang-format on
+        ARTICULUS_HD Twist3<T> inverse_vjp(const Twist3<T>& y_bar) const
+        {
+            return from_twist6(to_se3().inverse_vjp(to_twist6(y_bar)));
+        }
+
+        // clang-format off
+        /** @brief JVP of the point action @f$y=Tp@f$. */
+        // clang-format on
+        ARTICULUS_HD Vec2<T> act_jvp(
+            const Vec2<T>& point, const Twist3<T>& delta_tau, const Vec2<T>& delta_point) const
+        {
+            const Vec3<T> result = to_se3().act_jvp({ point.x, point.y, T(0) },
+                to_twist6(delta_tau), { delta_point.x, delta_point.y, T(0) });
+            return { result.x, result.y };
+        }
+
+        // clang-format off
+        /** @brief VJP of the point action. */
+        // clang-format on
+        ARTICULUS_HD std::pair<Twist3<T>, Vec2<T>> act_vjp(
+            const Vec2<T>& point, const Vec2<T>& y_bar) const
+        {
+            const auto [tau_bar, point_bar]
+                = to_se3().act_vjp({ point.x, point.y, T(0) }, { y_bar.x, y_bar.y, T(0) });
+            return { from_twist6(tau_bar), { point_bar.x, point_bar.y } };
+        }
+
+        // clang-format off
+        /**
+         * @brief Logarithmic residual between two poses, @f$\log(P,Q)=\log(Q^{-1}P)@f$ (an
+         * overload of `log()` above: `log(p) == log(p, identity)`).
+         */
+        // clang-format on
+        ARTICULUS_HD static Twist3<T> log(const SE2& p, const SE2& q)
+        {
+            return from_twist6(SE3<T>::log(p.to_se3(), q.to_se3()));
+        }
+
+        // clang-format off
+        /** @brief JVP of the two-pose `log`. */
+        // clang-format on
+        ARTICULUS_HD static Twist3<T> log_jvp(
+            const SE2& p, const SE2& q, const Twist3<T>& delta_p, const Twist3<T>& delta_q)
+        {
+            return from_twist6(SE3<T>::log_jvp(
+                p.to_se3(), q.to_se3(), to_twist6(delta_p), to_twist6(delta_q)));
+        }
+
+        // clang-format off
+        /** @brief VJP of the two-pose `log`. */
+        // clang-format on
+        ARTICULUS_HD static std::pair<Twist3<T>, Twist3<T>> log_vjp(
+            const SE2& p, const SE2& q, const Twist3<T>& r_bar)
+        {
+            const auto [dp, dq] = SE3<T>::log_vjp(p.to_se3(), q.to_se3(), to_twist6(r_bar));
+            return { from_twist6(dp), from_twist6(dq) };
         }
     };
 

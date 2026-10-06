@@ -236,17 +236,27 @@ the configuration operations (`integrate`, `random_configuration`, ...) and fram
 
 ## Differentiable SE(3) poses (PyTorch)
 
-`arti.manifold` is a model-free submodule of batched pose algebra: the primal SE(3) operations
-(`se3_exp`, `se3_gram_schmidt`, `se3_log6`, `se3_compose`, `se3_inverse`, `se3_act`,
-`se3_adjoint`) and their analytic, matrix-free JVPs/VJPs (`*_jvp`/`*_vjp`, and
-`se3_adjoint_transpose`), each over a
-`(batch, 7)` array of `(quaternion[w,x,y,z], translation[3])` poses, a `(batch, 6)` array of
-angular-first tangents/cotangents, or a `(batch, 3)` array of points (float32 and float64, CPU
-only; no `Model` is involved). `se3_log6(pose)` is the plain SE(3) logarithm; `se3_log6(pose,
-other)` is the relative logarithm `log(other^-1 pose)` (`log6(p) == log6(p, identity)`) -- in
-C++, both are the same overloaded `SE3::log`, named `log6` only at this outer boundary (see
-`docs/core.md`'s naming note, and the guide's "Differentiating composition, inversion, point
-action, pose residuals, and the Gram-Schmidt decoder").
+`arti.manifold` is a model-free submodule of batched pose algebra for `SE3` (`se3_exp`,
+`se3_gram_schmidt`, `se3_log6`, `se3_compose`, `se3_inverse`, `se3_act`, `se3_adjoint`), `SO3`
+(the same set, prefixed `so3_`, with `so3_log3` in place of `se3_log6`) and `SE2` (prefixed
+`se2_`, with `se2_log`) -- each the primal operation plus its analytic, matrix-free JVP/VJP
+(`*_jvp`/`*_vjp`, and `*_adjoint_transpose`), over a `(batch, dims)` array per the table below
+(float32 and float64, CPU only; no `Model` is involved):
+
+| | pose | tangent/cotangent | point |
+| --- | --- | --- | --- |
+| `SE3` | `(batch, 7)` = `(quaternion[w,x,y,z], translation[3])` | `(batch, 6)` angular-first | `(batch, 3)` |
+| `SO3` | `(batch, 4)` = `quaternion[w,x,y,z]` | `(batch, 3)` | `(batch, 3)` |
+| `SE2` | `(batch, 3)` = `(angle, translation[2])` | `(batch, 3)` angular-first | `(batch, 2)` |
+
+`se3_log6(pose)`/`so3_log3(pose)`/`se2_log(pose)` is the plain logarithm; with a second pose
+`other`, the relative logarithm `log(other^-1 pose)` instead (`log6(p) == log6(p, identity)`,
+and likewise for the other two) -- in C++, all three are the same overloaded `log()` per type,
+named `log6`/`log3`/`log` only at this outer boundary, where overloading on argument count isn't
+available (see `docs/core.md`'s naming note, and the guide's "Differentiating composition,
+inversion, point action, pose residuals, and the Gram-Schmidt decoder"). `SO3`'s is `log3`, not
+`log`, because that name is reserved for the rotation-only case (Pinocchio's own `log3`/`log6`
+convention); `SE2`'s has no reserved name of its own, so it is just `log`.
 
 `articulus.torch` (imported separately; requires PyTorch, which is not a dependency of the rest
 of the package) builds a differentiable `SE3` type on top of it:
@@ -274,6 +284,42 @@ inversion, point action, pose residuals, and the Gram-Schmidt decoder" sections)
 degenerate when `a` is near zero or `a`,`b` are nearly collinear) each decode an unconstrained NN
 output into an `SE3`; `.compose()`/`@`, `.inverse()` and `.act()` operate on `SE3`s;
 `SE3.from_value(pose)` wraps a constant (non-differentiable) pose.
+
+## Differentiable dynamics (PyTorch)
+
+`at.aba`/`at.rnea`/`at.mass_matvec`/`at.inverse_mass_matvec` are `articulus.batch`'s dynamics
+(forward, inverse, `M(q) @ x`, `M(q)^-1 @ x`), each `(batch, nv) -> (batch, nv)` and
+differentiable in every argument, built the same carrier way as `SE3`: a plain tensor is the
+wrong *shape* for `q`'s gradient whenever a joint's ambient and tangent dimensions differ (a
+floating base's quaternion has four numbers but only a three-dimensional angular-velocity
+cotangent). `at.Configuration` removes the bookkeeping this would otherwise force on the caller:
+
+```python
+config = at.Configuration(model)
+config[0] = at.SE3.exp(xi)      # body 0: an se3 (floating) base, xi (batch, 6)
+config[1] = angle               # body 1: a revolute joint, angle (batch, 1)
+a = at.aba(model, config, v, tau)
+a.square().sum().backward()     # xi.grad, angle.grad: ordinary PyTorch
+```
+
+`Configuration(model)` reads `model.joint_kinds` once and, per body, automatically treats an
+`se3`/`so3`/`se2` joint's block as an `SE3`/`SO3`/`SE2` (so its carrier threads straight back
+into whatever `.exp`/`.from_gram_schmidt`/`.compose` produced it) and every other kind as a
+plain tensor (ambient and tangent coincide 1:1 for all of them). Bodies are set by index or name
+(`config["base"] = ...`); every joint-owning body must be set before `aba`/etc. read it, and
+assigning the wrong wrapper for a body's kind (or a plain tensor for a manifold one) raises
+`TypeError`. For a model with no `so3`/`se2`/`se3` joint at all, a plain `(batch, nv)` tensor
+works directly in place of a `Configuration`.
+
+`SO3` (a `(..., 4)` quaternion value plus a `(..., 3)` carrier) and `SE2` (a `(..., 3)`
+`(angle, translation[2])` value plus a `(..., 3)` carrier) work exactly like `SE3`, scaled down:
+`.exp`, `.compose`/`@`, `.inverse()`, `.act()`, and `log3()`/`se2_log()` (the SE(3)-style
+`log(p, other=None)` -- `so3`'s own two-rotation residual is named `log3`, not `log`, since
+that name is reserved: see `docs/core.md`'s naming note). There is no Gram-Schmidt decoder for
+`SO3`/`SE2` yet (only the exponential-coordinate one).
+
+`threads=` (default `1`) is forwarded to the underlying `BatchWorkspace`, cached per
+`(model, batch size, threads)` the same way the C++/plain-batch API caches its own workspaces.
 
 ## Viewer
 

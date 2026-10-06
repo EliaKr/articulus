@@ -252,6 +252,27 @@ guide (Section "Derivation of the SE(3) exponential and its Jacobians" and
 "Differentiating composition, inversion, point action, pose residuals, and
 the Gram-Schmidt decoder").
 
+`SO3` and `SE2` have the identical set of functions (`exp_right_jacobian_action`/
+`_transpose_action`, `adjoint`/`adjoint_transpose`, `compose_jvp`/`compose_vjp`,
+`inverse_jvp`/`inverse_vjp`, `act_jvp`/`act_vjp`, `log`/`log_jvp`/`log_vjp`), by
+two different low-risk routes rather than two fresh derivations:
+
+- `SO3`'s versions are direct simplifications of `SE3`'s math with the
+  translation terms dropped (`exp_right_jacobian_action` is just
+  `right_jacobian(phi) * direction`, reusing the already-existing $J_l$/$J_r$;
+  `adjoint(w)` is just `act(w)`, since $\mathrm{Ad}_R=R$ for SO(3)). Checked
+  against Pinocchio's `Jexp3`/`Jlog3` directly, the same way `SE3`'s were
+  against `Jexp6`/`Jlog6`.
+- `SE2`'s versions are computed by embedding the pose/tangent as the
+  z-axis-rotation, zero-z-translation subgroup of SE(3) (`SE2::to_se3`,
+  `to_twist6`/`from_twist6`) and calling `SE3`'s already-validated functions,
+  rather than re-deriving SE(2)'s own Jacobian coefficients -- this is exact,
+  not an approximation (the embedding's translation Jacobian reduces to
+  exactly SE(2)'s own $a,b$ coefficients for a pure z-rotation; see
+  `se2.hpp`'s comment on `to_se3`). Checked by first confirming the embedding
+  reproduces SE(2)'s own native `exp`/`log`/`compose`/`act` exactly, then the
+  same finite-difference/adjoint-identity checks as everywhere else.
+
 ## Joint collection and layouts
 
 `JointModel<T>` owns one member of a closed static `std::variant` collection.
@@ -277,6 +298,19 @@ The currently supported concrete families are:
 The `SE2<T>` value type itself still stores its rotation object followed by
 its translation object; the angle-first order above is the flat joint
 configuration layout exposed through $q$.
+
+The Python bindings expose the joint kind of every body as `model.joint_kinds` (a list of the
+names in the left column above, lowercased and without punctuation, e.g. `"revolute"`, `"so3"`,
+`"se3"`) -- a binding-layer convenience (a `std::visit` in `python/src/model.cpp`), not a change
+to the core: there is still no enum or run-time type switch in `include/articulus/`. It exists so
+callers (`articulus.torch.Configuration`, see docs/python.md) can tell which bodies need
+manifold-aware treatment without re-deriving it from `nq`/`nv` alone. That distinction is not the
+same as "$n_q\ne n_v$": SO(3) and SE(3) are flagged correctly by `nq != nv` (the quaternion is a
+redundant ambient coordinate), but SE(2) is not -- its $(n_q,n_v)=(3,3)$ look like an ordinary
+flat vector, yet its translation couples to rotation through the same kind of body-tangent
+Jacobian as SE(3)'s does, so a plain per-coordinate gradient would be wrong at a nonzero angle.
+`Configuration` requires the matching `SE3`/`SO3`/`SE2` wrapper for all three kinds (and raises
+`TypeError` rather than silently accepting a plain tensor for any of them).
 
 `Model` concatenates joint coordinates in body insertion order. Parent indices
 must precede child indices. `q_index()[body]` and `v_index()[body]` identify the

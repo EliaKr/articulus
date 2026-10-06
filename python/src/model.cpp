@@ -87,6 +87,43 @@ namespace articulus_py
             return make_vector(buffer, values.size());
         }
 
+        // The variant tag of a joint, by name, for callers that need to know whether a body's
+        // configuration block needs manifold-aware treatment (e.g. articulus.torch.Configuration):
+        // ambient and tangent coordinates coincide 1:1 for every kind except "so3", "se2" and
+        // "se3".
+        template <class T> const char* joint_kind_name(const articulus::JointModelView<T>& joint)
+        {
+            return std::visit(
+                [](const auto& j) -> const char* {
+                    using J = std::decay_t<decltype(j)>;
+                    if constexpr (std::is_same_v<J, articulus::FixedJoint<T>>) {
+                        return "fixed";
+                    } else if constexpr (std::is_same_v<J, articulus::RevoluteJoint<T>>) {
+                        return "revolute";
+                    } else if constexpr (std::is_same_v<J, articulus::ContinuousRotationJoint<T>>) {
+                        return "continuous";
+                    } else if constexpr (std::is_same_v<J, articulus::PrismaticJoint<T>>) {
+                        return "prismatic";
+                    } else if constexpr (std::is_same_v<J, articulus::Translation3Joint<T>>) {
+                        return "translation3";
+                    } else if constexpr (std::is_same_v<J, articulus::ScrewJoint<T>>) {
+                        return "screw";
+                    } else if constexpr (std::is_same_v<J, articulus::CylindricalJoint<T>>) {
+                        return "cylindrical";
+                    } else if constexpr (std::is_same_v<J, articulus::SO2Joint<T>>) {
+                        return "so2";
+                    } else if constexpr (std::is_same_v<J, articulus::SO3Joint<T>>) {
+                        return "so3";
+                    } else if constexpr (std::is_same_v<J, articulus::SE2Joint<T>>) {
+                        return "se2";
+                    } else {
+                        static_assert(std::is_same_v<J, articulus::SE3Joint<T>>);
+                        return "se3";
+                    }
+                },
+                joint.model);
+        }
+
         template <class T> nb::object real_array(const std::vector<T>& values)
         {
             Owned<T> buffer(values.size());
@@ -258,6 +295,18 @@ namespace articulus_py
             .def_prop_ro(
                 "v_index", [](const Handle& self) { return int_array<T>(self.model.v_index()); },
                 "First tangent coordinate of every body (-1 for fixed and mimic joints).")
+            .def_prop_ro(
+                "joint_kinds",
+                [](const Handle& self) {
+                    nb::list kinds;
+                    for (const auto& joint : self.model.joint_models()) {
+                        kinds.append(nb::str(joint_kind_name<T>(joint)));
+                    }
+                    return kinds;
+                },
+                "The joint kind of every body: \"fixed\", \"revolute\", \"continuous\", "
+                "\"prismatic\", \"translation3\", \"screw\", \"cylindrical\", \"so2\", \"so3\", "
+                "\"se2\" or \"se3\".")
             .def_prop_ro("lower_q_limits",
                 [](const Handle& self) { return real_array<T>(self.model.lower_q_limits()); })
             .def_prop_ro("upper_q_limits",

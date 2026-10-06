@@ -218,3 +218,138 @@ def test_rejects_wrong_shape():
     rng = np.random.default_rng(9)
     with pytest.raises(Exception):
         mf.se3_exp(random_xi(rng, 4)[:, :5])
+
+
+# ---- SO(3): same checks as SE(3)'s, trimmed to a (batch, 4) quaternion / (batch, 3) tangent ----
+
+
+def random_quaternion_xi(rng, n):
+    return rng.uniform(-1, 1, (n, 3))
+
+
+def random_rotation(rng, n):
+    return mf.so3_exp(random_quaternion_xi(rng, n))
+
+
+def test_so3_exp_log_roundtrip_and_jvp_vjp_adjoint():
+    rng = np.random.default_rng(100)
+    n = 6
+    xi = random_quaternion_xi(rng, n)
+    pose = mf.so3_exp(xi)
+    norms = np.linalg.norm(pose, axis=1)
+    np.testing.assert_allclose(norms, np.ones(n), atol=1e-10)
+    np.testing.assert_allclose(mf.so3_exp(mf.so3_log3(pose)), pose, atol=1e-9)
+
+    direction = random_quaternion_xi(rng, n)
+    cotangent = random_quaternion_xi(rng, n)
+    tau = mf.so3_exp_jvp(xi, direction)
+
+    eps = 1e-6
+    finite_difference = mf.so3_log3(mf.so3_exp(xi + eps * direction), pose) / eps
+    np.testing.assert_allclose(tau, finite_difference, atol=2e-4, rtol=2e-4)
+
+    xi_bar = mf.so3_exp_vjp(xi, cotangent)
+    np.testing.assert_allclose(dot(cotangent, tau), dot(xi_bar, direction), atol=1e-9)
+
+    # log3(p) == log3(p, identity).
+    identity = np.zeros((n, 4))
+    identity[:, 0] = 1.0
+    np.testing.assert_allclose(mf.so3_log3(pose), mf.so3_log3(pose, identity), atol=1e-12)
+
+
+def test_so3_compose_inverse_act_adjoint():
+    rng = np.random.default_rng(101)
+    n = 5
+    a, b = random_rotation(rng, n), random_rotation(rng, n)
+    identity = np.zeros((n, 4))
+    identity[:, 0] = 1.0
+
+    np.testing.assert_allclose(mf.so3_compose(a, mf.so3_inverse(a)), identity, atol=1e-9)
+
+    delta_a, delta_b = random_quaternion_xi(rng, n), random_quaternion_xi(rng, n)
+    cotangent = random_quaternion_xi(rng, n)
+    dc = mf.so3_compose_jvp(b, delta_a, delta_b)
+    a_bar, b_bar = mf.so3_compose_vjp(b, cotangent)
+    np.testing.assert_allclose(dot(cotangent, dc), dot(a_bar, delta_a) + dot(b_bar, delta_b), atol=1e-9)
+
+    dy = mf.so3_inverse_jvp(a, delta_a)
+    tau_bar = mf.so3_inverse_vjp(a, cotangent)
+    np.testing.assert_allclose(dot(cotangent, dy), dot(tau_bar, delta_a), atol=1e-9)
+
+    point = random_point(rng, n)
+    delta_point = random_point(rng, n)
+    y_bar = random_point(rng, n)
+    dy2 = mf.so3_act_jvp(a, point, delta_a, delta_point)
+    act_tau_bar, point_bar = mf.so3_act_vjp(a, point, y_bar)
+    np.testing.assert_allclose(dot(y_bar, dy2), dot(act_tau_bar, delta_a) + dot(point_bar, delta_point),
+                               atol=1e-9)
+
+    twist = random_quaternion_xi(rng, n)
+    adjoint = mf.so3_adjoint(a, twist)
+    transposed = mf.so3_adjoint_transpose(a, cotangent)
+    np.testing.assert_allclose(dot(cotangent, adjoint), dot(transposed, twist), atol=1e-9)
+
+
+# ---- SE(2): same checks, (batch, 3) ambient (angle, tx, ty) / (batch, 3) angular-first tangent -
+
+
+def random_se2_xi(rng, n):
+    return rng.uniform(-1, 1, (n, 3))
+
+
+def random_se2_pose(rng, n):
+    return mf.se2_exp(random_se2_xi(rng, n))
+
+
+def test_se2_exp_log_roundtrip_and_jvp_vjp_adjoint():
+    rng = np.random.default_rng(110)
+    n = 6
+    xi = random_se2_xi(rng, n)
+    pose = mf.se2_exp(xi)
+    np.testing.assert_allclose(mf.se2_exp(mf.se2_log(pose)), pose, atol=1e-9)
+
+    direction = random_se2_xi(rng, n)
+    cotangent = random_se2_xi(rng, n)
+    tau = mf.se2_exp_jvp(xi, direction)
+
+    eps = 1e-6
+    finite_difference = mf.se2_log(mf.se2_exp(xi + eps * direction), pose) / eps
+    np.testing.assert_allclose(tau, finite_difference, atol=2e-4, rtol=2e-4)
+
+    xi_bar = mf.se2_exp_vjp(xi, cotangent)
+    np.testing.assert_allclose(dot(cotangent, tau), dot(xi_bar, direction), atol=1e-9)
+
+    identity = np.zeros((n, 3))
+    np.testing.assert_allclose(mf.se2_log(pose), mf.se2_log(pose, identity), atol=1e-12)
+
+
+def test_se2_compose_inverse_act_adjoint():
+    rng = np.random.default_rng(111)
+    n = 5
+    a, b = random_se2_pose(rng, n), random_se2_pose(rng, n)
+    identity = np.zeros((n, 3))
+
+    np.testing.assert_allclose(mf.se2_compose(a, mf.se2_inverse(a)), identity, atol=1e-9)
+
+    delta_a, delta_b = random_se2_xi(rng, n), random_se2_xi(rng, n)
+    cotangent = random_se2_xi(rng, n)
+    dc = mf.se2_compose_jvp(b, delta_a, delta_b)
+    a_bar, b_bar = mf.se2_compose_vjp(b, cotangent)
+    np.testing.assert_allclose(dot(cotangent, dc), dot(a_bar, delta_a) + dot(b_bar, delta_b), atol=1e-8)
+
+    dy = mf.se2_inverse_jvp(a, delta_a)
+    tau_bar = mf.se2_inverse_vjp(a, cotangent)
+    np.testing.assert_allclose(dot(cotangent, dy), dot(tau_bar, delta_a), atol=1e-8)
+
+    point = rng.uniform(-1, 1, (n, 2))
+    delta_point = rng.uniform(-1, 1, (n, 2))
+    y_bar = rng.uniform(-1, 1, (n, 2))
+    dy2 = mf.se2_act_jvp(a, point, delta_a, delta_point)
+    act_tau_bar, point_bar = mf.se2_act_vjp(a, point, y_bar)
+    np.testing.assert_allclose(dot(y_bar, dy2), dot(act_tau_bar, delta_a) + dot(point_bar, delta_point),
+                               atol=1e-8)
+
+    twist = random_se2_xi(rng, n)
+    adjoint = mf.se2_adjoint(a, twist)
+    transposed = mf.se2_adjoint_transpose(a, cotangent)
+    np.testing.assert_allclose(dot(cotangent, adjoint), dot(transposed, twist), atol=1e-8)

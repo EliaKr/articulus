@@ -1,0 +1,220 @@
+import numpy as np
+import pytest
+
+import articulus as arti
+
+torch = pytest.importorskip("torch")
+import articulus.torch as at  # noqa: E402
+
+
+def floating_base_model(leg_count=2):
+    model = arti.Model()
+    base = model.add_free_floating_base(
+        "base", arti.Inertia(2.0, np.array([0.05, 0, 0]), np.eye(3) * 0.02))
+    inertia = arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02)
+    placement = np.eye(4)
+    placement[:3, 3] = [0.1, 0.0, 0.1]
+    for i in range(leg_count):
+        axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
+        model.add_body(f"leg{i}", base, arti.Joint.revolute(axis), placement, inertia)
+    return model
+
+
+def fixed_base_model(count=3):
+    model = arti.Model()
+    model.add_root()
+    inertia = arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02)
+    placement = np.eye(4)
+    placement[:3, 3] = [0.1, 0.0, 0.1]
+    for i in range(count):
+        axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
+        parent = 0 if i == 0 else model.num_bodies - 1
+        model.add_body(f"link{i}", parent, arti.Joint.revolute(axis), placement, inertia)
+    return model
+
+
+def leaf(shape, seed):
+    rng = np.random.default_rng(seed)
+    return torch.tensor(rng.uniform(-1, 1, shape), dtype=torch.float64, requires_grad=True)
+
+
+def build_config(model, xi, angles):
+    config = at.Configuration(model)
+    config[1] = at.SE3.exp(xi)
+    for i, angle in enumerate(angles):
+        config[2 + i] = angle
+    return config
+
+
+# ---- Configuration bookkeeping -----------------------------------------------------------------
+
+
+def test_configuration_assemble_matches_batch_module():
+    model = floating_base_model(2)
+    n = 4
+    xi = leaf((n, 6), 1)
+    a0, a1 = leaf((n, 1), 2), leaf((n, 1), 3)
+    config = build_config(model, xi, [a0, a1])
+
+    value, carrier = config.assemble()
+    assert value.shape == (n, model.nq) and carrier.shape == (n, model.nv)
+
+    expected_pose = arti.manifold.se3_exp(xi.detach().numpy())
+    np.testing.assert_allclose(value.detach().numpy()[:, :7], expected_pose, atol=1e-9)
+    np.testing.assert_allclose(value.detach().numpy()[:, 7], a0.detach().numpy()[:, 0], atol=1e-12)
+    np.testing.assert_allclose(value.detach().numpy()[:, 8], a1.detach().numpy()[:, 0], atol=1e-12)
+
+
+def test_configuration_missing_value_raises():
+    model = floating_base_model(1)
+    config = at.Configuration(model)
+    config[1] = at.SE3.exp(leaf((2, 6), 4))
+    with pytest.raises(ValueError, match="missing a value"):
+        config.assemble()
+
+
+def test_configuration_wrong_type_for_se3_raises():
+    model = floating_base_model(1)
+    config = at.Configuration(model)
+    config[1] = leaf((2, 7), 5)   # should be an SE3, not a plain tensor
+    config[2] = leaf((2, 1), 6)
+    with pytest.raises(TypeError, match="expected SE3"):
+        config.assemble()
+
+
+def manifold_joint_model():
+    model = arti.Model()
+    base = model.add_free_floating_base(
+        "base", arti.Inertia(2.0, np.array([0.05, 0, 0]), np.eye(3) * 0.02))
+    inertia = arti.Inertia(0.5, np.array([0.05, 0, 0]), np.eye(3) * 0.01)
+    model.add_body("ball", base, arti.Joint.so3(), np.eye(4), inertia)
+    model.add_body("planar", base, arti.Joint.se2(), np.eye(4), inertia)
+    model.add_body("hinge", base, arti.Joint.revolute(np.array([0.0, 0.0, 1.0])), np.eye(4), inertia)
+    return model
+
+
+@pytest.mark.parametrize("wrong_body,wrapper_name", [(2, "SO3"), (3, "SE2")])
+def test_configuration_wrong_type_for_manifold_joint_raises(wrong_body, wrapper_name):
+    model = manifold_joint_model()
+    config = at.Configuration(model)
+    config[1] = at.SE3.exp(leaf((2, 6), 7))
+    config[2] = at.SO3.exp(leaf((2, 3), 8))
+    config[3] = at.SE2.exp(leaf((2, 3), 9))
+    config[4] = leaf((2, 1), 10)
+    config[wrong_body] = leaf((2, 3), 11)   # overwrite with a plain tensor: wrong type
+    with pytest.raises(TypeError, match=f"expected {wrapper_name}"):
+        config.assemble()
+
+
+def test_configuration_assembles_so3_and_se2_blocks():
+    model = manifold_joint_model()
+    config = at.Configuration(model)
+    config[1] = at.SE3.exp(leaf((2, 6), 11))
+    config[2] = at.SO3.exp(leaf((2, 3), 12))
+    config[3] = at.SE2.exp(leaf((2, 3), 13))
+    config[4] = leaf((2, 1), 14)
+    value, carrier = config.assemble()
+    assert value.shape == (2, model.nq) and carrier.shape == (2, model.nv)
+
+
+# ---- aba / rnea / mass_matvec / inverse_mass_matvec --------------------------------------------
+
+
+def test_aba_rnea_match_batch_module_on_floating_base():
+    model = floating_base_model(2)
+    n = 5
+    xi, a0, a1 = leaf((n, 6), 10), leaf((n, 1), 11), leaf((n, 1), 12)
+    v = leaf((n, model.nv), 13)
+    tau = leaf((n, model.nv), 14)
+
+    config = build_config(model, xi, [a0, a1])
+    acceleration = at.aba(model, config, v, tau)
+
+    q_native = at._to_native_batch_last(config.assemble()[0])
+    v_native = at._to_native_batch_last(v)
+    tau_native = at._to_native_batch_last(tau)
+    workspace = arti.batch.BatchWorkspace(model, n)
+    expected_a = arti.batch.aba(workspace, q_native, v_native, tau_native)
+    np.testing.assert_allclose(acceleration.detach().numpy().T, expected_a, atol=1e-9)
+
+    torque = at.rnea(model, build_config(model, xi, [a0, a1]), v, tau)
+    expected_tau = arti.batch.rnea(workspace, q_native, v_native, tau_native)
+    np.testing.assert_allclose(torque.detach().numpy().T, expected_tau, atol=1e-9)
+
+
+@pytest.mark.parametrize("seed", [1, 2])
+def test_gradcheck_aba_floating_base(seed):
+    model = floating_base_model(2)
+    n = 3
+
+    def f(xi, a0, a1, v, tau):
+        return at.aba(model, build_config(model, xi, [a0, a1]), v, tau)
+
+    args = (leaf((n, 6), seed), leaf((n, 1), seed + 10), leaf((n, 1), seed + 20),
+            leaf((n, model.nv), seed + 30), leaf((n, model.nv), seed + 40))
+    assert torch.autograd.gradcheck(f, args, eps=1e-6, atol=1e-4)
+
+
+def test_gradcheck_rnea_floating_base():
+    model = floating_base_model(2)
+    n = 3
+
+    def f(xi, a0, a1, v, a):
+        return at.rnea(model, build_config(model, xi, [a0, a1]), v, a)
+
+    args = (leaf((n, 6), 50), leaf((n, 1), 51), leaf((n, 1), 52), leaf((n, model.nv), 53),
+            leaf((n, model.nv), 54))
+    assert torch.autograd.gradcheck(f, args, eps=1e-6, atol=1e-4)
+
+
+def test_gradcheck_mass_matvec_and_inverse_floating_base():
+    model = floating_base_model(2)
+    n = 3
+
+    def mass(xi, a0, a1, x):
+        return at.mass_matvec(model, build_config(model, xi, [a0, a1]), x)
+
+    def inverse_mass(xi, a0, a1, x):
+        return at.inverse_mass_matvec(model, build_config(model, xi, [a0, a1]), x)
+
+    args = (leaf((n, 6), 60), leaf((n, 1), 61), leaf((n, 1), 62), leaf((n, model.nv), 63))
+    assert torch.autograd.gradcheck(mass, args, eps=1e-6, atol=1e-4)
+    assert torch.autograd.gradcheck(inverse_mass, args, eps=1e-6, atol=1e-4)
+
+
+def test_plain_tensor_q_for_models_without_manifold_joints():
+    model = fixed_base_model(3)
+    n = 4
+
+    def f(q, v, tau):
+        return at.aba(model, q, v, tau)
+
+    args = (leaf((n, model.nv), 70), leaf((n, model.nv), 71), leaf((n, model.nv), 72))
+    assert torch.autograd.gradcheck(f, args, eps=1e-6, atol=1e-4)
+
+
+def test_plain_tensor_rejected_for_manifold_models():
+    model = floating_base_model(1)
+    n = 2
+    q_plain = leaf((n, model.nv), 80)   # wrong shape too (nv != nq), but the kind check fires first
+    v = leaf((n, model.nv), 81)
+    tau = leaf((n, model.nv), 82)
+    with pytest.raises(TypeError, match="Configuration"):
+        at.aba(model, q_plain, v, tau)
+
+
+def test_gradcheck_aba_with_se3_so3_se2_and_revolute_joints():
+    model = manifold_joint_model()
+    n = 3
+
+    def f(xi_base, xi_ball, xi_planar, angle, v, tau):
+        config = at.Configuration(model)
+        config[1] = at.SE3.exp(xi_base)
+        config[2] = at.SO3.exp(xi_ball)
+        config[3] = at.SE2.exp(xi_planar)
+        config[4] = angle
+        return at.aba(model, config, v, tau)
+
+    args = (leaf((n, 6), 90), leaf((n, 3), 91), leaf((n, 3), 92), leaf((n, 1), 93),
+            leaf((n, model.nv), 94), leaf((n, model.nv), 95))
+    assert torch.autograd.gradcheck(f, args, eps=1e-6, atol=1e-4)
