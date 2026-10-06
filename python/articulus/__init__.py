@@ -13,6 +13,9 @@ from ._core import *  # noqa: F401,F403
 batch = _core.batch
 _sys.modules[__name__ + ".batch"] = batch  # so that `import articulus.batch` works
 
+manifold = _core.manifold
+_sys.modules[__name__ + ".manifold"] = manifold  # so that `import articulus.manifold` works
+
 try:  # the CUDA extension exists only when the package was built with CUDA
     from . import _cuda as cuda
 

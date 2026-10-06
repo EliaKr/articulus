@@ -1,6 +1,7 @@
 # Examples
 
-Fourteen guided examples, each in C++ (`cpp/`) and Python (`python/`) with the same structure and the same numbers:
+Fourteen guided examples, each in C++ (`cpp/`) and Python (`python/`) with the same structure and the same numbers,
+plus one Python-only example (15, PyTorch):
 
 | # | Example | Topic |
 |---|---|---|
@@ -18,6 +19,7 @@ Fourteen guided examples, each in C++ (`cpp/`) and Python (`python/`) with the s
 | 12 | `dynamics_derivatives` | solving for an equilibrium and linearizing the dynamics with `rnea_derivatives`/`aba_derivatives`/`crba_derivatives` |
 | 13 | `directional_derivatives_jvp` | one directional derivative at a time, no dense Jacobian (`rnea_jvp`/`crba_mvp`/`aba_jvp`/`crba_jvp`) |
 | 14 | `cotangents_vjp` | backpropagating a loss gradient through the dynamics (`rnea_vjp`/`aba_vjp`/`crba_mvp_vjp`/`crba_vjp`) |
+| 15 | `pytorch_se3` (Python only) | fitting SE(3) poses with PyTorch (`articulus.torch`), gradients flowing through `loss.backward()` |
 
 Every example runs headless, checks its own results (non-zero exit on failure) and, where it makes sense, takes
 `--viewer`. How to build and run them, the common options and the design notes are in

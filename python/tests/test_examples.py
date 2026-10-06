@@ -39,6 +39,7 @@ CASES = [
     ["13_directional_derivatives_jvp.py"],
     ["13_directional_derivatives_jvp.py", "--robot", "a1"],
     ["14_cotangents_vjp.py"],
+    ["15_pytorch_se3.py"],
 ]
 
 
@@ -57,6 +58,8 @@ def test_example_passes_its_own_checks(case):
     assert result.returncode == 0, result.stdout + result.stderr
     assert "all checks passed" in result.stdout or (
         case == ["09_cuda_batch.py"] and "no CUDA build or device available: skipping" in result.stdout
+    ) or (
+        case == ["15_pytorch_se3.py"] and "PyTorch is not installed" in result.stdout
     )
 
 

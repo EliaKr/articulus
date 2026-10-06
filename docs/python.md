@@ -234,6 +234,39 @@ invalidated by an upload, raises `RuntimeError`. Body and frame indices are not 
 occupancy (`0`) or uses the given one. `cu.device_count()` and `cu.is_available()` report the devices. Not exposed yet:
 the configuration operations (`integrate`, `random_configuration`, ...) and frame-level motion downloads.
 
+## Differentiable SE(3) poses (PyTorch)
+
+`arti.manifold` is a model-free submodule of batched pose algebra: the primal SE(3) operations
+(`se3_exp`, `se3_log`, `se3_compose`, `se3_inverse`, `se3_act`, `se3_adjoint`, `se3_log3`) and
+their analytic, matrix-free JVPs/VJPs (`*_jvp`/`*_vjp`, and `se3_adjoint_transpose`), each over a
+`(batch, 7)` array of `(quaternion[w,x,y,z], translation[3])` poses, a `(batch, 6)` array of
+angular-first tangents/cotangents, or a `(batch, 3)` array of points (float32 and float64, CPU
+only; no `Model` is involved).
+
+`articulus.torch` (imported separately; requires PyTorch, which is not a dependency of the rest
+of the package) builds a differentiable `SE3` type on top of it:
+
+```python
+import torch
+import articulus.torch as at
+
+xi1, xi2, xi3 = torch.randn(4, 6, requires_grad=True), torch.randn(4, 6, requires_grad=True), \
+    torch.randn(4, 6, requires_grad=True)
+a, b, c = at.SE3.exp(xi1), at.SE3.exp(xi2), at.SE3.exp(xi3)   # exponential-coordinate decoder
+
+r = at.log3(a @ b, c)          # six-dimensional residual log(c^-1 (a @ b))
+loss = r.square().sum()
+loss.backward()                # xi1.grad, xi2.grad, xi3.grad: ordinary PyTorch
+```
+
+`SE3.value` (the `(..., 7)` pose storage) never gets a PyTorch gradient -- the mathematical
+object differentiated is always the pose's intrinsic six-dimensional body tangent, carried
+through `.backward()` by a same-shaped `(..., 6)` "carrier" tensor whose own forward numerical
+contents are irrelevant (see the module docstring in `python/articulus/torch.py`, and the guide's
+"PyTorch Representation and the 6D Autograd Carrier"-equivalent sections). `.compose()`/`@`,
+`.inverse()` and `.act()` are provided; `SE3.from_value(pose)` wraps a constant (non-differentiable)
+pose. A Gram-Schmidt decoder is not implemented yet (it needs its own analytic VJP).
+
 ## Viewer
 
 `arti.viz` (`None` when the package was built without `ARTICULUS_BUILD_VIEWER`; the wheel enables it) serves a live
@@ -356,7 +389,10 @@ matter more than the kernels: upload once, chain algorithms with `download=False
 `python/src/` holds the nanobind sources (`viz.cpp` is the optional viewer module `_viz`; `cuda.cpp` is the optional
 `articulus._cuda` extension described above): `common.hpp` (the model wrapper, array helpers and `out=` handling),
 `model.cpp` (joints, inertia, `Model`, `Workspace`), `urdf.cpp`, `scalar.cpp` (the scalar algorithms, instantiated for
-both precisions by one template) and `simd.cpp` (`articulus.batch`). To expose a new algorithm, add it to
+both precisions by one template), `simd.cpp` (`articulus.batch`) and `manifold.cpp` (`articulus.manifold`, the
+model-free SE(3) pose algebra behind `articulus.torch`). To expose a new algorithm, add it to
 `bind_precision<T>` in `scalar.cpp` (and `bind_batch_precision<T>` in `simd.cpp`, and `bind_cuda_precision<T>` in
 `cuda.cpp` when the algorithm has a CUDA backend), then add a test that checks an
-identity or a finite difference in `python/tests`. The type stubs `_core.pyi` are generated at build time.
+identity or a finite difference in `python/tests`. The type stubs `_core.pyi` are generated at build time (nanobind
+does not currently generate stubs for a submodule's own members, so `batch`'s and `manifold`'s functions are
+untyped there, same as today).

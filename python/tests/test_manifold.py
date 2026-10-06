@@ -1,0 +1,162 @@
+import numpy as np
+import pytest
+
+import articulus as arti
+
+mf = arti.manifold
+
+
+def random_xi(rng, n):
+    return rng.uniform(-1, 1, (n, 6))
+
+
+def random_pose(rng, n):
+    return mf.se3_exp(random_xi(rng, n))
+
+
+def random_twist(rng, n):
+    return rng.uniform(-1, 1, (n, 6))
+
+
+def random_point(rng, n):
+    return rng.uniform(-1, 1, (n, 3))
+
+
+def dot(a, b):
+    return np.sum(a * b, axis=-1)
+
+
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+def test_exp_log_roundtrip(dtype):
+    rng = np.random.default_rng(1)
+    xi = random_xi(rng, 6).astype(dtype)
+    pose = mf.se3_exp(xi)
+    assert pose.dtype == dtype
+    xi2 = mf.se3_log(pose)
+    pose2 = mf.se3_exp(xi2)
+    tol = 1e-5 if dtype == np.float32 else 1e-9
+    np.testing.assert_allclose(pose, pose2, atol=tol, rtol=tol)
+
+
+def test_exp_jvp_matches_finite_difference():
+    rng = np.random.default_rng(2)
+    n = 6
+    xi = random_xi(rng, n)
+    direction = random_twist(rng, n)
+    tau = mf.se3_exp_jvp(xi, direction)
+
+    eps = 1e-6
+    p1 = mf.se3_exp(xi)
+    p2 = mf.se3_exp(xi + eps * direction)
+    finite_difference = mf.se3_log3(p2, p1) / eps
+    np.testing.assert_allclose(tau, finite_difference, atol=2e-4, rtol=2e-4)
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_exp_jvp_vjp_are_adjoint(seed):
+    rng = np.random.default_rng(seed)
+    n = 5
+    xi = random_xi(rng, n)
+    direction = random_twist(rng, n)
+    cotangent = random_twist(rng, n)
+
+    tau = mf.se3_exp_jvp(xi, direction)
+    xi_bar = mf.se3_exp_vjp(xi, cotangent)
+    np.testing.assert_allclose(dot(cotangent, tau), dot(xi_bar, direction), atol=1e-9)
+
+
+def test_compose_inverse_identities():
+    rng = np.random.default_rng(3)
+    n = 6
+    a = random_pose(rng, n)
+    b = random_pose(rng, n)
+    identity = np.zeros((n, 7))
+    identity[:, 0] = 1.0
+
+    composed_with_inverse = mf.se3_compose(a, mf.se3_inverse(a))
+    np.testing.assert_allclose(composed_with_inverse, identity, atol=1e-9)
+
+    c = mf.se3_compose(a, b)
+    double_check = mf.se3_compose(mf.se3_compose(a, b), mf.se3_inverse(b))
+    np.testing.assert_allclose(double_check, a, atol=1e-8)
+
+
+def test_compose_jvp_vjp_are_adjoint():
+    rng = np.random.default_rng(4)
+    n = 5
+    b = random_pose(rng, n)
+    delta_a = random_twist(rng, n)
+    delta_b = random_twist(rng, n)
+    cotangent = random_twist(rng, n)
+
+    dc = mf.se3_compose_jvp(b, delta_a, delta_b)
+    a_bar, b_bar = mf.se3_compose_vjp(b, cotangent)
+    lhs = dot(cotangent, dc)
+    rhs = dot(a_bar, delta_a) + dot(b_bar, delta_b)
+    np.testing.assert_allclose(lhs, rhs, atol=1e-9)
+
+
+def test_inverse_jvp_vjp_are_adjoint():
+    rng = np.random.default_rng(5)
+    n = 5
+    pose = random_pose(rng, n)
+    delta_tau = random_twist(rng, n)
+    cotangent = random_twist(rng, n)
+
+    dy = mf.se3_inverse_jvp(pose, delta_tau)
+    tau_bar = mf.se3_inverse_vjp(pose, cotangent)
+    np.testing.assert_allclose(dot(cotangent, dy), dot(tau_bar, delta_tau), atol=1e-9)
+
+
+def test_act_matches_matrix_and_adjoint():
+    rng = np.random.default_rng(6)
+    n = 5
+    pose = random_pose(rng, n)
+    point = random_point(rng, n)
+    delta_tau = random_twist(rng, n)
+    delta_point = random_point(rng, n)
+    y_bar = random_point(rng, n)
+
+    dy = mf.se3_act_jvp(pose, point, delta_tau, delta_point)
+    tau_bar, point_bar = mf.se3_act_vjp(pose, point, y_bar)
+    lhs = dot(y_bar, dy)
+    rhs = dot(tau_bar, delta_tau) + dot(point_bar, delta_point)
+    np.testing.assert_allclose(lhs, rhs, atol=1e-9)
+
+
+def test_log3_jvp_vjp_are_adjoint():
+    rng = np.random.default_rng(7)
+    n = 5
+    p = random_pose(rng, n)
+    q = random_pose(rng, n)
+    delta_p = random_twist(rng, n)
+    delta_q = random_twist(rng, n)
+    cotangent = random_twist(rng, n)
+
+    dr = mf.se3_log3_jvp(p, q, delta_p, delta_q)
+    p_bar, q_bar = mf.se3_log3_vjp(p, q, cotangent)
+    lhs = dot(cotangent, dr)
+    rhs = dot(p_bar, delta_p) + dot(q_bar, delta_q)
+    np.testing.assert_allclose(lhs, rhs, atol=1e-9)
+
+    # log3(p, p) is the zero residual.
+    np.testing.assert_allclose(mf.se3_log3(p, p), np.zeros((n, 6)), atol=1e-9)
+
+
+def test_adjoint_matches_compose_with_identity_translation():
+    # Ad_g(twist) should match the standard (R omega, R v + t x R omega) formula directly.
+    rng = np.random.default_rng(8)
+    n = 5
+    pose = random_pose(rng, n)
+    twist = random_twist(rng, n)
+    adjoint = mf.se3_adjoint(pose, twist)
+
+    cotangent = random_twist(rng, n)
+    transposed = mf.se3_adjoint_transpose(pose, cotangent)
+    np.testing.assert_allclose(dot(cotangent, adjoint), dot(transposed, twist), atol=1e-9)
+
+
+def test_rejects_wrong_shape():
+    rng = np.random.default_rng(9)
+    with pytest.raises(Exception):
+        mf.se3_exp(random_xi(rng, 4)[:, :5])

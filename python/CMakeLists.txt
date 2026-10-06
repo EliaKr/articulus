@@ -23,7 +23,8 @@ nanobind_add_module(_core
     src/model.cpp
     src/urdf.cpp
     src/scalar.cpp
-    src/simd.cpp)
+    src/simd.cpp
+    src/manifold.cpp)
 target_link_libraries(_core PRIVATE articulus)
 # No extra checking: the bindings behave like the C++ API (the library's runtime validation follows the
 # project option ARTICULUS_ENABLE_RUNTIME_VALIDATION, off by default, exactly as in C++ builds).
