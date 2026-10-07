@@ -287,6 +287,7 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/jvp.cu
         src/cuda/kinematics.cu
         src/cuda/layout.cu
+        src/cuda/manifold.cu
         src/cuda/rnea.cu
         src/cuda/vjp.cu
     )
@@ -549,6 +550,7 @@ if(ARTICULUS_BUILD_TESTS)
 
         set(_articulus_cuda_test_sources
             tests/cuda/main.cu
+            tests/cuda/manifold_tests.cu
             tests/cuda/center_of_mass_tests.cu
             tests/cuda/jacobian_tests.cu
             tests/cuda/configuration_tests.cu

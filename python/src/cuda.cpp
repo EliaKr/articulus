@@ -1134,6 +1134,67 @@ namespace articulus_py
                 "velocity, classical acceleration) with acceleration=True.");
         }
 
+        // ---- manifold ops (SE3/SO3/SE2 exp + Gram-Schmidt, and their JVP/VJP) ------------------
+        // Unlike the dynamics ops above, there is no Batch/DeviceModel here at all -- each
+        // binding reads the device straight off its own input tensor (CudaIn2<T>::device_id())
+        // and selects it before launching, rather than trusting whatever device happens to be
+        // "current" (the same discipline select_device() gives every dynamics binding, applied
+        // here per call since there is no persistent object to pin a device to). Bound with the
+        // same (no-suffix, dtype-overloaded) convention as the CPU python/src/manifold.cpp
+        // bindings, not the dynamics ops' "32"-suffix convention (that suffix exists only to
+        // distinguish Batch/DeviceModel *class* names, which don't exist here).
+        template <class T> void bind_cuda_manifold_precision(nb::module_& m)
+        {
+            m.def(
+                "se3_exp_cuda",
+                [](const CudaIn2<T>& xi, std::uintptr_t stream) {
+                    require(xi.shape(1) == 6, "xi must have shape (batch, 6)");
+                    const std::size_t n = xi.shape(0);
+                    const int device_id = xi.device_id();
+                    select_device(device_id);
+                    nb::object out = new_cuda_tensor<T>(n, 7, device_id);
+                    cu::se3_exp(cuda_tensor_data<T>(out), xi.data(), static_cast<int>(n),
+                        to_stream(stream));
+                    return out;
+                },
+                "xi"_a, nb::kw_only(), "stream"_a = 0,
+                "CUDA SE(3) exponential: (batch, 6) -> (batch, 7), on xi's own device, "
+                "enqueued on `stream`, no host round trip.");
+            m.def(
+                "se3_exp_jvp_cuda",
+                [](const CudaIn2<T>& xi, const CudaIn2<T>& dxi, std::uintptr_t stream) {
+                    require(xi.shape(1) == 6, "xi must have shape (batch, 6)");
+                    require(dxi.shape(0) == xi.shape(0) && dxi.shape(1) == 6,
+                        "dxi must have shape (batch, 6), matching xi's batch");
+                    const std::size_t n = xi.shape(0);
+                    const int device_id = xi.device_id();
+                    select_device(device_id);
+                    nb::object out = new_cuda_tensor<T>(n, 6, device_id);
+                    cu::se3_exp_jvp(cuda_tensor_data<T>(out), xi.data(), dxi.data(),
+                        static_cast<int>(n), to_stream(stream));
+                    return out;
+                },
+                "xi"_a, "dxi"_a, nb::kw_only(), "stream"_a = 0,
+                "JVP of se3_exp_cuda: (batch, 6), (batch, 6) -> (batch, 6), no host round trip.");
+            m.def(
+                "se3_exp_vjp_cuda",
+                [](const CudaIn2<T>& xi, const CudaIn2<T>& tau_bar, std::uintptr_t stream) {
+                    require(xi.shape(1) == 6, "xi must have shape (batch, 6)");
+                    require(tau_bar.shape(0) == xi.shape(0) && tau_bar.shape(1) == 6,
+                        "tau_bar must have shape (batch, 6), matching xi's batch");
+                    const std::size_t n = xi.shape(0);
+                    const int device_id = xi.device_id();
+                    select_device(device_id);
+                    nb::object out = new_cuda_tensor<T>(n, 6, device_id);
+                    cu::se3_exp_vjp(cuda_tensor_data<T>(out), xi.data(), tau_bar.data(),
+                        static_cast<int>(n), to_stream(stream));
+                    return out;
+                },
+                "xi"_a, "tau_bar"_a, nb::kw_only(), "stream"_a = 0,
+                "VJP of se3_exp_cuda: (batch, 6), (batch, 6) cotangent -> (batch, 6) cotangent "
+                "on xi, no host round trip.");
+        }
+
     } // namespace
 
     void bind_cuda(nb::module_& m)
@@ -1163,6 +1224,8 @@ namespace articulus_py
             "Wait for every launched kernel to finish (the GIL is released meanwhile).");
         bind_cuda_precision<double>(m, "");
         bind_cuda_precision<float>(m, "32");
+        bind_cuda_manifold_precision<double>(m);
+        bind_cuda_manifold_precision<float>(m);
     }
 
 } // namespace articulus_py

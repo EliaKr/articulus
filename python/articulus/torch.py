@@ -124,9 +124,7 @@ def _check_tensor(torch, tensor: Any, name: str, last_dim: int) -> None:
 
 
 def _check_cuda_tensor(torch, tensor: Any, name: str, last_dim: int) -> None:
-    """The CUDA counterpart of `_check_tensor`, for the four dynamics ops' CUDA path only -- the
-    manifold ops (SE3/SO3/SE2) have no CUDA implementation and keep `_check_tensor`'s CPU-only
-    check."""
+    """The CUDA counterpart of `_check_tensor`, for the four dynamics ops' CUDA path."""
     if not isinstance(tensor, torch.Tensor):
         raise TypeError(f"{name} must be a torch.Tensor; got {type(tensor).__name__}")
     if not tensor.is_cuda:
@@ -135,6 +133,22 @@ def _check_cuda_tensor(torch, tensor: Any, name: str, last_dim: int) -> None:
     if tensor.ndim != 2 or tensor.shape[-1] != last_dim:
         raise ValueError(
             f"{name} must have shape (batch, {last_dim}); got shape {tuple(tensor.shape)}")
+
+
+def _check_cuda_manifold_tensor(torch, tensor: Any, name: str, last_dim: int) -> None:
+    """The CUDA counterpart of `_check_tensor` for the manifold ops (`SE3.exp` etc.): like
+    `_check_cuda_tensor`, but tolerates any leading batch shape `(..., last_dim)` (not just
+    exactly 2D), matching `_check_tensor`'s own tolerance -- the CUDA native calls only accept
+    `(batch, dims)`, so the `_Cuda*Impl` classes `.reshape(-1, dims)` before calling and reshape
+    the result back, a free, zero-copy operation on an already-contiguous CUDA tensor."""
+    if not isinstance(tensor, torch.Tensor):
+        raise TypeError(f"{name} must be a torch.Tensor; got {type(tensor).__name__}")
+    if not tensor.is_cuda:
+        raise ValueError(f"{name} must be a CUDA tensor")
+    _native_dtype(torch, tensor.dtype)
+    if tensor.ndim == 0 or tensor.shape[-1] != last_dim:
+        raise ValueError(
+            f"{name} must have last dimension {last_dim}; got shape {tuple(tensor.shape)}")
 
 
 def _flatten(tensor) -> tuple[np.ndarray, tuple[int, ...]]:
@@ -173,6 +187,33 @@ class _ExpImpl:
         grad_carrier_native, _ = _flatten(grad_carrier)
         grad_xi_native = _manifold.se3_exp_vjp(ctx.xi_native, grad_carrier_native)
         return _unflatten(torch, grad_xi_native, ctx.batch_shape, ctx.dtype)
+
+
+class _CudaExpImpl:
+    """The CUDA counterpart of _ExpImpl: calls se3_exp_cuda/se3_exp_vjp_cuda directly, with no
+    host round trip at all -- `.contiguous()`/`.reshape` (free on an already-CUDA, already-
+    contiguous tensor) replace `_flatten`/`_unflatten`'s host-side `.numpy()` round trip."""
+
+    @staticmethod
+    def forward(ctx, xi):
+        torch = _require_torch()
+        _check_cuda_manifold_tensor(torch, xi, "xi", 6)
+        batch_shape = tuple(xi.shape[:-1])
+        xi_flat = xi.detach().contiguous().reshape(-1, 6)
+        ctx.xi_flat = xi_flat
+        ctx.batch_shape = batch_shape
+        ctx.stream = _current_stream_handle(torch, xi.device.index)
+        value_flat = _cuda.se3_exp_cuda(xi_flat, stream=ctx.stream)
+        value = value_flat.reshape(*batch_shape, 7)
+        carrier = torch.empty_like(xi)
+        ctx.mark_non_differentiable(value)
+        return value, carrier
+
+    @staticmethod
+    def backward(ctx, grad_value, grad_carrier):
+        grad_carrier_flat = grad_carrier.contiguous().reshape(-1, 6)
+        grad_xi_flat = _cuda.se3_exp_vjp_cuda(ctx.xi_flat, grad_carrier_flat, stream=ctx.stream)
+        return grad_xi_flat.reshape(*ctx.batch_shape, 6)
 
 
 class _GramSchmidtImpl:
@@ -661,7 +702,8 @@ class SE3:
     @staticmethod
     def exp(xi) -> "SE3":
         torch = _require_torch()
-        value, carrier = _get_function(torch, _ExpImpl).apply(xi)
+        impl = _CudaExpImpl if getattr(xi, "is_cuda", False) else _ExpImpl
+        value, carrier = _get_function(torch, impl).apply(xi)
         return SE3(value, carrier)
 
     @staticmethod
