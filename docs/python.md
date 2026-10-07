@@ -234,6 +234,25 @@ invalidated by an upload, raises `RuntimeError`. Body and frame indices are not 
 occupancy (`0`) or uses the given one. `cu.device_count()` and `cu.is_available()` report the devices. Not exposed yet:
 the configuration operations (`integrate`, `random_configuration`, ...) and frame-level motion downloads.
 
+`arti.manifold`'s pose algebra (below) also has a raw CUDA counterpart, independent of `Batch`/`DeviceModel` and of
+`articulus.torch` -- one free function per primal/JVP/VJP, same names as the CPU ones plus a `_cuda` suffix
+(`se3_exp_cuda`, `se3_exp_jvp_cuda`, `se3_exp_vjp_cuda`, `se3_gram_schmidt_cuda` + its jvp/vjp, and the `so3_`/`se2_`
+equivalents -- 18 functions total, float32 and float64 each). Each takes CUDA tensors directly (no `Batch` object) and
+returns a CUDA tensor on that same device, with the same `(batch, dims)` shapes as the table in "Differentiable SE(3)
+poses" below:
+
+```python
+value = cu.se3_exp_cuda(xi)                         # xi: CUDA (batch, 6) -> CUDA (batch, 7)
+cotangent = cu.se3_exp_vjp_cuda(xi, tau_bar)        # (batch, 6), (batch, 6) cotangent -> (batch, 6) cotangent
+```
+
+`stream=` (default `0`, the default stream) takes a raw CUDA stream handle as an integer (e.g.
+`torch.cuda.current_stream().cuda_stream`) -- the same convention as the dynamics ops' own `stream=`. This is exactly
+what `articulus.torch`'s `SE3`/`SO3`/`SE2` dispatch to when every input is already CUDA (see "Differentiable SE(3)
+poses" and its "CUDA" note); it takes and returns plain `torch.Tensor`s (no autograd wiring of its own), so calling
+it directly only makes sense when you don't need PyTorch's autograd, e.g. because you already have `dxi`/`tau_bar`
+some other way.
+
 ## Differentiable SE(3) poses (PyTorch)
 
 `arti.manifold` is a model-free submodule of batched pose algebra for `SE3` (`se3_exp`,
@@ -241,7 +260,9 @@ the configuration operations (`integrate`, `random_configuration`, ...) and fram
 (the same set, prefixed `so3_`, with `so3_log3` in place of `se3_log6`) and `SE2` (prefixed
 `se2_`, with `se2_log`) -- each the primal operation plus its analytic, matrix-free JVP/VJP
 (`*_jvp`/`*_vjp`, and `*_adjoint_transpose`), over a `(batch, dims)` array per the table below
-(float32 and float64, CPU only; no `Model` is involved):
+(float32 and float64, CPU only; no `Model` is involved). `exp`/`gram_schmidt` and their JVP/VJP
+also have a raw CUDA counterpart on `arti.cuda` (see "CUDA batches" above) -- `compose`/`inverse`/
+`act`/`log*`/`adjoint*` do not, on either `arti.manifold` or `arti.cuda`:
 
 | | pose | tangent/cotangent | point |
 | --- | --- | --- | --- |
@@ -284,6 +305,23 @@ inversion, point action, pose residuals, and the Gram-Schmidt decoder" sections)
 degenerate when `a` is near zero or `a`,`b` are nearly collinear) each decode an unconstrained NN
 output into an `SE3`; `.compose()`/`@`, `.inverse()` and `.act()` operate on `SE3`s;
 `SE3.from_value(pose)` wraps a constant (non-differentiable) pose.
+
+### CUDA
+
+`.exp()` and `.from_gram_schmidt()` dispatch to CUDA automatically when their input is a CUDA
+tensor, for `SE3`, `SO3` and `SE2` alike -- the value and carrier they return are then CUDA
+tensors too, with no host round trip:
+
+```python
+pose = at.SE3.exp(xi.cuda())    # value, carrier: both CUDA, computed by cu.se3_exp_cuda
+```
+
+This is `arti.cuda`'s raw `se3_exp_cuda`/`se3_gram_schmidt_cuda` (and `so3_`/`se2_`) functions
+underneath (see "CUDA batches" above) -- `.backward()` likewise calls the matching `*_vjp_cuda`.
+`.compose()`/`@`, `.inverse()`, `.act()` and `log6()`/`log3()`/`se2_log()` have no CUDA
+implementation on either `SE3`/`SO3`/`SE2` or the raw `arti.manifold`/`arti.cuda` functions
+behind them; calling one with a CUDA pose raises `ValueError` rather than silently paying a
+hidden round trip through `.cpu()`.
 
 ## Differentiable dynamics (PyTorch)
 
