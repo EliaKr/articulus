@@ -85,3 +85,50 @@ def test_se3_exp_dispatches_on_device():
     xi_cpu = leaf((3, 6), 6)
     pose = at.SE3.exp(xi_cpu)
     assert not pose.value.is_cuda
+
+
+def gram_schmidt_leaf(shape, seed, device="cpu"):
+    # a, b kept away from the collinear degeneracy documented on SE3::from_gram_schmidt.
+    rng = np.random.default_rng(seed)
+    z = rng.uniform(-1, 1, shape)
+    z[..., 0] += 2.0
+    z[..., 4] += 2.0
+    return torch.tensor(z, dtype=torch.float64, device=device, requires_grad=True)
+
+
+def test_se3_gram_schmidt_cuda_matches_cpu():
+    n = 6
+    z_cpu = gram_schmidt_leaf((n, 9), 7)
+    z_cuda = z_cpu.detach().clone().cuda().requires_grad_(True)
+
+    pose_cpu = at.SE3.from_gram_schmidt(z_cpu)
+    pose_cuda = at.SE3.from_gram_schmidt(z_cuda)
+    assert pose_cuda.value.is_cuda
+    np.testing.assert_allclose(
+        pose_cuda.value.detach().cpu().numpy(), pose_cpu.value.detach().numpy(), atol=1e-9)
+
+
+def test_se3_gram_schmidt_cuda_backward_matches_cpu():
+    n = 5
+    z_cpu = gram_schmidt_leaf((n, 9), 8)
+    z_cuda = z_cpu.detach().clone().cuda().requires_grad_(True)
+    cotangent_cpu = leaf((n, 6), 9).detach()
+    cotangent_cuda = cotangent_cpu.cuda()
+
+    at.SE3.from_gram_schmidt(z_cpu).carrier.backward(cotangent_cpu)
+    at.SE3.from_gram_schmidt(z_cuda).carrier.backward(cotangent_cuda)
+
+    np.testing.assert_allclose(z_cuda.grad.cpu().numpy(), z_cpu.grad.numpy(), atol=1e-9)
+
+
+def test_se3_gram_schmidt_cuda_preserves_leading_batch_dims():
+    z = gram_schmidt_leaf((2, 3, 9), 10, device="cuda")
+    pose = at.SE3.from_gram_schmidt(z)
+    assert pose.value.shape == (2, 3, 7)
+    assert pose.carrier.shape == (2, 3, 6)
+
+
+def test_se3_gram_schmidt_dispatches_on_device():
+    z_cpu = gram_schmidt_leaf((3, 9), 11)
+    pose = at.SE3.from_gram_schmidt(z_cpu)
+    assert not pose.value.is_cuda

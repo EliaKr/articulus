@@ -242,6 +242,33 @@ class _GramSchmidtImpl:
         return _unflatten(torch, grad_z_native, ctx.batch_shape, ctx.dtype)
 
 
+class _CudaGramSchmidtImpl:
+    """The CUDA counterpart of _GramSchmidtImpl; see _CudaExpImpl for why this has no host round
+    trip at all."""
+
+    @staticmethod
+    def forward(ctx, z):
+        torch = _require_torch()
+        _check_cuda_manifold_tensor(torch, z, "z", 9)
+        batch_shape = tuple(z.shape[:-1])
+        z_flat = z.detach().contiguous().reshape(-1, 9)
+        ctx.z_flat = z_flat
+        ctx.batch_shape = batch_shape
+        ctx.stream = _current_stream_handle(torch, z.device.index)
+        value_flat = _cuda.se3_gram_schmidt_cuda(z_flat, stream=ctx.stream)
+        value = value_flat.reshape(*batch_shape, 7)
+        carrier = torch.empty(*batch_shape, 6, dtype=z.dtype, device=z.device)
+        ctx.mark_non_differentiable(value)
+        return value, carrier
+
+    @staticmethod
+    def backward(ctx, grad_value, grad_carrier):
+        grad_carrier_flat = grad_carrier.contiguous().reshape(-1, 6)
+        grad_z_flat = _cuda.se3_gram_schmidt_vjp_cuda(
+            ctx.z_flat, grad_carrier_flat, stream=ctx.stream)
+        return grad_z_flat.reshape(*ctx.batch_shape, 9)
+
+
 class _ComposeImpl:
     """compose_ad(av, ac, bv, bc) -> (cv, cc): depends only on av, bv; ac, bc only carry the
     autograd edge back to whatever produced a and b."""
@@ -712,7 +739,8 @@ class SE3:
         coordinates `(a, b, t)` a single `nn.Linear(in, 9)` head would emit. Degenerate when `a`
         is near zero, or `a` and `b` are nearly collinear (see `SE3::from_gram_schmidt`)."""
         torch = _require_torch()
-        value, carrier = _get_function(torch, _GramSchmidtImpl).apply(z)
+        impl = _CudaGramSchmidtImpl if getattr(z, "is_cuda", False) else _GramSchmidtImpl
+        value, carrier = _get_function(torch, impl).apply(z)
         return SE3(value, carrier)
 
     @staticmethod

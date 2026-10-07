@@ -36,6 +36,20 @@ namespace articulus::cuda
     template <class T>
     void se3_exp_vjp(T* xi_bar, const T* xi, const T* tau_bar, int batch, cudaStream_t stream);
 
+    /// `pose[i] = SE3<T>::from_gram_schmidt(z[i])`. `z` is `(batch, 9)` raw coordinates
+    /// `(a,b,t)`, `pose` is `(batch, 7)`.
+    template <class T>
+    void se3_gram_schmidt(T* pose, const T* z, int batch, cudaStream_t stream);
+
+    /// JVP of `se3_gram_schmidt`: `dtau[i] = SE3<T>::from_gram_schmidt_jvp(z[i], dz[i])`.
+    template <class T>
+    void se3_gram_schmidt_jvp(T* dtau, const T* z, const T* dz, int batch, cudaStream_t stream);
+
+    /// VJP of `se3_gram_schmidt`: `z_bar[i] = SE3<T>::from_gram_schmidt_vjp(z[i], tau_bar[i])`.
+    template <class T>
+    void se3_gram_schmidt_vjp(
+        T* z_bar, const T* z, const T* tau_bar, int batch, cudaStream_t stream);
+
     extern template void se3_exp<float>(float*, const float*, int, cudaStream_t);
     extern template void se3_exp<double>(double*, const double*, int, cudaStream_t);
     extern template void se3_exp_jvp<float>(
@@ -45,6 +59,16 @@ namespace articulus::cuda
     extern template void se3_exp_vjp<float>(
         float*, const float*, const float*, int, cudaStream_t);
     extern template void se3_exp_vjp<double>(
+        double*, const double*, const double*, int, cudaStream_t);
+    extern template void se3_gram_schmidt<float>(float*, const float*, int, cudaStream_t);
+    extern template void se3_gram_schmidt<double>(double*, const double*, int, cudaStream_t);
+    extern template void se3_gram_schmidt_jvp<float>(
+        float*, const float*, const float*, int, cudaStream_t);
+    extern template void se3_gram_schmidt_jvp<double>(
+        double*, const double*, const double*, int, cudaStream_t);
+    extern template void se3_gram_schmidt_vjp<float>(
+        float*, const float*, const float*, int, cudaStream_t);
+    extern template void se3_gram_schmidt_vjp<double>(
         double*, const double*, const double*, int, cudaStream_t);
 
 } // namespace articulus::cuda

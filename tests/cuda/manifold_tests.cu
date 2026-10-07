@@ -125,8 +125,132 @@ template <class T> void test_cuda_se3_exp()
     }
 }
 
+template <class T> void test_cuda_se3_gram_schmidt()
+{
+    constexpr int batch = 7; // not a multiple of the 256-thread block size
+    std::vector<T> z(static_cast<std::size_t>(9) * batch);
+    std::vector<T> dz(static_cast<std::size_t>(9) * batch);
+    std::vector<T> tau_bar(static_cast<std::size_t>(6) * batch);
+    for (int i = 0; i < batch; ++i) {
+        const T scale = T(i + 1);
+        for (int c = 0; c < 9; ++c) {
+            z[static_cast<std::size_t>(i) * 9 + c] = T(0.1) * scale * T(c + 1) - T(0.3);
+            dz[static_cast<std::size_t>(i) * 9 + c] = T(0.05) * scale - T(0.02) * T(c);
+        }
+        z[static_cast<std::size_t>(i) * 9 + 0] += T(2); // keep a, b away from collinearity
+        z[static_cast<std::size_t>(i) * 9 + 3] += T(2);
+        for (int c = 0; c < 6; ++c) {
+            tau_bar[static_cast<std::size_t>(i) * 6 + c] = T(0.2) - T(0.03) * scale * T(c + 1);
+        }
+    }
+
+    std::vector<T> expected_pose(static_cast<std::size_t>(7) * batch);
+    std::vector<T> expected_dtau(static_cast<std::size_t>(6) * batch);
+    std::vector<T> expected_z_bar(static_cast<std::size_t>(9) * batch);
+    for (int i = 0; i < batch; ++i) {
+        const auto unpack9 = [&](const std::vector<T>& v, int base) {
+            return articulus::GramSchmidtTangent<T> {
+                { v[static_cast<std::size_t>(base) + 0], v[static_cast<std::size_t>(base) + 1],
+                    v[static_cast<std::size_t>(base) + 2] },
+                { v[static_cast<std::size_t>(base) + 3], v[static_cast<std::size_t>(base) + 4],
+                    v[static_cast<std::size_t>(base) + 5] },
+                { v[static_cast<std::size_t>(base) + 6], v[static_cast<std::size_t>(base) + 7],
+                    v[static_cast<std::size_t>(base) + 8] },
+            };
+        };
+        const auto unpack6 = [&](const std::vector<T>& v, int base) {
+            return articulus::Twist6<T> {
+                { v[static_cast<std::size_t>(base) + 0], v[static_cast<std::size_t>(base) + 1],
+                    v[static_cast<std::size_t>(base) + 2] },
+                { v[static_cast<std::size_t>(base) + 3], v[static_cast<std::size_t>(base) + 4],
+                    v[static_cast<std::size_t>(base) + 5] },
+            };
+        };
+        const auto z_i = unpack9(z, i * 9);
+        const auto dz_i = unpack9(dz, i * 9);
+        const auto tau_bar_i = unpack6(tau_bar, i * 6);
+
+        const auto pose = articulus::SE3<T>::from_gram_schmidt(z_i);
+        const auto quaternion = pose.rotation.quaternion();
+        expected_pose[static_cast<std::size_t>(i) * 7 + 0] = quaternion.w;
+        expected_pose[static_cast<std::size_t>(i) * 7 + 1] = quaternion.x;
+        expected_pose[static_cast<std::size_t>(i) * 7 + 2] = quaternion.y;
+        expected_pose[static_cast<std::size_t>(i) * 7 + 3] = quaternion.z;
+        expected_pose[static_cast<std::size_t>(i) * 7 + 4] = pose.translation.x;
+        expected_pose[static_cast<std::size_t>(i) * 7 + 5] = pose.translation.y;
+        expected_pose[static_cast<std::size_t>(i) * 7 + 6] = pose.translation.z;
+
+        const auto dtau = articulus::SE3<T>::from_gram_schmidt_jvp(z_i, dz_i);
+        expected_dtau[static_cast<std::size_t>(i) * 6 + 0] = dtau.angular.x;
+        expected_dtau[static_cast<std::size_t>(i) * 6 + 1] = dtau.angular.y;
+        expected_dtau[static_cast<std::size_t>(i) * 6 + 2] = dtau.angular.z;
+        expected_dtau[static_cast<std::size_t>(i) * 6 + 3] = dtau.linear.x;
+        expected_dtau[static_cast<std::size_t>(i) * 6 + 4] = dtau.linear.y;
+        expected_dtau[static_cast<std::size_t>(i) * 6 + 5] = dtau.linear.z;
+
+        const auto z_bar = articulus::SE3<T>::from_gram_schmidt_vjp(z_i, tau_bar_i);
+        expected_z_bar[static_cast<std::size_t>(i) * 9 + 0] = z_bar.a.x;
+        expected_z_bar[static_cast<std::size_t>(i) * 9 + 1] = z_bar.a.y;
+        expected_z_bar[static_cast<std::size_t>(i) * 9 + 2] = z_bar.a.z;
+        expected_z_bar[static_cast<std::size_t>(i) * 9 + 3] = z_bar.b.x;
+        expected_z_bar[static_cast<std::size_t>(i) * 9 + 4] = z_bar.b.y;
+        expected_z_bar[static_cast<std::size_t>(i) * 9 + 5] = z_bar.b.z;
+        expected_z_bar[static_cast<std::size_t>(i) * 9 + 6] = z_bar.t.x;
+        expected_z_bar[static_cast<std::size_t>(i) * 9 + 7] = z_bar.t.y;
+        expected_z_bar[static_cast<std::size_t>(i) * 9 + 8] = z_bar.t.z;
+    }
+
+    T* d_z = articulus::cuda::detail::allocate<T>(z.size());
+    T* d_dz = articulus::cuda::detail::allocate<T>(dz.size());
+    T* d_tau_bar = articulus::cuda::detail::allocate<T>(tau_bar.size());
+    T* d_pose = articulus::cuda::detail::allocate<T>(expected_pose.size());
+    T* d_dtau = articulus::cuda::detail::allocate<T>(expected_dtau.size());
+    T* d_z_bar = articulus::cuda::detail::allocate<T>(expected_z_bar.size());
+    articulus::cuda::detail::copy_to_device(d_z, z.data(), z.size());
+    articulus::cuda::detail::copy_to_device(d_dz, dz.data(), dz.size());
+    articulus::cuda::detail::copy_to_device(d_tau_bar, tau_bar.data(), tau_bar.size());
+
+    articulus::cuda::se3_gram_schmidt(d_pose, d_z, batch, nullptr);
+    articulus::cuda::se3_gram_schmidt_jvp(d_dtau, d_z, d_dz, batch, nullptr);
+    articulus::cuda::se3_gram_schmidt_vjp(d_z_bar, d_z, d_tau_bar, batch, nullptr);
+    articulus::cuda::detail::check(
+        cudaDeviceSynchronize(), "CUDA se3_gram_schmidt synchronization");
+
+    std::vector<T> actual_pose(expected_pose.size());
+    std::vector<T> actual_dtau(expected_dtau.size());
+    std::vector<T> actual_z_bar(expected_z_bar.size());
+    articulus::cuda::detail::check(
+        cudaMemcpy(actual_pose.data(), d_pose, actual_pose.size() * sizeof(T),
+            cudaMemcpyDeviceToHost),
+        "CUDA se3_gram_schmidt pose D2H");
+    articulus::cuda::detail::check(
+        cudaMemcpy(actual_dtau.data(), d_dtau, actual_dtau.size() * sizeof(T),
+            cudaMemcpyDeviceToHost),
+        "CUDA se3_gram_schmidt_jvp D2H");
+    articulus::cuda::detail::check(
+        cudaMemcpy(actual_z_bar.data(), d_z_bar, actual_z_bar.size() * sizeof(T),
+            cudaMemcpyDeviceToHost),
+        "CUDA se3_gram_schmidt_vjp D2H");
+
+    const T tolerance = std::is_same_v<T, float> ? T(3e-5) : T(3e-12);
+    for (std::size_t i = 0; i < expected_pose.size(); ++i) {
+        expect_near(
+            actual_pose[i], expected_pose[i], tolerance, "CUDA se3_gram_schmidt differs from CPU");
+    }
+    for (std::size_t i = 0; i < expected_dtau.size(); ++i) {
+        expect_near(actual_dtau[i], expected_dtau[i], tolerance,
+            "CUDA se3_gram_schmidt_jvp differs from CPU");
+    }
+    for (std::size_t i = 0; i < expected_z_bar.size(); ++i) {
+        expect_near(actual_z_bar[i], expected_z_bar[i], tolerance,
+            "CUDA se3_gram_schmidt_vjp differs from CPU");
+    }
+}
+
 void run_cuda_manifold_tests()
 {
     test_cuda_se3_exp<float>();
     test_cuda_se3_exp<double>();
+    test_cuda_se3_gram_schmidt<float>();
+    test_cuda_se3_gram_schmidt<double>();
 }

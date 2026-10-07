@@ -40,6 +40,30 @@ namespace articulus::cuda
             out[6] = pose.translation.z;
         }
 
+        template <class T> ARTICULUS_HD Vec3<T> unpack_vec3(const T* p)
+        {
+            return { p[0], p[1], p[2] };
+        }
+
+        template <class T> ARTICULUS_HD void pack_vec3(const Vec3<T>& v, T* out)
+        {
+            out[0] = v.x;
+            out[1] = v.y;
+            out[2] = v.z;
+        }
+
+        template <class T> ARTICULUS_HD GramSchmidtTangent<T> unpack_gram_schmidt(const T* z)
+        {
+            return { unpack_vec3(z), unpack_vec3(z + 3), unpack_vec3(z + 6) };
+        }
+
+        template <class T> ARTICULUS_HD void pack_gram_schmidt(const GramSchmidtTangent<T>& z, T* out)
+        {
+            pack_vec3(z.a, out);
+            pack_vec3(z.b, out + 3);
+            pack_vec3(z.t, out + 6);
+        }
+
         template <class T> __global__ void se3_exp_kernel(T* pose, const T* xi, int batch)
         {
             const int i = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
@@ -73,6 +97,41 @@ namespace articulus::cuda
                 xi_bar + 6 * i);
         }
 
+        template <class T> __global__ void se3_gram_schmidt_kernel(T* pose, const T* z, int batch)
+        {
+            const int i = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (i >= batch) {
+                return;
+            }
+            pack_pose(SE3<T>::from_gram_schmidt(unpack_gram_schmidt(z + 9 * i)), pose + 7 * i);
+        }
+
+        template <class T>
+        __global__ void se3_gram_schmidt_jvp_kernel(
+            T* dtau, const T* z, const T* dz, int batch)
+        {
+            const int i = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (i >= batch) {
+                return;
+            }
+            pack_twist(SE3<T>::from_gram_schmidt_jvp(
+                           unpack_gram_schmidt(z + 9 * i), unpack_gram_schmidt(dz + 9 * i)),
+                dtau + 6 * i);
+        }
+
+        template <class T>
+        __global__ void se3_gram_schmidt_vjp_kernel(
+            T* z_bar, const T* z, const T* tau_bar, int batch)
+        {
+            const int i = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (i >= batch) {
+                return;
+            }
+            pack_gram_schmidt(SE3<T>::from_gram_schmidt_vjp(
+                                  unpack_gram_schmidt(z + 9 * i), unpack_twist(tau_bar + 6 * i)),
+                z_bar + 9 * i);
+        }
+
     } // namespace
 
     template <class T> void se3_exp(T* pose, const T* xi, int batch, cudaStream_t stream)
@@ -94,11 +153,42 @@ namespace articulus::cuda
             xi, tau_bar, batch);
     }
 
+    template <class T> void se3_gram_schmidt(T* pose, const T* z, int batch, cudaStream_t stream)
+    {
+        detail::launch_kernel(
+            batch, 256, se3_gram_schmidt_kernel<T>, stream, "se3_gram_schmidt", pose, z, batch);
+    }
+
+    template <class T>
+    void se3_gram_schmidt_jvp(T* dtau, const T* z, const T* dz, int batch, cudaStream_t stream)
+    {
+        detail::launch_kernel(batch, 256, se3_gram_schmidt_jvp_kernel<T>, stream,
+            "se3_gram_schmidt_jvp", dtau, z, dz, batch);
+    }
+
+    template <class T>
+    void se3_gram_schmidt_vjp(
+        T* z_bar, const T* z, const T* tau_bar, int batch, cudaStream_t stream)
+    {
+        detail::launch_kernel(batch, 256, se3_gram_schmidt_vjp_kernel<T>, stream,
+            "se3_gram_schmidt_vjp", z_bar, z, tau_bar, batch);
+    }
+
     template void se3_exp<float>(float*, const float*, int, cudaStream_t);
     template void se3_exp<double>(double*, const double*, int, cudaStream_t);
     template void se3_exp_jvp<float>(float*, const float*, const float*, int, cudaStream_t);
     template void se3_exp_jvp<double>(double*, const double*, const double*, int, cudaStream_t);
     template void se3_exp_vjp<float>(float*, const float*, const float*, int, cudaStream_t);
     template void se3_exp_vjp<double>(double*, const double*, const double*, int, cudaStream_t);
+    template void se3_gram_schmidt<float>(float*, const float*, int, cudaStream_t);
+    template void se3_gram_schmidt<double>(double*, const double*, int, cudaStream_t);
+    template void se3_gram_schmidt_jvp<float>(
+        float*, const float*, const float*, int, cudaStream_t);
+    template void se3_gram_schmidt_jvp<double>(
+        double*, const double*, const double*, int, cudaStream_t);
+    template void se3_gram_schmidt_vjp<float>(
+        float*, const float*, const float*, int, cudaStream_t);
+    template void se3_gram_schmidt_vjp<double>(
+        double*, const double*, const double*, int, cudaStream_t);
 
 } // namespace articulus::cuda
