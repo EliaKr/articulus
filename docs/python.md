@@ -350,25 +350,30 @@ always working through PyTorch's own ambient current stream (never switching str
 computation) never hits this.
 
 `at.Configuration` (floating-base/`se3`/`so3`/`se2` models) also dispatches to CUDA -- decided
-from the call's *other* tensors (`v`/`tau`/`x`), not from `q` itself:
+from the call's *other* tensors (`v`/`tau`/`x`), since a `Configuration`'s own device cannot be
+inspected before it is assembled the way a plain tensor's can:
 
 ```python
 config = at.Configuration(model)
-config[0] = at.SE3.exp(xi)      # the manifold math stays CPU -- no CUDA implementation exists
-config[1] = angle
-a = at.aba(model, config, v.cuda(), tau.cuda())    # v/tau CUDA -> dispatches to CUDA
-a.square().sum().backward()                        # xi.grad, angle.grad: ordinary PyTorch
+config[0] = at.SE3.exp(xi.cuda())    # SE3.exp has a CUDA path too -- see "SE3"/"SO3"/"SE2" above
+config[1] = angle.cuda()
+a = at.aba(model, config, v.cuda(), tau.cuda())    # every block CUDA -> zero-copy, like a plain tensor
+a.square().sum().backward()                        # xi.grad, angle.grad: ordinary PyTorch, on CUDA
 ```
 
-This is the one place with a real, bounded exception to "no host round trip, ever":
-`Configuration.assemble()`'s own `(value, carrier)` are always CPU (there is no CUDA
-implementation of `SE3`/`SO3`/`SE2`'s manifold math), so the assembled `q` is uploaded to the GPU
-once per call (`O(batch*nq)`, not the per-robot dynamics cost) and the dynamics' own `q_bar` is
-downloaded back to CPU once per `backward()`, so it can flow through `q_carrier`'s ordinary
-CPU-side autograd graph into `SE3.exp`'s (or `SO3`/`SE2`'s) own CPU-only backward. `v`/`tau`/`a`/
-`x` are never touched by this and stay fully CUDA-resident throughout, exactly like the
-plain-tensor case above. A plain tensor `q` for a model that needs a `Configuration` still raises
-`TypeError` regardless of device -- that is a model/`q` mismatch, not a CUDA limitation.
+Because `SE3`/`SO3`/`SE2`'s own manifold math has a CUDA path (above), `Configuration.assemble()`
+itself produces genuinely CUDA-resident `(value, carrier)` -- `torch.cat` of CUDA tensors stays
+CUDA -- whenever *every* one of its blocks happens to be CUDA, exactly as in the example above;
+that case gets the same zero-copy treatment as a plain CUDA tensor `q`, no host round trip at
+all. The one place with a real, bounded exception to "no host round trip" is a `Configuration`
+that mixes CPU-built manifold blocks with CUDA `v`/`tau`/`x` (e.g. `config[0] = at.SE3.exp(xi)`
+with a CPU `xi`, but `v`/`tau` still CUDA): the assembled `q` is uploaded to the GPU once per call
+(`O(batch*nq)`, not the per-robot dynamics cost) and the dynamics' own `q_bar` is downloaded back
+to CPU once per `backward()`, so it can flow through `q_carrier`'s ordinary CPU-side autograd
+graph into the manifold op's own CPU backward. `v`/`tau`/`a`/`x` are never touched by either case
+and stay fully CUDA-resident throughout. A plain tensor `q` for a model that needs a
+`Configuration` still raises `TypeError` regardless of device -- that is a model/`q` mismatch,
+not a CUDA limitation.
 
 See `examples/python/17_pytorch_cuda_dynamics.py` for a worked example (correctness against the
 CPU path, `torch.autograd.gradcheck` on CUDA tensors, and a CPU-vs-CUDA timing comparison at a

@@ -11,7 +11,8 @@ numpy into `articulus.batch`'s CPU `BatchWorkspace`. `at.aba`/`at.rnea`/`at.mass
 `at.inverse_mass_matvec` also have a CUDA path: pass CUDA tensors instead of CPU ones, with the
 exact same call signature, and the call stays entirely on the device -- uploaded, computed and
 downloaded without ever touching host memory -- enqueued on PyTorch's own current CUDA stream.
-This example checks that path for correctness, for gradient correctness, and for speed.
+This example checks that path for correctness, for gradient correctness, and for speed, for a
+plain-tensor `q` and then for `at.Configuration` (floating-base/manifold-joint models).
 
 ## Walkthrough
 
@@ -51,13 +52,44 @@ cuda_us = 1e6 * seconds_per_call(args.repetitions, cuda_work) / args.robots
 `cuda_work()` calls `torch.cuda.synchronize()` after `at.aba` -- without it the timer would stop
 before the (asynchronous) GPU work actually finished, undercounting the real cost.
 
+**`at.Configuration` on CUDA: the mixed case.** A small floating-base model (an `SE3` base plus
+two revolute legs) is built with a CPU-built manifold block (`at.SE3.exp(xi)`, `xi` a CPU leaf)
+but CUDA `v`/`tau`. Dispatch is decided from `v`/`tau` here, not `q`, since `Configuration`'s own
+device can't be inspected before `assemble()` runs:
+
+```python
+config[1] = at.SE3.exp(xi)                                    # xi is a CPU leaf
+a = at.aba(floating, config, v_float.cuda(), tau_float.cuda())
+```
+
+This is the one place the CUDA path still pays a bounded, `q`-sized host round trip: the
+assembled `q` is uploaded once per call and `q_bar` downloaded once per `backward()`, so it can
+flow into the CPU-side manifold backward. The same correctness check against the CPU path and
+the same `gradcheck` methodology apply.
+
+**`at.Configuration` on CUDA: the all-CUDA case.** When every block is instead built from CUDA
+tensors (`at.SE3.exp(xi.cuda())`), `assemble()` itself produces genuinely CUDA-resident
+`(value, carrier)` -- `torch.cat` of CUDA tensors stays CUDA -- and the dynamics call gets the
+same zero-copy treatment as a plain CUDA tensor `q`, no host round trip at all:
+
+```python
+config_cuda = build_floating_config_cuda(xi_cuda, a0_cuda, a1_cuda)
+value_cuda, carrier_cuda = config_cuda.assemble()
+assert value_cuda.is_cuda and carrier_cuda.is_cuda
+a = at.aba(floating, config_cuda, v_float.cuda(), tau_float.cuda())
+```
+
+This works because `SE3`/`SO3`/`SE2`'s own `.exp()`/`.from_gram_schmidt()` have a CUDA
+implementation (see docs/python.md's "Differentiable SE(3) poses" section) -- `xi_cuda` never
+leaves the GPU, from the manifold exponential map through the dynamics call and back through
+`backward()`.
+
 ## What is out of scope
 
-The CUDA path does not support `at.Configuration` or any `se3`/`so3`/`se2` joint -- the
-`SE3`/`SO3`/`SE2` manifold math has no CUDA implementation, so a CUDA `q` for a model that needs
-one raises `NotImplementedError` rather than silently paying a hidden host round trip. This
-example therefore uses `panda` (a fixed-base arm, no manifold joint), the same way examples 06
-and 16 do.
+Only `at.Configuration`'s `.exp()`/`.from_gram_schmidt()` entry points have a CUDA
+implementation -- `SE3`/`SO3`/`SE2`'s other operations (`compose`/`inverse`/`act`/`log`/
+`adjoint`) remain CPU-only, so a script that needs those on a manifold value built on CUDA must
+still round-trip it through `.cpu()` itself.
 
 ## Options
 

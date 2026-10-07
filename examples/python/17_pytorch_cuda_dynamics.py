@@ -5,9 +5,12 @@ every call through numpy. Same functions, same call signature; only the tensors'
 Checked against the CPU path for correctness, against a finite difference of the loss with
 `torch.autograd.gradcheck` for the gradient, and timed per robot at a large batch size against the
 CPU path. A second part repeats the correctness/gradient checks for a floating-base model through
-`at.Configuration`, dispatched to CUDA by `v`/`tau`'s own device -- the one place this layer pays
-a (bounded, q-sized) host round trip, since the `SE3`/`SO3`/`SE2` manifold math behind
-`Configuration` has no CUDA implementation. Python-only, and doubly optional: it prints a message
+`at.Configuration`, covering both of its CUDA cases: an all-CUDA `Configuration` (every block
+built from CUDA tensors, e.g. `at.SE3.exp(xi.cuda())`), which `assemble()` turns into genuinely
+CUDA-resident `(value, carrier)` with no host round trip at all -- the same zero-copy treatment
+as a plain CUDA tensor `q` -- and a mixed `Configuration` (CPU-built manifold blocks, CUDA
+`v`/`tau`), the one place this layer still pays a bounded, q-sized host round trip, since that
+case's manifold math runs on the CPU side of the autograd graph. Python-only, and doubly optional: it prints a message
 and exits 0 if PyTorch is not installed (like example 15), or if there is no CUDA build/device for
 either articulus or PyTorch (like example 09)."""
 import gc
@@ -72,9 +75,8 @@ def main() -> int:
     report.check(ok, "loss.backward() through at.aba on CUDA matches a finite difference  "
                  "[torch.autograd.gradcheck]")
 
-    # ---- Configuration (floating base) dispatched to CUDA by v/tau's own device ------------
-    # Configuration.assemble()'s own (value, carrier) are always CPU -- there is no CUDA
-    # implementation of SE3's manifold math -- so dispatch is decided from v/tau here, not q.
+    # ---- Configuration (floating base): the mixed case, dispatched to CUDA by v/tau's own --
+    # ---- device, since a CPU-built manifold block keeps assemble()'s (value, carrier) CPU ---
     floating = arti.Model()
     base = floating.add_free_floating_base(
         "base", arti.Inertia(2.0, np.array([0.05, 0, 0]), np.eye(3) * 0.02))
@@ -115,6 +117,37 @@ def main() -> int:
         eps=1e-6, atol=1e-4, raise_exception=False)
     report.check(ok_config,
                  "loss.backward() through at.aba(Configuration) on CUDA reaches xi/a0/a1 and "
+                 "matches a finite difference  [torch.autograd.gradcheck]")
+
+    # ---- Configuration (floating base): the all-CUDA case -- every block is already CUDA, so --
+    # ---- assemble() itself produces CUDA-resident (value, carrier); no host round trip at all --
+    def build_floating_config_cuda(xi, a0, a1):
+        config = at.Configuration(floating)
+        config[1] = at.SE3.exp(xi)
+        config[2] = a0
+        config[3] = a1
+        return config
+
+    xi_cuda = xi.detach().cuda().requires_grad_(True)
+    a0_cuda = a0.detach().cuda().requires_grad_(True)
+    a1_cuda = a1.detach().cuda().requires_grad_(True)
+    config_cuda = build_floating_config_cuda(xi_cuda, a0_cuda, a1_cuda)
+    value_cuda, carrier_cuda = config_cuda.assemble()
+    report.check(value_cuda.is_cuda and carrier_cuda.is_cuda,
+                 "Configuration.assemble() is CUDA-resident when every block is CUDA")
+
+    a_all_cuda = at.aba(floating, config_cuda, v_float.cuda(), tau_float.cuda())
+    report.check(a_all_cuda.is_cuda, "at.aba(Configuration) stays CUDA end to end in this case")
+    report.small(float((a_floating_cpu.detach() - a_all_cuda.detach().cpu()).abs().max()),
+                 1e-9, "at.aba(all-CUDA Configuration) matches the CPU path")
+
+    ok_config_cuda = torch.autograd.gradcheck(
+        lambda xi, a0, a1, v, tau: at.aba(floating, build_floating_config_cuda(xi, a0, a1), v, tau),
+        (xi_cuda, a0_cuda, a1_cuda, v_float.cuda().requires_grad_(True),
+         tau_float.cuda().requires_grad_(True)),
+        eps=1e-6, atol=1e-4, raise_exception=False)
+    report.check(ok_config_cuda,
+                 "loss.backward() through at.aba(all-CUDA Configuration) reaches xi/a0/a1 and "
                  "matches a finite difference  [torch.autograd.gradcheck]")
 
     # ---- speed: CPU vs CUDA, per robot, at the large batch size ----------------------------

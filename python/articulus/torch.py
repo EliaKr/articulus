@@ -55,17 +55,22 @@ ordered against work on *that* stream, so crossing streams without synchronizing
 caller's responsibility, same as anywhere else in CUDA. For a plain tensor `q` this is entirely
 device-resident, no host round trip at all, ever. `Configuration` (manifold joints,
 `se3`/`so3`/`se2`) also dispatches to CUDA -- decided from the call's *other* tensors' device
-(`v`/`tau`/`x`), since `Configuration.assemble()`'s own `(value, carrier)` are always CPU (there
-is no CUDA implementation of `SE3`/`SO3`/`SE2`'s manifold math) -- but this is the one place
-with a real, bounded exception to "no host round trip": the assembled `q` is uploaded to the GPU
-once per call (`O(batch*nq)`, not the per-robot dynamics cost) and the dynamics' own `q_bar` is
-downloaded back to CPU once per `backward()`, so it can flow through `q_carrier`'s ordinary
-CPU-side autograd graph into `SE3.exp`'s (or `SO3`/`SE2`'s) own CPU-only backward. `v`/`tau`/`a`/
-`x` are never touched by this and stay fully CUDA-resident throughout, exactly like the
-plain-tensor case. A plain tensor `q` for a model that needs a `Configuration` still raises
-`TypeError` regardless of device -- that is a model/`q` mismatch, not a CUDA limitation.
-`threads` (CPU worker threads) and `threads_per_block` (CUDA, `0` = occupancy-based) each only
-affect their own backend.
+(`v`/`tau`/`x`), since a `Configuration`'s own device cannot be inspected before it is assembled
+the way a plain tensor's can. `SE3`/`SO3`/`SE2`'s own manifold math (`.exp()`,
+`.from_gram_schmidt()`) also has a CUDA path (see their own classes below), so
+`Configuration.assemble()` itself produces genuinely CUDA-resident `(value, carrier)` -- with no
+host round trip at all, exactly like the plain-tensor case -- whenever every one of its blocks
+happens to be CUDA (every manifold block built via `.exp`/`.from_gram_schmidt` on a CUDA input,
+every trivial block already a CUDA tensor). Only when some block was built on CPU (e.g. a
+`Configuration` mixing CPU-built manifold blocks with CUDA `v`/`tau`/`x`) does the bounded
+exception to "no host round trip" apply: the assembled `q` is uploaded to the GPU once per call
+(`O(batch*nq)`, not the per-robot dynamics cost) and the dynamics' own `q_bar` is downloaded back
+to CPU once per `backward()`, so it can flow through `q_carrier`'s ordinary CPU-side autograd
+graph into the manifold op's own CPU backward. `v`/`tau`/`a`/`x` are never touched by either case
+and stay fully CUDA-resident throughout. A plain tensor `q` for a model that needs a
+`Configuration` still raises `TypeError` regardless of device -- that is a model/`q` mismatch,
+not a CUDA limitation. `threads` (CPU worker threads) and `threads_per_block` (CUDA, `0` =
+occupancy-based) each only affect their own backend.
 
 Like the rest of Articulus's PyTorch support, `torch` is imported lazily: the rest of the
 package does not need it installed.
@@ -118,6 +123,20 @@ def _check_tensor(torch, tensor: Any, name: str, last_dim: int) -> None:
                          f"CPU-only; for aba/rnea/mass_matvec/inverse_mass_matvec, either pass "
                          f"CUDA tensors for every argument to use the CUDA path, or CPU tensors "
                          f"for all of them)")
+    _native_dtype(torch, tensor.dtype)
+    if tensor.ndim == 0 or tensor.shape[-1] != last_dim:
+        raise ValueError(f"{name} must have last dimension {last_dim}; got shape {tuple(tensor.shape)}")
+
+
+def _check_configuration_block(torch, tensor: Any, name: str, last_dim: int) -> None:
+    """Shape/dtype check for one of `Configuration`'s trivial-joint blocks -- like `_check_tensor`
+    minus its CPU-only restriction: a trivial block may be CPU or CUDA, matching whatever device
+    the Configuration's other blocks (and the dynamics call's companion tensors) are on. There is
+    no cross-block device-consistency check here; mixing CPU and CUDA blocks within one
+    Configuration surfaces as `torch.cat`'s own "Expected all tensors to be on the same device"
+    error in `Configuration.assemble()`."""
+    if not isinstance(tensor, torch.Tensor):
+        raise TypeError(f"{name} must be a torch.Tensor; got {type(tensor).__name__}")
     _native_dtype(torch, tensor.dtype)
     if tensor.ndim == 0 or tensor.shape[-1] != last_dim:
         raise ValueError(f"{name} must have last dimension {last_dim}; got shape {tuple(tensor.shape)}")
@@ -1179,7 +1198,7 @@ class Configuration:
                 carriers.append(block.carrier)
             else:
                 assert kind in _TRIVIAL_JOINT_KINDS
-                _check_tensor(torch, block, f"body {body}", nv_i)
+                _check_configuration_block(torch, block, f"body {body}", nv_i)
                 values.append(block)
                 carriers.append(block)
         value = torch.cat(values, dim=-1)
@@ -1195,9 +1214,13 @@ def _requires_configuration(model: Any) -> bool:
 
 def _assemble_configuration(model: Any, q: "Configuration") -> tuple[Any, Any]:
     """`Configuration`'s own model-check + `.assemble()`, shared by `_resolve_q`'s CPU branch and
-    the CUDA-with-Configuration branch below. `assemble()`'s own `(value, carrier)` are always
-    CPU tensors (every manifold joint's block comes from `SE3`/`SO3`/`SE2`, which have no CUDA
-    implementation), regardless of what device the dynamics call's *other* tensors are on."""
+    the CUDA-with-Configuration branch below. `assemble()`'s own `(value, carrier)` are CPU
+    tensors unless every one of `q`'s blocks happens to already be CUDA (e.g. every manifold
+    block built via `SE3.exp`/`SO3.exp`/`SE2.exp`/`.from_gram_schmidt` on a CUDA input, and every
+    trivial block already a CUDA tensor) -- `torch.cat` of CUDA tensors stays CUDA, so there is
+    nothing special to do here; the CUDA dispatch below (`_CudaConfiguration*Impl`) already
+    treats an already-CUDA `q_value`/`q_carrier` as a genuine zero-copy fast path, not just the
+    bounded `q`/`q_bar` round trip the mixed CPU-manifold/CUDA-companion case still pays."""
     if q.model is not model:
         raise ValueError("q's Configuration was built for a different model")
     return q.assemble()
@@ -1222,9 +1245,12 @@ def _use_cuda_dynamics(model: Any, q: Any, *companions: Any) -> "int | None":
     """Decide CPU-vs-CUDA dispatch for one of the four dynamics ops: `None` for the CPU path, or
     the CUDA device index to dispatch to. `companions` are the call's other tensor arguments
     (v/tau for aba, v/a for rnea, x for mass_matvec/inverse_mass_matvec) -- never `q` itself when
-    `q` is a `Configuration`, since `Configuration.assemble()`'s value/carrier are always CPU (no
-    CUDA manifold math -- see the module docstring), so `q`'s own device can never answer "should
-    this run on CUDA" the way a plain tensor's can:
+    `q` is a `Configuration`: `Configuration.assemble()`'s value/carrier are CPU unless every one
+    of `q`'s own blocks happens to already be CUDA (see `_assemble_configuration`'s docstring),
+    so `q`'s own device cannot be inspected *before* assembling it the way a plain tensor's can
+    -- the dispatch decision here is still made from the companions, and whatever device
+    `assemble()` actually produces is handled downstream (`_CudaConfiguration*Impl` treats an
+    already-CUDA `q_value` as a zero-copy fast path, a CPU one as the bounded round-trip path):
 
     - plain tensor `q`: CUDA iff `q.is_cuda`, device = `q`'s own (as before this function
       returned a bool). Raises `TypeError` up front if the model needs a `Configuration`
@@ -1328,17 +1354,24 @@ class _CudaAbaImpl:
 
 class _CudaConfigurationAbaImpl:
     """The Configuration-on-CUDA counterpart of _AbaImpl/_CudaAbaImpl: q_value/q_carrier are the
-    Configuration's own CPU-assembled blocks (no CUDA manifold math exists -- see the module
-    docstring); v/tau are CUDA. Exactly one copy each way across the CPU/GPU boundary per call,
-    not two: forward uploads q_value to CUDA once and keeps that tensor (ctx.q_cuda) alive for
-    backward to reuse directly -- backward never converts q_value from CPU again. The cached
-    cu.Batch's own scratch buffers are still re-uploaded into every call (forward AND backward),
-    exactly like _CudaAbaImpl, because that cache is shared/reusable scratch another forward()
-    call may have overwritten by the time backward() runs -- but since the *source* of that
-    re-upload is now the saved, already-CUDA ctx.q_cuda/v/tau, it is a device-to-device copy, not
-    a second host round trip. The dynamics' own q_bar is downloaded to CPU once in backward (it
-    must be, to become q_carrier's gradient and flow into SE3.exp's own CPU-only backward);
-    v/tau/a never cross at all, exactly like the plain-tensor CUDA path."""
+    Configuration's own assembled blocks -- CPU if any block was built from CPU-only manifold
+    math (SE3.exp etc. given a CPU xi), but already CUDA if every block happened to be CUDA (SE3
+    .exp given a CUDA xi, or a plain CUDA tensor for a trivial joint) -- `torch.cat` of CUDA
+    tensors stays CUDA, so `Configuration.assemble()` needs no special-casing for this; v/tau are
+    CUDA either way. At most one copy each way across the CPU/GPU boundary per call, never two:
+    forward's `.to(device=v.device)` is a documented no-op when q_value is already on that device
+    (the all-CUDA case), so it only actually uploads when q_value started on CPU; either way the
+    result (ctx.q_cuda) is kept alive for backward to reuse directly -- backward never converts
+    q_value from CPU again. The cached cu.Batch's own scratch buffers are still re-uploaded into
+    every call (forward AND backward), exactly like _CudaAbaImpl, because that cache is
+    shared/reusable scratch another forward() call may have overwritten by the time backward()
+    runs -- but since the *source* of that re-upload is now the saved, already-CUDA
+    ctx.q_cuda/v/tau, it is a device-to-device copy, not a second host round trip. The dynamics'
+    own q_bar must become q_carrier's gradient, so it has to match q_carrier's own device exactly
+    (PyTorch's autograd rejects a mismatched-device gradient outright) -- downloaded to CPU in
+    backward only when q_value started there; left on the GPU, untouched, when q_value was
+    already CUDA (ctx.q_value_was_cuda). v/tau/a never cross the host boundary at all, exactly
+    like the plain-tensor CUDA path."""
 
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, tau, model, threads_per_block, device_index):
@@ -1346,6 +1379,7 @@ class _CudaConfigurationAbaImpl:
         _check_cuda_tensor(torch, v, "v", model.nv)
         _check_cuda_tensor(torch, tau, "tau", model.nv)
         ctx.device_index = device_index
+        ctx.q_value_was_cuda = q_value.is_cuda
         ctx.device_model, ctx.cuda_batch = _cuda_workspace(
             model, v.shape[0], threads_per_block, device_index)
         stream = _current_stream_handle(torch, device_index)
@@ -1363,18 +1397,21 @@ class _CudaConfigurationAbaImpl:
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, v=v_c, tau=tau_c, stream=stream)
         ctx.cuda_batch.upload_cotangents_cuda(a_bar=grad_a.contiguous(), stream=stream)
         _, tau_bar, q_bar_cuda, v_bar = _cuda.aba_vjp_cuda(ctx.cuda_batch, stream=stream)
-        return None, q_bar_cuda.cpu(), v_bar, tau_bar, None, None, None
+        q_bar = q_bar_cuda if ctx.q_value_was_cuda else q_bar_cuda.cpu()
+        return None, q_bar, v_bar, tau_bar, None, None, None
 
 
 def aba(model: Any, q: Any, v: Any, tau: Any, *, threads: int = 1, threads_per_block: int = 0):
     """Forward dynamics: (q, v, tau) -> a. `q` is a `Configuration`, or a plain `(batch, nv)`
     tensor if `model` has no `so3`/`se2`/`se3` joint. CUDA dispatch follows `v`/`tau`'s device
-    for a `Configuration` (its own assembled value is always CPU -- see the module docstring) or
-    `q`'s own device for a plain tensor. A `Configuration` dispatched to CUDA uploads its
-    assembled `q` once (forward) and downloads the resulting `q_bar` once (backward) -- bounded
-    by `q`'s own size, not by the per-robot dynamics cost; `v`/`tau`/`a` never leave the GPU
-    either way. `threads` (CPU worker threads) and `threads_per_block` (CUDA, 0 =
-    occupancy-based) each only affect their own backend."""
+    for a `Configuration` (its own device cannot be inspected before assembling it -- see the
+    module docstring) or `q`'s own device for a plain tensor. A `Configuration` whose blocks are
+    all CUDA-built gets the same zero-copy treatment as a plain CUDA tensor; one built from
+    CPU-only manifold blocks (mixed with CUDA `v`/`tau`) uploads the assembled `q` once (forward)
+    and downloads the resulting `q_bar` once (backward) instead -- bounded by `q`'s own size, not
+    by the per-robot dynamics cost. `v`/`tau`/`a` never leave the GPU either way. `threads` (CPU
+    worker threads) and `threads_per_block` (CUDA, 0 = occupancy-based) each only affect their
+    own backend."""
     torch = _require_torch()
     device_index = _use_cuda_dynamics(model, q, v, tau)
     if device_index is None:
@@ -1453,9 +1490,9 @@ class _CudaRneaImpl:
 
 class _CudaConfigurationRneaImpl:
     """The Configuration-on-CUDA counterpart of _RneaImpl/_CudaRneaImpl; see
-    _CudaConfigurationAbaImpl for the exactly-one-copy-each-way discipline (q_value uploaded
-    once in forward, kept alive as ctx.q_cuda for backward to reuse; q_bar downloaded once in
-    backward)."""
+    _CudaConfigurationAbaImpl for the exactly-one-copy-each-way discipline (q_value uploaded at
+    most once in forward -- a no-op if it was already CUDA -- kept alive as ctx.q_cuda for
+    backward to reuse; q_bar downloaded to CPU in backward only if q_value started there)."""
 
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, a, model, threads_per_block, device_index):
@@ -1463,6 +1500,7 @@ class _CudaConfigurationRneaImpl:
         _check_cuda_tensor(torch, v, "v", model.nv)
         _check_cuda_tensor(torch, a, "a", model.nv)
         ctx.device_index = device_index
+        ctx.q_value_was_cuda = q_value.is_cuda
         ctx.device_model, ctx.cuda_batch = _cuda_workspace(
             model, v.shape[0], threads_per_block, device_index)
         stream = _current_stream_handle(torch, device_index)
@@ -1480,7 +1518,8 @@ class _CudaConfigurationRneaImpl:
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, v=v_c, a=a_c, stream=stream)
         ctx.cuda_batch.upload_cotangents_cuda(tau_bar=grad_tau.contiguous(), stream=stream)
         _, q_bar_cuda, v_bar, a_bar = _cuda.rnea_vjp_cuda(ctx.cuda_batch, stream=stream)
-        return None, q_bar_cuda.cpu(), v_bar, a_bar, None, None, None
+        q_bar = q_bar_cuda if ctx.q_value_was_cuda else q_bar_cuda.cpu()
+        return None, q_bar, v_bar, a_bar, None, None, None
 
 
 def rnea(model: Any, q: Any, v: Any, a: Any, *, threads: int = 1, threads_per_block: int = 0):
@@ -1570,6 +1609,7 @@ class _CudaConfigurationMassMatvecImpl:
         torch = _require_torch()
         _check_cuda_tensor(torch, x, "x", model.nv)
         ctx.device_index = device_index
+        ctx.q_value_was_cuda = q_value.is_cuda
         ctx.device_model, ctx.cuda_batch = _cuda_workspace(
             model, x.shape[0], threads_per_block, device_index)
         stream = _current_stream_handle(torch, device_index)
@@ -1589,7 +1629,8 @@ class _CudaConfigurationMassMatvecImpl:
         ctx.cuda_batch.upload_tangents_cuda(da=x_c, stream=stream)
         ctx.cuda_batch.upload_cotangents_cuda(y_bar=grad_y.contiguous(), stream=stream)
         _, q_bar_cuda, x_bar = _cuda.crba_mvp_vjp_cuda(ctx.cuda_batch, stream=stream)
-        return None, q_bar_cuda.cpu(), x_bar, None, None, None
+        q_bar = q_bar_cuda if ctx.q_value_was_cuda else q_bar_cuda.cpu()
+        return None, q_bar, x_bar, None, None, None
 
 
 def mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 1, threads_per_block: int = 0):
@@ -1679,6 +1720,7 @@ class _CudaConfigurationInverseMassMatvecImpl:
         torch = _require_torch()
         _check_cuda_tensor(torch, x, "x", model.nv)
         ctx.device_index = device_index
+        ctx.q_value_was_cuda = q_value.is_cuda
         ctx.device_model, ctx.cuda_batch = _cuda_workspace(
             model, x.shape[0], threads_per_block, device_index)
         stream = _current_stream_handle(torch, device_index)
@@ -1698,7 +1740,8 @@ class _CudaConfigurationInverseMassMatvecImpl:
         ctx.cuda_batch.upload_tangents_cuda(dtau=x_c, stream=stream)
         ctx.cuda_batch.upload_cotangents_cuda(y_bar=grad_z.contiguous(), stream=stream)
         _, q_bar_cuda, x_bar = _cuda.crba_vjp_cuda(ctx.cuda_batch, stream=stream)
-        return None, q_bar_cuda.cpu(), x_bar, None, None, None
+        q_bar = q_bar_cuda if ctx.q_value_was_cuda else q_bar_cuda.cpu()
+        return None, q_bar, x_bar, None, None, None
 
 
 def inverse_mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 1,
