@@ -71,4 +71,97 @@ namespace articulus::cuda
     extern template void se3_gram_schmidt_vjp<double>(
         double*, const double*, const double*, int, cudaStream_t);
 
+    /// `pose[i] = SO3<T>::exp(xi[i])`. `xi` is `(batch, 3)`, `pose` is `(batch, 4)`.
+    template <class T> void so3_exp(T* pose, const T* xi, int batch, cudaStream_t stream);
+
+    /// JVP of `so3_exp`.
+    template <class T>
+    void so3_exp_jvp(T* dtau, const T* xi, const T* dxi, int batch, cudaStream_t stream);
+
+    /// VJP of `so3_exp`.
+    template <class T>
+    void so3_exp_vjp(T* xi_bar, const T* xi, const T* tau_bar, int batch, cudaStream_t stream);
+
+    /// `pose[i] = SO3<T>::from_gram_schmidt(z[i])`. `z` is `(batch, 6)` raw coordinates
+    /// `(a,b)`, `pose` is `(batch, 4)`.
+    template <class T>
+    void so3_gram_schmidt(T* pose, const T* z, int batch, cudaStream_t stream);
+
+    /// JVP of `so3_gram_schmidt`.
+    template <class T>
+    void so3_gram_schmidt_jvp(T* dtau, const T* z, const T* dz, int batch, cudaStream_t stream);
+
+    /// VJP of `so3_gram_schmidt`.
+    template <class T>
+    void so3_gram_schmidt_vjp(
+        T* z_bar, const T* z, const T* tau_bar, int batch, cudaStream_t stream);
+
+    extern template void so3_exp<float>(float*, const float*, int, cudaStream_t);
+    extern template void so3_exp<double>(double*, const double*, int, cudaStream_t);
+    extern template void so3_exp_jvp<float>(
+        float*, const float*, const float*, int, cudaStream_t);
+    extern template void so3_exp_jvp<double>(
+        double*, const double*, const double*, int, cudaStream_t);
+    extern template void so3_exp_vjp<float>(
+        float*, const float*, const float*, int, cudaStream_t);
+    extern template void so3_exp_vjp<double>(
+        double*, const double*, const double*, int, cudaStream_t);
+    extern template void so3_gram_schmidt<float>(float*, const float*, int, cudaStream_t);
+    extern template void so3_gram_schmidt<double>(double*, const double*, int, cudaStream_t);
+    extern template void so3_gram_schmidt_jvp<float>(
+        float*, const float*, const float*, int, cudaStream_t);
+    extern template void so3_gram_schmidt_jvp<double>(
+        double*, const double*, const double*, int, cudaStream_t);
+    extern template void so3_gram_schmidt_vjp<float>(
+        float*, const float*, const float*, int, cudaStream_t);
+    extern template void so3_gram_schmidt_vjp<double>(
+        double*, const double*, const double*, int, cudaStream_t);
+
+    /// `pose[i] = SE2<T>::exp(xi[i])`. `xi` is `(batch, 3)` angular-first, `pose` is `(batch, 3)`
+    /// `(angle, translation[2])`.
+    template <class T> void se2_exp(T* pose, const T* xi, int batch, cudaStream_t stream);
+
+    /// JVP of `se2_exp`.
+    template <class T>
+    void se2_exp_jvp(T* dtau, const T* xi, const T* dxi, int batch, cudaStream_t stream);
+
+    /// VJP of `se2_exp`.
+    template <class T>
+    void se2_exp_vjp(T* xi_bar, const T* xi, const T* tau_bar, int batch, cudaStream_t stream);
+
+    /// `pose[i] = SE2<T>::from_gram_schmidt(z[i])`. `z` is `(batch, 4)` raw coordinates
+    /// `(a,t)`, `pose` is `(batch, 3)`.
+    template <class T>
+    void se2_gram_schmidt(T* pose, const T* z, int batch, cudaStream_t stream);
+
+    /// JVP of `se2_gram_schmidt`.
+    template <class T>
+    void se2_gram_schmidt_jvp(T* dtau, const T* z, const T* dz, int batch, cudaStream_t stream);
+
+    /// VJP of `se2_gram_schmidt`.
+    template <class T>
+    void se2_gram_schmidt_vjp(
+        T* z_bar, const T* z, const T* tau_bar, int batch, cudaStream_t stream);
+
+    extern template void se2_exp<float>(float*, const float*, int, cudaStream_t);
+    extern template void se2_exp<double>(double*, const double*, int, cudaStream_t);
+    extern template void se2_exp_jvp<float>(
+        float*, const float*, const float*, int, cudaStream_t);
+    extern template void se2_exp_jvp<double>(
+        double*, const double*, const double*, int, cudaStream_t);
+    extern template void se2_exp_vjp<float>(
+        float*, const float*, const float*, int, cudaStream_t);
+    extern template void se2_exp_vjp<double>(
+        double*, const double*, const double*, int, cudaStream_t);
+    extern template void se2_gram_schmidt<float>(float*, const float*, int, cudaStream_t);
+    extern template void se2_gram_schmidt<double>(double*, const double*, int, cudaStream_t);
+    extern template void se2_gram_schmidt_jvp<float>(
+        float*, const float*, const float*, int, cudaStream_t);
+    extern template void se2_gram_schmidt_jvp<double>(
+        double*, const double*, const double*, int, cudaStream_t);
+    extern template void se2_gram_schmidt_vjp<float>(
+        float*, const float*, const float*, int, cudaStream_t);
+    extern template void se2_gram_schmidt_vjp<double>(
+        double*, const double*, const double*, int, cudaStream_t);
+
 } // namespace articulus::cuda

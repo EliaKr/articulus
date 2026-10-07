@@ -132,3 +132,177 @@ def test_se3_gram_schmidt_dispatches_on_device():
     z_cpu = gram_schmidt_leaf((3, 9), 11)
     pose = at.SE3.from_gram_schmidt(z_cpu)
     assert not pose.value.is_cuda
+
+
+# ---- SO(3) --------------------------------------------------------------------------------------
+
+
+def test_so3_exp_cuda_matches_cpu():
+    n = 6
+    xi_cpu = leaf((n, 3), 20)
+    xi_cuda = xi_cpu.detach().clone().cuda().requires_grad_(True)
+
+    pose_cpu = at.SO3.exp(xi_cpu)
+    pose_cuda = at.SO3.exp(xi_cuda)
+    assert pose_cuda.value.is_cuda
+    np.testing.assert_allclose(
+        pose_cuda.value.detach().cpu().numpy(), pose_cpu.value.detach().numpy(), atol=1e-9)
+
+
+def test_so3_exp_cuda_backward_matches_cpu():
+    n = 5
+    xi_cpu = leaf((n, 3), 21)
+    xi_cuda = xi_cpu.detach().clone().cuda().requires_grad_(True)
+    cotangent_cpu = leaf((n, 3), 22).detach()
+    cotangent_cuda = cotangent_cpu.cuda()
+
+    at.SO3.exp(xi_cpu).carrier.backward(cotangent_cpu)
+    at.SO3.exp(xi_cuda).carrier.backward(cotangent_cuda)
+
+    np.testing.assert_allclose(xi_cuda.grad.cpu().numpy(), xi_cpu.grad.numpy(), atol=1e-9)
+
+
+def test_so3_exp_cuda_preserves_leading_batch_dims():
+    xi = leaf((2, 3, 3), 23, device="cuda")
+    pose = at.SO3.exp(xi)
+    assert pose.value.shape == (2, 3, 4)
+    assert pose.carrier.shape == (2, 3, 3)
+
+
+def test_so3_exp_dispatches_on_device():
+    xi_cpu = leaf((3, 3), 24)
+    pose = at.SO3.exp(xi_cpu)
+    assert not pose.value.is_cuda
+
+
+def so3_gram_schmidt_leaf(shape, seed, device="cpu"):
+    rng = np.random.default_rng(seed)
+    z = rng.uniform(-1, 1, shape)
+    z[..., 0] += 2.0
+    z[..., 3] += 2.0
+    return torch.tensor(z, dtype=torch.float64, device=device, requires_grad=True)
+
+
+def test_so3_gram_schmidt_cuda_matches_cpu():
+    n = 6
+    z_cpu = so3_gram_schmidt_leaf((n, 6), 25)
+    z_cuda = z_cpu.detach().clone().cuda().requires_grad_(True)
+
+    pose_cpu = at.SO3.from_gram_schmidt(z_cpu)
+    pose_cuda = at.SO3.from_gram_schmidt(z_cuda)
+    assert pose_cuda.value.is_cuda
+    np.testing.assert_allclose(
+        pose_cuda.value.detach().cpu().numpy(), pose_cpu.value.detach().numpy(), atol=1e-9)
+
+
+def test_so3_gram_schmidt_cuda_backward_matches_cpu():
+    n = 5
+    z_cpu = so3_gram_schmidt_leaf((n, 6), 26)
+    z_cuda = z_cpu.detach().clone().cuda().requires_grad_(True)
+    cotangent_cpu = leaf((n, 3), 27).detach()
+    cotangent_cuda = cotangent_cpu.cuda()
+
+    at.SO3.from_gram_schmidt(z_cpu).carrier.backward(cotangent_cpu)
+    at.SO3.from_gram_schmidt(z_cuda).carrier.backward(cotangent_cuda)
+
+    np.testing.assert_allclose(z_cuda.grad.cpu().numpy(), z_cpu.grad.numpy(), atol=1e-9)
+
+
+def test_so3_gram_schmidt_cuda_preserves_leading_batch_dims():
+    z = so3_gram_schmidt_leaf((2, 3, 6), 28, device="cuda")
+    pose = at.SO3.from_gram_schmidt(z)
+    assert pose.value.shape == (2, 3, 4)
+    assert pose.carrier.shape == (2, 3, 3)
+
+
+def test_so3_gram_schmidt_dispatches_on_device():
+    z_cpu = so3_gram_schmidt_leaf((3, 6), 29)
+    pose = at.SO3.from_gram_schmidt(z_cpu)
+    assert not pose.value.is_cuda
+
+
+# ---- SE(2) --------------------------------------------------------------------------------------
+
+
+def test_se2_exp_cuda_matches_cpu():
+    n = 6
+    xi_cpu = leaf((n, 3), 30)
+    xi_cuda = xi_cpu.detach().clone().cuda().requires_grad_(True)
+
+    pose_cpu = at.SE2.exp(xi_cpu)
+    pose_cuda = at.SE2.exp(xi_cuda)
+    assert pose_cuda.value.is_cuda
+    np.testing.assert_allclose(
+        pose_cuda.value.detach().cpu().numpy(), pose_cpu.value.detach().numpy(), atol=1e-9)
+
+
+def test_se2_exp_cuda_backward_matches_cpu():
+    n = 5
+    xi_cpu = leaf((n, 3), 31)
+    xi_cuda = xi_cpu.detach().clone().cuda().requires_grad_(True)
+    cotangent_cpu = leaf((n, 3), 32).detach()
+    cotangent_cuda = cotangent_cpu.cuda()
+
+    at.SE2.exp(xi_cpu).carrier.backward(cotangent_cpu)
+    at.SE2.exp(xi_cuda).carrier.backward(cotangent_cuda)
+
+    np.testing.assert_allclose(xi_cuda.grad.cpu().numpy(), xi_cpu.grad.numpy(), atol=1e-9)
+
+
+def test_se2_exp_cuda_preserves_leading_batch_dims():
+    xi = leaf((2, 3, 3), 33, device="cuda")
+    pose = at.SE2.exp(xi)
+    assert pose.value.shape == (2, 3, 3)
+    assert pose.carrier.shape == (2, 3, 3)
+
+
+def test_se2_exp_dispatches_on_device():
+    xi_cpu = leaf((3, 3), 34)
+    pose = at.SE2.exp(xi_cpu)
+    assert not pose.value.is_cuda
+
+
+def se2_gram_schmidt_leaf(shape, seed, device="cpu"):
+    # a kept away from the zero-norm degeneracy; no collinearity constraint needed in 2D.
+    rng = np.random.default_rng(seed)
+    z = rng.uniform(-1, 1, shape)
+    z[..., 0] += 2.0
+    return torch.tensor(z, dtype=torch.float64, device=device, requires_grad=True)
+
+
+def test_se2_gram_schmidt_cuda_matches_cpu():
+    n = 6
+    z_cpu = se2_gram_schmidt_leaf((n, 4), 35)
+    z_cuda = z_cpu.detach().clone().cuda().requires_grad_(True)
+
+    pose_cpu = at.SE2.from_gram_schmidt(z_cpu)
+    pose_cuda = at.SE2.from_gram_schmidt(z_cuda)
+    assert pose_cuda.value.is_cuda
+    np.testing.assert_allclose(
+        pose_cuda.value.detach().cpu().numpy(), pose_cpu.value.detach().numpy(), atol=1e-9)
+
+
+def test_se2_gram_schmidt_cuda_backward_matches_cpu():
+    n = 5
+    z_cpu = se2_gram_schmidt_leaf((n, 4), 36)
+    z_cuda = z_cpu.detach().clone().cuda().requires_grad_(True)
+    cotangent_cpu = leaf((n, 3), 37).detach()
+    cotangent_cuda = cotangent_cpu.cuda()
+
+    at.SE2.from_gram_schmidt(z_cpu).carrier.backward(cotangent_cpu)
+    at.SE2.from_gram_schmidt(z_cuda).carrier.backward(cotangent_cuda)
+
+    np.testing.assert_allclose(z_cuda.grad.cpu().numpy(), z_cpu.grad.numpy(), atol=1e-9)
+
+
+def test_se2_gram_schmidt_cuda_preserves_leading_batch_dims():
+    z = se2_gram_schmidt_leaf((2, 3, 4), 38, device="cuda")
+    pose = at.SE2.from_gram_schmidt(z)
+    assert pose.value.shape == (2, 3, 3)
+    assert pose.carrier.shape == (2, 3, 3)
+
+
+def test_se2_gram_schmidt_dispatches_on_device():
+    z_cpu = se2_gram_schmidt_leaf((3, 4), 39)
+    pose = at.SE2.from_gram_schmidt(z_cpu)
+    assert not pose.value.is_cuda

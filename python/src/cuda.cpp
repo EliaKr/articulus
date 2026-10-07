@@ -1242,6 +1242,201 @@ namespace articulus_py
                 "z"_a, "tau_bar"_a, nb::kw_only(), "stream"_a = 0,
                 "VJP of se3_gram_schmidt_cuda: (batch, 9), (batch, 6) cotangent -> (batch, 9) "
                 "cotangent on z, no host round trip.");
+            m.def(
+                "so3_exp_cuda",
+                [](const CudaIn2<T>& xi, std::uintptr_t stream) {
+                    require(xi.shape(1) == 3, "xi must have shape (batch, 3)");
+                    const std::size_t n = xi.shape(0);
+                    const int device_id = xi.device_id();
+                    select_device(device_id);
+                    nb::object out = new_cuda_tensor<T>(n, 4, device_id);
+                    cu::so3_exp(cuda_tensor_data<T>(out), xi.data(), static_cast<int>(n),
+                        to_stream(stream));
+                    return out;
+                },
+                "xi"_a, nb::kw_only(), "stream"_a = 0,
+                "CUDA SO(3) exponential: (batch, 3) -> (batch, 4), on xi's own device, "
+                "enqueued on `stream`, no host round trip.");
+            m.def(
+                "so3_exp_jvp_cuda",
+                [](const CudaIn2<T>& xi, const CudaIn2<T>& dxi, std::uintptr_t stream) {
+                    require(xi.shape(1) == 3, "xi must have shape (batch, 3)");
+                    require(dxi.shape(0) == xi.shape(0) && dxi.shape(1) == 3,
+                        "dxi must have shape (batch, 3), matching xi's batch");
+                    const std::size_t n = xi.shape(0);
+                    const int device_id = xi.device_id();
+                    select_device(device_id);
+                    nb::object out = new_cuda_tensor<T>(n, 3, device_id);
+                    cu::so3_exp_jvp(cuda_tensor_data<T>(out), xi.data(), dxi.data(),
+                        static_cast<int>(n), to_stream(stream));
+                    return out;
+                },
+                "xi"_a, "dxi"_a, nb::kw_only(), "stream"_a = 0,
+                "JVP of so3_exp_cuda: (batch, 3), (batch, 3) -> (batch, 3), no host round trip.");
+            m.def(
+                "so3_exp_vjp_cuda",
+                [](const CudaIn2<T>& xi, const CudaIn2<T>& tau_bar, std::uintptr_t stream) {
+                    require(xi.shape(1) == 3, "xi must have shape (batch, 3)");
+                    require(tau_bar.shape(0) == xi.shape(0) && tau_bar.shape(1) == 3,
+                        "tau_bar must have shape (batch, 3), matching xi's batch");
+                    const std::size_t n = xi.shape(0);
+                    const int device_id = xi.device_id();
+                    select_device(device_id);
+                    nb::object out = new_cuda_tensor<T>(n, 3, device_id);
+                    cu::so3_exp_vjp(cuda_tensor_data<T>(out), xi.data(), tau_bar.data(),
+                        static_cast<int>(n), to_stream(stream));
+                    return out;
+                },
+                "xi"_a, "tau_bar"_a, nb::kw_only(), "stream"_a = 0,
+                "VJP of so3_exp_cuda: (batch, 3), (batch, 3) cotangent -> (batch, 3) cotangent "
+                "on xi, no host round trip.");
+            m.def(
+                "so3_gram_schmidt_cuda",
+                [](const CudaIn2<T>& z, std::uintptr_t stream) {
+                    require(z.shape(1) == 6, "z must have shape (batch, 6)");
+                    const std::size_t n = z.shape(0);
+                    const int device_id = z.device_id();
+                    select_device(device_id);
+                    nb::object out = new_cuda_tensor<T>(n, 4, device_id);
+                    cu::so3_gram_schmidt(cuda_tensor_data<T>(out), z.data(),
+                        static_cast<int>(n), to_stream(stream));
+                    return out;
+                },
+                "z"_a, nb::kw_only(), "stream"_a = 0,
+                "CUDA 6D-rotation Gram-Schmidt decoder: (batch, 6) z=(a,b) -> (batch, 4), on "
+                "z's own device, enqueued on `stream`, no host round trip.");
+            m.def(
+                "so3_gram_schmidt_jvp_cuda",
+                [](const CudaIn2<T>& z, const CudaIn2<T>& dz, std::uintptr_t stream) {
+                    require(z.shape(1) == 6, "z must have shape (batch, 6)");
+                    require(dz.shape(0) == z.shape(0) && dz.shape(1) == 6,
+                        "dz must have shape (batch, 6), matching z's batch");
+                    const std::size_t n = z.shape(0);
+                    const int device_id = z.device_id();
+                    select_device(device_id);
+                    nb::object out = new_cuda_tensor<T>(n, 3, device_id);
+                    cu::so3_gram_schmidt_jvp(cuda_tensor_data<T>(out), z.data(), dz.data(),
+                        static_cast<int>(n), to_stream(stream));
+                    return out;
+                },
+                "z"_a, "dz"_a, nb::kw_only(), "stream"_a = 0,
+                "JVP of so3_gram_schmidt_cuda: (batch, 6), (batch, 6) -> (batch, 3), no host "
+                "round trip.");
+            m.def(
+                "so3_gram_schmidt_vjp_cuda",
+                [](const CudaIn2<T>& z, const CudaIn2<T>& tau_bar, std::uintptr_t stream) {
+                    require(z.shape(1) == 6, "z must have shape (batch, 6)");
+                    require(tau_bar.shape(0) == z.shape(0) && tau_bar.shape(1) == 3,
+                        "tau_bar must have shape (batch, 3), matching z's batch");
+                    const std::size_t n = z.shape(0);
+                    const int device_id = z.device_id();
+                    select_device(device_id);
+                    nb::object out = new_cuda_tensor<T>(n, 6, device_id);
+                    cu::so3_gram_schmidt_vjp(cuda_tensor_data<T>(out), z.data(), tau_bar.data(),
+                        static_cast<int>(n), to_stream(stream));
+                    return out;
+                },
+                "z"_a, "tau_bar"_a, nb::kw_only(), "stream"_a = 0,
+                "VJP of so3_gram_schmidt_cuda: (batch, 6), (batch, 3) cotangent -> (batch, 6) "
+                "cotangent on z, no host round trip.");
+            m.def(
+                "se2_exp_cuda",
+                [](const CudaIn2<T>& xi, std::uintptr_t stream) {
+                    require(xi.shape(1) == 3, "xi must have shape (batch, 3)");
+                    const std::size_t n = xi.shape(0);
+                    const int device_id = xi.device_id();
+                    select_device(device_id);
+                    nb::object out = new_cuda_tensor<T>(n, 3, device_id);
+                    cu::se2_exp(cuda_tensor_data<T>(out), xi.data(), static_cast<int>(n),
+                        to_stream(stream));
+                    return out;
+                },
+                "xi"_a, nb::kw_only(), "stream"_a = 0,
+                "CUDA SE(2) exponential: (batch, 3) angular-first tangent -> (batch, 3) "
+                "(angle, translation), on xi's own device, enqueued on `stream`, no host round "
+                "trip.");
+            m.def(
+                "se2_exp_jvp_cuda",
+                [](const CudaIn2<T>& xi, const CudaIn2<T>& dxi, std::uintptr_t stream) {
+                    require(xi.shape(1) == 3, "xi must have shape (batch, 3)");
+                    require(dxi.shape(0) == xi.shape(0) && dxi.shape(1) == 3,
+                        "dxi must have shape (batch, 3), matching xi's batch");
+                    const std::size_t n = xi.shape(0);
+                    const int device_id = xi.device_id();
+                    select_device(device_id);
+                    nb::object out = new_cuda_tensor<T>(n, 3, device_id);
+                    cu::se2_exp_jvp(cuda_tensor_data<T>(out), xi.data(), dxi.data(),
+                        static_cast<int>(n), to_stream(stream));
+                    return out;
+                },
+                "xi"_a, "dxi"_a, nb::kw_only(), "stream"_a = 0,
+                "JVP of se2_exp_cuda: (batch, 3), (batch, 3) -> (batch, 3), no host round trip.");
+            m.def(
+                "se2_exp_vjp_cuda",
+                [](const CudaIn2<T>& xi, const CudaIn2<T>& tau_bar, std::uintptr_t stream) {
+                    require(xi.shape(1) == 3, "xi must have shape (batch, 3)");
+                    require(tau_bar.shape(0) == xi.shape(0) && tau_bar.shape(1) == 3,
+                        "tau_bar must have shape (batch, 3), matching xi's batch");
+                    const std::size_t n = xi.shape(0);
+                    const int device_id = xi.device_id();
+                    select_device(device_id);
+                    nb::object out = new_cuda_tensor<T>(n, 3, device_id);
+                    cu::se2_exp_vjp(cuda_tensor_data<T>(out), xi.data(), tau_bar.data(),
+                        static_cast<int>(n), to_stream(stream));
+                    return out;
+                },
+                "xi"_a, "tau_bar"_a, nb::kw_only(), "stream"_a = 0,
+                "VJP of se2_exp_cuda: (batch, 3), (batch, 3) cotangent -> (batch, 3) cotangent "
+                "on xi, no host round trip.");
+            m.def(
+                "se2_gram_schmidt_cuda",
+                [](const CudaIn2<T>& z, std::uintptr_t stream) {
+                    require(z.shape(1) == 4, "z must have shape (batch, 4)");
+                    const std::size_t n = z.shape(0);
+                    const int device_id = z.device_id();
+                    select_device(device_id);
+                    nb::object out = new_cuda_tensor<T>(n, 3, device_id);
+                    cu::se2_gram_schmidt(cuda_tensor_data<T>(out), z.data(),
+                        static_cast<int>(n), to_stream(stream));
+                    return out;
+                },
+                "z"_a, nb::kw_only(), "stream"_a = 0,
+                "CUDA planar Gram-Schmidt decoder: (batch, 4) z=(a,t) -> (batch, 3) (angle, "
+                "translation), on z's own device, enqueued on `stream`, no host round trip.");
+            m.def(
+                "se2_gram_schmidt_jvp_cuda",
+                [](const CudaIn2<T>& z, const CudaIn2<T>& dz, std::uintptr_t stream) {
+                    require(z.shape(1) == 4, "z must have shape (batch, 4)");
+                    require(dz.shape(0) == z.shape(0) && dz.shape(1) == 4,
+                        "dz must have shape (batch, 4), matching z's batch");
+                    const std::size_t n = z.shape(0);
+                    const int device_id = z.device_id();
+                    select_device(device_id);
+                    nb::object out = new_cuda_tensor<T>(n, 3, device_id);
+                    cu::se2_gram_schmidt_jvp(cuda_tensor_data<T>(out), z.data(), dz.data(),
+                        static_cast<int>(n), to_stream(stream));
+                    return out;
+                },
+                "z"_a, "dz"_a, nb::kw_only(), "stream"_a = 0,
+                "JVP of se2_gram_schmidt_cuda: (batch, 4), (batch, 4) -> (batch, 3), no host "
+                "round trip.");
+            m.def(
+                "se2_gram_schmidt_vjp_cuda",
+                [](const CudaIn2<T>& z, const CudaIn2<T>& tau_bar, std::uintptr_t stream) {
+                    require(z.shape(1) == 4, "z must have shape (batch, 4)");
+                    require(tau_bar.shape(0) == z.shape(0) && tau_bar.shape(1) == 3,
+                        "tau_bar must have shape (batch, 3), matching z's batch");
+                    const std::size_t n = z.shape(0);
+                    const int device_id = z.device_id();
+                    select_device(device_id);
+                    nb::object out = new_cuda_tensor<T>(n, 4, device_id);
+                    cu::se2_gram_schmidt_vjp(cuda_tensor_data<T>(out), z.data(), tau_bar.data(),
+                        static_cast<int>(n), to_stream(stream));
+                    return out;
+                },
+                "z"_a, "tau_bar"_a, nb::kw_only(), "stream"_a = 0,
+                "VJP of se2_gram_schmidt_cuda: (batch, 4), (batch, 3) cotangent -> (batch, 4) "
+                "cotangent on z, no host round trip.");
         }
 
     } // namespace

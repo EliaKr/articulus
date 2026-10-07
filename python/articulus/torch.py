@@ -404,6 +404,32 @@ class _SO3ExpImpl:
         return _unflatten(torch, grad_xi_native, ctx.batch_shape, ctx.dtype)
 
 
+class _CudaSO3ExpImpl:
+    """The CUDA counterpart of _SO3ExpImpl; see _CudaExpImpl for why this has no host round trip
+    at all."""
+
+    @staticmethod
+    def forward(ctx, xi):
+        torch = _require_torch()
+        _check_cuda_manifold_tensor(torch, xi, "xi", 3)
+        batch_shape = tuple(xi.shape[:-1])
+        xi_flat = xi.detach().contiguous().reshape(-1, 3)
+        ctx.xi_flat = xi_flat
+        ctx.batch_shape = batch_shape
+        ctx.stream = _current_stream_handle(torch, xi.device.index)
+        value_flat = _cuda.so3_exp_cuda(xi_flat, stream=ctx.stream)
+        value = value_flat.reshape(*batch_shape, 4)
+        carrier = torch.empty_like(xi)
+        ctx.mark_non_differentiable(value)
+        return value, carrier
+
+    @staticmethod
+    def backward(ctx, grad_value, grad_carrier):
+        grad_carrier_flat = grad_carrier.contiguous().reshape(-1, 3)
+        grad_xi_flat = _cuda.so3_exp_vjp_cuda(ctx.xi_flat, grad_carrier_flat, stream=ctx.stream)
+        return grad_xi_flat.reshape(*ctx.batch_shape, 3)
+
+
 class _SO3GramSchmidtImpl:
     """gram_schmidt_ad(z) -> (value, carrier): the only differentiable input is z (the six raw
     coordinates (a, b), concatenated the way a single nn.Linear(in, 6) head would emit them)."""
@@ -428,6 +454,33 @@ class _SO3GramSchmidtImpl:
         grad_carrier_native, _ = _flatten(grad_carrier)
         grad_z_native = _manifold.so3_gram_schmidt_vjp(ctx.z_native, grad_carrier_native)
         return _unflatten(torch, grad_z_native, ctx.batch_shape, ctx.dtype)
+
+
+class _CudaSO3GramSchmidtImpl:
+    """The CUDA counterpart of _SO3GramSchmidtImpl; see _CudaExpImpl for why this has no host
+    round trip at all."""
+
+    @staticmethod
+    def forward(ctx, z):
+        torch = _require_torch()
+        _check_cuda_manifold_tensor(torch, z, "z", 6)
+        batch_shape = tuple(z.shape[:-1])
+        z_flat = z.detach().contiguous().reshape(-1, 6)
+        ctx.z_flat = z_flat
+        ctx.batch_shape = batch_shape
+        ctx.stream = _current_stream_handle(torch, z.device.index)
+        value_flat = _cuda.so3_gram_schmidt_cuda(z_flat, stream=ctx.stream)
+        value = value_flat.reshape(*batch_shape, 4)
+        carrier = torch.empty(*batch_shape, 3, dtype=z.dtype, device=z.device)
+        ctx.mark_non_differentiable(value)
+        return value, carrier
+
+    @staticmethod
+    def backward(ctx, grad_value, grad_carrier):
+        grad_carrier_flat = grad_carrier.contiguous().reshape(-1, 3)
+        grad_z_flat = _cuda.so3_gram_schmidt_vjp_cuda(
+            ctx.z_flat, grad_carrier_flat, stream=ctx.stream)
+        return grad_z_flat.reshape(*ctx.batch_shape, 6)
 
 
 class _SO3ComposeImpl:
@@ -565,6 +618,32 @@ class _SE2ExpImpl:
         return _unflatten(torch, grad_xi_native, ctx.batch_shape, ctx.dtype)
 
 
+class _CudaSE2ExpImpl:
+    """The CUDA counterpart of _SE2ExpImpl; see _CudaExpImpl for why this has no host round trip
+    at all."""
+
+    @staticmethod
+    def forward(ctx, xi):
+        torch = _require_torch()
+        _check_cuda_manifold_tensor(torch, xi, "xi", 3)
+        batch_shape = tuple(xi.shape[:-1])
+        xi_flat = xi.detach().contiguous().reshape(-1, 3)
+        ctx.xi_flat = xi_flat
+        ctx.batch_shape = batch_shape
+        ctx.stream = _current_stream_handle(torch, xi.device.index)
+        value_flat = _cuda.se2_exp_cuda(xi_flat, stream=ctx.stream)
+        value = value_flat.reshape(*batch_shape, 3)
+        carrier = torch.empty_like(xi)
+        ctx.mark_non_differentiable(value)
+        return value, carrier
+
+    @staticmethod
+    def backward(ctx, grad_value, grad_carrier):
+        grad_carrier_flat = grad_carrier.contiguous().reshape(-1, 3)
+        grad_xi_flat = _cuda.se2_exp_vjp_cuda(ctx.xi_flat, grad_carrier_flat, stream=ctx.stream)
+        return grad_xi_flat.reshape(*ctx.batch_shape, 3)
+
+
 class _SE2GramSchmidtImpl:
     """gram_schmidt_ad(z) -> (value, carrier): the only differentiable input is z (the four raw
     coordinates (a, t), concatenated the way a single nn.Linear(in, 4) head would emit them)."""
@@ -589,6 +668,33 @@ class _SE2GramSchmidtImpl:
         grad_carrier_native, _ = _flatten(grad_carrier)
         grad_z_native = _manifold.se2_gram_schmidt_vjp(ctx.z_native, grad_carrier_native)
         return _unflatten(torch, grad_z_native, ctx.batch_shape, ctx.dtype)
+
+
+class _CudaSE2GramSchmidtImpl:
+    """The CUDA counterpart of _SE2GramSchmidtImpl; see _CudaExpImpl for why this has no host
+    round trip at all."""
+
+    @staticmethod
+    def forward(ctx, z):
+        torch = _require_torch()
+        _check_cuda_manifold_tensor(torch, z, "z", 4)
+        batch_shape = tuple(z.shape[:-1])
+        z_flat = z.detach().contiguous().reshape(-1, 4)
+        ctx.z_flat = z_flat
+        ctx.batch_shape = batch_shape
+        ctx.stream = _current_stream_handle(torch, z.device.index)
+        value_flat = _cuda.se2_gram_schmidt_cuda(z_flat, stream=ctx.stream)
+        value = value_flat.reshape(*batch_shape, 3)
+        carrier = torch.empty(*batch_shape, 3, dtype=z.dtype, device=z.device)
+        ctx.mark_non_differentiable(value)
+        return value, carrier
+
+    @staticmethod
+    def backward(ctx, grad_value, grad_carrier):
+        grad_carrier_flat = grad_carrier.contiguous().reshape(-1, 3)
+        grad_z_flat = _cuda.se2_gram_schmidt_vjp_cuda(
+            ctx.z_flat, grad_carrier_flat, stream=ctx.stream)
+        return grad_z_flat.reshape(*ctx.batch_shape, 4)
 
 
 class _SE2ComposeImpl:
@@ -794,7 +900,8 @@ class SO3:
     @staticmethod
     def exp(xi) -> "SO3":
         torch = _require_torch()
-        value, carrier = _get_function(torch, _SO3ExpImpl).apply(xi)
+        impl = _CudaSO3ExpImpl if getattr(xi, "is_cuda", False) else _SO3ExpImpl
+        value, carrier = _get_function(torch, impl).apply(xi)
         return SO3(value, carrier)
 
     @staticmethod
@@ -803,7 +910,8 @@ class SO3:
         a single `nn.Linear(in, 6)` head would emit. Degenerate when `a` is near zero, or `a` and
         `b` are nearly collinear (see `SO3::from_gram_schmidt`)."""
         torch = _require_torch()
-        value, carrier = _get_function(torch, _SO3GramSchmidtImpl).apply(z)
+        impl = _CudaSO3GramSchmidtImpl if getattr(z, "is_cuda", False) else _SO3GramSchmidtImpl
+        value, carrier = _get_function(torch, impl).apply(z)
         return SO3(value, carrier)
 
     @staticmethod
@@ -855,7 +963,8 @@ class SE2:
     @staticmethod
     def exp(xi) -> "SE2":
         torch = _require_torch()
-        value, carrier = _get_function(torch, _SE2ExpImpl).apply(xi)
+        impl = _CudaSE2ExpImpl if getattr(xi, "is_cuda", False) else _SE2ExpImpl
+        value, carrier = _get_function(torch, impl).apply(xi)
         return SE2(value, carrier)
 
     @staticmethod
@@ -864,7 +973,8 @@ class SE2:
         coordinates `(a, t)` a single `nn.Linear(in, 4)` head would emit. Degenerate only when
         `a` is near zero (see `SE2::from_gram_schmidt`)."""
         torch = _require_torch()
-        value, carrier = _get_function(torch, _SE2GramSchmidtImpl).apply(z)
+        impl = _CudaSE2GramSchmidtImpl if getattr(z, "is_cuda", False) else _SE2GramSchmidtImpl
+        value, carrier = _get_function(torch, impl).apply(z)
         return SE2(value, carrier)
 
     @staticmethod
