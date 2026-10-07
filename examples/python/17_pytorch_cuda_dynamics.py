@@ -4,9 +4,12 @@ on PyTorch's own current CUDA stream -- instead of `articulus.torch`'s CPU path,
 every call through numpy. Same functions, same call signature; only the tensors' device changes.
 Checked against the CPU path for correctness, against a finite difference of the loss with
 `torch.autograd.gradcheck` for the gradient, and timed per robot at a large batch size against the
-CPU path. Python-only, and doubly optional: it prints a message and exits 0 if PyTorch is not
-installed (like example 15), or if there is no CUDA build/device for either articulus or PyTorch
-(like example 09)."""
+CPU path. A second part repeats the correctness/gradient checks for a floating-base model through
+`at.Configuration`, dispatched to CUDA by `v`/`tau`'s own device -- the one place this layer pays
+a (bounded, q-sized) host round trip, since the `SE3`/`SO3`/`SE2` manifold math behind
+`Configuration` has no CUDA implementation. Python-only, and doubly optional: it prints a message
+and exits 0 if PyTorch is not installed (like example 15), or if there is no CUDA build/device for
+either articulus or PyTorch (like example 09)."""
 import gc
 import sys
 
@@ -68,6 +71,51 @@ def main() -> int:
                                   eps=1e-6, atol=1e-4, raise_exception=False)
     report.check(ok, "loss.backward() through at.aba on CUDA matches a finite difference  "
                  "[torch.autograd.gradcheck]")
+
+    # ---- Configuration (floating base) dispatched to CUDA by v/tau's own device ------------
+    # Configuration.assemble()'s own (value, carrier) are always CPU -- there is no CUDA
+    # implementation of SE3's manifold math -- so dispatch is decided from v/tau here, not q.
+    floating = arti.Model()
+    base = floating.add_free_floating_base(
+        "base", arti.Inertia(2.0, np.array([0.05, 0, 0]), np.eye(3) * 0.02))
+    leg_inertia = arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02)
+    placement = np.eye(4)
+    placement[:3, 3] = [0.1, 0.0, 0.1]
+    floating.add_body("leg0", base, arti.Joint.revolute(np.array([0.0, 0.0, 1.0])), placement,
+                      leg_inertia)
+    floating.add_body("leg1", base, arti.Joint.revolute(np.array([1.0, 0.0, 0.0])), placement,
+                      leg_inertia)
+
+    def build_floating_config(xi, a0, a1):
+        config = at.Configuration(floating)
+        config[1] = at.SE3.exp(xi)
+        config[2] = a0
+        config[3] = a1
+        return config
+
+    small_batch = 4
+    xi = torch.tensor(rng.uniform(-1, 1, (small_batch, 6)), dtype=torch.float64,
+                      requires_grad=True)
+    a0 = torch.tensor(rng.uniform(-1, 1, (small_batch, 1)), dtype=torch.float64,
+                      requires_grad=True)
+    a1 = torch.tensor(rng.uniform(-1, 1, (small_batch, 1)), dtype=torch.float64,
+                      requires_grad=True)
+    v_float = torch.tensor(rng.uniform(-1, 1, (small_batch, floating.nv)), dtype=torch.float64)
+    tau_float = torch.tensor(rng.uniform(-1, 1, (small_batch, floating.nv)), dtype=torch.float64)
+
+    a_floating_cpu = at.aba(floating, build_floating_config(xi, a0, a1), v_float, tau_float)
+    a_floating_cuda = at.aba(
+        floating, build_floating_config(xi, a0, a1), v_float.cuda(), tau_float.cuda())
+    report.small(float((a_floating_cpu.detach() - a_floating_cuda.detach().cpu()).abs().max()),
+                 1e-9, "at.aba(Configuration) on CUDA (v/tau dispatch) matches the CPU path")
+
+    ok_config = torch.autograd.gradcheck(
+        lambda xi, a0, a1, v, tau: at.aba(floating, build_floating_config(xi, a0, a1), v, tau),
+        (xi, a0, a1, v_float.cuda().requires_grad_(True), tau_float.cuda().requires_grad_(True)),
+        eps=1e-6, atol=1e-4, raise_exception=False)
+    report.check(ok_config,
+                 "loss.backward() through at.aba(Configuration) on CUDA reaches xi/a0/a1 and "
+                 "matches a finite difference  [torch.autograd.gradcheck]")
 
     # ---- speed: CPU vs CUDA, per robot, at the large batch size ----------------------------
     def cpu_work():

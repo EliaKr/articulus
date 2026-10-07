@@ -31,11 +31,25 @@ def fixed_base_model(count=3):
     return model
 
 
-def floating_base_model():
+def floating_base_model(leg_count=0):
     model = arti.Model()
-    model.add_free_floating_base(
+    base = model.add_free_floating_base(
         "base", arti.Inertia(2.0, np.array([0.05, 0, 0]), np.eye(3) * 0.02))
+    inertia = arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02)
+    placement = np.eye(4)
+    placement[:3, 3] = [0.1, 0.0, 0.1]
+    for i in range(leg_count):
+        axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
+        model.add_body(f"leg{i}", base, arti.Joint.revolute(axis), placement, inertia)
     return model
+
+
+def build_config_cpu(model, xi, angles):
+    config = at.Configuration(model)
+    config[1] = at.SE3.exp(xi)
+    for i, angle in enumerate(angles):
+        config[2 + i] = angle
+    return config
 
 
 def leaf_cuda(shape, seed):
@@ -155,7 +169,7 @@ def test_aba_cuda_raises_for_a_manifold_model():
     q = torch.zeros(n, model.nv, device="cuda", dtype=torch.float64)
     v = torch.zeros(n, model.nv, device="cuda", dtype=torch.float64)
     tau = torch.zeros(n, model.nv, device="cuda", dtype=torch.float64)
-    with pytest.raises(NotImplementedError, match="so3/se2/se3"):
+    with pytest.raises(TypeError, match="Configuration"):
         at.aba(model, q, v, tau)
 
 
@@ -169,3 +183,120 @@ def test_aba_cuda_rejects_a_cpu_companion_tensor():
     tau = torch.zeros(n, model.nv, device="cuda", dtype=torch.float64)
     with pytest.raises(ValueError, match="CUDA tensor"):
         at.aba(model, q, v, tau)
+
+
+# ---- Configuration (floating-base/manifold joints) dispatched to CUDA via v/a/x's device -------
+# Configuration.assemble()'s own (value, carrier) are always CPU (no CUDA manifold math); the
+# CUDA dispatch for these ops is decided from the OTHER tensors (v/a/x), per the module
+# docstring's "Configuration" paragraph. Each op's gradcheck below uses xi/the joint angle as the
+# leaf -- not q_carrier directly -- so it actually exercises gradient flow through the carrier
+# into SE3.exp's own (CPU-only) backward, not just into the carrier itself.
+
+
+def test_aba_cuda_configuration_matches_cpu():
+    model = floating_base_model(2)
+    n = 5
+    xi, a0, a1 = leaf_cpu((n, 6), 40), leaf_cpu((n, 1), 41), leaf_cpu((n, 1), 42)
+    v, tau = leaf_cpu((n, model.nv), 43), leaf_cpu((n, model.nv), 44)
+
+    a_cpu = at.aba(model, build_config_cpu(model, xi, [a0, a1]), v, tau)
+    a_cuda = at.aba(model, build_config_cpu(model, xi, [a0, a1]), v.cuda(), tau.cuda())
+    assert a_cuda.is_cuda
+    np.testing.assert_allclose(a_cuda.detach().cpu().numpy(), a_cpu.detach().numpy(), atol=1e-9)
+
+
+def test_gradcheck_aba_cuda_configuration():
+    model = floating_base_model(2)
+    n = 3
+
+    def f(xi, a0, a1, v, tau):
+        config = build_config_cpu(model, xi, [a0, a1])
+        return at.aba(model, config, v, tau)
+
+    args = (leaf_cpu((n, 6), 45), leaf_cpu((n, 1), 46), leaf_cpu((n, 1), 47),
+            leaf_cuda((n, model.nv), 48), leaf_cuda((n, model.nv), 49))
+    assert torch.autograd.gradcheck(f, args, eps=1e-6, atol=1e-4)
+
+
+def test_aba_configuration_with_cpu_companions_stays_on_cpu():
+    model = floating_base_model(2)
+    n = 4
+    xi, a0, a1 = leaf_cpu((n, 6), 50), leaf_cpu((n, 1), 51), leaf_cpu((n, 1), 52)
+    v, tau = leaf_cpu((n, model.nv), 53), leaf_cpu((n, model.nv), 54)
+    a = at.aba(model, build_config_cpu(model, xi, [a0, a1]), v, tau)
+    assert not a.is_cuda
+
+
+def test_rnea_cuda_configuration_matches_cpu():
+    model = floating_base_model(2)
+    n = 5
+    xi, a0, a1 = leaf_cpu((n, 6), 55), leaf_cpu((n, 1), 56), leaf_cpu((n, 1), 57)
+    v, a = leaf_cpu((n, model.nv), 58), leaf_cpu((n, model.nv), 59)
+
+    tau_cpu = at.rnea(model, build_config_cpu(model, xi, [a0, a1]), v, a)
+    tau_cuda = at.rnea(model, build_config_cpu(model, xi, [a0, a1]), v.cuda(), a.cuda())
+    assert tau_cuda.is_cuda
+    np.testing.assert_allclose(tau_cuda.detach().cpu().numpy(), tau_cpu.detach().numpy(), atol=1e-9)
+
+
+def test_gradcheck_rnea_cuda_configuration():
+    model = floating_base_model(2)
+    n = 3
+
+    def f(xi, a0, a1, v, a):
+        config = build_config_cpu(model, xi, [a0, a1])
+        return at.rnea(model, config, v, a)
+
+    args = (leaf_cpu((n, 6), 60), leaf_cpu((n, 1), 61), leaf_cpu((n, 1), 62),
+            leaf_cuda((n, model.nv), 63), leaf_cuda((n, model.nv), 64))
+    assert torch.autograd.gradcheck(f, args, eps=1e-6, atol=1e-4)
+
+
+def test_mass_matvec_cuda_configuration_matches_cpu():
+    model = floating_base_model(2)
+    n = 5
+    xi, a0, a1 = leaf_cpu((n, 6), 65), leaf_cpu((n, 1), 66), leaf_cpu((n, 1), 67)
+    x = leaf_cpu((n, model.nv), 68)
+
+    y_cpu = at.mass_matvec(model, build_config_cpu(model, xi, [a0, a1]), x)
+    y_cuda = at.mass_matvec(model, build_config_cpu(model, xi, [a0, a1]), x.cuda())
+    assert y_cuda.is_cuda
+    np.testing.assert_allclose(y_cuda.detach().cpu().numpy(), y_cpu.detach().numpy(), atol=1e-9)
+
+
+def test_gradcheck_mass_matvec_cuda_configuration():
+    model = floating_base_model(2)
+    n = 3
+
+    def f(xi, a0, a1, x):
+        config = build_config_cpu(model, xi, [a0, a1])
+        return at.mass_matvec(model, config, x)
+
+    args = (leaf_cpu((n, 6), 69), leaf_cpu((n, 1), 70), leaf_cpu((n, 1), 71),
+            leaf_cuda((n, model.nv), 72))
+    assert torch.autograd.gradcheck(f, args, eps=1e-6, atol=1e-4)
+
+
+def test_inverse_mass_matvec_cuda_configuration_matches_cpu():
+    model = floating_base_model(2)
+    n = 5
+    xi, a0, a1 = leaf_cpu((n, 6), 73), leaf_cpu((n, 1), 74), leaf_cpu((n, 1), 75)
+    x = leaf_cpu((n, model.nv), 76)
+
+    z_cpu = at.inverse_mass_matvec(model, build_config_cpu(model, xi, [a0, a1]), x)
+    z_cuda = at.inverse_mass_matvec(model, build_config_cpu(model, xi, [a0, a1]), x.cuda())
+    assert z_cuda.is_cuda
+    np.testing.assert_allclose(z_cuda.detach().cpu().numpy(), z_cpu.detach().numpy(), atol=1e-9)
+
+
+def test_gradcheck_inverse_mass_matvec_cuda_configuration():
+    model = floating_base_model(2)
+    n = 3
+
+    def f(xi, a0, a1, x):
+        config = build_config_cpu(model, xi, [a0, a1])
+        return at.inverse_mass_matvec(model, config, x)
+
+    args = (leaf_cpu((n, 6), 77), leaf_cpu((n, 1), 78), leaf_cpu((n, 1), 79),
+            leaf_cuda((n, model.nv), 80))
+    assert torch.autograd.gradcheck(f, args, eps=1e-6, atol=1e-4)

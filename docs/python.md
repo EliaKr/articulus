@@ -349,12 +349,26 @@ hazard, not something this layer -- or any CUDA code -- papers over. The ordinar
 always working through PyTorch's own ambient current stream (never switching streams mid
 computation) never hits this.
 
-The CUDA path does **not** support `at.Configuration` or any `se3`/`so3`/`se2` joint: the
-`SE3`/`SO3`/`SE2` manifold math (`.exp`, `.compose`, `log6()`, ...) has no CUDA implementation,
-so a CUDA `q` for a model that needs a `Configuration` raises `NotImplementedError` rather than
-silently paying a hidden host round trip just to assemble the manifold blocks. Use the CPU path
-for those models; `articulus.torch`'s CUDA support applies only to models with no manifold
-joint, where `q` is a plain `(batch, nv)` tensor either way.
+`at.Configuration` (floating-base/`se3`/`so3`/`se2` models) also dispatches to CUDA -- decided
+from the call's *other* tensors (`v`/`tau`/`x`), not from `q` itself:
+
+```python
+config = at.Configuration(model)
+config[0] = at.SE3.exp(xi)      # the manifold math stays CPU -- no CUDA implementation exists
+config[1] = angle
+a = at.aba(model, config, v.cuda(), tau.cuda())    # v/tau CUDA -> dispatches to CUDA
+a.square().sum().backward()                        # xi.grad, angle.grad: ordinary PyTorch
+```
+
+This is the one place with a real, bounded exception to "no host round trip, ever":
+`Configuration.assemble()`'s own `(value, carrier)` are always CPU (there is no CUDA
+implementation of `SE3`/`SO3`/`SE2`'s manifold math), so the assembled `q` is uploaded to the GPU
+once per call (`O(batch*nq)`, not the per-robot dynamics cost) and the dynamics' own `q_bar` is
+downloaded back to CPU once per `backward()`, so it can flow through `q_carrier`'s ordinary
+CPU-side autograd graph into `SE3.exp`'s (or `SO3`/`SE2`'s) own CPU-only backward. `v`/`tau`/`a`/
+`x` are never touched by this and stay fully CUDA-resident throughout, exactly like the
+plain-tensor case above. A plain tensor `q` for a model that needs a `Configuration` still raises
+`TypeError` regardless of device -- that is a model/`q` mismatch, not a CUDA limitation.
 
 See `examples/python/17_pytorch_cuda_dynamics.py` for a worked example (correctness against the
 CPU path, `torch.autograd.gradcheck` on CUDA tensors, and a CPU-vs-CUDA timing comparison at a
