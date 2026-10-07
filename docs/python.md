@@ -253,6 +253,60 @@ poses" and its "CUDA" note); it takes and returns plain `torch.Tensor`s (no auto
 it directly only makes sense when you don't need PyTorch's autograd, e.g. because you already have `dxi`/`tau_bar`
 some other way.
 
+## PyTorch quick start
+
+`articulus.torch` (`import articulus.torch as at`) needs PyTorch installed separately
+(`pip install torch`) -- it is not a dependency of `articulus` itself, and the rest of the
+package works without it. The fastest path from zero to a gradient, for a fixed-base robot (no
+`so3`/`se2`/`se3` joint, so `q` is a plain tensor -- see "Differentiable dynamics" below for a
+floating base):
+
+```python
+import numpy as np
+import torch
+import articulus as arti
+import articulus.torch as at
+
+model = arti.load_urdf("panda.urdf")                             # nq == nv == 8, fixed base
+nv = model.nv
+batch = 4
+
+q = torch.tensor(np.tile(arti.random_configuration(model, seed=0), (batch, 1)),
+                 dtype=torch.float64, requires_grad=True)
+v = torch.zeros(batch, nv, dtype=torch.float64)
+tau = torch.zeros(batch, nv, dtype=torch.float64, requires_grad=True)
+
+a = at.aba(model, q, v, tau)      # forward dynamics, (batch, nv), differentiable in q/v/tau
+loss = a.square().sum()
+loss.backward()                   # q.grad, tau.grad: ordinary PyTorch
+```
+
+What to expect: `a` is a plain `torch.Tensor`, indistinguishable from any other PyTorch op's
+output, so it composes with `torch.optim`, `nn.Module`, an unrolled rollout, etc. like anything
+else (example 16 trains a small policy this way). Calling `at.aba`/`at.rnea`/etc. repeatedly
+(e.g. once per training step) is the expected usage, not an anti-pattern -- the underlying
+`BatchWorkspace` is created once and cached per `(model, batch size, threads)`, not rebuilt on
+every call.
+
+With a CUDA build and a CUDA-enabled PyTorch, the exact same code runs on the GPU by passing
+CUDA tensors instead of CPU ones -- same function, same shapes, nothing else changes:
+
+```python
+a = at.aba(model, q.cuda(), v.cuda(), tau.cuda())    # identical call, now GPU-resident end to end
+```
+
+If `model` has a floating base or any `so3`/`se2`/`se3` joint, a plain tensor is the wrong
+*shape* for `q`'s own gradient (a quaternion has four numbers but only a three-dimensional
+angular tangent) -- `at.Configuration` is the wrapper that supplies the right one; see
+"Differentiable dynamics" below. If a script creates a `Model`/`Workspace`/`Batch` at module
+scope and prints `nanobind: leaked ... instances!` on exit, that is not a real leak -- see the
+note under "Differentiable dynamics" below.
+
+See `examples/python/15_pytorch_se3.py`, `16_pytorch_policy_training.py` and
+`17_pytorch_cuda_dynamics.py` for complete, self-checking programs built on this: fitting two
+unknown SE(3) poses, training a small policy through `aba`, and the CUDA path's own
+correctness/gradient/speed checks (`docs/examples.md` has the full index).
+
 ## Differentiable SE(3) poses (PyTorch)
 
 `arti.manifold` is a model-free submodule of batched pose algebra for `SE3` (`se3_exp`,
