@@ -11,6 +11,11 @@
 //      different fused recursions; M Minv = I closes the loop back to CRBA's own dense M.
 #include "common.hpp"
 
+#include <articulus/algorithm/aba_derivatives.hpp>
+#include <articulus/algorithm/crba_derivatives.hpp>
+#include <articulus/algorithm/derivative_workspace.hpp>
+#include <articulus/algorithm/rnea_derivatives.hpp>
+
 #include <random>
 
 using namespace articulus;

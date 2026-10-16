@@ -1,0 +1,76 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 24,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "dev-clang",
+      "displayName": "Developer build (Clang + Ninja)",
+      "description": "Fast local developer configuration with compile_commands.json.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/dev-clang",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "ARTICULUS_BUILD_URDF": "ON",
+        "ARTICULUS_ENABLE_SLEEF": "ON"
+      }
+    },
+    {
+      "name": "dev-clang-ccache",
+      "inherits": "dev-clang",
+      "displayName": "Developer build (Clang + Ninja + ccache)",
+      "description": "Use when ccache is installed and writable.",
+      "binaryDir": "${sourceDir}/build/dev-clang-ccache",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER_LAUNCHER": "ccache"
+      }
+    },
+    {
+      "name": "dev-gcc",
+      "displayName": "Developer build (GCC + Ninja)",
+      "description": "Fast local developer configuration with compile_commands.json.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/dev-gcc",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "ARTICULUS_BUILD_URDF": "ON",
+        "ARTICULUS_ENABLE_SLEEF": "ON"
+      }
+    },
+    {
+      "name": "dev-gcc-ccache",
+      "inherits": "dev-gcc",
+      "displayName": "Developer build (GCC + Ninja + ccache)",
+      "description": "Use when ccache is installed and writable.",
+      "binaryDir": "${sourceDir}/build/dev-gcc-ccache",
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER_LAUNCHER": "ccache"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "dev-clang",
+      "configurePreset": "dev-clang"
+    },
+    {
+      "name": "dev-clang-ccache",
+      "configurePreset": "dev-clang-ccache"
+    },
+    {
+      "name": "dev-gcc",
+      "configurePreset": "dev-gcc"
+    },
+    {
+      "name": "dev-gcc-ccache",
+      "configurePreset": "dev-gcc-ccache"
+    }
+  ]
+}

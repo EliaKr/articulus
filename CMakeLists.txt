@@ -116,10 +116,9 @@ target_include_directories(articulus INTERFACE
     $<INSTALL_INTERFACE:include>
 )
 
-# Keep the header-only target public interface visible to the build graph.
-# Compiler-generated dependency files still provide the precise dependencies
-# for included headers; this file set additionally covers headers that are not
-# included by every translation unit and newly added headers.
+# Keep the header-only target public interface visible to the build graph and
+# installation machinery. Compiler-generated dependency files remain the
+# source of truth for which translation units include which headers.
 file(GLOB_RECURSE _articulus_public_headers CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/include/articulus/*.hpp")
 target_sources(articulus INTERFACE
@@ -128,35 +127,6 @@ target_sources(articulus INTERFACE
     BASE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/include"
     FILES ${_articulus_public_headers}
 )
-
-# Interface/header-only targets do not create object rules of their own, and
-# some generators do not turn an INTERFACE HEADERS file set into prerequisites
-# of every consuming object. Attach the public headers explicitly to each
-# Articulus-owned translation unit so any library-header edit rebuilds it.
-function(articulus_track_public_headers target)
-    if(NOT TARGET "${target}")
-        return()
-    endif()
-
-    get_target_property(_articulus_sources "${target}" SOURCES)
-    if(NOT _articulus_sources OR _articulus_sources MATCHES "-NOTFOUND$")
-        return()
-    endif()
-
-    foreach(_articulus_source IN LISTS _articulus_sources)
-        if(_articulus_source MATCHES "\\$<")
-            continue()
-        endif()
-        if(NOT IS_ABSOLUTE "${_articulus_source}")
-            get_filename_component(_articulus_source "${_articulus_source}" ABSOLUTE
-                BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
-        endif()
-        if(EXISTS "${_articulus_source}")
-            set_property(SOURCE "${_articulus_source}" APPEND PROPERTY OBJECT_DEPENDS
-                "${_articulus_public_headers}")
-        endif()
-    endforeach()
-endfunction()
 
 # Tests exercise the documented invalid-input behavior. Keep that behavior
 # enabled for test translation units even though the library's default build
@@ -167,7 +137,6 @@ endfunction()
 
 if(ARTICULUS_SLEEF_TARGET)
     add_library(articulus_private_simd_math STATIC src/simd/math.cpp)
-    articulus_track_public_headers(articulus_private_simd_math)
     target_compile_features(articulus_private_simd_math PRIVATE cxx_std_17)
     target_include_directories(articulus_private_simd_math PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -225,7 +194,6 @@ if(ARTICULUS_BUILD_URDF OR ARTICULUS_BUILD_PINOCCHIO_TESTS
 
         add_library(articulus_urdf STATIC ${_articulus_urdf_sources})
         add_library(articulus::urdf ALIAS articulus_urdf)
-        articulus_track_public_headers(articulus_urdf)
         target_compile_features(articulus_urdf PUBLIC cxx_std_17)
         target_link_libraries(articulus_urdf PUBLIC articulus)
         if(_articulus_tinyxml2_embedded)
@@ -251,7 +219,6 @@ if(ARTICULUS_BUILD_VIEWER)
             src/viz/net/ws_server.cpp
             src/viz/viewer.cpp)
         add_library(articulus::viewer ALIAS articulus_viewer)
-        articulus_track_public_headers(articulus_viewer)
         target_compile_features(articulus_viewer PUBLIC cxx_std_17)
         target_link_libraries(articulus_viewer PUBLIC articulus)
         target_link_libraries(articulus_viewer PRIVATE
@@ -293,7 +260,6 @@ if(ARTICULUS_BUILD_CUDA)
     )
     add_library(articulus_cuda STATIC ${_articulus_cuda_sources})
     add_library(articulus::cuda ALIAS articulus_cuda)
-    articulus_track_public_headers(articulus_cuda)
     target_compile_features(articulus_cuda PUBLIC cxx_std_17)
     set_target_properties(articulus_cuda PROPERTIES CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
     target_compile_options(articulus_cuda PUBLIC
@@ -312,7 +278,6 @@ if(ARTICULUS_BUILD_BENCHMARKS)
     function(articulus_configure_host_benchmark target source)
         cmake_parse_arguments(ARG "CUDA" "" "" ${ARGN})
         add_executable(${target} ${source})
-        articulus_track_public_headers(${target})
         target_include_directories(${target} PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks")
         if(ARG_CUDA)
@@ -386,7 +351,6 @@ if(ARTICULUS_BUILD_EXAMPLES AND TARGET articulus_urdf AND EXISTS "${ARTICULUS_UR
             continue()
         endif()
         add_executable(articulus_example_${_name} "${_source}")
-        articulus_track_public_headers(articulus_example_${_name})
         target_include_directories(articulus_example_${_name} PRIVATE
             "${CMAKE_CURRENT_SOURCE_DIR}/examples/cpp")
         target_compile_definitions(articulus_example_${_name} PRIVATE
@@ -432,7 +396,6 @@ if(ARTICULUS_BUILD_TESTS)
         if(NOT ARG_NO_VALIDATION)
             articulus_enable_test_validation(${target})
         endif()
-        articulus_track_public_headers(${target})
         if(ARG_LINK_LIBRARIES)
             target_link_libraries(${target} PRIVATE ${ARG_LINK_LIBRARIES})
         endif()
@@ -536,7 +499,6 @@ if(ARTICULUS_BUILD_TESTS)
             # CUDA error tests need a separate checked backend because the
             # validation code is compiled into the .cu entry points.
             add_library(articulus_cuda_test_backend STATIC ${_articulus_cuda_sources})
-            articulus_track_public_headers(articulus_cuda_test_backend)
             target_compile_features(articulus_cuda_test_backend PUBLIC cxx_std_17)
             set_target_properties(articulus_cuda_test_backend PROPERTIES
                 CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)

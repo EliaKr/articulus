@@ -17,6 +17,46 @@ ctest --test-dir build --output-on-failure
 The public core API is header-only and has no mandatory dependencies. Every
 backend and loader below is opt-in through a CMake option.
 
+## Developer presets
+
+`CMakePresets.json` provides fast local configurations with Ninja and
+`compile_commands.json`:
+
+| Preset | Compiler | Compiler cache | Build directory |
+| --- | --- | --- | --- |
+| `dev-clang` | Clang | none | `build/dev-clang` |
+| `dev-clang-ccache` | Clang | ccache | `build/dev-clang-ccache` |
+| `dev-gcc` | GCC | none | `build/dev-gcc` |
+| `dev-gcc-ccache` | GCC | ccache | `build/dev-gcc-ccache` |
+
+```sh
+cmake --preset dev-clang
+cmake --build --preset dev-clang
+```
+
+For GCC:
+
+```sh
+cmake --preset dev-gcc
+cmake --build --preset dev-gcc
+```
+
+When `ccache` is installed and writable, use the corresponding `-ccache`
+preset. It keeps the same configuration and caches repeated compilations:
+
+```sh
+cmake --preset dev-clang-ccache
+cmake --build --preset dev-clang-ccache
+```
+
+For example, the GCC cached variant is `dev-gcc-ccache`. Cached and uncached
+presets use separate build directories, so switching between them does not
+invalidate the other configuration.
+
+The presets keep the default dependency mode, so configure with the usual
+cache variables or use a user preset when an offline/prebuilt dependency
+prefix is required.
+
 ## Formatting
 
 ```sh

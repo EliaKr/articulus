@@ -11,6 +11,7 @@
 #include "common.hpp"
 
 #include <articulus/algorithm/aba_jvp.hpp>
+#include <articulus/algorithm/crba_derivatives.hpp>
 #include <articulus/algorithm/crba_jvp.hpp>
 #include <articulus/algorithm/crba_mvp.hpp>
 #include <articulus/algorithm/jvp_workspace.hpp>

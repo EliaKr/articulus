@@ -8,6 +8,7 @@
 #include "common.hpp"
 
 #include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/crba_derivatives.hpp>
 #include <articulus/algorithm/crba_vjp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/algorithm/vjp_workspace.hpp>

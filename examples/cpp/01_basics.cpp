@@ -3,6 +3,10 @@
 // hold are the tests).
 #include "common.hpp"
 
+#include <articulus/algorithm/crba_derivatives.hpp>
+#include <articulus/algorithm/derivative_workspace.hpp>
+#include <articulus/algorithm/rnea_derivatives.hpp>
+
 #include <random>
 
 using namespace articulus;
