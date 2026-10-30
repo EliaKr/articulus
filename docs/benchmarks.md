@@ -7,8 +7,7 @@ guide because benchmark numbers are machine-, compiler-, and build-dependent.
 ## Snapshot
 
 - Date: 2026-10-30
-- Articulus revision: `2be2063` plus the uncommitted benchmark reorganization (families,
-  batch-independent fixed states, whole-output checksums)
+- Articulus revision: `7e53e1f`
 - Build type: `Release`
 - Runtime validation: disabled (`ARTICULUS_ENABLE_RUNTIME_VALIDATION=OFF`)
 - Compiler: GCC 16.2.1 (`-O3 -march=native`)
@@ -1399,7 +1398,8 @@ and they are kept apart from the main tables for four reasons:
   main tables'.
 
 Each cell is a single run (`--warmup 50 --iterations 200` for Bard and GRiD, `20 + 100`
-for the backward comparison), in nanoseconds per robot, written `other / Articulus
+for the backward comparison; GRiD's backward pass is timed at 1, 16, 64, 256, 1024 and
+4096 robots), in nanoseconds per robot, written `other / Articulus
 (other / Articulus)`: above 1x means Articulus is faster. Snapshot: 2026-10-30, the
 machine of the main report, Bard 0.4.3, GRiD (`grid-rbd`) 0.6.0, PyTorch 2.14.1, single
 Articulus SIMD thread (`--threads 1`) and single PyTorch CPU thread (`--torch-threads 1`).
@@ -1412,24 +1412,74 @@ Bard's PyTorch implementation is compared with Articulus's SIMD batch on the CPU
 the CUDA batch on the GPU, for a frame Jacobian (`head_link` on G1, `FL_foot` on Go2), RNEA,
 ABA and CRBA.
 
+Articulus is faster in every cell but one: at 4096 robots on the CPU, Bard's G1 Jacobian
+in double precision is 0.7x. Bard pays a PyTorch dispatch cost per call that a batch
+amortizes, so the CPU gap shrinks from a few hundred times at one robot to 16-82x for the
+dynamics algorithms at 4096 robots (4-9x for the Jacobian). On the GPU, Articulus is
+8.5-58x faster at 4096 robots and up to 121x at small batches.
+
 #### Go2 (float)
 
 <!-- bench:begin compare-bard-go2-float -->
+| Robots | Jacobian Bard / Articulus CPU | Jacobian Bard / Articulus CUDA | RNEA Bard / Articulus CPU | RNEA Bard / Articulus CUDA | ABA Bard / Articulus CPU | ABA Bard / Articulus CUDA | CRBA Bard / Articulus CPU | CRBA Bard / Articulus CUDA |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 133811 / 1057 (126.5x) | 502715 / 8449 (59.5x) | 738980 / 2355 (313.8x) | 2036958 / 30155 (67.6x) | 1789411 / 4821 (371.2x) | 6459144 / 53445 (120.9x) | 777522 / 1973 (394.0x) | 2995270 / 35892 (83.5x) |
+| 16 | 9515 / 107 (88.5x) | 29287 / 541 (54.2x) | 51687 / 205 (252.2x) | 133916 / 2015 (66.5x) | 144023 / 517 (278.6x) | 413963 / 3965 (104.4x) | 67706 / 259 (261.8x) | 199641 / 2356 (84.7x) |
+| 32 | 4796 / 95.2 (50.4x) | 14617 / 280 (52.3x) | 30493 / 179 (170.5x) | 67506 / 1042 (64.8x) | 83430 / 494 (169.0x) | 208881 / 3584 (58.3x) | 45878 / 253 (181.7x) | 99412 / 1223 (81.3x) |
+| 64 | 2827 / 75.1 (37.6x) | 7164 / 140 (51.1x) | 21858 / 171 (127.9x) | 33700 / 524 (64.3x) | 54094 / 498 (108.6x) | 104542 / 1790 (58.4x) | 26981 / 210 (128.6x) | 49270 / 614 (80.3x) |
+| 128 | 1482 / 67.7 (21.9x) | 3641 / 72.0 (50.6x) | 14564 / 156 (93.2x) | 17111 / 269 (63.7x) | 37416 / 458 (81.7x) | 52219 / 905 (57.7x) | 19724 / 221 (89.3x) | 24923 / 314 (79.3x) |
+| 256 | 949 / 65.8 (14.4x) | 1817 / 36.2 (50.2x) | 12260 / 154 (79.5x) | 8521 / 135 (63.0x) | 31849 / 452 (70.4x) | 26532 / 455 (58.3x) | 16230 / 225 (72.1x) | 12376 / 160 (77.4x) |
+| 1024 | 529 / 97.9 (5.4x) | 462 / 8.1 (56.9x) | 11929 / 152 (78.3x) | 2094 / 30.1 (69.5x) | 29413 / 458 (64.2x) | 6603 / 103 (64.0x) | 15395 / 249 (61.9x) | 3161 / 34.4 (92.0x) |
+| 2048 | 428 / 83.7 (5.1x) | 230 / 3.9 (58.4x) | 11773 / 151 (77.9x) | 1059 / 15.2 (69.6x) | 30429 / 452 (67.4x) | 3341 / 81.4 (41.0x) | 17589 / 249 (70.8x) | 1550 / 17.5 (88.4x) |
+| 4096 | 377 / 87.4 (4.3x) | 113 / 2.2 (51.6x) | 12423 / 151 (82.3x) | 531 / 11.4 (46.7x) | 30937 / 484 (63.9x) | 1621 / 66.7 (24.3x) | 18107 / 273 (66.3x) | 782 / 13.6 (57.7x) |
 <!-- bench:end compare-bard-go2-float -->
 
 #### Go2 (double)
 
 <!-- bench:begin compare-bard-go2-double -->
+| Robots | Jacobian Bard / Articulus CPU | Jacobian Bard / Articulus CUDA | RNEA Bard / Articulus CPU | RNEA Bard / Articulus CUDA | ABA Bard / Articulus CPU | ABA Bard / Articulus CUDA | CRBA Bard / Articulus CPU | CRBA Bard / Articulus CUDA |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 134124 / 997 (134.5x) | 464077 / 16325 (28.4x) | 610564 / 2343 (260.5x) | 2006585 / 79770 (25.2x) | 1766797 / 4752 (371.8x) | 6217424 / 149856 (41.5x) | 773926 / 2079 (372.2x) | 2981772 / 73641 (40.5x) |
+| 16 | 9223 / 138 (66.8x) | 27255 / 1041 (26.2x) | 52030 / 348 (149.5x) | 128730 / 5237 (24.6x) | 147767 / 943 (156.8x) | 396027 / 10425 (38.0x) | 75080 / 405 (185.2x) | 189613 / 4885 (38.8x) |
+| 32 | 4809 / 118 (40.8x) | 13601 / 551 (24.7x) | 30704 / 309 (99.4x) | 64842 / 2728 (23.8x) | 84096 / 916 (91.8x) | 199116 / 6741 (29.5x) | 41402 / 374 (110.6x) | 94464 / 2616 (36.1x) |
+| 64 | 2644 / 111 (23.8x) | 6878 / 244 (28.2x) | 19641 / 297 (66.2x) | 32299 / 1222 (26.4x) | 54069 / 922 (58.6x) | 99664 / 2937 (33.9x) | 27152 / 369 (73.6x) | 47657 / 1145 (41.6x) |
+| 128 | 1472 / 122 (12.1x) | 3593 / 122 (29.5x) | 14460 / 296 (48.9x) | 16284 / 600 (27.1x) | 38822 / 917 (42.3x) | 50228 / 1478 (34.0x) | 20577 / 405 (50.8x) | 23919 / 579 (41.3x) |
+| 256 | 954 / 128 (7.5x) | 1760 / 61.4 (28.7x) | 12465 / 300 (41.5x) | 8172 / 302 (27.0x) | 33145 / 902 (36.8x) | 25643 / 742 (34.6x) | 18989 / 419 (45.3x) | 12095 / 292 (41.5x) |
+| 1024 | 615 / 141 (4.4x) | 446 / 15.1 (29.6x) | 16104 / 300 (53.7x) | 2110 / 75.3 (28.0x) | 34168 / 894 (38.2x) | 6332 / 205 (30.8x) | 18890 / 607 (31.1x) | 3003 / 73.1 (41.1x) |
+| 2048 | 499 / 168 (3.0x) | 234 / 7.8 (30.1x) | 14244 / 298 (47.7x) | 1018 / 45.6 (22.3x) | 36402 / 980 (37.1x) | 3209 / 126 (25.4x) | 20504 / 402 (51.1x) | 1513 / 44.6 (33.9x) |
+| 4096 | 458 / 166 (2.8x) | 109 / 6.3 (17.4x) | 15199 / 340 (44.8x) | 521 / 40.5 (12.9x) | 36167 / 1085 (33.3x) | 1683 / 97.0 (17.3x) | 20276 / 702 (28.9x) | 1200 / 35.1 (34.2x) |
 <!-- bench:end compare-bard-go2-double -->
 
 #### G1 (float)
 
 <!-- bench:begin compare-bard-g1-float -->
+| Robots | Jacobian Bard / Articulus CPU | Jacobian Bard / Articulus CUDA | RNEA Bard / Articulus CPU | RNEA Bard / Articulus CUDA | ABA Bard / Articulus CPU | ABA Bard / Articulus CUDA | CRBA Bard / Articulus CPU | CRBA Bard / Articulus CUDA |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 56012 / 929 (60.3x) | 161953 / 6365 (25.4x) | 960447 / 3675 (261.4x) | 3042489 / 54080 (56.3x) | 2825438 / 8503 (332.3x) | 10364833 / 97622 (106.2x) | 1866995 / 3253 (573.9x) | 7253704 / 80749 (89.8x) |
+| 16 | 3818 / 99.7 (38.3x) | 10496 / 398 (26.4x) | 79365 / 334 (237.9x) | 197804 / 3638 (54.4x) | 234565 / 913 (257.0x) | 680232 / 7977 (85.3x) | 154078 / 524 (293.9x) | 475270 / 5257 (90.4x) |
+| 32 | 1891 / 79.9 (23.7x) | 5224 / 204 (25.7x) | 46487 / 302 (154.0x) | 100554 / 1951 (51.6x) | 134539 / 893 (150.7x) | 343330 / 6744 (50.9x) | 88286 / 511 (172.8x) | 238749 / 2774 (86.1x) |
+| 64 | 987 / 74.8 (13.2x) | 2695 / 102 (26.4x) | 30168 / 293 (102.9x) | 50417 / 1012 (49.8x) | 84499 / 860 (98.2x) | 170344 / 2944 (57.9x) | 55457 / 554 (100.1x) | 119959 / 1227 (97.8x) |
+| 128 | 571 / 70.4 (8.1x) | 1342 / 45.4 (29.6x) | 22006 / 290 (75.9x) | 25418 / 444 (57.3x) | 58935 / 857 (68.8x) | 85754 / 1489 (57.6x) | 37749 / 595 (63.5x) | 59984 / 621 (96.6x) |
+| 256 | 372 / 78.7 (4.7x) | 657 / 22.7 (28.9x) | 18207 / 293 (62.2x) | 12627 / 226 (55.9x) | 47470 / 853 (55.7x) | 42924 / 750 (57.2x) | 29382 / 644 (45.6x) | 29996 / 313 (95.8x) |
+| 1024 | 189 / 128 (1.5x) | 164 / 5.7 (28.9x) | 19622 / 288 (68.2x) | 3161 / 56.2 (56.2x) | 45338 / 857 (52.9x) | 10796 / 223 (48.5x) | 28448 / 792 (35.9x) | 7503 / 90.5 (82.9x) |
+| 2048 | 164 / 136 (1.2x) | 84.9 / 2.9 (29.1x) | 18783 / 300 (62.6x) | 1581 / 39.4 (40.1x) | 45351 / 895 (50.7x) | 5369 / 154 (34.8x) | 29602 / 797 (37.1x) | 3800 / 51.4 (73.9x) |
+| 4096 | 141 / 131 (1.1x) | 41.9 / 1.7 (25.0x) | 19174 / 316 (60.7x) | 835 / 26.0 (32.1x) | 44532 / 1034 (43.1x) | 2726 / 126 (21.6x) | 29630 / 932 (31.8x) | 1930 / 33.0 (58.5x) |
 <!-- bench:end compare-bard-g1-float -->
 
 #### G1 (double)
 
 <!-- bench:begin compare-bard-g1-double -->
+| Robots | Jacobian Bard / Articulus CPU | Jacobian Bard / Articulus CUDA | RNEA Bard / Articulus CPU | RNEA Bard / Articulus CUDA | ABA Bard / Articulus CPU | ABA Bard / Articulus CUDA | CRBA Bard / Articulus CPU | CRBA Bard / Articulus CUDA |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 53499 / 903 (59.2x) | 172401 / 9584 (18.0x) | 955549 / 3666 (260.6x) | 3230480 / 169613 (19.0x) | 2841127 / 8173 (347.6x) | 10752820 / 293343 (36.7x) | 1932760 / 3327 (581.0x) | 7485677 / 172048 (43.5x) |
+| 16 | 3691 / 137 (27.0x) | 10513 / 609 (17.3x) | 80786 / 675 (119.7x) | 198224 / 8766 (22.6x) | 241397 / 1810 (133.4x) | 680299 / 17455 (39.0x) | 161706 / 951 (170.1x) | 468907 / 9599 (48.8x) |
+| 32 | 1923 / 115 (16.7x) | 5231 / 284 (18.4x) | 47791 / 596 (80.2x) | 102553 / 4538 (22.6x) | 139732 / 1850 (75.5x) | 336510 / 11125 (30.2x) | 93056 / 939 (99.0x) | 248911 / 5248 (47.4x) |
+| 64 | 1060 / 114 (9.3x) | 2638 / 143 (18.5x) | 31422 / 570 (55.1x) | 50923 / 2263 (22.5x) | 90471 / 1737 (52.1x) | 175808 / 5561 (31.6x) | 57995 / 993 (58.4x) | 117570 / 2625 (44.8x) |
+| 128 | 609 / 132 (4.6x) | 1296 / 72.1 (18.0x) | 22911 / 576 (39.8x) | 25002 / 1141 (21.9x) | 63206 / 1738 (36.4x) | 84331 / 2795 (30.2x) | 40105 / 1246 (32.2x) | 59209 / 1327 (44.6x) |
+| 256 | 398 / 168 (2.4x) | 654 / 36.1 (18.1x) | 20156 / 565 (35.6x) | 12472 / 574 (21.7x) | 54836 / 1756 (31.2x) | 42344 / 1404 (30.2x) | 30907 / 1415 (21.8x) | 29481 / 664 (44.4x) |
+| 1024 | 209 / 148 (1.4x) | 167 / 8.9 (18.7x) | 19727 / 564 (35.0x) | 3094 / 173 (17.9x) | 50236 / 2027 (24.8x) | 10708 / 393 (27.2x) | 32455 / 1117 (29.1x) | 7269 / 194 (37.5x) |
+| 2048 | 174 / 152 (1.1x) | 81.8 / 4.7 (17.4x) | 22644 / 687 (33.0x) | 1575 / 95.0 (16.6x) | 51930 / 2157 (24.1x) | 5288 / 239 (22.2x) | 34705 / 1763 (19.7x) | 3702 / 105 (35.3x) |
+| 4096 | 150 / 220 (0.7x) | 40.7 / 4.8 (8.5x) | 23044 / 787 (29.3x) | 817 / 60.8 (13.4x) | 55399 / 2270 (24.4x) | 2651 / 169 (15.7x) | 37884 / 2333 (16.2x) | 2023 / 75.2 (26.9x) |
 <!-- bench:end compare-bard-g1-double -->
 
 
@@ -1440,24 +1490,75 @@ algorithms, floating base, Pinocchio output convention) against the Articulus CU
 for RNEA, ABA, CRBA and the mass-matrix inverse. GRiD validates single precision; its double
 precision build is marked alpha upstream.
 
+The two libraries trade places with the batch size. GRiD's generated kernels parallelize
+inside each robot, so at 1-256 robots they are faster than Articulus, which runs one robot
+per thread and leaves most of the GPU idle at small batches (Articulus/GRiD 0.2-0.8x for
+ABA, CRBA and Minv, 0.3-1.4x for RNEA). At 4096 robots Articulus is ahead: 3.0-4.1x for
+RNEA, 1.6-3.7x for ABA and 2.8-3.6x for Minv. CRBA is level (1.0-1.1x). Articulus's
+compute-only column shows how much of its end-to-end time is the download.
+
 #### Go2 (float)
 
 <!-- bench:begin compare-grid-go2-float -->
+| Robots | RNEA GRiD / Articulus CUDA E | RNEA Articulus CUDA C | ABA GRiD / Articulus CUDA E | ABA Articulus CUDA C | CRBA GRiD / Articulus CUDA E | CRBA Articulus CUDA C | Minv GRiD / Articulus CUDA E | Minv Articulus CUDA C |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 40704 / 42547 (1.0x) | 29960 | 59172 / 107928 (0.5x) | 96975 | 27163 / 61968 (0.4x) | 50453 | 68768 / 195124 (0.4x) | 186389 |
+| 16 | 2624 / 2707 (1.0x) | 2006 | 3763 / 7531 (0.5x) | 6817 | 2048 / 4294 (0.5x) | 3240 | 4903 / 13665 (0.4x) | 12627 |
+| 32 | 1405 / 1408 (1.0x) | 1095 | 1883 / 5399 (0.3x) | 5005 | 1143 / 2383 (0.5x) | 1678 | 2871 / 9323 (0.3x) | 8553 |
+| 64 | 748 / 714 (1.0x) | 520 | 990 / 2640 (0.4x) | 2445 | 760 / 1372 (0.6x) | 844 | 1887 / 4962 (0.4x) | 4291 |
+| 128 | 432 / 399 (1.1x) | 270 | 559 / 1482 (0.4x) | 1274 | 571 / 883 (0.6x) | 430 | 1445 / 2608 (0.6x) | 2192 |
+| 256 | 271 / 199 (1.4x) | 134 | 321 / 688 (0.5x) | 629 | 489 / 618 (0.8x) | 215 | 1131 / 1540 (0.7x) | 1131 |
+| 1024 | 187 / 66.5 (2.8x) | 34.0 | 222 / 215 (1.0x) | 178 | 357 / 389 (0.9x) | 53.7 | 1027 / 654 (1.6x) | 331 |
+| 2048 | 169 / 46.0 (3.7x) | 19.0 | 193 / 136 (1.4x) | 109 | 311 / 310 (1.0x) | 33.1 | 1341 / 468 (2.9x) | 193 |
+| 4096 | 155 / 37.7 (4.1x) | 13.7 | 175 / 109 (1.6x) | 83.9 | 300 / 284 (1.1x) | 20.7 | 1141 / 410 (2.8x) | 137 |
 <!-- bench:end compare-grid-go2-float -->
 
 #### Go2 (double)
 
 <!-- bench:begin compare-grid-go2-double -->
+| Robots | RNEA GRiD / Articulus CUDA E | RNEA Articulus CUDA C | ABA GRiD / Articulus CUDA E | ABA Articulus CUDA C | CRBA GRiD / Articulus CUDA E | CRBA Articulus CUDA C | Minv GRiD / Articulus CUDA E | Minv Articulus CUDA C |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 45202 / 99159 (0.5x) | 88229 | 118650 / 265474 (0.4x) | 253952 | 35278 / 115723 (0.3x) | 111758 | 93533 / 389625 (0.2x) | 377237 |
+| 16 | 3111 / 5930 (0.5x) | 5172 | 7713 / 16414 (0.5x) | 15552 | 2613 / 8112 (0.3x) | 6598 | 7218 / 29124 (0.2x) | 27926 |
+| 32 | 1679 / 3172 (0.5x) | 2782 | 3539 / 9904 (0.4x) | 9505 | 1609 / 4641 (0.3x) | 3593 | 4170 / 17268 (0.2x) | 15824 |
+| 64 | 814 / 1594 (0.5x) | 1384 | 1788 / 4975 (0.4x) | 4766 | 1183 / 2736 (0.4x) | 1800 | 2881 / 8893 (0.3x) | 8049 |
+| 128 | 515 / 836 (0.6x) | 704 | 1076 / 2528 (0.4x) | 2380 | 974 / 1707 (0.6x) | 908 | 2393 / 4877 (0.5x) | 4071 |
+| 256 | 364 / 446 (0.8x) | 359 | 997 / 1284 (0.8x) | 1195 | 857 / 1265 (0.7x) | 457 | 2102 / 2884 (0.7x) | 2099 |
+| 1024 | 282 / 144 (2.0x) | 88.5 | 740 / 387 (1.9x) | 334 | 635 / 681 (0.9x) | 129 | 2520 / 1180 (2.1x) | 618 |
+| 2048 | 263 / 103 (2.5x) | 54.7 | 662 / 235 (2.8x) | 189 | 627 / 604 (1.0x) | 69.8 | 2228 / 872 (2.6x) | 346 |
+| 4096 | 256 / 84.1 (3.0x) | 37.8 | 649 / 174 (3.7x) | 127 | 578 / 544 (1.1x) | 50.4 | 2266 / 722 (3.1x) | 229 |
 <!-- bench:end compare-grid-go2-double -->
 
 #### G1 (float)
 
 <!-- bench:begin compare-grid-g1-float -->
+| Robots | RNEA GRiD / Articulus CUDA E | RNEA Articulus CUDA C | ABA GRiD / Articulus CUDA E | ABA Articulus CUDA C | CRBA GRiD / Articulus CUDA E | CRBA Articulus CUDA C | Minv GRiD / Articulus CUDA E | Minv Articulus CUDA C |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 50447 / 73051 (0.7x) | 64312 | 94115 / 183216 (0.5x) | 164661 | 37795 / 139143 (0.3x) | 128811 | 84560 / 352531 (0.2x) | 353665 |
+| 16 | 3345 / 4227 (0.8x) | 3524 | 6021 / 11343 (0.5x) | 10287 | 3147 / 8577 (0.4x) | 6583 | 7130 / 30819 (0.2x) | 26953 |
+| 32 | 1622 / 2494 (0.7x) | 1889 | 2792 / 8744 (0.3x) | 7897 | 1927 / 5103 (0.4x) | 3576 | 4432 / 19047 (0.2x) | 18363 |
+| 64 | 897 / 1210 (0.7x) | 1002 | 1461 / 4204 (0.3x) | 4018 | 1358 / 2977 (0.5x) | 1830 | 3330 / 9786 (0.3x) | 8932 |
+| 128 | 539 / 624 (0.9x) | 495 | 865 / 2133 (0.4x) | 2005 | 1152 / 1942 (0.6x) | 900 | 2788 / 5449 (0.5x) | 4410 |
+| 256 | 395 / 330 (1.2x) | 249 | 570 / 1059 (0.5x) | 973 | 1029 / 1443 (0.7x) | 445 | 2519 / 3330 (0.8x) | 2322 |
+| 1024 | 294 / 111 (2.6x) | 63.6 | 411 / 343 (1.2x) | 298 | 753 / 844 (0.9x) | 132 | 2390 / 1437 (1.7x) | 721 |
+| 2048 | 272 / 86.0 (3.2x) | 44.0 | 398 / 223 (1.8x) | 182 | 710 / 737 (1.0x) | 70.8 | 2528 / 1075 (2.4x) | 414 |
+| 4096 | 262 / 66.6 (3.9x) | 28.7 | 394 / 182 (2.2x) | 143 | 690 / 675 (1.0x) | 44.1 | 3171 / 913 (3.5x) | 285 |
 <!-- bench:end compare-grid-g1-float -->
 
 #### G1 (double)
 
 <!-- bench:begin compare-grid-g1-double -->
+| Robots | RNEA GRiD / Articulus CUDA E | RNEA Articulus CUDA C | ABA GRiD / Articulus CUDA E | ABA Articulus CUDA C | CRBA GRiD / Articulus CUDA E | CRBA Articulus CUDA C | Minv GRiD / Articulus CUDA E | Minv Articulus CUDA C |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 58731 / 170019 (0.3x) | 158024 | 188866 / 371615 (0.5x) | 405277 | 43868 / 212794 (0.2x) | 213819 | 113413 / 664065 (0.2x) | 644824 |
+| 16 | 3852 / 10333 (0.4x) | 9621 | 12004 / 24104 (0.5x) | 23629 | 4134 / 16459 (0.3x) | 13153 | 9986 / 53740 (0.2x) | 50811 |
+| 32 | 1907 / 5295 (0.4x) | 4863 | 5542 / 14785 (0.4x) | 14348 | 2855 / 9982 (0.3x) | 7377 | 6961 / 30878 (0.2x) | 28662 |
+| 64 | 1086 / 2686 (0.4x) | 2460 | 2903 / 7607 (0.4x) | 7230 | 2365 / 5593 (0.4x) | 3592 | 5673 / 16531 (0.3x) | 14259 |
+| 128 | 790 / 1390 (0.6x) | 1292 | 1674 / 3790 (0.4x) | 3598 | 2009 / 3831 (0.5x) | 1791 | 5048 / 9460 (0.5x) | 7532 |
+| 256 | 535 / 732 (0.7x) | 616 | 1159 / 2031 (0.6x) | 1872 | 1728 / 2449 (0.7x) | 893 | 4566 / 5791 (0.8x) | 4138 |
+| 1024 | 443 / 279 (1.6x) | 199 | 1062 / 621 (1.7x) | 554 | 1470 / 1570 (0.9x) | 270 | 5377 / 2477 (2.2x) | 1163 |
+| 2048 | 440 / 177 (2.5x) | 102 | 982 / 367 (2.7x) | 293 | 1389 / 1434 (1.0x) | 138 | 5317 / 1923 (2.8x) | 661 |
+| 4096 | 434 / 144 (3.0x) | 64.8 | 946 / 282 (3.4x) | 211 | 1368 / 1365 (1.0x) | 99.6 | 6072 / 1691 (3.6x) | 453 |
 <!-- bench:end compare-grid-g1-double -->
 
 
@@ -1468,24 +1569,60 @@ it with the cotangent) against Articulus's matrix-free `aba_vjp`/`rnea_vjp` on t
 and the SIMD batch, with an all-ones cotangent. The GRiD time replays only the backward
 kernels (the forward graph is built once, untimed).
 
+Articulus's matrix-free products are ahead at every batch size: 1.2-6.9x for ABA and
+2.1-11x for RNEA, end-to-end against GRiD-torch's backward call. The single-threaded SIMD
+column is given for scale: up to a few hundred robots it beats both GPU paths.
+
 #### Go2 (float)
 
 <!-- bench:begin compare-grid-backward-go2-float -->
+| Robots | ABA GRiD-torch / Articulus CUDA E | ABA Articulus CUDA C | ABA Articulus SIMD | RNEA GRiD-torch / Articulus CUDA E | RNEA Articulus CUDA C | RNEA Articulus SIMD |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1177352 / 188752 (6.2x) | 158839 | 11887 | 1000705 / 90664 (11.0x) | 60757 | 6775 |
+| 16 | 75802 / 22307 (3.4x) | 11189 | 1209 | 63086 / 6287 (10.0x) | 4407 | 541 |
+| 64 | 18660 / 8876 (2.1x) | 3787 | 1072 | 17049 / 1798 (9.5x) | 1267 | 429 |
+| 256 | 4310 / 1737 (2.5x) | 967 | 1027 | 4001 / 523 (7.6x) | 326 | 408 |
+| 1024 | 1219 / 674 (1.8x) | 290 | 1039 | 1035 / 202 (5.1x) | 83.7 | 446 |
+| 4096 | 775 / 279 (2.8x) | 158 | 1244 | 345 / 162 (2.1x) | 39.7 | 440 |
 <!-- bench:end compare-grid-backward-go2-float -->
 
 #### Go2 (double)
 
 <!-- bench:begin compare-grid-backward-go2-double -->
+| Robots | ABA GRiD-torch / Articulus CUDA E | ABA Articulus CUDA C | ABA Articulus SIMD | RNEA GRiD-torch / Articulus CUDA E | RNEA Articulus CUDA C | RNEA Articulus SIMD |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1051153 / 434501 (2.4x) | 406560 | 12094 | 913665 / 210742 (4.3x) | 183205 | 6937 |
+| 16 | 67109 / 29547 (2.3x) | 27644 | 2146 | 59309 / 13908 (4.3x) | 12098 | 960 |
+| 64 | 17261 / 8549 (2.0x) | 7931 | 1986 | 14792 / 3910 (3.8x) | 3306 | 818 |
+| 256 | 4264 / 2307 (1.8x) | 2023 | 1979 | 3686 / 1114 (3.3x) | 840 | 795 |
+| 1024 | 1792 / 766 (2.3x) | 574 | 2095 | 1089 / 440 (2.5x) | 244 | 812 |
+| 4096 | 1499 / 380 (3.9x) | 209 | 2362 | 864 / 262 (3.3x) | 87.8 | 919 |
 <!-- bench:end compare-grid-backward-go2-double -->
 
 #### G1 (float)
 
 <!-- bench:begin compare-grid-backward-g1-float -->
+| Robots | ABA GRiD-torch / Articulus CUDA E | ABA Articulus CUDA C | ABA Articulus SIMD | RNEA GRiD-torch / Articulus CUDA E | RNEA Articulus CUDA C | RNEA Articulus SIMD |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1285943 / 262811 (4.9x) | 375071 | 18478 | 979151 / 133005 (7.4x) | 103798 | 9626 |
+| 16 | 84361 / 20049 (4.2x) | 27774 | 1871 | 64984 / 9591 (6.8x) | 7688 | 853 |
+| 64 | 20340 / 6975 (2.9x) | 6359 | 1795 | 17280 / 5284 (3.3x) | 3059 | 746 |
+| 256 | 4844 / 2501 (1.9x) | 1624 | 1766 | 4224 / 1186 (3.6x) | 936 | 728 |
+| 1024 | 2762 / 691 (4.0x) | 738 | 1921 | 1705 / 383 (4.5x) | 217 | 814 |
+| 4096 | 2406 / 395 (6.1x) | 256 | 2280 | 1424 / 254 (5.6x) | 79.1 | 991 |
 <!-- bench:end compare-grid-backward-g1-float -->
 
 #### G1 (double)
 
 <!-- bench:begin compare-grid-backward-g1-double -->
+| Robots | ABA GRiD-torch / Articulus CUDA E | ABA Articulus CUDA C | ABA Articulus SIMD | RNEA GRiD-torch / Articulus CUDA E | RNEA Articulus CUDA C | RNEA Articulus SIMD |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1035597 / 668221 (1.5x) | 638305 | 18089 | 894903 / 348061 (2.6x) | 320202 | 9683 |
+| 16 | 66174 / 46524 (1.4x) | 44780 | 3523 | 57420 / 23973 (2.4x) | 21976 | 1493 |
+| 64 | 16626 / 13636 (1.2x) | 12889 | 3427 | 14351 / 6636 (2.2x) | 5930 | 1478 |
+| 256 | 5552 / 3846 (1.4x) | 3477 | 3360 | 3871 / 1877 (2.1x) | 1497 | 1436 |
+| 1024 | 4655 / 1257 (3.7x) | 961 | 3771 | 3187 / 754 (4.2x) | 466 | 1514 |
+| 4096 | 4337 / 628 (6.9x) | 351 | 4320 | 3011 / 423 (7.1x) | 156 | 1845 |
 <!-- bench:end compare-grid-backward-g1-double -->
 
 
@@ -1497,7 +1634,69 @@ the SIMD batch against the `SIMD` row, `articulus.torch` (forward only) against 
 row, and the Python CUDA batch against the `CUDA` compute row. `articulus.torch` with the
 backward pass has no C++ counterpart.
 
+Crossing the binding costs about 0.6-0.8 µs per scalar call, and up to about 110 ns per
+robot for a SIMD batch (often below the run-to-run noise at 4096 robots). `articulus.torch` adds about 0.8 µs per robot at
+32 robots, but only a few percent of the C++ time at 4096. With 32 robots the CUDA rows are
+launch-latency bound and differ between runs by more than the binding cost, so they can
+come out negative. This table used `--warmup 20 --iterations 200`.
+
 <!-- bench:begin compare-python-overhead -->
+| Model | Precision | Algorithm | Python call | Robots | Python ns/robot | C++ ns/robot | Python - C++ |
+|---|---|---|---|---:|---:|---:|---:|
+| g1 | double | ABA | `python-batch` | 32 | 1764 | 1737 | 27.5 |
+| g1 | double | ABA | `python-batch` | 4096 | 2261 | 2292 | -30.1 |
+| g1 | double | RNEA | `python-batch` | 32 | 609 | 557 | 52.2 |
+| g1 | double | RNEA | `python-batch` | 4096 | 784 | 911 | -126.1 |
+| g1 | double | ABA | `python-cuda` | 32 | 11040 | 12509 | -1469.6 |
+| g1 | double | ABA | `python-cuda` | 4096 | 219 | 168 | 51.5 |
+| g1 | double | RNEA | `python-cuda` | 32 | 5140 | 4500 | 639 |
+| g1 | double | RNEA | `python-cuda` | 4096 | 67.4 | 67.4 | 0.0 |
+| g1 | double | ABA | `python-scalar` | 1 | 4078 | 3401 | 677 |
+| g1 | double | RNEA | `python-scalar` | 1 | 1893 | 1100 | 793 |
+| g1 | double | ABA | `python-torch` | 32 | 2688 | 1737 | 952 |
+| g1 | double | ABA | `python-torch` | 4096 | 2726 | 2292 | 434 |
+| g1 | double | RNEA | `python-torch` | 32 | 1469 | 557 | 912 |
+| g1 | double | RNEA | `python-torch` | 4096 | 962 | 911 | 50.9 |
+| g1 | double | ABA | `python-torch+grad` | 32 | 8643 | - | - |
+| g1 | double | ABA | `python-torch+grad` | 4096 | 7608 | - | - |
+| g1 | double | RNEA | `python-torch+grad` | 32 | 5677 | - | - |
+| g1 | double | RNEA | `python-torch+grad` | 4096 | 2945 | - | - |
+| go2 | double | ABA | `python-batch` | 32 | 981 | 974 | 6.9 |
+| go2 | double | ABA | `python-batch` | 4096 | 1223 | 1207 | 16.1 |
+| go2 | double | RNEA | `python-batch` | 32 | 330 | 277 | 52.9 |
+| go2 | double | RNEA | `python-batch` | 4096 | 372 | 396 | -24.1 |
+| go2 | double | ABA | `python-cuda` | 32 | 6050 | 8788 | -2737.8 |
+| go2 | double | ABA | `python-cuda` | 4096 | 101 | 98.6 | 2.8 |
+| go2 | double | RNEA | `python-cuda` | 32 | 3208 | 2836 | 372 |
+| go2 | double | RNEA | `python-cuda` | 4096 | 35.9 | 36.2 | -0.3 |
+| go2 | double | ABA | `python-scalar` | 1 | 2368 | 1695 | 672 |
+| go2 | double | RNEA | `python-scalar` | 1 | 1313 | 635 | 678 |
+| go2 | double | ABA | `python-torch` | 32 | 1769 | 974 | 794 |
+| go2 | double | ABA | `python-torch` | 4096 | 1383 | 1207 | 176 |
+| go2 | double | RNEA | `python-torch` | 32 | 1125 | 277 | 848 |
+| go2 | double | RNEA | `python-torch` | 4096 | 458 | 396 | 62.0 |
+| go2 | double | ABA | `python-torch+grad` | 32 | 6478 | - | - |
+| go2 | double | ABA | `python-torch+grad` | 4096 | 3835 | - | - |
+| go2 | double | RNEA | `python-torch+grad` | 32 | 4660 | - | - |
+| go2 | double | RNEA | `python-torch+grad` | 4096 | 1585 | - | - |
+| talos | double | ABA | `python-batch` | 32 | 3409 | 3295 | 114 |
+| talos | double | ABA | `python-batch` | 4096 | 5003 | 4907 | 96.1 |
+| talos | double | RNEA | `python-batch` | 32 | 1165 | 1095 | 69.6 |
+| talos | double | RNEA | `python-batch` | 4096 | 1880 | 1914 | -34.2 |
+| talos | double | ABA | `python-cuda` | 32 | 20957 | 23495 | -2538.8 |
+| talos | double | ABA | `python-cuda` | 4096 | 417 | 379 | 38.0 |
+| talos | double | RNEA | `python-cuda` | 32 | 11276 | 8602 | 2674 |
+| talos | double | RNEA | `python-cuda` | 4096 | 157 | 143 | 14.5 |
+| talos | double | ABA | `python-scalar` | 1 | 6530 | 5954 | 576 |
+| talos | double | RNEA | `python-scalar` | 1 | 2897 | 2114 | 783 |
+| talos | double | ABA | `python-torch` | 32 | 4474 | 3295 | 1179 |
+| talos | double | ABA | `python-torch` | 4096 | 5480 | 4907 | 573 |
+| talos | double | RNEA | `python-torch` | 32 | 2143 | 1095 | 1048 |
+| talos | double | RNEA | `python-torch` | 4096 | 2298 | 1914 | 384 |
+| talos | double | ABA | `python-torch+grad` | 32 | 13248 | - | - |
+| talos | double | ABA | `python-torch+grad` | 4096 | 16032 | - | - |
+| talos | double | RNEA | `python-torch+grad` | 32 | 7722 | - | - |
+| talos | double | RNEA | `python-torch+grad` | 4096 | 6511 | - | - |
 <!-- bench:end compare-python-overhead -->
 
 ## Running the benchmark executables directly

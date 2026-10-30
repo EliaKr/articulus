@@ -132,7 +132,9 @@ Optional cross-library comparisons are also in `scripts/benchmarks/`: against
 [GRiD](https://github.com/A2R-Lab/GRiD) (RNEA/ABA/CRBA/Minv, fed Articulus's own Go2/G1 URDFs so
 both libraries load byte-identical models) in `grid_benchmark.py`; see
 [docs/benchmarks.md](docs/benchmarks.md#running-the-benchmark-executables-directly) for the exact
-invocations.
+invocations and [Cross-library comparisons](docs/benchmarks.md#cross-library-comparisons) for the
+results: Articulus is ahead of Bard at every batch size and of GRiD from about 1024 robots,
+while GRiD's per-robot-parallel kernels are faster on small GPU batches.
 
 ## Build and test
 
