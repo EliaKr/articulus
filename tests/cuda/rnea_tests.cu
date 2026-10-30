@@ -11,6 +11,7 @@
 
 #include "../support/assertions.hpp"
 #include "../support/batched_external_forces.hpp"
+#include "../support/test_runner.hpp"
 using articulus_test::expect_near;
 
 namespace
@@ -79,8 +80,10 @@ template <class T> void test_cuda_rnea_external_forces()
     }
 }
 
-void run_cuda_rnea_tests()
+articulus_test::TestCases cuda_rnea_cases()
 {
-    test_cuda_rnea_external_forces<float>();
-    test_cuda_rnea_external_forces<double>();
+    return {
+        { "rnea_external_forces<float>", [] { test_cuda_rnea_external_forces<float>(); } },
+        { "rnea_external_forces<double>", [] { test_cuda_rnea_external_forces<double>(); } },
+    };
 }

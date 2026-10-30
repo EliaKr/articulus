@@ -1,13 +1,30 @@
-#include "../support/pinocchio_random_chain.hpp"
 #include <articulus/articulus.hpp>
 
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <pinocchio/algorithm/aba.hpp>
+#include <pinocchio/algorithm/frames.hpp>
+#include <pinocchio/algorithm/jacobian.hpp>
 #include <pinocchio/algorithm/joint-configuration.hpp>
+#include <pinocchio/algorithm/kinematics.hpp>
+#include <pinocchio/algorithm/rnea.hpp>
 #include <pinocchio/multibody.hpp>
-
+#include <pinocchio/parsers/urdf.hpp>
+#include <pinocchio/spatial.hpp>
 #include <random>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/go2_fixture.hpp"
+#include "../support/pinocchio_random_chain.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::pinocchio_configuration
 {
@@ -69,6 +86,267 @@ namespace articulus_test::pinocchio_configuration
         }
     }
 
-    void run() { test_random_scalar_chain_configuration(); }
+    void expect_motion_near(const articulus::SpatialMotion<double>& actual,
+        const pinocchio::Motion& expected, double tolerance, const char* message)
+    {
+        for (int coordinate = 0; coordinate < 3; ++coordinate) {
+            expect_near(
+                actual.angular[coordinate], expected.angular()[coordinate], tolerance, message);
+            expect_near(
+                actual.linear[coordinate], expected.linear()[coordinate], tolerance, message);
+        }
+    }
+
+    void test_manifold_joints_against_pinocchio()
+    {
+        using T = double;
+        articulus::Model<T> articulus_model;
+        articulus_model.add_root();
+        const auto ball_inertia = articulus::SpatialInertia<T>::from_com(
+            2.0, { 0.1, -0.2, 0.3 }, articulus::Mat3<T>::identity());
+        const articulus::Mat3<T> free_inertia_com = articulus::Mat3<T>::rotation_z(0.2)
+            * articulus::Mat3<T>(0.4, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.6)
+            * articulus::Mat3<T>::rotation_z(0.2).transpose();
+        const auto free_inertia
+            = articulus::SpatialInertia<T>::from_com(1.5, { -0.2, 0.15, 0.25 }, free_inertia_com);
+        articulus_model.add_body("ball", 0, articulus::JointModel<T>::so3(),
+            articulus::SE3<T>::identity(), ball_inertia);
+        articulus_model.add_body("free", 1, articulus::JointModel<T>::se3(),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.4, -0.1, 0.2 } }, free_inertia);
+
+        const articulus::Quaternion<T> ball_rotation
+            = articulus::Quaternion<T>::exp({ 0.2, -0.1, 0.3 });
+        const articulus::Quaternion<T> free_rotation
+            = articulus::Quaternion<T>::exp({ -0.15, 0.25, 0.1 });
+        const T q[] = {
+            ball_rotation.w,
+            ball_rotation.x,
+            ball_rotation.y,
+            ball_rotation.z,
+            free_rotation.w,
+            free_rotation.x,
+            free_rotation.y,
+            free_rotation.z,
+            0.6,
+            -0.3,
+            0.8,
+        };
+        const T v[] = { 0.3, -0.2, 0.1, 0.4, -0.1, 0.2, 0.15, 0.25, -0.35 };
+        const T a[] = { -0.2, 0.1, 0.25, -0.3, 0.2, -0.15, 0.1, -0.25, 0.2 };
+        T articulus_tau[9] { };
+        articulus::Workspace<T> workspace(articulus_model);
+        articulus::rnea(articulus_model, workspace, q, v, a, articulus_tau);
+
+        pinocchio::Model pinocchio_model;
+        const pinocchio::JointIndex pin_ball = pinocchio_model.addJoint(
+            0, pinocchio::JointModelSpherical(), pinocchio::SE3::Identity(), "ball");
+        pinocchio_model.appendBodyToJoint(pin_ball,
+            pinocchio::Inertia(2.0, Eigen::Vector3d(0.1, -0.2, 0.3), Eigen::Matrix3d::Identity()));
+        const pinocchio::JointIndex pin_free = pinocchio_model.addJoint(pin_ball,
+            pinocchio::JointModelFreeFlyer(),
+            pinocchio::SE3(Eigen::Matrix3d::Identity(), Eigen::Vector3d(0.4, -0.1, 0.2)), "free");
+        pinocchio_model.appendBodyToJoint(pin_free,
+            pinocchio::Inertia(1.5, Eigen::Vector3d(-0.2, 0.15, 0.25),
+                Eigen::AngleAxisd(0.2, Eigen::Vector3d::UnitZ()).toRotationMatrix()
+                    * Eigen::DiagonalMatrix<double, 3>(0.4, 0.5, 0.6)
+                    * Eigen::AngleAxisd(0.2, Eigen::Vector3d::UnitZ())
+                        .toRotationMatrix()
+                        .transpose()));
+        pinocchio::Data data(pinocchio_model);
+
+        Eigen::VectorXd pin_q(11);
+        pin_q << ball_rotation.x, ball_rotation.y, ball_rotation.z, ball_rotation.w, 0.6, -0.3, 0.8,
+            free_rotation.x, free_rotation.y, free_rotation.z, free_rotation.w;
+        Eigen::VectorXd pin_v(9);
+        pin_v << v[0], v[1], v[2], v[6], v[7], v[8], v[3], v[4], v[5];
+        Eigen::VectorXd pin_a(9);
+        pin_a << a[0], a[1], a[2], a[6], a[7], a[8], a[3], a[4], a[5];
+
+        const auto articulus_q_from_pinocchio = [](const Eigen::VectorXd& value) {
+            return std::array<T, 11> { value[3], value[0], value[1], value[2], value[10], value[7],
+                value[8], value[9], value[4], value[5], value[6] };
+        };
+        const auto articulus_v_from_pinocchio = [](const Eigen::VectorXd& value) {
+            return std::array<T, 9> { value[0], value[1], value[2], value[6], value[7], value[8],
+                value[3], value[4], value[5] };
+        };
+
+        const Eigen::VectorXd pin_neutral = pinocchio::neutral(pinocchio_model);
+        const auto articulus_neutral = articulus_q_from_pinocchio(pin_neutral);
+        std::array<T, 11> neutral { };
+        articulus::neutral(articulus_model, neutral.data());
+        for (int coordinate = 0; coordinate < 11; ++coordinate) {
+            expect_near(neutral[coordinate], articulus_neutral[coordinate], 1e-12,
+                "manifold neutral configuration differs from Pinocchio");
+        }
+
+        constexpr T dt = 0.01;
+        std::array<T, 11> integrated { };
+        std::array<T, 11> midpoint { };
+        std::array<T, 9> configuration_difference { };
+        articulus::integrate(articulus_model, q, v, dt, integrated.data());
+        const Eigen::VectorXd pin_integrated
+            = pinocchio::integrate(pinocchio_model, pin_q, pin_v * dt);
+        const auto articulus_integrated = articulus_q_from_pinocchio(pin_integrated);
+        for (int coordinate = 0; coordinate < 11; ++coordinate) {
+            expect_near(integrated[coordinate], articulus_integrated[coordinate], 1e-12,
+                "manifold integration differs from Pinocchio");
+        }
+        articulus::difference(
+            articulus_model, q, integrated.data(), configuration_difference.data());
+        const Eigen::VectorXd pin_difference
+            = pinocchio::difference(pinocchio_model, pin_q, pin_integrated);
+        const auto articulus_difference = articulus_v_from_pinocchio(pin_difference);
+        for (int coordinate = 0; coordinate < 9; ++coordinate) {
+            expect_near(configuration_difference[coordinate], articulus_difference[coordinate],
+                1e-12, "manifold difference differs from Pinocchio");
+        }
+        articulus::interpolate(articulus_model, q, integrated.data(), T(0.5), midpoint.data());
+        const Eigen::VectorXd pin_midpoint
+            = pinocchio::interpolate(pinocchio_model, pin_q, pin_integrated, 0.5);
+        const auto articulus_midpoint = articulus_q_from_pinocchio(pin_midpoint);
+        for (int coordinate = 0; coordinate < 11; ++coordinate) {
+            expect_near(midpoint[coordinate], articulus_midpoint[coordinate], 1e-12,
+                "manifold interpolation differs from Pinocchio");
+        }
+        expect_near(articulus::distance(articulus_model, q, integrated.data()),
+            pinocchio::distance(pinocchio_model, pin_q, pin_integrated), 1e-12,
+            "manifold distance differs from Pinocchio");
+
+        const Eigen::VectorXd pin_tau = pinocchio::rnea(pinocchio_model, data, pin_q, pin_v, pin_a);
+
+        for (int i = 0; i < 3; ++i) {
+            expect_near(
+                articulus_tau[i], pin_tau[i], 1e-9, "spherical RNEA differs from Pinocchio");
+        }
+        for (int i = 0; i < 6; ++i) {
+            const int articulus_index = i + 3;
+            expect_near(articulus_tau[articulus_index], i < 3 ? pin_tau[i + 6] : pin_tau[i], 1e-9,
+                "free-joint RNEA differs from Pinocchio");
+        }
+
+        // Dynamics intentionally does not populate world poses. Request FK
+        // explicitly before inspecting the workspace pose cache.
+        articulus::forward_kinematics(articulus_model, workspace, q);
+        pinocchio::forwardKinematics(pinocchio_model, data, pin_q);
+        const auto& ball_pose = data.oMi[pin_ball];
+        const auto& free_pose = data.oMi[pin_free];
+        const articulus::SE3<T>& articulus_ball_pose = workspace.pose[1];
+        const articulus::SE3<T>& articulus_free_pose = workspace.pose[2];
+        for (int row = 0; row < 3; ++row) {
+            for (int col = 0; col < 3; ++col) {
+                expect_near(articulus_ball_pose.rotation.matrix()(row, col),
+                    ball_pose.rotation()(row, col), 1e-12, "spherical FK differs from Pinocchio");
+                expect_near(articulus_free_pose.rotation.matrix()(row, col),
+                    free_pose.rotation()(row, col), 1e-12, "free-joint FK differs from Pinocchio");
+            }
+        }
+        for (int row = 0; row < 3; ++row) {
+            expect_near(articulus_ball_pose.translation[row], ball_pose.translation()[row], 1e-12,
+                "spherical translation differs from Pinocchio");
+            expect_near(articulus_free_pose.translation[row], free_pose.translation()[row], 1e-12,
+                "free-joint translation differs from Pinocchio");
+        }
+
+        std::array<articulus::SpatialMotion<T>, 3> body_velocities { };
+        std::array<articulus::SpatialMotion<T>, 3> world_body_velocities { };
+        std::array<articulus::SpatialMotion<T>, 3> body_accelerations { };
+        std::array<articulus::SpatialMotion<T>, 3> world_body_accelerations { };
+        articulus::forward_frame_velocities(
+            articulus_model, workspace, q, v, body_velocities.data());
+        articulus::forward_frame_velocities(articulus_model, workspace, q, v,
+            world_body_velocities.data(), static_cast<articulus::SpatialMotion<T>*>(nullptr),
+            articulus::ReferenceFrame::LocalWorldAligned);
+        articulus::forward_frame_accelerations(
+            articulus_model, workspace, q, v, a, body_accelerations.data());
+        articulus::forward_frame_accelerations(articulus_model, workspace, q, v, a,
+            world_body_accelerations.data(), static_cast<articulus::SpatialMotion<T>*>(nullptr),
+            articulus::ReferenceFrame::LocalWorldAligned);
+        pinocchio::forwardKinematics(pinocchio_model, data, pin_q, pin_v, pin_a);
+        for (const auto [body, pin_joint] : std::array<std::pair<int, pinocchio::JointIndex>, 2> { {
+                 { 1, pin_ball },
+                 { 2, pin_free },
+             } }) {
+            const pinocchio::Motion pin_velocity
+                = pinocchio::getVelocity(pinocchio_model, data, pin_joint, pinocchio::LOCAL);
+            const pinocchio::Motion pin_world_velocity = pinocchio::getVelocity(
+                pinocchio_model, data, pin_joint, pinocchio::LOCAL_WORLD_ALIGNED);
+            const pinocchio::Motion pin_acceleration
+                = pinocchio::getAcceleration(pinocchio_model, data, pin_joint, pinocchio::LOCAL);
+            const pinocchio::Motion pin_world_acceleration = pinocchio::getAcceleration(
+                pinocchio_model, data, pin_joint, pinocchio::LOCAL_WORLD_ALIGNED);
+            expect_motion_near(body_velocities[body], pin_velocity, 1e-11,
+                "manifold body velocity differs from Pinocchio");
+            expect_motion_near(world_body_velocities[body], pin_world_velocity, 1e-11,
+                "manifold world body velocity differs from Pinocchio");
+            expect_motion_near(body_accelerations[body], pin_acceleration, 1e-11,
+                "manifold body acceleration differs from Pinocchio");
+            expect_motion_near(world_body_accelerations[body], pin_world_acceleration, 1e-11,
+                "manifold world body acceleration differs from Pinocchio");
+        }
+
+        std::array<T, 9> aba_accelerations { };
+        articulus::aba(articulus_model, workspace, q, v, articulus_tau, aba_accelerations.data());
+        const Eigen::VectorXd pin_aba_accelerations
+            = pinocchio::aba(pinocchio_model, data, pin_q, pin_v, pin_tau);
+        const auto articulus_aba_accelerations = articulus_v_from_pinocchio(pin_aba_accelerations);
+        for (int coordinate = 0; coordinate < 9; ++coordinate) {
+            expect_near(aba_accelerations[coordinate], articulus_aba_accelerations[coordinate],
+                1e-10, "manifold ABA differs from Pinocchio");
+        }
+
+        pinocchio::computeJointJacobians(pinocchio_model, data, pin_q);
+        std::array<T, 54> local_jacobian { };
+        std::array<T, 54> world_jacobian { };
+        for (const auto [body, pin_joint] : std::array<std::pair<int, pinocchio::JointIndex>, 2> { {
+                 { 1, pin_ball },
+                 { 2, pin_free },
+             } }) {
+            articulus::body_jacobian(articulus_model, workspace, q, body, local_jacobian.data(),
+                articulus::ReferenceFrame::Local);
+            articulus::body_jacobian(articulus_model, workspace, q, body, world_jacobian.data(),
+                articulus::ReferenceFrame::LocalWorldAligned);
+            const Eigen::MatrixXd pin_local
+                = pinocchio::getJointJacobian(pinocchio_model, data, pin_joint, pinocchio::LOCAL);
+            const Eigen::MatrixXd pin_world = pinocchio::getJointJacobian(
+                pinocchio_model, data, pin_joint, pinocchio::LOCAL_WORLD_ALIGNED);
+            for (int column = 0; column < 9; ++column) {
+                const int pin_column = column < 3 ? column : (column < 6 ? column + 3 : column - 3);
+                expect_near(local_jacobian[6 * column + 0], pin_local(3, pin_column), 1e-11,
+                    "manifold local angular-x Jacobian differs from Pinocchio");
+                expect_near(local_jacobian[6 * column + 1], pin_local(4, pin_column), 1e-11,
+                    "manifold local angular-y Jacobian differs from Pinocchio");
+                expect_near(local_jacobian[6 * column + 2], pin_local(5, pin_column), 1e-11,
+                    "manifold local angular-z Jacobian differs from Pinocchio");
+                expect_near(local_jacobian[6 * column + 3], pin_local(0, pin_column), 1e-11,
+                    "manifold local linear-x Jacobian differs from Pinocchio");
+                expect_near(local_jacobian[6 * column + 4], pin_local(1, pin_column), 1e-11,
+                    "manifold local linear-y Jacobian differs from Pinocchio");
+                expect_near(local_jacobian[6 * column + 5], pin_local(2, pin_column), 1e-11,
+                    "manifold local linear-z Jacobian differs from Pinocchio");
+                expect_near(world_jacobian[6 * column + 0], pin_world(3, pin_column), 1e-11,
+                    "manifold world angular-x Jacobian differs from Pinocchio");
+                expect_near(world_jacobian[6 * column + 1], pin_world(4, pin_column), 1e-11,
+                    "manifold world angular-y Jacobian differs from Pinocchio");
+                expect_near(world_jacobian[6 * column + 2], pin_world(5, pin_column), 1e-11,
+                    "manifold world angular-z Jacobian differs from Pinocchio");
+                expect_near(world_jacobian[6 * column + 3], pin_world(0, pin_column), 1e-11,
+                    "manifold world linear-x Jacobian differs from Pinocchio");
+                expect_near(world_jacobian[6 * column + 4], pin_world(1, pin_column), 1e-11,
+                    "manifold world linear-y Jacobian differs from Pinocchio");
+                expect_near(world_jacobian[6 * column + 5], pin_world(2, pin_column), 1e-11,
+                    "manifold world linear-z Jacobian differs from Pinocchio");
+            }
+        }
+    }
+
+    TestCases cases()
+    {
+        return {
+            { "random_scalar_chain_configuration",
+                [] { test_random_scalar_chain_configuration(); } },
+            { "manifold_joints", [] { test_manifold_joints_against_pinocchio(); } },
+        };
+    }
 
 } // namespace articulus_test::pinocchio_configuration

@@ -1,36 +1,45 @@
 #include "../support/test_runner.hpp"
 
-namespace articulus_test::pinocchio_center_of_mass
+namespace articulus_test::pinocchio_lie
 {
-    void run();
+    TestCases cases();
 }
 namespace articulus_test::pinocchio_configuration
 {
-    void run();
-}
-namespace articulus_test::pinocchio_dynamics
-{
-    void run();
+    TestCases cases();
 }
 namespace articulus_test::pinocchio_kinematics
 {
-    void run();
+    TestCases cases();
 }
-namespace articulus_test::pinocchio_manifold
+namespace articulus_test::pinocchio_center_of_mass
 {
-    void run();
+    TestCases cases();
 }
+namespace articulus_test::pinocchio_dynamics
+{
+    TestCases cases();
+}
+#if defined(ARTICULUS_PINOCCHIO_HAS_URDF_ASSETS)
+namespace articulus_test::pinocchio_asset
+{
+    TestCases cases();
+}
+#endif
 
-int main()
+// Family names match the `<family>_tests.cpp` sources: CMake registers one CTest test per family.
+int main(int argc, char** argv)
 {
     return articulus_test::run_tests("articulus Pinocchio comparison tests",
         {
-            { "center of mass and Jacobian derivatives",
-                &articulus_test::pinocchio_center_of_mass::run },
-            { "random scalar-chain configuration", &articulus_test::pinocchio_configuration::run },
-            { "random scalar-chain dynamics", &articulus_test::pinocchio_dynamics::run },
-            { "Go2 and random-chain kinematics, Go2 dynamics",
-                &articulus_test::pinocchio_kinematics::run },
-            { "manifold and SE(3) logarithms", &articulus_test::pinocchio_manifold::run },
-        });
+            { "lie", &articulus_test::pinocchio_lie::cases },
+            { "configuration", &articulus_test::pinocchio_configuration::cases },
+            { "kinematics", &articulus_test::pinocchio_kinematics::cases },
+            { "center_of_mass", &articulus_test::pinocchio_center_of_mass::cases },
+            { "dynamics", &articulus_test::pinocchio_dynamics::cases },
+#if defined(ARTICULUS_PINOCCHIO_HAS_URDF_ASSETS)
+            { "asset", &articulus_test::pinocchio_asset::cases },
+#endif
+        },
+        argc, argv);
 }

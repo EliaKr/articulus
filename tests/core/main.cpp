@@ -1,69 +1,91 @@
 #include "../support/test_runner.hpp"
 
-namespace articulus_test::scalar_spatial
+namespace articulus_test::scalar_math
 {
-    void run();
+    TestCases cases();
+}
+namespace articulus_test::scalar_lie
+{
+    TestCases cases();
 }
 namespace articulus_test::scalar_model
 {
-    void run();
-}
-namespace articulus_test::scalar_rnea
-{
-    void run();
-}
-namespace articulus_test::scalar_kinematics
-{
-    void run();
-}
-namespace articulus_test::scalar_jacobian
-{
-    void run();
-}
-namespace articulus_test::scalar_center_of_mass
-{
-    void run();
-}
-namespace articulus_test::scalar_mimic
-{
-    void run();
-}
-namespace articulus_test::scalar_aba
-{
-    void run();
-}
-namespace articulus_test::scalar_crba
-{
-    void run();
+    TestCases cases();
 }
 namespace articulus_test::scalar_configuration
 {
-    void run();
+    TestCases cases();
 }
-namespace articulus_test::scalar_errors
+namespace articulus_test::scalar_kinematics
 {
-    void run();
+    TestCases cases();
+}
+namespace articulus_test::scalar_jacobian
+{
+    TestCases cases();
+}
+namespace articulus_test::scalar_center_of_mass
+{
+    TestCases cases();
+}
+namespace articulus_test::scalar_rnea
+{
+    TestCases cases();
+}
+namespace articulus_test::scalar_aba
+{
+    TestCases cases();
+}
+namespace articulus_test::scalar_crba
+{
+    TestCases cases();
+}
+namespace articulus_test::scalar_derivatives
+{
+    TestCases cases();
+}
+namespace articulus_test::scalar_jvp
+{
+    TestCases cases();
+}
+namespace articulus_test::scalar_vjp
+{
+    TestCases cases();
+}
+namespace articulus_test::scalar_mimic
+{
+    TestCases cases();
 }
 namespace articulus_test::scalar_allocations
 {
-    void run();
+    TestCases cases();
+}
+namespace articulus_test::scalar_errors
+{
+    TestCases cases();
 }
 
-int main()
+// Family names match the `<family>_tests.cpp` sources: CMake registers one CTest test per family.
+int main(int argc, char** argv)
 {
     return articulus_test::run_tests("articulus core tests",
         {
-            { "spatial", &articulus_test::scalar_spatial::run },
-            { "model", &articulus_test::scalar_model::run },
-            { "RNEA", &articulus_test::scalar_rnea::run },
-            { "kinematics", &articulus_test::scalar_kinematics::run },
-            { "Jacobians", &articulus_test::scalar_jacobian::run },
-            { "center of mass", &articulus_test::scalar_center_of_mass::run },
-            { "mimic joints", &articulus_test::scalar_mimic::run },
-            { "ABA", &articulus_test::scalar_aba::run },
-            { "CRBA", &articulus_test::scalar_crba::run },
-            { "configuration", &articulus_test::scalar_configuration::run },
-            { "error and input validation", &articulus_test::scalar_errors::run },
-            { "algorithm calls do not allocate", &articulus_test::scalar_allocations::run },
-        });
+            { "math", &articulus_test::scalar_math::cases },
+            { "lie", &articulus_test::scalar_lie::cases },
+            { "model", &articulus_test::scalar_model::cases },
+            { "configuration", &articulus_test::scalar_configuration::cases },
+            { "kinematics", &articulus_test::scalar_kinematics::cases },
+            { "jacobian", &articulus_test::scalar_jacobian::cases },
+            { "center_of_mass", &articulus_test::scalar_center_of_mass::cases },
+            { "rnea", &articulus_test::scalar_rnea::cases },
+            { "aba", &articulus_test::scalar_aba::cases },
+            { "crba", &articulus_test::scalar_crba::cases },
+            { "derivatives", &articulus_test::scalar_derivatives::cases },
+            { "jvp", &articulus_test::scalar_jvp::cases },
+            { "vjp", &articulus_test::scalar_vjp::cases },
+            { "mimic", &articulus_test::scalar_mimic::cases },
+            { "allocation", &articulus_test::scalar_allocations::cases },
+            { "error", &articulus_test::scalar_errors::cases },
+        },
+        argc, argv);
 }

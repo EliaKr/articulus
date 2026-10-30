@@ -13,6 +13,7 @@
 
 #include "../support/assertions.hpp"
 #include "../support/random_tree_model.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::scalar_mimic
 {
@@ -949,16 +950,19 @@ namespace articulus_test::scalar_mimic
         expect(single.nq() == 3, "cast keeps public dimensions");
     }
 
-    void run()
+    TestCases cases()
     {
-        test_dimensions_and_resolution();
-        test_kinematics_match_unconstrained();
-        test_rnea_is_projected_full_rnea();
-        test_jacobians_are_reduced();
-        test_aba_and_minv_match_reduced_dynamics();
-        test_complex_clusters();
-        test_random_trees();
-        test_cast_keeps_mimics();
+        return {
+            { "dimensions_and_resolution", [] { test_dimensions_and_resolution(); } },
+            { "kinematics_match_unconstrained", [] { test_kinematics_match_unconstrained(); } },
+            { "rnea_is_projected_full_rnea", [] { test_rnea_is_projected_full_rnea(); } },
+            { "jacobians_are_reduced", [] { test_jacobians_are_reduced(); } },
+            { "aba_and_minv_match_reduced_dynamics",
+                [] { test_aba_and_minv_match_reduced_dynamics(); } },
+            { "complex_clusters", [] { test_complex_clusters(); } },
+            { "random_trees", [] { test_random_trees(); } },
+            { "cast_keeps_mimics", [] { test_cast_keeps_mimics(); } },
+        };
     }
 
 } // namespace articulus_test::scalar_mimic

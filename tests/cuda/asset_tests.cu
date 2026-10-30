@@ -17,6 +17,7 @@
 #include "../support/assertions.hpp"
 #include "../support/batched_external_forces.hpp"
 #include "../support/robot_assets.hpp"
+#include "../support/test_runner.hpp"
 
 namespace
 {
@@ -278,10 +279,13 @@ namespace
 
 } // namespace
 
-void run_cuda_asset_tests()
+articulus_test::TestCases cuda_asset_cases()
 {
+    articulus_test::TestCases cases;
     for (const auto& asset : articulus_test::robot_assets::representative_assets) {
-        test_asset<float>(asset);
-        test_asset<double>(asset);
+        const std::string name(asset.name);
+        cases.push_back({ "asset<float>[" + name + "]", [asset] { test_asset<float>(asset); } });
+        cases.push_back({ "asset<double>[" + name + "]", [asset] { test_asset<double>(asset); } });
     }
+    return cases;
 }

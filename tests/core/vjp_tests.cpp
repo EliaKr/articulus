@@ -1,0 +1,330 @@
+#include <articulus/articulus.hpp>
+
+#include <articulus/algorithm/aba_derivatives.hpp>
+#include <articulus/algorithm/aba_jvp.hpp>
+#include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/crba_derivatives.hpp>
+#include <articulus/algorithm/crba_jvp.hpp>
+#include <articulus/algorithm/crba_mvp.hpp>
+#include <articulus/algorithm/crba_vjp.hpp>
+#include <articulus/algorithm/rnea_derivatives.hpp>
+#include <articulus/algorithm/rnea_jvp.hpp>
+#include <articulus/algorithm/rnea_vjp.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <functional>
+#include <iostream>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "../support/assertions.hpp"
+#include "../support/random_scalar_models.hpp"
+#include "../support/test_runner.hpp"
+
+namespace articulus_test::scalar_vjp
+{
+
+    // rnea_vjp() must agree with two independent oracles: the dense
+    // rnea_derivatives()+crba() Jacobians contracted with tau_bar (an exact,
+    // not approximate, equality -- q_bar = dtau_dq^T . tau_bar, v_bar =
+    // dtau_dv^T . tau_bar, a_bar = M . tau_bar), and the adjoint
+    // dot-product identity against the independent forward-mode rnea_jvp():
+    // tau_bar . dtau = q_bar . dq + v_bar . dv + a_bar . da for every
+    // tangent direction, which holds to floating-point precision (stronger
+    // than a finite-difference check).
+    void test_rnea_vjp()
+    {
+        using T = double;
+        Random random(0x2d6f91c8ULL);
+
+        const auto check = [&](const articulus::Model<T>& model) {
+            const int nv = model.nv();
+            const int nq = model.nq();
+            std::vector<T> q(static_cast<std::size_t>(nq));
+            articulus::random_configuration(model, random.generator, q.data());
+            std::vector<T> v(static_cast<std::size_t>(nv));
+            std::vector<T> a(static_cast<std::size_t>(nv));
+            std::vector<T> tau_bar(static_cast<std::size_t>(nv));
+            for (auto* values : { &v, &a, &tau_bar }) {
+                for (auto& value : *values) {
+                    value = random.uniform(-1.0, 1.0);
+                }
+            }
+
+            articulus::Workspace<T> workspace(model);
+            articulus::VjpWorkspace<T> vjp(model);
+            std::vector<T> tau(static_cast<std::size_t>(nv));
+            std::vector<T> q_bar(static_cast<std::size_t>(nv));
+            std::vector<T> v_bar(static_cast<std::size_t>(nv));
+            std::vector<T> a_bar(static_cast<std::size_t>(nv));
+            articulus::rnea_vjp(model, workspace, vjp, q.data(), v.data(), a.data(), tau_bar.data(),
+                tau.data(), q_bar.data(), v_bar.data(), a_bar.data());
+
+            std::vector<T> tau_reference(static_cast<std::size_t>(nv));
+            articulus::rnea(model, workspace, q.data(), v.data(), a.data(), tau_reference.data());
+            for (int row = 0; row < nv; ++row) {
+                expect_near(tau[static_cast<std::size_t>(row)],
+                    tau_reference[static_cast<std::size_t>(row)], T(1e-12), "rnea_vjp primal tau");
+            }
+
+            articulus::DerivativeWorkspace<T> derivatives(model);
+            std::vector<T> dtau_dq(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
+            std::vector<T> dtau_dv(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
+            articulus::rnea_derivatives(model, workspace, derivatives, q.data(), v.data(), a.data(),
+                dtau_dq.data(), dtau_dv.data());
+            std::vector<T> M(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
+            articulus::crba(model, workspace, q.data(), M.data());
+            for (int col = 0; col < nv; ++col) {
+                T expected_q { }, expected_v { }, expected_a { };
+                for (int row = 0; row < nv; ++row) {
+                    const std::size_t index
+                        = static_cast<std::size_t>(row) * static_cast<std::size_t>(nv)
+                        + static_cast<std::size_t>(col);
+                    expected_q += dtau_dq[index] * tau_bar[static_cast<std::size_t>(row)];
+                    expected_v += dtau_dv[index] * tau_bar[static_cast<std::size_t>(row)];
+                    expected_a += M[index] * tau_bar[static_cast<std::size_t>(row)];
+                }
+                const std::size_t c = static_cast<std::size_t>(col);
+                expect_near(q_bar[c], expected_q, T(1e-8), "rnea_vjp q_bar vs dense Jacobian^T");
+                expect_near(v_bar[c], expected_v, T(1e-8), "rnea_vjp v_bar vs dense Jacobian^T");
+                expect_near(a_bar[c], expected_a, T(1e-8), "rnea_vjp a_bar vs mass matrix");
+            }
+
+            articulus::JvpWorkspace<T> jvp(model);
+            std::vector<T> dq(static_cast<std::size_t>(nv));
+            std::vector<T> dv(static_cast<std::size_t>(nv));
+            std::vector<T> da(static_cast<std::size_t>(nv));
+            for (auto* values : { &dq, &dv, &da }) {
+                for (auto& value : *values) {
+                    value = random.uniform(-1.0, 1.0);
+                }
+            }
+            std::vector<T> tau2(static_cast<std::size_t>(nv));
+            std::vector<T> dtau(static_cast<std::size_t>(nv));
+            articulus::rnea_jvp(model, workspace, jvp, q.data(), v.data(), a.data(), dq.data(),
+                dv.data(), da.data(), tau2.data(), dtau.data());
+            T lhs { }, rhs { };
+            for (int i = 0; i < nv; ++i) {
+                const std::size_t idx = static_cast<std::size_t>(i);
+                lhs += tau_bar[idx] * dtau[idx];
+                rhs += q_bar[idx] * dq[idx] + v_bar[idx] * dv[idx] + a_bar[idx] * da[idx];
+            }
+            expect_near(lhs, rhs, T(1e-8), "rnea_vjp/rnea_jvp adjoint dot-product identity");
+        };
+
+        check(make_scalar_chain());
+        check(make_jvp_test_model());
+    }
+
+    // aba_vjp() must agree with two independent oracles, mirroring
+    // test_aba_jvp(): the dense aba_derivatives() Jacobians contracted with
+    // a_bar, and the adjoint dot-product identity against the independent
+    // forward-mode aba_jvp(): a_bar . da = tau_bar . dtau + q_bar . dq +
+    // v_bar . dv for every tangent direction. Both the mimic and non-mimic
+    // cluster paths are checked (unlike aba_jvp's own test, aba_vjp needs no
+    // separate "no_mimic" case solely for a model aba_jvp would reject --
+    // mimic support here reuses aba_jvp's existing cluster recursion).
+    void test_aba_vjp()
+    {
+        using T = double;
+        Random random(0x3a7c4e19ULL);
+
+        const auto check = [&](const articulus::Model<T>& model) {
+            const int nv = model.nv();
+            const int nq = model.nq();
+            std::vector<T> q(static_cast<std::size_t>(nq));
+            articulus::random_configuration(model, random.generator, q.data());
+            std::vector<T> v(static_cast<std::size_t>(nv));
+            std::vector<T> tau(static_cast<std::size_t>(nv));
+            std::vector<T> a_bar(static_cast<std::size_t>(nv));
+            for (auto* values : { &v, &tau, &a_bar }) {
+                for (auto& value : *values) {
+                    value = random.uniform(-1.0, 1.0);
+                }
+            }
+
+            articulus::Workspace<T> workspace(model);
+            articulus::VjpWorkspace<T> vjp(model);
+            std::vector<T> a(static_cast<std::size_t>(nv));
+            std::vector<T> tau_bar(static_cast<std::size_t>(nv));
+            std::vector<T> q_bar(static_cast<std::size_t>(nv));
+            std::vector<T> v_bar(static_cast<std::size_t>(nv));
+            articulus::aba_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(), a_bar.data(),
+                a.data(), tau_bar.data(), q_bar.data(), v_bar.data());
+
+            std::vector<T> a_reference(static_cast<std::size_t>(nv));
+            articulus::aba(model, workspace, q.data(), v.data(), tau.data(), a_reference.data());
+            for (int row = 0; row < nv; ++row) {
+                expect_near(a[static_cast<std::size_t>(row)],
+                    a_reference[static_cast<std::size_t>(row)], T(1e-12), "aba_vjp primal a");
+            }
+
+            articulus::DerivativeWorkspace<T> derivatives(model);
+            std::vector<T> ddq_dq(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
+            std::vector<T> ddq_dv(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
+            std::vector<T> ddq_dtau(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
+            articulus::aba_derivatives(model, workspace, derivatives, q.data(), v.data(),
+                tau.data(), ddq_dq.data(), ddq_dv.data(), ddq_dtau.data());
+            for (int col = 0; col < nv; ++col) {
+                T expected_q { }, expected_v { }, expected_tau { };
+                for (int row = 0; row < nv; ++row) {
+                    const std::size_t index
+                        = static_cast<std::size_t>(row) * static_cast<std::size_t>(nv)
+                        + static_cast<std::size_t>(col);
+                    expected_q += ddq_dq[index] * a_bar[static_cast<std::size_t>(row)];
+                    expected_v += ddq_dv[index] * a_bar[static_cast<std::size_t>(row)];
+                    expected_tau += ddq_dtau[index] * a_bar[static_cast<std::size_t>(row)];
+                }
+                const std::size_t c = static_cast<std::size_t>(col);
+                expect_near(q_bar[c], expected_q, T(1e-7), "aba_vjp q_bar vs dense Jacobian^T");
+                expect_near(v_bar[c], expected_v, T(1e-7), "aba_vjp v_bar vs dense Jacobian^T");
+                expect_near(tau_bar[c], expected_tau, T(1e-7), "aba_vjp tau_bar vs dense Minv^T");
+            }
+
+            articulus::JvpWorkspace<T> jvp(model);
+            std::vector<T> dq(static_cast<std::size_t>(nv));
+            std::vector<T> dv(static_cast<std::size_t>(nv));
+            std::vector<T> dtau(static_cast<std::size_t>(nv));
+            for (auto* values : { &dq, &dv, &dtau }) {
+                for (auto& value : *values) {
+                    value = random.uniform(-1.0, 1.0);
+                }
+            }
+            std::vector<T> a2(static_cast<std::size_t>(nv));
+            std::vector<T> da(static_cast<std::size_t>(nv));
+            articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(), dq.data(),
+                dv.data(), dtau.data(), a2.data(), da.data());
+            T lhs { }, rhs { };
+            for (int i = 0; i < nv; ++i) {
+                const std::size_t idx = static_cast<std::size_t>(i);
+                lhs += a_bar[idx] * da[idx];
+                rhs += tau_bar[idx] * dtau[idx] + q_bar[idx] * dq[idx] + v_bar[idx] * dv[idx];
+            }
+            expect_near(lhs, rhs, T(1e-7), "aba_vjp/aba_jvp adjoint dot-product identity");
+        };
+
+        check(make_scalar_chain());
+        check(make_jvp_test_model_no_mimic());
+        check(make_jvp_test_model());
+    }
+
+    // crba_mvp_vjp/crba_vjp must agree with the adjoint dot-product identity against a
+    // central finite difference of crba_mvp()/crba_jvp() themselves (the only oracle
+    // available: no other function in this library differentiates M(q) with respect to
+    // q, so there is no independent dense reference to contract against), plus their
+    // own primal output matching crba_mvp()/crba_jvp() exactly.
+    void test_crba_vjp()
+    {
+        using T = double;
+        Random random(0x6c1f0a9dULL);
+
+        const auto check = [&](const articulus::Model<T>& model) {
+            const int nv = model.nv();
+            const int nq = model.nq();
+            std::vector<T> q(static_cast<std::size_t>(nq));
+            articulus::random_configuration(model, random.generator, q.data());
+            std::vector<T> x(static_cast<std::size_t>(nv));
+            std::vector<T> y_bar(static_cast<std::size_t>(nv));
+            std::vector<T> dq(static_cast<std::size_t>(nv));
+            std::vector<T> dx(static_cast<std::size_t>(nv));
+            for (auto* values : { &x, &y_bar, &dq, &dx }) {
+                for (auto& value : *values) {
+                    value = random.uniform(-1.0, 1.0);
+                }
+            }
+
+            articulus::Workspace<T> workspace(model);
+            articulus::VjpWorkspace<T> vjp(model);
+            articulus::JvpWorkspace<T> jvpws(model);
+            const T epsilon = articulus::math::constants<T>::finite_difference_step;
+            std::vector<T> q_plus(static_cast<std::size_t>(nq));
+            std::vector<T> q_minus(static_cast<std::size_t>(nq));
+            articulus::integrate(model, q.data(), dq.data(), epsilon, q_plus.data());
+            articulus::integrate(model, q.data(), dq.data(), -epsilon, q_minus.data());
+            std::vector<T> x_plus(static_cast<std::size_t>(nv));
+            std::vector<T> x_minus(static_cast<std::size_t>(nv));
+            for (int i = 0; i < nv; ++i) {
+                const std::size_t idx = static_cast<std::size_t>(i);
+                x_plus[idx] = x[idx] + epsilon * dx[idx];
+                x_minus[idx] = x[idx] - epsilon * dx[idx];
+            }
+
+            // crba_mvp_vjp vs finite difference of crba_mvp.
+            std::vector<T> y(static_cast<std::size_t>(nv));
+            std::vector<T> q_bar(static_cast<std::size_t>(nv));
+            std::vector<T> x_bar(static_cast<std::size_t>(nv));
+            articulus::crba_mvp_vjp(model, workspace, vjp, q.data(), x.data(), y_bar.data(),
+                y.data(), q_bar.data(), x_bar.data());
+
+            std::vector<T> y_direct(static_cast<std::size_t>(nv));
+            articulus::crba_mvp(model, workspace, jvpws, q.data(), x.data(), y_direct.data());
+            for (int i = 0; i < nv; ++i) {
+                expect_near(y[static_cast<std::size_t>(i)], y_direct[static_cast<std::size_t>(i)],
+                    T(1e-9), "crba_mvp_vjp primal y vs crba_mvp");
+            }
+
+            std::vector<T> y_plus(static_cast<std::size_t>(nv));
+            std::vector<T> y_minus(static_cast<std::size_t>(nv));
+            articulus::crba_mvp(
+                model, workspace, jvpws, q_plus.data(), x_plus.data(), y_plus.data());
+            articulus::crba_mvp(
+                model, workspace, jvpws, q_minus.data(), x_minus.data(), y_minus.data());
+            T lhs { }, rhs { };
+            for (int i = 0; i < nv; ++i) {
+                const std::size_t idx = static_cast<std::size_t>(i);
+                const T dy = (y_plus[idx] - y_minus[idx]) / (T(2) * epsilon);
+                lhs += y_bar[idx] * dy;
+                rhs += q_bar[idx] * dq[idx] + x_bar[idx] * dx[idx];
+            }
+            expect_near(lhs, rhs, T(2e-4), "crba_mvp_vjp adjoint dot-product identity");
+
+            // crba_vjp vs finite difference of crba_jvp.
+            std::vector<T> z(static_cast<std::size_t>(nv));
+            std::vector<T> qz_bar(static_cast<std::size_t>(nv));
+            std::vector<T> xz_bar(static_cast<std::size_t>(nv));
+            articulus::crba_vjp(model, workspace, vjp, q.data(), x.data(), y_bar.data(), z.data(),
+                qz_bar.data(), xz_bar.data());
+
+            std::vector<T> z_direct(static_cast<std::size_t>(nv));
+            articulus::crba_jvp(model, workspace, jvpws, q.data(), x.data(), z_direct.data());
+            for (int i = 0; i < nv; ++i) {
+                expect_near(z[static_cast<std::size_t>(i)], z_direct[static_cast<std::size_t>(i)],
+                    T(1e-9), "crba_vjp primal z vs crba_jvp");
+            }
+
+            std::vector<T> z_plus(static_cast<std::size_t>(nv));
+            std::vector<T> z_minus(static_cast<std::size_t>(nv));
+            articulus::crba_jvp(
+                model, workspace, jvpws, q_plus.data(), x_plus.data(), z_plus.data());
+            articulus::crba_jvp(
+                model, workspace, jvpws, q_minus.data(), x_minus.data(), z_minus.data());
+            T lhs2 { }, rhs2 { };
+            for (int i = 0; i < nv; ++i) {
+                const std::size_t idx = static_cast<std::size_t>(i);
+                const T dz = (z_plus[idx] - z_minus[idx]) / (T(2) * epsilon);
+                lhs2 += y_bar[idx] * dz;
+                rhs2 += qz_bar[idx] * dq[idx] + xz_bar[idx] * dx[idx];
+            }
+            expect_near(lhs2, rhs2, T(2e-4), "crba_vjp adjoint dot-product identity");
+        };
+
+        check(make_scalar_chain());
+        check(make_jvp_test_model());
+    }
+
+    TestCases cases()
+    {
+        return {
+            { "rnea_vjp", [] { test_rnea_vjp(); } },
+            { "aba_vjp", [] { test_aba_vjp(); } },
+            { "crba_vjp", [] { test_crba_vjp(); } },
+        };
+    }
+
+} // namespace articulus_test::scalar_vjp

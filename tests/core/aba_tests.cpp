@@ -1,14 +1,32 @@
+#include <articulus/algorithm/aba_derivatives.hpp>
+#include <articulus/algorithm/aba_jvp.hpp>
+#include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/crba_derivatives.hpp>
+#include <articulus/algorithm/crba_jvp.hpp>
+#include <articulus/algorithm/crba_mvp.hpp>
+#include <articulus/algorithm/crba_vjp.hpp>
+#include <articulus/algorithm/rnea_derivatives.hpp>
+#include <articulus/algorithm/rnea_jvp.hpp>
+#include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/articulus.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
 #include <limits>
 #include <numeric>
 #include <random>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/random_scalar_models.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::scalar_aba
 {
@@ -384,18 +402,62 @@ namespace articulus_test::scalar_aba
             "finger tolerance should be far below the trunk tolerance");
     }
 
-    void run()
+    // A joint-space inertia that is not positive (a massless body on a revolute
+    // joint) must be reported like ABA does: the call throws and every output is
+    // NaN, never stale or partly written. crba_derivatives() has no
+    // acceleration output, so the failure handler must not touch one.
+    void test_inverse_failure_policy()
     {
-        test_velocities_accelerations_and_aba();
-        test_aba_positive_definite_edge_cases();
-        test_aba_failure_poisons_output<float>();
-        test_aba_failure_poisons_output<double>();
-        test_aba_light_links<float>();
-        test_aba_light_links<double>();
-        test_aba_singular_collinear_joints<float>();
-        test_aba_singular_collinear_joints<double>();
-        test_aba_tolerance_is_local_to_subtree<float>();
-        test_aba_tolerance_is_local_to_subtree<double>();
+        using T = double;
+        articulus::Model<T> model;
+        model.add_root();
+        model.add_body("massless", 0, articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.1), T(0), T(0) } },
+            articulus::SpatialInertia<T> { });
+        articulus::Workspace<T> workspace(model);
+        articulus::DerivativeWorkspace<T> derivatives(model);
+        const T q[] = { T(0.3) };
+        const T v[] = { T(0) };
+        const T tau[] = { T(0) };
+
+        T minv[] = { T(7) };
+        expect_throws([&] { articulus::crba_derivatives(model, workspace, q, minv); },
+            "Minv accepted a non-positive joint-space inertia");
+        expect(std::isnan(minv[0]), "Minv left a stale value after failing");
+
+        T ddq_dq[] = { T(7) }, ddq_dv[] = { T(7) }, ddq_dtau[] = { T(7) }, a[] = { T(7) };
+        expect_throws(
+            [&] {
+                articulus::aba_derivatives(
+                    model, workspace, derivatives, q, v, tau, ddq_dq, ddq_dv, ddq_dtau, a);
+            },
+            "ABA derivatives accepted a non-positive joint-space inertia");
+        expect(std::isnan(ddq_dq[0]) && std::isnan(ddq_dv[0]) && std::isnan(ddq_dtau[0])
+                && std::isnan(a[0]),
+            "ABA derivatives left a stale value after failing");
+    }
+
+    TestCases cases()
+    {
+        return {
+            { "velocities_accelerations_and_aba", [] { test_velocities_accelerations_and_aba(); } },
+            { "aba_positive_definite_edge_cases", [] { test_aba_positive_definite_edge_cases(); } },
+            { "aba_failure_poisons_output<float>",
+                [] { test_aba_failure_poisons_output<float>(); } },
+            { "aba_failure_poisons_output<double>",
+                [] { test_aba_failure_poisons_output<double>(); } },
+            { "aba_light_links<float>", [] { test_aba_light_links<float>(); } },
+            { "aba_light_links<double>", [] { test_aba_light_links<double>(); } },
+            { "aba_singular_collinear_joints<float>",
+                [] { test_aba_singular_collinear_joints<float>(); } },
+            { "aba_singular_collinear_joints<double>",
+                [] { test_aba_singular_collinear_joints<double>(); } },
+            { "aba_tolerance_is_local_to_subtree<float>",
+                [] { test_aba_tolerance_is_local_to_subtree<float>(); } },
+            { "aba_tolerance_is_local_to_subtree<double>",
+                [] { test_aba_tolerance_is_local_to_subtree<double>(); } },
+            { "inverse_failure_policy", [] { test_inverse_failure_policy(); } },
+        };
     }
 
 } // namespace articulus_test::scalar_aba

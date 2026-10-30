@@ -120,18 +120,20 @@ namespace articulus_test::structural_simd
             "state built for a different model accepted");
     }
 
-    void run()
+    TestCases cases()
     {
-        test_sizes();
-        test_null_storage();
-        test_mismatched_workspace_and_state();
+        return {
+            { "sizes", [] { test_sizes(); } },
+            { "null_storage", [] { test_null_storage(); } },
+            { "mismatched_workspace_and_state", [] { test_mismatched_workspace_and_state(); } },
+        };
     }
 
 } // namespace articulus_test::structural_simd
 
-int main()
+int main(int argc, char** argv)
 {
     std::cout << "runtime validation macro: " << ARTICULUS_ENABLE_RUNTIME_VALIDATION << '\n';
     return articulus_test::run_tests("articulus structural tests (SIMD)",
-        { { "SIMD batch construction", &articulus_test::structural_simd::run } });
+        { { "simd", &articulus_test::structural_simd::cases } }, argc, argv);
 }

@@ -10,33 +10,12 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/models.hpp"
+#include "../support/test_runner.hpp"
 using articulus_test::expect_near;
 
 namespace
 {
-
-    template <class T> articulus::Model<T> make_test_model()
-    {
-        articulus::Model<T> model;
-        model.add_root();
-        const auto inertia
-            = articulus::SpatialInertia<T>::from_com(T(2.0), { T(0.1), T(-0.05), T(0.2) },
-                articulus::Mat3<T> {
-                    T(0.8), T(0.02), T(0.01), T(0.02), T(0.9), T(0.03), T(0.01), T(0.03), T(1.1) });
-        const int hinge = model.add_body("hinge", 0,
-            articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
-            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.3), T(0), T(0.1) } }, inertia);
-        const int ball = model.add_body("ball", hinge, articulus::JointModel<T>::so3(),
-            articulus::SE3<T> {
-                articulus::SO3<T>::exp({ T(0.1), T(-0.2), T(0.05) }), { T(0.4), T(0.1), T(0) } },
-            inertia);
-        model.add_body("free", ball, articulus::JointModel<T>::se3(),
-            articulus::SE3<T> {
-                articulus::SO3<T>::exp({ T(-0.15), T(0.1), T(0.2) }), { T(0.2), T(-0.1), T(0.3) } },
-            inertia);
-        model.set_gravity({ T(0.7), T(-1.1), T(-9.2) });
-        return model;
-    }
 
 } // namespace
 
@@ -49,7 +28,7 @@ namespace
 // a partial trailing block.
 template <class T> void test_cuda_crba_matches_scalar()
 {
-    const articulus::Model<T> model = make_test_model<T>();
+    const articulus::Model<T> model = articulus_test::models::hinge_ball_free_chain<T>();
     constexpr int batch_size = 37;
     const int nq = model.nq();
     const int nv = model.nv();
@@ -108,8 +87,10 @@ template <class T> void test_cuda_crba_matches_scalar()
     }
 }
 
-void run_cuda_crba_tests()
+articulus_test::TestCases cuda_crba_cases()
 {
-    test_cuda_crba_matches_scalar<float>();
-    test_cuda_crba_matches_scalar<double>();
+    return {
+        { "crba_matches_scalar<float>", [] { test_cuda_crba_matches_scalar<float>(); } },
+        { "crba_matches_scalar<double>", [] { test_cuda_crba_matches_scalar<double>(); } },
+    };
 }

@@ -1,0 +1,247 @@
+#include <articulus/articulus.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <functional>
+#include <iostream>
+#include <limits>
+#include <numeric>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "../support/assertions.hpp"
+#include "../support/principal_axis_model.hpp"
+#include "../support/random_scalar_models.hpp"
+#include "../support/small_rotation_case.hpp"
+#include "../support/test_runner.hpp"
+
+namespace articulus_test::scalar_math
+{
+
+    void test_math_constants()
+    {
+        using namespace articulus::math;
+        expect_near(constants<double>::pi, std::acos(-1.0), 0.0, "double pi constant");
+        expect_near(
+            constants<float>::pi, static_cast<float>(std::acos(-1.0F)), 0.0F, "float pi constant");
+        expect(constants<float>::epsilon > constants<double>::epsilon,
+            "type-dependent machine epsilon");
+        expect(constants<float>::finite_difference_step > constants<double>::finite_difference_step,
+            "type-dependent finite-difference step");
+        expect(constants<float>::small_angle_squared > constants<double>::small_angle_squared,
+            "type-dependent small-angle threshold");
+    }
+
+    void test_spatial_math()
+    {
+        using T = double;
+        const articulus::Vec3<T> a { 1.0, 2.0, 3.0 };
+        const articulus::Vec3<T> b { -2.0, 1.0, 4.0 };
+        const auto c = a.cross(b);
+        expect_near(c.x, 5.0, 1e-12, "Vec3 cross x");
+        expect_near(c.y, -10.0, 1e-12, "Vec3 cross y");
+        expect_near(c.z, 5.0, 1e-12, "Vec3 cross z");
+
+        const auto R = articulus::SO3<T>::exp({ 0.2, -0.1, 0.3 });
+        const auto recovered = R.log();
+        expect_near(recovered.x, 0.2, 1e-10, "SO3 log x");
+        expect_near(recovered.y, -0.1, 1e-10, "SO3 log y");
+        expect_near(recovered.z, 0.3, 1e-10, "SO3 log z");
+
+        const articulus::SE3<T> pose { R, { 1.0, 2.0, -0.5 } };
+        const auto pose_recovered = articulus::SE3<T>::exp(pose.log());
+        const auto error = pose_recovered.inverse() * pose;
+        expect_near(error.translation.norm(), 0.0, 1e-10, "SE3 exp/log translation");
+        expect_near(error.rotation.log().norm(), 0.0, 1e-10, "SE3 exp/log rotation");
+
+        const auto point = pose.act({ 0.5, -1.0, 2.0 });
+        const auto point_recovered = pose.inverse().act(point);
+        expect_near((point_recovered - articulus::Vec3<T> { 0.5, -1.0, 2.0 }).norm(), 0.0, 1e-10,
+            "SE3 inverse");
+
+        const articulus::SpatialTransform<T> transform
+            = articulus::SpatialTransform<T>::from_pose(pose);
+        const articulus::SpatialForce<T> child_force { { 0.7, -0.4, 0.2 }, { -1.0, 0.5, 0.3 } };
+        const auto parent_force = transform.apply_force_to_parent(child_force);
+        const auto expected_force = pose.rotation.matrix() * child_force.force;
+        const auto expected_torque
+            = pose.rotation.matrix() * child_force.torque + pose.translation.cross(expected_force);
+        expect_near((parent_force.force - expected_force).norm(), 0.0, 1e-12,
+            "Spatial force transform force");
+        expect_near((parent_force.torque - expected_torque).norm(), 0.0, 1e-12,
+            "Spatial force transform torque");
+    }
+
+    // The ABA inertia kernels exploit symmetry. Check them against the general
+    // (unsymmetrized) formulas, and that their results are exactly symmetric.
+    template <class T> void check_symmetric_inertia_kernels(double tolerance)
+    {
+        std::mt19937_64 generator(2718);
+        std::uniform_real_distribution<double> unit(-1.0, 1.0);
+        const auto random_vec = [&](double scale) {
+            return articulus::Vec3<T> { static_cast<T>(scale * unit(generator)),
+                static_cast<T>(scale * unit(generator)), static_cast<T>(scale * unit(generator)) };
+        };
+        const auto expect_symmetric
+            = [](const articulus::SpatialMatrix6<T>& matrix, const char* message) {
+                  for (int row = 0; row < 6; ++row) {
+                      for (int column = row + 1; column < 6; ++column) {
+                          expect(matrix(row, column) == matrix(column, row), message);
+                      }
+                  }
+              };
+        for (int trial = 0; trial < 64; ++trial) {
+            const T scale = static_cast<T>(1.0 + 0.5 * unit(generator));
+            articulus::SpatialMatrix6<T> matrix = articulus::SpatialMatrix6<T>::from_inertia(
+                articulus::SpatialInertia<T>::from_com(scale, random_vec(0.3),
+                    { T(0.7) * scale, T(0.01), T(0.02), T(0.01), T(0.8) * scale, T(0.03), T(0.02),
+                        T(0.03), T(0.9) * scale }));
+            // Start from an exactly symmetric matrix and apply rank-one updates.
+            for (int row = 0; row < 6; ++row) {
+                for (int column = row + 1; column < 6; ++column) {
+                    matrix(column, row) = matrix(row, column);
+                }
+            }
+            for (int update = 0; update < 3; ++update) {
+                const articulus::SpatialForce<T> column { random_vec(1.0), random_vec(1.0) };
+                const T weight = static_cast<T>(-0.2 - 0.1 * std::abs(unit(generator)));
+                articulus::SpatialMatrix6<T> naive = matrix;
+                const T values[6] = { column.torque.x, column.torque.y, column.torque.z,
+                    column.force.x, column.force.y, column.force.z };
+                for (int row = 0; row < 6; ++row) {
+                    for (int index = 0; index < 6; ++index) {
+                        naive(row, index) -= values[row] * weight * values[index];
+                    }
+                }
+                matrix.subtract_rank_one(column, weight);
+                for (int row = 0; row < 6; ++row) {
+                    for (int index = 0; index < 6; ++index) {
+                        expect_near(matrix(row, index), naive(row, index),
+                            tolerance * (1.0 + std::abs(static_cast<double>(naive(row, index)))),
+                            "rank-one update matches the dense formula");
+                    }
+                }
+                expect_symmetric(matrix, "rank-one update keeps the matrix exactly symmetric");
+            }
+
+            const auto rotation = articulus::SO3<T>::exp(random_vec(2.0));
+            const articulus::SpatialTransform<T> transform { rotation.matrix(), random_vec(1.5) };
+            const auto fast = matrix.transform_symmetric_to_parent(transform);
+            const auto reference = matrix.transform_to_parent(transform);
+            for (int row = 0; row < 6; ++row) {
+                for (int index = 0; index < 6; ++index) {
+                    expect_near(fast(row, index), reference(row, index),
+                        tolerance * (1.0 + std::abs(static_cast<double>(reference(row, index)))),
+                        "symmetric transform matches the general X^T A X");
+                }
+            }
+            expect_symmetric(fast, "symmetric transform result is exactly symmetric");
+        }
+    }
+
+    void test_symmetric_inertia_kernels()
+    {
+        check_symmetric_inertia_kernels<double>(1e-12);
+        check_symmetric_inertia_kernels<float>(2e-4);
+    }
+
+    void test_vectors_and_matrices()
+    {
+        using T = double;
+        const articulus::Vec2<T> a2 { 1.0, -2.0 };
+        const articulus::Vec2<T> b2 { -3.0, 4.0 };
+        expect_vec2_near(a2 + b2, { -2.0, 2.0 }, 1e-14, "Vec2 addition");
+        expect_vec2_near(a2 - b2, { 4.0, -6.0 }, 1e-14, "Vec2 subtraction");
+        expect_near((a2 * 2.5).norm(), std::sqrt(31.25), 1e-14, "Vec2 scalar product");
+
+        Random random(0x2f5a4d7bULL);
+        for (int iteration = 0; iteration < 256; ++iteration) {
+            const articulus::Vec3<T> a = random.vector(-3.0, 3.0);
+            const articulus::Vec3<T> b = random.vector(-3.0, 3.0);
+            const articulus::Mat3<T> skew = articulus::Mat3<T>::skew(a);
+            expect_vec_near(skew * b, a.cross(b), 1e-13, "skew matrix cross product");
+            expect_near(a.dot(a.cross(b)), 0.0, 1e-13, "cross product orthogonality");
+            expect_near(b.dot(a.cross(b)), 0.0, 1e-13, "cross product orthogonality 2");
+            expect_vec_near(a.cross(b), -(b.cross(a)), 1e-13, "cross product antisymmetry");
+
+            const articulus::Mat3<T> left = random.rotation().matrix();
+            const articulus::Mat3<T> right = random.rotation().matrix();
+            expect_identity(left.transpose() * left, 1e-12);
+            expect_near(left.determinant(), 1.0, 1e-12, "rotation determinant");
+            expect_matrix_near(
+                left * articulus::Mat3<T>::identity(), left, 1e-13, "matrix identity product");
+            expect_matrix_near((left * right).transpose(), right.transpose() * left.transpose(),
+                1e-13, "matrix transpose product");
+        }
+
+        expect_vec_near(articulus::Vec3<T> { }.normalized(), { }, 0.0, "zero normalization");
+    }
+
+    void test_spatial_identities()
+    {
+        using T = double;
+        Random random(0x71d0f29aULL);
+        for (int iteration = 0; iteration < 512; ++iteration) {
+            const articulus::SE3<T> first { random.rotation(), random.vector(-2.0, 2.0) };
+            const articulus::SE3<T> second { random.rotation(), random.vector(-2.0, 2.0) };
+            const articulus::SpatialTransform<T> X1
+                = articulus::SpatialTransform<T>::from_pose(first);
+            const articulus::SpatialTransform<T> X2
+                = articulus::SpatialTransform<T>::from_pose(second);
+            const articulus::SpatialTransform<T> composed
+                = articulus::SpatialTransform<T>::from_pose(first * second);
+            const articulus::SpatialMotion<T> motion { random.vector(-2.0, 2.0),
+                random.vector(-2.0, 2.0) };
+            const articulus::SpatialForce<T> force { random.vector(-2.0, 2.0),
+                random.vector(-2.0, 2.0) };
+
+            expect_pose_near(X1.to_pose(), first, 1e-12, "spatial transform pose round trip");
+            expect_motion_near(articulus::SpatialTransform<T>::from_pose(first.inverse())
+                                   .apply_motion(X1.apply_motion(motion)),
+                motion, 2e-12, "spatial motion transform inverse");
+            expect_near(motion_force_dot(X1.apply_motion(motion), force),
+                motion_force_dot(motion, X1.apply_force_to_parent(force)), 2e-12,
+                "spatial motion/force duality");
+            expect_motion_near(composed.apply_motion(motion),
+                X2.apply_motion(X1.apply_motion(motion)), 2e-12, "spatial transform composition");
+
+            const articulus::SpatialMotion<T> other_motion { random.vector(-2.0, 2.0),
+                random.vector(-2.0, 2.0) };
+            expect_near(motion_force_dot(articulus::cross_motion(motion, other_motion), force),
+                -motion_force_dot(other_motion, articulus::cross_force(motion, force)), 2e-12,
+                "spatial cross duality");
+
+            const articulus::SpatialInertia<T> inertia
+                = articulus::SpatialInertia<T>::from_com(1.5, random.vector(-0.5, 0.5),
+                    articulus::Mat3<T> { 1.4, 0.1, -0.05, 0.1, 1.8, 0.08, -0.05, 0.08, 2.1 });
+            const articulus::SpatialMotion<T> acceleration { random.vector(-2.0, 2.0),
+                random.vector(-2.0, 2.0) };
+            expect_motion_near(
+                { inertia.mul(acceleration).torque, inertia.mul(acceleration).force },
+                { inertia.momentum(acceleration).torque, inertia.momentum(acceleration).force },
+                2e-12, "spatial inertia momentum equivalence");
+            const articulus::SpatialMotion<T> other_acceleration { random.vector(-2.0, 2.0),
+                random.vector(-2.0, 2.0) };
+            expect_near(motion_force_dot(acceleration, inertia.mul(other_acceleration)),
+                motion_force_dot(other_acceleration, inertia.mul(acceleration)), 2e-12,
+                "spatial inertia symmetry");
+        }
+    }
+
+    TestCases cases()
+    {
+        return {
+            { "math_constants", [] { test_math_constants(); } },
+            { "spatial_math", [] { test_spatial_math(); } },
+            { "symmetric_inertia_kernels", [] { test_symmetric_inertia_kernels(); } },
+            { "vectors_and_matrices", [] { test_vectors_and_matrices(); } },
+            { "spatial_identities", [] { test_spatial_identities(); } },
+        };
+    }
+
+} // namespace articulus_test::scalar_math

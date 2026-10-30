@@ -4,6 +4,7 @@
 // only translation unit in it that includes the header.
 #include "../support/allocation_counter.hpp"
 #include "../support/mixed_joint_model.hpp"
+#include "../support/test_runner.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -273,11 +274,20 @@ namespace articulus_test::simd_allocations
         check_calls_do_not_allocate<T>(64, 2 * width + 1);
     }
 
-    void run()
+    TestCases cases()
     {
-        allocation::require_probe_works();
-        check_thread_matrix<float>();
-        check_thread_matrix<double>();
+        return {
+            { "thread_matrix<float>",
+                [] {
+                    allocation::require_probe_works();
+                    check_thread_matrix<float>();
+                } },
+            { "thread_matrix<double>",
+                [] {
+                    allocation::require_probe_works();
+                    check_thread_matrix<double>();
+                } },
+        };
     }
 
 } // namespace articulus_test::simd_allocations

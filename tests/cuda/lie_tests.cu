@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/test_runner.hpp"
 using articulus_test::expect_near;
 
 template <class T> void test_cuda_se3_exp()
@@ -629,18 +630,20 @@ template <class T> void test_cuda_se2_gram_schmidt()
     }
 }
 
-void run_cuda_manifold_tests()
+articulus_test::TestCases cuda_lie_cases()
 {
-    test_cuda_se3_exp<float>();
-    test_cuda_se3_exp<double>();
-    test_cuda_se3_gram_schmidt<float>();
-    test_cuda_se3_gram_schmidt<double>();
-    test_cuda_so3_exp<float>();
-    test_cuda_so3_exp<double>();
-    test_cuda_so3_gram_schmidt<float>();
-    test_cuda_so3_gram_schmidt<double>();
-    test_cuda_se2_exp<float>();
-    test_cuda_se2_exp<double>();
-    test_cuda_se2_gram_schmidt<float>();
-    test_cuda_se2_gram_schmidt<double>();
+    return {
+        { "se3_exp<float>", [] { test_cuda_se3_exp<float>(); } },
+        { "se3_exp<double>", [] { test_cuda_se3_exp<double>(); } },
+        { "se3_gram_schmidt<float>", [] { test_cuda_se3_gram_schmidt<float>(); } },
+        { "se3_gram_schmidt<double>", [] { test_cuda_se3_gram_schmidt<double>(); } },
+        { "so3_exp<float>", [] { test_cuda_so3_exp<float>(); } },
+        { "so3_exp<double>", [] { test_cuda_so3_exp<double>(); } },
+        { "so3_gram_schmidt<float>", [] { test_cuda_so3_gram_schmidt<float>(); } },
+        { "so3_gram_schmidt<double>", [] { test_cuda_so3_gram_schmidt<double>(); } },
+        { "se2_exp<float>", [] { test_cuda_se2_exp<float>(); } },
+        { "se2_exp<double>", [] { test_cuda_se2_exp<double>(); } },
+        { "se2_gram_schmidt<float>", [] { test_cuda_se2_gram_schmidt<float>(); } },
+        { "se2_gram_schmidt<double>", [] { test_cuda_se2_gram_schmidt<double>(); } },
+    };
 }

@@ -15,96 +15,15 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/models.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::simd_aba
 {
 
-    template <class T> articulus::Model<T> make_test_model()
-    {
-        articulus::Model<T> model;
-        model.add_root();
-        articulus::JointInfo<T> bounded_revolute;
-        bounded_revolute.limits.has_position_limits = true;
-        bounded_revolute.limits.position_lower = T(-0.5);
-        bounded_revolute.limits.position_upper = T(0.75);
-        int parent = 0;
-        parent = model.add_body("revolute", parent,
-            articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }), articulus::SE3<T>::identity(),
-            articulus::SpatialInertia<T> { }, bounded_revolute);
-        parent = model.add_body("prismatic", parent,
-            articulus::JointModel<T>::prismatic({ T(1), T(0), T(0) }),
-            articulus::SE3<T>::identity());
-        parent = model.add_body("continuous", parent,
-            articulus::JointModel<T>::continuous_rotation({ T(0), T(1), T(0) }),
-            articulus::SE3<T>::identity());
-        parent = model.add_body(
-            "so2", parent, articulus::JointModel<T>::so2(), articulus::SE3<T>::identity());
-        parent = model.add_body(
-            "so3", parent, articulus::JointModel<T>::so3(), articulus::SE3<T>::identity());
-        parent = model.add_body(
-            "se2", parent, articulus::JointModel<T>::se2(), articulus::SE3<T>::identity());
-        const int se3 = model.add_body(
-            "se3", parent, articulus::JointModel<T>::se3(), articulus::SE3<T>::identity());
-        model.add_frame("root_marker", 0,
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.2))),
-                { T(0.2), T(-0.1), T(0.3) } });
-        model.add_frame("tool", se3,
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(T(-0.35))),
-                { T(-0.15), T(0.25), T(0.1) } });
-        return model;
-    }
-
-    template <class T> articulus::SpatialInertia<T> make_test_inertia(T scale)
-    {
-        return { T(1) * scale, { T(0.03), T(-0.02), T(0.04) },
-            { T(0.2) * scale, T(0), T(0), T(0), T(0.25) * scale, T(0), T(0), T(0),
-                T(0.3) * scale } };
-    }
-
-    template <class T> articulus::Model<T> make_free_floating_model()
-    {
-        articulus::Model<T> model;
-        const auto base_inertia
-            = articulus::SpatialInertia<T>::from_com(T(4.0), { T(0.08), T(-0.04), T(0.12) },
-                { T(0.7), T(0.01), T(0.02), T(0.01), T(0.8), T(0.03), T(0.02), T(0.03), T(0.9) });
-        const int base = model.add_free_floating_base("base", base_inertia);
-        model.add_body("hinge", base, articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
-            { articulus::SO3<T>::identity(), { T(0.35), T(0), T(0.15) } },
-            make_test_inertia<T>(T(1.2)));
-        model.set_gravity({ T(0.4), T(-0.7), T(-9.6) });
-        return model;
-    }
-
-    template <class T> articulus::Model<T> make_dynamics_model()
-    {
-        articulus::Model<T> model;
-        model.add_root();
-        int parent = 0;
-        parent = model.add_body("revolute", parent,
-            articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.1))),
-                { T(0.2), T(0.1), T(-0.05) } },
-            make_test_inertia<T>(T(1)));
-        parent = model.add_body("prismatic", parent,
-            articulus::JointModel<T>::prismatic({ T(1), T(1), T(0) }),
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(T(-0.15))),
-                { T(0.4), T(-0.1), T(0.2) } },
-            make_test_inertia<T>(T(1.2)));
-        parent = model.add_body("so3", parent, articulus::JointModel<T>::so3(),
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_z(T(0.2))),
-                { T(-0.1), T(0.3), T(0.15) } },
-            make_test_inertia<T>(T(0.8)));
-        model.add_body("se3", parent, articulus::JointModel<T>::se3(),
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(-0.25))),
-                { T(0.15), T(0.05), T(0.25) } },
-            make_test_inertia<T>(T(1.5)));
-        model.set_gravity({ T(0.4), T(-0.2), T(-9.7) });
-        return model;
-    }
-
     template <class T, int Width> void test_free_floating_base_batch()
     {
-        const articulus::Model<T> model = make_free_floating_model<T>();
+        const articulus::Model<T> model = models::floating_hinge<T>();
         constexpr int batch_size = Width + 1;
         const int nq = model.nq();
         const int nv = model.nv();
@@ -411,24 +330,63 @@ namespace articulus_test::simd_aba
         }
     }
 
-    void run()
+    TestCases cases()
     {
-        test_free_floating_base_batch<float, articulus::simd::native_width_v<float>>();
-        test_free_floating_base_batch<float, 1>();
-        test_aba_positive_definite_edge_cases<float, articulus::simd::native_width_v<float>>();
-        test_aba_positive_definite_edge_cases<float, 1>();
-        test_free_floating_base_batch<double, articulus::simd::native_width_v<double>>();
-        test_aba_positive_definite_edge_cases<double, articulus::simd::native_width_v<double>>();
-        test_aba_light_links<float, articulus::simd::native_width_v<float>>();
-        test_aba_light_links<float, 1>();
-        test_aba_light_links<double, articulus::simd::native_width_v<double>>();
-        test_aba_singular_collinear_joints<float, articulus::simd::native_width_v<float>>();
-        test_aba_singular_collinear_joints<float, 1>();
-        test_aba_singular_collinear_joints<double, articulus::simd::native_width_v<double>>();
-        test_aba_failure_is_per_robot<float, articulus::simd::native_width_v<float>>();
-        test_aba_failure_is_per_robot<float, 1>();
-        test_aba_failure_is_per_robot<double, articulus::simd::native_width_v<double>>();
-        test_aba_failure_is_per_robot<double, 1>();
+        return {
+            { "free_floating_base_batch<float, native>",
+                [] {
+                    test_free_floating_base_batch<float, articulus::simd::native_width_v<float>>();
+                } },
+            { "free_floating_base_batch<float, 1>",
+                [] { test_free_floating_base_batch<float, 1>(); } },
+            { "aba_positive_definite_edge_cases<float, native>",
+                [] {
+                    test_aba_positive_definite_edge_cases<float,
+                        articulus::simd::native_width_v<float>>();
+                } },
+            { "aba_positive_definite_edge_cases<float, 1>",
+                [] { test_aba_positive_definite_edge_cases<float, 1>(); } },
+            { "free_floating_base_batch<double, native>",
+                [] {
+                    test_free_floating_base_batch<double,
+                        articulus::simd::native_width_v<double>>();
+                } },
+            { "aba_positive_definite_edge_cases<double, native>",
+                [] {
+                    test_aba_positive_definite_edge_cases<double,
+                        articulus::simd::native_width_v<double>>();
+                } },
+            { "aba_light_links<float, native>",
+                [] { test_aba_light_links<float, articulus::simd::native_width_v<float>>(); } },
+            { "aba_light_links<float, 1>", [] { test_aba_light_links<float, 1>(); } },
+            { "aba_light_links<double, native>",
+                [] { test_aba_light_links<double, articulus::simd::native_width_v<double>>(); } },
+            { "aba_singular_collinear_joints<float, native>",
+                [] {
+                    test_aba_singular_collinear_joints<float,
+                        articulus::simd::native_width_v<float>>();
+                } },
+            { "aba_singular_collinear_joints<float, 1>",
+                [] { test_aba_singular_collinear_joints<float, 1>(); } },
+            { "aba_singular_collinear_joints<double, native>",
+                [] {
+                    test_aba_singular_collinear_joints<double,
+                        articulus::simd::native_width_v<double>>();
+                } },
+            { "aba_failure_is_per_robot<float, native>",
+                [] {
+                    test_aba_failure_is_per_robot<float, articulus::simd::native_width_v<float>>();
+                } },
+            { "aba_failure_is_per_robot<float, 1>",
+                [] { test_aba_failure_is_per_robot<float, 1>(); } },
+            { "aba_failure_is_per_robot<double, native>",
+                [] {
+                    test_aba_failure_is_per_robot<double,
+                        articulus::simd::native_width_v<double>>();
+                } },
+            { "aba_failure_is_per_robot<double, 1>",
+                [] { test_aba_failure_is_per_robot<double, 1>(); } },
+        };
     }
 
 } // namespace articulus_test::simd_aba

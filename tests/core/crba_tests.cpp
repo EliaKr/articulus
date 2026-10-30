@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::scalar_crba
 {
@@ -191,14 +192,17 @@ namespace articulus_test::scalar_crba
         }
     }
 
-    void run()
+    TestCases cases()
     {
-        test_crba_matches_rnea_and_is_symmetric();
-        test_crba_empty_model();
-        test_crba_branching_model<double>();
-        test_crba_branching_model<float>();
-        test_crba_packed_chain<double>();
-        test_crba_packed_chain<float>();
+        return {
+            { "crba_matches_rnea_and_is_symmetric",
+                [] { test_crba_matches_rnea_and_is_symmetric(); } },
+            { "crba_empty_model", [] { test_crba_empty_model(); } },
+            { "crba_branching_model<double>", [] { test_crba_branching_model<double>(); } },
+            { "crba_branching_model<float>", [] { test_crba_branching_model<float>(); } },
+            { "crba_packed_chain<double>", [] { test_crba_packed_chain<double>(); } },
+            { "crba_packed_chain<float>", [] { test_crba_packed_chain<float>(); } },
+        };
     }
 
 } // namespace articulus_test::scalar_crba

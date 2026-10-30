@@ -4,6 +4,7 @@
 // only translation unit in it that includes the header.
 #include "../support/allocation_counter.hpp"
 #include "../support/mixed_joint_model.hpp"
+#include "../support/test_runner.hpp"
 
 #include <cstddef>
 #include <random>
@@ -218,11 +219,20 @@ namespace articulus_test::scalar_allocations
         report.require_none("scalar algorithm calls");
     }
 
-    void run()
+    TestCases cases()
     {
-        allocation::require_probe_works();
-        check_scalar_calls_do_not_allocate<float>();
-        check_scalar_calls_do_not_allocate<double>();
+        return {
+            { "scalar_calls_do_not_allocate<float>",
+                [] {
+                    allocation::require_probe_works();
+                    check_scalar_calls_do_not_allocate<float>();
+                } },
+            { "scalar_calls_do_not_allocate<double>",
+                [] {
+                    allocation::require_probe_works();
+                    check_scalar_calls_do_not_allocate<double>();
+                } },
+        };
     }
 
 } // namespace articulus_test::scalar_allocations

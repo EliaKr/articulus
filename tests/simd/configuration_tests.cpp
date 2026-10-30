@@ -14,93 +14,12 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/models.hpp"
 #include "../support/small_rotation_case.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::simd_configuration
 {
-
-    template <class T> articulus::Model<T> make_test_model()
-    {
-        articulus::Model<T> model;
-        model.add_root();
-        articulus::JointInfo<T> bounded_revolute;
-        bounded_revolute.limits.has_position_limits = true;
-        bounded_revolute.limits.position_lower = T(-0.5);
-        bounded_revolute.limits.position_upper = T(0.75);
-        int parent = 0;
-        parent = model.add_body("revolute", parent,
-            articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }), articulus::SE3<T>::identity(),
-            articulus::SpatialInertia<T> { }, bounded_revolute);
-        parent = model.add_body("prismatic", parent,
-            articulus::JointModel<T>::prismatic({ T(1), T(0), T(0) }),
-            articulus::SE3<T>::identity());
-        parent = model.add_body("continuous", parent,
-            articulus::JointModel<T>::continuous_rotation({ T(0), T(1), T(0) }),
-            articulus::SE3<T>::identity());
-        parent = model.add_body(
-            "so2", parent, articulus::JointModel<T>::so2(), articulus::SE3<T>::identity());
-        parent = model.add_body(
-            "so3", parent, articulus::JointModel<T>::so3(), articulus::SE3<T>::identity());
-        parent = model.add_body(
-            "se2", parent, articulus::JointModel<T>::se2(), articulus::SE3<T>::identity());
-        const int se3 = model.add_body(
-            "se3", parent, articulus::JointModel<T>::se3(), articulus::SE3<T>::identity());
-        model.add_frame("root_marker", 0,
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.2))),
-                { T(0.2), T(-0.1), T(0.3) } });
-        model.add_frame("tool", se3,
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(T(-0.35))),
-                { T(-0.15), T(0.25), T(0.1) } });
-        return model;
-    }
-
-    template <class T> articulus::SpatialInertia<T> make_test_inertia(T scale)
-    {
-        return { T(1) * scale, { T(0.03), T(-0.02), T(0.04) },
-            { T(0.2) * scale, T(0), T(0), T(0), T(0.25) * scale, T(0), T(0), T(0),
-                T(0.3) * scale } };
-    }
-
-    template <class T> articulus::Model<T> make_free_floating_model()
-    {
-        articulus::Model<T> model;
-        const auto base_inertia
-            = articulus::SpatialInertia<T>::from_com(T(4.0), { T(0.08), T(-0.04), T(0.12) },
-                { T(0.7), T(0.01), T(0.02), T(0.01), T(0.8), T(0.03), T(0.02), T(0.03), T(0.9) });
-        const int base = model.add_free_floating_base("base", base_inertia);
-        model.add_body("hinge", base, articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
-            { articulus::SO3<T>::identity(), { T(0.35), T(0), T(0.15) } },
-            make_test_inertia<T>(T(1.2)));
-        model.set_gravity({ T(0.4), T(-0.7), T(-9.6) });
-        return model;
-    }
-
-    template <class T> articulus::Model<T> make_dynamics_model()
-    {
-        articulus::Model<T> model;
-        model.add_root();
-        int parent = 0;
-        parent = model.add_body("revolute", parent,
-            articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.1))),
-                { T(0.2), T(0.1), T(-0.05) } },
-            make_test_inertia<T>(T(1)));
-        parent = model.add_body("prismatic", parent,
-            articulus::JointModel<T>::prismatic({ T(1), T(1), T(0) }),
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(T(-0.15))),
-                { T(0.4), T(-0.1), T(0.2) } },
-            make_test_inertia<T>(T(1.2)));
-        parent = model.add_body("so3", parent, articulus::JointModel<T>::so3(),
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_z(T(0.2))),
-                { T(-0.1), T(0.3), T(0.15) } },
-            make_test_inertia<T>(T(0.8)));
-        model.add_body("se3", parent, articulus::JointModel<T>::se3(),
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(-0.25))),
-                { T(0.15), T(0.05), T(0.25) } },
-            make_test_inertia<T>(T(1.5)));
-        model.set_gravity({ T(0.4), T(-0.2), T(-9.7) });
-        return model;
-    }
 
     template <class T, int Width> void test_configuration_batch(const articulus::Model<T>& model)
     {
@@ -391,7 +310,7 @@ namespace articulus_test::simd_configuration
     // trailing partial pack, and the validity check must agree with the scalar one.
     template <class T, int Width> void test_random_configuration_matches_scalar_sequence()
     {
-        const articulus::Model<T> model = make_test_model<T>();
+        const articulus::Model<T> model = models::joint_family_chain<T>();
         const int nq = model.nq();
         for (const int batch_size : { 1, Width, Width + 1, 3 * Width + 2 }) {
             articulus::simd::Workspace<T, Width> workspace(model, batch_size, 1);
@@ -422,31 +341,78 @@ namespace articulus_test::simd_configuration
         }
     }
 
-    void run()
+    TestCases cases()
     {
-        const articulus::Model<float> model = make_test_model<float>();
-        test_configuration_batch<float, articulus::simd::native_width_v<float>>(model);
-        test_configuration_batch<float, 1>(model);
-        const articulus::Model<double> double_model = make_test_model<double>();
-        test_configuration_batch<double, articulus::simd::native_width_v<double>>(double_model);
-        test_small_rotation_difference_accuracy<float, articulus::simd::native_width_v<float>>();
-        test_small_rotation_difference_accuracy<float, 1>();
-        test_small_rotation_difference_accuracy<double, articulus::simd::native_width_v<double>>();
-        test_small_rotation_difference_accuracy<double, 1>();
-        test_packed_quaternion_exp_accuracy<float, articulus::simd::native_width_v<float>>();
-        test_packed_quaternion_exp_accuracy<double, articulus::simd::native_width_v<double>>();
-        test_packed_quaternion_exp_accuracy<float, 1>();
-        test_packed_quaternion_exp_accuracy<double, 1>();
-        test_integrate_matches_reference<float, articulus::simd::native_width_v<float>>();
-        test_integrate_matches_reference<float, 1>();
-        test_integrate_matches_reference<double, articulus::simd::native_width_v<double>>();
-        test_integrate_matches_reference<double, 1>();
-        test_random_configuration_matches_scalar_sequence<float,
-            articulus::simd::native_width_v<float>>();
-        test_random_configuration_matches_scalar_sequence<float, 1>();
-        test_random_configuration_matches_scalar_sequence<double,
-            articulus::simd::native_width_v<double>>();
-        test_random_configuration_matches_scalar_sequence<double, 1>();
+        return {
+            { "configuration_batch<float, native>",
+                [] {
+                    test_configuration_batch<float, articulus::simd::native_width_v<float>>(
+                        models::joint_family_chain<float>());
+                } },
+            { "configuration_batch<float, 1>",
+                [] { test_configuration_batch<float, 1>(models::joint_family_chain<float>()); } },
+            { "configuration_batch<double, native>",
+                [] {
+                    test_configuration_batch<double, articulus::simd::native_width_v<double>>(
+                        models::joint_family_chain<double>());
+                } },
+            { "small_rotation_difference_accuracy<float, native>",
+                [] {
+                    test_small_rotation_difference_accuracy<float,
+                        articulus::simd::native_width_v<float>>();
+                } },
+            { "small_rotation_difference_accuracy<float, 1>",
+                [] { test_small_rotation_difference_accuracy<float, 1>(); } },
+            { "small_rotation_difference_accuracy<double, native>",
+                [] {
+                    test_small_rotation_difference_accuracy<double,
+                        articulus::simd::native_width_v<double>>();
+                } },
+            { "small_rotation_difference_accuracy<double, 1>",
+                [] { test_small_rotation_difference_accuracy<double, 1>(); } },
+            { "packed_quaternion_exp_accuracy<float, native>",
+                [] {
+                    test_packed_quaternion_exp_accuracy<float,
+                        articulus::simd::native_width_v<float>>();
+                } },
+            { "packed_quaternion_exp_accuracy<float, 1>",
+                [] { test_packed_quaternion_exp_accuracy<float, 1>(); } },
+            { "packed_quaternion_exp_accuracy<double, native>",
+                [] {
+                    test_packed_quaternion_exp_accuracy<double,
+                        articulus::simd::native_width_v<double>>();
+                } },
+            { "packed_quaternion_exp_accuracy<double, 1>",
+                [] { test_packed_quaternion_exp_accuracy<double, 1>(); } },
+            { "integrate_matches_reference<float, native>",
+                [] {
+                    test_integrate_matches_reference<float,
+                        articulus::simd::native_width_v<float>>();
+                } },
+            { "integrate_matches_reference<float, 1>",
+                [] { test_integrate_matches_reference<float, 1>(); } },
+            { "integrate_matches_reference<double, native>",
+                [] {
+                    test_integrate_matches_reference<double,
+                        articulus::simd::native_width_v<double>>();
+                } },
+            { "integrate_matches_reference<double, 1>",
+                [] { test_integrate_matches_reference<double, 1>(); } },
+            { "random_configuration_matches_scalar_sequence<float, native>",
+                [] {
+                    test_random_configuration_matches_scalar_sequence<float,
+                        articulus::simd::native_width_v<float>>();
+                } },
+            { "random_configuration_matches_scalar_sequence<float, 1>",
+                [] { test_random_configuration_matches_scalar_sequence<float, 1>(); } },
+            { "random_configuration_matches_scalar_sequence<double, native>",
+                [] {
+                    test_random_configuration_matches_scalar_sequence<double,
+                        articulus::simd::native_width_v<double>>();
+                } },
+            { "random_configuration_matches_scalar_sequence<double, 1>",
+                [] { test_random_configuration_matches_scalar_sequence<double, 1>(); } },
+        };
     }
 
 } // namespace articulus_test::simd_configuration

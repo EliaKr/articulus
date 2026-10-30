@@ -12,26 +12,18 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/models.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::simd_errors
 {
-
-    template <class T> articulus::Model<T> make_model()
-    {
-        articulus::Model<T> model;
-        model.add_root();
-        const int body = model.add_body("joint", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
-            articulus::SE3<T>::identity());
-        model.add_frame("tool", body);
-        return model;
-    }
 
     void test_buffers_and_parameters()
     {
         using T = float;
         constexpr int width = 4;
         constexpr int batch_size = 3;
-        const auto model = make_model<T>();
+        const auto model = models::revolute_with_tool<T>();
         articulus::simd::Workspace<T, width> workspace(model, batch_size);
         const std::vector<T> q(model.nq() * batch_size, T(0));
         const std::vector<T> v(model.nv() * batch_size, T(0));
@@ -105,7 +97,7 @@ namespace articulus_test::simd_errors
             [&] { articulus::simd::update_frame_accelerations(model, workspace); },
             "SIMD frame acceleration update before acceleration FK is not a valid operation");
 
-        auto other_model = make_model<T>();
+        auto other_model = models::revolute_with_tool<T>();
         articulus::simd::Workspace<T, width> other_workspace(other_model, batch_size);
         expect_throws_as<std::invalid_argument>(
             [&] { articulus::simd::forward_kinematics(model, other_workspace, q.data()); },
@@ -116,7 +108,7 @@ namespace articulus_test::simd_errors
     {
         using T = float;
         constexpr int width = 4;
-        const auto model = make_model<T>();
+        const auto model = models::revolute_with_tool<T>();
 
         expect_throws_as<std::invalid_argument>(
             [&] { articulus::simd::Workspace<T, width> invalid(model, 1, -1); },
@@ -159,7 +151,7 @@ namespace articulus_test::simd_errors
         using articulus::Vec3;
         constexpr int width = 4;
         constexpr int batch_size = 3;
-        const auto model = make_model<T>();
+        const auto model = models::revolute_with_tool<T>();
         articulus::simd::Workspace<T, width> workspace(model, batch_size);
         const std::vector<T> q(model.nq() * batch_size, T(0));
         const std::vector<T> v(model.nv() * batch_size, T(0));
@@ -302,7 +294,7 @@ namespace articulus_test::simd_errors
             },
             "SIMD frame Jacobian derivative accepts an invalid reference frame");
 
-        auto other_model = make_model<T>();
+        auto other_model = models::revolute_with_tool<T>();
         articulus::simd::Workspace<T, width> other_workspace(other_model, batch_size);
         expect_throws_as<std::invalid_argument>(
             [&] { articulus::simd::center_of_mass(model, other_workspace, q.data(), com.data()); },
@@ -358,11 +350,15 @@ namespace articulus_test::simd_errors
         articulus::simd::frame_jacobian_time_derivative(model, workspace, 0, matrix.data());
     }
 
-    void run()
+    TestCases cases()
     {
-        test_buffers_and_parameters();
-        test_batch_validation_and_download_lifecycle();
-        test_center_of_mass_and_derivative_errors();
+        return {
+            { "buffers_and_parameters", [] { test_buffers_and_parameters(); } },
+            { "batch_validation_and_download_lifecycle",
+                [] { test_batch_validation_and_download_lifecycle(); } },
+            { "center_of_mass_and_derivative_errors",
+                [] { test_center_of_mass_and_derivative_errors(); } },
+        };
     }
 
 } // namespace articulus_test::simd_errors

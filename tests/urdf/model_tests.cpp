@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::urdf_model
 {
@@ -411,10 +412,13 @@ namespace articulus_test::urdf_model
         expect_near(swung.translation.y, 0.3, 1e-12, "URDF anchor reorder frame y rotated");
     }
 
-    void run()
+    TestCases cases()
     {
-        test_urdf_model_and_metadata();
-        test_fixed_component_anchor_reordering();
+        return {
+            { "urdf_model_and_metadata", [] { test_urdf_model_and_metadata(); } },
+            { "fixed_component_anchor_reordering",
+                [] { test_fixed_component_anchor_reordering(); } },
+        };
     }
 
 } // namespace articulus_test::urdf_model

@@ -20,6 +20,7 @@
 
 #include "../support/assertions.hpp"
 #include "../support/batched_external_forces.hpp"
+#include "../support/test_runner.hpp"
 using articulus_test::expect_near;
 
 namespace
@@ -418,10 +419,14 @@ namespace
 
 } // namespace
 
-void run_cuda_mimic_tests()
+articulus_test::TestCases cuda_mimic_cases()
 {
-    test_cuda_mimic_matches_scalar<float>();
-    test_cuda_mimic_matches_scalar<double>();
-    test_cuda_mimic_matches_scalar<float>(true);
-    test_cuda_mimic_matches_scalar<double>(true);
+    return {
+        { "mimic_matches_scalar<float>", [] { test_cuda_mimic_matches_scalar<float>(); } },
+        { "mimic_matches_scalar<double>", [] { test_cuda_mimic_matches_scalar<double>(); } },
+        { "mimic_matches_scalar<float>(true)",
+            [] { test_cuda_mimic_matches_scalar<float>(true); } },
+        { "mimic_matches_scalar<double>(true)",
+            [] { test_cuda_mimic_matches_scalar<double>(true); } },
+    };
 }

@@ -12,19 +12,11 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/models.hpp"
+#include "../support/test_runner.hpp"
 
 namespace
 {
-
-    template <class T> articulus::Model<T> make_model()
-    {
-        articulus::Model<T> model;
-        model.add_root();
-        const int body = model.add_body("joint", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
-            articulus::SE3<T>::identity());
-        model.add_frame("tool", body);
-        return model;
-    }
 
 } // namespace
 
@@ -34,11 +26,11 @@ using articulus_test::expect_throws_as;
 // Center of mass, its Jacobian and the Jacobian time derivatives: invalid arguments, results
 // that were not computed (or were invalidated by a new state), and a device model that does
 // not own the batch.
-static void run_center_of_mass_error_tests()
+static void test_center_of_mass_errors()
 {
     using T = float;
     using articulus::ReferenceFrame;
-    const auto model = make_model<T>();
+    const auto model = articulus_test::models::revolute_with_tool<T>();
     articulus::cuda::DeviceModel<T> device_model(model);
     const int batch_size = 2;
     articulus::cuda::Batch<T> batch(device_model, batch_size);
@@ -75,7 +67,7 @@ static void run_center_of_mass_error_tests()
         "CUDA frame Jacobian derivative accepts an invalid index");
 
     // A batch that belongs to another device model.
-    auto other_model = make_model<T>();
+    auto other_model = articulus_test::models::revolute_with_tool<T>();
     articulus::cuda::DeviceModel<T> other_device_model(other_model);
     expect_throws_as<std::invalid_argument>(
         [&] { articulus::cuda::center_of_mass(other_device_model, batch); },
@@ -193,10 +185,10 @@ static void run_center_of_mass_error_tests()
         [&] { batch.download_center_of_mass(vector_output); }, "CUDA COM survives a new state");
 }
 
-void run_cuda_error_tests()
+static void test_buffers_parameters_and_lifecycle()
 {
     using T = float;
-    const auto model = make_model<T>();
+    const auto model = articulus_test::models::revolute_with_tool<T>();
     articulus::cuda::DeviceModel<T> device_model(model);
 
     articulus_test::expect_throws_as<std::invalid_argument>(
@@ -295,7 +287,7 @@ void run_cuda_error_tests()
         [&] { articulus::cuda::frame_jacobian(device_model, batch, 1); },
         "CUDA frame Jacobian accepts an invalid index");
 
-    auto other_model = make_model<T>();
+    auto other_model = articulus_test::models::revolute_with_tool<T>();
     articulus::cuda::DeviceModel<T> other_device_model(other_model);
     expect_throws_as<std::invalid_argument>(
         [&] { articulus::cuda::forward_kinematics(other_device_model, batch); },
@@ -313,6 +305,12 @@ void run_cuda_error_tests()
     wrong_dimensions.q.resize(static_cast<std::size_t>(wrong_dimensions.nq));
     expect_throws_as<std::invalid_argument>([&] { batch.upload_tau(wrong_dimensions); },
         "CUDA torque upload accepts mismatched state dimensions");
+}
 
-    run_center_of_mass_error_tests();
+articulus_test::TestCases cuda_error_cases()
+{
+    return {
+        { "buffers_parameters_and_lifecycle", [] { test_buffers_parameters_and_lifecycle(); } },
+        { "center_of_mass_errors", [] { test_center_of_mass_errors(); } },
+    };
 }

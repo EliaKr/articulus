@@ -9,6 +9,7 @@
 #include "../support/assertions.hpp"
 #include "../support/random_tree_model.hpp"
 #include "../support/simd_batch_state.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::simd_center_of_mass
 {
@@ -105,11 +106,13 @@ namespace articulus_test::simd_center_of_mass
         }
     }
 
-    void run()
+    TestCases cases()
     {
-        run_width<1>();
-        run_width<4>();
-        run_width<articulus::simd::native_width_v<float>>();
+        return {
+            { "parity<1>", [] { run_width<1>(); } },
+            { "parity<4>", [] { run_width<4>(); } },
+            { "parity<native>", [] { run_width<articulus::simd::native_width_v<float>>(); } },
+        };
     }
 
 } // namespace articulus_test::simd_center_of_mass

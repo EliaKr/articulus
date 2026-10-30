@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::pinocchio_kinematics
 {
@@ -505,10 +506,12 @@ namespace articulus_test::pinocchio_kinematics
         }
     }
 
-    void run()
+    TestCases cases()
     {
-        test_go2_against_pinocchio();
-        test_random_scalar_chain_kinematics();
+        return {
+            { "go2", [] { test_go2_against_pinocchio(); } },
+            { "random_scalar_chain_kinematics", [] { test_random_scalar_chain_kinematics(); } },
+        };
     }
 
 } // namespace articulus_test::pinocchio_kinematics

@@ -9,6 +9,7 @@
 #include <stdexcept>
 
 #include "../support/assertions.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::scalar_rnea
 {
@@ -51,6 +52,11 @@ namespace articulus_test::scalar_rnea
             tau_with_null_external_forces[0], tau[0], 1e-10, "null external forces change RNEA");
     }
 
-    void run() { test_one_link_rnea(); }
+    TestCases cases()
+    {
+        return {
+            { "one_link_rnea", [] { test_one_link_rnea(); } },
+        };
+    }
 
 } // namespace articulus_test::scalar_rnea

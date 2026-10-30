@@ -13,127 +13,10 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::urdf_parser
 {
-
-    const char* robot_xml = R"xml(
-<robot name="articulus_test">
-  <link name="base"/>
-  <link name="link1">
-    <inertial>
-      <origin xyz="1 0 0" rpy="0 0 0"/>
-      <mass value="2"/>
-      <inertia ixx="1" ixy="0" ixz="0" iyy="1" iyz="0" izz="1"/>
-    </inertial>
-  </link>
-  <link name="link2">
-    <inertial>
-      <mass value="1"/>
-      <inertia ixx="0.1" ixy="0" ixz="0" iyy="0.1" iyz="0" izz="0.1"/>
-    </inertial>
-  </link>
-  <joint name="joint1" type="revolute">
-    <parent link="base"/>
-    <child link="link1"/>
-    <origin xyz="0 0 0.5" rpy="0 0 0"/>
-    <axis xyz="0 0 1"/>
-  </joint>
-  <joint name="joint2" type="prismatic">
-    <parent link="link1"/>
-    <child link="link2"/>
-    <origin xyz="1 0 0" rpy="0 0 0"/>
-    <axis xyz="1 0 0"/>
-  </joint>
-</robot>
-)xml";
-
-    const char* floating_robot_xml = R"xml(
-<robot name="articulus_floating_test">
-  <link name="base"/>
-  <link name="body"/>
-  <joint name="floating" type="floating">
-    <parent link="base"/>
-    <child link="body"/>
-    <origin xyz="0.1 0.2 0.3" rpy="0 0 0"/>
-  </joint>
-</robot>
-)xml";
-
-    const char* metadata_robot_xml = R"xml(
-<robot name="articulus_metadata_test">
-  <link name="base"/>
-  <link name="revolute_link"/>
-  <link name="continuous_link"/>
-  <link name="prismatic_link"/>
-  <link name="planar_link"/>
-  <link name="floating_link"/>
-  <joint name="shoulder" type="revolute">
-    <parent link="base"/>
-    <child link="revolute_link"/>
-    <axis xyz="0 1 0"/>
-    <limit lower="-1.2" upper="1.3" effort="7.5" velocity="2.2"/>
-    <dynamics damping="0.15" friction="0.03"/>
-  </joint>
-  <joint name="wheel" type="continuous">
-    <parent link="revolute_link"/>
-    <child link="continuous_link"/>
-    <axis xyz="0 0 1"/>
-    <limit effort="8.0" velocity="4.0"/>
-  </joint>
-  <joint name="slider" type="prismatic">
-    <parent link="continuous_link"/>
-    <child link="prismatic_link"/>
-    <axis xyz="1 0 0"/>
-    <limit lower="0.1" upper="0.9" effort="12.0" velocity="1.5"/>
-  </joint>
-  <joint name="platform" type="planar">
-    <parent link="prismatic_link"/>
-    <child link="planar_link"/>
-    <axis xyz="0 1 0"/>
-  </joint>
-  <joint name="floating" type="floating">
-    <parent link="planar_link"/>
-    <child link="floating_link"/>
-  </joint>
-</robot>
-)xml";
-
-    const char* fixed_component_robot_xml = R"xml(
-<robot name="articulus_fixed_component_test">
-  <link name="base">
-    <inertial>
-      <mass value="1"/>
-      <inertia ixx="1" ixy="0" ixz="0" iyy="1" iyz="0" izz="1"/>
-    </inertial>
-  </link>
-  <link name="fixed_link">
-    <inertial>
-      <mass value="2"/>
-      <inertia ixx="1" ixy="0" ixz="0" iyy="1" iyz="0" izz="1"/>
-    </inertial>
-    <visual name="mesh">
-      <origin xyz="0 0 1" rpy="0 0 0"/>
-      <geometry><box size="1 1 1"/></geometry>
-    </visual>
-    <collision>
-      <geometry><box size="1 1 1"/></geometry>
-    </collision>
-  </link>
-  <link name="tip"/>
-  <joint name="fixed_mount" type="fixed">
-    <parent link="base"/>
-    <child link="fixed_link"/>
-    <origin xyz="1 0 0" rpy="0 0 0"/>
-  </joint>
-  <joint name="hinge" type="revolute">
-    <parent link="fixed_link"/>
-    <child link="tip"/>
-    <origin xyz="0 2 0" rpy="0 0 0"/>
-    <axis xyz="0 0 1"/>
-  </joint>
-</robot>
-)xml";
 
     void test_invalid_urdf_inputs()
     {
@@ -309,10 +192,12 @@ namespace articulus_test::urdf_parser
             "unknown mimic source must fail");
     }
 
-    void run()
+    TestCases cases()
     {
-        test_invalid_urdf_inputs();
-        test_mimic_joints();
+        return {
+            { "invalid_urdf_inputs", [] { test_invalid_urdf_inputs(); } },
+            { "mimic_joints", [] { test_mimic_joints(); } },
+        };
     }
 
 } // namespace articulus_test::urdf_parser

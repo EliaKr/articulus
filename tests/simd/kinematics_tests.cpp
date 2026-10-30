@@ -1,65 +1,29 @@
 #include <articulus/algorithm/aba.hpp>
+#include <articulus/algorithm/jacobian.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 #include <articulus/algorithm/rnea.hpp>
 #include <articulus/simd.hpp>
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <iostream>
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/models.hpp"
+#include "../support/principal_axis_model.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::simd_kinematics
 {
 
-    template <class T> articulus::Model<T> make_test_model()
-    {
-        articulus::Model<T> model;
-        model.add_root();
-        articulus::JointInfo<T> bounded_revolute;
-        bounded_revolute.limits.has_position_limits = true;
-        bounded_revolute.limits.position_lower = T(-0.5);
-        bounded_revolute.limits.position_upper = T(0.75);
-        int parent = 0;
-        parent = model.add_body("revolute", parent,
-            articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }), articulus::SE3<T>::identity(),
-            articulus::SpatialInertia<T> { }, bounded_revolute);
-        parent = model.add_body("prismatic", parent,
-            articulus::JointModel<T>::prismatic({ T(1), T(0), T(0) }),
-            articulus::SE3<T>::identity());
-        parent = model.add_body("continuous", parent,
-            articulus::JointModel<T>::continuous_rotation({ T(0), T(1), T(0) }),
-            articulus::SE3<T>::identity());
-        parent = model.add_body(
-            "so2", parent, articulus::JointModel<T>::so2(), articulus::SE3<T>::identity());
-        parent = model.add_body(
-            "so3", parent, articulus::JointModel<T>::so3(), articulus::SE3<T>::identity());
-        parent = model.add_body(
-            "se2", parent, articulus::JointModel<T>::se2(), articulus::SE3<T>::identity());
-        const int se3 = model.add_body(
-            "se3", parent, articulus::JointModel<T>::se3(), articulus::SE3<T>::identity());
-        model.add_frame("root_marker", 0,
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.2))),
-                { T(0.2), T(-0.1), T(0.3) } });
-        model.add_frame("tool", se3,
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(T(-0.35))),
-                { T(-0.15), T(0.25), T(0.1) } });
-        return model;
-    }
-
-    template <class T> articulus::SpatialInertia<T> make_test_inertia(T scale)
-    {
-        return { T(1) * scale, { T(0.03), T(-0.02), T(0.04) },
-            { T(0.2) * scale, T(0), T(0), T(0), T(0.25) * scale, T(0), T(0), T(0),
-                T(0.3) * scale } };
-    }
-
     // Screw, cylindrical, and translation3 joints have no coverage elsewhere in the SIMD test
-    // suite (unlike revolute/prismatic/so2/so3/se2/se3, which make_test_model above already
+    // suite (unlike revolute/prismatic/so2/so3/se2/se3, which models::joint_family_chain already
     // exercises): their pose() shares algorithm/simd/detail/kinematics.hpp's packed_joint_pose
     // dispatcher with the scalar backend (model/joint.hpp), so a bug in that shared formula, or
     // in how it resolves Pack-typed trig (see simd::sin/cos/sincos, simd/pack.hpp), would
@@ -74,17 +38,17 @@ namespace articulus_test::simd_kinematics
                 articulus::Vec3<T> { T(0.3), T(0.5), T(0.81) }.normalized(), T(0.12)),
             { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.1))),
                 { T(0.2), T(0.1), T(-0.05) } },
-            make_test_inertia<T>(T(1)));
+            models::scaled_inertia<T>(T(1)));
         parent = model.add_body("cylindrical", parent,
             articulus::JointModel<T>::cylindrical(
                 articulus::Vec3<T> { T(-0.4), T(0.6), T(0.69) }.normalized()),
             { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(T(-0.15))),
                 { T(0.4), T(-0.1), T(0.2) } },
-            make_test_inertia<T>(T(1.2)));
+            models::scaled_inertia<T>(T(1.2)));
         parent = model.add_body("translation3", parent, articulus::JointModel<T>::translation3(),
             { articulus::SO3<T>(articulus::Mat3<T>::rotation_z(T(0.2))),
                 { T(-0.1), T(0.3), T(0.15) } },
-            make_test_inertia<T>(T(0.8)));
+            models::scaled_inertia<T>(T(0.8)));
         model.add_frame("tool", parent,
             { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(T(-0.35))),
                 { T(-0.15), T(0.25), T(0.1) } });
@@ -148,47 +112,6 @@ namespace articulus_test::simd_kinematics
             expect_pose_near(actual_frames[index], expected_frames[index], tolerance,
                 "SIMD screw/cylindrical/translation3 FK frame pose mismatch");
         }
-    }
-
-    template <class T> articulus::Model<T> make_free_floating_model()
-    {
-        articulus::Model<T> model;
-        const auto base_inertia
-            = articulus::SpatialInertia<T>::from_com(T(4.0), { T(0.08), T(-0.04), T(0.12) },
-                { T(0.7), T(0.01), T(0.02), T(0.01), T(0.8), T(0.03), T(0.02), T(0.03), T(0.9) });
-        const int base = model.add_free_floating_base("base", base_inertia);
-        model.add_body("hinge", base, articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
-            { articulus::SO3<T>::identity(), { T(0.35), T(0), T(0.15) } },
-            make_test_inertia<T>(T(1.2)));
-        model.set_gravity({ T(0.4), T(-0.7), T(-9.6) });
-        return model;
-    }
-
-    template <class T> articulus::Model<T> make_dynamics_model()
-    {
-        articulus::Model<T> model;
-        model.add_root();
-        int parent = 0;
-        parent = model.add_body("revolute", parent,
-            articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.1))),
-                { T(0.2), T(0.1), T(-0.05) } },
-            make_test_inertia<T>(T(1)));
-        parent = model.add_body("prismatic", parent,
-            articulus::JointModel<T>::prismatic({ T(1), T(1), T(0) }),
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(T(-0.15))),
-                { T(0.4), T(-0.1), T(0.2) } },
-            make_test_inertia<T>(T(1.2)));
-        parent = model.add_body("so3", parent, articulus::JointModel<T>::so3(),
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_z(T(0.2))),
-                { T(-0.1), T(0.3), T(0.15) } },
-            make_test_inertia<T>(T(0.8)));
-        model.add_body("se3", parent, articulus::JointModel<T>::se3(),
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(-0.25))),
-                { T(0.15), T(0.05), T(0.25) } },
-            make_test_inertia<T>(T(1.5)));
-        model.set_gravity({ T(0.4), T(-0.2), T(-9.7) });
-        return model;
     }
 
     template <class T, int Width> void test_fk_batch(const articulus::Model<T>& model)
@@ -762,22 +685,155 @@ namespace articulus_test::simd_kinematics
         }
     }
 
-    void run()
+    // A chain with exactly axis-aligned joints (specialised SIMD path, packed
+    // AxisKind dispatch in packed_joint_xup) and the same chain with every axis
+    // tilted by a tiny amount (general path) must give the same batched FK,
+    // RNEA, ABA, and Jacobians up to the size of the tilt. All lanes share one
+    // model, so the dispatch is uniform across the batch; this only checks the
+    // numerical result, not that divergence is absent.
+    template <class T, int Width> void check_batch_matches_tilted(double tolerance)
     {
-        const articulus::Model<float> model = make_test_model<float>();
-        test_fk_batch<float, articulus::simd::native_width_v<float>>(model);
-        test_fk_batch<float, 1>(model);
-        test_kinematics_batch<float, articulus::simd::native_width_v<float>>(model);
-        test_kinematics_batch<float, 1>(model);
-        const articulus::Model<double> double_model = make_test_model<double>();
-        test_fk_batch<double, articulus::simd::native_width_v<double>>(double_model);
-        test_kinematics_batch<double, articulus::simd::native_width_v<double>>(double_model);
-        test_world_reference_frame<float, articulus::simd::native_width_v<float>>();
-        test_world_reference_frame<float, 1>();
-        test_world_reference_frame<double, articulus::simd::native_width_v<double>>();
-        test_screw_cylindrical_translation_fk<float, articulus::simd::native_width_v<float>>();
-        test_screw_cylindrical_translation_fk<float, 1>();
-        test_screw_cylindrical_translation_fk<double, articulus::simd::native_width_v<double>>();
+        const T tilt = std::is_same_v<T, float> ? T(1e-6) : T(1e-9);
+        const articulus::Model<T> aligned = articulus_test::make_principal_axis_model<T>();
+        const articulus::Model<T> general = articulus_test::make_principal_axis_model<T>(tilt);
+        const int batch_size = 3 * Width + 1;
+        const int nq = aligned.nq();
+        const int nv = aligned.nv();
+        const int bodies = aligned.num_bodies();
+
+        articulus::simd::Batch<T, Width> aligned_batch(aligned, batch_size, 1);
+        articulus::simd::Batch<T, Width> general_batch(general, batch_size, 1);
+
+        std::mt19937_64 generator(1234);
+        std::uniform_real_distribution<double> unit(-1.0, 1.0);
+        for (int robot = 0; robot < batch_size; ++robot) {
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                const T value = static_cast<T>(2.5 * unit(generator));
+                aligned_batch.q_data()[static_cast<std::size_t>(coordinate) * batch_size + robot]
+                    = value;
+                general_batch.q_data()[static_cast<std::size_t>(coordinate) * batch_size + robot]
+                    = value;
+            }
+            for (int coordinate = 0; coordinate < nv; ++coordinate) {
+                const T v = static_cast<T>(1.5 * unit(generator));
+                const T a = static_cast<T>(1.5 * unit(generator));
+                const T tau = static_cast<T>(1.5 * unit(generator));
+                aligned_batch.v_data()[static_cast<std::size_t>(coordinate) * batch_size + robot]
+                    = v;
+                general_batch.v_data()[static_cast<std::size_t>(coordinate) * batch_size + robot]
+                    = v;
+                aligned_batch.a_data()[static_cast<std::size_t>(coordinate) * batch_size + robot]
+                    = a;
+                general_batch.a_data()[static_cast<std::size_t>(coordinate) * batch_size + robot]
+                    = a;
+                aligned_batch.tau_data()[static_cast<std::size_t>(coordinate) * batch_size + robot]
+                    = tau;
+                general_batch.tau_data()[static_cast<std::size_t>(coordinate) * batch_size + robot]
+                    = tau;
+            }
+        }
+
+        std::vector<articulus::SE3<T>> poses_a(static_cast<std::size_t>(bodies) * batch_size);
+        std::vector<articulus::SE3<T>> poses_g(static_cast<std::size_t>(bodies) * batch_size);
+        articulus::simd::forward_kinematics(aligned, aligned_batch, poses_a.data());
+        articulus::simd::forward_kinematics(general, general_batch, poses_g.data());
+        for (std::size_t index = 0; index < poses_a.size(); ++index) {
+            expect_pose_near(poses_a[index], poses_g[index], static_cast<T>(tolerance),
+                "SIMD axis-aligned FK matches the general path");
+        }
+
+        articulus::simd::rnea(aligned, aligned_batch);
+        articulus::simd::rnea(general, general_batch);
+        articulus::simd::aba(aligned, aligned_batch);
+        articulus::simd::aba(general, general_batch);
+        for (int coordinate = 0; coordinate < nv; ++coordinate) {
+            for (int robot = 0; robot < batch_size; ++robot) {
+                const std::size_t index = static_cast<std::size_t>(coordinate) * batch_size + robot;
+                const double tau_scale
+                    = 1.0 + std::abs(static_cast<double>(general_batch.tau_data()[index]));
+                const double acc_scale
+                    = 1.0 + std::abs(static_cast<double>(general_batch.a_data()[index]));
+                expect_near(aligned_batch.tau_data()[index], general_batch.tau_data()[index],
+                    tolerance * tau_scale, "SIMD axis-aligned RNEA matches the general path");
+                expect_near(aligned_batch.a_data()[index], general_batch.a_data()[index],
+                    tolerance * acc_scale, "SIMD axis-aligned ABA matches the general path");
+            }
+        }
+
+        std::vector<T> jacobian_a(static_cast<std::size_t>(6) * nv * batch_size);
+        std::vector<T> jacobian_g(static_cast<std::size_t>(6) * nv * batch_size);
+        articulus::simd::body_jacobian(aligned, aligned_batch, bodies - 1, jacobian_a.data(),
+            articulus::ReferenceFrame::LocalWorldAligned);
+        articulus::simd::body_jacobian(general, general_batch, bodies - 1, jacobian_g.data(),
+            articulus::ReferenceFrame::LocalWorldAligned);
+        for (std::size_t index = 0; index < jacobian_a.size(); ++index) {
+            expect_near(jacobian_a[index], jacobian_g[index], tolerance,
+                "SIMD axis-aligned Jacobian matches the general path");
+        }
+    }
+
+    TestCases cases()
+    {
+        return {
+            { "fk_batch<float, native>",
+                [] {
+                    test_fk_batch<float, articulus::simd::native_width_v<float>>(
+                        models::joint_family_chain<float>());
+                } },
+            { "fk_batch<float, 1>",
+                [] { test_fk_batch<float, 1>(models::joint_family_chain<float>()); } },
+            { "fk_batch<double, native>",
+                [] {
+                    test_fk_batch<double, articulus::simd::native_width_v<double>>(
+                        models::joint_family_chain<double>());
+                } },
+            { "kinematics_batch<float, native>",
+                [] {
+                    test_kinematics_batch<float, articulus::simd::native_width_v<float>>(
+                        models::joint_family_chain<float>());
+                } },
+            { "kinematics_batch<float, 1>",
+                [] { test_kinematics_batch<float, 1>(models::joint_family_chain<float>()); } },
+            { "kinematics_batch<double, native>",
+                [] {
+                    test_kinematics_batch<double, articulus::simd::native_width_v<double>>(
+                        models::joint_family_chain<double>());
+                } },
+            { "world_reference_frame<float, native>",
+                [] {
+                    test_world_reference_frame<float, articulus::simd::native_width_v<float>>();
+                } },
+            { "world_reference_frame<float, 1>", [] { test_world_reference_frame<float, 1>(); } },
+            { "world_reference_frame<double, native>",
+                [] {
+                    test_world_reference_frame<double, articulus::simd::native_width_v<double>>();
+                } },
+            { "screw_cylindrical_translation_fk<float, native>",
+                [] {
+                    test_screw_cylindrical_translation_fk<float,
+                        articulus::simd::native_width_v<float>>();
+                } },
+            { "screw_cylindrical_translation_fk<float, 1>",
+                [] { test_screw_cylindrical_translation_fk<float, 1>(); } },
+            { "screw_cylindrical_translation_fk<double, native>",
+                [] {
+                    test_screw_cylindrical_translation_fk<double,
+                        articulus::simd::native_width_v<double>>();
+                } },
+            { "batch_matches_tilted<float, native>",
+                [] {
+                    check_batch_matches_tilted<float, articulus::simd::native_width_v<float>>(2e-3);
+                } },
+            { "batch_matches_tilted<float, 1>",
+                [] { check_batch_matches_tilted<float, 1>(2e-3); } },
+            { "batch_matches_tilted<double, native>",
+                [] {
+                    check_batch_matches_tilted<double, articulus::simd::native_width_v<double>>(
+                        1e-6);
+                } },
+            { "batch_matches_tilted<double, 1>",
+                [] { check_batch_matches_tilted<double, 1>(1e-6); } },
+        };
     }
 
 } // namespace articulus_test::simd_kinematics

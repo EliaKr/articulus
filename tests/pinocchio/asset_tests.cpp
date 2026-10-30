@@ -24,21 +24,23 @@
 #include "../support/branching_mimic_model.hpp"
 #include "../support/pinocchio_center_of_mass.hpp"
 #include "../support/pinocchio_mimic_dynamics.hpp"
+#include "../support/test_runner.hpp"
 
-namespace articulus_test::assets_pinocchio
+namespace articulus_test::pinocchio_asset
 {
     struct UrdfAsset
     {
         const char* name;
         const char* relative_path;
+        bool has_mimic_joints;
     };
 
     constexpr std::array<UrdfAsset, 5> assets = {
-        UrdfAsset { "a1", "a1/a1.urdf" },
-        UrdfAsset { "g1", "g1/g1_23dof.urdf" },
-        UrdfAsset { "go2", "go2/go2.urdf" },
-        UrdfAsset { "panda", "panda/panda.urdf" },
-        UrdfAsset { "talos", "talos/talos.urdf" },
+        UrdfAsset { "a1", "a1/a1.urdf", false },
+        UrdfAsset { "g1", "g1/g1_23dof.urdf", false },
+        UrdfAsset { "go2", "go2/go2.urdf", false },
+        UrdfAsset { "panda", "panda/panda.urdf", true },
+        UrdfAsset { "talos", "talos/talos.urdf", true },
     };
 
     std::string asset_path(const UrdfAsset& asset)
@@ -380,8 +382,6 @@ namespace articulus_test::assets_pinocchio
         }
     }
 
-    int mimic_joints_compared = 0;
-
     // Calls `check(comparison, q, v, a, pin_q, pin_v, pin_a, label)` on random states of an
     // asset, with the mimic joints constrained in Articulus and (floating) a free-flyer base.
     // Pinocchio keeps mimic joints independent, so its state is the expanded one and its
@@ -412,7 +412,10 @@ namespace articulus_test::assets_pinocchio
         expect(model.nq() + model.num_mimic_joints() == pin_model.nq
                 && model.nv() + model.num_mimic_joints() == pin_model.nv,
             label + " dimensions");
-        mimic_joints_compared += model.num_mimic_joints();
+        // Guards the mimic coverage: a loader regression that drops `<mimic>` tags would
+        // otherwise leave these comparisons passing on the independent-joint model only.
+        expect((model.num_mimic_joints() > 0) == asset.has_mimic_joints,
+            label + " mimic joints do not match the asset table");
 
         pinocchio_com::Comparison comparison { model, pin_model, { }, { },
             std::vector<int>(static_cast<std::size_t>(model.nv())), { }, 1e-8 };
@@ -542,9 +545,8 @@ namespace articulus_test::assets_pinocchio
         options.add_collision_frames = false;
         options.constrain_mimic_joints = true;
         articulus::Model<double> model = articulus::urdf::load_file(path, options);
-        if (model.num_mimic_joints() == 0) {
-            return;
-        }
+        expect(model.num_mimic_joints() > 0,
+            std::string(asset.name) + " is listed with mimic joints but loads none");
 
         pinocchio::Model pin_indep;
         pinocchio::urdf::buildModelFromXML(xml, pin_indep);
@@ -564,7 +566,6 @@ namespace articulus_test::assets_pinocchio
         pin_model.gravity.linear() = Eigen::Vector3d(0.0, 0.0, -9.81);
         expect(model.nq() == pin_model.nq && model.nv() == pin_model.nv,
             std::string(asset.name) + " mimic dimensions differ");
-        mimic_joints_compared += model.num_mimic_joints();
 
         std::vector<pinocchio_mimic::JointMap> mapping;
         mapping.reserve(static_cast<std::size_t>(model.num_bodies()));
@@ -592,32 +593,40 @@ namespace articulus_test::assets_pinocchio
         expect(synthetic.model.nq() == synthetic.pin_model.nq
                 && synthetic.model.nv() == synthetic.pin_model.nv,
             "synthetic branching mimic dimensions differ");
-        mimic_joints_compared += synthetic.model.num_mimic_joints();
+        expect(synthetic.model.num_mimic_joints() > 0, "synthetic model has no mimic joint");
         pinocchio_mimic::compare_mimic_dynamics(synthetic.model, synthetic.pin_model,
             synthetic.mapping, 0xc0ffee1dULL, "synthetic branching");
     }
 
-    void run()
+    TestCases cases()
     {
-        for (const auto& asset : assets) {
-            test_asset(asset);
-            test_free_floating_asset(asset);
-            test_asset_center_of_mass(asset, false);
-            test_asset_center_of_mass(asset, true);
-            test_asset_jacobian_derivatives(asset, false);
-            test_asset_jacobian_derivatives(asset, true);
+        TestCases result;
+        for (const UrdfAsset& asset : assets) {
+            const std::string name = std::string("[") + asset.name + "]";
+            result.push_back({ "asset" + name, [asset] { test_asset(asset); } });
+            result.push_back(
+                { "free_floating_asset" + name, [asset] { test_free_floating_asset(asset); } });
+            result.push_back({ "center_of_mass" + name + "(fixed)",
+                [asset] { test_asset_center_of_mass(asset, false); } });
+            result.push_back({ "center_of_mass" + name + "(floating)",
+                [asset] { test_asset_center_of_mass(asset, true); } });
+            result.push_back({ "jacobian_derivatives" + name + "(fixed)",
+                [asset] { test_asset_jacobian_derivatives(asset, false); } });
+            result.push_back({ "jacobian_derivatives" + name + "(floating)",
+                [asset] { test_asset_jacobian_derivatives(asset, true); } });
             // Pinocchio's real (DOF-folding) mimic-joint support requires a mimicked joint's own
             // index to be lower than every joint that mimics it (`buildMimicModel` throws
             // "index_mimicking is greater than index_mimicked" otherwise). Talos's gripper
             // fingertip joints mimic a joint that Pinocchio ends up placing after them in the
             // model's joint order, so Pinocchio itself cannot build a real mimic model for talos
             // -- this is a Pinocchio limitation on this asset's topology, not an Articulus one.
-            if (std::string(asset.name) != "talos") {
-                test_asset_mimic_dynamics(asset);
+            if (asset.has_mimic_joints && std::string(asset.name) != "talos") {
+                result.push_back(
+                    { "mimic_dynamics" + name, [asset] { test_asset_mimic_dynamics(asset); } });
             }
         }
-        test_synthetic_mimic_topology();
-        expect(mimic_joints_compared > 0, "no mimic joint was compared with Pinocchio");
+        result.push_back({ "synthetic_mimic_topology", [] { test_synthetic_mimic_topology(); } });
+        return result;
     }
 
-} // namespace articulus_test::assets_pinocchio
+} // namespace articulus_test::pinocchio_asset

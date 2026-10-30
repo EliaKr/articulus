@@ -11,6 +11,7 @@
 #include "../support/assertions.hpp"
 #include "../support/cuda_batch_state.hpp"
 #include "../support/random_tree_model.hpp"
+#include "../support/test_runner.hpp"
 using articulus_test::expect_near;
 
 namespace
@@ -100,20 +101,28 @@ namespace
 
 } // namespace
 
-void run_cuda_center_of_mass_tests()
+// One case per random tree and precision: fixed/floating base, free/mimic-constrained.
+articulus_test::TestCases cuda_center_of_mass_cases()
 {
+    articulus_test::TestCases cases;
     for (const bool floating : { false, true }) {
         for (unsigned seed = 1; seed <= 4; ++seed) {
-            const auto tree = articulus_test::random_tree::make_random_tree(
-                50 * seed + (floating ? 3 : 0), floating, 8);
             for (const bool constrained : { false, true }) {
-                const articulus::Model<double> model
-                    = articulus_test::random_tree::build_random(tree, constrained);
                 const std::string name = std::string(floating ? "floating " : "fixed ")
                     + (constrained ? "mimic " : "free ") + std::to_string(seed);
-                check_parity<double>(model, seed, "CUDA " + name + " double");
-                check_parity<float>(model.cast<float>(), seed, "CUDA " + name + " float");
+                const auto model = [floating, seed, constrained] {
+                    const auto tree = articulus_test::random_tree::make_random_tree(
+                        50 * seed + (floating ? 3 : 0), floating, 8);
+                    return articulus_test::random_tree::build_random(tree, constrained);
+                };
+                cases.push_back({ "parity<double>[" + name + "]",
+                    [=] { check_parity<double>(model(), seed, "CUDA " + name + " double"); } });
+                cases.push_back({ "parity<float>[" + name + "]", [=] {
+                                     check_parity<float>(
+                                         model().cast<float>(), seed, "CUDA " + name + " float");
+                                 } });
             }
         }
     }
+    return cases;
 }

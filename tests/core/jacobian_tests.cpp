@@ -12,6 +12,7 @@
 
 #include "../support/assertions.hpp"
 #include "../support/random_tree_model.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::scalar_jacobian
 {
@@ -278,10 +279,12 @@ namespace articulus_test::scalar_jacobian
 
     } // namespace
 
-    void run()
+    TestCases cases()
     {
-        test_frames_and_jacobians();
-        test_time_derivatives();
+        return {
+            { "frames_and_jacobians", [] { test_frames_and_jacobians(); } },
+            { "time_derivatives", [] { test_time_derivatives(); } },
+        };
     }
 
 } // namespace articulus_test::scalar_jacobian

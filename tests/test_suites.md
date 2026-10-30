@@ -1,10 +1,11 @@
 # Test suite reference
 
-This document describes the test cases implemented in the repository. The
-CTest targets aggregate several translation units into one executable per
-backend/group; the functions below are the individual cases invoked by those
-executables. `run()` functions and shared assertion/fixture helpers are
-dispatch or support code and are not listed as test cases.
+This document describes the test cases implemented in the repository. Each
+backend/group builds one executable, and CMake registers one CTest test per
+source file (test family); see [`README.md`](README.md). The functions below are
+the checks each family's `cases()` list registers, usually once per float/double
+or SIMD-width variant. Shared assertion/fixture helpers are support code and are
+not listed as test cases.
 
 Parameterized SIMD tests are run for the native SIMD width and, where useful,
 for a scalar-width configuration. The CUDA tests use device execution and
@@ -35,9 +36,9 @@ instead checked for manifold validity, principal-angle conventions, and bounds.
 
 ## Scalar CPU
 
-### Spatial math
+### Math and spatial algebra
 
-Source: [`core/spatial_tests.cpp`](core/spatial_tests.cpp)
+Source: [`core/math_tests.cpp`](core/math_tests.cpp)
 
 - `test_math_constants` checks type-dependent mathematical constants and
   numerical thresholds for `float` and `double`.
@@ -46,12 +47,49 @@ Source: [`core/spatial_tests.cpp`](core/spatial_tests.cpp)
 - `test_symmetric_inertia_kernels` (`float` and `double`) checks the symmetry-exploiting
   articulated-inertia kernels used by ABA against the general, unsymmetrized formulas and
   that their results are exactly symmetric.
-- `test_axis_specialization` covers the specialised kinematics path taken by rotations about
-  an exact coordinate axis: `AxisKind` classification for every axis and sign (revolute,
-  continuous, and after a cast to `float`); the specialised composition against the general
-  one for every axis sign over a range of angles; and, end to end, a chain with exactly
-  axis-aligned joints against the same chain with every axis tilted by a tiny amount (poses,
-  dynamics, and Jacobians agree up to the size of the tilt).
+- `test_vectors_and_matrices` checks randomized vector/matrix algebra,
+  skew/cross-product identities, orthogonality, determinants, and normalization
+  behavior.
+- `test_spatial_identities` verifies randomized spatial-transform composition,
+  motion/force duality, cross-product duality, inertia momentum equivalence, and
+  inertia symmetry.
+
+### Lie groups and manifolds
+
+Source: [`core/lie_tests.cpp`](core/lie_tests.cpp)
+
+- `test_so2_so3_and_quaternion_edges` covers small angles, branch cuts, and
+  near-π rotations for SO(2), SO(3), and quaternions, including exp/log,
+  inverse, sign equivalence, matrix round trips, and Jacobian inverses.
+- `test_se2_and_se3_manifolds` checks SE(2)/SE(3) exp/log reconstruction,
+  inverses, near-π behavior, random composition, and adjoint identities.
+- `test_small_angle_accuracy` (`float` and `double`) sweeps rotation angles from
+  1e-5 to 3 rad, including the range where `1 - cos(theta)` used to cancel, and
+  requires `SE3::exp`, `SE3::log`, `SO3::left_jacobian_inverse` and `SE2::exp`/`log`
+  to stay within 8 eps of a long-double reference (the fixed code is within ~3).
+  The older float edge test below used an absolute tolerance of 2e-5, about 170
+  eps, which hid a ~200 eps error.
+- `test_small_rotation_difference_accuracy` (`float` and `double`) checks the same
+  through the public `difference()` API for a free joint and a planar joint whose
+  relative rotation sweeps 1e-4 to 0.3 rad (inputs from
+  `support/small_rotation_case.hpp`, shared with the SIMD and CUDA suites).
+- `test_quaternion_exp_accuracy` (`float` and `double`) checks `Quaternion::exp`
+  against an independent long-double sin/cos evaluation for angles from 1e-6 to 3
+  rad, including 3e-5 to 2.4e-4 and near the small-angle cutoff. The small-angle
+  branch once normalized `(1, w/2)`, which is only correct to O(theta^2): up to
+  ~1500 double eps.
+- `test_se3_integrate_convention` (`float` and `double`) checks free-joint
+  integration: no quaternion sign flip along a 2000-step, ~60 rad trajectory;
+  `-identity` stays `-identity` after a small step; the rotation part equals
+  `SO3Joint::integrate` coefficient for coefficient; the pose equals
+  $\mathrm{pose}(q)\,\exp_{\mathrm{SE(3)}}(v\,dt)$ (in long double) for steps from $10^{-6}$ to 6 rad and
+  both quaternion signs; and the stored norm stays within a few eps.
+- `test_integrate_matches_long_double` runs the public `integrate()` on a free,
+  a planar, and a spherical joint (both quaternion representatives, steps up to 5
+  rad) and compares every coefficient, including the quaternion signs, with the
+  same algorithm in long double.
+- `test_se3_float_log_edges` specifically checks numerical stability of the SE(3)
+  logarithm for `float` at small and near-π rotations.
 
 ### Model, joints, and state layout
 
@@ -68,6 +106,13 @@ Source: [`core/model_tests.cpp`](core/model_tests.cpp)
   offsets, neutral values, and finite dynamics outputs.
 - `test_free_floating_base_construction` verifies free-floating base topology,
   quaternion/translation layout, forward kinematics, and RNEA/ABA consistency.
+- `test_joint_manifold_properties` checks randomized joint motion subspaces and
+  integrate/difference behavior across scalar, continuous, cylindrical,
+  translation, SO(2), SE(2), SO(3), and SE(3) joints.
+- `test_model_algorithms_and_edges` checks empty-model behavior, model and frame
+  validation errors, fixed-body kinematics, split versus combined frame updates,
+  finite-difference Jacobians in local/world-aligned forms, gravity gradients, mass-matrix
+  symmetry/application, batch-state initialization, and zero-sized batches.
 
 ### Kinematics and frames
 
@@ -82,6 +127,12 @@ Source: [`core/kinematics_tests.cpp`](core/kinematics_tests.cpp)
   world origin) against `LocalWorldAligned` plus the lever-arm term for body and
   frame velocities and accelerations, and that world Jacobians contract with
   the tangent velocity to the world-origin velocity.
+- `test_axis_specialization` covers the specialised kinematics path taken by rotations about
+  an exact coordinate axis: `AxisKind` classification for every axis and sign (revolute,
+  continuous, and after a cast to `float`); the specialised composition against the general
+  one for every axis sign over a range of angles; and, end to end, a chain with exactly
+  axis-aligned joints against the same chain with every axis tilted by a tiny amount (poses,
+  dynamics, and Jacobians agree up to the size of the tilt).
 
 ### Jacobians
 
@@ -133,6 +184,44 @@ column of $M(q)$ exactly (an identity, not an approximation); every CRBA test us
   interleaves two branches, the layout the packed subtree scratch must handle, for symmetry and
   against RNEA.
 - `test_crba_packed_chain` (`float` and `double`) checks a 20-body chain against RNEA.
+
+### Analytical derivatives
+
+Source: [`core/derivatives_tests.cpp`](core/derivatives_tests.cpp)
+
+- `test_analytical_derivatives` checks `crba_derivatives`, `rnea_derivatives` and
+  `aba_derivatives` on scalar chains and branching trees, including a fixed body in the middle of a
+  chain. $M$ is built column by column from RNEA (the derivative of RNEA with respect to $a$) and
+  must be inverted by $M^{-1}$; the derivatives are compared with central finite differences of
+  `rnea` and `aba`, with external forces, and with Euler's theorem for the velocity-quadratic bias
+  ($\left(\partial\tau/\partial v\right)v=2\left(\mathrm{RNEA}(q,v,a)-\mathrm{RNEA}(q,0,a)\right)$, exact). A reused `DerivativeWorkspace` is
+  dirtied first, and the dense outputs must be rewritten even when the caller's buffers hold stale
+  values.
+- `test_aba_derivatives_float_wide_chain` exercises the masked tails of the AVX2/FMA fast path in
+  `aba_derivatives` with `float` and `double` on chains wider than one row block.
+
+### Directional derivatives (JVP)
+
+Source: [`core/jvp_tests.cpp`](core/jvp_tests.cpp)
+
+- `test_rnea_jvp` checks `rnea_jvp` against central finite differences and the analytical
+  Jacobians, including the external-force direction (finite differences only).
+- `test_crba_mvp` checks $M(q)x$ exactly against `crba` and against RNEA's affinity in the acceleration.
+- `test_aba_jvp` checks `aba_jvp` against the analytical Jacobians, central finite differences of
+  `aba`, and an exact identity, on models with and without mimic joints.
+- `test_crba_jvp` checks $M(q)^{-1}x$ exactly against `crba_derivatives` and against `aba_jvp` with
+  zero $dq$ and $dv$.
+
+### Cotangents (VJP)
+
+Source: [`core/vjp_tests.cpp`](core/vjp_tests.cpp)
+
+- `test_rnea_vjp` checks `rnea_vjp` against the dense Jacobians contracted with $\bar\tau$ and the
+  adjoint dot-product identity against `rnea_jvp`.
+- `test_aba_vjp` checks `aba_vjp` the same way against `aba_derivatives` and `aba_jvp`, on the mimic
+  and non-mimic cluster paths.
+- `test_crba_vjp` checks `crba_mvp_vjp` and `crba_vjp` with the adjoint identity against central finite
+  differences of `crba_mvp`/`crba_jvp`, and their primal outputs exactly.
 
 ### Mimic joints
 
@@ -190,6 +279,9 @@ Source: [`core/aba_tests.cpp`](core/aba_tests.cpp)
   failing joint is found deep in the tree.
 - `test_aba_tolerance_is_local_to_subtree` checks that a heavy trunk does not
   raise the tolerance of a light child branch.
+- `test_inverse_failure_policy` checks that `crba_derivatives` and `aba_derivatives` report a
+  non-positive joint-space inertia like ABA does: the call throws and every output is NaN, never
+  stale or partly written.
 
 ### Configuration algorithms
 
@@ -236,74 +328,6 @@ Source: [`core/allocation_tests.cpp`](core/allocation_tests.cpp)
   derivatives (from `(q, v)` and through the joint-rate cache, including
   `compute_jacobians_time_derivative` itself), and every configuration operation. A self-check
   fails the test if the counter cannot see a known allocation.
-
-### Randomized and property-style CPU tests
-
-#### Manifolds and spatial identities
-
-Source: [`core/property/manifold_tests.cpp`](core/property/manifold_tests.cpp)
-
-- `test_vectors_and_matrices` checks randomized vector/matrix algebra,
-  skew/cross-product identities, orthogonality, determinants, and normalization
-  behavior.
-- `test_so2_so3_and_quaternion_edges` covers small angles, branch cuts, and
-  near-π rotations for SO(2), SO(3), and quaternions, including exp/log,
-  inverse, sign equivalence, matrix round trips, and Jacobian inverses.
-- `test_se2_and_se3_manifolds` checks SE(2)/SE(3) exp/log reconstruction,
-  inverses, near-π behavior, random composition, and adjoint identities.
-- `test_small_angle_accuracy` (`float` and `double`) sweeps rotation angles from
-  1e-5 to 3 rad, including the range where `1 - cos(theta)` used to cancel, and
-  requires `SE3::exp`, `SE3::log`, `SO3::left_jacobian_inverse` and `SE2::exp`/`log`
-  to stay within 8 eps of a long-double reference (the fixed code is within ~3).
-  The older float edge test below used an absolute tolerance of 2e-5, about 170
-  eps, which hid a ~200 eps error.
-- `test_small_rotation_difference_accuracy` (`float` and `double`) checks the same
-  through the public `difference()` API for a free joint and a planar joint whose
-  relative rotation sweeps 1e-4 to 0.3 rad (inputs from
-  `support/small_rotation_case.hpp`, shared with the SIMD and CUDA suites).
-- `test_quaternion_exp_accuracy` (`float` and `double`) checks `Quaternion::exp`
-  against an independent long-double sin/cos evaluation for angles from 1e-6 to 3
-  rad, including 3e-5 to 2.4e-4 and near the small-angle cutoff. The small-angle
-  branch once normalized `(1, w/2)`, which is only correct to O(theta^2): up to
-  ~1500 double eps.
-- `test_se3_integrate_convention` (`float` and `double`) checks free-joint
-  integration: no quaternion sign flip along a 2000-step, ~60 rad trajectory;
-  `-identity` stays `-identity` after a small step; the rotation part equals
-  `SO3Joint::integrate` coefficient for coefficient; the pose equals
-  $\mathrm{pose}(q)\,\exp_{\mathrm{SE(3)}}(v\,dt)$ (in long double) for steps from $10^{-6}$ to 6 rad and
-  both quaternion signs; and the stored norm stays within a few eps.
-- `test_integrate_matches_long_double` runs the public `integrate()` on a free,
-  a planar, and a spherical joint (both quaternion representatives, steps up to 5
-  rad) and compares every coefficient, including the quaternion signs, with the
-  same algorithm in long double.
-- `test_se3_float_log_edges` specifically checks numerical stability of the SE(3)
-  logarithm for `float` at small and near-π rotations.
-- `test_spatial_identities` verifies randomized spatial-transform composition,
-  motion/force duality, cross-product duality, inertia momentum equivalence, and
-  inertia symmetry.
-- `test_joint_manifold_properties` checks randomized joint motion subspaces and
-  integrate/difference behavior across scalar, continuous, cylindrical,
-  translation, SO(2), SE(2), SO(3), and SE(3) joints.
-
-#### Model and algorithm properties
-
-Source: [`core/property/algorithm_tests.cpp`](core/property/algorithm_tests.cpp)
-
-- `test_model_algorithms_and_edges` checks empty-model behavior, model and frame
-  validation errors, fixed-body kinematics, split versus combined frame updates,
-  finite-difference Jacobians in local/world-aligned forms, gravity gradients, mass-matrix
-  symmetry/application, batch-state initialization, and zero-sized batches.
-- `test_analytical_derivatives` checks `crba_derivatives`, `rnea_derivatives` and
-  `aba_derivatives` on scalar chains and branching trees, including a fixed body in the middle of a
-  chain. $M$ is built column by column from RNEA (the derivative of RNEA with respect to $a$) and
-  must be inverted by $M^{-1}$; the derivatives are compared with central finite differences of
-  `rnea` and `aba`, with external forces, and with Euler's theorem for the velocity-quadratic bias
-  ($\left(\partial\tau/\partial v\right)v=2\left(\mathrm{RNEA}(q,v,a)-\mathrm{RNEA}(q,0,a)\right)$, exact). A reused `DerivativeWorkspace` is
-  dirtied first, and the dense outputs must be rewritten even when the caller's buffers hold stale
-  values.
-- `test_inverse_failure_policy` checks that `crba_derivatives` and `aba_derivatives` report a
-  non-positive joint-space inertia like ABA does: the call throws and every output is NaN, never
-  stale or partly written.
 
 ## SIMD batch backend
 
@@ -357,6 +381,11 @@ Source: [`simd/kinematics_tests.cpp`](simd/kinematics_tests.cpp)
 - `test_world_reference_frame` compares `ReferenceFrame::World` velocities,
   accelerations, and body/frame Jacobians with the scalar implementation lane
   by lane.
+- `check_batch_matches_tilted` (native width and width 1, `float` and `double`) compares a chain of
+  exactly axis-aligned joints (the specialised packed path, dispatched on `AxisKind`) with the same
+  chain with every axis tilted by a tiny amount (the general path): batched poses, RNEA, ABA and the
+  body Jacobian must agree up to the size of the tilt. All lanes share one model, so this checks
+  the numerical result, not the absence of divergence.
 
 ### Jacobians
 
@@ -428,16 +457,6 @@ Source: [`simd/derivatives_tests.cpp`](simd/derivatives_tests.cpp)
   joint, a sibling branch (so $M^{-1}$ has fill-in) and a fixed body in the middle of a chain,
   over a batch of width + 1 with two worker threads, in `float` and `double`.
 
-### Axis specialization
-
-Source: [`simd/axis_specialization_tests.cpp`](simd/axis_specialization_tests.cpp)
-
-- `check_batch_matches_tilted` (native width and width 1, `float` and `double`) compares a chain of
-  exactly axis-aligned joints (the specialised packed path, dispatched on `AxisKind`) with the same
-  chain with every axis tilted by a tiny amount (the general path): batched poses, RNEA, ABA and the
-  body Jacobian must agree up to the size of the tilt. All lanes share one model, so this checks
-  the numerical result, not the absence of divergence.
-
 ### Mimic joints
 
 Source: [`simd/mimic_tests.cpp`](simd/mimic_tests.cpp)
@@ -450,7 +469,7 @@ Source: [`simd/mimic_tests.cpp`](simd/mimic_tests.cpp)
   worker threads, at width 1, and with a free-floating base (`float` with one thread, `double` with
   two).
 
-### Batch facade and views
+### Batch facade, views, and batch sizes
 
 Source: [`simd/batch_tests.cpp`](simd/batch_tests.cpp)
 
@@ -458,11 +477,6 @@ Source: [`simd/batch_tests.cpp`](simd/batch_tests.cpp)
   algorithm dispatch, output storage, and workspace reuse.
 - `test_batch_view` verifies non-owning batch views, in-place operation, external
   storage, and consistency with the owning batch interface.
-
-### Batch-size boundaries
-
-Source: [`simd/batch_size_tests.cpp`](simd/batch_size_tests.cpp)
-
 - `test_batch_size_boundaries` checks zero, short, exact-width, and tail batch
   sizes through the owning and non-owning SIMD batch interfaces, including
   kinematics, dynamics, configuration algorithms, and scalar-reference
@@ -517,6 +531,15 @@ Source: [`simd/asset_tests.cpp`](simd/asset_tests.cpp)
 The CUDA algorithm and metadata cases below are instantiated for both
 `float` and `double`; tolerances are adjusted by scalar type.
 
+### Lie groups
+
+Source: [`cuda/lie_tests.cu`](cuda/lie_tests.cu)
+
+- `test_cuda_se3_exp`, `test_cuda_so3_exp` and `test_cuda_se2_exp` (`float` and `double`) compare the
+  device exponential maps and their derivatives with the CPU implementation.
+- `test_cuda_se3_gram_schmidt`, `test_cuda_so3_gram_schmidt` and `test_cuda_se2_gram_schmidt` do the
+  same for the Gram-Schmidt (6D-rotation) decoders.
+
 ### Configuration algorithms
 
 Source: [`cuda/configuration_tests.cu`](cuda/configuration_tests.cu)
@@ -549,6 +572,9 @@ Source: [`cuda/kinematics_tests.cu`](cuda/kinematics_tests.cu)
   and compares every body/frame pose and motion component, frame and body
   Jacobians (including `World`), RNEA, and ABA; it also checks automatic versus
   explicit launch configuration.
+- `check_batch_matches_tilted` compares CUDA FK, RNEA, ABA and the body Jacobian for a chain of
+  exactly axis-aligned joints (the specialised path) with the same chain tilted by a tiny amount
+  (the general path), in `float` and `double`.
 
 ### Center of mass and Jacobian time derivatives
 
@@ -611,14 +637,6 @@ Source: [`cuda/derivatives_tests.cu`](cuda/derivatives_tests.cu)
   `aba_derivatives` (and the acceleration returned by the latter) with the scalar results on the
   same revolute, spherical, floating-base and branching model as the SIMD test, on 37 robots.
 
-### Axis specialization
-
-Source: [`cuda/axis_specialization_tests.cu`](cuda/axis_specialization_tests.cu)
-
-- `check_batch_matches_tilted` compares CUDA FK, RNEA, ABA and the body Jacobian for a chain of
-  exactly axis-aligned joints (the specialised path) with the same chain tilted by a tiny amount
-  (the general path), in `float` and `double`.
-
 ### Mimic joints
 
 Source: [`cuda/mimic_tests.cu`](cuda/mimic_tests.cu)
@@ -630,7 +648,7 @@ Source: [`cuda/mimic_tests.cu`](cuda/mimic_tests.cu)
 
 ### Batch-size boundaries
 
-Source: [`cuda/batch_size_tests.cu`](cuda/batch_size_tests.cu)
+Source: [`cuda/batch_tests.cu`](cuda/batch_tests.cu)
 
 - `test_cuda_batch_size_boundaries` checks zero, short, launch-boundary, and
   one-element-tail batches for kinematics, Jacobians, RNEA, ABA, and all CUDA
@@ -695,14 +713,6 @@ Source: [`urdf/model_tests.cpp`](urdf/model_tests.cpp)
   frame, and rotating the hinge must swing the decoration frame around `real_link`'s origin (body and
   frame poses are checked at zero and at a rotated configuration).
 
-### Go2 merged/unmerged behavior
-
-Source: [`urdf/kinematics_tests.cpp`](urdf/kinematics_tests.cpp)
-
-- `test_go2_fk_and_rnea` compares merged and unmerged Go2 models over standing and
-  randomized joint configurations, checking retained link poses, joint metadata,
-  RNEA consistency, and fixed-link frame access.
-
 ## Structural error tests
 
 Sources: [`structural/core_tests.cpp`](structural/core_tests.cpp),
@@ -741,7 +751,7 @@ checks are independent of it. Each prints the macro value it was built with.
 
 ## URDF asset smoke tests
 
-Source: [`assets/algorithm_tests.cpp`](assets/algorithm_tests.cpp)
+Source: [`assets/asset_tests.cpp`](assets/asset_tests.cpp)
 
 - `test_asset` is executed for `a1`, `g1`, `go2`, `panda`, and `talos`. It checks
   that each URDF loads, neutral configurations are valid, FK/RNEA/ABA produce
@@ -753,21 +763,28 @@ Source: [`assets/algorithm_tests.cpp`](assets/algorithm_tests.cpp)
   joints; the test fails if fewer than two assets do) and compares it with the independent-joint model
   at the expanded state: RNEA against $G^T\mathrm{RNEA}_{\mathrm{full}}$, ABA recovering the acceleration given to RNEA, CRBA against
   $G^TM_{\mathrm{full}}G$, and `crba_derivatives` against the inverse of $G^TMG$.
+- `test_go2_fk_and_rnea` compares merged and unmerged Go2 models over standing and
+  randomized joint configurations, checking retained link poses, joint metadata,
+  RNEA consistency, and fixed-link frame access.
 
 ## Pinocchio comparison backend
 
 These tests are only built when Pinocchio is enabled. They compare numerical
 results and conventions; they are not required by the ordinary library tests.
 
-### Manifolds
+### Lie groups
 
-Source: [`pinocchio/manifold_tests.cpp`](pinocchio/manifold_tests.cpp)
+Source: [`pinocchio/lie_tests.cpp`](pinocchio/lie_tests.cpp)
 
-- `test_manifold_joints_against_pinocchio` compares mixed SO(3)/SE(3) joint
-  dimensions, configuration algorithms, body kinematics, local/world-aligned
-  velocities and accelerations, Jacobians, RNEA, and ABA with Pinocchio.
 - `test_se3_log_against_pinocchio` compares SE(3) logarithms over small, random,
   and near-π rotations against Pinocchio's Lie-group logarithm.
+- `test_se3_exp_jacobian_against_pinocchio`, `test_se3_log_jacobian_against_pinocchio` and
+  `test_se3_adjoint_against_pinocchio` compare the SE(3) exponential and logarithm Jacobians and
+  the adjoint with Pinocchio.
+- `test_se3_compose_inverse_act_log_derivatives`, `test_so3_derivatives` and `test_se2_derivatives`
+  check the composition, inverse, action and logarithm derivatives, and
+  `test_se3_gram_schmidt_derivatives`, `test_so3_gram_schmidt_derivatives` and
+  `test_se2_gram_schmidt_derivatives` the Gram-Schmidt decoders' derivatives.
 
 ### Go2 and random-chain kinematics, Go2 dynamics
 
@@ -795,12 +812,15 @@ Source: [`pinocchio/center_of_mass_tests.cpp`](pinocchio/center_of_mass_tests.cp
   with merged fixed joints, because Pinocchio lumps mass welded to the universe into the
   universe and ignores it.
 
-### Random scalar-chain configuration
+### Configuration
 
 Source: [`pinocchio/configuration_tests.cpp`](pinocchio/configuration_tests.cpp)
 
 - `test_random_scalar_chain_configuration` compares integrate, difference,
   interpolate, and distance with Pinocchio over ordinary and branch-cut states.
+- `test_manifold_joints_against_pinocchio` compares mixed SO(3)/SE(3) joint
+  dimensions, configuration algorithms, body kinematics, local/world-aligned
+  velocities and accelerations, Jacobians, RNEA, and ABA with Pinocchio.
 
 ### Random scalar-chain dynamics
 
@@ -809,9 +829,9 @@ Source: [`pinocchio/dynamics_tests.cpp`](pinocchio/dynamics_tests.cpp)
 - `test_random_scalar_chain_dynamics` compares RNEA and ABA with Pinocchio on
   the same randomized scalar chain.
 
-## Pinocchio comparisons on URDF assets
+### URDF assets
 
-Source: [`assets/pinocchio_algorithm_tests.cpp`](assets/pinocchio_algorithm_tests.cpp)
+Source: [`pinocchio/asset_tests.cpp`](pinocchio/asset_tests.cpp)
 
 - `test_asset` is executed for `a1`, `g1`, `go2`, `panda`, and `talos`; it maps
   joint names between the two models and compares dimensions, valid generated
@@ -824,8 +844,14 @@ Source: [`assets/pinocchio_algorithm_tests.cpp`](assets/pinocchio_algorithm_test
   `for_each_expanded_state`) compare the COM quantities and the Jacobian time derivatives with
   Pinocchio for the same assets, with merged fixed joints, fixed and free-floating. Mimic joints
   are constrained in Articulus; Pinocchio keeps them independent, so its state is the expanded
-  one and its matrices are folded onto the sources ($J_{\mathrm{red}}=J_{\mathrm{full}}G$). The test fails if no
-  mimic joint was compared.
+  one and its matrices are folded onto the sources ($J_{\mathrm{red}}=J_{\mathrm{full}}G$). Each case also
+  checks that the asset loads mimic joints exactly when the asset table says it has them (Panda
+  and Talos).
+- `test_asset_mimic_dynamics` compares FK, body velocities and accelerations, RNEA, and CRBA with
+  Pinocchio's own DOF-folding mimic model (`buildMimicModel`) on Panda; Talos is excluded because
+  Pinocchio cannot build a mimic model for its joint order, and ABA because Pinocchio's ABA does
+  not support mimic joints. `test_synthetic_mimic_topology` runs the same comparison on a
+  hand-built branching model with a subtree below a mimic joint.
 
 ## Guided examples
 

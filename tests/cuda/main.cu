@@ -2,57 +2,59 @@
 
 #include <cuda_runtime_api.h>
 
+#include <cstring>
 #include <iostream>
 
-void run_cuda_manifold_tests();
-void run_cuda_center_of_mass_tests();
-void run_cuda_jacobian_tests();
-void run_cuda_configuration_tests();
-void run_cuda_aba_tests();
-void run_cuda_crba_tests();
-void run_cuda_derivatives_tests();
-void run_cuda_jvp_tests();
-void run_cuda_vjp_tests();
-void run_cuda_mimic_tests();
-void run_cuda_model_tests();
-void run_cuda_kinematics_tests();
-void run_cuda_axis_specialization_tests();
-void run_cuda_rnea_tests();
-void run_cuda_batch_size_tests();
-void run_cuda_error_tests();
+articulus_test::TestCases cuda_lie_cases();
+articulus_test::TestCases cuda_model_cases();
+articulus_test::TestCases cuda_configuration_cases();
+articulus_test::TestCases cuda_kinematics_cases();
+articulus_test::TestCases cuda_jacobian_cases();
+articulus_test::TestCases cuda_center_of_mass_cases();
+articulus_test::TestCases cuda_rnea_cases();
+articulus_test::TestCases cuda_aba_cases();
+articulus_test::TestCases cuda_crba_cases();
+articulus_test::TestCases cuda_derivatives_cases();
+articulus_test::TestCases cuda_jvp_cases();
+articulus_test::TestCases cuda_vjp_cases();
+articulus_test::TestCases cuda_mimic_cases();
+articulus_test::TestCases cuda_batch_cases();
+articulus_test::TestCases cuda_error_cases();
 #if defined(ARTICULUS_CUDA_HAS_URDF_ASSETS)
-void run_cuda_asset_tests();
+articulus_test::TestCases cuda_asset_cases();
 #endif
 
-int main()
+// Family names match the `<family>_tests.cu` sources: CMake registers one CTest test per family.
+int main(int argc, char** argv)
 {
+    const bool list_only = argc > 1 && std::strcmp(argv[1], "--list") == 0;
     int device_count = 0;
     const cudaError_t device_status = cudaGetDeviceCount(&device_count);
-    if (device_status != cudaSuccess || device_count == 0) {
+    if (!list_only && (device_status != cudaSuccess || device_count == 0)) {
         std::cerr << "CUDA device unavailable; skipping\n";
         return 77;
     }
 
     return articulus_test::run_tests("articulus CUDA tests",
         {
-            { "manifold", &run_cuda_manifold_tests },
-            { "center of mass", &run_cuda_center_of_mass_tests },
-            { "Jacobian time derivatives", &run_cuda_jacobian_tests },
-            { "configuration algorithms", &run_cuda_configuration_tests },
-            { "ABA", &run_cuda_aba_tests },
-            { "CRBA", &run_cuda_crba_tests },
-            { "derivatives", &run_cuda_derivatives_tests },
-            { "JVP", &run_cuda_jvp_tests },
-            { "VJP", &run_cuda_vjp_tests },
-            { "mimic joints", &run_cuda_mimic_tests },
-            { "model metadata replication", &run_cuda_model_tests },
-            { "kinematics", &run_cuda_kinematics_tests },
-            { "axis specialization", &run_cuda_axis_specialization_tests },
-            { "RNEA", &run_cuda_rnea_tests },
-            { "batch-size boundaries", &run_cuda_batch_size_tests },
-            { "error and input validation", &run_cuda_error_tests },
+            { "lie", &cuda_lie_cases },
+            { "model", &cuda_model_cases },
+            { "configuration", &cuda_configuration_cases },
+            { "kinematics", &cuda_kinematics_cases },
+            { "jacobian", &cuda_jacobian_cases },
+            { "center_of_mass", &cuda_center_of_mass_cases },
+            { "rnea", &cuda_rnea_cases },
+            { "aba", &cuda_aba_cases },
+            { "crba", &cuda_crba_cases },
+            { "derivatives", &cuda_derivatives_cases },
+            { "jvp", &cuda_jvp_cases },
+            { "vjp", &cuda_vjp_cases },
+            { "mimic", &cuda_mimic_cases },
+            { "batch", &cuda_batch_cases },
+            { "error", &cuda_error_cases },
 #if defined(ARTICULUS_CUDA_HAS_URDF_ASSETS)
-            { "representative URDF assets", &run_cuda_asset_tests },
+            { "asset", &cuda_asset_cases },
 #endif
-        });
+        },
+        argc, argv);
 }

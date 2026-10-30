@@ -24,7 +24,7 @@ namespace articulus_test::structural_cuda
         return model;
     }
 
-    void run()
+    void test_batch_construction()
     {
         const auto model = make_model();
         articulus::cuda::DeviceModel<double> device_model(model);
@@ -52,9 +52,16 @@ namespace articulus_test::structural_cuda
         expect(fixed.launch_config().threads_per_block == 32, "launch config not stored");
     }
 
+    TestCases cases()
+    {
+        return {
+            { "batch_construction", [] { test_batch_construction(); } },
+        };
+    }
+
 } // namespace articulus_test::structural_cuda
 
-int main()
+int main(int argc, char** argv)
 {
     int device_count = 0;
     if (cudaGetDeviceCount(&device_count) != cudaSuccess || device_count == 0) {
@@ -63,5 +70,5 @@ int main()
     }
     std::cout << "runtime validation macro: " << ARTICULUS_ENABLE_RUNTIME_VALIDATION << '\n';
     return articulus_test::run_tests("articulus structural tests (CUDA)",
-        { { "CUDA batch construction", &articulus_test::structural_cuda::run } });
+        { { "cuda", &articulus_test::structural_cuda::cases } }, argc, argv);
 }

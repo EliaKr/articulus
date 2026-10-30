@@ -247,7 +247,7 @@ and `articulus.torch.log6` both take an optional second pose).
 Every one of these is checked against Pinocchio's `Jexp6`/`Jlog6`, against
 finite differences of the corresponding primal operation, and against the
 JVP/VJP adjoint identity $\langle\bar y,Jv\rangle=\langle J^\mathsf{T}\bar
-y,v\rangle$, in `tests/pinocchio/manifold_tests.cpp`. Derivations are in the
+y,v\rangle$, in `tests/pinocchio/lie_tests.cpp`. Derivations are in the
 guide (Section "Derivation of the SE(3) exponential and its Jacobians" and
 "Differentiating composition, inversion, point action, pose residuals, and
 the Gram-Schmidt decoder").
@@ -720,10 +720,10 @@ storage private to each backend.
 
 The tests are split so core correctness never depends on an external reference:
 
-* `articulus_core_tests` provides direct smoke and API coverage.
-* `articulus_core_property_tests` uses deterministic random states, group
-  round-trips, finite-difference Jacobians, spatial duality, gravity gradients,
-  mass-matrix identities, invalid model operations, and edge dimensions.
+* `articulus_core_tests` provides direct smoke and API coverage, plus deterministic
+  random states, group round-trips, finite-difference Jacobians, spatial duality,
+  gravity gradients, mass-matrix identities, invalid model operations, and edge
+  dimensions.
 * `articulus_urdf_tests` covers valid models plus malformed XML and invalid graph
   and attribute cases.
 * `articulus_asset_tests` loads the repository's A1, G1, Go2, Panda, and Talos
@@ -731,9 +731,8 @@ The tests are split so core correctness never depends on an external reference:
   RNEA, and ABA.
 * `articulus_pinocchio_tests` is optional and compares valid URDF models,
   manifold joints, randomized scalar chains, FK, RNEA, and local/world-aligned/world Jacobians
-  against a private static reference build.
-* `articulus_asset_pinocchio_tests` repeats FK, RNEA, and ABA comparisons for
-  all five repository robot fixtures using joint-name mappings.
+  against a private static reference build; its `asset` family repeats FK, RNEA, and ABA
+  comparisons for all five repository robot fixtures using joint-name mappings.
 
 Run the dependency-free checks with:
 

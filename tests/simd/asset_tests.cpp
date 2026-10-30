@@ -14,6 +14,7 @@
 
 #include "../support/assertions.hpp"
 #include "../support/robot_assets.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::simd_assets
 {
@@ -258,12 +259,17 @@ namespace articulus_test::simd_assets
         }
     }
 
-    void run()
+    TestCases cases()
     {
+        TestCases result;
         for (const auto& asset : robot_assets::representative_assets) {
-            test_asset<float, articulus::simd::native_width_v<float>>(asset);
-            test_asset<double, articulus::simd::native_width_v<double>>(asset);
+            const std::string name(asset.name);
+            result.push_back({ "asset<float, native>[" + name + "]",
+                [asset] { test_asset<float, articulus::simd::native_width_v<float>>(asset); } });
+            result.push_back({ "asset<double, native>[" + name + "]",
+                [asset] { test_asset<double, articulus::simd::native_width_v<double>>(asset); } });
         }
+        return result;
     }
 
 } // namespace articulus_test::simd_assets

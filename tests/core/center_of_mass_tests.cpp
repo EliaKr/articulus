@@ -7,6 +7,7 @@
 
 #include "../support/assertions.hpp"
 #include "../support/random_tree_model.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::scalar_center_of_mass
 {
@@ -220,10 +221,12 @@ namespace articulus_test::scalar_center_of_mass
 
     } // namespace
 
-    void run()
+    TestCases cases()
     {
-        test_hand_checked_chain();
-        test_random_trees();
+        return {
+            { "hand_checked_chain", [] { test_hand_checked_chain(); } },
+            { "random_trees", [] { test_random_trees(); } },
+        };
     }
 
 } // namespace articulus_test::scalar_center_of_mass

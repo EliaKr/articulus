@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::pinocchio_center_of_mass
 {
@@ -83,10 +84,12 @@ namespace articulus_test::pinocchio_center_of_mass
         }
     }
 
-    void run()
+    TestCases cases()
     {
-        test_random_scalar_chain();
-        test_go2();
+        return {
+            { "random_scalar_chain", [] { test_random_scalar_chain(); } },
+            { "go2", [] { test_go2(); } },
+        };
     }
 
 } // namespace articulus_test::pinocchio_center_of_mass

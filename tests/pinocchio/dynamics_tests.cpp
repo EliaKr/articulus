@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::pinocchio_dynamics
 {
@@ -61,6 +62,11 @@ namespace articulus_test::pinocchio_dynamics
         }
     }
 
-    void run() { test_random_scalar_chain_dynamics(); }
+    TestCases cases()
+    {
+        return {
+            { "random_scalar_chain_dynamics", [] { test_random_scalar_chain_dynamics(); } },
+        };
+    }
 
 } // namespace articulus_test::pinocchio_dynamics

@@ -1,108 +1,30 @@
 #include <articulus/algorithm/aba.hpp>
 #include <articulus/algorithm/aba_derivatives.hpp>
+#include <articulus/algorithm/configuration.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 #include <articulus/algorithm/rnea.hpp>
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
 #include <articulus/simd.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <limits>
 #include <random>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 #include "../support/assertions.hpp"
 #include "../support/batched_external_forces.hpp"
+#include "../support/models.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::simd_batch
 {
     using articulus_test::get_batched_external_force;
     using articulus_test::set_batched_external_force;
-
-    template <class T> articulus::Model<T> make_test_model()
-    {
-        articulus::Model<T> model;
-        model.add_root();
-        articulus::JointInfo<T> bounded_revolute;
-        bounded_revolute.limits.has_position_limits = true;
-        bounded_revolute.limits.position_lower = T(-0.5);
-        bounded_revolute.limits.position_upper = T(0.75);
-        int parent = 0;
-        parent = model.add_body("revolute", parent,
-            articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }), articulus::SE3<T>::identity(),
-            articulus::SpatialInertia<T> { }, bounded_revolute);
-        parent = model.add_body("prismatic", parent,
-            articulus::JointModel<T>::prismatic({ T(1), T(0), T(0) }),
-            articulus::SE3<T>::identity());
-        parent = model.add_body("continuous", parent,
-            articulus::JointModel<T>::continuous_rotation({ T(0), T(1), T(0) }),
-            articulus::SE3<T>::identity());
-        parent = model.add_body(
-            "so2", parent, articulus::JointModel<T>::so2(), articulus::SE3<T>::identity());
-        parent = model.add_body(
-            "so3", parent, articulus::JointModel<T>::so3(), articulus::SE3<T>::identity());
-        parent = model.add_body(
-            "se2", parent, articulus::JointModel<T>::se2(), articulus::SE3<T>::identity());
-        const int se3 = model.add_body(
-            "se3", parent, articulus::JointModel<T>::se3(), articulus::SE3<T>::identity());
-        model.add_frame("root_marker", 0,
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.2))),
-                { T(0.2), T(-0.1), T(0.3) } });
-        model.add_frame("tool", se3,
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(T(-0.35))),
-                { T(-0.15), T(0.25), T(0.1) } });
-        return model;
-    }
-
-    template <class T> articulus::SpatialInertia<T> make_test_inertia(T scale)
-    {
-        return { T(1) * scale, { T(0.03), T(-0.02), T(0.04) },
-            { T(0.2) * scale, T(0), T(0), T(0), T(0.25) * scale, T(0), T(0), T(0),
-                T(0.3) * scale } };
-    }
-
-    template <class T> articulus::Model<T> make_free_floating_model()
-    {
-        articulus::Model<T> model;
-        const auto base_inertia
-            = articulus::SpatialInertia<T>::from_com(T(4.0), { T(0.08), T(-0.04), T(0.12) },
-                { T(0.7), T(0.01), T(0.02), T(0.01), T(0.8), T(0.03), T(0.02), T(0.03), T(0.9) });
-        const int base = model.add_free_floating_base("base", base_inertia);
-        model.add_body("hinge", base, articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
-            { articulus::SO3<T>::identity(), { T(0.35), T(0), T(0.15) } },
-            make_test_inertia<T>(T(1.2)));
-        model.set_gravity({ T(0.4), T(-0.7), T(-9.6) });
-        return model;
-    }
-
-    template <class T> articulus::Model<T> make_dynamics_model()
-    {
-        articulus::Model<T> model;
-        model.add_root();
-        int parent = 0;
-        parent = model.add_body("revolute", parent,
-            articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.1))),
-                { T(0.2), T(0.1), T(-0.05) } },
-            make_test_inertia<T>(T(1)));
-        parent = model.add_body("prismatic", parent,
-            articulus::JointModel<T>::prismatic({ T(1), T(1), T(0) }),
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(T(-0.15))),
-                { T(0.4), T(-0.1), T(0.2) } },
-            make_test_inertia<T>(T(1.2)));
-        parent = model.add_body("so3", parent, articulus::JointModel<T>::so3(),
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_z(T(0.2))),
-                { T(-0.1), T(0.3), T(0.15) } },
-            make_test_inertia<T>(T(0.8)));
-        model.add_body("se3", parent, articulus::JointModel<T>::se3(),
-            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(-0.25))),
-                { T(0.15), T(0.05), T(0.25) } },
-            make_test_inertia<T>(T(1.5)));
-        model.set_gravity({ T(0.4), T(-0.2), T(-9.7) });
-        return model;
-    }
 
     template <class T, int Width> void test_batch_facade(const articulus::Model<T>& model)
     {
@@ -358,14 +280,232 @@ namespace articulus_test::simd_batch
         }
     }
 
-    void run()
+    template <class T> articulus::Model<T> make_model()
     {
-        const articulus::Model<float> model = make_dynamics_model<float>();
-        test_batch_facade<float, articulus::simd::native_width_v<float>>(model);
-        test_batch_view<float, articulus::simd::native_width_v<float>>(model);
-        const articulus::Model<double> double_model = make_dynamics_model<double>();
-        test_batch_facade<double, articulus::simd::native_width_v<double>>(double_model);
-        test_batch_view<double, articulus::simd::native_width_v<double>>(double_model);
+        articulus::Model<T> model;
+        model.add_root();
+        const auto inertia = articulus::SpatialInertia<T>::from_com(T(1.4),
+            { T(0.08), -T(0.03), T(0.05) },
+            { T(0.25), T(0.01), T(0.02), T(0.01), T(0.3), T(0.015), T(0.02), T(0.015), T(0.35) });
+        const int hinge = model.add_body("hinge", 0,
+            articulus::JointModel<T>::revolute({ T(0.2), T(0.4), T(0.7) }),
+            { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.15))),
+                { T(0.3), -T(0.1), T(0.2) } },
+            inertia);
+        model.add_frame("tool", hinge,
+            { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(T(-0.2))),
+                { T(0.12), T(-0.04), T(0.08) } });
+        model.set_gravity({ T(0.3), -T(0.4), -T(9.7) });
+        return model;
+    }
+
+    template <int Width> std::vector<int> batch_sizes()
+    {
+        std::vector<int> result { 0, 1, 2, Width - 1, Width, Width + 1, 2 * Width + 1 };
+        result.erase(
+            std::remove_if(result.begin(), result.end(), [](int value) { return value < 0; }),
+            result.end());
+        std::sort(result.begin(), result.end());
+        result.erase(std::unique(result.begin(), result.end()), result.end());
+        return result;
+    }
+
+    template <class T, int Width> void test_batch_size_boundaries()
+    {
+        const articulus::Model<T> model = make_model<T>();
+        const int nq = model.nq();
+        const int nv = model.nv();
+        const int body_count = model.num_bodies();
+        const int frame_count = model.num_frames();
+        const T tolerance = std::is_same_v<T, float> ? T(8e-4) : T(8e-11);
+
+        for (const int batch_size : batch_sizes<Width>()) {
+            const std::size_t q_count = static_cast<std::size_t>(nq) * batch_size;
+            const std::size_t v_count = static_cast<std::size_t>(nv) * batch_size;
+            articulus::BatchState<T> input(model, batch_size);
+            for (int environment = 0; environment < batch_size; ++environment) {
+                const T scale = T(environment + 1);
+                input.q_at(0)[environment] = T(0.07) * scale;
+                input.v_at(0)[environment] = -T(0.03) + T(0.01) * scale;
+                input.a_at(0)[environment] = T(0.02) * scale;
+                input.tau_at(0)[environment] = T(0.15) - T(0.02) * scale;
+            }
+
+            articulus::simd::Batch<T, Width> batch(model, batch_size, 2);
+            articulus_test::expect(
+                batch.workspace().packed_batch_size() == (batch_size + Width - 1) / Width,
+                "SIMD packed batch size is incorrect at a boundary");
+            batch.upload_state(input);
+
+            std::vector<articulus::SE3<T>> body_poses(
+                static_cast<std::size_t>(body_count) * batch_size);
+            std::vector<articulus::SE3<T>> frame_poses(
+                static_cast<std::size_t>(frame_count) * batch_size);
+            articulus::simd::forward_frame_kinematics(
+                model, batch, body_poses.data(), frame_poses.data());
+            batch.download_body_poses(body_poses);
+            batch.download_frame_poses(frame_poses);
+
+            articulus::simd::forward_frame_velocities(model, batch);
+            std::vector<articulus::SpatialMotion<T>> body_velocities(
+                static_cast<std::size_t>(body_count) * batch_size);
+            std::vector<articulus::SpatialMotion<T>> frame_velocities(
+                static_cast<std::size_t>(frame_count) * batch_size);
+            batch.download_body_velocities(body_velocities);
+            batch.download_frame_velocities(frame_velocities);
+
+            articulus::simd::forward_frame_accelerations(model, batch);
+            std::vector<articulus::SpatialMotion<T>> body_accelerations(
+                static_cast<std::size_t>(body_count) * batch_size);
+            std::vector<articulus::SpatialMotion<T>> frame_accelerations(
+                static_cast<std::size_t>(frame_count) * batch_size);
+            batch.download_body_accelerations(body_accelerations);
+            batch.download_frame_accelerations(frame_accelerations);
+
+            articulus::simd::rnea(model, batch);
+            articulus::BatchState<T> rnea_output(model, batch_size);
+            batch.download_tau(rnea_output);
+
+            batch.upload_tau(input);
+            articulus::simd::aba(model, batch);
+            articulus::BatchState<T> aba_output(model, batch_size);
+            batch.download_accelerations(aba_output);
+
+            std::vector<T> q_to = input.q;
+            for (int environment = 0; environment < batch_size; ++environment) {
+                q_to[static_cast<std::size_t>(environment)] += T(0.11);
+            }
+            std::vector<T> q_next(q_count);
+            std::vector<T> interpolated(q_count);
+            std::vector<T> difference(v_count);
+            std::vector<T> distances(static_cast<std::size_t>(batch_size));
+            articulus::simd::integrate(
+                model, batch, input.q.data(), input.v.data(), T(0.025), q_next.data());
+            articulus::simd::interpolate(
+                model, batch, input.q.data(), q_to.data(), T(0.5), interpolated.data());
+            articulus::simd::difference(
+                model, batch, input.q.data(), q_to.data(), difference.data());
+            articulus::simd::distance(model, batch, input.q.data(), q_to.data(), distances.data());
+
+            std::vector<T> zero_configuration(q_count, T(-3));
+            std::vector<T> neutral_configuration(q_count, T(-3));
+            std::vector<T> random_configuration(q_count, T(-3));
+            std::vector<std::uint8_t> validity(static_cast<std::size_t>(batch_size), 0);
+            articulus::simd::zero(model, batch, zero_configuration.data());
+            articulus::simd::neutral(model, batch, neutral_configuration.data());
+            std::mt19937_64 generator(42);
+            articulus::simd::random_configuration(
+                model, batch, generator, random_configuration.data());
+            articulus::simd::is_configuration_valid(
+                model, batch, random_configuration.data(), validity.data());
+
+            // A non-owning view must accept exactly the same boundary sizes and
+            // reuse the caller's state/workspace without special cases.
+            articulus::BatchState<T> view_state = input;
+            articulus::simd::Workspace<T, Width> view_workspace(model, batch_size, 2);
+            articulus::simd::BatchView<T, Width> view(model, view_workspace, view_state);
+            articulus::simd::forward_kinematics(model, view);
+            articulus::simd::update_frames(model, view);
+
+            articulus::Workspace<T> reference_workspace(model);
+            for (int environment = 0; environment < batch_size; ++environment) {
+                T q[1] { input.q_at(0)[environment] };
+                T v[1] { input.v_at(0)[environment] };
+                T a[1] { input.a_at(0)[environment] };
+                T tau[1] { input.tau_at(0)[environment] };
+                std::vector<articulus::SE3<T>> expected_body(static_cast<std::size_t>(body_count));
+                std::vector<articulus::SE3<T>> expected_frame(
+                    static_cast<std::size_t>(frame_count));
+                std::vector<articulus::SpatialMotion<T>> expected_body_velocity(
+                    static_cast<std::size_t>(body_count));
+                std::vector<articulus::SpatialMotion<T>> expected_frame_velocity(
+                    static_cast<std::size_t>(frame_count));
+                std::vector<articulus::SpatialMotion<T>> expected_body_acceleration(
+                    static_cast<std::size_t>(body_count));
+                std::vector<articulus::SpatialMotion<T>> expected_frame_acceleration(
+                    static_cast<std::size_t>(frame_count));
+                articulus::forward_frame_kinematics(
+                    model, reference_workspace, q, expected_body.data(), expected_frame.data());
+                articulus::forward_frame_velocities(model, reference_workspace, q, v,
+                    expected_body_velocity.data(), expected_frame_velocity.data());
+                articulus::forward_frame_accelerations(model, reference_workspace, q, v, a,
+                    expected_body_acceleration.data(), expected_frame_acceleration.data());
+                T expected_tau[1] { };
+                T expected_acceleration[1] { };
+                articulus::rnea(model, reference_workspace, q, v, a, expected_tau);
+                articulus::aba(model, reference_workspace, q, v, tau, expected_acceleration);
+
+                for (int body = 0; body < body_count; ++body) {
+                    expect_pose_near(
+                        body_poses[static_cast<std::size_t>(body) * batch_size + environment],
+                        expected_body[body], tolerance, "SIMD boundary FK body mismatch");
+                    expect_motion_near(
+                        body_velocities[static_cast<std::size_t>(body) * batch_size + environment],
+                        expected_body_velocity[body], tolerance,
+                        "SIMD boundary body velocity mismatch");
+                    expect_motion_near(
+                        body_accelerations[static_cast<std::size_t>(body) * batch_size
+                            + environment],
+                        expected_body_acceleration[body], tolerance,
+                        "SIMD boundary body acceleration mismatch");
+                }
+                expect_pose_near(frame_poses[environment], expected_frame[0], tolerance,
+                    "SIMD boundary FK frame mismatch");
+                expect_motion_near(frame_velocities[environment], expected_frame_velocity[0],
+                    tolerance, "SIMD boundary frame velocity mismatch");
+                expect_motion_near(frame_accelerations[environment], expected_frame_acceleration[0],
+                    tolerance, "SIMD boundary frame acceleration mismatch");
+                expect_near(rnea_output.tau_at(0)[environment], expected_tau[0], tolerance,
+                    "SIMD boundary RNEA mismatch");
+                expect_near(aba_output.a_at(0)[environment], expected_acceleration[0], tolerance,
+                    "SIMD boundary ABA mismatch");
+
+                T expected_next[1] { };
+                articulus::integrate(model, q, v, T(0.025), expected_next);
+                expect_near(q_next[environment], expected_next[0], tolerance,
+                    "SIMD boundary integrate mismatch");
+                expect_near(difference[environment], T(0.11), tolerance,
+                    "SIMD boundary difference mismatch");
+                expect_near(
+                    distances[environment], T(0.11), tolerance, "SIMD boundary distance mismatch");
+                articulus_test::expect(
+                    validity[environment] == 1, "SIMD boundary random configuration is invalid");
+            }
+        }
+    }
+
+    TestCases cases()
+    {
+        return {
+            { "batch_facade<float, native>",
+                [] {
+                    test_batch_facade<float, articulus::simd::native_width_v<float>>(
+                        models::dynamics_chain<float>());
+                } },
+            { "batch_view<float, native>",
+                [] {
+                    test_batch_view<float, articulus::simd::native_width_v<float>>(
+                        models::dynamics_chain<float>());
+                } },
+            { "batch_facade<double, native>",
+                [] {
+                    test_batch_facade<double, articulus::simd::native_width_v<double>>(
+                        models::dynamics_chain<double>());
+                } },
+            { "batch_view<double, native>",
+                [] {
+                    test_batch_view<double, articulus::simd::native_width_v<double>>(
+                        models::dynamics_chain<double>());
+                } },
+            { "batch_size_boundaries<float, native>",
+                [] {
+                    test_batch_size_boundaries<float, articulus::simd::native_width_v<float>>();
+                } },
+            { "batch_size_boundaries<double, native>",
+                [] {
+                    test_batch_size_boundaries<double, articulus::simd::native_width_v<double>>();
+                } },
+        };
     }
 
 } // namespace articulus_test::simd_batch

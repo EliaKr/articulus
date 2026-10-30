@@ -24,6 +24,7 @@
 
 #include "../support/assertions.hpp"
 #include "../support/batched_external_forces.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::simd_mimic
 {
@@ -334,14 +335,25 @@ namespace articulus_test::simd_mimic
         }
     }
 
-    void run()
+    TestCases cases()
     {
-        test_matches_scalar<float, articulus::simd::native_width_v<float>>(1);
-        test_matches_scalar<double, articulus::simd::native_width_v<double>>(1);
-        test_matches_scalar<double, articulus::simd::native_width_v<double>>(2);
-        test_matches_scalar<double, 1>(1);
-        test_matches_scalar<float, articulus::simd::native_width_v<float>>(1, true);
-        test_matches_scalar<double, articulus::simd::native_width_v<double>>(2, true);
+        return {
+            { "matches_scalar<float, native>(1)",
+                [] { test_matches_scalar<float, articulus::simd::native_width_v<float>>(1); } },
+            { "matches_scalar<double, native>(1)",
+                [] { test_matches_scalar<double, articulus::simd::native_width_v<double>>(1); } },
+            { "matches_scalar<double, native>(2)",
+                [] { test_matches_scalar<double, articulus::simd::native_width_v<double>>(2); } },
+            { "matches_scalar<double, 1>(1)", [] { test_matches_scalar<double, 1>(1); } },
+            { "matches_scalar<float, native>(1, true)",
+                [] {
+                    test_matches_scalar<float, articulus::simd::native_width_v<float>>(1, true);
+                } },
+            { "matches_scalar<double, native>(2, true)",
+                [] {
+                    test_matches_scalar<double, articulus::simd::native_width_v<double>>(2, true);
+                } },
+        };
     }
 
 } // namespace articulus_test::simd_mimic

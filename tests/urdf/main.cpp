@@ -2,23 +2,20 @@
 
 namespace articulus_test::urdf_parser
 {
-    void run();
+    TestCases cases();
 }
 namespace articulus_test::urdf_model
 {
-    void run();
-}
-namespace articulus_test::urdf_kinematics
-{
-    void run();
+    TestCases cases();
 }
 
-int main()
+// Family names match the `<family>_tests.cpp` sources: CMake registers one CTest test per family.
+int main(int argc, char** argv)
 {
     return articulus_test::run_tests("articulus URDF tests",
         {
-            { "parser validation", &articulus_test::urdf_parser::run },
-            { "model, limits, frames, and fixed-joint merge", &articulus_test::urdf_model::run },
-            { "Go2 kinematics and RNEA", &articulus_test::urdf_kinematics::run },
-        });
+            { "parser", &articulus_test::urdf_parser::cases },
+            { "model", &articulus_test::urdf_model::cases },
+        },
+        argc, argv);
 }

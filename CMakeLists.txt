@@ -389,6 +389,12 @@ if(ARTICULUS_BUILD_TESTS)
     # tracking, links, and ctest registration (labels, and SKIP_RETURN_CODE when given), in one
     # call. CUDA sets the CUDA_STANDARD properties, mirroring articulus_configure_host_benchmark
     # above.
+    #
+    # An executable with a `*main.cpp`/`*main.cu` runner registers one CTest test per family,
+    # `<target>.<family>`, where every other source `<family>_tests.<ext>` is a family; the
+    # family name is also added as a label, so `ctest -L aba` runs ABA on every backend. The
+    # runner rejects an unknown family, so a source without a matching family in its main fails.
+    # A single-source executable (no runner file) is one CTest test.
     function(articulus_configure_test target)
         cmake_parse_arguments(ARG "NO_VALIDATION;CUDA" "SKIP_RETURN_CODE"
             "SOURCES;LINK_LIBRARIES;COMPILE_DEFINITIONS;LABELS" ${ARGN})
@@ -406,28 +412,51 @@ if(ARTICULUS_BUILD_TESTS)
             set_target_properties(${target} PROPERTIES
                 CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
         endif()
-        add_test(NAME ${target} COMMAND ${target})
-        if(ARG_SKIP_RETURN_CODE)
-            set_tests_properties(${target} PROPERTIES
-                SKIP_RETURN_CODE ${ARG_SKIP_RETURN_CODE} LABELS "${ARG_LABELS}")
-        else()
+        set(_families)
+        set(_has_runner FALSE)
+        foreach(_source IN LISTS ARG_SOURCES)
+            get_filename_component(_name "${_source}" NAME_WE)
+            if(_name MATCHES "main$")
+                set(_has_runner TRUE)
+            elseif(_name MATCHES "^(.+)_tests$")
+                list(APPEND _families "${CMAKE_MATCH_1}")
+            endif()
+        endforeach()
+        if(NOT _has_runner)
+            set(_tests ${target})
+            add_test(NAME ${target} COMMAND ${target})
             set_tests_properties(${target} PROPERTIES LABELS "${ARG_LABELS}")
+        else()
+            set(_tests)
+            foreach(_family IN LISTS _families)
+                add_test(NAME ${target}.${_family} COMMAND ${target} ${_family})
+                set_tests_properties(${target}.${_family} PROPERTIES
+                    LABELS "${ARG_LABELS};${_family}")
+                list(APPEND _tests ${target}.${_family})
+            endforeach()
+        endif()
+        if(ARG_SKIP_RETURN_CODE)
+            set_tests_properties(${_tests} PROPERTIES SKIP_RETURN_CODE ${ARG_SKIP_RETURN_CODE})
         endif()
     endfunction()
 
     articulus_configure_test(articulus_core_tests
         SOURCES
             tests/core/main.cpp
-            tests/core/spatial_tests.cpp
+            tests/core/math_tests.cpp
+            tests/core/lie_tests.cpp
             tests/core/model_tests.cpp
-            tests/core/rnea_tests.cpp
+            tests/core/configuration_tests.cpp
             tests/core/kinematics_tests.cpp
             tests/core/jacobian_tests.cpp
             tests/core/center_of_mass_tests.cpp
-            tests/core/mimic_tests.cpp
+            tests/core/rnea_tests.cpp
             tests/core/aba_tests.cpp
             tests/core/crba_tests.cpp
-            tests/core/configuration_tests.cpp
+            tests/core/derivatives_tests.cpp
+            tests/core/jvp_tests.cpp
+            tests/core/vjp_tests.cpp
+            tests/core/mimic_tests.cpp
             tests/core/allocation_tests.cpp
             tests/core/error_tests.cpp
         LINK_LIBRARIES articulus
@@ -442,21 +471,12 @@ if(ARTICULUS_BUILD_TESTS)
         LINK_LIBRARIES articulus
         LABELS "cpu;structural")
 
-    articulus_configure_test(articulus_core_property_tests
-        SOURCES
-            tests/core/property/main.cpp
-            tests/core/property/manifold_tests.cpp
-            tests/core/property/algorithm_tests.cpp
-        LINK_LIBRARIES articulus
-        LABELS "cpu;property")
-
     if(ARTICULUS_BUILD_SIMD_TESTS)
         set(_articulus_simd_test_sources
             tests/simd/main.cpp
             tests/simd/pack_tests.cpp
             tests/simd/configuration_tests.cpp
             tests/simd/kinematics_tests.cpp
-            tests/simd/axis_specialization_tests.cpp
             tests/simd/jacobian_tests.cpp
             tests/simd/center_of_mass_tests.cpp
             tests/simd/rnea_tests.cpp
@@ -467,7 +487,6 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/vjp_tests.cpp
             tests/simd/mimic_tests.cpp
             tests/simd/batch_tests.cpp
-            tests/simd/batch_size_tests.cpp
             tests/simd/allocation_tests.cpp
             tests/simd/error_tests.cpp)
         set(_articulus_simd_test_libs articulus)
@@ -512,21 +531,20 @@ if(ARTICULUS_BUILD_TESTS)
 
         set(_articulus_cuda_test_sources
             tests/cuda/main.cu
-            tests/cuda/manifold_tests.cu
-            tests/cuda/center_of_mass_tests.cu
-            tests/cuda/jacobian_tests.cu
+            tests/cuda/lie_tests.cu
+            tests/cuda/model_tests.cu
             tests/cuda/configuration_tests.cu
+            tests/cuda/kinematics_tests.cu
+            tests/cuda/jacobian_tests.cu
+            tests/cuda/center_of_mass_tests.cu
+            tests/cuda/rnea_tests.cu
             tests/cuda/aba_tests.cu
             tests/cuda/crba_tests.cu
             tests/cuda/derivatives_tests.cu
             tests/cuda/jvp_tests.cu
             tests/cuda/vjp_tests.cu
             tests/cuda/mimic_tests.cu
-            tests/cuda/model_tests.cu
-            tests/cuda/kinematics_tests.cu
-            tests/cuda/axis_specialization_tests.cu
-            tests/cuda/rnea_tests.cu
-            tests/cuda/batch_size_tests.cu
+            tests/cuda/batch_tests.cu
             tests/cuda/error_tests.cu)
         set(_articulus_cuda_test_libs ${_articulus_cuda_test_target})
         set(_articulus_cuda_test_defs)
@@ -562,42 +580,38 @@ if(ARTICULUS_BUILD_TESTS)
                 tests/urdf/main.cpp
                 tests/urdf/parser_tests.cpp
                 tests/urdf/model_tests.cpp
-                tests/urdf/kinematics_tests.cpp
             LINK_LIBRARIES articulus::urdf
             COMPILE_DEFINITIONS ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}"
             LABELS "urdf")
 
         if(EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
             articulus_configure_test(articulus_asset_tests
-                SOURCES tests/assets/main.cpp tests/assets/algorithm_tests.cpp
+                SOURCES tests/assets/main.cpp tests/assets/asset_tests.cpp
                 LINK_LIBRARIES articulus::urdf
                 COMPILE_DEFINITIONS ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}"
-                LABELS "urdf;assets")
+                LABELS "cpu;urdf")
         endif()
 
         if(ARTICULUS_BUILD_PINOCCHIO_TESTS)
             if(ARTICULUS_PINOCCHIO_TARGET)
-                articulus_configure_test(articulus_pinocchio_tests
-                    SOURCES
-                        tests/pinocchio/main.cpp
-                        tests/pinocchio/center_of_mass_tests.cpp
-                        tests/pinocchio/configuration_tests.cpp
-                        tests/pinocchio/dynamics_tests.cpp
-                        tests/pinocchio/kinematics_tests.cpp
-                        tests/pinocchio/manifold_tests.cpp
-                    LINK_LIBRARIES articulus::urdf ${ARTICULUS_PINOCCHIO_TARGET}
-                    COMPILE_DEFINITIONS ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}"
-                    LABELS "pinocchio")
-
+                set(_articulus_pinocchio_test_sources
+                    tests/pinocchio/main.cpp
+                    tests/pinocchio/lie_tests.cpp
+                    tests/pinocchio/configuration_tests.cpp
+                    tests/pinocchio/kinematics_tests.cpp
+                    tests/pinocchio/center_of_mass_tests.cpp
+                    tests/pinocchio/dynamics_tests.cpp)
+                set(_articulus_pinocchio_test_defs
+                    ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
                 if(EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
-                    articulus_configure_test(articulus_asset_pinocchio_tests
-                        SOURCES
-                            tests/assets/pinocchio_main.cpp
-                            tests/assets/pinocchio_algorithm_tests.cpp
-                        LINK_LIBRARIES articulus::urdf ${ARTICULUS_PINOCCHIO_TARGET}
-                        COMPILE_DEFINITIONS ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}"
-                        LABELS "pinocchio;assets")
+                    list(APPEND _articulus_pinocchio_test_sources tests/pinocchio/asset_tests.cpp)
+                    list(APPEND _articulus_pinocchio_test_defs ARTICULUS_PINOCCHIO_HAS_URDF_ASSETS=1)
                 endif()
+                articulus_configure_test(articulus_pinocchio_tests
+                    SOURCES ${_articulus_pinocchio_test_sources}
+                    LINK_LIBRARIES articulus::urdf ${ARTICULUS_PINOCCHIO_TARGET}
+                    COMPILE_DEFINITIONS ${_articulus_pinocchio_test_defs}
+                    LABELS "pinocchio")
             else()
                 message(STATUS "Pinocchio was not found; comparison tests will not be built")
             endif()

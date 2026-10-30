@@ -10,6 +10,7 @@
 #include "../support/assertions.hpp"
 #include "../support/random_tree_model.hpp"
 #include "../support/simd_batch_state.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::simd_jacobian
 {
@@ -334,21 +335,44 @@ namespace articulus_test::simd_jacobian
         }
     }
 
-    void run()
+    TestCases cases()
     {
-        test_time_derivatives<1>();
-        test_time_derivatives<4>();
-        test_time_derivatives<articulus::simd::native_width_v<float>>();
-        test_jacobian_parity<float, articulus::simd::native_width_v<float>>(
-            make_model<float>(), 3, 0, false);
-        test_jacobian_parity<double, articulus::simd::native_width_v<double>>(
-            make_model<double>(), 3, 0, false);
-        test_jacobian_parity<float, articulus::simd::native_width_v<float>>(
-            make_free_floating_model<float>(), 1, 0, true);
-        test_jacobian_parity<double, articulus::simd::native_width_v<double>>(
-            make_free_floating_model<double>(), 1, 0, true);
-        test_batch_view<float, articulus::simd::native_width_v<float>>(make_model<float>());
-        test_batch_view<double, articulus::simd::native_width_v<double>>(make_model<double>());
+        return {
+            { "time_derivatives<1>", [] { test_time_derivatives<1>(); } },
+            { "time_derivatives<4>", [] { test_time_derivatives<4>(); } },
+            { "time_derivatives<native>",
+                [] { test_time_derivatives<articulus::simd::native_width_v<float>>(); } },
+            { "jacobian_parity<float, native>(fixed base)",
+                [] {
+                    test_jacobian_parity<float, articulus::simd::native_width_v<float>>(
+                        make_model<float>(), 3, 0, false);
+                } },
+            { "jacobian_parity<double, native>(fixed base)",
+                [] {
+                    test_jacobian_parity<double, articulus::simd::native_width_v<double>>(
+                        make_model<double>(), 3, 0, false);
+                } },
+            { "jacobian_parity<float, native>(floating base)",
+                [] {
+                    test_jacobian_parity<float, articulus::simd::native_width_v<float>>(
+                        make_free_floating_model<float>(), 1, 0, true);
+                } },
+            { "jacobian_parity<double, native>(floating base)",
+                [] {
+                    test_jacobian_parity<double, articulus::simd::native_width_v<double>>(
+                        make_free_floating_model<double>(), 1, 0, true);
+                } },
+            { "batch_view<float, native>",
+                [] {
+                    test_batch_view<float, articulus::simd::native_width_v<float>>(
+                        make_model<float>());
+                } },
+            { "batch_view<double, native>",
+                [] {
+                    test_batch_view<double, articulus::simd::native_width_v<double>>(
+                        make_model<double>());
+                } },
+        };
     }
 
 } // namespace articulus_test::simd_jacobian

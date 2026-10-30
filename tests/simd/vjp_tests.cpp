@@ -10,49 +10,15 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/models.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::simd_vjp
 {
 
-    // Same shape as simd_jvp::make_test_model: a revolute, a spherical joint
-    // and a floating (SE3) body below it, plus a sibling branch (so the VJP's
-    // backward/forward passes exercise more than one child per body) and a
-    // fixed body in the middle of a chain.
-    template <class T> articulus::Model<T> make_test_model()
-    {
-        articulus::Model<T> model;
-        model.add_root();
-        const auto inertia
-            = articulus::SpatialInertia<T>::from_com(T(2.0), { T(0.1), T(-0.05), T(0.2) },
-                articulus::Mat3<T> {
-                    T(0.8), T(0.02), T(0.01), T(0.02), T(0.9), T(0.03), T(0.01), T(0.03), T(1.1) });
-        const int hinge = model.add_body("hinge", 0,
-            articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
-            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.3), T(0), T(0.1) } }, inertia);
-        const int ball = model.add_body("ball", hinge, articulus::JointModel<T>::so3(),
-            articulus::SE3<T> {
-                articulus::SO3<T>::exp({ T(0.1), T(-0.2), T(0.05) }), { T(0.4), T(0.1), T(0) } },
-            inertia);
-        model.add_body("free", ball, articulus::JointModel<T>::se3(),
-            articulus::SE3<T> {
-                articulus::SO3<T>::exp({ T(-0.15), T(0.1), T(0.2) }), { T(0.2), T(-0.1), T(0.3) } },
-            inertia);
-        const int side = model.add_body("side", hinge,
-            articulus::JointModel<T>::revolute({ T(0), T(1), T(0) }),
-            articulus::SE3<T> {
-                articulus::SO3<T>::exp({ T(0.2), T(0), T(-0.1) }), { T(-0.2), T(0.1), T(0.1) } },
-            inertia);
-        const int fixed = model.add_body("fixed", side, articulus::JointModel<T>::fixed(),
-            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.1), T(0.2), T(0) } }, inertia);
-        model.add_body("tip", fixed, articulus::JointModel<T>::revolute({ T(1), T(0), T(0) }),
-            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0), T(0.2), T(0.1) } }, inertia);
-        model.set_gravity({ T(0.7), T(-1.1), T(-9.2) });
-        return model;
-    }
-
     template <class T, int Width> void test_vjp_match_scalar()
     {
-        const articulus::Model<T> model = make_test_model<T>();
+        const articulus::Model<T> model = models::branching_tree<T>();
         const int batch_size = Width + 1;
         const int nq = model.nq();
         const int nv = model.nv();
@@ -166,7 +132,7 @@ namespace articulus_test::simd_vjp
 
     template <class T, int Width> void test_crba_vjp_match_scalar()
     {
-        const articulus::Model<T> model = make_test_model<T>();
+        const articulus::Model<T> model = models::branching_tree<T>();
         const int batch_size = Width + 1;
         const int nq = model.nq();
         const int nv = model.nv();
@@ -250,14 +216,24 @@ namespace articulus_test::simd_vjp
         }
     }
 
-    void run()
+    TestCases cases()
     {
-        test_vjp_match_scalar<float, articulus::simd::native_width_v<float>>();
-        test_vjp_match_scalar<double, articulus::simd::native_width_v<double>>();
-        test_vjp_match_scalar<double, 1>();
-        test_crba_vjp_match_scalar<float, articulus::simd::native_width_v<float>>();
-        test_crba_vjp_match_scalar<double, articulus::simd::native_width_v<double>>();
-        test_crba_vjp_match_scalar<double, 1>();
+        return {
+            { "vjp_match_scalar<float, native>",
+                [] { test_vjp_match_scalar<float, articulus::simd::native_width_v<float>>(); } },
+            { "vjp_match_scalar<double, native>",
+                [] { test_vjp_match_scalar<double, articulus::simd::native_width_v<double>>(); } },
+            { "vjp_match_scalar<double, 1>", [] { test_vjp_match_scalar<double, 1>(); } },
+            { "crba_vjp_match_scalar<float, native>",
+                [] {
+                    test_crba_vjp_match_scalar<float, articulus::simd::native_width_v<float>>();
+                } },
+            { "crba_vjp_match_scalar<double, native>",
+                [] {
+                    test_crba_vjp_match_scalar<double, articulus::simd::native_width_v<double>>();
+                } },
+            { "crba_vjp_match_scalar<double, 1>", [] { test_crba_vjp_match_scalar<double, 1>(); } },
+        };
     }
 
 } // namespace articulus_test::simd_vjp

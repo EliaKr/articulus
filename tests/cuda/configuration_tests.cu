@@ -18,6 +18,7 @@
 
 #include "../support/assertions.hpp"
 #include "../support/small_rotation_case.hpp"
+#include "../support/test_runner.hpp"
 using articulus_test::expect_near;
 
 namespace
@@ -318,12 +319,19 @@ template <class T> void test_cuda_integrate_matches_reference()
     articulus_test::expect_integrate_result(next, reference, "CUDA integrate()");
 }
 
-void run_cuda_configuration_tests()
+articulus_test::TestCases cuda_configuration_cases()
 {
-    test_cuda_configuration_algorithms<float>();
-    test_cuda_configuration_algorithms<double>();
-    test_cuda_small_rotation_difference_accuracy<float>();
-    test_cuda_small_rotation_difference_accuracy<double>();
-    test_cuda_integrate_matches_reference<float>();
-    test_cuda_integrate_matches_reference<double>();
+    return {
+        { "configuration_algorithms<float>", [] { test_cuda_configuration_algorithms<float>(); } },
+        { "configuration_algorithms<double>",
+            [] { test_cuda_configuration_algorithms<double>(); } },
+        { "small_rotation_difference_accuracy<float>",
+            [] { test_cuda_small_rotation_difference_accuracy<float>(); } },
+        { "small_rotation_difference_accuracy<double>",
+            [] { test_cuda_small_rotation_difference_accuracy<double>(); } },
+        { "integrate_matches_reference<float>",
+            [] { test_cuda_integrate_matches_reference<float>(); } },
+        { "integrate_matches_reference<double>",
+            [] { test_cuda_integrate_matches_reference<double>(); } },
+    };
 }

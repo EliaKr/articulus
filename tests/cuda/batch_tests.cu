@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/test_runner.hpp"
 
 namespace
 {
@@ -276,8 +277,10 @@ namespace
 
 } // namespace
 
-void run_cuda_batch_size_tests()
+articulus_test::TestCases cuda_batch_cases()
 {
-    test_cuda_batch_size_boundaries<float>();
-    test_cuda_batch_size_boundaries<double>();
+    return {
+        { "batch_size_boundaries<float>", [] { test_cuda_batch_size_boundaries<float>(); } },
+        { "batch_size_boundaries<double>", [] { test_cuda_batch_size_boundaries<double>(); } },
+    };
 }

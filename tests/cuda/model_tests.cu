@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/test_runner.hpp"
 using articulus_test::expect_near;
 
 namespace
@@ -139,8 +140,10 @@ template <class T> void test_cuda_model_metadata()
         "CUDA multidof effort limit differs from CPU");
 }
 
-void run_cuda_model_tests()
+articulus_test::TestCases cuda_model_cases()
 {
-    test_cuda_model_metadata<float>();
-    test_cuda_model_metadata<double>();
+    return {
+        { "model_metadata<float>", [] { test_cuda_model_metadata<float>(); } },
+        { "model_metadata<double>", [] { test_cuda_model_metadata<double>(); } },
+    };
 }

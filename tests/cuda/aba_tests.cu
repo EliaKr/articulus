@@ -20,6 +20,7 @@
 
 #include "../support/assertions.hpp"
 #include "../support/batched_external_forces.hpp"
+#include "../support/test_runner.hpp"
 using articulus_test::expect_near;
 
 namespace
@@ -452,18 +453,25 @@ template <class T> void test_cuda_aba_failure_is_per_robot()
     }
 }
 
-void run_cuda_aba_tests()
+articulus_test::TestCases cuda_aba_cases()
 {
-    test_cuda_one_dof_aba<float>();
-    test_cuda_one_dof_aba<double>();
-    test_cuda_free_floating_base<float>();
-    test_cuda_free_floating_base<double>();
-    test_cuda_two_dof_aba<float>();
-    test_cuda_two_dof_aba<double>();
-    test_cuda_aba_positive_definite_edge_cases<float>();
-    test_cuda_aba_positive_definite_edge_cases<double>();
-    test_cuda_aba_scale_aware_tolerance<float>();
-    test_cuda_aba_scale_aware_tolerance<double>();
-    test_cuda_aba_failure_is_per_robot<float>();
-    test_cuda_aba_failure_is_per_robot<double>();
+    return {
+        { "one_dof_aba<float>", [] { test_cuda_one_dof_aba<float>(); } },
+        { "one_dof_aba<double>", [] { test_cuda_one_dof_aba<double>(); } },
+        { "free_floating_base<float>", [] { test_cuda_free_floating_base<float>(); } },
+        { "free_floating_base<double>", [] { test_cuda_free_floating_base<double>(); } },
+        { "two_dof_aba<float>", [] { test_cuda_two_dof_aba<float>(); } },
+        { "two_dof_aba<double>", [] { test_cuda_two_dof_aba<double>(); } },
+        { "aba_positive_definite_edge_cases<float>",
+            [] { test_cuda_aba_positive_definite_edge_cases<float>(); } },
+        { "aba_positive_definite_edge_cases<double>",
+            [] { test_cuda_aba_positive_definite_edge_cases<double>(); } },
+        { "aba_scale_aware_tolerance<float>",
+            [] { test_cuda_aba_scale_aware_tolerance<float>(); } },
+        { "aba_scale_aware_tolerance<double>",
+            [] { test_cuda_aba_scale_aware_tolerance<double>(); } },
+        { "aba_failure_is_per_robot<float>", [] { test_cuda_aba_failure_is_per_robot<float>(); } },
+        { "aba_failure_is_per_robot<double>",
+            [] { test_cuda_aba_failure_is_per_robot<double>(); } },
+    };
 }

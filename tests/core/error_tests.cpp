@@ -6,6 +6,7 @@
 #include <stdexcept>
 
 #include "../support/assertions.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::scalar_errors
 {
@@ -370,12 +371,15 @@ namespace articulus_test::scalar_errors
         articulus::frame_jacobian_time_derivative(model, workspace, 0, matrix);
     }
 
-    void run()
+    TestCases cases()
     {
-        test_null_and_nonfinite_inputs();
-        test_workspace_state_and_indices();
-        test_predicates_and_model_metadata();
-        test_center_of_mass_and_derivative_errors();
+        return {
+            { "null_and_nonfinite_inputs", [] { test_null_and_nonfinite_inputs(); } },
+            { "workspace_state_and_indices", [] { test_workspace_state_and_indices(); } },
+            { "predicates_and_model_metadata", [] { test_predicates_and_model_metadata(); } },
+            { "center_of_mass_and_derivative_errors",
+                [] { test_center_of_mass_and_derivative_errors(); } },
+        };
     }
 
 } // namespace articulus_test::scalar_errors

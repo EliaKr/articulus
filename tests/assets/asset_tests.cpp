@@ -6,28 +6,33 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/go2_fixture.hpp"
+#include "../support/test_runner.hpp"
 
-namespace articulus_test::assets_algorithm
+namespace articulus_test::scalar_asset
 {
     struct UrdfAsset
     {
         const char* name;
         const char* relative_path;
+        bool has_mimic_joints;
     };
 
     constexpr std::array<UrdfAsset, 5> assets = {
-        UrdfAsset { "a1", "a1/a1.urdf" },
-        UrdfAsset { "g1", "g1/g1_23dof.urdf" },
-        UrdfAsset { "go2", "go2/go2.urdf" },
-        UrdfAsset { "panda", "panda/panda.urdf" },
-        UrdfAsset { "talos", "talos/talos.urdf" },
+        UrdfAsset { "a1", "a1/a1.urdf", false },
+        UrdfAsset { "g1", "g1/g1_23dof.urdf", false },
+        UrdfAsset { "go2", "go2/go2.urdf", false },
+        UrdfAsset { "panda", "panda/panda.urdf", true },
+        UrdfAsset { "talos", "talos/talos.urdf", true },
     };
 
     std::string asset_path(const UrdfAsset& asset)
@@ -227,8 +232,6 @@ namespace articulus_test::assets_algorithm
         expect_finite(floating_recovered_a, std::string(asset.name) + " free-floating ABA failed");
     }
 
-    int mimic_assets_checked = 0;
-
     // The constrained model must equal the unconstrained (independent-joint)
     // model restricted to q = G y + b: RNEA is G^T RNEA_full, ABA inverts it,
     // and Minv inverts G^T M_full G.
@@ -240,10 +243,8 @@ namespace articulus_test::assets_algorithm
         constrained_options.add_collision_frames = false;
         const articulus::Model<double> model
             = articulus::urdf::load_file(asset_path(asset), constrained_options);
-        if (model.num_mimic_joints() == 0) {
-            return;
-        }
-        ++mimic_assets_checked;
+        expect(model.num_mimic_joints() > 0,
+            std::string(asset.name) + " is listed with mimic joints but loads none");
         const std::string name = std::string(asset.name) + " mimic";
         articulus::urdf::UrdfOptions full_options = constrained_options;
         full_options.constrain_mimic_joints = false;
@@ -385,13 +386,157 @@ namespace articulus_test::assets_algorithm
         }
     }
 
-    void run()
+    void test_go2_fk_and_rnea()
     {
-        for (const auto& asset : assets) {
-            test_asset(asset);
-            test_mimic_asset(asset);
+        using T = double;
+        const auto merged_model = articulus::urdf::load_file(articulus_test::go2_urdf_path());
+        articulus::urdf::UrdfOptions unmerged_options;
+        unmerged_options.merge_fixed_joints = false;
+        unmerged_options.add_visual_frames = false;
+        unmerged_options.add_collision_frames = false;
+        const auto unmerged_model
+            = articulus::urdf::load_file(articulus_test::go2_urdf_path(), unmerged_options);
+
+        expect(
+            merged_model.num_bodies() == 13 && merged_model.nq() == 12 && merged_model.nv() == 12,
+            "Go2 merged model dimensions");
+        expect(unmerged_model.num_bodies() == 29 && unmerged_model.nq() == 12
+                && unmerged_model.nv() == 12 && unmerged_model.num_frames() == 0,
+            "Go2 unmerged model dimensions");
+
+        for (const char* link : articulus_test::go2_actuated_links) {
+            const int body = merged_model.body_index(link);
+            const auto& info = merged_model.joint_info()[body];
+            expect(info.name == std::string(link) + "_joint" && info.limits.has_position_limits
+                    && info.limits.has_velocity_limit && info.limits.has_effort_limit,
+                "Go2 joint metadata");
         }
-        expect(mimic_assets_checked >= 2, "Panda and Talos exercise mimic joints");
+        expect(merged_model.frame_index("Head_upper") >= 0
+                && merged_model.frame_index("FL_foot") >= 0 && merged_model.frame_index("imu") >= 0,
+            "Go2 fixed-link frames");
+
+        articulus::Workspace<T> merged_workspace(merged_model);
+        articulus::Workspace<T> unmerged_workspace(unmerged_model);
+        std::vector<articulus::SE3<T>> merged_bodies(merged_model.num_bodies());
+        std::vector<articulus::SE3<T>> merged_frames(merged_model.num_frames());
+        std::vector<articulus::SE3<T>> unmerged_bodies(unmerged_model.num_bodies());
+        std::vector<T> merged_q(merged_model.nq());
+        std::vector<T> unmerged_q(unmerged_model.nq());
+        std::vector<T> merged_v(merged_model.nv());
+        std::vector<T> unmerged_v(unmerged_model.nv());
+        std::vector<T> merged_a(merged_model.nv());
+        std::vector<T> unmerged_a(unmerged_model.nv());
+        std::vector<T> merged_tau(merged_model.nv());
+        std::vector<T> unmerged_tau(unmerged_model.nv());
+        std::vector<articulus::SpatialForce<T>> merged_external(merged_model.num_bodies());
+        std::vector<articulus::SpatialForce<T>> unmerged_external(unmerged_model.num_bodies());
+
+        auto merged_link_pose = [&](const char* link) {
+            try {
+                return merged_bodies[merged_model.body_index(link)];
+            } catch (const std::out_of_range&) {
+                return merged_frames[merged_model.frame_index(link)];
+            }
+        };
+
+        auto set_state = [&](const std::array<T, 12>& q_values, std::mt19937_64& generator) {
+            std::uniform_real_distribution<T> velocity_distribution(-2.0, 2.0);
+            std::uniform_real_distribution<T> acceleration_distribution(-3.0, 3.0);
+            std::fill(merged_q.begin(), merged_q.end(), T { });
+            std::fill(unmerged_q.begin(), unmerged_q.end(), T { });
+            std::fill(merged_v.begin(), merged_v.end(), T { });
+            std::fill(unmerged_v.begin(), unmerged_v.end(), T { });
+            std::fill(merged_a.begin(), merged_a.end(), T { });
+            std::fill(unmerged_a.begin(), unmerged_a.end(), T { });
+            std::fill(
+                merged_external.begin(), merged_external.end(), articulus::SpatialForce<T> { });
+            std::fill(
+                unmerged_external.begin(), unmerged_external.end(), articulus::SpatialForce<T> { });
+
+            for (std::size_t i = 0; i < articulus_test::go2_actuated_links.size(); ++i) {
+                const char* link = articulus_test::go2_actuated_links[i];
+                const int merged_body = merged_model.body_index(link);
+                const int unmerged_body = unmerged_model.body_index(link);
+                const T q_value = q_values[i];
+                const T v_value = velocity_distribution(generator);
+                const T a_value = acceleration_distribution(generator);
+                merged_q[merged_model.q_index()[merged_body]] = q_value;
+                unmerged_q[unmerged_model.q_index()[unmerged_body]] = q_value;
+                merged_v[merged_model.v_index()[merged_body]] = v_value;
+                unmerged_v[unmerged_model.v_index()[unmerged_body]] = v_value;
+                merged_a[merged_model.v_index()[merged_body]] = a_value;
+                unmerged_a[unmerged_model.v_index()[unmerged_body]] = a_value;
+
+                const articulus::SpatialForce<T> force {
+                    { 0.01 * static_cast<T>(i + 1), -0.02 * q_value, 0.03 * v_value },
+                    { -0.04 * a_value, 0.05 * static_cast<T>(i), 0.06 * q_value },
+                };
+                merged_external[merged_body] = force;
+                unmerged_external[unmerged_body] = force;
+            }
+        };
+
+        std::mt19937_64 generator(0x8f4a2d19ULL);
+        for (int iteration = 0; iteration < 32; ++iteration) {
+            std::array<T, 12> q_values
+                = { 0.0, -0.4, -1.2, 0.15, -0.5, -1.3, 0.2, -0.35, -1.1, -0.25, -0.45, -1.0 };
+            if (iteration > 0) {
+                std::uniform_real_distribution<T> q_distribution(-0.8, 0.8);
+                for (T& value : q_values) {
+                    value = q_distribution(generator);
+                }
+            }
+            set_state(q_values, generator);
+
+            articulus::forward_frame_kinematics(merged_model, merged_workspace, merged_q.data(),
+                merged_bodies.data(), merged_frames.data());
+            articulus::forward_kinematics(
+                unmerged_model, unmerged_workspace, unmerged_q.data(), unmerged_bodies.data());
+            for (const char* link : articulus_test::go2_links) {
+                const articulus::SE3<T> actual = merged_link_pose(link);
+                const articulus::SE3<T>& expected
+                    = unmerged_bodies[unmerged_model.body_index(link)];
+                for (int row = 0; row < 3; ++row) {
+                    for (int column = 0; column < 3; ++column) {
+                        expect_near(actual.rotation.matrix()(row, column),
+                            expected.rotation.matrix()(row, column), 2e-12,
+                            "Go2 merged/unmerged FK rotation mismatch");
+                    }
+                    expect_near(actual.translation[row], expected.translation[row], 2e-12,
+                        "Go2 merged/unmerged FK translation mismatch");
+                }
+            }
+
+            articulus::rnea(merged_model, merged_workspace, merged_q.data(), merged_v.data(),
+                merged_a.data(), merged_external.data(), merged_tau.data());
+            articulus::rnea(unmerged_model, unmerged_workspace, unmerged_q.data(),
+                unmerged_v.data(), unmerged_a.data(), unmerged_external.data(),
+                unmerged_tau.data());
+            for (const char* link : articulus_test::go2_actuated_links) {
+                const int merged_body = merged_model.body_index(link);
+                const int unmerged_body = unmerged_model.body_index(link);
+                expect_near(merged_tau[merged_model.v_index()[merged_body]],
+                    unmerged_tau[unmerged_model.v_index()[unmerged_body]], 3e-10,
+                    "Go2 merged/unmerged RNEA mismatch");
+            }
+        }
     }
 
-} // namespace articulus_test::assets_algorithm
+    TestCases cases()
+    {
+        TestCases result;
+        for (const UrdfAsset& asset : assets) {
+            result.push_back(
+                { std::string("asset[") + asset.name + "]", [asset] { test_asset(asset); } });
+        }
+        for (const UrdfAsset& asset : assets) {
+            if (asset.has_mimic_joints) {
+                result.push_back({ std::string("mimic_asset[") + asset.name + "]",
+                    [asset] { test_mimic_asset(asset); } });
+            }
+        }
+        result.push_back({ "go2_fk_and_rnea", [] { test_go2_fk_and_rnea(); } });
+        return result;
+    }
+
+} // namespace articulus_test::scalar_asset

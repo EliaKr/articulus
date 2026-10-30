@@ -9,6 +9,7 @@
 #include <stdexcept>
 
 #include "../support/assertions.hpp"
+#include "../support/test_runner.hpp"
 
 namespace articulus_test::scalar_configuration
 {
@@ -166,6 +167,11 @@ namespace articulus_test::scalar_configuration
             0.0, 0.0, "empty configuration distance");
     }
 
-    void run() { test_configuration_algorithms(); }
+    TestCases cases()
+    {
+        return {
+            { "configuration_algorithms", [] { test_configuration_algorithms(); } },
+        };
+    }
 
 } // namespace articulus_test::scalar_configuration

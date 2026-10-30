@@ -211,23 +211,25 @@ namespace articulus_test::structural_core
             [&] { articulus::BatchState<double> state(model, -1); }, "negative batch size");
     }
 
-    void run()
+    TestCases cases()
     {
-        test_unknown_names();
-        test_joint_info_index();
-        test_invalid_parent();
-        test_duplicate_and_empty_names();
-        test_single_root();
-        test_joint_limits_and_dynamics();
-        test_gravity();
-        test_batch_state_size();
+        return {
+            { "unknown_names", [] { test_unknown_names(); } },
+            { "joint_info_index", [] { test_joint_info_index(); } },
+            { "invalid_parent", [] { test_invalid_parent(); } },
+            { "duplicate_and_empty_names", [] { test_duplicate_and_empty_names(); } },
+            { "single_root", [] { test_single_root(); } },
+            { "joint_limits_and_dynamics", [] { test_joint_limits_and_dynamics(); } },
+            { "gravity", [] { test_gravity(); } },
+            { "batch_state_size", [] { test_batch_state_size(); } },
+        };
     }
 
 } // namespace articulus_test::structural_core
 
-int main()
+int main(int argc, char** argv)
 {
     std::cout << "runtime validation macro: " << ARTICULUS_ENABLE_RUNTIME_VALIDATION << '\n';
     return articulus_test::run_tests("articulus structural tests (core)",
-        { { "model and batch-state structure", &articulus_test::structural_core::run } });
+        { { "core", &articulus_test::structural_core::cases } }, argc, argv);
 }
