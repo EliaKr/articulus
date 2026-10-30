@@ -5,7 +5,7 @@
  * @file aba_derivatives.hpp
  * @brief Fused analytical derivatives of articulated-body forward dynamics.
  *
- * @guide{Sections "Analytical derivatives" and "Direct inverse mass matrix"}
+ * @guide{math,Part "Analytical derivatives" and Section "Direct inverse mass matrix"}
  */
 // clang-format on
 
@@ -419,14 +419,8 @@ namespace articulus
         detail::require_buffer(ddq_dv, nv2, "ddq_dv output");
         detail::require_buffer(ddq_dtau, nv2, "ddq_dtau output");
 #endif
-        if (a != nullptr) {
-            detail::aba_derivatives_unchecked(model, workspace, derivatives, q, v, tau,
-                external_forces, ddq_dq, ddq_dv, ddq_dtau, a);
-        } else {
-            std::vector<T> discard(static_cast<std::size_t>(model.nv));
-            detail::aba_derivatives_unchecked(model, workspace, derivatives, q, v, tau,
-                external_forces, ddq_dq, ddq_dv, ddq_dtau, discard.data());
-        }
+        detail::aba_derivatives_unchecked(model, workspace, derivatives, q, v, tau, external_forces,
+            ddq_dq, ddq_dv, ddq_dtau, a != nullptr ? a : derivatives.discard_a.data());
     }
 
     // clang-format off
@@ -451,14 +445,9 @@ namespace articulus
         detail::require_buffer(ddq_dv, nv2, "ddq_dv output");
         detail::require_buffer(ddq_dtau, nv2, "ddq_dtau output");
 #endif
-        if (a != nullptr) {
-            detail::aba_derivatives_unchecked(model.view(), workspace, derivatives, q, v, tau,
-                external_forces, ddq_dq, ddq_dv, ddq_dtau, a);
-        } else {
-            std::vector<T> discard(static_cast<std::size_t>(model.nv()));
-            detail::aba_derivatives_unchecked(model.view(), workspace, derivatives, q, v, tau,
-                external_forces, ddq_dq, ddq_dv, ddq_dtau, discard.data());
-        }
+        detail::aba_derivatives_unchecked(model.view(), workspace, derivatives, q, v, tau,
+            external_forces, ddq_dq, ddq_dv, ddq_dtau,
+            a != nullptr ? a : derivatives.discard_a.data());
     }
 
     // clang-format off

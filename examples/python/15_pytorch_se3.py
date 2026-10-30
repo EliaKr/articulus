@@ -2,7 +2,7 @@
 gradient descent so that their composition a @ b matches a target pose, through the
 six-dimensional log6 residual -- end to end with ordinary `loss.backward()`, with no quaternion
 ever carrying a gradient (see docs/python.md, "Differentiable SE(3) poses (PyTorch)", and the
-guide's SE(3)-derivative sections). A second part does the same for `aba`/`rnea` on a model with
+SE(3)-derivative sections of docs/articulus_math.pdf). A second part does the same for `aba`/`rnea` on a model with
 a floating (SE3) base, a ball (SO3) joint and a planar (SE2) joint, via `at.Configuration` --
 checked the same way, with `torch.autograd.gradcheck`. This is Python-only: PyTorch is an
 optional dependency the rest of Articulus does not need, so this example prints a message and

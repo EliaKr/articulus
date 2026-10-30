@@ -328,8 +328,8 @@ also have a raw CUDA counterpart on `arti.cuda` (see "CUDA batches" above) -- `c
 `other`, the relative logarithm `log(other^-1 pose)` instead (`log6(p) == log6(p, identity)`,
 and likewise for the other two) -- in C++, all three are the same overloaded `log()` per type,
 named `log6`/`log3`/`log` only at this outer boundary, where overloading on argument count isn't
-available (see `docs/core.md`'s naming note, and the guide's "Differentiating composition,
-inversion, point action, pose residuals, and the Gram-Schmidt decoder"). `SO3`'s is `log3`, not
+available (see `docs/core.md`'s naming note, and "Differentiating geometric operations" in
+`articulus_math.pdf`). `SO3`'s is `log3`, not
 `log`, because that name is reserved for the rotation-only case (Pinocchio's own `log3`/`log6`
 convention); `SE2`'s has no reserved name of its own, so it is just `log`.
 
@@ -352,9 +352,9 @@ loss.backward()                # xi1.grad, xi2.grad, xi3.grad: ordinary PyTorch
 `SE3.value` (the `(..., 7)` pose storage) never gets a PyTorch gradient -- the mathematical
 object differentiated is always the pose's intrinsic six-dimensional body tangent, carried
 through `.backward()` by a same-shaped `(..., 6)` "carrier" tensor whose own forward numerical
-contents are irrelevant (see the module docstring in `python/articulus/torch.py`, and the guide's
-"Derivation of the SE(3) exponential and its Jacobians" and "Differentiating composition,
-inversion, point action, pose residuals, and the Gram-Schmidt decoder" sections). `SE3.exp(xi)`
+contents are irrelevant (see the module docstring in `python/articulus/torch.py`, and the
+"Derivation of the SE(3) exponential and its Jacobians" and "Differentiating geometric operations"
+sections of `articulus_math.pdf`). `SE3.exp(xi)`
 (exponential coordinates, `(..., 6)`) and `SE3.from_gram_schmidt(z)` (`(..., 9)` raw Gram-Schmidt coordinates `(a,b,t)`,
 degenerate when `a` is near zero or `a`,`b` are nearly collinear) each decode an unconstrained NN
 output into an `SE3`; `.compose()`/`@`, `.inverse()` and `.act()` operate on `SE3`s;

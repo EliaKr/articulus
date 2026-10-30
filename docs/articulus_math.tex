@@ -1,0 +1,137 @@
+\documentclass[11pt,a4paper]{article}
+
+\input{common/preamble.tex}
+\hypersetup{
+  pdftitle={Articulus: Mathematics and Algorithms},
+  pdfauthor={Konstantinos Chatzilygeroudis}
+}
+
+\title{\textbf{Articulus: Mathematics and Algorithms}}
+\author{Konstantinos Chatzilygeroudis}
+\date{\today}
+
+\begin{document}
+
+\begin{titlepage}
+  \centering
+  \vspace*{12mm}
+  \includegraphics[width=0.92\textwidth]{assets/articulus_logo.pdf}\par
+  \vspace{18mm}
+  {\Huge\bfseries Mathematics and Algorithms\par}
+  \vspace{5mm}
+  {\Large Rigid-body kinematics, dynamics, and their analytical derivatives\par}
+  \vfill
+  \includegraphics[height=22mm]{assets/articulus_logo_small.pdf}\par
+  \vspace{8mm}
+  {\large Konstantinos Chatzilygeroudis\par}
+  \vspace{3mm}
+  {\large\today\par}
+\end{titlepage}
+\tableofcontents
+\clearpage
+
+\begin{abstract}
+This document derives the mathematics and algorithms behind Articulus from basic
+linear algebra upward: rotations and rigid transformations, spatial motion and force
+vectors, joint manifolds, forward kinematics, geometric Jacobians, inverse dynamics
+(the recursive Newton--Euler algorithm, RNEA), forward dynamics (the articulated-body
+algorithm, ABA), the joint-space mass matrix (the composite rigid-body algorithm,
+CRBA), its inverse computed without a dense solve, the analytical derivatives of
+inverse and forward dynamics, and mimic joints.
+
+The intended reader knows vectors, matrices, matrix multiplication, and basic calculus,
+but does not need prior robotics or Lie-group knowledge. The document describes no code:
+everything here would still be true if the library were rewritten in another language.
+How the code realises these results is the subject of the companion
+\emph{Articulus: Implementation Guide}.
+\end{abstract}
+
+\part{Foundations}
+\label{part:foundations}
+\input{math/01_how_to_read.tex}
+\input{math/02_problem.tex}
+\input{math/03_conventions.tex}
+
+\part{Geometry}
+\label{part:geometry}
+\input{math/04_manifolds.tex}
+\input{math/05_spatial.tex}
+\input{math/06_differentiating.tex}
+
+\part{Kinematics}
+\label{part:kinematics}
+
+\begin{ataglance}[Kinematics at a glance]
+\textbf{What this part does.} Parts~I and~II supplied the vocabulary: manifolds for the
+configuration $q$, and spatial vectors for motion, force, and inertia. This part uses it to
+answer where every body is, how it moves, and how the motion of one target responds to the
+joint velocities. Everything here needs only the model and the joint state, no masses or forces
+except for the center of mass.
+
+\textbf{How each section is organized.} Every section opens with an \emph{at a glance} box (goal,
+geometric picture, prerequisites, results to remember, typical mistakes). The equations are then
+\emph{derived} in small steps; derivations are marked as such and can be skipped on a first reading.
+Sections end with pseudocode or a \emph{worked example} on the running two-link arm of
+Section~\ref{sec:running-example}, which can be checked by hand.
+\end{ataglance}
+
+\input{math/07_model.tex}
+\input{math/08_kinematics.tex}
+\input{math/09_jacobians.tex}
+\input{math/10_center_of_mass.tex}
+
+\part{Dynamics}
+\label{part:dynamics}
+
+\begin{ataglance}[Dynamics at a glance]
+\textbf{What this part does.} It adds mass and force to the kinematic recursions. RNEA answers which
+generalized forces $\tau$ produce a prescribed motion $(q,v,a)$; ABA answers which acceleration $a$ given
+forces produce; CRBA computes the inertia the joints feel, $M(q)$; and the direct algorithm computes $M(q)^{-1}$.
+
+\textbf{How the sections depend on each other.} ABA is RNEA's velocity pass followed by an \emph{elimination}
+of the unknown accelerations, and CRBA collects the inertia part of the equations of motion in a matrix.
+Consequently each algorithm can be checked against the others (Appendix~\ref{sec:tests}): RNEA differenced
+in $a$ gives $M$, and ABA inverts RNEA.
+\end{ataglance}
+
+\input{math/11_rnea.tex}
+\input{math/12_aba.tex}
+\input{math/13_crba.tex}
+\input{math/14_inverse_mass_matrix.tex}
+
+\part{Analytical derivatives}
+\label{part:derivatives}
+
+\begin{ataglance}[Analytical derivatives at a glance]
+\textbf{What this part does.} It differentiates RNEA and ABA in closed form. The dense Jacobians come first;
+Sections~\ref{sec:guide-jvp} and~\ref{sec:guide-vjp} then compute one directional derivative or one cotangent at the
+cost of a single pass, without any dense Jacobian, and Section~\ref{sec:mass-products} specializes both to
+products with $M(q)$ and $M(q)^{-1}$.
+\end{ataglance}
+
+\input{math/15_derivatives_preliminaries.tex}
+\input{math/16_rnea_derivatives.tex}
+\input{math/17_aba_derivatives.tex}
+\input{math/18_jvp.tex}
+\input{math/19_vjp.tex}
+\input{math/20_mass_matrix_products.tex}
+
+\part{Mimic joints}
+\label{part:mimic}
+\input{math/21_mimic_definition.tex}
+\input{math/22_mimic_aba.tex}
+\input{math/23_mimic_derivatives.tex}
+
+\appendix
+\input{math/a_numerical_limits.tex}
+\input{math/b_identities.tex}
+\input{math/c_formula_reference.tex}
+
+\clearpage
+\phantomsection
+\addcontentsline{toc}{section}{References}
+\printbibliography[heading=bibintoc,title={References: scientific literature},notkeyword=software]
+
+\printbibliography[heading=bibintoc,title={References: software and code},keyword=software]
+
+\end{document}

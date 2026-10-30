@@ -1,0 +1,41 @@
+\section{Summary of the design philosophy}
+\label{sec:guide-summary}
+
+\begin{ataglance}
+\textbf{Purpose.} The design rules of the library in one place, and the question to ask of any proposed optimization: does it remove work that is
+mathematically redundant for the requested output, or does it hide required work behind a different representation?
+\end{ataglance}
+
+Articulus is fast because it makes the mechanical structure explicit before
+optimizing arithmetic:
+
+\begin{enumerate}[leftmargin=2em]
+  \item a rooted tree replaces a general constraint graph for the supported
+    articulated model;
+  \item body order turns recursion into predictable loops;
+  \item spatial vectors reduce rigid-body mechanics to fixed-size operations;
+  \item joint subspaces reduce global coordinates to small local blocks;
+  \item model preprocessing converts topology into direct offsets and sparse
+    ancestor/subtree ranges;
+  \item workspaces remove per-call allocation and make reuse explicit;
+  \item target queries avoid unrelated branches and frames;
+  \item ABA, CRBA, Minv, and derivative fusion reuse the same physical
+    quantities instead of reconstructing dense systems;
+  \item scalar, SIMD, and CUDA share equations and differ primarily in value
+    type, storage, and synchronization.
+\end{enumerate}
+
+The guiding test for a proposed optimization is therefore:
+\begin{quote}
+Does this remove work that is mathematically redundant for the requested
+output, or does it merely hide required work behind a different representation?
+\end{quote}
+If it removes redundant work while preserving the frame equations, power
+duality, tree dependencies, numerical failure policy, and public cache contract,
+it belongs in the implementation. If it changes one of those semantics, it is
+a new algorithm and must be documented and tested as such.
+
+The most important performance lesson is also the simplest: compute only the
+quantity requested, keep model data resident, use the smallest specialized
+operation that expresses the formula, and reuse intermediates when a later
+operation actually needs them.

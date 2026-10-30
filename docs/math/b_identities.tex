@@ -1,0 +1,123 @@
+\section{Identities any correct implementation must satisfy}
+\label{sec:tests}
+
+The most useful checks are properties, not fixed expected numbers.
+
+\subsection{Manifold properties}
+
+For random tangent vectors away from branch cuts, test
+\begin{align}
+  \log(\Exp(\xi))&\approx\xi,\\
+  \Exp(\log(g))&\approx g,\\
+  g\,g^{-1}&\approx e,\\
+  (g_1g_2)^{-1}&\approx g_2^{-1}g_1^{-1}.
+\end{align}
+Test separately near identity, near $\pi$, and across the $\SO(2)$ branch
+cut. For quaternions, test both $q$ and $-q$ as equivalent rotations.
+
+\subsection{Spatial duality properties}
+
+For random motion $V$ and force $F$, verify that a transform preserves power:
+\begin{equation}
+  \bigl(({}^{C}\!X_P)\transpose{}^{C}\!F\bigr)\cdot{}^{P}\!V
+    \approx {}^{C}\!F\cdot\bigl({}^{C}\!X_P{}^{P}\!V\bigr).
+\end{equation}
+Test that applying a pose to a point and applying a spatial transform to a
+motion agree with the expected origin shift. Test that physical inertia is
+symmetric in its $6\times6$ matrix form and maps a motion to the same force as
+the compact $(m,c,I_C)$ action.
+
+\subsection{Kinematics and Jacobians}
+
+For every body or frame:
+\begin{itemize}
+  \item compare the recursive pose with direct composition along its path;
+  \item compare local, local-world-aligned, and world
+  outputs after the expected rotation and origin shift;
+  \item verify $V_T\approx J_Tv$;
+  \item compare a full-tree Jacobian cache with target-only support-path
+  assembly;
+  \item verify that a frame Jacobian equals the body Jacobian transformed by
+  the fixed frame placement.
+\end{itemize}
+
+Finite differences provide an independent check for pose and Jacobian tests:
+\begin{equation}
+  J_{:,k}\approx
+  \frac{\operatorname{difference}(q,\operatorname{integrate}(q,e_k,h))}{h}.
+\end{equation}
+The manifold difference must be used; subtracting quaternion coefficients is
+not a valid general rotation derivative.
+
+\subsection{RNEA, ABA, and CRBA}
+
+The central dynamics identity is round-trip consistency:
+\begin{enumerate}[leftmargin=2em]
+  \item choose valid $q,v,a$;
+  \item compute $\tau=\operatorname{RNEA}(q,v,a)$;
+  \item compute $\hat a=\operatorname{ABA}(q,v,\tau)$;
+  \item compare $\hat a$ with $a$.
+\end{enumerate}
+Also test:
+\begin{itemize}
+  \item zero velocity and zero acceleration under gravity;
+  \item external forces with equal and opposite signs;
+  \item fixed joints and branches;
+  \item one-DoF and multi-DoF joints;
+  \item fixed-base and free-floating roots;
+  \item float and double;
+  \item nearly singular or non-positive joint-space inertias.
+\end{itemize}
+
+CRBA has no round-trip partner of its own, so it is tested against RNEA
+instead, using equation~\eqref{eq:crba-rnea-oracle} column by column: this is
+an exact oracle, not a finite-difference approximation, since RNEA is affine
+in $a$. Also test that $M(q)$ is symmetric, and that it does not change when
+only $v$ is changed.
+
+\subsection{Inverse mass matrix and analytical derivatives}
+
+These operations follow~\cite{carpentier2018minv,carpentier2018,singh2022}. The oracles for them are listed with their derivations in
+Section~\ref{sec:guide-minv} and Part~\ref{part:derivatives}. In brief:
+$MM^{-1}\approx I$ on branched models with fixed links mid-chain; central finite
+differences on the manifold (step $\approx\epsilon^{1/3}$); the exact homogeneity
+identity $(\partial\tau/\partial v)\,v=2(\operatorname{RNEA}(q,v,a)-\operatorname{RNEA}(q,0,a))$;
+and exact zeros outside the structural pattern.
+
+\subsection{Mimic joints}
+
+Mimic support is tested by \emph{equivalence with the independent-joint model}. Two hand-built models are
+used: a chain with a mimic of a mimic, and a tree with a six-DoF joint between a leader and its follower, overlapping
+clusters, followers in sibling branches and a leader that is not an ancestor of its follower. Each is built twice,
+constrained and with independent joints, and compared at random states and with external forces:
+\begin{itemize}
+  \item kinematics, velocities, accelerations and Jacobians equal those of the independent model at
+    $q=Gy+b$, $v=Gv_r$, $a=Ga_r$;
+  \item $\operatorname{RNEA}=G\transpose\operatorname{RNEA}_{\mathrm{full}}$ and
+    $M=G\transpose M_{\mathrm{full}}G$ (CRBA);
+  \item ABA inverts RNEA, equals $M^{-1}(\tau-h)$, and $M^{-1}$ inverts $G\transpose M_{\mathrm{full}}G$;
+  \item all derivatives match central finite differences on the manifold, and $\partial a/\partial\tau=M^{-1}$;
+  \item the mimic accessors return $\kappa q_s+\beta$, $\kappa v_s$, $\kappa a_s$ including chains.
+\end{itemize}
+Derivations are in Section~\ref{sec:guide-mimic}.
+
+\subsection{Center of mass and Jacobian time derivatives}
+
+Each quantity is checked against an independent oracle, on random trees (fixed and floating base, every joint
+family, mimic joints) and on a hand-checked two-link chain:
+\begin{itemize}
+  \item the COM equals the mass-weighted mean of the body-frame COMs mapped by the body poses;
+  \item central differences along $q(t)=\operatorname{integrate}(q,tv)$ reproduce $\dot p_{\mathrm{com}}$,
+    $J_{\mathrm{com}}$-derived $\ddot p_{\mathrm{com}}$ (with $v\pm h\,a$), the COM Jacobian derivative and the
+    body and frame Jacobian derivatives in all three conventions;
+  \item $J_{\mathrm{com}}v=\dot p_{\mathrm{com}}$ and $J_{\mathrm{com}}a+\dot J_{\mathrm{com}}v=\ddot p_{\mathrm{com}}$;
+  \item for local, $Ja+\dot Jv$ equals the body or frame spatial acceleration of the acceleration recursion;
+\end{itemize}
+
+\subsection{Representation-changing transformations}
+
+Model transformations that must not change the physics --- merging fixed joints, casting
+to another scalar type, adding or removing a floating base --- are tested by
+\emph{invariance}: the transformed and untransformed models must give the same $M$ and
+the same RNEA torques at random, nonzero configurations, with DoFs matched by name. A
+check at $q=0$ is not sufficient: a wrongly placed joint pivot is invisible there.

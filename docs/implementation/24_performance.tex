@@ -1,0 +1,108 @@
+\section{Performance}
+\label{sec:impl-performance}
+
+\subsection{Scopes, work, and reuse}
+
+Let $N_b$ be the number of bodies, $N_f$ the number of registered frames,
+$n_v$ the total tangent dimension, $d_i$ the tangent dimension of joint $i$,
+and $L(t)$ the number of joints on the root-to-target support path. The
+following are leading-order counts. They describe tree visits; constant
+factors depend on whether a joint is scalar, multi-DoF, or fixed.
+
+\begin{center}
+\begin{tabular}{@{}p{0.28\linewidth}p{0.24\linewidth}p{0.38\linewidth}@{}}
+\toprule
+Query & Leading tree work & What is deliberately omitted\\
+\midrule
+Body forward kinematics & $O(N_b)$ & frame propagation\\
+Frame update after FK & $O(N_f)$ & joint recursion and body pose recomputation\\
+Combined body/frame FK & $O(N_b+N_f)$ & no dynamics quantities\\
+One target Jacobian & $O(L(t))$ & unrelated branches and unused columns\\
+Full Jacobian cache & $O(N_b)$ & no frame work unless requested\\
+One target-frame velocity & $O(1)$ after body cache & all other frames\\
+RNEA & $O(N_b)$ & world poses and Jacobians\\
+ABA & $O(N_b)$ plus small joint blocks & full mass matrix and dense inverse\\
+CRBA & $O(N_b\cdot\bar d)$, $\bar d$ = average depth
+(Math.~Section~\ref{math:sec:crba-complexity}) & velocities, accelerations, forces\\
+Inverse mass matrix & $O(N_bn_v)$ (the size of its own output) & dense solve, CRBA\\
+$\partial\tau/\partial(q,v)$ & $O(N_b)$ plus one dot product per structural nonzero
+(Math.~Section~\ref{math:sec:guide-derivatives}) & finite differences, per-pair force derivatives\\
+$\partial a/\partial(q,v)$ & the two rows above plus a sparse chain rule & a second ABA
+backward pass\\
+Batch of $B$ robots & $B$ times scalar work & cross-robot dependencies\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The $O(1)$ entry for a target-frame velocity assumes that the body velocity
+cache is current. If it is not, the implementation must first run the
+required body recursion. This distinction is important in benchmarks:
+measuring a query with a warm cache and measuring a complete algorithm are
+both meaningful, but they answer different questions. The same holds for
+target Jacobians: computed from \code{q}, the query includes the support-path
+forward kinematics (comparable to Pinocchio's~\cite{pinocchio} \code{computeJointJacobian(q)}),
+whereas with cached body poses only the Jacobian assembly is timed. Comparing a
+cached-pose time on one backend with a from-\code{q} time on another once
+overstated the SIMD and CUDA advantage by roughly a factor of two to three, so the
+benchmark suite reports the two as separate, labelled rows.
+
+The same scope table applies to all three backends (Section~\ref{sec:shared-core}), whose wrappers add only the
+surrounding work: input validation, state transfer, cache bookkeeping, worker or kernel launch, and output unpacking.
+
+Target-frame velocity and acceleration therefore have the same leading-order
+scope everywhere: one fixed transform after the body cache is current. SIMD
+evaluates that transform for every valid lane, while CUDA evaluates it for
+every environment. \code{update\_frame\_velocities} and
+\code{update\_frame\_accelerations} retain the separate all-frame scope and visit all
+$N_f$ registered frames.
+
+\subsection{Operation-level simplifications}
+
+The mathematical notation often suggests a general matrix operation. The
+hot path uses the smallest equivalent operation for the actual joint model.
+
+\begin{center}
+\begin{tabular}{@{}p{0.28\linewidth}p{0.31\linewidth}p{0.31\linewidth}@{}}
+\toprule
+Mathematical operation & Generic expression & Common implementation form\\
+\midrule
+Motion transform & $ {}^{C}\!X_P\,{}^{P}\!\mathcal V$ & two $3\times3$ rotations, one cross product, two vector additions\\
+Force transform & $({}^{C}\!X_P)\transpose{}^{C}\!\mathcal F$ & dual rotation plus one origin-shift cross product\\
+Joint velocity & $Sv$ & sum of at most six stored six-vectors\\
+Scalar ABA solve & $(S\transpose AS)^{-1}$ & one reciprocal and one rank-one update\\
+Joint torque & $S\transpose F$ & one six-vector dot product per DoF\\
+CRBA force/torque dot products & $I^cS$, $S\transpose F$ & one three-term dot
+product per DoF, using only the nonzero half of $S$ (Math.~Section~\ref{math:sec:crba})\\
+Target Jacobian column & $ {}^{T}\!X_j\,{}^{j}\!S_j$ & transform one six-vector along the support path\\
+Frame value & $ {}^{F}\!X_B\,{}^{B}\!y$ & one fixed transform at the requested body/frame\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+These are algebraic simplifications, not approximations. A generic dense
+factorization can be useful as a reference implementation or for a future
+joint with a large tangent dimension, but replacing the scalar rank-one path
+with it would spend work without adding information for the usual robot
+models.
+
+
+\subsection{A benchmark snapshot}
+
+The following is a compute-only benchmark snapshot. It uses the valid Go2 neutral
+pose: one scalar CPU robot, 32 robots in the SIMD batch, 4096 robots on CUDA (in
+double and in single precision), and one scalar Pinocchio~\cite{carpentier2019,pinocchio} reference robot. Values
+are nanoseconds per robot; they are not universal constants and will vary with the
+compiler, processor, GPU, clock state, and build options. The table and the
+paragraph after it are generated from the raw benchmark repetitions by
+\code{scripts/benchmarks/make\_tables.py}, so they always agree with the full report
+in \code{docs/benchmarks.md}.
+
+\input{implementation/benchmark_teaser.tex}
+
+The host benchmark executables share the same command-line controls:
+\code{--precision float|double} selects the scalar type (double is the
+default), and \code{--threads N} selects SIMD host workers, with zero meaning
+automatic hardware concurrency. The RNEA, ABA, and derivative benchmarks also
+use that worker count for their explicit scalar-parallel rows. CUDA uses
+\code{--threads-per-block N} for launch geometry; \code{--threads N} remains a
+backward-compatible alias there and does not mean host worker threads.

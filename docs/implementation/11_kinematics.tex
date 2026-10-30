@@ -1,0 +1,167 @@
+\section{Forward kinematics and frames}
+\label{sec:guide-fk}
+
+\begin{ataglance}
+\textbf{Goal.} Compute body and frame poses while paying only for what was asked:
+all bodies, all frames from current bodies, or a single target.
+
+\textbf{Picture.} A pose request is a product of transforms along a root path. If a
+caller wants one tool frame, the cheapest correct answer walks that one path; if a
+visualizer wants everything, one sweep in body order reuses each parent's pose. The
+API therefore exposes the \emph{scope} (body, frame, combined), not just the result.
+
+\textbf{Derived in.} Math.~Section~\ref{math:sec:fk} (pose and motion recursions) and
+Math.~Section~\ref{math:sec:xup-derivation} (why the local transform is built the way it is).
+
+\textbf{Key rules.} Dynamics needs local transforms, not world poses; a frame update
+needs current body poses; a target query must not silently populate the all-frame cache;
+${}^{P}\!\mathbf t_C$ is the child origin in parent coordinates.
+\end{ataglance}
+
+\subsection{Pose recursion}
+
+The recursions are Math.~equations~\eqref{math:eq:fk-pose-recursion} and~\eqref{math:eq:frame-pose}.
+
+The naive answer to every pose request is to compute all body poses and all
+frame poses. The API separates three scopes:
+
+\begin{enumerate}[leftmargin=2em]
+  \item body FK: all bodies, no registered frames;
+  \item frame update: all frames from already-current body poses;
+  \item combined FK: the two passes in sequence.
+\end{enumerate}
+
+This lets a controller that needs only a target body avoid loading every frame
+descriptor. It also lets a visualization path update frames without repeating
+joint composition.
+
+\subsection{Call dependency and code translation}
+
+The scalar call is conceptually:
+
+\begin{lstlisting}
+forward_kinematics(model, workspace, q)
+  for body = 0 .. body_count - 1:
+    Xup[body] = compose_joint_transform(body, q)
+    local = Xup[body].to_pose()
+    if parent(body) >= 0:
+      pose[body] = pose[parent(body)] * local
+    else:
+      pose[body] = local
+  mark_body_poses(workspace)    # also invalidates velocities, accelerations, Jacobians
+\end{lstlisting}
+
+The actual core uses the transform representation for the dynamics-only pass
+and the pose representation for a pose request. This is a deliberate split:
+pose composition stores a rotation and origin useful to users, while dynamics
+composition stores $ {}^{C}\!R_P$ and a displacement useful to spatial motion
+and force actions.
+
+The target frame operation is one fixed composition
+(Math.~equations~\eqref{math:eq:frame-pose} and~\eqref{math:eq:frame-velocity}).
+It does not update the all-frame cache unless the caller explicitly asks for
+the all-frame pass.
+
+\subsection{FK hot path}
+
+The hot path is one increasing body loop. The important simplifications are:
+
+\begin{itemize}[leftmargin=2em]
+  \item body order eliminates a queue or recursive function call;
+  \item fixed joints contribute a transform but no generalized block;
+  \item joint-specific constructors avoid a generic $4\times4$ matrix product;
+  \item output writing is separated from internal cache construction;
+  \item CUDA uses an iterative support-path helper for target FK so device code
+    never depends on host recursion.
+\end{itemize}
+
+The common bug here is a reversed translation. In $ {}^{P}\!T_C$, the vector
+$ {}^{P}\!\mathbf{t}_C$ is the child origin expressed in $P$. It is not the
+parent origin expressed in $C$. A test with a pure translation and identity
+rotation catches this before a full robot test does.
+
+\subsection{Spatial motion, velocity, and acceleration propagation}
+\label{sec:guide-motion}
+
+\begin{ataglance}
+\textbf{Goal.} Propagate spatial velocity and acceleration down the tree, and convert
+them to the requested convention.
+
+\textbf{Picture.} Each body inherits its parent's motion, moved to its own origin and axes
+by ${}^{i}\!X_{p(i)}$, and adds its joint's contribution; the acceleration adds the
+Coriolis-like term $c_i$ because the axes rotate.
+
+\textbf{Derived in.} Derivations A--G (Math.~Section~\ref{math:sec:fk-derivations}): the motion
+transform, the force transform by power invariance, the velocity recursion from poses, the
+derivative of a motion transform, the acceleration recursion, and frames.
+
+\textbf{Key rules.} Compute $c_i$ from the \emph{complete} body velocity, not the parent's;
+the output of \code{forward\_accelerations} is a spatial acceleration, not a classical one; a
+conversion to \code{World} adds $\mathbf t\times\omega$ to the linear part, and applies to
+accelerations exactly as to velocities.
+\end{ataglance}
+
+\subsubsection{Motion and force transforms}
+
+The transforms are Math.~equations~\eqref{math:eq:motion-transform} and~\eqref{math:eq:force-transform}. Power invariance
+is a better test oracle than comparing individual signs: a wrong cross-product sign usually violates power immediately.
+
+\subsubsection{Velocity recursion}
+
+The recursions are Math.~equations~\eqref{math:eq:velocity-recursion}--\eqref{math:eq:acceleration-recursion}.
+The code translation preserves the equation order: compose the parent motion,
+add the joint motion, compute $c$, and only then compute the acceleration.
+Computing $c$ from the parent velocity instead of the complete body velocity
+is a common but subtle error for multi-DoF or offset joints.
+
+\begin{lstlisting}
+for (int body = 0; body < context.body_count(); ++body) {
+    const int parent = context.parent(body);
+    const Motion parent_v = parent >= 0 ? context.velocity(parent) : Motion{};
+    const Motion joint_v = context.joint_velocity(body);
+    context.velocity(body) = context.xup(body).apply_motion(parent_v) + joint_v;
+    context.c(body) = cross_motion(context.velocity(body), joint_v);
+}
+
+for (int body = 0; body < context.body_count(); ++body) {
+    const int parent = context.parent(body);
+    const Motion parent_a = parent >= 0 ? context.acceleration(parent) : root_a;
+    context.acceleration(body) = context.xup(body).apply_motion(parent_a)
+        + context.joint_acceleration(body) + context.c(body);
+}
+\end{lstlisting}
+
+\paragraph{Spatial versus classical acceleration.} The vector $A$ produced by
+Math.~equation~\eqref{math:eq:acceleration-recursion} is the time derivative of the spatial velocity
+\emph{in the moving body frame}. Its linear part is therefore not the classical
+acceleration of the body-fixed point at the frame origin: by the transport theorem the
+classical acceleration is $a_{\mathrm{lin}}+\omega\times v_{\mathrm{lin}}$, with $\omega$
+and $v_{\mathrm{lin}}$ the angular and linear parts of $V$. The library reports (and RNEA
+consumes) the spatial form; a caller who wants the classical acceleration of a frame
+origin must add the $\omega\times v$ term. The spatial/classical distinction is
+explained in~\cite{featherstone2008}.
+
+For a \code{LocalWorldAligned} request, Articulus rotates the angular and linear
+blocks to world axes but retains the target origin. A \code{World} request also
+translates the motion to the world origin, which adds the lever-arm term
+${}^{W}\!\mathbf{t}_T\times{}^{W}\!\boldsymbol{\omega}_T$ to the linear block.
+
+
+\subsubsection{Cache-aware API}
+
+The separation into passes is mathematically important because it exposes
+different computational scopes:
+
+\begin{itemize}
+  \item \code{forward\_kinematics}: body transforms only;
+  \item \code{update\_frames}: frame transforms from already cached bodies;
+  \item \code{forward\_frame\_kinematics}: both;
+  \item \code{frame\_velocity} and \code{frame\_acceleration}: one fixed
+  frame from cached body motion;
+  \item \code{update\_frame\_velocities} and
+  \code{update\_frame\_accelerations}: all registered frames.
+\end{itemize}
+
+The target-specific query costs one fixed spatial transform. It does not loop
+over unrelated frames. Conversely, an all-frame update necessarily visits
+every registered frame.

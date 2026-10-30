@@ -1,3 +1,13 @@
+#include <articulus/algorithm/aba_derivatives.hpp>
+#include <articulus/algorithm/aba_jvp.hpp>
+#include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/inverse_mass_matvec.hpp>
+#include <articulus/algorithm/mass_matvec.hpp>
+#include <articulus/algorithm/mass_matvec_vjp.hpp>
+#include <articulus/algorithm/rnea_derivatives.hpp>
+#include <articulus/algorithm/rnea_jvp.hpp>
+#include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/articulus.hpp>
 
 // Replaces the global allocation functions for this executable; keep this the
@@ -219,19 +229,117 @@ namespace articulus_test::scalar_allocations
         report.require_none("scalar algorithm calls");
     }
 
+    // The inverse mass matrix, the derivatives and the products, on a model with and without
+    // mimic joints. Their workspaces are built before the first probe.
+    template <class T> void check_derivative_calls_do_not_allocate(const articulus::Model<T>& model)
+    {
+        articulus::Workspace<T> workspace(model);
+        articulus::DerivativeWorkspace<T> derivatives(model);
+        articulus::JvpWorkspace<T> jvp(model);
+        articulus::VjpWorkspace<T> vjp(model);
+
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        std::vector<T> q(static_cast<std::size_t>(model.nq()));
+        std::vector<T> v(nv), a(nv), tau(nv), x(nv), dq(nv), out0(nv), out1(nv), out2(nv), out3(nv);
+        std::vector<T> matrix0(nv * nv), matrix1(nv * nv), matrix2(nv * nv);
+        std::mt19937_64 generator(13);
+        articulus::random_configuration(model, generator, q.data());
+        for (std::size_t i = 0; i < nv; ++i) {
+            v[i] = T(0.05) * T(int(i % 5) - 2);
+            a[i] = T(0.03) * T(int(i % 3) - 1);
+            tau[i] = T(0.02) * T(int(i % 7) - 3);
+            x[i] = T(0.01) * T(int(i % 4) + 1);
+            dq[i] = T(0.04) * T(int(i % 3) - 1);
+        }
+
+        const articulus::SpatialForce<T>* const none = nullptr;
+        allocation::Report report;
+        for (int iteration = 0; iteration < 3; ++iteration) {
+            report.check("inverse_mass_matrix", [&] {
+                articulus::inverse_mass_matrix(model, workspace, q.data(), matrix0.data());
+            });
+            report.check("rnea_derivatives", [&] {
+                articulus::rnea_derivatives(model, workspace, derivatives, q.data(), v.data(),
+                    a.data(), none, matrix0.data(), matrix1.data());
+            });
+            report.check("aba_derivatives", [&] {
+                articulus::aba_derivatives(model, workspace, derivatives, q.data(), v.data(),
+                    tau.data(), none, matrix0.data(), matrix1.data(), matrix2.data(), out0.data());
+            });
+            report.check("aba_derivatives without acceleration", [&] {
+                articulus::aba_derivatives(model, workspace, derivatives, q.data(), v.data(),
+                    tau.data(), none, matrix0.data(), matrix1.data(), matrix2.data());
+            });
+            report.check("rnea_jvp", [&] {
+                articulus::rnea_jvp(model, workspace, jvp, q.data(), v.data(), a.data(), dq.data(),
+                    x.data(), x.data(), none, none, out0.data(), out1.data());
+            });
+            report.check("aba_jvp", [&] {
+                articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(), dq.data(),
+                    x.data(), x.data(), none, none, out0.data(), out1.data());
+            });
+            report.check("mass_matvec", [&] {
+                articulus::mass_matvec(model, workspace, jvp, q.data(), x.data(), out0.data());
+            });
+            report.check("inverse_mass_matvec", [&] {
+                articulus::inverse_mass_matvec(
+                    model, workspace, jvp, q.data(), x.data(), out0.data());
+            });
+            report.check("rnea_vjp", [&] {
+                articulus::rnea_vjp(model, workspace, vjp, q.data(), v.data(), a.data(), x.data(),
+                    none, out0.data(), out1.data(), out2.data(), out3.data());
+            });
+            report.check("aba_vjp", [&] {
+                articulus::aba_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(), x.data(),
+                    none, out0.data(), out1.data(), out2.data(), out3.data());
+            });
+            report.check("mass_matvec_vjp", [&] {
+                articulus::mass_matvec_vjp(model, workspace, vjp, q.data(), x.data(), dq.data(),
+                    out0.data(), out1.data(), out2.data());
+            });
+            report.check("inverse_mass_matvec_vjp", [&] {
+                articulus::inverse_mass_matvec_vjp(model, workspace, vjp, q.data(), x.data(),
+                    dq.data(), out0.data(), out1.data(), out2.data());
+            });
+        }
+        report.require_none("scalar derivative and product calls");
+    }
+
+    template <class T> articulus::Model<T> make_mimic_model()
+    {
+        using articulus::JointModel;
+        using articulus::SE3;
+        using articulus::SO3;
+        using articulus::Vec3;
+        const auto place
+            = [](T x) { return SE3<T> { SO3<T>::identity(), Vec3<T> { x, T(0), T(0) } }; };
+        const auto link = articulus::SpatialInertia<T>::from_com(
+            T(1), { T(0.1), T(0), T(0) }, articulus::Mat3<T>::identity() * T(0.02));
+        articulus::Model<T> model;
+        model.add_root();
+        const Vec3<T> axis { T(0), T(0), T(1) };
+        const int first
+            = model.add_body("first", 0, JointModel<T>::revolute(axis), place(T(0)), link);
+        const int second
+            = model.add_body("second", first, JointModel<T>::revolute(axis), place(T(0.3)), link);
+        model.add_mimic_body("finger", second, JointModel<T>::revolute(axis), place(T(0.2)), second,
+            T(-1), T(0), link);
+        return model;
+    }
+
+    template <class T> void check_all()
+    {
+        allocation::require_probe_works();
+        check_scalar_calls_do_not_allocate<T>();
+        check_derivative_calls_do_not_allocate<T>(make_mixed_joint_model<T>());
+        check_derivative_calls_do_not_allocate<T>(make_mimic_model<T>());
+    }
+
     TestCases cases()
     {
         return {
-            { "scalar_calls_do_not_allocate<float>",
-                [] {
-                    allocation::require_probe_works();
-                    check_scalar_calls_do_not_allocate<float>();
-                } },
-            { "scalar_calls_do_not_allocate<double>",
-                [] {
-                    allocation::require_probe_works();
-                    check_scalar_calls_do_not_allocate<double>();
-                } },
+            { "scalar_calls_do_not_allocate<float>", [] { check_all<float>(); } },
+            { "scalar_calls_do_not_allocate<double>", [] { check_all<double>(); } },
         };
     }
 

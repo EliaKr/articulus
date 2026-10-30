@@ -21,7 +21,7 @@ guide because benchmark numbers are machine-, compiler-, and build-dependent.
 The benchmark suite was run over the synthetic 7-DoF arm and the repository
 URDF assets A1, G1, Go2, Panda, and Talos (the Panda and TALOS robots are described in
 Haddadin et al., *IEEE RAM* 29(2), 2022, and Stasse et al., Humanoids 2017; full references are in the
-Articulus Guide bibliography). The Go2 benchmark used the valid
+bibliography of `articulus_math.pdf`). The Go2 benchmark used the valid
 `neutral`, `standing`, and `crouched` poses. The other assets use their valid
 neutral pose. The multi-step simulation benchmark used 100 semi-implicit Euler
 steps at `dt=0.001 s` per timed rollout.
@@ -67,7 +67,7 @@ run with the scripts' own defaults:
 ```sh
 scripts/benchmarks/run_benchmarks.sh --build-dir build --out bench-results --reps 7
 scripts/benchmarks/make_tables.py --results bench-results --doc docs/benchmarks.md \
-    --csv docs/benchmarks_data.csv --tex docs/algorithms_math/benchmark_teaser.tex
+    --csv docs/benchmarks_data.csv --tex docs/implementation/benchmark_teaser.tex
 ```
 
 That is 7 repetitions, 32 robots for the SIMD and CPU-loop rows, 4096 robots for CUDA,
@@ -1782,7 +1782,7 @@ CUDA and Pinocchio rows), then:
 ```sh
 scripts/benchmarks/run_benchmarks.sh --build-dir build --out bench-results --reps 7
 scripts/benchmarks/make_tables.py --results bench-results --doc docs/benchmarks.md \
-    --csv docs/benchmarks_data.csv --tex docs/algorithms_math/benchmark_teaser.tex
+    --csv docs/benchmarks_data.csv --tex docs/implementation/benchmark_teaser.tex
 ```
 
 `run_benchmarks.sh` writes the `--output csv` rows of every process to

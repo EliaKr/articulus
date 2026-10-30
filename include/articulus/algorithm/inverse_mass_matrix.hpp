@@ -5,7 +5,7 @@
  * @file inverse_mass_matrix.hpp
  * @brief Dense inverse of the joint-space mass matrix without a dense solve.
  *
- * @guide{Section "Direct inverse mass matrix"}
+ * @guide{math,Section "Direct inverse mass matrix"}
  */
 // clang-format on
 

@@ -11,9 +11,9 @@ It is intentionally complementary to the other documents:
 * [core.md](core.md) is the compact contract for layouts, frames, workspaces,
   and current limits.
 * [errors.md](errors.md) defines invalid-input and exception behavior.
-* [articulus_guide.pdf](articulus_guide.pdf) (with the bibliography of scientific and software references in
-  `references.bib`) gives the longer mathematical
-  derivations and notation.
+* [articulus_math.pdf](articulus_math.pdf) (with the bibliography of scientific and software references in
+  `references.bib`) gives the mathematical derivations and notation, and
+  [articulus_implementation.pdf](articulus_implementation.pdf) explains how the code realises them.
 * [benchmarks.md](benchmarks.md) records performance methodology and measured
   tradeoffs.
 
@@ -87,7 +87,8 @@ docs/
   core.md                 public implementation contract
   developers.md           this guide
   errors.md               invalid-input contract
-  articulus_guide.tex  editable Articulus Guide and mathematical notes
+  articulus_math.tex            mathematics and algorithms (chapters in math/)
+  articulus_implementation.tex  implementation guide (chapters in implementation/)
 ```
 
 The `detail` namespace is not a second public API. It is where the public
@@ -566,7 +567,7 @@ by applying the world-to-target spatial transform to the target body's
 world-origin velocity; it is not merely a rotation of the linear component.
 All three conventions satisfy $d(Jv)/dt = Ja+\dot Jv$.
 
-The derivations are in the Articulus Guide, Section "Center of mass and
+The derivations are in Mathematics and Algorithms, Section "Center of mass and
 Jacobian time derivatives". The workspace overloads require valid poses for
 the COM Jacobian and valid poses plus velocities for every derivative; a
 valid joint-Jacobian cache is reused, and
@@ -1006,9 +1007,16 @@ python3 scripts/doxygen/build_search_index.py docs/api/xml docs/api/html
 ```
 
 (or build the `articulus_docs` CMake target with `-DARTICULUS_BUILD_DOCS=ON`, which runs
-both steps). This writes HTML and XML below `docs/api/`, which is ignored as a generated
+both steps, after building the PDF documents below). This writes HTML and XML below `docs/api/`, which is ignored as a generated
 artifact. The HTML uses the vendored [Doxygen Awesome](https://github.com/jothepro/doxygen-awesome-css)
 theme (`docs/doxygen/awesome/`, MIT) plus `docs/doxygen/articulus-theme.css`.
+
+The two PDF documents (`articulus_math.pdf`, `articulus_implementation.pdf`) live next to their
+sources in `docs/`. Configure with `-DARTICULUS_BUILD_DOCS=ON` and build the `articulus_pdfs` target (it
+needs `latexmk` and `biber`, and builds the math document first because the implementation guide reads
+its `.aux` file for references), and `articulus_docs_check` to run `scripts/check_docs.py`. That script
+fails if the math document names code, if the implementation guide names code or a file that no longer
+exists, or if an `@guide` citation names a heading that does not exist. Run it after renaming anything.
 
 The search box is not Doxygen's: Doxygen lists every overload and member alphabetically, so a
 query like `aba` buries the documented routine. `build_search_index.py` reads the XML and writes
@@ -1034,7 +1042,7 @@ sections. Use them in this order after the `@brief`/`@param` block:
 | <tt>\@hint</tt> | Practical advice: preconditions, when to prefer another routine. |
 | <tt>\@layout</tt> | Array shapes and strides (e.g. coordinate-major/environment-fastest). |
 | <tt>\@failure</tt> | What happens on singular input; note what is gated by `ARTICULUS_ENABLE_RUNTIME_VALIDATION`. |
-| <tt>\@guide{anchor}</tt> | Link to the matching section of the Articulus Guide PDF. |
+| <tt>\@guide{math,Section "..."}</tt> | Link to a section of `articulus_math.pdf` (`implementation` for `articulus_implementation.pdf`). `scripts/check_docs.py` checks the title. |
 
 Backend overloads (SIMD/CUDA) should carry the layout and failure notes and
 point to the scalar routine with `@see` for the derivation instead of

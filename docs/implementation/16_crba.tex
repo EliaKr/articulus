@@ -1,0 +1,47 @@
+\section{CRBA}
+\label{sec:impl-crba}
+
+\subsection{Storage}
+
+The scalar path stores $(m,h,I_o)$ in the same per-body slot as the physical
+inertia, reusing the workspace's composite-inertia array, and writes $M$
+row-major. There is no per-column force buffer: $F_l$ is a local value consumed
+immediately. Only the ancestor list is model data.
+
+\subsection{Where the world-frame form is (not) used}
+
+The two formulations compute the same matrix, but their costs move differently
+with the hardware:
+
+\begin{itemize}[leftmargin=2em]
+  \item \textbf{Scalar CPU}: world frame. Per body it pays one world transform and
+    one inertia rotation, and saves a force transform for every ancestor of every
+    coordinate; it is ahead of Pinocchio's CRBA~\cite{pinocchio} on the humanoids and the arm, and
+    within about $3\%$ of it on the quadrupeds (\code{docs/benchmarks.md}).
+  \item \textbf{SIMD}: world frame, one robot per lane. The lane arithmetic is
+    identical; the gain is smaller than on the scalar path because the scalar
+    path's hand-vectorized $6\times6$ kernels are hard to beat by packing
+    robots on the deepest trees.
+  \item \textbf{CUDA}: the local-frame ancestor walk. The world-frame form needs
+    each thread to keep its world transforms and world joint columns
+    (roughly $12\,N_b+6\,n_v$ extra scalars per thread) in global memory, and measured $5$--$40\%$
+    \emph{slower} than the walk, which keeps its state in registers. A
+    world-frame variant that stages these in shared memory is an open
+    experiment.
+\end{itemize}
+
+This is a general lesson: equal mathematics does not imply
+equal cost, and a formulation must be chosen per backend by measurement.
+
+\subsection{Checks}
+
+The indispensable checks are
+\begin{align}
+  M&\approx M\transpose,\\
+  x\transpose Mx&>0\quad\text{for nonzero test vectors }x,\\
+  \operatorname{rnea}(q,0,a)-\operatorname{rnea}(q,0,0)&\approx Ma,\\
+  M_{kl}&=0\quad\text{exactly, when }b(k),b(l)\text{ are not on a common path.}
+\end{align}
+The third identity tests the mass matrix against the actual force recursion
+without a second implementation of inertia placement; the fourth checks the
+structural sparsity with exact zeros rather than a tolerance.

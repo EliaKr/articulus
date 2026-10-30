@@ -25,7 +25,7 @@
  * leaves behind (U, D-factor/Dinv, Ub, Ustar, Dstar), via a second RHS-only
  * pass through the same elimination tree (see `detail/core/aba_jvp_mimic.hpp`).
  *
- * @guide{Section "Analytical derivatives"}
+ * @guide{math,Part "Analytical derivatives"}
  */
 // clang-format on
 
@@ -208,7 +208,7 @@ namespace articulus
      * `dq`, `dv`) must reproduce `dtau` exactly.
      *
      * @see aba, rnea_jvp, aba_derivatives
-     * @guide{Section "Analytical derivatives"}
+     * @guide{math,Part "Analytical derivatives"}
      */
     // clang-format on
     template <class T>

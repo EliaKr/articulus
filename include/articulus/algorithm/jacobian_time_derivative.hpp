@@ -37,7 +37,7 @@
  * @hint Check against central differences of the Jacobian along
  * @f$q(t)=\mathrm{integrate}(q,tv)@f$, or against `forward_accelerations` with `a = 0`.
  *
- * @guide{Section "Center of mass and Jacobian time derivatives"}
+ * @guide{math,Section "Center of mass and Jacobian time derivatives"}
  */
 // clang-format on
 

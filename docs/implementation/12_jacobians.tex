@@ -1,0 +1,100 @@
+\section{Jacobians}
+\label{sec:guide-jacobian}
+
+\begin{ataglance}
+\textbf{Goal.} Assemble $J$ for a body or frame target in the requested convention,
+touching only the support path.
+
+\textbf{Picture.} Walk from the target to the root; every joint on the way contributes its
+motion subspace, transported to the target. A cached world column per joint makes later
+queries cheaper because the joint part of the transport is already done.
+
+\textbf{Derived in.} Math.~Sections~\ref{math:sec:jacobian-derivation} and
+\ref{math:sec:jacobian-world-derivation} (unrolling the recursion; changing the reference point).
+
+\textbf{Key rules.} Clear all $6n_v$ output entries (callers reuse buffers); a frame Jacobian
+uses the \emph{frame} origin; the \code{World} column is the cached world column itself;
+$Jv$ and the velocity output must use the same convention.
+\end{ataglance}
+
+\subsection{Definition}
+
+The Jacobian and its columns are defined in Math.~Section~\ref{math:sec:jacobians}.
+
+\subsection{Naive full-tree construction}
+
+A mathematically obvious implementation would build every body pose, build a
+$6\times n_v$ Jacobian for every body, and then transform the selected body to
+the selected target. That is useful as a reference oracle but wastes both
+memory and work when a caller wants one end-effector. It also encourages an
+incorrect assumption that every body needs every column.
+
+The target implementation computes only the support path. It first composes
+the target body pose or local transforms, then walks from target toward the
+root while carrying a spatial motion column. The full Jacobian cache follows a
+different contract: it stores one world-expressed subspace block per body and
+joint column, so later target queries transform only the requested support path.
+
+\subsection{Call dependency}
+
+The workspace-only path requires current body poses because it uses them to
+form $ {}^{T}\!X_j$. The overload receiving $q$ computes a target support path
+and does not promise a complete body-pose cache. Conceptually:
+
+\begin{lstlisting}
+body_jacobian(model, workspace, target, output, reference)
+  require body poses (or use the q overload)
+  clear 6 * nv output entries
+  target_from_world = inverse(world_pose(target))
+  for body = target; body >= 0; body = parent(body):
+    for column in joint columns(body):
+      J_column = transform_to_target(target_from_world, world_joint_column(body,column))
+      if reference == LocalWorldAligned:
+        rotate_axes_only(J_column, world_rotation(target))
+      if reference == World:
+        J_column = world_joint_column(body, column)
+      output[6 * global_column + row] = J_column[row]
+\end{lstlisting}
+
+Clearing the output first is what makes the columns of unrelated branches zero. This is a semantic
+requirement, not just a cosmetic choice: callers may reuse an output buffer.
+
+\subsection{Reference-frame conversion}
+
+Local output uses target axes and target origin. \code{LocalWorldAligned} output uses world axes
+and the same target origin; \code{World} output uses world axes and the world origin,
+so its columns are the cached world joint columns themselves (Math.~Section~\ref{math:sec:jacobians}).
+For \code{LocalWorldAligned} the absence of a world-origin shift is intentional
+and matches the velocity API; \code{World} output is the world-origin column
+and matches the \code{World} velocity. A test that compares $Jv$ with a
+body velocity must use the same origin and axes on both sides.
+
+\subsection{Jacobian hot paths}
+
+The hot paths are determined by query scope:
+
+\begin{itemize}[leftmargin=2em]
+  \item one target: one support path, one transform per ancestor column;
+  \item all bodies: one compact world column per joint, then target-path
+    transforms as requested;
+  \item one frame: body Jacobian plus one fixed frame transform;
+  \item SIMD/CUDA: the same support-path loop evaluated for independent lanes.
+\end{itemize}
+
+Do not replace the compact cache with a full $6N_b\times n_v$ dense array
+without measuring the model class. That array is easy to reason about, but it
+stores zeros for branches and consumes bandwidth that target queries do not
+use.
+
+
+\subsection{Full-tree cache and target-specific assembly}
+
+After body poses exist, Articulus can cache one world-expressed motion column
+per joint. A later target query does not recompute each joint's world
+rotation. It only applies the target origin shift in equation
+\eqref{math:eq:world-jacobian-column}, or one local transform for a local result.
+
+If no cache is requested, the query still avoids a full tree traversal: it
+computes only the target support path. A full Jacobian-tree operation has a
+different purpose: it prepares all joint columns and is useful when many
+targets will be queried.

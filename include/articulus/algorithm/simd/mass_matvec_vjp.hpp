@@ -14,9 +14,7 @@
  * code, including its mimic support.
  *
  * @hint
- * Not yet on the hot-path scratch convention the rest of the library follows: each call
- * allocates its own `std::vector` scratch (zero velocity, and the second `rnea_vjp` pass's
- * discarded outputs), sized once per call rather than reused across calls.
+ * The scratch lives in the workspace's `VjpStorage`, allocated by the first VJP call.
  *
  * @see articulus::mass_matvec_vjp, articulus::inverse_mass_matvec_vjp
  */
@@ -30,7 +28,6 @@
 #include <articulus/algorithm/simd/inverse_mass_matvec.hpp>
 
 #include <algorithm>
-#include <vector>
 
 namespace articulus::simd
 {
@@ -106,10 +103,16 @@ namespace articulus::simd
             detail::compute_dynamics_kinematics(model, workspace, q);
 
             const std::size_t n = static_cast<std::size_t>(workspace.batch_size()) * model.nv();
-            std::vector<T> zero_v(n, T(0));
-            std::vector<T> tau0(n), q_bar0(n), discard(n);
+            auto& storage = workspace.vjp_storage();
+            const T* zero_v = storage.mass_zero.data();
+            T* tau0 = storage.mass_tau_at_zero.data();
+            T* q_bar0 = storage.mass_q_bar_at_zero.data();
+            T* discard = storage.discard.data();
+            // The reverse passes accumulate with +=, and these buffers outlive the call.
             std::fill(q_bar, q_bar + n, T(0));
             std::fill(x_bar, x_bar + n, T(0));
+            std::fill(q_bar0, q_bar0 + n, T(0));
+            std::fill(discard, discard + n, T(0));
 
             using P = Pack<T, Width>;
             const P gravity_x(model.gravity().x);
@@ -118,11 +121,11 @@ namespace articulus::simd
             const SpatialMotion<P> root_acceleration { { },
                 { -gravity_x, -gravity_y, -gravity_z } };
             if (model.num_mimic_joints() > 0) {
-                mass_matvec_vjp_pass<true>(model, workspace, zero_v.data(), x, y_bar, y, q_bar,
-                    x_bar, tau0.data(), q_bar0.data(), discard.data(), root_acceleration);
+                mass_matvec_vjp_pass<true>(model, workspace, zero_v, x, y_bar, y, q_bar, x_bar,
+                    tau0, q_bar0, discard, root_acceleration);
             } else {
-                mass_matvec_vjp_pass<false>(model, workspace, zero_v.data(), x, y_bar, y, q_bar,
-                    x_bar, tau0.data(), q_bar0.data(), discard.data(), root_acceleration);
+                mass_matvec_vjp_pass<false>(model, workspace, zero_v, x, y_bar, y, q_bar, x_bar,
+                    tau0, q_bar0, discard, root_acceleration);
             }
             for (std::size_t i = 0; i < n; ++i) {
                 y[i] -= tau0[i];
@@ -180,9 +183,9 @@ namespace articulus::simd
             const std::size_t n = static_cast<std::size_t>(workspace.batch_size()) * model.nv();
             inverse_mass_matvec(model, workspace, q, x, z);
             inverse_mass_matvec(model, workspace, q, z_bar, x_bar);
-            std::vector<T> discard_y(n), discard_x_bar(n);
-            mass_matvec_vjp(
-                model, workspace, q, z, x_bar, discard_y.data(), q_bar, discard_x_bar.data());
+            auto& storage = workspace.vjp_storage();
+            mass_matvec_vjp(model, workspace, q, z, x_bar, storage.mass_y.data(), q_bar,
+                storage.mass_x_bar.data());
             for (std::size_t i = 0; i < n; ++i) {
                 q_bar[i] = -q_bar[i];
             }

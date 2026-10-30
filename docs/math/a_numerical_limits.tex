@@ -1,0 +1,60 @@
+\section{Numerical limits}
+\label{sec:numerics}
+
+\subsection{Small-angle limits}
+
+The expressions
+\[
+  \frac{\sin\theta}{\theta},\qquad
+  \frac{1-\cos\theta}{\theta^2},\qquad
+  \frac{\theta-\sin\theta}{\theta^3}
+\]
+are mathematically regular at zero but numerically problematic when evaluated
+literally. Taylor expansions replace them only very close to zero, for $\theta^2<\sqrt{\epsilon}$:
+even then a relative error of order $\epsilon/\theta^2$ remains in $1-\cos\theta$ just above the cutoff, so away from zero the quotients are rewritten with
+half-angle identities that do not cancel ($1-\cos\theta=2\sin^2(\theta/2)$). The
+same principle is used for $\SO(3)$ logs and $\SE(3)$ translational logs; rewriting an
+expression algebraically to avoid cancellation is the standard remedy~\cite{higham2002,goldberg1991}.
+
+\subsection{Near-$\pi$ rotations}
+
+At $\theta=\pi$, the skew part of a rotation matrix is zero. A matrix log
+implementation based only on $s/\norm{s}$ is therefore singular exactly at a
+valid rotation. Articulus recovers an axis from the largest diagonal element,
+uses symmetric off-diagonal elements for the remaining components, normalizes
+the result, and uses the skew part only to choose the sign below $\pi$. The idea mirrors numerically
+stable matrix-to-quaternion conversions~\cite{shepperd1978,markley2008}.
+
+\subsection{Positive definiteness in ABA}
+\label{sec:aba-positive-definite}
+
+The joint-space matrix $D=S\transpose I^AS$ should be positive definite for
+every active joint. For physically consistent link inertias~\cite{wensing2018,traversaro2016}
+the articulated-body inertias are positive (semi)definite~\cite{featherstone2008}, and elimination
+preserves this (Section~\ref{sec:aba}). A non-positive pivot therefore signals a defect of the model and
+not of the algorithm. Whether it is one is a property of the state as well as the model, so it cannot be
+ruled out once and for all when the model is built.
+
+\paragraph{Tolerance.}
+Eliminating a child subtracts a rank-one term from its articulated inertia, and
+the parent's $D$ inherits round-off of about $\epsilon$ times the child's
+\emph{unreduced} inertia even when the exact $D$ is zero, for instance for a
+massless body followed by a collinear joint. A fixed absolute floor cannot
+separate that noise from a legitimately small $D$ in a light link, so each body
+$i$ has its own floor
+\begin{equation}
+  \tau_i = 128\,\epsilon\,\max_c\bigl(\|w_c\|^2 A_i
+    + 2\|w_c\|\|v_c\|G_i + \|v_c\|^2 L_i\bigr),
+\end{equation}
+where $(w_c,v_c)$ is the $c$-th column of $S_i$ and
+\begin{equation}
+  A_i=\sum_{j\in\text{subtree}(i)}\operatorname{tr}(I_j^{c})+m_j(d_{ij}+\|c_j\|)^2,\quad
+  G_i=\sum_j m_j(d_{ij}+\|c_j\|),\quad
+  L_i=\sum_j m_j .
+\end{equation}
+Here $d_{ij}$ is the sum of the fixed link offsets $\|r\|$ along the path from
+$i$ to $j$. The constants are computed once when the model is built. Rotational
+joints cannot exceed this reach, so the bound holds in every configuration;
+translation contributed by prismatic and free joints is left out, which can only
+make the test more permissive. A pivot of a multi-DoF block must additionally
+exceed $128\,\epsilon$ times the largest entry of that block.

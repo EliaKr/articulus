@@ -1,0 +1,19 @@
+\section{Scalar hot paths}
+\label{sec:scalar}
+
+The scalar path is optimized around the common one-DoF case:
+
+\begin{itemize}
+  \item direct revolute/prismatic/screw motion-subspace formulas;
+  \item direct $3\times3$ vector and matrix operations;
+  \item one scalar reciprocal and a rank-one $6\times6$ update in one-DoF
+  ABA;
+  \item no generic dense Jacobian multiplication for a single column;
+  \item no dynamic dispatch through virtual functions;
+  \item validation compiled out by default with
+  \code{ARTICULUS\_ENABLE\_RUNTIME\_VALIDATION=OFF}.
+\end{itemize}
+
+The closed joint variant still supports all currently defined joint families.
+The visitor dispatch selects the concrete joint implementation, while the
+actual spatial operations remain fixed-size and inlineable.

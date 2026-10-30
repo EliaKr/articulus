@@ -1,0 +1,42 @@
+\section{Mass-matrix products}
+\label{sec:impl-mass-products}
+
+\subsection{Contract}
+
+\code{mass\_matvec(q, x)} returns $y=M(q)x$ and \code{inverse\_mass\_matvec(q, x)} returns $z=M(q)^{-1}x$
+(Math.~Section~\ref{math:sec:mass-products}). Neither assembles a dense matrix. \code{mass\_matvec\_vjp} and
+\code{inverse\_mass\_matvec\_vjp} additionally take a cotangent on the output and return the output and the
+cotangents on $q$ and $x$. All four accept mimic joints.
+
+\subsection{Code paths}
+
+\code{mass\_matvec} runs \code{compute\_dynamics\_kinematics} and then \code{mass\_matrix\_vector\_product}
+(\code{core/mass\_matvec.hpp}): the forward and backward passes of Math.~equation~\eqref{math:eq:mass-matvec} and
+a separate mimic projection, because a mimic body is visited before its source.
+
+\code{inverse\_mass\_matvec} runs the position-only ABA factorization (\code{backward\_aba\_position\_only}, or
+\code{backward\_aba\_clustered<false>} with mimic joints) and then \code{solve\_mass\_from\_aba\_factors} (or
+\code{solve\_mass\_clustered\_from\_aba\_factors}). It copies $x$ into the output buffer and points both the
+right-hand side and the solution at that buffer, the same trick as \code{aba\_jvp}: every later write only
+follows reads already done with it.
+
+\code{mass\_matvec\_vjp} is two \code{rnea\_vjp} calls, at $(q,0,x)$ and $(q,0,0)$, and
+\code{inverse\_mass\_matvec\_vjp} is two \code{inverse\_mass\_matvec} calls and one \code{mass\_matvec\_vjp}.
+Neither allocates: their scratch is in \code{VjpWorkspace}, and \code{inverse\_mass\_matvec\_vjp} solves with that
+workspace's \code{mass\_solve\_force} and \code{mass\_solve\_acceleration} arrays, so it needs no \code{JvpWorkspace}.
+
+\subsection{Workspaces and CUDA storage}
+
+The scalar functions take a \code{JvpWorkspace} (forward products) or a \code{VjpWorkspace} (VJPs) next to
+the \code{Workspace}; SIMD keeps the scratch inside its workspace. On CUDA, $x$ is the uploaded \code{da} for
+\code{mass\_matvec} and the uploaded \code{dtau} for \code{inverse\_mass\_matvec}, the results stay on the device in
+\code{mass\_matvec\_Mx\_device} and \code{inverse\_mass\_matvec\_z\_device} until downloaded, and the VJP kernels live
+in \code{src/cuda/mass\_matvec\_vjp.cu}.
+
+\subsection{Verification}
+
+There is no dense $\partial M/\partial q$ in the library to compare with, since nothing else needs that
+third-order tensor. The forward products are compared with the dense \code{crba} and
+\code{inverse\_mass\_matrix} (\code{tests/core/jvp\_tests.cpp}). The VJPs are checked against the adjoint
+dot-product identity using finite differences of the forward products (\code{tests/core/vjp\_tests.cpp}), and
+SIMD and CUDA are compared with the scalar results (\code{tests/simd/}, \code{tests/cuda/}).

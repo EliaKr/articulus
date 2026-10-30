@@ -1,0 +1,62 @@
+\section{Review checklist and common traps}
+\label{sec:guide-checklist}
+
+\begin{ataglance}
+\textbf{Purpose.} The mistakes that have actually occurred, grouped so a reviewer can scan them: frames and transforms, tree and caches, numerics.
+
+\textbf{Use it} as a last pass over any change that touches a transform, a cache, or a tolerance.
+\end{ataglance}
+
+\subsection{Frame and transform traps}
+
+\begin{enumerate}[leftmargin=2em]
+  \item Never infer transform direction from a variable name alone. Expand the
+    mapping: $ {}^{C}\!X_P$ maps a motion from $P$ to $C$.
+  \item Keep point poses, motion transforms, and force duals distinct.
+  \item A world-axis output may retain a target origin
+    (\code{LocalWorldAligned}). Do not add a lever arm unless the API explicitly
+    requests relocation to the world origin (\code{World}).
+  \item Apply a force transform in the dual direction required by power
+    preservation.
+\end{enumerate}
+
+\subsection{Tree and cache traps}
+
+\begin{enumerate}[leftmargin=2em]
+  \item A fixed joint still carries a placement; it simply has no tangent
+    columns.
+  \item A target query must clear unrelated output columns when the API
+    promises a complete matrix.
+  \item Do not read a frame cache after a target-only query unless the selected
+    entry is the only one promised current.
+  \item Do not assume Minv has the same sparsity as M; sibling fill-in is real.
+\end{enumerate}
+
+\subsection{Numerical traps}
+
+\begin{enumerate}[leftmargin=2em]
+  \item Test $D$ before reciprocal or Cholesky solve.
+  \item Use the type-specific constants for small angles and tolerances.
+  \item Keep quaternion sign canonicalization consistent in scalar and SIMD.
+  \item Compare identities with scale-aware tolerances, especially when a
+    model contains very small masses or long lever arms.
+\end{enumerate}
+
+
+\subsection{A review checklist for a new algorithm}
+
+Every new algorithm should be reviewed in the following order:
+
+\begin{enumerate}[leftmargin=2em]
+  \item State the mathematical output and its frame/reference convention.
+  \item Identify the minimum required cache and the input that invalidates it.
+  \item Write the scalar tree recursion with explicit angular-first blocks.
+  \item Specialize fixed and one-DoF cases before considering generic blocks.
+  \item Map the same recursion to SoA SIMD lanes and CUDA environments.
+  \item Add scalar-vs-SIMD-vs-CUDA parity tests, including zero, short, and
+  tail batches where applicable.
+  \item Add a numerical edge case near each singular or limiting formula.
+\end{enumerate}
+
+This ordering keeps an optimization from accidentally changing the meaning
+of a frame, the tangent layout, or the cache precondition.

@@ -5,7 +5,7 @@
  * @file crba.hpp
  * @brief Composite rigid-body computation of the dense mass matrix.
  *
- * @guide{Section "CRBA: the joint-space mass matrix"}
+ * @guide{math,Section "CRBA: the joint-space mass matrix"}
  */
 // clang-format on
 

@@ -38,7 +38,7 @@
  * Never add configuration arrays or subtract quaternion coefficients; use these
  * functions so finite differences, controllers, and optimizers stay on the manifold.
  *
- * @guide{Sections "The rotation and rigid-motion manifolds" and "Configuration and manifold algorithms"}
+ * @guide{math,Section "The rotation and rigid-motion manifolds"}
  */
 // clang-format on
 

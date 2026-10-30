@@ -1,0 +1,401 @@
+\section{Derivatives of RNEA}
+\label{sec:rnea-derivatives}
+
+\subsection{Step 1: rigid perturbations}
+
+\begin{lemma}[Lie derivatives under a joint perturbation]
+Perturb $q_k\to q_k+\varepsilon$. Everything attached rigidly to the subtree
+$\operatorname{sub}(b(k))$ is displaced by the joint motion, which in world axes
+is the rigid motion with twist $s_k$. To first order a motion vector $m$, a force
+vector $f$ and an inertia $I$ that are \emph{constant in the body frame} of a body
+in that subtree change by
+\begin{equation}
+  \frac{\partial m}{\partial q_k}=s_k\times m,
+  \qquad
+  \frac{\partial f}{\partial q_k}=s_k\times^*f,
+  \qquad
+  \frac{\partial I}{\partial q_k}=s_k\times^*I-I\,(s_k\times).
+  \label{eq:guide-lie-derivatives}
+\end{equation}
+\end{lemma}
+\begin{proof}
+The perturbation multiplies the world motion transform of the subtree by
+$\Phi_\varepsilon=\exp(\varepsilon\,s_k\times)=\mathbf 1+\varepsilon\,s_k\times+O(\varepsilon^2)$,
+where $s_k\times$ denotes the $6\times6$ matrix of the cross product. A motion
+vector transforms with $\Phi_\varepsilon$, giving the first formula. A force
+transforms with the dual $\Phi_\varepsilon^{-\mathsf T}$, and by
+equation~\eqref{eq:cross-duality}, $-(s_k\times)\transpose=s_k\times^*$, so
+$\Phi_\varepsilon^{-\mathsf T}=\mathbf 1+\varepsilon\,s_k\times^*+O(\varepsilon^2)$.
+An inertia is a bilinear form and transforms with
+$\Phi_\varepsilon^{-\mathsf T}I\,\Phi_\varepsilon^{-1}$, giving the third.
+\end{proof}
+In particular the world columns of the joints below $b(k)$ satisfy
+$\partial s_j/\partial q_k=s_k\times s_j$ for $j\succeq k$ (including the same
+body), while the columns of joints above $b(k)$, and $v_{p_k}$, $a_{p_k}$, do not
+depend on $q_k$ at all. Two Jacobi identities are used repeatedly (both are the
+statement that $\times$ and $\times^*$ are the adjoint action of a Lie algebra):
+\begin{equation}
+  x\times(y\times z)=(x\times y)\times z+y\times(x\times z),
+  \qquad
+  x\times^*(y\times^*h)=(x\times y)\times^*h+y\times^*(x\times^*h).
+  \label{eq:guide-jacobi}
+\end{equation}
+
+
+\begin{derivbox}{The perturbation in detail: why it acts as $\Exp(\varepsilon s_k)$ on the subtree}
+\textbf{Step 1: perturb the joint pose.} By the right trivialization, $q_k\to q_k+\varepsilon$ multiplies the joint pose on
+the right: $g_k\to g_k\,\Exp(\varepsilon\hat S_k)$ (Section~\ref{sec:subspace-derivation}). The world pose
+$T_b$ of the body $b=b(k)$ therefore becomes $T_b\,\Exp(\varepsilon\hat S_k)$.
+
+\textbf{Step 2: propagate to the subtree.} A descendant $i$ has $T_i=T_b\,({}^{b}\!T_i)$ with ${}^{b}\!T_i$ unaffected. So
+\begin{equation}
+  T_i'=T_b\Exp(\varepsilon\hat S_k)\,{}^{b}\!T_i=\bigl(T_b\Exp(\varepsilon\hat S_k)T_b^{-1}\bigr)T_i
+  =\Exp\bigl(\varepsilon\,\widehat{\operatorname{Ad}_{T_b}S_k}\bigr)\,T_i,
+\end{equation}
+because conjugation of $\Exp$ is the exponential of the adjoint image. Now $\operatorname{Ad}_{T_b}S_k$ is $S_k$ moved to the world,
+which is the world column $s_k$. The whole subtree is thus displaced by the \emph{left} multiplication
+$\Exp(\varepsilon\hat s_k)$ in world axes; bodies outside the subtree do not move.
+
+\textbf{Step 3: its action on world coordinates.} A vector fixed in body $i$ has world coordinates
+${}^{W}\!X_i\,m^i$; after the displacement they are $\Phi_\varepsilon\,{}^{W}\!X_im^i$ with
+$\Phi_\varepsilon=\exp(\varepsilon\,(s_k\times))=\mathbf 1+\varepsilon\,(s_k\times)+O(\varepsilon^2)$
+(the adjoint action of $\Exp(\varepsilon\hat s_k)$ is the exponential of the matrix $(s_k\times)$, by the identity
+$[\hat x,\hat y]=\widehat{x\times y}$ above). Thus $\partial m/\partial q_k=s_k\times m$.
+
+\textbf{Step 4: forces and inertias.} $\Phi_\varepsilon^{-\mathsf T}=\mathbf 1-\varepsilon(s_k\times)\transpose+O(\varepsilon^2)=\mathbf 1+\varepsilon(s_k\times^*)$. A force
+follows $f'=\Phi_\varepsilon^{-\mathsf T}f$ (dictionary, item~2: forces move by the inverse transpose of the motion action). For an inertia,
+$I'=\Phi_\varepsilon^{-\mathsf T}I\,\Phi_\varepsilon^{-1}=I+\varepsilon\bigl(s_k\times^*I-I\,(s_k\times)\bigr)+O(\varepsilon^2)$.
+\end{derivbox}
+
+\subsection{Step 2: derivatives of velocity and acceleration}
+
+\paragraph{Velocity.} Only the columns $j$ with $b(j)$ at or below $b(k)$ (including
+the other columns of $b(k)$ itself) rotate, so for $i\in\operatorname{sub}(b(k))$, with
+$v_i-v_{p_k}=\sum_{j\in\operatorname{path}(i),\,b(j)\succeq b(k)}s_j\dot q_j$,
+\begin{equation}
+  \frac{\partial v_i}{\partial q_k}=\sum_{j}(s_k\times s_j)\dot q_j=s_k\times(v_i-v_{p_k}),
+  \qquad
+  \frac{\partial v_i}{\partial\dot q_k}=s_k .
+\end{equation}
+
+\paragraph{Acceleration.}
+Split $a_i-a_{p_k}=\sum_{j}\bigl[s_j\ddot q_j+(v_{b(j)}\times s_j)\dot q_j\bigr]$ over
+the columns $j$ on the path with $b(j)$ at or below $b(k)$, and write $v_{b(j)}=v_{p_k}+\Delta_j$ with
+$\Delta_j=v_{b(j)}-v_{p_k}$ the part contributed by the joints at or below $b(k)$. Under
+$q_k$: $s_j\mapsto s_k\times s_j$, $\Delta_j\mapsto s_k\times\Delta_j$, while
+$v_{p_k}$ is unchanged. Therefore
+\begin{equation}
+  \frac{\partial(a_i-a_{p_k})}{\partial q_k}
+  =\sum_j\Bigl[(s_k\times s_j)\ddot q_j
+     +\bigl((s_k\times\Delta_j)\times s_j+\Delta_j\times(s_k\times s_j)
+       +v_{p_k}\times(s_k\times s_j)\bigr)\dot q_j\Bigr].
+\end{equation}
+The Jacobi identity for $x=s_k$, $y=\Delta_j+v_{p_k}$, $z=s_j$ gives
+$s_k\times((\Delta_j+v_{p_k})\times s_j)=(s_k\times\Delta_j)\times s_j
++\Delta_j\times(s_k\times s_j)+(s_k\times v_{p_k})\times s_j+v_{p_k}\times(s_k\times s_j)$,
+so the bracket equals $s_k\times(\cdot)$ of the undifferentiated bracket minus the
+$(s_k\times v_{p_k})\times s_j$ term. Summing over $j$,
+\begin{equation}
+  \boxed{\;
+  \frac{\partial a_i}{\partial q_k}
+  =s_k\times(a_i-a_{p_k})-(s_k\times v_{p_k})\times(v_i-v_{p_k}).\;}
+  \label{eq:guide-da-dq}
+\end{equation}
+For the velocity derivative, $a_i$ depends on $\dot q_k$ through the explicit factor of the
+term $(v_{b(k)}\times s_k)\dot q_k$, and through $v_{b(j)}$ in every term whose body
+$b(j)$ is at or below $b(k)$ (where $\partial v_{b(j)}/\partial\dot q_k=s_k$):
+\begin{equation}
+  \frac{\partial a_i}{\partial\dot q_k}
+  =v_{b(k)}\times s_k+s_k\times\!\!\sum_{j:\,b(j)\succeq b(k)}\!\!s_j\dot q_j
+  =v_{b(k)}\times s_k+s_k\times(v_i-v_{p_k})
+  =s_k\times(v_i-v_{p_k}-v_{b(k)}),
+  \label{eq:guide-da-dv}
+\end{equation}
+using $v_{b(k)}\times s_k=-s_k\times v_{b(k)}$. (For a one-DoF body
+$s_k\times v_{b(k)}=s_k\times v_{p_k}$, but the derivation above does not need it
+and is valid for multi-DoF joints.)
+
+
+\begin{derivbox}{Line-by-line derivation of the acceleration derivatives}
+Fix a coordinate $k$ with parent state $(v_{p_k},a_{p_k})$ unaffected by $q_k$. For $i\in\operatorname{sub}(b(k))$ let $J$ be the
+coordinates $j$ on the path of $i$ whose body $b(j)$ is at or below $b(k)$, and write
+$y_j=v_{b(j)}=v_{p_k}+\Delta_j$ with $\Delta_j=\sum_{l\in J,\,l\preceq j}s_l\dot q_l$. Then
+$a_i-a_{p_k}=\sum_{j\in J}\bigl[s_j\ddot q_j+(y_j\times s_j)\dot q_j\bigr]$.
+
+\textbf{Step 1: what moves.} Under $q_k$, $s_j\mapsto s_k\times s_j$ and $\Delta_j\mapsto s_k\times\Delta_j$ (all its terms move rigidly),
+while $v_{p_k}$ does not.
+
+\textbf{Step 2: differentiate one term.}
+\begin{equation}
+  \frac{\partial}{\partial q_k}\bigl(y_j\times s_j\bigr)=(s_k\times\Delta_j)\times s_j+y_j\times(s_k\times s_j).
+\end{equation}
+
+\textbf{Step 3: apply the Jacobi identity} $s_k\times(y_j\times s_j)=(s_k\times y_j)\times s_j+y_j\times(s_k\times s_j)$ and
+$s_k\times y_j=s_k\times v_{p_k}+s_k\times\Delta_j$, solving for the last term:
+$y_j\times(s_k\times s_j)=s_k\times(y_j\times s_j)-(s_k\times v_{p_k})\times s_j-(s_k\times\Delta_j)\times s_j$.
+Insert it in Step~2; the two $(s_k\times\Delta_j)\times s_j$ terms cancel:
+\begin{equation}
+  \frac{\partial}{\partial q_k}\bigl(y_j\times s_j\bigr)=s_k\times(y_j\times s_j)-(s_k\times v_{p_k})\times s_j .
+\end{equation}
+
+\textbf{Step 4: sum over $j$.} Using $\partial(s_j\ddot q_j)=(s_k\times s_j)\ddot q_j$ and $\sum_js_j\dot q_j=v_i-v_{p_k}$,
+\begin{equation}
+  \frac{\partial a_i}{\partial q_k}=s_k\times\sum_j\bigl[s_j\ddot q_j+(y_j\times s_j)\dot q_j\bigr]-(s_k\times v_{p_k})\times\sum_js_j\dot q_j
+  =s_k\times(a_i-a_{p_k})-(s_k\times v_{p_k})\times(v_i-v_{p_k}),
+\end{equation}
+which is equation~\eqref{eq:guide-da-dq}.
+
+\textbf{Step 5: dependence on $\dot q_k$.} $\dot q_k$ enters $a_i$ in two ways: explicitly through the term $j=k$,
+$(y_k\times s_k)\dot q_k$, and through every $y_j$ with $b(j)$ at or below $b(k)$, since $\partial y_j/\partial\dot q_k=s_k$. The explicit
+term gives $v_{b(k)}\times s_k$ (the derivative of $(y_k\times s_k)\dot q_k$ at fixed $y_k$), and the implicit ones give
+$\sum_j(s_k\times s_j)\dot q_j=s_k\times(v_i-v_{p_k})$. With $v_{b(k)}\times s_k=-s_k\times v_{b(k)}$,
+\begin{equation}
+  \frac{\partial a_i}{\partial\dot q_k}=s_k\times\bigl(v_i-v_{p_k}-v_{b(k)}\bigr),
+\end{equation}
+which is equation~\eqref{eq:guide-da-dv}.
+\end{derivbox}
+
+\subsection{Step 3: derivative of the body force}
+
+For $i\in\operatorname{sub}(b(k))$, write the derivatives as the rigid Lie
+derivative plus a \emph{defect} that does not depend on $i$:
+\begin{align}
+  \frac{\partial v_i}{\partial q_k}&=s_k\times v_i+\delta v_k,
+  &\delta v_k&=-\,s_k\times v_{p_k};\\
+  \frac{\partial a_i}{\partial q_k}&=s_k\times a_i+c_{0,k}+\delta v_k\times v_i,
+  &c_{0,k}&=-\,s_k\times a_{p_k}-\delta v_k\times v_{p_k}.
+  \label{eq:guide-defects}
+\end{align}
+(The second follows from~\eqref{eq:guide-da-dq} by substituting $\delta v_k$;
+$c_{0,k}$ and $\delta v_k$ depend only on the coordinate $k$ and its parent's
+state --- this independence of $i$ is what makes the whole derivation cheap.)
+Now differentiate $f_i=I_ia_i+v_i\times^*(I_iv_i)-f^{\mathrm{ext}}_i$ with the
+product rule, using~\eqref{eq:guide-lie-derivatives} for $I_i$ and $f^{\mathrm{ext}}_i$
+and~\eqref{eq:guide-defects} for $v_i,a_i$. The terms that carry the rigid Lie
+derivative are
+\begin{equation}
+  s_k\times^*(I_ia_i)-I_i(s_k\times a_i)+I_i(s_k\times a_i)
+  \;=\;s_k\times^*(I_ia_i),
+\end{equation}
+and, by the second Jacobi identity in~\eqref{eq:guide-jacobi} with $h=I_iv_i$,
+\begin{equation}
+  (s_k\times v_i)\times^*(I_iv_i)+v_i\times^*\bigl(s_k\times^*(I_iv_i)\bigr)
+  =s_k\times^*\bigl(v_i\times^*(I_iv_i)\bigr),
+\end{equation}
+and $\partial f^{\mathrm{ext}}_i=s_k\times^*f^{\mathrm{ext}}_i$. So all rigid terms
+recombine into $s_k\times^*f_i$: Newton--Euler is \emph{equivariant} under rigid
+motions, and only the defects remain:
+\begin{equation}
+  \frac{\partial f_i}{\partial q_k}=s_k\times^*f_i+h_{i,k},
+  \qquad
+  h_{i,k}=I_i\bigl(c_{0,k}+\delta v_k\times v_i\bigr)
+        +\delta v_k\times^*(I_iv_i)+v_i\times^*(I_i\,\delta v_k).
+  \label{eq:guide-df-dq}
+\end{equation}
+Define the linear operator $B_i:x\mapsto x\times^*(I_iv_i)+v_i\times^*(I_ix)$ and
+$C_i=B_i-I_i\,(v_i\times)$. Since $I_i(\delta v_k\times v_i)=-I_i(v_i\times)\delta v_k$,
+\begin{equation}
+  h_{i,k}=I_ic_{0,k}+C_i\,\delta v_k .
+\end{equation}
+The velocity derivative has no rigid part (the defects are $\partial v_i=s_k$,
+$\partial a_i=s_k\times v_i-e_k$ with $e_k=s_k\times(v_{p_k}+v_{b(k)})$, from
+equation~\eqref{eq:guide-da-dv}), and expanding the same product rule gives
+\begin{equation}
+  \frac{\partial f_i}{\partial\dot q_k}
+  =I_i(s_k\times v_i-e_k)+s_k\times^*(I_iv_i)+v_i\times^*(I_is_k)
+  =C_i\,s_k-I_i\,e_k ,
+  \label{eq:guide-df-dv}
+\end{equation}
+because $I_i(s_k\times v_i)=-I_i(v_i\times)s_k$. The matrices $I_i$ and $C_i$ are
+per-\emph{body}; $c_{0,k},\delta v_k,e_k,s_k$ are per-\emph{coordinate}. The force
+derivative of every (body, coordinate) pair is therefore a bilinear expression in
+one precomputed matrix and one precomputed vector.
+
+
+\begin{derivbox}{Full product-rule expansion of $\partial f_i/\partial q_k$}
+\textbf{Step 1: list the terms.} Differentiate $f_i=I_ia_i+v_i\times^*(I_iv_i)-f^{\mathrm{ext}}_i$:
+\begin{equation}
+  \partial f_i=(\partial I_i)a_i+I_i\,\partial a_i+(\partial v_i)\times^*(I_iv_i)+v_i\times^*\bigl((\partial I_i)v_i+I_i\,\partial v_i\bigr)-\partial f^{\mathrm{ext}}_i .
+\end{equation}
+
+\textbf{Step 2: insert the rigid parts and the defects.} With $\partial I_i=s_k\times^*I_i-I_i(s_k\times)$,
+$\partial f^{\mathrm{ext}}_i=s_k\times^*f^{\mathrm{ext}}_i$, $\partial v_i=s_k\times v_i+\delta v_k$, $\partial a_i=s_k\times a_i+c_{0,k}+\delta v_k\times v_i$:
+\begin{align}
+  (\partial I_i)a_i&=s_k\times^*(I_ia_i)-I_i(s_k\times a_i),\\
+  I_i\,\partial a_i&=I_i(s_k\times a_i)+I_ic_{0,k}+I_i(\delta v_k\times v_i),\\
+  (\partial v_i)\times^*(I_iv_i)&=(s_k\times v_i)\times^*(I_iv_i)+\delta v_k\times^*(I_iv_i),\\
+  v_i\times^*(\partial I_iv_i)&=v_i\times^*\bigl(s_k\times^*(I_iv_i)\bigr)-v_i\times^*\bigl(I_i(s_k\times v_i)\bigr),\\
+  v_i\times^*(I_i\,\partial v_i)&=v_i\times^*\bigl(I_i(s_k\times v_i)\bigr)+v_i\times^*(I_i\delta v_k).
+\end{align}
+
+\textbf{Step 3: cancel.} The terms $-I_i(s_k\times a_i)$ and $+I_i(s_k\times a_i)$ cancel, and so do
+$-v_i\times^*(I_i(s_k\times v_i))$ and $+v_i\times^*(I_i(s_k\times v_i))$. The remaining rigid terms are
+$s_k\times^*(I_ia_i)+(s_k\times v_i)\times^*(I_iv_i)+v_i\times^*(s_k\times^*(I_iv_i))-s_k\times^*f^{\mathrm{ext}}_i$; by the second Jacobi identity the
+last two of the inertial ones sum to $s_k\times^*(v_i\times^*(I_iv_i))$ (Step~3 of the main derivation), so together with the first and the external
+term they form $s_k\times^*f_i$.
+
+\textbf{Step 4: the defects.} What is left, $I_ic_{0,k}+I_i(\delta v_k\times v_i)+\delta v_k\times^*(I_iv_i)+v_i\times^*(I_i\delta v_k)$, is $h_{i,k}$ of
+equation~\eqref{eq:guide-df-dq}. Since $I_i(\delta v_k\times v_i)=-I_i(v_i\times\delta v_k)\,$ and
+$\delta v_k\times^*(I_iv_i)+v_i\times^*(I_i\delta v_k)=B_i\delta v_k$, one gets $h_{i,k}=I_ic_{0,k}+(B_i-I_i(v_i\times))\delta v_k=I_ic_{0,k}+C_i\delta v_k$.
+\end{derivbox}
+
+\subsection{Step 4: the cancellation and the entries}
+
+Let $k\preceq j$ (coordinate $k$ at or above $j$). Then every body of
+$\operatorname{sub}(b(j))$ is in $\operatorname{sub}(b(k))$ and $s_j$ itself moves
+($\partial s_j/\partial q_k=s_k\times s_j$):
+\begin{equation}
+  \frac{\partial\tau_j}{\partial q_k}
+  =(s_k\times s_j)\cdot F_j+s_j\cdot\sum_{i\in\operatorname{sub}(b(j))}
+     \bigl(s_k\times^*f_i+h_{i,k}\bigr)
+  =\underbrace{(s_k\times s_j)\cdot F_j+s_j\cdot(s_k\times^*F_j)}_{=\,0}
+   +s_j\cdot H_{j,k},
+\end{equation}
+where the underbraced terms cancel exactly by the duality
+$(x\times y)\cdot F=-y\cdot(x\times^*F)$ of equation~\eqref{eq:cross-duality}
+(with $x=s_k$, $y=s_j$), and
+$H_{j,k}=\sum_{i\in\operatorname{sub}(b(j))}h_{i,k}$. Because $h_{i,k}$ is linear in
+the per-body matrices, the subtree sum is a sum of \emph{matrices}: with the
+\emph{composite} matrices $I^c_j=\sum_{i\in\operatorname{sub}(b(j))}I_i$ and
+$C^c_j=\sum_{i\in\operatorname{sub}(b(j))}C_i$,
+\begin{equation}
+  \boxed{\;
+  \frac{\partial\tau_j}{\partial q_k}=F^{I}_j\cdot c_{0,k}+G_j\cdot\delta v_k,
+  \qquad
+  \frac{\partial\tau_j}{\partial v_k}=G_j\cdot s_k-F^{I}_j\cdot e_k,
+  \qquad k\preceq j,\;}
+  \label{eq:guide-rnea-derivative-entry}
+\end{equation}
+with $F^{I}_j=I^c_js_j$ and $G_j=(C^c_j)\transpose s_j$ (two $6\times6$
+matrix--vector products per \emph{coordinate} $j$, shared by all $k\preceq j$, then
+$4$ six-term dot products per entry pair). Note that this is exactly where the
+symmetric $I^c$ and the non-symmetric $C^c$ enter: $s_j\transpose I^c c_{0}=
+(I^cs_j)\cdot c_0$ but $s_j\transpose C^c\delta v=((C^c)\transpose s_j)\cdot\delta v$.
+The stored matrix is $(C^c)\transpose$ so that the product above is a plain
+matrix--vector multiply.
+
+\paragraph{Coordinates below.}
+For $k\succ j$ ($b(k)$ a strict descendant of $b(j)$), $s_j$ does not depend on
+$q_k$, and only $\operatorname{sub}(b(k))$ changes:
+\begin{equation}
+  \frac{\partial\tau_j}{\partial q_k}=s_j\cdot\bigl(I^c_{b(k)}c_{0,k}+C^c_{b(k)}\delta v_k
+     +s_k\times^*F_{b(k)}\bigr),
+  \qquad
+  \frac{\partial\tau_j}{\partial v_k}=s_j\cdot\bigl(C^c_{b(k)}s_k-I^c_{b(k)}e_k\bigr).
+  \label{eq:guide-rnea-derivative-below}
+\end{equation}
+The two vectors in parentheses depend only on $k$ (two matrix--vector products each,
+plus one cross product), and are dotted with $s_j$ for every ancestor $j$ of $b(k)$: one
+six-term dot product per entry. There is no rigid cancellation here, so the
+$s_k\times^*F_{b(k)}$ term survives, which is why the subtree \emph{force} sum
+$F_{b(k)}$ is also accumulated in the backward pass.
+
+\paragraph{External forces.}
+Assumption (ii) puts them inside $f_i$ and therefore inside $F_j$: they add nothing to
+the coefficients except through $s_k\times^*F_{b(k)}$ (the ``below'' case). They
+require no separate treatment.
+
+\paragraph{Structural zeros and sparsity.}
+$\partial\tau_j/\partial q_k=0$ unless $b(k)$ and $b(j)$ lie on a common root
+path (the two cases above); in a branched robot most of the matrix is exactly zero.
+Measured on the bundled robots the structurally nonzero fraction is $25\%$ (fixed-base
+quadrupeds), $27\%$ (fixed-base G1 and Talos), $43$--$67\%$ with a floating base (the
+base is an ancestor of every body), and $\approx100\%$ for a serial chain such as the
+Panda arm. This fraction also bounds the arithmetic saved in the chain rule below.
+Only those entries are written; the public wrapper zero-fills the rest (the
+output contract is a dense matrix), while the fused ABA path skips the fill because
+its chain rule reads structural entries only.
+
+
+\begin{derivbox}{The two cases of Step 4, explicitly}
+Write $\tau_j=s_j\cdot F_j$ with $F_j=\sum_{i\in\operatorname{sub}(b(j))}f_i$ and differentiate with respect to $q_k$.
+
+\textbf{Case $k\preceq j$ ($b(k)$ an ancestor of or equal to $b(j)$).}
+\begin{enumerate}[leftmargin=2em]
+  \item Every $i\in\operatorname{sub}(b(j))$ lies in $\operatorname{sub}(b(k))$, so $\partial f_i=s_k\times^*f_i+h_{i,k}$ for all of them,
+  and $s_j$ itself moves: $\partial s_j=s_k\times s_j$.
+  \item $\partial\tau_j=(s_k\times s_j)\cdot F_j+s_j\cdot(s_k\times^*F_j)+s_j\cdot H_{j,k}$ with $H_{j,k}=\sum_ih_{i,k}$.
+  \item The duality $(x\times y)\cdot F=-y\cdot(x\times^*F)$ with $x=s_k$, $y=s_j$ gives $(s_k\times s_j)\cdot F_j=-s_j\cdot(s_k\times^*F_j)$,
+  so the first two terms cancel \emph{exactly, symbolically}, not merely numerically.
+  \item Sum $h_{i,k}=I_ic_{0,k}+C_i\delta v_k$ over the subtree: $H_{j,k}=I^c_jc_{0,k}+C^c_j\delta v_k$, hence
+  $\partial\tau_j/\partial q_k=s_j\cdot(I^c_jc_{0,k})+s_j\cdot(C^c_j\delta v_k)=(I^c_js_j)\cdot c_{0,k}+((C^c_j)\transpose s_j)\cdot\delta v_k$,
+  using symmetry of $I^c_j$. For $\partial/\partial v_k$ the same steps with equation~\eqref{eq:guide-df-dv} give
+  $((C^c_j)\transpose s_j)\cdot s_k-(I^c_js_j)\cdot e_k$.
+\end{enumerate}
+
+\textbf{Case $k\succ j$ ($b(k)$ a strict descendant of $b(j)$).}
+\begin{enumerate}[leftmargin=2em]
+  \item $s_j$ does not depend on $q_k$ (it lies above the perturbed joint), so $\partial\tau_j=s_j\cdot\partial F_j$.
+  \item In $F_j$ only the bodies of $\operatorname{sub}(b(k))$ change: $\partial F_j=\sum_{i\in\operatorname{sub}(b(k))}(s_k\times^*f_i+h_{i,k})
+  =s_k\times^*F_{b(k)}+H_{b(k),k}$.
+  \item There is no partner term $(s_k\times s_j)\cdot F_j$ to cancel it, so the $s_k\times^*F_{b(k)}$ term survives, giving
+  equation~\eqref{eq:guide-rnea-derivative-below}.
+\end{enumerate}
+\end{derivbox}
+
+\subsection{The algorithm}
+
+Two sweeps, both in the world frame and both after the ordinary velocity and
+acceleration recursions:
+
+\begin{enumerate}[leftmargin=2em]
+  \item \textbf{Forward} (parents before children): rotate $v_i,a_i,f_i$ to the world,
+    build $I_i$ (the same congruence transform ABA uses) and $C_i^{\mathsf T}$
+    column by column, and for each own coordinate $k$ compute
+    $\delta v_k,\;c_{0,k},\;e_k$ from the parent's world state.
+  \item \textbf{Backward} (children before parents): for each body, using the
+    \emph{already summed} composites of its subtree, form $F^I_j,G_j$ for its own
+    coordinates and write the entries~\eqref{eq:guide-rnea-derivative-entry}
+    for the ancestor-or-self coordinate list, then the
+    entries~\eqref{eq:guide-rnea-derivative-below} for its own $k$ against the
+    parent's ancestor list; finally add $I_i$, $C_i^{\mathsf T}$ and $f_i$ into the
+    parent.
+\end{enumerate}
+The work is $O(N_b)$ for the sweeps plus one six-term dot product per structural
+nonzero of $\partial\tau/\partial q$ and $\partial\tau/\partial v$ (four for the
+``at or above'' entries, two for the ``below'' entries). Composite \emph{matrices}
+replace what a naive implementation does per (body, coordinate) pair:
+differentiating each $f_i$ for each $k$ costs $O(N_b\,n_v)$ six-vector
+operations before projection, and would also pay the cancelling
+$s_k\times^*F_j$ terms numerically (a catastrophic cancellation of large
+terms) instead of removing them symbolically, as done here.
+
+
+\begin{workedexample}{RNEA derivatives of the planar arm}
+Configuration $q=(0,\pi/2)$, velocity $v=(1,1)$, acceleration $a=(0,0)$, gravity as before.
+Everything is in world axes at the world origin.
+
+\textbf{Motion.} $s_1=(0,0,1;\,0,0,0)$, $s_2=(0,0,1;\,0,-1,0)$. The velocities are
+$v_1=s_1\dot q_1=(0,0,1;\,0,0,0)$ and $v_2=v_1+s_2\dot q_2=(0,0,2;\,0,-1,0)$. With $a_0=(0;\,0,9.81,0)$ and
+$\dot s_2=v_2\times s_2=(0;\,1,0,0)$: $a_1=a_0=(0;\,0,9.81,0)$ and $a_2=a_1+\dot s_2\dot q_2=(0;\,1,9.81,0)$.
+
+\textbf{Defects per coordinate.} For $k=1$ (parent is the universe: $v_{p_1}=0$, $a_{p_1}=a_0$):
+$\delta v_1=-s_1\times0=0$, $c_{0,1}=-s_1\times a_0=(0;\,9.81,0,0)$, $e_1=s_1\times(0+v_1)=0$. For $k=2$ (parent body~1):
+$\delta v_2=-s_2\times v_1=(0;\,1,0,0)$, $c_{0,2}=-s_2\times a_1-\delta v_2\times v_1=(0;\,9.81,1,0)$, and
+$e_2=s_2\times(v_1+v_2)=(0;\,-2,0,0)$.
+
+\textbf{An ``at or above'' entry $(j=k=1)$.} $I^c_1s_1=(0,0,\tfrac53;\,-\tfrac12,\tfrac32,0)$ (as in the mass-matrix example),
+so
+\begin{equation}
+  \frac{\partial\tau_1}{\partial q_1}=(I^c_1s_1)\cdot c_{0,1}+G_1\cdot\delta v_1=-\tfrac12\cdot9.81+0=-4.905 .
+\end{equation}
+For the velocity derivative, $G_1\cdot s_1=s_1\transpose C^c_1s_1=(C^c_1)_{zz}=-1$ and $e_1=0$, so $\partial\tau_1/\partial v_1=-1$.
+
+\textbf{A ``below'' entry $(j=1,\ k=2)$.} With $I^c_2c_{0,2}$ having $z$-component $\tfrac{-1}{2}\cdot9.81+1=-3.905$,
+$C^c_2\delta v_2=0$, and $s_2\times^*F_2$ having $z$-component $-1$ (with $F_2=(0,0,8.31;\,-1,7.81,0)$),
+\begin{equation}
+  \frac{\partial\tau_1}{\partial q_2}=s_1\cdot\bigl(I^c_2c_{0,2}+C^c_2\delta v_2+s_2\times^*F_2\bigr)=-3.905+0-1=-4.905 .
+\end{equation}
+
+\textbf{All entries.}
+\begin{equation}
+  \frac{\partial\tau}{\partial q}=\begin{bmatrix}-4.905&-4.905\\-4.905&-4.905\end{bmatrix},\qquad
+  \frac{\partial\tau}{\partial v}=\begin{bmatrix}-1&-2\\1&0\end{bmatrix}.
+\end{equation}
+\textbf{Checks.} (i) Central finite differences of RNEA on the manifold agree to $10^{-9}$. (ii) The gravity torques of the arm are
+$G_1=\tfrac32g\cos q_1+\tfrac12g\cos(q_1+q_2)$ and $G_2=\tfrac12g\cos(q_1+q_2)$, whose derivatives at $q=(0,\pi/2)$ are
+all $-\tfrac12g=-4.905$; the Coriolis torques of a planar two-link arm are
+$h_1=-c\,(2\dot q_1\dot q_2+\dot q_2^2)$, $h_2=c\,\dot q_1^2$ with $c=m_2\ell_1c_2\sin q_2=\tfrac12$,
+which are independent of $q$ at $q_2=\pi/2$ to first order (their $q$-derivatives contain $\cos q_2=0$) and give
+$\partial h/\partial\dot q=\bigl[\begin{smallmatrix}-1&-2\\1&0\end{smallmatrix}\bigr]$ at $\dot q=(1,1)$. \checkmark
+\end{workedexample}

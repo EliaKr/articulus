@@ -1,0 +1,90 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{xr-hyper}
+\input{common/preamble.tex}
+\externaldocument[math:]{articulus_math}
+\hypersetup{
+  pdftitle={Articulus: Implementation Guide},
+  pdfauthor={Konstantinos Chatzilygeroudis}
+}
+
+\title{\textbf{Articulus: Implementation Guide}}
+\author{Konstantinos Chatzilygeroudis}
+\date{\today}
+
+\begin{document}
+
+\begin{titlepage}
+  \centering
+  \vspace*{12mm}
+  \includegraphics[width=0.92\textwidth]{assets/articulus_logo.pdf}\par
+  \vspace{18mm}
+  {\Huge\bfseries Implementation Guide\par}
+  \vspace{5mm}
+  {\Large Architecture, backends, verification, and performance\par}
+  \vfill
+  \includegraphics[height=22mm]{assets/articulus_logo_small.pdf}\par
+  \vspace{8mm}
+  {\large Konstantinos Chatzilygeroudis\par}
+  \vspace{3mm}
+  {\large\today\par}
+\end{titlepage}
+\tableofcontents
+\clearpage
+
+\part{Architecture}
+\label{part:architecture}
+\input{implementation/01_scope.tex}
+\input{implementation/02_layers.tex}
+\input{implementation/03_equations_to_code.tex}
+
+\part{Data}
+\label{part:data}
+\input{implementation/04_model.tex}
+\input{implementation/05_workspaces.tex}
+
+\part{Backends}
+\label{part:backends}
+\input{implementation/06_shared_core.tex}
+\input{implementation/07_scalar.tex}
+\input{implementation/08_simd.tex}
+\input{implementation/09_cuda.tex}
+
+\part{Algorithm by algorithm}
+\label{part:algorithms}
+\input{implementation/10_configuration.tex}
+\input{implementation/11_kinematics.tex}
+\input{implementation/12_jacobians.tex}
+\input{implementation/13_center_of_mass.tex}
+\input{implementation/14_rnea.tex}
+\input{implementation/15_aba.tex}
+\input{implementation/16_crba.tex}
+\input{implementation/17_inverse_mass_matrix.tex}
+\input{implementation/18_derivatives.tex}
+\input{implementation/19_mass_products.tex}
+\input{implementation/20_mimic.tex}
+
+\part{Bindings}
+\label{part:bindings}
+\input{implementation/21_bindings.tex}
+
+\part{Quality}
+\label{part:quality}
+\input{implementation/22_numerical.tex}
+\input{implementation/23_verification.tex}
+\input{implementation/24_performance.tex}
+
+\part{Extending Articulus}
+\label{part:extending}
+\input{implementation/25_extending.tex}
+\input{implementation/26_review.tex}
+\input{implementation/27_philosophy.tex}
+
+\clearpage
+\phantomsection
+\addcontentsline{toc}{section}{References}
+\printbibliography[heading=bibintoc,title={References: scientific literature},notkeyword=software]
+
+\printbibliography[heading=bibintoc,title={References: software and code},keyword=software]
+
+\end{document}

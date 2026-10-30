@@ -30,7 +30,7 @@
  * frame origin. Motion transforms map the other way,
  * @f${}^{C}V={}^{C}X_P\,{}^{P}V@f$.
  *
- * @guide{Sections "Forward kinematics" and "Spatial vector algebra"}
+ * @guide{math,Sections "Forward kinematics" and "Spatial vector algebra"}
  */
 // clang-format on
 

@@ -1,3 +1,13 @@
+#include <articulus/algorithm/simd/aba_derivatives.hpp>
+#include <articulus/algorithm/simd/aba_jvp.hpp>
+#include <articulus/algorithm/simd/aba_vjp.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matvec.hpp>
+#include <articulus/algorithm/simd/mass_matvec.hpp>
+#include <articulus/algorithm/simd/mass_matvec_vjp.hpp>
+#include <articulus/algorithm/simd/rnea_derivatives.hpp>
+#include <articulus/algorithm/simd/rnea_jvp.hpp>
+#include <articulus/algorithm/simd/rnea_vjp.hpp>
 #include <articulus/simd.hpp>
 
 // Replaces the global allocation functions for this executable; keep this the
@@ -262,6 +272,84 @@ namespace articulus_test::simd_allocations
             + std::to_string(batch.workspace().thread_count()) + " worker thread(s)");
     }
 
+    // The inverse mass matrix, the derivatives and the products. Their scratch is allocated by the
+    // first call that needs it, so one warm-up round runs before the probes.
+    template <class T> void check_derivative_calls_do_not_allocate(int threads, int batch_size)
+    {
+        constexpr int width = articulus::simd::native_width_v<T>;
+        const articulus::Model<T> model = make_mixed_joint_model<T>();
+        articulus::simd::Workspace<T, width> workspace(model, batch_size, threads);
+
+        const std::size_t robots = static_cast<std::size_t>(batch_size);
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        const std::size_t flat = nv * robots;
+        std::vector<T> q(static_cast<std::size_t>(model.nq()) * robots);
+        std::vector<T> v(flat), a(flat), tau(flat), x(flat), dq(flat);
+        std::vector<T> out0(flat), out1(flat), out2(flat), out3(flat);
+        std::vector<T> matrix0(nv * flat), matrix1(nv * flat), matrix2(nv * flat);
+        std::mt19937_64 generator(17);
+        articulus::simd::Batch<T, width> batch(model, batch_size, threads);
+        articulus::simd::random_configuration(model, batch, generator, q.data());
+        for (std::size_t i = 0; i < flat; ++i) {
+            v[i] = T(0.05) * T(int(i % 5) - 2);
+            a[i] = T(0.03) * T(int(i % 3) - 1);
+            tau[i] = T(0.02) * T(int(i % 7) - 3);
+            x[i] = T(0.01) * T(int(i % 4) + 1);
+            dq[i] = T(0.04) * T(int(i % 3) - 1);
+        }
+
+        allocation::Report report;
+        const auto check = [&](const char* name, auto&& call) {
+            call();
+            report.check(name, call);
+        };
+        for (int iteration = 0; iteration < 2; ++iteration) {
+            check("inverse_mass_matrix", [&] {
+                articulus::simd::inverse_mass_matrix(model, workspace, q.data(), matrix0.data());
+            });
+            check("rnea_derivatives", [&] {
+                articulus::simd::rnea_derivatives(
+                    model, workspace, q.data(), v.data(), a.data(), matrix0.data(), matrix1.data());
+            });
+            check("aba_derivatives", [&] {
+                articulus::simd::aba_derivatives(model, workspace, q.data(), v.data(), tau.data(),
+                    matrix0.data(), matrix1.data(), matrix2.data(), out0.data());
+            });
+            check("rnea_jvp", [&] {
+                articulus::simd::rnea_jvp(model, workspace, q.data(), v.data(), a.data(), dq.data(),
+                    x.data(), x.data(), out0.data(), out1.data());
+            });
+            check("aba_jvp", [&] {
+                articulus::simd::aba_jvp(model, workspace, q.data(), v.data(), tau.data(),
+                    dq.data(), x.data(), x.data(), out0.data(), out1.data());
+            });
+            check("mass_matvec", [&] {
+                articulus::simd::mass_matvec(model, workspace, q.data(), x.data(), out0.data());
+            });
+            check("inverse_mass_matvec", [&] {
+                articulus::simd::inverse_mass_matvec(
+                    model, workspace, q.data(), x.data(), out0.data());
+            });
+            check("rnea_vjp", [&] {
+                articulus::simd::rnea_vjp(model, workspace, q.data(), v.data(), a.data(), x.data(),
+                    out0.data(), out1.data(), out2.data(), out3.data());
+            });
+            check("aba_vjp", [&] {
+                articulus::simd::aba_vjp(model, workspace, q.data(), v.data(), tau.data(), x.data(),
+                    out0.data(), out1.data(), out2.data(), out3.data());
+            });
+            check("mass_matvec_vjp", [&] {
+                articulus::simd::mass_matvec_vjp(model, workspace, q.data(), x.data(), dq.data(),
+                    out0.data(), out1.data(), out2.data());
+            });
+            check("inverse_mass_matvec_vjp", [&] {
+                articulus::simd::inverse_mass_matvec_vjp(model, workspace, q.data(), x.data(),
+                    dq.data(), out0.data(), out1.data(), out2.data());
+            });
+        }
+        report.require_none("SIMD derivative and product calls");
+    }
+
     template <class T> void check_thread_matrix()
     {
         constexpr int width = articulus::simd::native_width_v<T>;
@@ -272,6 +360,8 @@ namespace articulus_test::simd_allocations
         check_calls_do_not_allocate<T>(0, 16 * width + 3);
         // More threads requested than there are packs: the pool is capped.
         check_calls_do_not_allocate<T>(64, 2 * width + 1);
+        check_derivative_calls_do_not_allocate<T>(1, 4 * width + 1);
+        check_derivative_calls_do_not_allocate<T>(3, 4 * width + 1);
     }
 
     TestCases cases()

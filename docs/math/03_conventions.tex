@@ -1,0 +1,207 @@
+\section{Global conventions}
+\label{sec:conventions}
+
+\subsection{Vectors, matrices, and the cross-product matrix}
+
+Vectors are columns. For $x=(x_1,x_2,x_3)\transpose$, define the skew matrix
+\begin{equation}
+  \skewmat{x} =
+  \begin{bmatrix}
+    0 & -x_3 & x_2\\
+    x_3 & 0 & -x_1\\
+    -x_2 & x_1 & 0
+  \end{bmatrix}.
+\end{equation}
+It satisfies
+\begin{equation}
+  \skewmat{x}y = x\times y,
+  \qquad
+  \skewmat{x}\transpose=-\skewmat{x},
+  \qquad
+  \skewmat{x}^2=xx\transpose-\norm{x}^2 I.
+\end{equation}
+
+
+\subsection{Coordinate frames and pose direction}
+
+An Articulus $\SE(3)$ pose is named by its mapping direction. The pose
+$ {}^{P}\!T_C$ maps coordinates of a point in child frame $C$ into parent
+frame $P$:
+\begin{equation}
+  {}^{P}\!\mathbf{x}={}^{P}\!R_C\,{}^{C}\!\mathbf{x}
+    +{}^{P}\!\mathbf{t}_C.
+  \label{eq:pose-action}
+\end{equation}
+The rotation therefore maps child axes into parent axes, and the translation
+is the child origin expressed in parent coordinates. A rotation mapping parent
+components into child components is written
+$ {}^{C}\!R_P$, so
+$ {}^{C}\!\boldsymbol{\omega}={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega}$.
+Composition is ordinary function composition:
+\begin{equation}
+  (R_1,t_1)(R_2,t_2)
+  = (R_1R_2,\;R_1t_2+t_1).
+  \label{eq:se3-composition}
+\end{equation}
+
+If $ {}^{W}\!T_B$ is a body pose, its translation is the body origin in world
+coordinates.
+Rigid-body transformations in general are treated in~\cite{murray1994,lynch2017}.
+
+\subsection{Spatial ordering}
+
+Every six-vector uses angular components first and linear components second:
+\begin{equation}
+  \mathcal{V}=\twist{\omega}{v},
+  \qquad
+  \mathcal{F}=\twist{n}{f}.
+  \label{eq:spatial-order}
+\end{equation}
+Here $\omega$ is angular velocity, $v$ is linear velocity of the chosen
+origin, $n$ is torque/moment about that origin, and $f$ is force. The same
+ordering is used for acceleration and for Jacobian rows:
+\[
+  J = \begin{bmatrix}J_\omega\\J_v\end{bmatrix},
+  \quad \text{rows 0--2 angular, rows 3--5 linear.}
+\]
+This is the angular-first ordering of Featherstone's spatial
+vectors~\cite{featherstone2008}. Pinocchio~\cite{pinocchio} stores its spatial
+vectors linear-first, so exchanging six-vectors or Jacobians with it requires
+swapping the two blocks (the comparison tests do so).
+
+The scalar product between a force and a motion is power:
+\begin{equation}
+  \mathcal{F}\cdot\mathcal{V}=n\cdot\omega+f\cdot v.
+  \label{eq:power-pairing}
+\end{equation}
+This pairing explains the transpose operations in inverse dynamics.
+
+\subsection{Configuration, tangent, velocity, and acceleration layouts}
+
+The global configuration vector is the concatenation of joint configuration
+blocks and has length $n_q$. The global tangent, velocity, acceleration, and
+generalized-force vectors have length $n_v$. For body $i$, the model stores
+the starting offsets $q_i$ and $v_i$; fixed joints have no block and use an
+index of $-1$.
+
+The relevant joint layouts are:
+
+\begin{center}
+\begin{tabular}{@{}llll@{}}
+\toprule
+Joint & $q$ block & $v$ and $a$ block & $(n_q,n_v)$\\
+\midrule
+Fixed & empty & empty & $(0,0)$\\
+Revolute / hinge & scalar angle & angular scalar & $(1,1)$\\
+Continuous rotation & principal angle & angular scalar & $(1,1)$\\
+Prismatic / translation & scalar distance & linear scalar & $(1,1)$\\
+Translation $\R^3$ & $(x,y,z)$ & $(v_x,v_y,v_z)$ & $(3,3)$\\
+Screw & scalar angle & scalar rate & $(1,1)$\\
+Cylindrical & (angle, distance) & (angular, linear) & $(2,2)$\\
+$\SO(2)$ & principal angle & scalar angular rate & $(1,1)$\\
+$\SO(3)$ & $(w,x,y,z)$ & angular 3-vector & $(4,3)$\\
+$\SE(2)$ & $(\text{angle},x,y)$ & (angular, linear $x$, linear $y$) & $(3,3)$\\
+$\SE(3)$ & $(w,x,y,z,t_x,t_y,t_z)$ & (angular 3-vector, linear 3-vector) & $(7,6)$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The quaternion layout is scalar-first, $(w,x,y,z)$. A free-floating base is
+therefore the first physical body's seven configuration values, followed by
+the joint configuration values. Its tangent, velocity, and acceleration start
+with angular components and then linear components.
+
+
+\subsection{Two pictures of the conventions}
+
+\paragraph{A robot tree and its coordinate choices.}
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      >=Latex,
+      body/.style={circle,draw,minimum size=8mm,inner sep=0pt,fill=blue!5},
+      root/.style={circle,draw,minimum size=8mm,inner sep=0pt,fill=gray!12},
+      frame/.style={rectangle,draw,rounded corners=2pt,minimum width=19mm,
+                    minimum height=7mm,inner sep=2pt,fill=orange!12},
+      treeedge/.style={-,very thick,blue!70!black},
+      branch/.style={-,thick,gray!65},
+      frameedge/.style={-,thick,dashed,orange!80!black},
+      box/.style={rounded corners=3pt,draw,align=center,minimum width=47mm,
+                  minimum height=14mm,inner sep=4pt},
+      map/.style={->,very thick,blue!70!black},
+      every node/.style={font=\small}]
+    \node[align=center,font=\bfseries] at (-2.2,1.55)
+      {mechanical topology};
+    \node[root] (world) at (-4.0,0.75) {$0$};
+    \node[body] (base) at (-2.7,-0.05) {base};
+    \node[body] (link1) at (-1.7,-1.05) {$1$};
+    \node[body] (link2) at (-0.6,-2.05) {$2$};
+    \node[body] (branch) at (-0.35,-0.95) {$3$};
+    \node[frame] (tool) at (0.25,-3.15) {tool frame};
+    \draw[treeedge] (world)--(base);
+    \draw[treeedge] (base)--(link1);
+    \draw[treeedge] (link1)--(link2);
+    \draw[branch] (base)--(branch);
+    \draw[frameedge] (link2)--(tool);
+    \node[align=center,text width=43mm] at (-2.2,-3.55)
+      {\scriptsize $0$: universe/root; blue: support path;\\
+       gray: another branch; orange: frame, not body};
+
+    \node[align=center,font=\bfseries] at (3.45,1.55)
+      {two configuration descriptions};
+    \node[box,fill=gray!10] (maximal) at (3.45,0.70)
+      {maximal coordinates\\
+       \scriptsize independent body poses\\
+       $(p_1,R_1),(p_2,R_2),(p_3,R_3)$};
+    \node[box,fill=blue!8] (generalized) at (3.45,-2.00)
+      {generalized coordinates\\
+       \scriptsize independent joint values\\
+       $q=(q_{\mathrm{base}},q_1,q_2,\ldots)$\\
+       \scriptsize constraints by construction};
+    \draw[map] (generalized.north) --
+      node[right=5pt,align=center,fill=white,draw=blue!50!black,
+           rounded corners=1pt,inner sep=2pt]
+      {\small joint maps\\and FK}
+      (maximal.south);
+  \end{tikzpicture}
+  \caption{A robot model is a rooted body--joint tree. Maximal coordinates
+  assign a pose to every body and require explicit joint constraints;
+  generalized coordinates store only the independent joint state and derive
+  body poses through the joint maps and tree recursion.}
+  \label{fig:robot-tree-coordinates}
+\end{figure}
+
+\paragraph{Pose direction and frame origins.}
+
+\begin{figure}[H]
+  \centering
+    \begin{tikzpicture}[
+      >=Latex,
+      axis/.style={->,very thick},
+      translation/.style={->,dashed,gray!70!black},
+      pose/.style={->,thick,blue!70!black},
+      every node/.style={font=\small}]
+    \coordinate (P) at (0,0);
+    \coordinate (C) at (4.1,1.25);
+    \draw[axis,red] (P) -- ++(1.1,0) node[below] {$x_P$};
+    \draw[axis,green!55!black] (P) -- ++(0,1.1) node[left] {$y_P$};
+    \draw[axis,red] (C) -- ++(0.95,0.45) node[right] {$x_C$};
+    \draw[axis,green!55!black] (C) -- ++(-0.35,0.95) node[above] {$y_C$};
+    \fill (P) circle (2pt) node[below left=2pt] {$O_P$};
+    \fill (C) circle (2pt) node[below right=2pt] {$O_C$};
+    \draw[translation] (P) -- (C);
+    \draw[pose] (C) to[bend left=18]
+      node[midway,above=8pt]
+        {$ {}^{P}\!T_C=({}^{P}\!R_C,{}^{P}\!t_C)$} (P);
+    \node[gray!70!black,align=center] at (2.5,-0.38)
+      {$ {}^{P}\!t_C$ (in $P$)};
+    \node[align=center] at (2,-1.0)
+      {$ {}^{P}\!\mathbf{x}={}^{P}\!R_C\,{}^{C}\!\mathbf{x}+{}^{P}\!t_C$\\
+       child coordinates $\longrightarrow$ parent coordinates};
+  \end{tikzpicture}
+  \caption{Articulus pose direction. The translation is the child origin
+  expressed in the parent axes; it is not a displacement expressed in the
+  child axes.}
+  \label{fig:pose-direction}
+\end{figure}

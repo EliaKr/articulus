@@ -1,0 +1,189 @@
+\section{Differentiating geometric operations}
+\label{sec:se3-differentiation}
+
+The adjoint above and the right Jacobians of Section~\ref{sec:se3-derivation} are the only new
+closed-form math needed to differentiate every other pose operation: each rule below is a short
+combination of them, every incoming or outgoing quantity is a body tangent $\delta\tau,\bar\tau\in
+\mathbb R^6$ (or $\mathbb R^3$ for a point), and the quaternion--translation storage itself is
+never differentiated.
+
+\paragraph{Composition.} For $c=ab$, perturbing both arguments in their own body frames,
+$a'=a\Exp(\delta a)$, $b'=b\Exp(\delta b)$, gives $c'=c\Exp(\delta c)$ with
+\begin{equation}
+  \delta c=\operatorname{Ad}_{b^{-1}}\delta a+\delta b,
+  \label{eq:compose-jvp}
+\end{equation}
+since $c'=a\Exp(\delta a)b\Exp(\delta b)=ab\bigl(b^{-1}\Exp(\delta a)b\bigr)\Exp(\delta b)\approx
+c\Exp\bigl(\operatorname{Ad}_{b^{-1}}\delta a+\delta b\bigr)$, using $b^{-1}\Exp(\delta a)b=
+\Exp(\operatorname{Ad}_{b^{-1}}\delta a)$. Given a cotangent $\bar c$, the pairing
+$\langle\bar c,\delta c\rangle=\langle\bar a,\delta a\rangle+\langle\bar b,\delta b\rangle$ for
+every $\delta a,\delta b$ gives
+\begin{equation}
+  \bar a=\operatorname{Ad}_{b^{-1}}\!{}^{\mathsf T}\bar c,
+  \qquad
+  \bar b=\bar c.
+  \label{eq:compose-vjp}
+\end{equation}
+
+\paragraph{Inversion.} For $y=g^{-1}$, $g'=g\Exp(\delta\tau)$ gives $y'=(g')^{-1}=\Exp(-\delta\tau)
+g^{-1}=g^{-1}\bigl(g\Exp(-\delta\tau)g^{-1}\bigr)=y\Exp\bigl(-\operatorname{Ad}_g\delta\tau\bigr)$,
+so
+\begin{equation}
+  \delta y=-\operatorname{Ad}_g\delta\tau,
+  \qquad
+  \bar\tau=-\operatorname{Ad}_g\!{}^{\mathsf T}\bar y.
+  \label{eq:inverse-jvp-vjp}
+\end{equation}
+
+\paragraph{Point action.} For $y=gp=Rp+t$, a body perturbation $\delta\tau=\twist{\delta\omega}
+{\delta v}$ of $g$, and a perturbation $\delta p$ of the point,
+\begin{equation}
+  \delta y=R\bigl(\delta p+\delta v+\delta\omega\times p\bigr),
+  \label{eq:act-jvp}
+\end{equation}
+since $g'p'=R\Exp(\delta\omega)(p+\delta p)+t+R\delta v\approx Rp+t+R(\delta p+\delta v+\delta
+\omega\times p)$. With $h=R\transpose\bar y$,
+\begin{equation}
+  \bar v=h,
+  \qquad
+  \bar\omega=p\times h,
+  \qquad
+  \bar p=h,
+  \label{eq:act-vjp}
+\end{equation}
+using $\langle h,\delta\omega\times p\rangle=\langle p\times h,\delta\omega\rangle$.
+
+\paragraph{Pose residual.} Define $\log(P,Q)=\log(Q^{-1}P)$ (an overload of the one-pose $\log$
+above, taking two poses instead of one -- $\log(P)=\log(P,\mathrm{identity})$), the
+six-dimensional residual between two pose-valued outputs. Writing $E=Q^{-1}P=\Exp(r)$ and
+perturbing both poses in their own body frames, equations~\eqref{eq:compose-jvp}
+and~\eqref{eq:inverse-jvp-vjp} applied to $E=Q^{-1}P$ give $E$'s own body perturbation,
+\begin{equation}
+  \delta e=\delta p-\operatorname{Ad}_{E^{-1}}\delta q,
+  \qquad
+  \delta r=J_r^{\log}(E)\,\delta e,
+  \label{eq:log-jvp}
+\end{equation}
+the second step because $r=\log E$ (Section~\ref{sec:se3-derivation}). Given a residual cotangent
+$\bar r$,
+\begin{equation}
+  \bar e=J_r^{\log}(E)\!{}^{\mathsf T}\bar r,
+  \qquad
+  \bar p=\bar e,
+  \qquad
+  \bar q=-\operatorname{Ad}_{E^{-1}}\!{}^{\mathsf T}\bar e.
+  \label{eq:log-vjp}
+\end{equation}
+
+\paragraph{The Gram-Schmidt decoder.} A second pose decoder lets a network output nine
+unconstrained numbers $z=(a,b,t)$, $a,b,t\in\R^3$, instead of the six exponential coordinates
+above:
+\begin{equation}
+  r_1=\frac{a}{\norm a},
+  \qquad
+  c=b-(r_1\cdot b)r_1,
+  \qquad
+  r_2=\frac{c}{\norm c},
+  \qquad
+  r_3=r_1\times r_2,
+  \qquad
+  T(z)=\bigl([r_1\ r_2\ r_3],\,t\bigr).
+  \label{eq:gram-schmidt}
+\end{equation}
+By construction $[r_1\ r_2\ r_3]$ is orthonormal with determinant $1$, so $T(z)\in\SE(3)$ for
+every $z$ with $a\ne0$ and $c\ne0$; it degenerates when $a\approx0$ or when $a,b$ are nearly
+collinear (then $c\approx0$).
+
+\emph{JVP.} Differentiating equation~\eqref{eq:gram-schmidt} with $P_1=I-r_1r_1\transpose$,
+$P_2=I-r_2r_2\transpose$ the projectors onto the orthogonal complements of $r_1,r_2$:
+\begin{equation}
+  \delta r_1=\frac{P_1\delta a}{\norm a},
+  \qquad
+  \delta c=P_1\delta b-(r_1\cdot b)\delta r_1-(b\cdot\delta r_1)r_1,
+  \qquad
+  \delta r_2=\frac{P_2\delta c}{\norm c},
+  \qquad
+  \delta r_3=\delta r_1\times r_2+r_1\times\delta r_2.
+  \label{eq:gram-schmidt-jvp-columns}
+\end{equation}
+The decoded pose's body tangent $\delta\tau=(\delta\omega,\delta v)$ follows from $\delta v=
+R\transpose\delta t$ as before, and from $\delta\omega=\mathrm{vee}(R\transpose\delta R)$ with
+$R=[r_1\ r_2\ r_3]$, whose three components are the matrix entries $(R\transpose\delta
+R)_{32},(R\transpose\delta R)_{13},(R\transpose\delta R)_{21}$:
+\begin{equation}
+  \delta\omega=\bigl(r_3\cdot\delta r_2,\ r_1\cdot\delta r_3,\ r_2\cdot\delta r_1\bigr).
+  \label{eq:gram-schmidt-jvp}
+\end{equation}
+No derivative of the quaternion storage conversion is needed: equations~\eqref{eq:gram-schmidt-jvp-columns}
+and~\eqref{eq:gram-schmidt-jvp} work entirely with $r_1,r_2,r_3$ and never convert $R$ to a
+quaternion.
+
+\emph{VJP.} Given a cotangent $\bar\tau=(\bar\omega,\bar v)$, reverse each step of
+equations~\eqref{eq:gram-schmidt-jvp-columns}--\eqref{eq:gram-schmidt-jvp} in turn. The
+$\mathrm{vee}$ step (equation~\eqref{eq:gram-schmidt-jvp}) is linear in $(\delta r_1,\delta
+r_2,\delta r_3)$, so its adjoint reads the coefficients directly off the dot products:
+\begin{equation}
+  \bar t=R\bar v,
+  \qquad
+  \bar r_2^{\,(\omega)}=\bar\omega_1r_3,
+  \qquad
+  \bar r_3^{\,(\omega)}=\bar\omega_2r_1,
+  \qquad
+  \bar r_1^{\,(\omega)}=\bar\omega_3r_2.
+  \label{eq:gram-schmidt-vjp-vee}
+\end{equation}
+Reversing $\delta r_3=\delta r_1\times r_2+r_1\times\delta r_2$ against $\bar r_3^{\,(\omega)}$,
+using $a\cdot(b\times c)=b\cdot(c\times a)=c\cdot(a\times b)$, adds $r_2\times\bar
+r_3^{\,(\omega)}$ to $\bar r_1$ and $-r_1\times\bar r_3^{\,(\omega)}$ to $\bar r_2$; substituting
+$\bar r_3^{\,(\omega)}=\bar\omega_2r_1$ and $r_2\times r_1=-r_3$, $r_1\times r_1=0$ collapses this
+to
+\begin{equation}
+  \bar r_1=\bar\omega_3r_2-\bar\omega_2r_3,
+  \qquad
+  \bar r_2=\bar\omega_1r_3.
+  \label{eq:gram-schmidt-vjp-r12}
+\end{equation}
+Reversing $\delta r_2=P_2\delta c/\norm c$ ($P_2$ symmetric) gives $\bar c=P_2\bar r_2/\norm c$;
+since $r_2\cdot r_3=0$, the projection term vanishes exactly and $\bar c=\bar r_2/\norm c=
+\bar\omega_1r_3/\norm c$. Reversing $\delta c=P_1\delta b-(r_1\cdot b)\delta r_1-(b\cdot\delta
+r_1)r_1$ gives $\bar b=P_1\bar c$ and adds $-(r_1\cdot b)\bar c-(r_1\cdot\bar c)b$ to $\bar r_1$
+from equation~\eqref{eq:gram-schmidt-vjp-r12}. Finally, reversing $\delta r_1=P_1\delta a/\norm a$
+gives
+\begin{equation}
+  \bar a=\frac{P_1\bar r_1}{\norm a}.
+  \label{eq:gram-schmidt-vjp-final}
+\end{equation}
+Every step above is a projection, a scaling, or a cross product -- no $3\times3$ or $9\times6$
+Jacobian is ever built, matching the matrix-free discipline of the rest of this section.
+
+Every JVP/VJP pair above, including the adjoint transpose of equation~\eqref{eq:adjoint-transpose},
+must satisfy the adjoint identity $\langle\bar y,Jv\rangle=\langle J\transpose\bar y,v\rangle$.
+
+\paragraph{$\SO(3)$ and $\SE(2)$: the same derivatives, without two fresh derivations.}
+$\SO(3)$ and $\SE(2)$ have the identical family of functions above (the right Jacobian of
+$\Exp$ and of $\log$, the adjoint and its transpose, and the JVPs and VJPs of composition,
+inversion, and action), obtained by two different low-risk routes
+rather than by repeating the derivation twice more.
+
+$\SO(3)$'s are a direct simplification of $\SE(3)$'s with every translation term dropped: its
+right-Jacobian action is simply $J_r(\phi)\delta\phi$ (equation~\eqref{eq:so3-jacobian-definition}'s
+Jacobian applied directly, with no $Q_r$ correction, since there is no translation for a tangent
+perturbation to couple into), and its adjoint is simply $\mathrm{Ad}_R(\omega)=R\omega$ (no
+translation term in equation~\eqref{eq:adjoint} either).
+
+$\SE(2)$'s are computed by embedding the planar pose and tangent as the $z$-axis-rotation,
+zero-$z$-translation subgroup of $\SE(3)$ --- $(\theta,\rho)\mapsto\bigl(\Exp((0,0,\theta)),
+(\rho_x,\rho_y,0)\bigr)$ for the pose, and the analogous embedding for tangents --- and calling
+$\SE(3)$'s already-validated functions, rather than re-deriving $\SE(2)$'s own Jacobian
+coefficients from scratch. This is exact, not an approximation: for $\phi=(0,0,\theta)$ and
+$\rho=(\rho_x,\rho_y,0)$, $\SE(3)$'s own $J_l(\phi)\rho$ (equation~\eqref{eq:se3-exp}) works out,
+restricted to the $xy$ plane, to exactly
+\begin{equation}
+  J_l(\phi)\rho
+  =\bigl((1-C\theta^2)\rho_x-B\theta\rho_y,\ B\theta\rho_x+(1-C\theta^2)\rho_y,\ 0\bigr),
+  \label{eq:se2-embedding}
+\end{equation}
+with $B,C$ from equation~\eqref{eq:so3-jacobian}; using $B\theta=(1-\cos\theta)/\theta=b$ and
+$1-C\theta^2=\sin\theta/\theta=a$ (the identity $C\theta^2=1-a$ from the $J_l^{-1}$ derivation,
+Section~\ref{sec:so3-derivation}) turns the right-hand side into exactly $\SE(2)$'s own
+$V(\theta)\rho=(a\rho_x-b\rho_y,\ b\rho_x+a\rho_y)$ from the $\SE(2)$ subsection above.

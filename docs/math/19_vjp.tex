@@ -1,0 +1,132 @@
+\section{Reverse-mode derivatives: VJP}
+\label{sec:guide-vjp}
+
+\begin{ataglance}
+\textbf{Goal.} Given one cotangent $\bar\tau$ on RNEA's output (or $\bar a$ on ABA's), compute
+$(\bar q,\bar v,\bar a)$ or $(\bar\tau,\bar q,\bar v)$ directly, in $O(N_b)$, without ever
+assembling $\partial\tau/\partial q$, $\partial\tau/\partial v$, $M$, or $M^{-1}$.
+
+\textbf{Picture.} The reverse-mode companion to Section~\ref{sec:guide-jvp}. Where a JVP
+carries a tangent companion forward alongside each primal quantity, a VJP carries a
+\emph{cotangent} companion backward through the same recursion, one pass at a time, with
+every step the exact transpose of the primal step it reverses
+(Section~\ref{sec:guide-jvp}'s own identities~\eqref{eq:guide-jvp-identities}).
+
+\textbf{When to prefer it.} Exactly Section~\ref{sec:guide-jvp}'s JVP trade-off, mirrored: a
+VJP is the natural primitive when a scalar (or few-dimensional) quantity downstream of RNEA/ABA
+is being differentiated with respect to many inputs at once -- backpropagation's usual
+regime -- while a JVP suits many inputs feeding one scalar forward. Past a handful of
+cotangent directions per $(q,v,\cdot)$, the dense Jacobian amortizes better.
+\end{ataglance}
+
+\subsection{RNEA-VJP}
+
+Every primal pass RNEA runs (equations~\eqref{eq:velocity-recursion}--\eqref{eq:acceleration-recursion},
+\eqref{eq:rnea-body-force}--\eqref{eq:rnea-force-accumulation}) is, for the purposes of reversal,
+either a \emph{broadcast} (root~$\to$~leaves: a child reads its parent's value, e.g.\
+${}^iV_i$ reads ${}^{p(i)}V_{p(i)}$) or a \emph{reduction} (leaves~$\to$~root: a parent
+accumulates from its children, e.g.\ $f_{p(i)}\mathrel{+}={}^iX_{p(i)}\transpose f_i$). A
+pass's reverse runs in the \emph{opposite} order of the pass it reverses, so that every body's
+own cotangent is fully accumulated -- from whichever side feeds it -- before it is read or
+propagated further: the force-propagation reduction (leaves~$\to$~root) reverses to a
+broadcast (root~$\to$~leaves), while the velocity and acceleration broadcasts (root~$\to$~leaves)
+each reverse to a reduction (leaves~$\to$~root).
+
+Write a bar for the cotangent of the same-named primal quantity. By the motion/force duality
+of equation~\eqref{eq:cross-duality}, a $\mathrm{Motion}$ primal quantity's cotangent is
+$\mathrm{Force}$-typed and vice versa: $\bar{}^iV_i,\bar{}^iA_i$ are force-typed, $\bar f_i$ is
+motion-typed. The reverse recursion, seeded by $\bar\tau$:
+\begin{align}
+  \bar f_i &\mathrel{+}= S_i\,\bar\tau_i, \qquad\text{(own seed, every body)}\\
+  \bar f_i &\mathrel{+}= {}^iX_{p(i)}\,\bar f_{p(i)}, \qquad
+    \bar q_i\mathrel{+}=-S_i\transpose\bigl(w_i\times^*f_i\bigr),\quad
+    w_i:={}^iX_{p(i)}\,\bar f_{p(i)},
+  \label{eq:guide-vjp-force}\\
+  \bar{}^iA_i &\mathrel{+}= I_i\,\bar f_i, \qquad
+    \bar{}^iV_i \mathrel{+}= -\bigl(\bar f_i\times^*(I_i\,{}^iV_i)\bigr) - I_i\bigl({}^iV_i\times\bar f_i\bigr),
+  \label{eq:guide-vjp-bias}\\
+  \bar a_i &\mathrel{+}= S_i\transpose\bar{}^iA_i, \qquad
+    \bar{}^{p(i)}A_{p(i)} \mathrel{+}= {}^iX_{p(i)}\transpose\bar{}^iA_i, \qquad
+    \bar q_i\mathrel{+}=-S_i\transpose\bigl(w'_i\times^*\bar{}^iA_i\bigr),\quad
+    w'_i:={}^iX_{p(i)}\,{}^{p(i)}A_{p(i)},
+  \label{eq:guide-vjp-acceleration}\\
+  \bar{}^iV_i &\mathrel{+}= {}^iV_{J_i}\times^*\bar{}^iA_i, \qquad
+    \bar v_i\mathrel{+}=-S_i\transpose\bigl({}^iV_i\times^*\bar{}^iA_i\bigr),
+  \label{eq:guide-vjp-c}\\
+  \bar v_i &\mathrel{+}= S_i\transpose\bar{}^iV_i, \qquad
+    \bar{}^{p(i)}V_{p(i)} \mathrel{+}= {}^iX_{p(i)}\transpose\bar{}^iV_i, \qquad
+    \bar q_i\mathrel{+}=-S_i\transpose\bigl(w''_i\times^*\bar{}^iV_i\bigr),\quad
+    w''_i:={}^iX_{p(i)}\,{}^{p(i)}V_{p(i)}.
+  \label{eq:guide-vjp-velocity}
+\end{align}
+Equations~\eqref{eq:guide-vjp-force}, \eqref{eq:guide-vjp-acceleration} and
+\eqref{eq:guide-vjp-velocity} run root~$\to$~leaves, leaves~$\to$~root and leaves~$\to$~root
+respectively (the reduction/broadcast argument above), with equation~\eqref{eq:guide-vjp-bias}
+local to each body (no traversal order) and equation~\eqref{eq:guide-vjp-c} folded into the
+same pass as equation~\eqref{eq:guide-vjp-acceleration} (it is seeded by the same $\bar{}^iA_i$,
+already final at that point in a leaves~$\to$~root sweep). $\bar f_i$ must be fully
+accumulated -- own seed plus equation~\eqref{eq:guide-vjp-force}'s broadcast from the parent --
+before \eqref{eq:guide-vjp-bias} reads it, which the root~$\to$~leaves order guarantees.
+
+\begin{derivbox}{Deriving the three correction terms from one identity}
+Every $\bar q_i$ correction above has the same shape: given a primal edge
+$y={}^iX_{p(i)}m$ (motion-type, as in equation~\eqref{eq:guide-jvp-identities}'s first form) or
+$y=({}^iX_{p(i)})\transpose f$ (force-type, its second form), and the output cotangent $\bar y$
+already pushed to the child's own frame as $w:={}^iX_{p(i)}m$ or $w:={}^iX_{p(i)}\bar y$
+(motion-type either way, since $\bar y$ is force-type when $y$ is motion-type and vice versa),
+the configuration cotangent contributed by \emph{this edge alone} is
+\begin{equation}
+  \bar q_i \mathrel{+}= -S_i\transpose\bigl(w\times^*\xi\bigr),
+  \label{eq:guide-vjp-edge}
+\end{equation}
+where $\xi$ is whichever of $f_i$, $\bar{}^iA_i$, $\bar{}^iV_i$ the edge's own \emph{other}
+operand is (the force $f_i$ for equation~\eqref{eq:guide-vjp-force}'s force-type edge; the
+motion-type edge's own fixed parent value, already folded into $w$, for
+equations~\eqref{eq:guide-vjp-acceleration} and~\eqref{eq:guide-vjp-velocity}). This is proven
+once, directly from equation~\eqref{eq:guide-jvp-identities}'s own two forms and power
+duality~\eqref{eq:cross-duality}, exactly as the JVP box above proves its own two forms from
+the same identities -- not re-derived per edge. A cross-product transpose is exactly the kind of
+place a sign is easy to get backwards (Section~\ref{sec:guide-jvp}'s own JVP box makes the same
+point about its two analogous terms).
+\end{derivbox}
+
+A mimic body $m$ owns no entry of $\bar\tau$ (Section~\ref{sec:guide-mimic}): its own seed is a
+separate pass, run once before equation~\eqref{eq:guide-vjp-force}'s main sweep, mirroring
+RNEA's own deferred mimic torque projection in reverse (``expansion'' rather than
+``projection''),
+\begin{equation}
+  \bar f_m \mathrel{+}= S_m\,\kappa_m\,\bar\tau_{s(m)},
+  \label{eq:guide-vjp-mimic-expand}
+\end{equation}
+and every $\bar q_i,\bar v_i,\bar a_i$ contribution a mimic body $m$ would otherwise write to its
+own (nonexistent) column instead scales by $\kappa_m$ and lands on its source's column --
+the adjoint of equation~\eqref{eq:guide-mimic-def}'s own forward map, not a new rule.
+
+
+\subsection{ABA-VJP}
+
+Differentiate the identity $\mathrm{RNEA}(q,v,\mathrm{ABA}(q,v,\tau))\equiv\tau$
+(Section~\ref{sec:aba}'s own defining relation) in each of its three arguments and
+dualize, using $\partial\mathrm{RNEA}/\partial\ddot q=M(q)$ (symmetric):
+\begin{equation}
+  \frac{\partial\mathrm{ABA}}{\partial\tau}=M(q)^{-1}
+  \;\Longrightarrow\;\bar\tau=M(q)^{-1}\bar a=:z,
+  \qquad
+  M(q)\,\frac{\partial\mathrm{ABA}}{\partial q}=-\frac{\partial\tau}{\partial q}
+  \;\Longrightarrow\;\bar q=-\frac{\partial\tau}{\partial q}\transpose z,
+  \label{eq:guide-aba-vjp}
+\end{equation}
+and likewise $\bar v=-\partial\tau/\partial v\transpose z$. The two right-hand products are
+exactly RNEA-VJP's own $(\bar q,\bar v)$ outputs seeded with $\bar\tau=z$
+(equations~\eqref{eq:guide-vjp-force}--\eqref{eq:guide-vjp-velocity}), negated; $z$ itself is
+computed first by the \emph{same} matrix-free solve Section~\ref{sec:guide-jvp}'s ABA-JVP uses
+(equation~\eqref{eq:guide-aba-jvp}'s backward/forward sweep against the cached $U_i,D_i$), with
+the residual $r=\delta\tau-g$ there replaced by $\bar a$ here -- both are ``solve
+$M(q)x=\mathrm{rhs}$ against the same cached factorization,'' nothing about the solve itself
+differs between JVP and VJP. RNEA-VJP's own $\bar a$ output is a byproduct with no meaning
+here (ABA has no acceleration input of its own -- that differentiation already happened via the
+$M(q)^{-1}$ solve) and is discarded. Models with mimic joints are supported the same way ABA-JVP
+is: the matrix-free solve reuses the constraint-embedding factorization through the same
+RHS-only pass, and RNEA-VJP's own mimic handling (equation~\eqref{eq:guide-vjp-mimic-expand})
+needs no cluster-specific variant, since it already works per body, independent of whether the
+mass solve that produced its $\bar\tau$ seed was clustered or not.

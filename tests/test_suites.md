@@ -59,7 +59,7 @@ equivalence between algorithms.
 | `jvp` | `rnea_jvp`, `mass_matvec`, `aba_jvp` and `inverse_mass_matvec` against the dense analytical Jacobians, finite differences and exact identities, with and without mimic joints. |
 | `vjp` | `rnea_vjp`, `aba_vjp`, `mass_matvec_vjp` and `inverse_mass_matvec_vjp` against the dense Jacobians and the adjoint dot-product identity with the forward-mode JVPs. |
 | `mimic` | Mimic-joint semantics: no public coordinates and resolved chains; kinematics, RNEA ($G^T\mathrm{RNEA}_{\mathrm{full}}$), Jacobians ($J_{\mathrm{full}}G$), ABA and $M^{-1}$ against the reduced dynamics of the independent-joint model; complex clusters and random trees through CRBA, the derivatives and the JVPs; casting keeps the mimic table. |
-| `allocation` | No algorithm call allocates, in `float` and `double`. |
+| `allocation` | No algorithm call allocates, in `float` and `double`, including the inverse mass matrix, the derivatives, the JVPs and VJPs, and the mass-matrix products, with and without mimic joints. |
 | `error` | Null and non-finite inputs, workspace/state ownership and indices, predicates and model metadata, and the center-of-mass and derivative argument checks, with runtime validation on. |
 
 ## SIMD batch backend (`articulus_simd_tests`, [`simd/`](simd))

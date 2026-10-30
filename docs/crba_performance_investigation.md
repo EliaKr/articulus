@@ -330,7 +330,7 @@ ctest --test-dir <build-dir>
 # the script's defaults: 32 SIMD robots, 4096 CUDA robots)
 scripts/benchmarks/run_benchmarks.sh --build-dir <build-dir> --out <results-dir> --reps 7
 scripts/benchmarks/make_tables.py --results <results-dir> --doc docs/benchmarks.md \
-    --csv docs/benchmarks_data.csv --tex docs/algorithms_math/benchmark_teaser.tex
+    --csv docs/benchmarks_data.csv --tex docs/implementation/benchmark_teaser.tex
 ```
 
 Both benchmark builds need `-DARTICULUS_BUILD_BENCHMARKS=ON

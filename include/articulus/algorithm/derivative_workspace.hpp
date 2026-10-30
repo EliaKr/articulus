@@ -27,7 +27,7 @@ namespace articulus
      * after the backward sweep), and per velocity coordinate the vectors
      * @f$c_{0,k},\ \delta v_k,\ e_k@f$; plus two @f$n_v\times n_v@f$ matrices used by
      * `aba_derivatives` for @f$\partial\tau/\partial q@f$ and @f$\partial\tau/\partial v@f$.
-     * Total size is about @f$(2\cdot 6+2\cdot36)N_b+18n_v+2n_v^2@f$ scalars.
+     * Total size is about @f$(2\cdot 6+2\cdot36)N_b+19n_v+2n_v^2@f$ scalars.
      *
      * @hint
      * Not thread safe: use one `DerivativeWorkspace` (and one `Workspace`) per concurrent
@@ -57,6 +57,8 @@ namespace articulus
         // aba_derivatives() scratch, nv x nv each: dtau/dq and dtau/dv.
         std::vector<T> dtau_dq_scratch;
         std::vector<T> dtau_dv_scratch;
+        // aba_derivatives() without an acceleration output: receives the primal acceleration.
+        std::vector<T> discard_a;
 
         explicit DerivativeWorkspace(const Model<T>& model) :
             njoints(model.num_bodies()),
@@ -70,6 +72,7 @@ namespace articulus
             coord_e(static_cast<std::size_t>(nv)),
             dtau_dq_scratch(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv)),
             dtau_dv_scratch(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv)),
+            discard_a(static_cast<std::size_t>(model.nv())),
             model_(&model)
         { }
 

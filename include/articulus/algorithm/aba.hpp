@@ -19,7 +19,7 @@
  * a non-positive-definite model violates a precondition and the result is
  * unspecified (typically inf/NaN).
  *
- * @guide{Section "ABA: articulated-body forward dynamics"}
+ * @guide{math,Section "ABA: articulated-body forward dynamics"}
  */
 // clang-format on
 

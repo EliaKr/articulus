@@ -18,7 +18,7 @@
  * matrix-vector products whenever only one cotangent direction is needed
  * (e.g. backpropagating a scalar loss through RNEA).
  *
- * @guide{Section "Analytical derivatives"}
+ * @guide{math,Part "Analytical derivatives"}
  */
 // clang-format on
 
@@ -108,7 +108,7 @@ namespace articulus
      * @complexity @f$O(N_b)@f$ regardless of tree shape (about 2x a plain `rnea` call).
      *
      * @see rnea, rnea_jvp, rnea_derivatives, crba
-     * @guide{Section "Analytical derivatives"}
+     * @guide{math,Part "Analytical derivatives"}
      */
     // clang-format on
     template <class T>

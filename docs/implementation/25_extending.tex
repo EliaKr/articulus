@@ -1,0 +1,110 @@
+\section{Adding a new algorithm}
+\label{sec:guide-new-algorithm}
+
+\begin{ataglance}
+\textbf{Purpose.} A checklist for adding an algorithm without breaking the invariants of the library.
+
+\textbf{Picture.} Contract first (dimensions, frames, scope, layout, failure), then the smallest reference equation, then the correct layer, then adversarial
+tests, then benchmarks. Optimizations come last and must remove only mathematically redundant work.
+\end{ataglance}
+
+\subsection{Step 1: write the contract first}
+
+Before editing a header, write down:
+
+\begin{itemize}[leftmargin=2em]
+  \item input and output dimensions;
+  \item frame and origin of every vector;
+  \item whether the operation needs $q$, $v$, $a$, $\tau$, or external forces;
+  \item whether it is full-tree, support-path, all-frame, or target-only;
+  \item output layout and symmetry/zero guarantees;
+  \item failure behavior and numerical assumptions.
+\end{itemize}
+
+If these cannot be stated independently of storage, the algorithm is not yet
+specified clearly enough to optimize.
+
+\subsection{Step 2: choose the smallest reference equation}
+
+Derive a version that could be implemented with generic six-vectors and dense
+small matrices. This version is the oracle for tests and for unusual joint
+dimensions. Then identify exact specializations:
+
+\begin{center}
+\begin{tabular}{@{}p{0.34\linewidth}p{0.46\linewidth}@{}}
+\toprule
+Question & Optimization opportunity\\
+\midrule
+Which entries are structurally zero? & ancestor/subtree lists or support paths\\
+Which blocks are at most $6\times6$? & fixed-size stack/register operations\\
+Which joint dimensions are usually one? & scalar reciprocal and rank-one update\\
+Which expressions repeat across algorithms? & workspace cache or fused pass\\
+Which quantities are model-constant? & model preprocessing\\
+Which outputs are optional? & target-only or lazy allocation\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Step 3: place code in the correct layer}
+
+Use a public wrapper for validation, invalidation, and output conventions; a
+detail context for typed access; and an \code{algorithm/detail/core} function
+for the recursion. Do not put a scalar-only shortcut in the shared core if it
+changes the semantics for SIMD or CUDA. Do not put model preprocessing in a
+per-call loop.
+
+\subsection{Step 4: add adversarial tests}
+
+At minimum use a one-joint chain, a fixed-joint chain, a multi-DoF joint, a
+branched tree, a free-floating base, nonzero external forces, and a target
+frame with a nonzero offset. Test identity transforms, pure rotations, pure
+translations, zero velocities, and near-singular joint-space factors.
+
+\subsection{Step 5: benchmark the hot path separately}
+
+Report compute-only and end-to-end measurements. For a target operation,
+report both warm-cache and from-$q$ cases. For CUDA, report kernel time and
+transfer-inclusive time. For SIMD, state the width and tail policy. Record the
+model topology because CRBA and target-path algorithms depend on depth and
+branching.
+
+
+\subsection{A complete end-to-end example}
+\label{sec:guide-example}
+
+\begin{ataglance}
+\textbf{Purpose.} A minimal control cycle written with the public API, showing which calls share work and which are independent.
+
+\textbf{Key rule.} Ask only for what the cycle needs; the correctness test is that each requested result satisfies its contract, not that every workspace
+field is filled.
+\end{ataglance}
+
+For a controller that needs end-effector pose, velocity, Jacobian, inverse
+dynamics, and forward dynamics in one cycle, a sensible sequence is:
+
+\begin{lstlisting}
+// q, v, a, tau are caller-owned generalized arrays.
+forward_kinematics(model, workspace, q, body_pose);
+frame_pose(model, workspace, tool_frame, tool_pose); // target-only if available
+
+forward_velocities(model, workspace, q, v, nullptr, Local);
+frame_velocity(model, workspace, tool_frame, tool_v, Local);
+
+body_jacobian(model, workspace, tool_body, J, Local);
+// Check: tool_v == J * v after applying the frame fixed transform.
+
+rnea(model, workspace, q, v, a, external, tau_required);
+aba(model, workspace, q, v, tau_command, a_result);
+\end{lstlisting}
+
+This sequence intentionally repeats no pose computation inside RNEA or ABA;
+those calls construct their own local transform cache as needed and overwrite
+dynamics scratch. If the cycle needs only dynamics and no user-visible pose,
+omit the first two lines and use the dynamics APIs directly. If it needs all
+frames for visualization, use the combined frame pass once rather than issuing
+one target query per frame.
+
+The final correctness check is not that every workspace field remains filled.
+It is that each requested result satisfies its contract in the stated frame,
+with the stated origin, dimensions, and failure behavior. Workspace contents
+that are not part of that contract are disposable implementation details.

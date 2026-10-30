@@ -1,0 +1,210 @@
+\section{Model construction and static preprocessing}
+\label{sec:guide-model}
+
+\begin{ataglance}
+\textbf{Goal.} Decide what is fixed for the life of a robot (the model) and what is
+recomputed on every call (the workspace), and build the model so that every later
+loop can rely on simple invariants.
+
+\textbf{Picture.} Think of the model as a compiled description: a tree in
+parent-before-child order, one fixed placement and one inertia per body, joint
+data, and precomputed index ranges. Merging fixed joints is a \emph{change of
+representation}: it must not change the physics.
+
+\textbf{Read this if} you add a joint type, change how a robot is loaded, or wonder
+why an array is indexed the way it is.
+
+\textbf{Key rules.} Body frame $=$ joint frame; parents have smaller indices; a fixed
+joint has placement but no columns; anything independent of $q,v,a,\tau$ belongs in the
+model, everything else in the workspace.
+\end{ataglance}
+
+\subsection{What belongs in the model}
+
+The model is immutable algorithm metadata. It contains the rooted tree,
+joint models, fixed zero-configuration placements, body inertias, gravity,
+frame descriptors, coordinate offsets, and numerical tolerances. The model is
+the right place for values that are independent of $q$, $v$, $a$, and $\tau$.
+The workspace is the right place for values that change during a call.
+
+For a body $i$ with parent $p(i)$, the fixed placement is the pose
+$ {}^{p(i)}\!T_i^{\mathrm{tree}}$ of the body frame at zero configuration, which
+we call $i'$. A joint configuration produces a pose $g_i(q_i)$ of the moved body
+frame $i$ relative to $i'$. In pose form the two compose in the natural order,
+${}^{p(i)}\!T_i(q_i)={}^{p(i)}\!T_i^{\mathrm{tree}}\,g_i(q_i)$. The implementation
+composes the corresponding \emph{motion} transforms:
+\begin{equation}
+  {}^{i}\!X_{p(i)}(q_i)
+    ={}^{i}\!X^{J}_{i'}(q_i)\;{}^{i'}\!X_{p(i)}^{\mathrm{tree}},
+  \qquad
+  {}^{i}\!E_{p(i)}=R_i(q_i)\transpose\,{}^{i'}\!E^{\mathrm{tree}}_{p(i)},
+  \quad
+  {}^{p(i)}\!r_i={}^{p(i)}\!r^{\mathrm{tree}}_i
+    +\bigl({}^{i'}\!E^{\mathrm{tree}}_{p(i)}\bigr)\transpose t_i(q_i).
+  \label{eq:guide-xup-composition}
+\end{equation}
+Note the order: the joint factor stands on the \emph{left}. Motion transforms are
+built from the \emph{inverse} poses (a motion is carried \emph{into} the frame), so
+the factors swap relative to pose composition, and the joint's own translation
+$t_i(q_i)$ (nonzero for prismatic, screw, and free joints) is expressed in the zero
+frame $i'$, which is why it is rotated by the tree rotation. The exact order is
+determined by the mapping direction, not by the visual order of names.
+
+\subsection{Topology invariants}
+
+Model construction establishes the invariants on which every core loop relies:
+
+\begin{enumerate}[leftmargin=2em]
+  \item body zero is the fixed universe and has no parent;
+  \item every other parent index is smaller than its child index;
+  \item body-aligned arrays all have exactly $N_b$ entries;
+  \item joint and frame indices are stable after construction;
+  \item configuration and tangent offsets are contiguous in body insertion order;
+  \item children and descendants can be enumerated without rebuilding topology;
+  \item ancestor columns and subtree columns are precomputed when their
+    sparsity is used by an algorithm.
+\end{enumerate}
+
+The parent-before-child rule makes every forward recursion a simple increasing
+loop. The reverse loop is then a simple decreasing loop. This is preferable to
+an adjacency traversal in the hot path: the topological order is compact,
+deterministic, and friendly to scalar branch prediction, SIMD lane lockstep,
+and CUDA launch geometry.
+
+\subsection{Body frames and fixed-joint merging}
+\label{sec:guide-merge}
+
+\paragraph{The body frame is the joint frame.} A body's frame is, by definition, the
+frame in which its joint is described: the axis and pivot of the motion subspace
+$S_i$, the fixed placement $ {}^{i'}\!X^{\mathrm{tree}}_{p(i)}$, and the link inertia
+$(m,c,I_C)$ are all expressed in \emph{that} frame. The rotation centre of a
+revolute joint is the \emph{origin} of the body frame, so choosing the wrong frame as
+``the body'' does not merely misplace the inertia; it moves the rotation axis.
+
+\paragraph{Merging.} With \code{merge\_fixed\_joints} enabled, links connected by
+fixed joints form a rigid \emph{component}; its links are folded into a single body
+and the merged-away links survive as frames. The merged inertia is the sum of the
+members' inertias expressed in the body frame. For members $\ell$ with placement
+$(R_\ell,p_\ell)$ in the body frame, mass $m_\ell$, COM $c_\ell$, and rotational
+inertia $I_\ell$ about the COM (member frame),
+\begin{align}
+  m&=\sum_\ell m_\ell,
+  &c&=\frac1m\sum_\ell m_\ell(R_\ell c_\ell+p_\ell),\\
+  I_C&=\sum_\ell\Bigl[R_\ell I_\ell R_\ell\transpose
+     +m_\ell\bigl(\norm{d_\ell}^2\mathbf 1-d_\ell d_\ell\transpose\bigr)\Bigr],
+  &d_\ell&=R_\ell c_\ell+p_\ell-c,
+\end{align}
+the parallel-axis theorem.
+
+\paragraph{The invariant.} The body frame of a component must be the frame of the link
+that its \emph{incoming joint} names as child. It must not depend on the order in
+which links are declared in the file: URDF generators sometimes declare a fixed
+decoration link before the link its joint actually attaches to.
+% An earlier revision
+% anchored each component at whichever member came first in the file; for the Unitree G1
+% the fixed link \code{waist\_yaw\_fixed\_link} precedes \code{torso\_link}, so the waist
+% body was anchored one joint-origin away from where its axis is. The result was a
+% waist COM off by exactly that origin ($5.4$\,cm) and, more seriously, a waist yaw
+% that rotated about the wrong point. The correct merged COM,
+% $(0.003431,\,0.000255,\,0.174478)$\,m in the waist frame, can be checked by hand from
+% the URDF with the formulas above (the URDF format itself is specified in~\cite{urdfspec}).
+
+% \paragraph{Why it escaped.} The comparison against Pinocchio loaded the unmerged model
+% (fixed-joint merging turned off), which cannot exhibit the bug, and the only merge
+% test checked poses at $q=0$, where the compensating placement hides the wrong pivot.
+% The regression tests now compare, for every bundled asset, the \emph{merged} and
+% \emph{unmerged} models' RNEA torques and mass matrix at random states (they must be
+% identical: merging is a change of representation, not of physics), and the synthetic
+% test rotates the joint and checks that the merged decoration swings about the joint
+% origin. The general lesson is that a representation-changing transformation must be
+% tested by \emph{invariance of the physics under that transformation} at nonzero
+% configuration, not by pose checks at zero.
+
+
+\begin{derivbox}{Derivation: merging rigid links (mass, center of mass, inertia)}
+Let links $\ell$ be rigidly connected, with member-frame data $(m_\ell,c_\ell,I_\ell)$
+(mass, center of mass, rotational inertia \emph{about that center}, in the member frame)
+and member placement $(R_\ell,p_\ell)$ in the body frame.
+
+\textbf{Step 1: mass and center of mass.} Masses add, and the combined center of mass is
+the mass-weighted mean of the member centers written in the body frame,
+$c_\ell^{\mathrm{body}}=R_\ell c_\ell+p_\ell$:
+\begin{equation}
+  m=\sum_\ell m_\ell,\qquad c=\frac1m\sum_\ell m_\ell\,c_\ell^{\mathrm{body}} .
+\end{equation}
+
+\textbf{Step 2: rotate each member's inertia into the body axes.} The inertia tensor is
+$I=\int\rho\,(\norm{r}^2\mathbf 1-rr\transpose)\,dV$. Under a rotation $r'=Rr$,
+$\norm{r'}^2=\norm{r}^2$ and $r'r'^{\mathsf T}=Rrr\transpose R\transpose$, hence
+$I'=RIR\transpose$.
+
+\textbf{Step 3: the parallel-axis theorem.} Let $d$ be the offset from the combined center
+$c$ to the member center, $d_\ell=c_\ell^{\mathrm{body}}-c$. The inertia of member $\ell$ about
+the combined center is
+\begin{equation}
+  \int\rho\,\bigl(\norm{r+d}^2\mathbf 1-(r+d)(r+d)\transpose\bigr)\,dV
+  =I+m_\ell\bigl(\norm{d}^2\mathbf 1-dd\transpose\bigr),
+\end{equation}
+where $r$ is measured from the member's own center and the cross terms, linear in
+$\int\rho\,r\,dV$, vanish because that integral is zero about the center of mass.
+
+\textbf{Step 4: sum.}
+\begin{equation}
+  I_C=\sum_\ell\Bigl[R_\ell I_\ell R_\ell\transpose+m_\ell\bigl(\norm{d_\ell}^2\mathbf 1-d_\ell d_\ell\transpose\bigr)\Bigr],
+\end{equation}
+which is the formula used by the loader.
+\end{derivbox}
+
+\begin{workedexample}{merging two point masses}
+Two unit point masses (member inertias $I_\ell=0$) at $(0,0,0)$ and $(1,0,0)$ in the
+body frame ($R_\ell=\mathbf 1$). Then $m=2$ and $c=(\tfrac12,0,0)$. The offsets are
+$d_\ell=(\mp\tfrac12,0,0)$, and each member contributes
+$1\cdot(\tfrac14\mathbf 1-d_\ell d_\ell\transpose)=\operatorname{diag}(0,\tfrac14,\tfrac14)$, so
+\begin{equation}
+  I_C=\operatorname{diag}(0,\tfrac12,\tfrac12).
+\end{equation}
+Direct check: two unit masses on the $x$ axis at distance $\tfrac12$ from their center
+have $I_{yy}=I_{zz}=\sum m\,x^2=\tfrac12$ and $I_{xx}=0$. \checkmark
+The invariance test of Section~\ref{sec:impl-verification} (merged versus unmerged RNEA at a nonzero
+configuration) exercises exactly these formulas.
+\end{workedexample}
+
+\subsection{Precomputed structural sparsity}
+
+Two lists are especially important. For body $i$, the ancestor-column list
+contains the generalized coordinates on the root-to-$i$ path. The subtree
+column list contains all columns belonging to the subtree rooted at $i$.
+They are represented by offset arrays, so the range for body $i$ is a half-open
+interval $[o_i,o_{i+1})$ into one flat integer array. The ancestor lists are model
+data (built incrementally as bodies are added: a body's list is its parent's list
+followed by its own columns); the subtree lists, which also record where each child's
+block starts inside its parent's list, are built once per workspace (scalar and SIMD)
+or once per device model (CUDA).
+
+These lists turn a structural statement into a memory operation. Instead of
+testing whether every one of $n_v$ columns is an ancestor of every body, an
+algorithm iterates the exact nonzero range. For a chain this does not remove
+the depth dependence; for a branched model it prevents sibling columns from
+entering each other's derivative, Jacobian, and composite-inertia work.
+
+\subsection{Why the model stores the subspace kind}
+
+Most joint subspaces are sparse in the six-dimensional spatial vector. A
+revolute joint has an angular component and zero linear component; a prismatic
+joint has a linear component and zero angular component; a fixed joint has no
+columns. The model records a \code{SubspaceKind} so a generic dot or inertia
+application can select a smaller exact formula:
+\begin{align}
+  S=\twist{s_\omega}{0}
+  &\quad\Longrightarrow\quad
+  S\cdot F=s_\omega\cdot n,\\
+  S=\twist{0}{s_v}
+  &\quad\Longrightarrow\quad
+  S\cdot F=s_v\cdot f,\\
+  S=\twist{s_\omega}{s_v}
+  &\quad\Longrightarrow\quad
+  S\cdot F=s_\omega\cdot n+s_v\cdot f.
+\end{align}
+This is an exact specialization. The generic six-term expression is the
+reference identity, while the typed expression is the hot path selected by
+static model metadata.

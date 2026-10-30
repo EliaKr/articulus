@@ -43,7 +43,7 @@ namespace articulus
      * (@f$1-\cos\theta=2\sin^2\tfrac\theta2@f$) avoid the @f$\epsilon/\theta^2@f$ cancellation. The
      * logarithm uses @f$\theta=\mathrm{atan2}(\|s\|,c)@f$ with @f$s=\tfrac12\mathrm{vee}(R-R^{\mathsf T})@f$,
      * and near @f$\pi@f$ recovers the axis from the largest diagonal entry.
-     * @guide{Section "The rotation and rigid-motion manifolds" and the SO(3) derivation}
+     * @guide{math,Section "Derivation of the SO(3) exponential and its Jacobians"}
      */
     // clang-format on
     // clang-format off
@@ -369,7 +369,7 @@ namespace articulus
          * @brief Derivative of `inverse_jacobian_coefficients().beta` with respect to
          * @f$\theta@f$, divided by @f$\theta@f$. Used only by `SE3::exp_right_jacobian_action`
          * and its transpose (the SE(3) exponential's Jacobian "Q" block).
-         * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+         * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD static T right_jacobian_beta_dot_over_theta(T theta2)
@@ -405,7 +405,7 @@ namespace articulus
         // clang-format off
         /**
          * @brief JVP of `exp`: @f$J_r(\phi)\delta\phi@f$.
-         * @guide{Section "Derivation of the SO(3) exponential and its Jacobians"}
+         * @guide{math,Section "Derivation of the SO(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD static Vec3<T> exp_right_jacobian_action(
@@ -542,7 +542,7 @@ namespace articulus
          * @f$R=[r_1\ r_2\ r_3]@f$ with @f$r_1=a/\|a\|@f$, @f$r_2=c/\|c\|@f$,
          * @f$c=b-(r_1\cdot b)r_1@f$, @f$r_3=r_1\times r_2@f$ -- the rotation-only case of
          * `SE3::from_gram_schmidt` (translation dropped).
-         * @guide{Section "Differentiating composition, inversion, point action, pose residuals, and the Gram-Schmidt decoder"}
+         * @guide{math,Section "Differentiating geometric operations"}
          */
         // clang-format on
         ARTICULUS_HD static SO3 from_gram_schmidt(const RotationGramSchmidtTangent<T>& z)

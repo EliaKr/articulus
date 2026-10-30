@@ -306,6 +306,14 @@ namespace articulus::simd
             std::vector<SpatialForce<pack_type>> acceleration_cotangent;
             std::vector<SpatialMotion<pack_type>> force_cotangent;
             std::vector<T> discard;
+            // mass_matvec_vjp and inverse_mass_matvec_vjp only, flat over the batch: the zero
+            // velocity and acceleration (stays zero), the second RNEA evaluation's outputs, and
+            // the outputs of the nested mass_matvec_vjp.
+            std::vector<T> mass_zero;
+            std::vector<T> mass_tau_at_zero;
+            std::vector<T> mass_q_bar_at_zero;
+            std::vector<T> mass_y;
+            std::vector<T> mass_x_bar;
             bool ready { false };
         };
 
@@ -318,8 +326,14 @@ namespace articulus::simd
                 vjp_storage_.velocity_cotangent.resize(bodies * packed);
                 vjp_storage_.acceleration_cotangent.resize(bodies * packed);
                 vjp_storage_.force_cotangent.resize(bodies * packed);
-                vjp_storage_.discard.resize(static_cast<std::size_t>(model_->nv())
-                    * static_cast<std::size_t>(batch_size()));
+                const std::size_t flat = static_cast<std::size_t>(model_->nv())
+                    * static_cast<std::size_t>(batch_size());
+                vjp_storage_.discard.resize(flat);
+                vjp_storage_.mass_zero.assign(flat, T(0));
+                vjp_storage_.mass_tau_at_zero.resize(flat);
+                vjp_storage_.mass_q_bar_at_zero.resize(flat);
+                vjp_storage_.mass_y.resize(flat);
+                vjp_storage_.mass_x_bar.resize(flat);
                 vjp_storage_.ready = true;
             }
             return vjp_storage_;

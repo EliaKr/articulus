@@ -56,7 +56,7 @@ namespace articulus
      * @f$\alpha=1-\tfrac{\theta^2}{12}-\tfrac{\theta^4}{720}@f$ and @f$\beta=\tfrac1{12}+\tfrac{\theta^2}{720}@f$ near zero
      * (stable closed forms elsewhere). The @f$6\times6@f$ Jacobian is
      * @f$\bigl[\begin{smallmatrix}J_l&0\\Q&J_l\end{smallmatrix}\bigr]@f$.
-     * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+     * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
      */
     // clang-format on
     template <class T> struct SE3
@@ -191,7 +191,7 @@ namespace articulus
          * where @f$Q(\phi,\rho)\delta\phi@f$ is the derivative of @f$\phi\mapsto J_l(\phi)\rho@f$
          * in direction @f$\delta\phi@f$, evaluated matrix-free by `jacobian_correction_action`
          * (see `exp_right_jacobian_transpose_action` for its transpose).
-         * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+         * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD static Twist6<T> exp_right_jacobian_action(
@@ -216,7 +216,7 @@ namespace articulus
         /**
          * @brief Transpose action of the exponential's right Jacobian, @f$J_r^{\SE}(\xi)^{\mathsf T}\bar y@f$.
          * @see exp_right_jacobian_action
-         * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+         * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD static Twist6<T> exp_right_jacobian_transpose_action(
@@ -252,7 +252,7 @@ namespace articulus
          *   J_r^{\log}(M)(\delta\phi,\delta\rho)
          *   =\bigl(J_r(w)^{-1}\delta\phi,\ J_r(w)^{-1}\delta\rho+Q(w,p)[J_r(w)^{-1}\delta\phi]\bigr).
          * @f]
-         * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+         * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD Twist6<T> log_right_jacobian_action(const Twist6<T>& direction) const
@@ -274,7 +274,7 @@ namespace articulus
         /**
          * @brief Transpose action of this pose's own logarithm's right Jacobian.
          * @see log_right_jacobian_action
-         * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+         * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD Twist6<T> log_right_jacobian_transpose_action(const Twist6<T>& cotangent) const
@@ -298,7 +298,7 @@ namespace articulus
         /**
          * @brief JVP of @f$C=AB@f$ with respect to both arguments' own body tangents,
          * @f$\delta c=\mathrm{Ad}_{B^{-1}}\delta a+\delta b@f$. Depends only on @f$B@f$.
-         * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+         * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD static Twist6<T> compose_jvp(
@@ -323,7 +323,7 @@ namespace articulus
         // clang-format off
         /**
          * @brief JVP of @f$Y=T^{-1}@f$: @f$\delta y=-\mathrm{Ad}_T\delta\tau@f$.
-         * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+         * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD Twist6<T> inverse_jvp(const Twist6<T>& delta_tau) const
@@ -345,7 +345,7 @@ namespace articulus
         /**
          * @brief JVP of the point action @f$y=Tp@f$: @f$\delta y=R(\delta p+\delta v+\delta\omega\times p)@f$,
          * with @f$\delta\tau=(\delta\omega,\delta v)@f$ (this file's angular-first order).
-         * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+         * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD Vec3<T> act_jvp(
@@ -374,7 +374,7 @@ namespace articulus
          * @brief Logarithmic residual between two poses, @f$\log(P,Q)=\mathrm{Log}(Q^{-1}P)@f$
          * (an overload of `log()` above: `log(p)` is the plain logarithm, `log(p, q)` the
          * relative one -- `log(p) == log(p, identity)`).
-         * @guide{Section "Derivation of the SE(3) exponential and its Jacobians"}
+         * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
          */
         // clang-format on
         ARTICULUS_HD static Twist6<T> log(const SE3& p, const SE3& q) { return (q.inverse() * p).log(); }
@@ -418,7 +418,7 @@ namespace articulus
          * @f$R=[r_1\ r_2\ r_3]@f$ with @f$r_1=a/\|a\|@f$, @f$r_2=c/\|c\|@f$,
          * @f$c=b-(r_1\cdot b)r_1@f$, @f$r_3=r_1\times r_2@f$, and translation @f$t@f$ directly.
          * Degenerate when @f$a\approx0@f$ or @f$a,b@f$ are nearly collinear (then @f$c\approx0@f$).
-         * @guide{Section "Differentiating composition, inversion, point action, and pose residuals"}
+         * @guide{math,Section "Differentiating geometric operations"}
          */
         // clang-format on
         ARTICULUS_HD static SE3 from_gram_schmidt(const GramSchmidtTangent<T>& z)
@@ -443,7 +443,7 @@ namespace articulus
          * @f$\delta\omega=(r_3\cdot\delta r_2,\ r_1\cdot\delta r_3,\ r_2\cdot\delta r_1)@f$
          * (the three components of @f$\mathrm{vee}(R^{\mathsf T}\delta R)@f$) and
          * @f$\delta v=R^{\mathsf T}\delta t@f$.
-         * @guide{Section "Differentiating composition, inversion, point action, and pose residuals"}
+         * @guide{math,Section "Differentiating geometric operations"}
          */
         // clang-format on
         ARTICULUS_HD static Twist6<T> from_gram_schmidt_jvp(

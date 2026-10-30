@@ -1,0 +1,62 @@
+\section{A compact formula reference}
+{\footnotesize
+\label{sec:reference}
+
+For implementation work, the most frequently used equations are:
+
+\begin{align*}
+  {}^{P}\!\mathbf{x}&={}^{P}\!R_C\,{}^{C}\!\mathbf{x}
+    +{}^{P}\!\mathbf{t}_C,\\
+  {}^{C}\!V&={}^{C}\!X_P\,{}^{P}\!V,\\
+  {}^{C}\!\boldsymbol{\omega}&={}^{C}\!R_P\,{}^{P}\!\boldsymbol{\omega},
+  \quad
+    {}^{C}\!\mathbf{v}={}^{C}\!R_P
+      ({}^{P}\!\mathbf{v}-{}^{P}\!r_C\times{}^{P}\!\boldsymbol{\omega}),\\
+  {}^{P}\!F&=({}^{C}\!X_P)\transpose{}^{C}\!F,\\
+  {}^{i}\!V_i&={}^{i}\!X_{p(i)}{}^{p(i)}\!V_{p(i)}
+    +{}^{i}\!S_i v_i,\\
+  {}^{i}\!A_i&={}^{i}\!X_{p(i)}{}^{p(i)}\!A_{p(i)}
+    +{}^{i}\!S_i a_i+{}^{i}\!V_i\times({}^{i}\!S_i v_i),\\
+  {}^{i}\!F_i&={}^{i}\!I_i{}^{i}\!A_i
+    +{}^{i}\!V_i\times^*({}^{i}\!I_i{}^{i}\!V_i)
+    -{}^{i}\!F_{\mathrm{ext},i},\\
+  \tau_i&={}^{i}\!S_i\transpose{}^{i}\!F_i,\\
+  U_i&=I_i^AS_i,\quad D_i=S_i\transpose U_i,\quad
+  u_i=\tau_i-S_i\transpose p_i^A,\\
+  \bar I_i^A&=I_i^A-U_iD_i^{-1}U_i\transpose,\\
+  \bar p_i^A&=p_i^A+\bar I_i^Ac_i+U_iD_i^{-1}u_i,\\
+  {}^{i}\!A_i^{\mathrm{lock}}&={}^{i}\!X_{p(i)}{}^{p(i)}\!A_{p(i)}
+    +{}^{i}\!c_i,\\
+  a_i^{\mathrm{joint}}&=D_i^{-1}(u_i-U_i\transpose a_i^{\mathrm{lock}}),\\
+  a_i&=a_i^{\mathrm{lock}}+S_ia_i^{\mathrm{joint}},\\
+  {}^{T}\!V_T&={}^{T}\!J_Tv,\\
+  {}^{W}\!J_{T,jk}^{\mathrm{world}}&=
+  \twist{{}^{W}\!\boldsymbol{\omega}_j}
+    {{}^{W}\!\mathbf{v}_j
+      +({}^{W}\!\mathbf{o}_j-{}^{W}\!\mathbf{o}_T)
+        \times{}^{W}\!\boldsymbol{\omega}_j},\\
+  p_{\mathrm{com}}&=\frac1M\sum_i m_i({}^{W}\!t_i+{}^{W}\!R_ic_i),\quad
+  J_{\mathrm{com},k}=\frac1M(m_j v_0+\omega\times\mu_j),\\
+  \dot s&=V_j\times s,\quad
+  \dot J^{T}_k=({}^{T}\!V_j-{}^{T}\!V_T)\times J^{T}_k,\quad
+  \frac{dV}{dt}=J\,a+\dot J\,v,\\
+  {}^{i}\!I_i^c&={}^{i}\!I_i+\sum_{j\in\mathrm{children}(i)}
+    ({}^{j}\!X_i)\transpose{}^{j}\!I_j^c{}^{j}\!X_i,\\
+  {}^{i}\!F_i&={}^{i}\!I_i^c{}^{i}\!S_i,\quad
+    M_{ii}={}^{i}\!S_i\transpose{}^{i}\!F_i,\\
+  M_{ji}&={}^{j}\!S_j\transpose\bigl(
+    ({}^{k}\!X_{p(k)})\transpose\cdots
+    ({}^{i}\!X_{p(i)})\transpose{}^{i}\!F_i\bigr)=M_{ij}\transpose,
+  \quad j\ \text{an ancestor of}\ i,\\
+  M_{kl}&=s_k\transpose I^c_{b(l)}s_l,\quad b(k)\ \text{an ancestor of or equal to}\ b(l)
+    \quad(\text{world frame}),\\
+  (M^{-1})_{ic}&=-D_i^{-1}S_i\transpose G_i^{(c)}-D_i^{-1}(U^W_i)\transpose P_{p(i)}^{(c)},\\
+  \frac{\partial\tau_j}{\partial q_k}&=I^c_js_j\cdot c_{0,k}+(C^c_j)\transpose s_j\cdot\delta v_k,
+  \quad
+  \frac{\partial\tau_j}{\partial v_k}=(C^c_j)\transpose s_j\cdot s_k-I^c_js_j\cdot e_k
+  \quad(k\preceq j),\\
+  \frac{\partial a}{\partial x}&=-M^{-1}\frac{\partial\tau}{\partial x}\Big|_{a=a^*},\quad x\in\{q,v\},
+  \qquad \frac{\partial a}{\partial\tau}=M^{-1}.
+\end{align*}
+}
+

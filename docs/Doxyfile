@@ -26,7 +26,8 @@ INPUT                 = include/articulus \
                         docs/crba_performance_investigation.md
 EXAMPLE_PATH          = examples
 IMAGE_PATH            = docs/assets
-HTML_EXTRA_FILES      = docs/articulus_guide.pdf \
+HTML_EXTRA_FILES      = docs/articulus_math.pdf \
+                        docs/articulus_implementation.pdf \
                         docs/doxygen/awesome/doxygen-awesome-darkmode-toggle.js \
                         docs/doxygen/awesome/doxygen-awesome-fragment-copy-button.js \
                         docs/doxygen/awesome/doxygen-awesome-paragraph-link.js \
@@ -132,7 +133,7 @@ ALIASES               += "math=\par Mathematical definition^^" \
                          "hint=\par Hints^^" \
                          "layout=\par Memory layout^^" \
                          "failure=\par Failure behaviour^^" \
-                         "guide{1}=\par Reference^^ Articulus Guide, \1 (<a href=\"articulus_guide.pdf\">PDF</a>)^^"
+                         "guide{2}=\par Reference^^ \2 of <a href=\"articulus_\1.pdf\">articulus_\1.pdf</a>^^"
 
 EXCLUDE_SYMBOLS        = articulus::detail articulus::detail::* articulus::simd::detail \
                          articulus::simd::detail::* articulus::cuda::detail articulus::cuda::detail::*

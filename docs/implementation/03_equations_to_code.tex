@@ -1,0 +1,40 @@
+\section{Equations to code}
+\label{sec:equations-to-code}
+
+The table maps each result to its public function and to the core file that holds the recursion. Paths are
+relative to \code{include/articulus/algorithm/detail/core/}. The public function has the same name in the
+scalar, \code{simd::}, and \code{cuda::} namespaces, in headers under \code{algorithm/},
+\code{algorithm/simd/}, and \code{algorithm/cuda/}. Unless the last column says otherwise, all three backends
+run the same core recursion.
+
+\begin{center}
+\small
+\begin{longtable}{@{}p{0.09\linewidth}p{0.26\linewidth}p{0.3\linewidth}p{0.27\linewidth}@{}}
+\toprule
+Math. & Function & Core file & Notes\\
+\midrule
+\endhead
+\ref{math:sec:fk} & \code{forward\_kinematics}, \code{forward\_velocities}, \code{forward\_accelerations} &
+  \code{kinematics.hpp}, \code{motion.hpp} & \\
+\ref{math:sec:jacobians} & \code{compute\_jacobians}, \code{body\_jacobian}, \code{frame\_jacobian} &
+  \code{jacobian.hpp} & \\
+\ref{math:sec:com} & \code{center\_of\_mass}, \code{center\_of\_mass\_jacobian}, and Jacobian time derivatives &
+  \code{center\_of\_mass.hpp}, \code{jacobian\_time\_derivative.hpp} & \\
+\ref{math:sec:rnea} & \code{rnea} & \code{rnea.hpp} & \\
+\ref{math:sec:aba} & \code{aba} & \code{aba.hpp} & mimic: \code{aba\_mimic.hpp}\\
+\ref{math:sec:crba} & \code{crba} & \code{crba.hpp} & scalar, SIMD: \code{crba\_world}; CUDA: \code{crba\_rigid}\\
+\ref{math:sec:guide-minv} & \code{inverse\_mass\_matrix} & \code{inverse\_mass\_matrix.hpp} & mimic: \code{inverse\_mass\_matrix\_mimic.hpp}\\
+\ref{math:sec:guide-derivatives}, \ref{math:sec:rnea-derivatives} & \code{rnea\_derivatives} & \code{rnea\_derivatives.hpp} & \\
+\ref{math:sec:aba-derivatives} & \code{aba\_derivatives} & \code{aba\_derivatives.hpp} & \\
+\ref{math:sec:guide-jvp} & \code{rnea\_jvp}, \code{aba\_jvp} & \code{rnea\_jvp.hpp}, \code{aba\_jvp.hpp} & mimic: \code{aba\_jvp\_mimic.hpp}\\
+\ref{math:sec:guide-vjp} & \code{rnea\_vjp}, \code{aba\_vjp} & \code{rnea\_vjp.hpp}, \code{aba\_vjp.hpp} & mimic: \code{aba\_vjp\_mimic.hpp}\\
+\ref{math:sec:mass-products} & \code{mass\_matvec} & \code{mass\_matvec.hpp} & \\
+\ref{math:sec:mass-products} & \code{inverse\_mass\_matvec} & \code{inverse\_mass\_matrix.hpp}, \code{aba\_jvp.hpp} & factorization, then right-hand-side solve\\
+\ref{math:sec:mass-products} & \code{mass\_matvec\_vjp}, \code{inverse\_mass\_matvec\_vjp} & built from \code{rnea\_vjp} and \code{inverse\_mass\_matvec} & CUDA: \code{src/cuda/mass\_matvec\_vjp.cu}\\
+\ref{math:sec:manifolds} & \code{integrate}, \code{difference}, \code{interpolate} & \code{configuration.hpp} & \\
+\bottomrule
+\end{longtable}
+\end{center}
+
+\code{inverse\_mass\_matrix} and \code{inverse\_mass\_matvec} reuse ABA's position-only factorization; neither
+calls CRBA.

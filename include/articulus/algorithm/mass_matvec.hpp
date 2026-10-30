@@ -16,7 +16,7 @@
  * cheaper specialization that skips the (then provably zero) velocity
  * tangent and the primal `rnea()` pass entirely, needing only `q` and `x`.
  *
- * @guide{Section "Analytical derivatives"}
+ * @guide{math,Section "Mass-matrix products"}
  */
 // clang-format on
 
@@ -87,7 +87,7 @@ namespace articulus
      * `rnea_jvp(q, v, a, dq=0, dv=0, da=x, tau, dtau).dtau` for any `(v, a)`.
      *
      * @see crba, rnea_jvp
-     * @guide{Section "Analytical derivatives"}
+     * @guide{math,Section "Mass-matrix products"}
      */
     // clang-format on
     template <class T>

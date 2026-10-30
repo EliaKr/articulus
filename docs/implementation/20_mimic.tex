@@ -1,0 +1,98 @@
+\section{Mimic joints}
+\label{sec:impl-mimic}
+
+\subsection{Precomputation: clusters and alive lists}
+
+Everything structural is computed once, when a mimic body is added
+(\code{register\_mimic\_cluster}, \code{rebuild\_alive\_lists}); the algorithm only reads flat tables.
+\begin{enumerate}[leftmargin=*,itemsep=1pt]
+  \item \emph{Clusters.} Resolve every mimic chain to its leader, so each mimic body has
+  $(\text{leader},\kappa,\beta)$ with $\kappa$ the product along the chain. Cluster $c$ is the leader plus all bodies
+  resolving to it; \code{body\_cluster[b]} is $c$ for a cluster body and $-1$ otherwise, and
+  \code{body\_cluster\_coeff[b]} is $\kappa_b$ ($1$ for the leader).
+  \item \emph{LCA.} \code{cluster\_lca[c]} is the lowest common ancestor of all bodies of $c$. The leader
+  need not be an ancestor of its followers, so the LCA can be a body that belongs to no cluster.
+  \item \emph{Alive lists.} For every cluster body walk up to the LCA and add $c$ to the list of each body
+  passed (LCA included). \code{alive(b)} is therefore the set of clusters that have a column body in $\mathrm{subtree}(b)$
+  and are not yet eliminated when the recursion arrives at $b$ from below. Each list is sorted with the
+  variables eliminated at $b$ (\code{cluster\_lca}${}=b$) first, then by cluster index; \code{alive\_offset}
+  gives the flat offsets and \code{max\_alive} the scratch bound.
+  \item \emph{Parent slots.} For every list entry not eliminated at $b$, \code{alive\_parent\_slot} stores
+  the position of the same cluster in the parent's list, so that the update of the parent is an indexed add.
+\end{enumerate}
+With the list ordered ``eliminate first, keep afterwards'', the Schur complement of the eliminated set is
+a \emph{leading} block factorization: $D_{EE}$ is the top-left $n_E\times n_E$ block of the
+$k\times k$ matrix, a Cholesky of its leading part, with $D_{EO}$ the remaining columns of those rows. This
+is what \code{cholesky\_leading} does.
+
+
+\subsection{Backends}
+
+\begin{center}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.0cm}>{\raggedright\arraybackslash}p{3.7cm}>{\raggedright\arraybackslash}p{4.3cm}>{\raggedright\arraybackslash}p{4.4cm}@{}}
+\toprule
+& scalar CPU & SIMD & CUDA\\
+\midrule
+mimic branches & \code{HasMimic} on the contexts, chosen once per call by an \code{\_impl} function & the same, so non-mimic models run code that never tests for them & run-time \code{nmimic} test in the shared kernels; separate mimic ABA/Minv kernels; kernels that never see a mimic model compile it out\\
+cluster scratch & \code{Workspace::mimic\_aba}, \code{mimic\_minv} & per worker slot (\code{mimic\_storage()}) & one contiguous region per environment (\code{ensure\_mimic\allowbreak\_cluster\_storage})\\
+CRBA, derivatives & tree layout, pairs accumulated in place & nested tree workspace, dense result projected & nested tree batch, one thread per environment\\
+failure & throws (validation on) & failed lanes poisoned & failed robot poisoned\\
+\bottomrule
+\end{tabular}
+\end{center}
+The contexts expose the cluster tables and scratch through a small accessor interface (\code{mimic\_view()},
+\code{mimic\_ub()}, \ldots), so the two cluster algorithms are one implementation for all three backends.
+The scalar contexts hold the model view by reference; a by-value copy of the (large) view on every call was a
+measurable cost on the small target queries.
+
+\subsection{Measured cost}
+\label{sec:guide-mimic-costs}
+
+\code{docs/benchmarks.md} holds the measurements, taken with \code{--mimic independent|constrain}: enforcing the mimic
+relation costs little on top of the plain algorithms. Two earlier variants are the reason the embedded algorithms
+exist: ABA by unit multipliers and $M^{-1}$ as the tree inverse plus an $O(n_v^2n_{\mathrm{mimic}})$ correction were both
+several times slower. Models without mimic joints are unaffected, because their code paths do not contain the mimic
+branches.
+
+\subsection{Verification}
+
+The oracle for every algorithm is the same model with independent joints (identical body order and names, built by a
+second call to the builder or by \code{independent\_copy}), evaluated at the expanded state $(Gy+b,Gv,Ga)$.
+\code{tests/core/mimic\_tests.cpp} checks, on two hand-built models and with external forces:
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item \emph{Structure.} A chain (mimic of a mimic, one revolute and one prismatic follower) resolves to
+  the leader with $\kappa=\kappa_1\kappa_2$ and $\beta=\kappa_2\beta_1+\beta_2$; the public dimensions exclude
+  mimic joints; \code{mimic\_positions/velocities/accelerations} equal $\kappa q_s+\beta$, $\kappa v_s$, $\kappa a_s$ and
+  the chain equals the composition; the universe and multi-DoF joints are rejected as mimic sources; \code{cast<float>}
+  keeps the mimic table.
+  \item \emph{Kinematics, velocities, accelerations, Jacobians.} Equal to the independent model at the expanded
+  state; the cached-Jacobian path equals the direct path.
+  \item \emph{Dynamics.} $\operatorname{RNEA}=G\transpose\operatorname{RNEA}_{\mathrm{full}}$, ABA inverts RNEA
+  (with and without external forces), $M^{-1}$ inverts $G\transpose\tilde MG$, ABA equals $M^{-1}(\tau-h)$ for an
+  arbitrary $\tau$.
+  \item \emph{CRBA and derivatives (complex model).} CRBA equals $G\transpose\tilde MG$;
+  $\partial\tau/\partial q$, $\partial\tau/\partial v$, $\partial a/\partial q$, $\partial a/\partial v$,
+  $\partial a/\partial\tau$ match central finite differences (step $10^{-6}$) of the mimic-aware primal
+  algorithms; $\partial a/\partial\tau$ equals $M^{-1}$ and the ABA-derivative primal equals ABA.
+\end{itemize}
+The complex model has a six-DoF joint between a leader and its follower, two overlapping clusters, followers in sibling
+branches, a leader that is not an ancestor of its follower, and a follower of a follower. On top of the two hand-built
+models, \code{test\_random\_trees} generates 24 random nine-body trees (twelve with a fixed base, twelve under a floating
+base) with revolute, prismatic, continuous, SO(3), SE(3) and SE(2) joints, mimic followers of any earlier scalar body
+(chains included, sources not necessarily ancestors), and runs the full RNEA/ABA/$M^{-1}$/CRBA/derivative oracle on each.
+The Panda and Talos URDFs are checked with the RNEA/ABA/$M^{-1}$ oracle (\code{tests/assets}), and the URDF loader tests
+cover a mimic declared before its source and the failure cases. SIMD and CUDA are compared with the scalar backend on the
+complex model, with and without a floating base (RNEA, ABA, CRBA, $M^{-1}$, velocities, a Jacobian and the derivatives;
+float and double, ragged packs, several threads on SIMD).
+
+\subsection{Traps}
+\begin{itemize}[leftmargin=*,itemsep=1pt]
+  \item There is no $\tau$ entry for a mimic joint: applied force on it must be moved to its source as
+  $\kappa\,\tau_m$.
+  \item The downloaded/returned accelerations of a mimic joint are $\kappa\ddot q_s$; ask for them with
+  \code{mimic\_accelerations}.
+  \item The tree-layout scratch of a workspace is allocated with it; models without mimic joints allocate none.
+  \item \code{Model::independent\_copy()} keeps limits and metadata of mimic joints; they are informational
+  there, as they are in the mimic model.
+\end{itemize}

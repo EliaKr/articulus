@@ -1394,6 +1394,7 @@ namespace articulus::cuda
         const DeviceModel<T>* model_owner_ { };
         int batch_size_ { };
         std::vector<FrameModelView<T>> frame_descriptors_;
+        mutable std::vector<SE3<T>> host_pose_scratch_;
         LaunchConfig launch_config_ { };
         int automatic_forward_kinematics_threads_ { };
         int automatic_update_frames_threads_ { };
@@ -2017,21 +2018,28 @@ namespace articulus::cuda
                 throw std::logic_error("Body poses must be computed before world-frame output");
             }
 #endif
-            std::vector<SpatialMotion<T>> local(count);
-            detail::check(cudaMemcpy(local.data(), source, count * sizeof(SpatialMotion<T>),
+            detail::check(cudaMemcpy(output.data(), source, count * sizeof(SpatialMotion<T>),
                               cudaMemcpyDeviceToHost),
                 "cudaMemcpy body motion D2H");
             if (reference == ReferenceFrame::Local) {
-                output = std::move(local);
                 return;
             }
-            std::vector<SE3<T>> poses(count);
-            detail::check(
-                cudaMemcpy(poses.data(), pose_, count * sizeof(SE3<T>), cudaMemcpyDeviceToHost),
-                "cudaMemcpy body poses D2H");
+            const SE3<T>* poses = download_poses(pose_, count);
             for (std::size_t index = 0; index < count; ++index) {
-                output[index] = articulus::express_motion(local[index], poses[index], reference);
+                output[index] = articulus::express_motion(output[index], poses[index], reference);
             }
+        }
+
+        // Host staging for a world-frame conversion: sized once, on the first such download.
+        const SE3<T>* download_poses(const SE3<T>* source, std::size_t count) const
+        {
+            if (host_pose_scratch_.size() < count) {
+                host_pose_scratch_.resize(count);
+            }
+            detail::check(cudaMemcpy(host_pose_scratch_.data(), source, count * sizeof(SE3<T>),
+                              cudaMemcpyDeviceToHost),
+                "cudaMemcpy body poses D2H");
+            return host_pose_scratch_.data();
         }
 
         void download_frame_motions(const SpatialMotion<T>* source,
@@ -2061,19 +2069,14 @@ namespace articulus::cuda
                 throw std::logic_error("Body poses must be computed before world-frame output");
             }
 #endif
-            std::vector<SpatialMotion<T>> local(count);
-            detail::check(cudaMemcpy(local.data(), source, count * sizeof(SpatialMotion<T>),
+            detail::check(cudaMemcpy(output.data(), source, count * sizeof(SpatialMotion<T>),
                               cudaMemcpyDeviceToHost),
                 "cudaMemcpy frame motion D2H");
             if (reference == ReferenceFrame::Local) {
-                output = std::move(local);
                 return;
             }
             const std::size_t body_count = static_cast<std::size_t>(model_.njoints) * batch_size_;
-            std::vector<SE3<T>> body_poses(body_count);
-            detail::check(cudaMemcpy(body_poses.data(), pose_, body_count * sizeof(SE3<T>),
-                              cudaMemcpyDeviceToHost),
-                "cudaMemcpy body poses D2H");
+            const SE3<T>* body_poses = download_poses(pose_, body_count);
             for (std::size_t index = 0; index < count; ++index) {
                 const int frame = static_cast<int>(index / static_cast<std::size_t>(batch_size_));
                 const int env = static_cast<int>(index % static_cast<std::size_t>(batch_size_));
@@ -2081,7 +2084,7 @@ namespace articulus::cuda
                 const SE3<T> frame_pose
                     = body_poses[static_cast<std::size_t>(parent) * batch_size_ + env]
                     * frame_descriptors_[frame].Xframe.to_pose();
-                output[index] = articulus::express_motion(local[index], frame_pose, reference);
+                output[index] = articulus::express_motion(output[index], frame_pose, reference);
             }
         }
 
@@ -2124,11 +2127,8 @@ namespace articulus::cuda
             }
 
             const int parent = frame_descriptors_[frame].parent_body;
-            std::vector<SE3<T>> body_poses(count);
             const std::size_t body_offset = static_cast<std::size_t>(parent) * batch_size_;
-            detail::check(cudaMemcpy(body_poses.data(), pose_ + body_offset, count * sizeof(SE3<T>),
-                              cudaMemcpyDeviceToHost),
-                "cudaMemcpy target frame body poses D2H");
+            const SE3<T>* body_poses = download_poses(pose_ + body_offset, count);
             const SE3<T> frame_transform = frame_descriptors_[frame].Xframe.to_pose();
             for (std::size_t environment = 0; environment < count; ++environment) {
                 output[environment] = articulus::express_motion(

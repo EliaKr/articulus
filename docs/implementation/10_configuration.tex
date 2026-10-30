@@ -1,0 +1,128 @@
+\section{Configuration and manifold algorithms}
+\label{sec:guide-configuration}
+
+\begin{ataglance}
+\textbf{Goal.} Integrate, difference, and interpolate configurations on the product manifold, with one shared tangent convention.
+
+\textbf{Picture.} The configuration $q$ lives on a curved space; a tangent vector $\delta$ is a small step in the body frame. \code{integrate} follows the
+step, \code{difference} finds the step between two configurations, and \code{interpolate} walks along the step by a fraction.
+
+\textbf{Derived in.} Math.~Section~\ref{math:sec:manifolds}; below, the identities that tie the three operations together.
+
+\textbf{Key rule.} The right (body) convention is shared by configuration operations and by every derivative; changing it in one place would silently rotate the meaning of Jacobian and derivative columns.
+\end{ataglance}
+
+\subsection{Contract}
+
+Configuration operations are stateless with respect to the workspace. They
+operate on a product manifold and map between configuration and tangent
+coordinates. The central operations are
+\begin{align}
+  q_+&=\operatorname{integrate}(q,\delta),\\
+  \Delta&=\operatorname{difference}(q_1,q_2),\\
+  q(\alpha)&=\operatorname{interpolate}(q_1,q_2,\alpha).
+\end{align}
+For Euclidean joints these reduce to addition, subtraction, and affine
+interpolation. For rotations and free poses they use the corresponding group
+exponential and logarithm.
+
+\subsection{Naive implementation and chosen implementation}
+
+A naive implementation would flatten every joint into a large ambient vector,
+apply a generic matrix exponential, normalize every possible representation,
+and use one finite-difference step to define every tangent operation. This is
+slow and, more importantly, wrong for quaternion or $\SE(3)$ coordinates:
+ambient subtraction is not the local group difference and quaternion storage
+has one redundant direction.
+
+The actual implementation dispatches per joint model. Each joint supplies
+\code{integrate\_joint}, \code{difference\_joint},
+\code{interpolate\_joint}, and related operations. The outer loop only copies
+the resulting block to the model's global offset. No workspace is needed,
+because there is no reusable tree intermediate.
+
+For a rotation, the local convention is a right/body perturbation. If $R$ is
+the current orientation and $\delta$ is a tangent vector,
+\begin{equation}
+  R_+=R\,\Exp([\delta]_{\times}),
+  \qquad
+  \delta=\log(R_1^{-1}R_2).
+  \label{eq:guide-right-rotation}
+\end{equation}
+This convention is shared by configuration differences and analytical
+derivatives. Changing it in only one operation would silently rotate the
+meaning of Jacobian and derivative columns.
+
+
+\begin{derivbox}{Derivation: the three operations are consistent}
+Let $q_+=q\,\Exp(\delta)$, $\Delta=\log(q_1^{-1}q_2)$ and $q(\alpha)=q_1\Exp(\alpha\Delta)$, as in Math.~equations~\eqref{math:eq:right-integration}--\eqref{math:eq:interpolation}.
+
+\textbf{Step 1: integration undoes difference.} $q_1\Exp(\Delta)=q_1\Exp\bigl(\log(q_1^{-1}q_2)\bigr)=q_1\,q_1^{-1}q_2=q_2$, because $\Exp$ and $\log$ are inverse
+on the principal branch. So $\operatorname{integrate}(q_1,\operatorname{difference}(q_1,q_2))=q_2$.
+
+\textbf{Step 2: difference of nothing is nothing.} $\operatorname{difference}(q,q)=\log(q^{-1}q)=\log(\mathbf 1)=0$.
+
+\textbf{Step 3: interpolation endpoints.} $q(0)=q_1\Exp(0)=q_1$ and $q(1)=q_1\Exp(\Delta)=q_2$ by Step~1.
+
+\textbf{Step 4: symmetry of the distance.} $\log(q_2^{-1}q_1)=\log\bigl((q_1^{-1}q_2)^{-1}\bigr)=-\log(q_1^{-1}q_2)$ (the logarithm of an inverse is the negative logarithm on the principal branch), so
+$\norm{\operatorname{difference}(q_2,q_1)}=\norm{\operatorname{difference}(q_1,q_2)}$ and the distance is symmetric. These four statements are exactly the identity tests listed below.
+\end{derivbox}
+
+\subsection{Numerical hot paths}
+
+The small-angle branch uses series expansions because direct expressions such
+as $(1-\cos\theta)/\theta^2$ lose digits through cancellation. The near-$\pi$
+branch chooses a stable axis from the largest diagonal or antisymmetric
+component. SIMD uses lane-wise masks so a small-angle lane can take its series
+branch while another lane uses the regular formula. A branchless blend is
+preferred where it does not evaluate a dangerous expression before selection.
+
+For a new manifold joint, add the scalar implementation first, then the SIMD
+counterpart, and test the operations against group identities:
+\begin{align}
+  \operatorname{integrate}(q,0)&\approx q,\\
+  \operatorname{difference}(q,q)&\approx0,\\
+  \operatorname{integrate}(q,\operatorname{difference}(q,q'))&\approx q',\\
+  \operatorname{distance}(q,q')&=\operatorname{distance}(q',q)
+  \quad\text{when the chosen metric is symmetric.}
+\end{align}
+
+
+\subsection{Initialization and manifold-aware utilities}
+\label{sec:configuration}
+
+\subsubsection{Zero and neutral configurations}
+
+The zero configuration is the identity element of every joint manifold:
+
+\begin{itemize}
+  \item scalar Euclidean joint: zero;
+  \item $\SO(2)$ or continuous rotation: angle zero;
+  \item $\SO(3)$ or $\SE(3)$: unit quaternion $(1,0,0,0)$;
+  \item $\SE(2)$: zero translation and zero angle.
+\end{itemize}
+
+It is valid as a manifold value but is not required to lie inside finite
+position limits. Neutral starts from the same identity representation and
+then handles scalar limits: if both endpoints exist, it uses their midpoint;
+if only one endpoint exists, it uses zero when zero is valid and otherwise the
+finite endpoint; if no endpoint exists, it uses zero. Quaternion and manifold
+identity values are not replaced with an all-zero buffer.
+
+\subsubsection{Random configurations}
+
+For a bounded scalar coordinate, random initialization samples the finite
+interval. For an unbounded scalar, Articulus samples a user-selected finite
+fallback interval. Principal-angle joints are sampled from the intersection of
+their limits and $[-\pi,\pi]$. A random $\SO(3)$ orientation is generated by
+normalizing a four-dimensional vector of independent normal samples; this
+produces a uniform unit-quaternion distribution (the sphere-sampling method
+of~\cite{muller1959,marsaglia1972}; see~\cite{shoemake1992} for uniform random rotations).
+
+\subsubsection{Validity}
+
+Configuration validity checks finite scalar coordinates and limits, principal
+angle ranges, and quaternion normalization. It does not confuse the
+configuration dimension $n_q$ with the tangent dimension $n_v$. In particular,
+the four quaternion coefficients are checked as one unit quaternion while
+the corresponding velocity and acceleration have three entries.

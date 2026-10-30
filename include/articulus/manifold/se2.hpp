@@ -309,7 +309,7 @@ namespace articulus
          * functions above): planar rotation needs only one direction, so there is no
          * Gram-Schmidt projection step at all, and no @f$Q@f$-style correction term, since
          * @f$\SO(2)@f$ is abelian.
-         * @guide{Section "Differentiating composition, inversion, point action, pose residuals, and the Gram-Schmidt decoder"}
+         * @guide{math,Section "Differentiating geometric operations"}
          */
         // clang-format on
         ARTICULUS_HD static SE2 from_gram_schmidt(const PlanarGramSchmidtTangent<T>& z)

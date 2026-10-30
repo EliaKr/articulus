@@ -1,0 +1,46 @@
+\section{CUDA}
+\label{sec:cuda}
+
+CUDA uses one thread per robot environment
+(the execution model is described in~\cite{cudaguide}; for related GPU work on
+rigid-body dynamics see~\cite{plancher2022}):
+\begin{equation}
+  \texttt{env}=\texttt{blockIdx.x}\cdot\texttt{blockDim.x}
+  +\texttt{threadIdx.x}.
+\end{equation}
+Each thread runs the serial body recursion for one robot. Model arrays and
+workspace arrays use robot-fastest storage, so neighboring threads access
+neighboring environments for the same body, coordinate, or joint column.
+The robot model is uploaded once to device memory; each batch owns device
+storage for $q$, $v$, $a$, $\tau$, transforms, motions, forces, and ABA
+scratch. The public state and external-force arrays use the layouts of
+Section~\ref{sec:batched-layouts}.
+
+The target-frame velocity and acceleration kernels use the same core operation
+with a fixed frame index. A kernel thread writes one selected frame value for
+its environment; it does not populate unrelated frame entries. A local target
+download copies one frame-major slice. A \code{LocalWorldAligned} or \code{World} target
+download additionally copies the selected frame's parent-body poses so the
+cached local motion can be rotated into world axes (and, for \code{World},
+moved to the world origin) without downloading the complete pose or frame
+arrays.
+
+The CUDA launch block size can be explicit or automatically selected. The
+automatic policy considers the batch size and kernel occupancy rather than
+using one hard-coded block size for every model. Small robot batches may not
+fill the device, while large batches amortize launch and memory costs.
+
+CUDA Jacobian queries follow the same scopes as scalar code. A full cache
+kernel computes one world motion-subspace block per joint and robot. A target
+query may first compute only the target support path, then a target kernel
+assembles columns. The output is still angular-first and robot-fastest.
+
+
+\subsection{CUDA hot paths}
+
+CUDA kernels avoid recursion and host-owned allocation. The iterative FK path
+counts the target depth, then walks the support path with explicit indices. A
+target frame download copies only the selected frame and, for a world result,
+the selected parent-body pose data needed for conversion. An all-frame
+download is intentionally a different operation with a different bandwidth
+contract.

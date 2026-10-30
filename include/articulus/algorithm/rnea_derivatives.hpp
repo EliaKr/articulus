@@ -9,7 +9,7 @@
  * Closed-form (not finite-difference, not autodiff) derivatives of
  * @f$\tau=\mathrm{RNEA}(q,v,a)@f$ with respect to configuration and velocity.
  *
- * @guide{Section "Analytical derivatives"}
+ * @guide{math,Part "Analytical derivatives"}
  */
 // clang-format on
 
@@ -200,7 +200,7 @@ namespace articulus
      * `aba_derivatives`, which is cheaper than combining this call with `inverse_mass_matrix`.
      *
      * @see aba_derivatives, inverse_mass_matrix, crba
-     * @guide{Section "Analytical derivatives"}
+     * @guide{math,Part "Analytical derivatives"}
      */
     // clang-format on
     template <class T>

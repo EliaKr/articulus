@@ -19,7 +19,7 @@ set(ARTICULUS_CUDA_ARCHITECTURES "native" CACHE STRING
     "CUDA architectures to compile for (native, all, all-major, or a semicolon-separated list)")
 option(ARTICULUS_BUILD_BENCHMARKS "Build Articulus CPU/SIMD/CUDA benchmarks" OFF)
 option(ARTICULUS_BUILD_EXAMPLES "Build Articulus usage examples" OFF)
-option(ARTICULUS_BUILD_DOCS "Build the Doxygen API reference target" OFF)
+option(ARTICULUS_BUILD_DOCS "Build the documentation targets (PDF documents, Doxygen API reference)" OFF)
 option(ARTICULUS_BUILD_VIEWER
     "Build the optional web-based visualizer (WebSocket/HTTP server + Three.js frontend). \
 Requires the URDF loader's TinyXML2 dependency and POSIX sockets (Linux/macOS)." OFF)
@@ -89,6 +89,46 @@ articulus_configure_release_optimization_flags()
 if(ARTICULUS_BUILD_DOCS)
     find_package(Doxygen REQUIRED)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+    # The PDF documents are built next to their sources, in docs/. The implementation guide reads
+    # the math document's .aux file for its references, so it is built second.
+    add_custom_target(articulus_docs_check
+        COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_docs.py"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMENT "Checking the code names and citations in the LaTeX documents")
+    find_program(ARTICULUS_LATEXMK latexmk)
+    if(ARTICULUS_LATEXMK)
+        set(_articulus_docs_dir "${CMAKE_CURRENT_SOURCE_DIR}/docs")
+        set(_articulus_latexmk "${ARTICULUS_LATEXMK}" -pdf -interaction=nonstopmode -halt-on-error)
+        file(GLOB _articulus_common_sources CONFIGURE_DEPENDS "${_articulus_docs_dir}/common/*.tex")
+        file(GLOB _articulus_math_sources CONFIGURE_DEPENDS "${_articulus_docs_dir}/math/*.tex")
+        file(GLOB _articulus_implementation_sources CONFIGURE_DEPENDS
+            "${_articulus_docs_dir}/implementation/*.tex")
+        add_custom_command(
+            OUTPUT "${_articulus_docs_dir}/articulus_math.pdf"
+            COMMAND ${_articulus_latexmk} articulus_math.tex
+            COMMAND "${CMAKE_COMMAND}" -E touch "${_articulus_docs_dir}/articulus_math.pdf"
+            DEPENDS "${_articulus_docs_dir}/articulus_math.tex" "${_articulus_docs_dir}/references.bib"
+                ${_articulus_common_sources} ${_articulus_math_sources}
+            WORKING_DIRECTORY "${_articulus_docs_dir}"
+            COMMENT "Building docs/articulus_math.pdf")
+        add_custom_command(
+            OUTPUT "${_articulus_docs_dir}/articulus_implementation.pdf"
+            COMMAND ${_articulus_latexmk} -g articulus_implementation.tex
+            COMMAND "${CMAKE_COMMAND}" -E touch "${_articulus_docs_dir}/articulus_implementation.pdf"
+            DEPENDS "${_articulus_docs_dir}/articulus_implementation.tex"
+                "${_articulus_docs_dir}/articulus_math.pdf" "${_articulus_docs_dir}/references.bib"
+                ${_articulus_common_sources} ${_articulus_implementation_sources}
+            WORKING_DIRECTORY "${_articulus_docs_dir}"
+            COMMENT "Building docs/articulus_implementation.pdf")
+        add_custom_target(articulus_pdfs
+            DEPENDS "${_articulus_docs_dir}/articulus_math.pdf"
+                "${_articulus_docs_dir}/articulus_implementation.pdf")
+    else()
+        message(STATUS "latexmk not found: the articulus_pdfs target is not available, "
+            "and articulus_docs uses the PDF documents in docs/ as they are")
+    endif()
+
     add_custom_target(articulus_docs
         COMMAND "${DOXYGEN_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/docs/Doxyfile"
         COMMAND "${Python3_EXECUTABLE}"
@@ -96,6 +136,9 @@ if(ARTICULUS_BUILD_DOCS)
             "${CMAKE_CURRENT_SOURCE_DIR}/docs/api/xml" "${CMAKE_CURRENT_SOURCE_DIR}/docs/api/html"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         COMMENT "Generating the Articulus Doxygen API reference and its ranked search index")
+    if(TARGET articulus_pdfs)
+        add_dependencies(articulus_docs articulus_pdfs)
+    endif()
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ArticulusDependencies.cmake")

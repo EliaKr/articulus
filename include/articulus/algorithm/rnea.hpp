@@ -11,7 +11,7 @@
  * against (`crba` via @f$M e_j=\mathrm{RNEA}(q,v,e_j)-\mathrm{RNEA}(q,v,0)@f$, `aba`
  * by round trip).
  *
- * @guide{Section "RNEA: recursive Newton--Euler inverse dynamics"}
+ * @guide{math,Section "RNEA: recursive Newton--Euler inverse dynamics"}
  */
 // clang-format on
 
@@ -110,7 +110,7 @@ namespace articulus
      * sign/frame error.
      *
      * @see aba, crba, rnea_derivatives
-     * @guide{Section "RNEA"}
+     * @guide{math,Section "RNEA: recursive Newton--Euler inverse dynamics"}
      */
     // clang-format on
     template <class T>

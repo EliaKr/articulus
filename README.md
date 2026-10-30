@@ -161,14 +161,15 @@ and the optional Pinocchio comparison tests — is in [docs/build.md](docs/build
 | [docs/errors.md](docs/errors.md) | The exception taxonomy and invalid-input rules |
 | [docs/benchmarks.md](docs/benchmarks.md) | Full benchmark methodology and tables |
 | [docs/crba_performance_investigation.md](docs/crba_performance_investigation.md) | Profiling CRBA against Pinocchio |
-| [docs/articulus_guide.pdf](docs/articulus_guide.pdf) ([.tex](docs/articulus_guide.tex)) | Mathematical derivations mapped to the API |
+| [docs/articulus_math.pdf](docs/articulus_math.pdf) ([.tex](docs/articulus_math.tex)) | Mathematics and algorithms: conventions and derivations |
+| [docs/articulus_implementation.pdf](docs/articulus_implementation.pdf) ([.tex](docs/articulus_implementation.tex)) | Implementation guide: architecture, backends, verification, performance |
 
 Public headers carry Doxygen comments; `docs/developers.md` covers generating the HTML reference.
 
 ## References and acknowledgments
 
 Articulus implements established rigid-body dynamics algorithms; it does not claim new ones.
-The [Articulus Guide](docs/articulus_guide.pdf) cites the sources where each result is used and
+[Mathematics and Algorithms](docs/articulus_math.pdf) cites the sources where each result is used and
 ends with two reference lists, the scientific literature and the software and code
 (source: [docs/references.bib](docs/references.bib)). The main sources are:
 

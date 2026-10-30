@@ -1,0 +1,209 @@
+\section{Workspace architecture and cache contracts}
+\label{sec:guide-workspace}
+
+\begin{ataglance}
+\textbf{Purpose.} The workspace is reusable scratch shared by many algorithms. This chapter states what it contains, which call
+invalidates what, and how storage is laid out for the scalar, SIMD, and CUDA backends.
+
+\textbf{Picture.} A dependency graph: $q$ feeds transforms and poses; $(v,a)$ feed motions; motions feed forces and derivative scratch. Changing an input
+invalidates everything downstream of it and nothing else.
+
+\textbf{Key rules.} Document what each API invalidates; batched layouts are robot-fastest so that one loop over a body reads contiguous lanes; a
+target query leaves unrelated cache entries \emph{unavailable}, not stale.
+\end{ataglance}
+
+\subsection{The workspace and its companions}
+
+The workspace is reusable scratch, not a second model and not a persistent
+simulation state. On the scalar backend, \code{Workspace} is the main object and three
+companions hold what most callers never need: \code{DerivativeWorkspace} for the analytical
+derivatives, \code{JvpWorkspace} for tangents and \code{VjpWorkspace} for cotangents. The SIMD
+workspace and the CUDA batch keep the equivalent scratch inside one object, allocated lazily.
+Across these objects, the scratch includes arrays such as
+\begin{center}
+\begin{tabular}{@{}p{0.28\linewidth}p{0.29\linewidth}p{0.31\linewidth}@{}}
+\toprule
+Family & Representative fields & Used by\\
+\midrule
+kinematics & \code{Xup}, \code{pose}, \code{frame\_pose} & FK, frames, Jacobians\\
+motion & \code{v}, \code{a}, \code{c} & kinematics, RNEA, ABA\\
+force & \code{f} & RNEA, derivative passes\\
+Jacobian & \code{joint\_jacobian} & full-tree and target Jacobians\\
+ABA & articulated inertia, $U$, bias, factors, $u$ & ABA and fused derivatives\\
+world frame & world$\to$body transforms, world joint columns & CRBA, Minv, derivatives\\
+CRBA & origin-referenced composite inertia $(m,h,I_o)$, ancestor lists & CRBA\\
+Minv & subtree column lists and force blocks, $U^W$, $U^WD^{-1}$, dense $N_b\times n_v$ scratch & inverse mass matrix, fused derivatives\\
+derivatives & world $v,a,I,C^{\mathsf T}$ per body; $c_0,\delta v,e$ per coordinate; $\partial\tau$ outputs & $\partial\tau/\partial q$, $\partial\tau/\partial v$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Sharing this scratch reduces allocation and enables fused algorithms. It also
+means that APIs must document what they invalidate. A dynamics call may reuse
+the local transforms and overwrite the motion/force scratch. A target frame
+query may write only one output and deliberately leave unrelated frame-cache
+entries unavailable.
+
+\subsection{Validity rules}
+
+The useful mental model is a dependency graph, not a collection of booleans:
+
+\begin{center}
+\begin{tikzpicture}[
+  >=Latex,
+  box/.style={draw,rounded corners=2pt,align=center,minimum width=28mm,
+              minimum height=10mm,inner sep=2pt,fill=white},
+  input/.style={box,fill=blue!7},
+  cache/.style={box,fill=green!10},
+  output/.style={box,fill=orange!12},
+  group/.style={draw,rounded corners=5pt,thick,inner sep=0pt},
+  group label/.style={font=\scriptsize\bfseries,anchor=west},
+  flow/.style={->,very thick,blue!65!black},
+  shared/.style={->,thick,dashed,gray!70!black},
+  label/.style={font=\scriptsize,fill=white,inner sep=1pt,text=blue!55!black},
+  every node/.style={font=\small}]
+  % The three regions separate inputs, reusable cache state, and query scratch.
+  % They are drawn first so that the node boxes remain visually prominent.
+  \draw[group,fill=blue!3] (-1.60,2.3) rectangle (1.60,-2.05);
+  \draw[group,fill=green!3] (2.25,2.3) rectangle (8.95,-2.05);
+  \draw[group,fill=orange!3] (9.55,2.3) rectangle (13,-2.05);
+  \node[group label,text=blue!55!black] at (-1.40,2.05) {inputs};
+  \node[group label,text=green!45!black] at (2.45,2.05) {reusable geometry and kinematics};
+  \node[group label,text=orange!65!black] at (9.75,2.05) {derived workspaces};
+
+  \node[input] (model) at (0,1.25) {static model\\topology and\\joint data};
+  \node[input] (q) at (0,0.05) {$q$\\configuration};
+  \node[input] (va) at (0,-1.35) {$v,\ a$\\motion inputs};
+
+  \node[cache] (x) at (4.0,0.5) {local motion\\transforms\\$ {}^{i}\!X_{p(i)}$};
+  \node[cache] (pose) at (7.45,0.5) {body poses\\$ {}^{W}\!T_i$};
+  \node[cache] (motion) at (4.0,-1.35) {body motion\\$ {}^{i}\!V_i$};
+  \node[cache] (accel) at (7.45,-1.35) {body acceleration\\$ {}^{i}\!A_i$};
+
+  \node[output] (jac) at (11.4,0.5) {target\\Jacobian\\$ {}^{T}\!J$};
+  \node[output] (dyn) at (11.4,-1.1) {dynamics\\workspace\\forces, ABA,\\CRBA};
+
+  \draw[flow] (q) -- (x);
+  \draw[flow] (x) -- (pose);
+  \draw[flow] (x) -- (motion);
+  \draw[flow] (va) -- (motion);
+  \draw[flow] (motion) -- (accel);
+  \draw[flow] (pose) -- (jac);
+  % \draw[flow] (motion) -- (dyn);
+  \draw[flow] (accel) -- (dyn);
+
+  % Static metadata is shared by every workspace, while a direct q-to-query
+  % edge denotes a support-path query that need not materialize every cache.
+  \draw[shared] (model.east) to[bend left=18] (x.north west);
+  \draw[shared] (q) to[bend left=22] node[label,below,yshift=-2] {support path} (jac);
+  \draw[flow] (motion) to[bend right=22] (dyn);
+\end{tikzpicture}
+\end{center}
+
+Changing $q$ invalidates transforms, poses, motions, accelerations, Jacobians,
+and dynamics values. Changing $v$ leaves poses valid but invalidates velocity,
+acceleration, bias, force, and derivative values. Changing $a$ invalidates
+RNEA force and torque results but not geometry. Changing a requested output
+reference frame changes only the representation of the result, not the
+underlying local cache.
+
+The wrapper should establish the minimum prerequisite rather than always
+calling full FK. Dynamics calls use \code{compute\_dynamics\_kinematics} to
+produce local transforms without materializing world body poses. A world pose
+query uses \code{forward\_kinematics}; a target Jacobian can use a support-path
+pass. This separation is the difference between a minimal algorithm and a
+convenience composition that happens to be correct.
+
+\subsection{Storage layout}
+
+Scalar storage is body-major and contiguous. A six-vector is angular-first:
+\begin{equation}
+  V=\twist{\omega}{v},\qquad F=\twist{n}{f}.
+\end{equation}
+Jacobian outputs are $6\times n_v$ column-major because each joint column is
+a spatial motion. Dense matrices such as $M$, $M^{-1}$, and derivative outputs
+are row-major because row access is used by callers and by the matrix products
+in the derivative chain rule.
+
+For a SIMD batch, a lane represents one independent robot. Coordinates are
+usually coordinate-major with robot/environment fastest, while unpacked body
+and frame outputs are body/frame-major with robot fastest:
+\begin{equation}
+  \code{value}[\text{body}\cdot B+\text{robot}].
+\end{equation}
+The layout is chosen so one core loop reads the same body quantity for many
+robots. It is not chosen to make one robot's six coordinates adjacent. The dense
+matrix outputs ($M$, $M^{-1}$, $\partial\tau/\partial q$, $\partial\tau/\partial v$,
+$\partial a/\partial q$, $\partial a/\partial v$) follow the same rule with the
+matrix entry as the slow index,
+$\code{out}[(\text{row}\cdot n_v+\text{column})\cdot B+\text{robot}]$, on both SIMD and
+CUDA; the CUDA batch keeps them on the device until they are explicitly downloaded.
+The batched state arrays $q$, $v$, $a$, and $\tau$ use
+$\code{value}[\text{coordinate}\cdot B+\text{robot}]$. External wrenches use
+the same robot-fastest SoA convention on both backends:
+$\code{external}[(\text{body}\cdot6+\text{component})\cdot B+\text{robot}]$,
+with torque $(x,y,z)$ followed by force $(x,y,z)$.
+
+
+\subsection{What is intentionally not computed}
+
+Several savings are part of the algorithm design:
+
+\begin{enumerate}[leftmargin=2em]
+  \item RNEA and ABA compute local $ {}^{i}\!X_{p(i)}$ transforms, not world
+  poses, because their recursions use parent-to-child actions.
+  \item \code{update\_frames} computes only frames, assuming body poses are
+  current.
+  \item A target Jacobian computes only the target support path when the full
+  Jacobian cache is absent.
+  \item A one-frame velocity or acceleration query applies one fixed transform,
+  while an all-frame update loops over all registered frames.
+  \item A cached Jacobian query transforms only the requested columns and
+  applies the target-origin shift; it does not rebuild every joint column.
+\end{enumerate}
+
+
+\subsection{Cache validity as a state machine}
+
+A workspace cache is valid only relative to the inputs that produced it. A
+compact way to reason about invalidation is:
+
+\begin{center}
+\begin{tikzpicture}[
+    >=Latex,
+    state/.style={rounded corners,draw,minimum width=29mm,minimum height=9mm,
+                  align=center,fill=blue!7},
+    transition/.style={->,thick,blue!70!black},
+    every node/.style={font=\small}]
+  \node[state] (empty) at (0,0) {empty};
+  \node[state] (body) at (4.0,0) {body cache\\current};
+  \node[state] (frames) at (8.0,0) {frame cache\\current};
+  \node[state] (jac) at (4.0,-2.0) {Jacobian cache\\current};
+  \node[state] (dyn) at (8.0,-2.0) {dynamics\\scratch current};
+  \draw[transition] (empty)--node[above]{FK} (body);
+  \draw[transition] (body)--node[above]{update frames} (frames);
+  \draw[transition] (body)--node[left]{full Jacobian} (jac);
+  \draw[transition] (empty) to[bend right=25] node[below]{RNEA/ABA preparation} (dyn);
+  \draw[transition,dashed] (frames) to[bend left=20]
+      node[above]{new $q$} (empty);
+  \draw[transition,dashed] (jac) to[bend right=20]
+      node[left]{new $q$} (empty);
+\end{tikzpicture}
+\end{center}
+
+The Jacobian cache holds world-expressed columns, so a query in another reference frame only converts them and does
+not invalidate the cache. Dynamics does not pass through the body pose cache at all: it computes local transforms directly,
+and because it overwrites scratch that the kinematic caches share, \code{rnea}, \code{aba} and \code{crba} call
+\code{invalidate\_body\_state}. A public algorithm should either establish the cache it needs or state its precondition.
+The precondition checks (\code{require\_body\_poses} and its companions) only run with
+\code{ARTICULUS\_ENABLE\_RUNTIME\_VALIDATION} on; with it off, a violated precondition reads stale values.
+
+
+\subsection{Allocation}
+
+Algorithm calls do not allocate. Constructing a workspace may allocate
+vectors; the intended control or simulation loop reuses the workspace. The
+same holds on the SIMD backend, at any thread count and batch size, with one deliberate exception: the SIMD workspace
+and the CUDA batch allocate the (large) scratch for the inverse mass matrix, the derivatives and the products on the first
+call that needs it, so plain RNEA/ABA/CRBA users never pay for it. Later calls do not allocate. The allocation tests
+(\code{tests/core/allocation\_tests.cpp}, \code{tests/simd/allocation\_tests.cpp}) hold every algorithm to this.

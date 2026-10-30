@@ -18,7 +18,7 @@
  * to assemble the dense `n_v x n_v` output via three additional world-frame passes
  * this entry point skips entirely.
  *
- * @guide{Section "Analytical derivatives"}
+ * @guide{math,Section "Mass-matrix products"}
  */
 // clang-format on
 
@@ -39,7 +39,8 @@ namespace articulus
 
         template <bool HasMimic, class T>
         void inverse_mass_matvec_impl(const ModelView<T>& model, Workspace<T>& workspace,
-            JvpWorkspace<T>& jvp, const T* x, T* z)
+            SpatialForce<T>* tangent_force, SpatialMotion<T>* tangent_acceleration, const T* x,
+            T* z)
         {
             DynamicsContext<T, HasMimic> context { model, nullptr, nullptr, workspace.Xup.data(),
                 workspace.v.data(), workspace.a.data(), workspace.c.data(),
@@ -51,8 +52,8 @@ namespace articulus
             context.articulated_D_inverse_scalar_data
                 = workspace.articulated_D_inverse_scalar.data();
             context.articulated_u_data = workspace.articulated_u.data();
-            context.tangent_force_data = jvp.tangent_force_data();
-            context.tangent_acceleration_data = jvp.tangent_acceleration_data();
+            context.tangent_force_data = tangent_force;
+            context.tangent_acceleration_data = tangent_acceleration;
 
             bool succeeded;
             if constexpr (HasMimic) {
@@ -100,20 +101,31 @@ namespace articulus
 
         template <class T>
         void inverse_mass_matvec_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
-            JvpWorkspace<T>& jvp, const T* q, const T* x, T* z)
+            SpatialForce<T>* tangent_force, SpatialMotion<T>* tangent_acceleration, const T* q,
+            const T* x, T* z)
         {
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
             try {
                 if (model.nmimic > 0) {
-                    inverse_mass_matvec_impl<true>(model, workspace, jvp, x, z);
+                    inverse_mass_matvec_impl<true>(
+                        model, workspace, tangent_force, tangent_acceleration, x, z);
                 } else {
-                    inverse_mass_matvec_impl<false>(model, workspace, jvp, x, z);
+                    inverse_mass_matvec_impl<false>(
+                        model, workspace, tangent_force, tangent_acceleration, x, z);
                 }
             } catch (...) {
                 std::fill(z, z + model.nv, std::numeric_limits<T>::quiet_NaN());
                 throw;
             }
+        }
+
+        template <class T>
+        void inverse_mass_matvec_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
+            JvpWorkspace<T>& jvp, const T* q, const T* x, T* z)
+        {
+            inverse_mass_matvec_unchecked(model, workspace, jvp.tangent_force_data(),
+                jvp.tangent_acceleration_data(), q, x, z);
         }
 
     } // namespace detail
@@ -146,7 +158,7 @@ namespace articulus
      * `aba_jvp(q, v, tau, dq=0, dv=0, dtau=x, a, da).da` for any `(v, tau)`.
      *
      * @see inverse_mass_matrix, aba_jvp, mass_matvec
-     * @guide{Section "Analytical derivatives"}
+     * @guide{math,Section "Mass-matrix products"}
      */
     // clang-format on
     template <class T>

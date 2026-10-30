@@ -27,13 +27,13 @@
  * the subtree mass @f$m_j@f$ and moment @f$\mu_j=\sum_{i\in\mathrm{sub}(j)}m_ip_i@f$
  * @f[ J_{\mathrm{com},k}=\frac1M\left(m_jv_0+\omega\times\mu_j\right) . @f]
  * Its time derivative @f$\dot J_{\mathrm{com}}@f$ satisfies
- * @f$\ddot p_{\mathrm{com}}=J_{\mathrm{com}}a+\dot J_{\mathrm{com}}v@f$ (see the guide).
+ * @f$\ddot p_{\mathrm{com}}=J_{\mathrm{com}}a+\dot J_{\mathrm{com}}v@f$ (see docs/articulus_math.pdf).
  *
  * @impl One backward pass accumulates the subtree masses and moments, one loop over the joint
  * columns assembles the Jacobian.
  * @complexity @f$O(N_b+n_v)@f$.
  *
- * @guide{Section "Center of mass and Jacobian time derivatives"}
+ * @guide{math,Section "Center of mass and Jacobian time derivatives"}
  */
 // clang-format on
 

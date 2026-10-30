@@ -1,0 +1,36 @@
+\section{SIMD}
+\label{sec:simd}
+
+SIMD parallelizes independent robots, not coordinates within one robot. A
+packed scalar $P=\operatorname{Pack}(T,W)$ represents one quantity for $W$
+robots. The same body index and same joint type are evaluated in all lanes:
+\begin{equation}
+  \texttt{Vec3<P>}=(x_0,\ldots,x_{W-1})
+\end{equation}
+conceptually stores the same vector component for $W$ environments.
+
+With the layouts of Section~\ref{sec:batched-layouts}, loading one coordinate for a SIMD group is therefore contiguous. Full groups
+use one vector load/store; the final short group uses a temporary lane array
+and stores only valid lanes. When there are several packed groups, the SIMD
+workspace can distribute groups over worker threads. Each worker still runs
+the same body recursion within its packed group.
+
+The trigonometric hot path uses a packed \code{sincos} operation so a joint
+rotation computes sine and cosine together; when enabled, the AVX2 packed sine and
+cosine are evaluated with SLEEF~\cite{shibata2020,sleef}. Euclidean joints use packed
+arithmetic directly. Manifold joints use packed matrix/quaternion formulas,
+but the topology and joint variant are uniform over all lanes.
+
+For frame motion, the SIMD target operation first runs the shared core
+propagation for one selected frame in every packed group, then unpacks only
+the valid robot lanes. It does not loop over the other registered frames. The
+all-frame operation retains the loop over $N_f$ when a complete frame cache is
+requested.
+
+
+\subsection{SIMD lane behavior}
+
+SIMD uses masks for invalid lanes, small-angle branches, and ABA failures. A
+failed robot must not poison neighboring robots. Reductions and Cholesky
+checks are performed lane-wise. Output unpacking is a representation boundary;
+it must not alter the arithmetic convention.

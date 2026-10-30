@@ -52,7 +52,7 @@
  * subtracting quaternion coefficients:
  * @f$J_{:,k}\approx \mathrm{difference}(q,\mathrm{integrate}(q,e_k,h))/h@f$.
  *
- * @guide{Section "Geometric Jacobians"}
+ * @guide{math,Section "Geometric Jacobians"}
  */
 // clang-format on
 

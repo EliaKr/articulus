@@ -1,0 +1,41 @@
+\section{Python and PyTorch}
+\label{sec:bindings}
+
+This section records the design of the bindings; \code{docs/python.md} is the usage guide and describes how to
+expose a new algorithm.
+
+\subsection{Layers}
+
+\code{python/src/} holds the nanobind sources of the native modules: \code{articulus} (\code{scalar.cpp},
+\code{model.cpp}, \code{urdf.cpp}), \code{articulus.batch} (\code{simd.cpp}), \code{articulus.manifold}
+(\code{manifold.cpp}), the optional \code{articulus.cuda} extension (\code{cuda.cpp}), and the optional viewer
+(\code{viz.cpp}). \code{python/articulus/torch.py} is pure Python on top of them. The native functions keep the
+library's own layouts and workspaces.
+
+\subsection{The autograd carrier}
+
+A pose's storage $(q,t)\in\R^7$ and its intrinsic perturbation in $\R^6$ have different dimensions, so an
+ordinary PyTorch gradient of the storage tensor would be the wrong object: a seven-dimensional ``gradient'' of a
+redundant quaternion. \code{articulus.torch} therefore represents a pose as a pair: \code{value}, the plain
+$(\dots,7)$ data that PyTorch never differentiates, and \code{carrier}, a $(\dots,6)$ tensor whose only purpose is to
+give PyTorch a correctly shaped autograd edge. The forward contents of a carrier are never read. During
+\code{loss.backward()}, the gradient PyTorch computes for a carrier is exactly the pose's body-tangent cotangent, so
+six-dimensional cotangents propagate end to end through PyTorch's native backward pass
+(Math.~Section~\ref{math:sec:se3-differentiation}).
+
+\subsection{Differentiable dynamics}
+
+\code{aba}, \code{rnea}, \code{mass\_matvec}, and \code{inverse\_mass\_matvec} in \code{articulus.torch} are the batched
+dynamics with their VJPs attached. A plain tensor has the wrong shape for the gradient of $q$ whenever
+$n_q\ne n_v$ for a joint, so \code{Configuration} is the carrier-aware $q$: it knows each body's joint kind, treats an
+\code{se3}, \code{so3}, or \code{se2} block as the matching manifold type, and every other block as a plain tensor.
+For a model without such joints, a plain tensor works directly.
+
+\subsection{CUDA}
+
+Passing CUDA tensors enqueues the call on PyTorch's current CUDA stream, so it is only ordered against work on that
+stream; crossing streams without synchronizing is the caller's responsibility, as with any custom CUDA PyTorch
+operation. A plain-tensor $q$ stays on the device throughout. A \code{Configuration} decides from the device of the
+call's other tensors. If every block is CUDA-resident there is again no host round trip. Only a \code{Configuration}
+with a CPU-built block has one, bounded: the assembled $q$ is uploaded once per call and $\bar q$ is downloaded once per
+\code{backward()}, so it can flow through the CPU-side autograd graph.

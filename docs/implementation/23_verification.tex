@@ -1,0 +1,67 @@
+\section{Verification}
+\label{sec:impl-verification}
+
+\code{tests/test\_suites.md} describes the suite function by function. The scalar backend is the numerical reference for
+the other backends, so it relies on independent oracles: hand-worked values, finite differences, algebraic identities,
+and equivalence between algorithms.
+
+\subsection{Where the identities are tested}
+
+Each group of identities in Math.~Appendix~\ref{math:sec:tests} has a home in the suite:
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.34\linewidth}p{0.3\linewidth}p{0.27\linewidth}@{}}
+\toprule
+Identities & Scalar (\code{tests/core/}) & Pinocchio (\code{tests/pinocchio/})\\
+\midrule
+manifolds and their Jacobians & \code{lie\_tests.cpp}, \code{configuration\_tests.cpp} & \code{lie\_tests.cpp}, \code{configuration\_tests.cpp}\\
+spatial algebra and duality & \code{math\_tests.cpp} & \\
+kinematics and Jacobians & \code{kinematics\_tests.cpp}, \code{jacobian\_tests.cpp} & \code{kinematics\_tests.cpp}\\
+RNEA, ABA, CRBA & \code{rnea\_tests.cpp}, \code{aba\_tests.cpp}, \code{crba\_tests.cpp} & \code{dynamics\_tests.cpp}\\
+$M^{-1}$ and derivatives & \code{derivatives\_tests.cpp}, \code{jvp\_tests.cpp}, \code{vjp\_tests.cpp} & \\
+mimic joints & \code{mimic\_tests.cpp} & \code{asset\_tests.cpp}\\
+center of mass and $\dot J$ & \code{center\_of\_mass\_tests.cpp}, \code{jacobian\_tests.cpp} & \code{center\_of\_mass\_tests.cpp}\\
+merging fixed joints & \code{tests/assets/asset\_tests.cpp} & \code{asset\_tests.cpp}\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The oracles for the derivatives are listed in Section~\ref{sec:guide-derivative-tests} and those for mimic joints in
+Section~\ref{sec:impl-mimic}. Allocation is tested separately (\code{tests/core/allocation\_tests.cpp},
+\code{tests/simd/allocation\_tests.cpp}).
+
+\subsection{Comparison with Pinocchio}
+
+Pinocchio~\cite{carpentier2019,pinocchio} is the external reference, in an optional test executable. The tests remap its
+linear-then-angular layout, quaternion order, and free-flyer tangent order. The $\SE(3)$ and $\SO(3)$ right Jacobians of
+$\Exp$ and $\log$ are compared with \code{Jexp6}/\code{Jlog6} and \code{Jexp3}/\code{Jlog3} as well as with finite
+differences. Pinocchio has no mimic constraint, so a constrained model is compared with $J_{\mathrm{red}}=J_{\mathrm{full}}G$
+at the expanded state. Models are loaded with merged fixed joints for the center-of-mass comparison, because Pinocchio
+lumps mass welded to the universe into the universe.
+
+\subsection{Backend parity}
+
+For the same model, state, and pose, scalar CPU, SIMD, and CUDA should agree
+within precision-dependent tolerances. The comparison must account for layout:
+scalar state arrays are per-robot, SIMD/CUDA $q$, $v$, $a$, and $\tau$ arrays
+are coordinate-major with robot-fastest lanes, and batched external wrenches
+are component-major with robot-fastest lanes. Compare after unpacking to a
+common body/frame and coordinate order. Independent implementations such as Pinocchio~\cite{carpentier2019,pinocchio} are useful as
+an external reference, but internal backend parity should be checked even
+when an external reference is unavailable.
+
+\subsection{Parity testing}
+
+Every backend should be checked at three levels:
+
+\begin{enumerate}[leftmargin=2em]
+  \item exact structural outputs: zeros, dimensions, symmetry, and cache scope;
+  \item numerical parity against scalar double precision and finite differences;
+  \item performance with equal preparation, output, and transfer scopes.
+\end{enumerate}
+
+Do not call a cached target query on one backend and a from-$q$ full-tree query
+on another and label the result \text{algorithm speed}. The benchmark suite
+must state whether pose preparation, output packing, host/device transfer, and
+frame propagation are included.

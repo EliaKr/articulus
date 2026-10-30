@@ -1,0 +1,125 @@
+\section{RNEA: inverse dynamics}
+\label{sec:guide-rnea}
+
+\begin{ataglance}
+\textbf{Goal.} Inverse dynamics with one forward and one backward pass and no world poses.
+
+\textbf{Picture.} Forward: propagate motion. Backward: each body reports the wrench needed
+to move it and everything below it; the parent receives it through the force transform and
+each joint keeps only its component along $S$.
+
+\textbf{Derived in.} Math.~Sections~\ref{math:sec:rnea-derivation-newton-euler}--\ref{math:sec:rnea-derivation-gravity}
+(spatial Newton--Euler, tree balance and $\tau=S\transpose f$, gravity as a base acceleration).
+
+\textbf{Key rules.} External forces are in body coordinates and subtracted; the root
+acceleration is $(0,-g)$; the reverse loop uses the transpose of the local transform; RNEA is
+affine in $a$ with slope $M$, which is the basis of the mass-matrix oracle.
+\end{ataglance}
+
+\subsection{Contract and reference mechanics}
+
+The recursion is Math.~equations~\eqref{math:eq:rnea-forward}--\eqref{math:eq:rnea-force-accumulation}, with the root
+acceleration $(0,-g)$ so that gravity needs no separate force term on every body.
+
+\subsection{Call dependency and code path}
+
+The scalar wrapper performs the following sequence:
+
+\begin{enumerate}[leftmargin=2em]
+  \item invalidate body-derived outputs;
+  \item compute local joint transforms from $q$;
+  \item construct a \code{DynamicsContext};
+  \item run \code{forward\_velocities};
+  \item run \code{forward\_accelerations};
+  \item run \code{initialize\_rnea\_forces};
+  \item run the reverse force/torque loop;
+  \item run \code{project\_mimic\_torques}, which adds each mimic body's reflected force to its source;
+  \item write the generalized $\tau$ array.
+\end{enumerate}
+
+The dynamics-only preparation is crucial. RNEA needs local spatial transforms,
+not world poses. Computing all poses first would be correct but adds rotation,
+translation, and cache writes that never enter the force recursion.
+
+\begin{lstlisting}
+forward_velocities(context);
+forward_accelerations(context, root_acceleration);
+initialize_rnea_forces(context);  // I*A + V x* (I*V) - F_external
+
+for (int body = context.body_count() - 1; body >= 0; --body) {
+    const Force force = context.force(body);
+    store_joint_torque(body, dot_joint_subspace_force(body, force));
+    const int parent = context.parent(body);
+    if (parent >= 0)
+        context.force(parent) += context.xup(body).apply_force_to_parent(force);
+}
+\end{lstlisting}
+
+\subsection{Why the spatial form is fast}
+
+A naive inverse dynamics implementation could assemble a global constrained
+system, differentiate a potential energy, and solve for all body reactions.
+That formulation exposes general constraints, but for a tree it repeatedly
+reconstructs information the recursive Newton--Euler equations already carry.
+Articulus instead uses fixed-size six-vectors and a single reverse body pass.
+
+The hot path relies on four exact reductions:
+
+\begin{enumerate}[leftmargin=2em]
+  \item joint velocity and acceleration are small subspace products, not
+    global matrix products;
+  \item inertia application is a compact spatial operation;
+  \item external forces are transformed only once into the recursion direction;
+  \item joint torque is a typed six-dimensional dot product.
+\end{enumerate}
+
+External wrenches are stored and accepted in each body's own coordinates. A
+positive applied wrench reduces the internal wrench required from the joint.
+Transforming user forces at the API boundary would be wrong because the body
+orientation is a $q$-dependent quantity and the core must transform the force
+with the same $ {}^{p(i)}\!X_i^*$ used for internal accumulation.
+
+\subsection{RNEA verification}
+
+Use four independent checks:
+
+\begin{itemize}[leftmargin=2em]
+  \item one-joint analytic systems for gravity, inertia, and sign;
+  \item power duality for every motion/force transform;
+  \item the static torque as the gravity gradient of the potential energy;
+  \item parity among scalar, SIMD, CUDA, and a trusted reference library.
+\end{itemize}
+
+The most valuable regression is a branched robot with a nonzero wrench on a
+deep child. It catches reversed force transforms and accidental sibling
+accumulation that a chain-only test can miss.
+
+
+\subsection{One RNEA body step expanded}
+
+For a one-DoF joint, the body-local RNEA step can be written without any
+matrix-of-matrices notation. Given parent motion
+$( {}^{P}\!\omega,{}^{P}\!v)$, stored $ {}^{C}\!R_P,{}^{P}\!r_C$, joint axis
+$S=(s_\omega,s_v)$, and scalar velocity $\dot q$:
+
+\begin{lstlisting}
+omega_C = E_C_from_P * omega_P + s_omega * qdot;
+v_C     = E_C_from_P * (v_P - cross(r_P_from_C, omega_P)) + s_v * qdot;
+V_J   = (s_omega * qdot, s_v * qdot);
+V_C   = X_C_from_P * V_P + V_J;
+c     = motion_cross(V) * V_J;
+A_C   = X_C_from_P * A_P + S * a + c;
+h     = inertia * A + force_cross(V) * (inertia * V);
+f     = h - f_external;
+tau   = dot(S, f);
+\end{lstlisting}
+
+The displayed code is pseudocode, not a promise about member names. Its
+purpose is to show the operation graph: fixed-size vector operations, one
+joint scalar, one inertia application, and one force accumulation. The
+``\code{X\_C\_from\_P}'' spelling in the listing is the code-friendly form of
+$ {}^{C}\!X_P$; similarly, \code{E\_C\_from\_P} and
+\code{r\_P\_from\_C} correspond to $ {}^{C}\!R_P$ and
+$ {}^{P}\!r_C$. In a
+multi-DoF joint, the scalar products become small blocks over the joint's
+$d_i$ columns; no global dense matrix is required.

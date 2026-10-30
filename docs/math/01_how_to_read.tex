@@ -1,0 +1,60 @@
+\section{How to read this document}
+
+Articulus represents a robot as a directed tree. Every body has one parent,
+except the artificial universe body. A joint attaches a child body to its
+parent. The word ``body'' below means a rigid link together with the joint
+that connects it to its parent. A ``frame'' is an additional coordinate
+system fixed to an existing body; adding a frame does not add a degree of
+freedom.
+
+There are three recurring distinctions:
+
+\begin{enumerate}[leftmargin=2em]
+  \item A \emph{pose} describes where a coordinate frame is. A \emph{spatial
+  motion} describes angular and linear velocity or acceleration at an origin.
+  \item A \emph{local} value uses the target frame's axes and origin. A
+  \emph{local-world-aligned} value uses world axes but still uses the target's
+  origin. A \emph{world} value uses world axes and the world origin.
+  \item A configuration $q$ belongs to a product of manifolds. A tangent,
+  velocity, or acceleration vector belongs to the corresponding tangent space
+  and need not have the same number of entries as $q$.
+\end{enumerate}
+
+This document writes $a$ for generalized acceleration. For a joint with velocity dimension $n_v$, the
+corresponding acceleration block has the same $n_v$ entries.
+
+\subsection{Attribution and prior work}
+\label{sec:attribution}
+
+Articulus does not introduce new rigid-body dynamics algorithms: this document
+derives established ones in one consistent notation. The spatial-vector
+formulation is Featherstone's~\cite{featherstone2008,featherstone2010a,featherstone2010b},
+building on the spatial operator algebra of~\cite{rodriguez1991,jain2011}.
+Inverse dynamics is the recursive Newton--Euler algorithm~\cite{luh1980},
+forward dynamics is the articulated-body algorithm~\cite{featherstone1983},
+and the joint-space mass matrix is the composite-rigid-body
+algorithm~\cite{walker1982}. The direct inverse mass matrix and the analytical
+derivatives follow~\cite{carpentier2018minv,carpentier2018,singh2022}. The
+manifold and Lie-group material rests on the treatments
+in~\cite{sola2018,barfoot2017,murray1994,lynch2017}.
+
+Where a result is cited, this document restates it only as far as needed to fix
+conventions (frame directions, ordering, sign of a lever arm, tangent
+convention);
+several derivations are repeated in Articulus' notation for that reason and for
+self-containedness, not as a claim of novelty. Citations appear at the point of
+use, and the complete list is at the end of the document in two parts: the
+scientific literature and the software and code that Articulus builds on, tests
+against, or documents itself with.
+
+Articulus is one of several libraries for these algorithms. Pinocchio~\cite{carpentier2019,pinocchio}
+is the closest in scope, a C++ implementation of the same recursions with
+analytical derivatives, and serves in this project as the independent reference
+for correctness tests and for the benchmark comparisons. Other
+reduced-coordinate rigid-body dynamics software includes
+RBDL~\cite{felis2017}, RigidBodyDynamics.jl~\cite{koolen2019}, and the
+generalized-coordinate engine MuJoCo~\cite{todorov2012}. Work on GPU and
+accelerator implementations of rigid-body dynamics includes
+GRiD~\cite{plancher2022} and robomorphic computing~\cite{neuman2021}, and
+large-scale GPU simulators for learning include Isaac~Gym~\cite{makoviychuk2021}
+and Brax~\cite{freeman2021}.

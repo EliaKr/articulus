@@ -1,0 +1,251 @@
+\section{Geometric Jacobians}
+\label{sec:jacobians}
+
+\begin{ataglance}
+\textbf{Goal.} Given $q$ and a target (a body or a frame), produce the
+$6\times n_v$ matrix $J$ that maps joint velocities to the target's spatial
+velocity: $V_T=J\,v$.
+
+\textbf{Picture.} Each joint contributes one \emph{column} per degree of freedom:
+the motion the target would have if only that coordinate moved at unit speed and
+everything else were frozen. The total velocity is the sum of these contributions.
+Joints that are not ancestors of the target cannot move it, so their columns are
+zero: the Jacobian only ``sees'' the support path.
+
+\textbf{You need.} The velocity recursion, the local transforms, and the three
+output conventions of the previous section.
+
+\textbf{Results to remember.}
+\begin{enumerate}[leftmargin=2em,itemsep=1pt]
+  \item Local column of coordinate $k$ of joint $j$: ${}^{T}\!X_j\,{}^{j}\!S_{jk}$.
+  \item local-world-aligned: rotate the local column into world axes (keeps the
+  target origin). world: additionally move the reference point to the world origin.
+  \item The world column does not depend on the target at all; only its
+  \emph{selection} (support path) does.
+  \item $V_T=J\,v$ holds in every convention, provided velocity and Jacobian use
+  the same convention.
+\end{enumerate}
+
+\textbf{Typical mistakes.} Mixing conventions on the two sides of $V=Jv$;
+forgetting that a frame Jacobian uses the \emph{frame} origin, not the body
+origin; treating the Jacobian as $\partial(\text{position})/\partial q$ for the
+quaternion coordinates (it differentiates with respect to the tangent $v$).
+\end{ataglance}
+
+\subsection{Definition}
+
+For a target body or frame $T$, the geometric Jacobian~\cite{whitney1969,orin1984,murray1994} maps generalized
+velocity to the target twist:
+\begin{equation}
+  {}^{T}\!V_T={}^{T}\!J_T(q)v.
+  \label{eq:jacobian-definition}
+\end{equation}
+The matrix has six rows and $n_v$ columns. Columns for joints not on the
+target's support path are zero. If joint $j$ has motion-subspace column
+$S_{jk}$, its Jacobian column is that motion subspace transported from the
+joint origin to the target origin and expressed in the requested axes.
+
+\subsection{Local Jacobian columns}
+
+Let $ {}^{T}\!X_j$ map motion from joint body $j$ into target frame $T$.
+Then
+\begin{equation}
+  {}^{T}\!J_{T,jk}^{\mathrm{local}}={}^{T}\!X_j\,{}^{j}\!S_{jk}.
+  \label{eq:jacobian-local-column}
+\end{equation}
+Only bodies on the path $T,p(T),p(p(T)),\ldots$ are visited. A direct
+support-path algorithm starts at the target with the identity transform,
+writes columns, then composes one $ {}^{i}\!X_{p(i)}$ while walking toward
+the root.
+
+\subsection{Derivation: the columns from the velocity recursion}
+\label{sec:jacobian-derivation}
+
+\paragraph{Step 1: unroll the recursion along the support path.} Let the
+support path of the target body $B$ be $j_1,j_2,\dots,j_m=B$, where $j_1$ is the
+child of the root and $j_{k}=p^{-1}(j_{k-1})$. The velocity recursion
+$V_{j_k}={}^{j_k}\!X_{j_{k-1}}V_{j_{k-1}}+S_{j_k}v_{j_k}$ with $V_{\mathrm{root}}=0$
+telescopes. Write ${}^{j_k}\!X_{j_l}:={}^{j_k}\!X_{j_{k-1}}\cdots{}^{j_{l+1}}\!X_{j_l}$
+for $l<k$ (the product of local transforms, which is the motion transform from
+$j_l$ to $j_k$) and ${}^{j_k}\!X_{j_k}=I$.
+
+\paragraph{Step 2: induction.} Claim:
+\begin{equation}
+  V_{j_k}=\sum_{l=1}^{k}{}^{j_k}\!X_{j_l}\,S_{j_l}v_{j_l}.
+  \label{eq:p2-jac-unroll}
+\end{equation}
+For $k=1$ the parent is the root, $V_{\mathrm{root}}=0$, so
+$V_{j_1}=S_{j_1}v_{j_1}$: true. If the claim holds for $k-1$, then
+\begin{equation}
+  V_{j_k}={}^{j_k}\!X_{j_{k-1}}\sum_{l=1}^{k-1}{}^{j_{k-1}}\!X_{j_l}S_{j_l}v_{j_l}
+  +S_{j_k}v_{j_k}
+  =\sum_{l=1}^{k-1}{}^{j_k}\!X_{j_l}S_{j_l}v_{j_l}+{}^{j_k}\!X_{j_k}S_{j_k}v_{j_k},
+\end{equation}
+using ${}^{j_k}\!X_{j_{k-1}}{}^{j_{k-1}}\!X_{j_l}={}^{j_k}\!X_{j_l}$. $\square$
+
+\paragraph{Step 3: read off the columns.} The right side of
+equation~\eqref{eq:p2-jac-unroll} is linear in the velocities $v$, so it equals
+$J\,v$ with one column ${}^{B}\!X_{j}S_{jk}$ per coordinate $k$ of each joint $j$
+on the path; every coordinate of a joint off the path is multiplied by zero. For a
+frame $F$ on body $B$, apply the fixed transform once more,
+${}^{F}\!V_F={}^{F}\!X_B{}^{B}\!V_B$, so the columns become
+${}^{F}\!X_B{}^{B}\!X_jS_{jk}={}^{F}\!X_jS_{jk}$: the same formula with $T=F$
+(equation~\eqref{eq:jacobian-local-column}).
+
+\paragraph{Why the algorithm walks from the target to the root.} The transform
+${}^{T}\!X_j$ is a product of local transforms from $j$ down to $T$. Starting at the
+target with the identity and, at each step toward the root, multiplying by one more
+${}^{i}\!X_{p(i)}$ on the \emph{right} accumulates exactly these products, so the
+columns can be written in one pass without ever forming the full tree.
+
+\paragraph{The Jacobian is a derivative.} Because $V_T=J\,v$ and $V_T$ is the body
+twist of the target pose, $J$ is the derivative of the target pose with respect to
+$q$ in the same right (body-frame) trivialization that defines $v$:
+$T^{-1}\dot T=\widehat{J\,v}$. This is why the Jacobian is $6\times n_v$ and
+not $6\times n_q$.
+
+
+\subsection{Local-world-aligned and world Jacobian columns}
+
+Let $ {}^{W}\!\mathbf{o}_j$ be the joint body origin in world coordinates,
+$ {}^{W}\!\mathbf{o}_T$ the target origin, and $ {}^{W}\!R_j$ the joint body
+rotation. First express the joint column
+in world axes:
+\begin{equation}
+  {}^{W}\!\boldsymbol{\omega}_j={}^{W}\!R_j\,{}^{j}\!\boldsymbol{\omega}_j,
+  \qquad
+  {}^{W}\!\mathbf{v}_j={}^{W}\!R_j\,{}^{j}\!\mathbf{v}_j.
+\end{equation}
+Then move its linear component from the joint origin to the target origin:
+\begin{equation}
+  {}^{W}\!\mathbf{v}_T={}^{W}\!\mathbf{v}_j
+    +({}^{W}\!\mathbf{o}_j-{}^{W}\!\mathbf{o}_T)
+      \times{}^{W}\!\boldsymbol{\omega}_j.
+  \label{eq:world-jacobian-column}
+\end{equation}
+Thus
+\begin{equation}
+  {}^{W}\!J_{T,jk}^{\mathrm{world}}
+    =\twist{{}^{W}\!\boldsymbol{\omega}_j}{{}^{W}\!\mathbf{v}_T}.
+\end{equation}
+This is the local-world-aligned convention: world axes, target origin.
+
+Shifting the reference point to the world origin instead gives
+\begin{equation}
+  {}^{W}\!\mathbf{v}_O={}^{W}\!\mathbf{v}_j
+    +{}^{W}\!\mathbf{o}_j\times{}^{W}\!\boldsymbol{\omega}_j ,
+\end{equation}
+which does not depend on the target at all. This is
+the world convention: world axes, world origin.
+
+\subsection{Derivation: changing the reference point of a column}
+\label{sec:jacobian-world-derivation}
+
+Let one local column, expressed in target axes at the target origin, be
+$(\omega_c,v_c)$.
+
+\paragraph{Step 1: rotate into world axes.} With ${}^{W}\!R_T$ the target
+rotation, $\omega=R\omega_c$ and $v_{T}=Rv_c$ are the column in world axes at the
+target origin $\mathbf o_T$. This is the local-world-aligned column.
+
+\paragraph{Step 2: change the point at which the velocity is measured.} A rigid
+motion with angular velocity $\omega$ gives the point at position $\mathbf q$ the
+velocity $v_{\mathbf q}=v_{\mathbf p}+\omega\times(\mathbf q-\mathbf p)$ relative to the velocity at
+$\mathbf p$. For the world origin $\mathbf q=0$ and $\mathbf p=\mathbf o_T$,
+\begin{equation}
+  v_O=v_T+\omega\times(0-\mathbf o_T)=v_T+\mathbf o_T\times\omega .
+\end{equation}
+This is the world column.
+
+\paragraph{Step 3: the same computation from the joint.} The column of a joint
+$j$ has, at the joint origin $\mathbf o_j$ and in world axes, the value
+$(\omega_j,v_j)$ where $v_j=0$ for a pure rotation (the axis passes through
+$\mathbf o_j$). Evaluating the previous formula with $\mathbf p=\mathbf o_j$ and
+$\mathbf q=\mathbf o_T$ gives equation~\eqref{eq:world-jacobian-column}:
+$v_T=v_j+\omega_j\times(\mathbf o_T-\mathbf o_j)=v_j+(\mathbf o_j-\mathbf o_T)\times\omega_j$,
+and with $\mathbf q=0$ it gives $v_O=v_j+\mathbf o_j\times\omega_j$, which involves
+only the joint and not the target: the world Jacobian column of a joint is
+the same for every target that lies below it.
+
+
+\subsection{Frames}
+
+For a frame attached to body $B$, the support path is the path to $B$, and
+the fixed frame placement is applied at the end:
+\begin{equation}
+  {}^{F}\!J_F^{\mathrm{local}}
+    ={}^{F}\!X_B\,{}^{B}\!J_B^{\mathrm{body\ coordinates}},
+\end{equation}
+with the translation shift included by the spatial transform. In
+local-world-aligned mode, the final target origin is $\mathbf{o}_{W,F}$, not $\mathbf{o}_{W,B}$:
+\begin{equation}
+  {}^{W}\!\mathbf{v}_F={}^{W}\!\mathbf{v}_j
+    +({}^{W}\!\mathbf{o}_j-{}^{W}\!\mathbf{o}_F)
+      \times{}^{W}\!\boldsymbol{\omega}_j.
+\end{equation}
+
+
+\begin{workedexample}{the tip Jacobian of the planar arm}
+Configuration $q=(0,\pi/2)$; target: the tip frame $T$ at world position
+$\mathbf o_T=(1,1,0)$ with axes parallel to body~2. Joint origins:
+$\mathbf o_1=0$, $\mathbf o_2=(1,0,0)$; both axes are $\hat z$.
+
+\textbf{Local columns} (${}^{T}\!X_jS$). Joint~2 sits one unit behind the tip along the tip
+$x$ axis; a unit rotation there moves the tip by $\hat z\times(1,0,0)\to$
+$(0,1,0)$ in tip axes. Joint~1, at the pivot, moves the tip with velocity
+$\hat z\times(1,1,0)=(-1,1,0)$ in world axes, which is $(1,1,0)$ in tip axes:
+\begin{equation}
+  J_{\mathrm{local}}=\begin{bmatrix}
+    0&0\\0&0\\1&1\\1&0\\1&1\\0&0\end{bmatrix}.
+\end{equation}
+Check with the velocity of the previous example, $v=(1,0)$: $J_{\mathrm{local}}v
+=(0,0,1;\,1,1,0)=V_T$. \checkmark
+
+\textbf{local-world-aligned columns} (rotate by $R_z(\pi/2)$): the linear parts
+become $(-1,1,0)$ and $(-1,0,0)$. Using the joint formula: joint~1 gives
+$(\mathbf o_1-\mathbf o_T)\times\hat z=(-1,-1,0)\times(0,0,1)=(-1,1,0)$; joint~2 gives
+$(\mathbf o_2-\mathbf o_T)\times\hat z=(0,-1,0)\times(0,0,1)=(-1,0,0)$. \checkmark
+
+\textbf{world columns}: $\mathbf o_j\times\hat z$, i.e.\ $(0,0,0)$ for joint~1
+and $(1,0,0)\times(0,0,1)=(0,-1,0)$ for joint~2:
+\begin{equation}
+  J_{\mathrm{world}}=\begin{bmatrix}
+    0&0\\0&0\\1&1\\0&0\\0&-1\\0&0\end{bmatrix}.
+\end{equation}
+For $v=(1,0)$ this gives $(0,0,1;\,0,0,0)$: the world-origin point of the tip's
+body does not move, consistent with the world output of the previous
+example.
+\end{workedexample}
+
+
+\subsection{A support path in a tree}
+
+\begin{figure}[H]
+  \centering
+  \begin{tikzpicture}[
+      >=Latex,
+      body/.style={circle,draw,minimum size=7mm,inner sep=0pt},
+      support/.style={-,very thick,blue!70!black},
+      unrelated/.style={-,thick,gray!55},
+      every node/.style={font=\small}]
+    \node[body] (r) at (0,0) {$0$};
+    \node[body] (a) at (-1.7,-1.1) {$1$};
+    \node[body] (b) at (1.7,-1.1) {$2$};
+    \node[body] (c) at (-2.4,-2.25) {$3$};
+    \node[body] (d) at (-1.0,-2.25) {$4$};
+    \node[body,fill=blue!10] (e) at (-1.0,-3.4) {$5$};
+    \node[body] (f) at (2.5,-2.25) {$6$};
+    \draw[support] (r)--(a);
+    \draw[unrelated] (r)--(b);
+    \draw[unrelated] (a)--(c);
+    \draw[support] (a)--(d);
+    \draw[support] (d)--(e);
+    \draw[unrelated] (b)--(f);
+    \node[align=left,anchor=west] at (3.2,-1.0)
+      {target body: $5$\\
+       \textcolor{blue!70!black}{highlighted path}: $0\to1\to4\to5$};
+  \end{tikzpicture}
+  \caption{A target Jacobian needs only the target support
+  path: the columns of the unrelated branch are zero.}
+  \label{fig:support-path}
+\end{figure}

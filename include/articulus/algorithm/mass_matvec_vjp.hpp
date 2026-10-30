@@ -31,15 +31,13 @@
  * `mass_matvec`/`inverse_mass_matvec` themselves (no independent dense `dM/dq` oracle exists in this
  * library, since nothing else needs that third-order tensor).
  *
- * @guide{Section "Analytical derivatives"}
+ * @guide{math,Section "Mass-matrix products"}
  */
 // clang-format on
 
 #include <articulus/algorithm/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/mass_matvec.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
-
-#include <vector>
 
 namespace articulus
 {
@@ -64,7 +62,7 @@ namespace articulus
      * `crba`/dense `M` ever assembled.
      *
      * @see mass_matvec, inverse_mass_matvec_vjp, rnea_vjp
-     * @guide{Section "Analytical derivatives"}
+     * @guide{math,Section "Mass-matrix products"}
      */
     // clang-format on
     template <class T>
@@ -72,16 +70,14 @@ namespace articulus
         const T* q, const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar)
     {
         const std::size_t nv = static_cast<std::size_t>(model.nv());
-        std::vector<T> zero(nv, T(0));
-        std::vector<T> tau1(nv), v_bar1(nv);
-        rnea_vjp(model, workspace, vjp, q, zero.data(), x, y_bar, tau1.data(), q_bar, v_bar1.data(),
-            x_bar);
-        std::vector<T> tau0(nv), q_bar0(nv), v_bar0(nv), a_bar0(nv);
-        rnea_vjp(model, workspace, vjp, q, zero.data(), zero.data(), y_bar, tau0.data(),
-            q_bar0.data(), v_bar0.data(), a_bar0.data());
+        const T* zero = vjp.mass_zero.data();
+        rnea_vjp(model, workspace, vjp, q, zero, x, y_bar, vjp.mass_tau.data(), q_bar,
+            vjp.mass_v_bar.data(), x_bar);
+        rnea_vjp(model, workspace, vjp, q, zero, zero, y_bar, vjp.mass_tau_at_zero.data(),
+            vjp.mass_q_bar_at_zero.data(), vjp.mass_v_bar.data(), vjp.mass_a_bar_at_zero.data());
         for (std::size_t i = 0; i < nv; ++i) {
-            y[i] = tau1[i] - tau0[i];
-            q_bar[i] -= q_bar0[i];
+            y[i] = vjp.mass_tau[i] - vjp.mass_tau_at_zero[i];
+            q_bar[i] -= vjp.mass_q_bar_at_zero[i];
         }
     }
 
@@ -104,24 +100,32 @@ namespace articulus
      * also `x_bar` directly) plus one `mass_matvec_vjp` call reusing `z` as its own `x`
      * argument and @f$\bar w@f$ as its own output cotangent, negated; see the file-level
      * @math note. @f$O(N_b)@f$, no `inverse_mass_matrix`/dense @f$M^{-1}@f$ ever assembled.
-     * Allocates a throwaway `JvpWorkspace` internally (not yet on the hot-path scratch
-     * convention the rest of the library follows).
      *
      * @see inverse_mass_matvec, mass_matvec_vjp, aba_vjp
-     * @guide{Section "Analytical derivatives"}
+     * @guide{math,Section "Mass-matrix products"}
      */
     // clang-format on
     template <class T>
     void inverse_mass_matvec_vjp(const Model<T>& model, Workspace<T>& workspace,
         VjpWorkspace<T>& vjp, const T* q, const T* x, const T* z_bar, T* z, T* q_bar, T* x_bar)
     {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_vjp_workspace(model, vjp);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq()), "q input");
+        detail::require_buffer(x, static_cast<std::size_t>(model.nv()), "x input");
+        detail::require_buffer(z_bar, static_cast<std::size_t>(model.nv()), "z_bar input");
+        detail::require_buffer(z, static_cast<std::size_t>(model.nv()), "z output");
+        detail::require_buffer(q_bar, static_cast<std::size_t>(model.nv()), "q_bar output");
+        detail::require_buffer(x_bar, static_cast<std::size_t>(model.nv()), "x_bar output");
+#endif
         const std::size_t nv = static_cast<std::size_t>(model.nv());
-        JvpWorkspace<T> jvp(model);
-        inverse_mass_matvec(model, workspace, jvp, q, x, z);
-        inverse_mass_matvec(model, workspace, jvp, q, z_bar, x_bar);
-        std::vector<T> discard_y(nv), discard_x_bar(nv);
+        detail::inverse_mass_matvec_unchecked(model.view(), workspace, vjp.mass_solve_force_data(),
+            vjp.mass_solve_acceleration_data(), q, x, z);
+        detail::inverse_mass_matvec_unchecked(model.view(), workspace, vjp.mass_solve_force_data(),
+            vjp.mass_solve_acceleration_data(), q, z_bar, x_bar);
         mass_matvec_vjp(
-            model, workspace, vjp, q, z, x_bar, discard_y.data(), q_bar, discard_x_bar.data());
+            model, workspace, vjp, q, z, x_bar, vjp.mass_y.data(), q_bar, vjp.mass_x_bar.data());
         for (std::size_t i = 0; i < nv; ++i) {
             q_bar[i] = -q_bar[i];
         }

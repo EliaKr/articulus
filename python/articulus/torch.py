@@ -2,9 +2,8 @@
 
 The `SE3`/`SO3`/`SE2` manifold types are CPU-only, built on `articulus.manifold`'s batched
 primal operations and their analytic, matrix-free JVPs/VJPs (see
-`include/articulus/manifold/se3.hpp` and the guide's "Derivation of the SE(3) exponential and
-its Jacobians" / "Differentiating composition, inversion, point action, and pose residuals"
-sections). `aba`/`rnea`/`mass_matvec`/`inverse_mass_matvec` are not: each also has a CUDA path
+`include/articulus/manifold/se3.hpp` and the "Derivation of the SE(3) exponential and its
+Jacobians" and "Differentiating geometric operations" sections of `docs/articulus_math.pdf`). `aba`/`rnea`/`mass_matvec`/`inverse_mass_matvec` are not: each also has a CUDA path
 (see their own paragraph below and `docs/python.md`'s "Differentiable dynamics (PyTorch)").
 
 The central design question for a pose-valued PyTorch layer is: a pose's persistent storage

@@ -3,7 +3,7 @@
 
     scripts/benchmarks/make_tables.py --results bench-results \\
         --doc docs/benchmarks.md --csv docs/benchmarks_data.csv \\
-        --tex docs/algorithms_math/benchmark_teaser.tex
+        --tex docs/implementation/benchmark_teaser.tex
 
 `--results` is the directory written by run_benchmarks.sh (rep1/, rep2/, ..., each holding
 the `--output csv` files of articulus_benchmarks and articulus_cuda_benchmarks). Every table

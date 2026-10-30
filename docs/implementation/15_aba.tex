@@ -1,0 +1,104 @@
+\section{ABA: forward dynamics}
+\label{sec:guide-aba}
+
+\begin{ataglance}
+\textbf{Goal.} Forward dynamics in $O(N_b)$ without forming $M$.
+
+\textbf{Picture.} Every body summarizes its subtree as an affine law $f=I^Aa+p^A$; a joint is
+eliminated by solving for its own acceleration, which leaves a smaller (reduced) law for the parent.
+
+\textbf{Derived in.} Math.~Section~\ref{math:sec:aba-derivation}, with a worked example. This
+chapter adds the code path, the failure policy, and one further result, the
+positive-semidefiniteness of the reduced inertia.
+
+\textbf{Key rules.} Keep $U$, $D$ (and its factor) and $u$ from the backward pass for the forward
+pass and for the derivative algorithms; test $D$ before dividing; a fixed joint folds its
+quantities to the parent unchanged.
+\end{ataglance}
+
+
+\subsection{Scalar, multi-DoF, and fixed-joint paths}
+
+For $d=1$, $D$ is a scalar. The implementation computes one reciprocal and a
+rank-one reduction. For $d>1$, $D$ is a small joint-space matrix, at most the
+dimension supported by the joint model, and the implementation factors it with
+Cholesky. A fixed joint has $d=0$ and simply folds its articulated quantities
+to the parent. These are three semantic cases, not three algorithms:
+\begin{equation}
+  D^{-1}u=\begin{cases}
+    u/D,&d=1,\\
+    \operatorname{chol\_solve}(D,u),&d>1,\\
+    0,&d=0\text{ (no joint solve)}.
+  \end{cases}
+\end{equation}
+
+The scalar path matters disproportionately. Most ordinary robot joints are
+one-DoF, so replacing it with a general dynamic matrix object adds loops,
+temporary storage, and factorization overhead to nearly every body. The small
+matrix path remains available for spherical and free joints.
+
+\subsection{Backward and forward passes}
+
+The backward pass is a leaf-to-root elimination and the forward pass recovers accelerations from root to leaves
+(Math.~equations~\eqref{math:eq:aba-joint-quantities}--\eqref{math:eq:aba-forward-body}).
+
+\begin{lstlisting}
+forward_velocities(context);
+initialize_aba(context);
+for (int body = last; body >= 0; --body) {
+    factor_joint_space_inertia(body);       // D and D^{-1} action
+    reduce_articulated_inertia(body);       // rank-one or small Cholesky block
+    fold_reduced_child_to_parent(body);
+}
+for (int body = 0; body < context.body_count(); ++body) {
+    const Motion locked = xup(body).apply_motion(parent_acceleration) + c(body);
+    const JointAcceleration aj = solve_joint(body, tau(body), locked);
+    acceleration(body) = locked + subspace(body) * aj;
+}
+\end{lstlisting}
+
+The forward pass must use the factors saved by the backward pass. Refactoring
+$D$ during the forward pass is mathematically harmless but defeats one of the
+main benefits of ABA. The fused derivative algorithm depends on this same
+fact: it consumes articulated inertias and factors already produced by ABA.
+
+
+\subsection{Failure semantics}
+
+The joint-space inertia must be positive definite for a physically valid
+articulated body. With per-call validation enabled
+(\code{ARTICULUS\_ENABLE\_RUNTIME\_VALIDATION}) a nonfinite or nonpositive scalar $D$ and a
+failed Cholesky factorization are explicit failures; the check is a per-joint comparison
+on every call, so it is compiled out by default like every other per-call check (with it
+off, the result for a non-positive-definite model is unspecified). When enabled the policy
+is the same on every backend:
+\emph{a failed robot's whole output is NaN, never stale or partly written, and it
+never affects another robot of a batch}. The mechanism differs because the backends
+differ in what they can do:
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.14\linewidth}p{0.36\linewidth}p{0.36\linewidth}@{}}
+\toprule
+Backend & Mechanism & Caller sees\\
+\midrule
+scalar & the shared core stops at the first bad joint, poisons the output, and the
+wrapper \emph{throws} & an exception; NaN in the outputs\\
+SIMD & lanes are independent arithmetic, so the pass keeps going and records failed
+lanes in a mask; the failed lanes are overwritten with NaN at the end & no exception;
+NaN in the failed lanes only\\
+CUDA & a kernel cannot throw; the thread poisons its own robot's outputs and returns &
+no exception (the host does not detect it); NaN for that robot\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+``The outputs'' means every output of the call: the acceleration for \code{aba}; the
+matrix for \code{inverse\_mass\_matrix}; the primal acceleration and all three
+matrices for \code{aba\_derivatives}. The shared failure handler is
+\emph{host-only code that the device compiler must still parse}, and it must not
+assume an acceleration output exists (\code{inverse\_mass\_matrix} has none): an
+earlier revision dereferenced a null pointer there, so a non-positive inertia crashed
+the scalar inverse instead of throwing. The policy is covered by a regression test.
+This prevents a caller from accidentally consuming stale workspace values after an
+ill-conditioned model or invalid configuration.

@@ -15,7 +15,7 @@
  * for that same contraction. Prefer this over `rnea_derivatives` + `crba` +
  * two matrix-vector products whenever only one direction is needed.
  *
- * @guide{Section "Analytical derivatives"}
+ * @guide{math,Part "Analytical derivatives"}
  */
 // clang-format on
 
@@ -113,7 +113,7 @@ namespace articulus
      * direction.
      *
      * @see rnea, rnea_derivatives, crba
-     * @guide{Section "Analytical derivatives"}
+     * @guide{math,Part "Analytical derivatives"}
      */
     // clang-format on
     template <class T>

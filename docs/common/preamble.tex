@@ -1,0 +1,58 @@
+\usepackage[a4paper,margin=25mm]{geometry}
+\usepackage{amsmath,amssymb,mathtools,amsthm}
+\newtheorem{lemma}{Lemma}
+\setlength{\emergencystretch}{3em}
+\usepackage{booktabs,longtable,array}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{listings}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc,decorations.pathreplacing,positioning,shapes.geometric}
+\usepackage[backend=biber,style=numeric-comp,sorting=nyt,maxbibnames=10,minbibnames=3,giveninits=true,defernumbers=true,
+  isbn=false,eprint=true]{biblatex}
+\addbibresource{references.bib}
+\usepackage[hidelinks]{hyperref}
+
+\usepackage[skins,breakable]{tcolorbox}
+\tcbset{
+  guidebox/.style={enhanced,breakable,left=3mm,right=3mm,top=2mm,bottom=2mm,
+    boxrule=0.5pt,arc=1mm,fonttitle=\bfseries\small,before skip=8pt,after skip=8pt},
+}
+\newtcolorbox{ataglance}[1][Section at a glance]{breakable,guidebox,colback=blue!4!white,colframe=blue!50!black,title={#1}}
+\newtcolorbox{workedexample}[1]{breakable,guidebox,colback=green!4!white,colframe=green!40!black,title={Worked example: #1}}
+\newtcolorbox{derivbox}[1]{breakable,guidebox,colback=orange!4!white,colframe=orange!60!black,title={#1}}
+
+\definecolor{codegray}{RGB}{245,245,245}
+\definecolor{codecomment}{RGB}{70,110,70}
+\definecolor{codekeyword}{RGB}{30,60,140}
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{codegray},
+  frame=single,
+  rulecolor=\color{black!15},
+  columns=fullflexible,
+  keepspaces=true,
+  breaklines=true,
+  showstringspaces=false,
+  commentstyle=\color{codecomment},
+  keywordstyle=\color{codekeyword},
+  language=C++
+}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\SO}{\mathrm{SO}}
+\newcommand{\SE}{\mathrm{SE}}
+\newcommand{\Exp}{\operatorname{Exp}}
+\newcommand{\mat}[1]{\begin{bmatrix}#1\end{bmatrix}}
+\newcommand{\skewmat}[1]{[#1]_{\times}}
+% Keep the two-block column explicit instead of nesting a row-separator inside
+% \mat. This is more robust when either block contains a matrix command or a
+% line break-sensitive expression.
+\newcommand{\twist}[2]{\begin{bmatrix}#1\\#2\end{bmatrix}}
+\newcommand{\norm}[1]{\left\lVert #1\right\rVert}
+\newcommand{\transpose}{^{\mathsf T}}
+\newcommand{\inv}{^{-1}}
+\newcommand{\code}[1]{\texttt{#1}}

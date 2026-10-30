@@ -24,7 +24,7 @@
  * leaves behind, via the same RHS-only pass `aba_jvp` uses (see
  * `detail/core/aba_vjp_mimic.hpp`).
  *
- * @guide{Section "Analytical derivatives"}
+ * @guide{math,Part "Analytical derivatives"}
  */
 // clang-format on
 
@@ -205,7 +205,7 @@ namespace articulus
      * \bar q\cdot\delta q+\bar v\cdot\delta v@f$ to floating-point precision.
      *
      * @see aba, aba_jvp, rnea_vjp, aba_derivatives
-     * @guide{Section "Analytical derivatives"}
+     * @guide{math,Part "Analytical derivatives"}
      */
     // clang-format on
     template <class T>
