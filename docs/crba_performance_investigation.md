@@ -23,7 +23,8 @@ runs unless they cite the pipeline table.
 
 ## Update (2026-09-24): fair baseline, and a world-frame algorithm
 
-**The original baseline was inflated.** `benchmarks/crba_benchmark.cpp` called
+**The original baseline was inflated.** The CRBA benchmark (then
+`benchmarks/crba_benchmark.cpp`, now the `dynamics` family) called
 `pinocchio::crba(model, data, q, Convention::WORLD)`. The WORLD convention also
 computes the centroidal momentum matrix and a world-frame Jacobian (documented in
 Pinocchio's `crba.hpp`), which measured **1.79x** more expensive than the default
@@ -320,8 +321,10 @@ cmake --build <build-dir> --target articulus_core_tests articulus_simd_tests art
 ctest --test-dir <build-dir>
 
 # Performance, single ad hoc run (a quick spot check, not what the tables above use)
-./articulus_crba_benchmark --model all --pose neutral --robots 32 --warmup 3000 --iterations 30000
-./articulus_cuda_benchmark --model all --pose neutral --robots 4096 --precision double
+./articulus_benchmarks --family dynamics --filter CRBA --model all --pose neutral --robots 32 \
+    --warmup 3000 --iterations 30000
+./articulus_cuda_benchmarks --family dynamics --filter CRBA --model all --pose neutral \
+    --robots 4096 --precision double
 
 # Performance, repetition median (the table in the "Update" section used 7 reps at
 # the script's defaults: 32 SIMD robots, 4096 CUDA robots)

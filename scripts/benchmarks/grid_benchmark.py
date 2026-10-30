@@ -56,20 +56,15 @@ Typical use (GRiD's own venv python, with Articulus's build on PYTHONPATH):
 from __future__ import annotations
 
 import argparse
-import time
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Iterable
 
 import numpy as np
 
+from common import (URDFS, Results, add_common_arguments, check_options, compare_outputs,
+                    import_articulus, load_model, precision_dtype, random_states,
+                    requested_precisions, time_operation)
 
-ROOT = Path(__file__).resolve().parents[2]
-ASSET_DIR = ROOT / "assets" / "urdf"
-URDFS = {
-    "go2": ASSET_DIR / "go2" / "go2.urdf",
-    "g1": ASSET_DIR / "g1" / "g1_23dof.urdf",
-}
+MODELS = ("go2", "g1")
 OPERATIONS = ("RNEA", "ABA", "CRBA", "Minv")
 ALGORITHM_LIST = ["inverse_dynamics", "aba", "crba", "minv"]
 
@@ -78,15 +73,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Time GRiD and Articulus CUDA RNEA/ABA/CRBA/Minv on Go2 and G1."
     )
-    parser.add_argument("--models", nargs="+", choices=tuple(URDFS), default=list(URDFS))
-    parser.add_argument(
-        "--robots",
-        nargs="+",
-        type=int,
-        default=[1, 16, 32, 64, 128, 256, 1024, 2048, 4096],
-        help="batch sizes to benchmark",
-    )
-    parser.add_argument("--precision", choices=("float", "double", "both"), default="float")
+    add_common_arguments(parser, MODELS, [1, 16, 32, 64, 128, 256, 1024, 2048, 4096], 50, 200)
     parser.add_argument(
         "--backend", choices=("grid", "cuda", "simd", "all"), default="all",
         help="'cuda' and 'simd' both mean Articulus; 'all' runs GRiD + both Articulus backends",
@@ -99,24 +86,12 @@ def parse_args() -> argparse.Namespace:
         help="Articulus SIMD worker thread counts to report, one column each (0 = hardware "
         "concurrency)",
     )
-    parser.add_argument("--warmup", type=int, default=50)
-    parser.add_argument("--iterations", type=int, default=200)
-    parser.add_argument("--seed", type=int, default=1)
     parser.add_argument(
         "--force-rebuild",
         action="store_true",
         help="ignore GRiD's .so cache and recompile (e.g. after editing GRiD itself)",
     )
     return parser.parse_args()
-
-
-def check_positive_options(args: argparse.Namespace) -> None:
-    if any(value <= 0 for value in args.robots):
-        raise SystemExit("all --robots values must be positive")
-    if args.warmup < 0 or args.iterations <= 0:
-        raise SystemExit("--warmup must be non-negative and --iterations must be positive")
-    if any(value < 0 for value in args.simd_threads):
-        raise SystemExit("all --simd-threads values must be non-negative")
 
 
 def require_imports():
@@ -127,21 +102,7 @@ def require_imports():
             "grid_rbd is not installed; see this script's module docstring for GRiD's install "
             "steps (https://github.com/A2R-Lab/GRiD)"
         ) from error
-    try:
-        import articulus
-    except ImportError as error:  # pragma: no cover - depends on the benchmark environment
-        raise SystemExit(
-            "Articulus is not importable; set PYTHONPATH to the build's python directory"
-        ) from error
-    return grid_rbd, articulus
-
-
-def precision_dtype(name: str) -> np.dtype:
-    return np.dtype(np.float32) if name == "float" else np.dtype(np.float64)
-
-
-def requested_precisions(name: str) -> Iterable[str]:
-    return ("float", "double") if name == "both" else (name,)
+    return grid_rbd, import_articulus()
 
 
 def floating_swap(nv: int) -> np.ndarray:
@@ -178,13 +139,7 @@ class States:
 def make_states(
     articulus, model, robots: int, dtype: np.dtype, seed: int, perm: np.ndarray
 ) -> States:
-    rng = np.random.default_rng(seed + robots)
-    q0 = np.asarray(articulus.neutral(model), dtype=np.float64)
-    q = np.repeat(q0[None, :], robots, axis=0)
-    v = rng.uniform(-1.0, 1.0, size=(robots, model.nv))
-    a = rng.uniform(-1.0, 1.0, size=(robots, model.nv))
-    tau = rng.uniform(-1.0, 1.0, size=(robots, model.nv))
-
+    q, v, a, tau = random_states(articulus, model, robots, seed)
     q_grid = articulus_q_to_grid(q).astype(dtype, copy=False)
     qd_grid = v[:, perm].astype(dtype, copy=False)
     qdd_grid = a[:, perm].astype(dtype, copy=False)
@@ -202,22 +157,6 @@ def make_states(
     )
 
 
-def time_operation(operation, warmup: int, iterations: int, synchronize_call) -> float:
-    for _ in range(warmup):
-        operation()
-    synchronize_call()
-    start = time.perf_counter()
-    for _ in range(iterations):
-        operation()
-    synchronize_call()
-    return 1.0e6 * (time.perf_counter() - start) / iterations
-
-
-def checksum(array) -> float:
-    values = np.asarray(array, dtype=np.float64)
-    return float(np.sum(values + values * values, dtype=np.float64))
-
-
 def grid_output_to_articulus(operation: str, output: np.ndarray, perm: np.ndarray) -> np.ndarray:
     """Convert GRiD's batch-first result to Articulus's batch-last, Articulus-convention
     layout: swap the floating block back, then move the batch axis to the end."""
@@ -228,85 +167,29 @@ def grid_output_to_articulus(operation: str, output: np.ndarray, perm: np.ndarra
     raise ValueError(f"unknown operation: {operation}")
 
 
-def compare_outputs(
-    model_name: str,
-    backend: str,
-    precision: str,
-    robots: int,
-    operation: str,
-    grid_result: np.ndarray | None,
-    articulus_result: np.ndarray,
-) -> None:
-    actual = np.asarray(articulus_result)
-    actual_checksum = checksum(actual)
-    if grid_result is None:
-        print(
-            "CHECK "
-            f"model={model_name} backend={backend} precision={precision} robots={robots} "
-            f"operation={operation} checksum={actual_checksum:.9g}"
-        )
-        return
-    expected = np.asarray(grid_result)
-    if expected.shape != actual.shape:
-        raise RuntimeError(
-            f"{model_name} {operation}: GRiD shape {expected.shape} differs from "
-            f"Articulus shape {actual.shape}"
-        )
-    difference = float(np.max(np.abs(expected.astype(np.float64) - actual.astype(np.float64))))
-    if precision == "float":
-        matches = np.allclose(expected, actual, rtol=2.0e-4, atol=2.0e-3)
-    else:
-        matches = np.allclose(expected, actual, rtol=1.0e-8, atol=1.0e-9)
-    status = "ok" if matches else "mismatch"
-    print(
-        "CHECK "
+def check(model_name: str, backend: str, precision: str, robots: int, operation: str,
+          grid_result: np.ndarray | None, articulus_result) -> None:
+    compare_outputs(
         f"model={model_name} backend={backend} precision={precision} robots={robots} "
-        f"operation={operation} grid_checksum={checksum(expected):.9g} "
-        f"articulus_checksum={actual_checksum:.9g} max_abs_diff={difference:.9g} status={status}"
-    )
-    if not matches:
-        raise RuntimeError(
-            f"{model_name} {operation}: GRiD and Articulus results differ "
-            f"(max_abs_diff={difference:g})"
-        )
-
-
-def print_result(
-    model: str,
-    backend: str,
-    mode: str,
-    precision: str,
-    robots: int,
-    nq: int,
-    nv: int,
-    operation: str,
-    batch_us: float,
-) -> None:
-    print(
-        "RESULT "
-        f"model={model} backend={backend} mode={mode} precision={precision} robots={robots} "
-        f"nq={nq} nv={nv} operation={operation} "
-        f"batch_us={batch_us:.4f} per_robot_us={batch_us / robots:.6f}"
-    )
+        f"operation={operation}", "GRiD", grid_result, articulus_result, precision)
 
 
 def run_grid(
     args,
+    results_out: Results,
     grid_rbd,
     articulus,
     model_name: str,
-    path: Path,
     precision: str,
     articulus_model,
 ) -> dict[int, dict[str, np.ndarray]]:
     dtype = precision_dtype(precision)
     handle = grid_rbd.register_robot(
         name=f"{model_name}_articulus_bench",
-        urdf_path=str(path),
+        urdf_path=str(URDFS[model_name]),
         floating_base=True,
         max_batch_size=max(args.robots),
         dtype="float32" if precision == "float" else "float64",
-        allow_fp64=(precision == "double"),
         algorithm_list=ALGORITHM_LIST,
         force_rebuild=args.force_rebuild,
     )
@@ -329,20 +212,9 @@ def run_grid(
         }
         results[robots] = {}
         for operation in OPERATIONS:
-            elapsed = time_operation(
-                operations[operation], args.warmup, args.iterations, lambda: None
-            )
-            print_result(
-                model_name,
-                "GRiD",
-                "end-to-end",
-                precision,
-                robots,
-                handle.num_joints,
-                handle.num_vel,
-                operation,
-                elapsed,
-            )
+            elapsed = time_operation(operations[operation], args.warmup, args.iterations)
+            results_out.record(model_name, "GRiD", "end-to-end", precision, robots,
+                               handle.num_joints, handle.num_vel, operation, elapsed)
             results[robots][operation] = grid_output_to_articulus(
                 operation, operations[operation](), perm
             )
@@ -351,17 +223,16 @@ def run_grid(
 
 def run_articulus_cuda(
     args,
+    results_out: Results,
     articulus,
     model_name: str,
-    path: Path,
     precision: str,
     grid_results: dict[int, dict[str, np.ndarray]] | None,
 ) -> None:
     if articulus.cuda is None or not articulus.cuda.is_available():
         return
     dtype = precision_dtype(precision)
-    model64 = articulus.load_urdf(str(path), merge_fixed_joints=True, free_floating_base=True)
-    model = model64 if precision == "double" else model64.to_float32()
+    model = load_model(articulus, model_name, precision, floating_base=True)
     device_model_type = (
         articulus.cuda.DeviceModel if precision == "double" else articulus.cuda.DeviceModel32
     )
@@ -393,15 +264,13 @@ def run_articulus_cuda(
                     args.iterations,
                     articulus.cuda.synchronize,
                 )
-                print_result(
-                    model_name, "Articulus-CUDA", mode, precision, robots,
-                    model.nq, model.nv, operation, elapsed,
-                )
+                results_out.record(model_name, "Articulus-CUDA", mode, precision, robots,
+                                   model.nq, model.nv, operation, elapsed)
             if operation == "ABA":
                 batch.upload(tau=states.tau_art)
                 articulus.cuda.synchronize()
             result = operations[operation](True)
-            compare_outputs(
+            check(
                 model_name,
                 "Articulus-CUDA",
                 precision,
@@ -414,16 +283,15 @@ def run_articulus_cuda(
 
 def run_articulus_simd(
     args,
+    results_out: Results,
     articulus,
     model_name: str,
-    path: Path,
     precision: str,
     threads: int,
     grid_results: dict[int, dict[str, np.ndarray]] | None,
 ) -> None:
     dtype = precision_dtype(precision)
-    model64 = articulus.load_urdf(str(path), merge_fixed_joints=True, free_floating_base=True)
-    model = model64 if precision == "double" else model64.to_float32()
+    model = load_model(articulus, model_name, precision, floating_base=True)
     workspace_type = (
         articulus.batch.BatchWorkspace
         if precision == "double"
@@ -445,15 +313,11 @@ def run_articulus_simd(
             "Minv": lambda: articulus.batch.crba_derivatives(workspace, states.q_art),
         }
         for operation in OPERATIONS:
-            elapsed = time_operation(
-                operations[operation], args.warmup, args.iterations, lambda: None
-            )
-            print_result(
-                model_name, backend_label, "end-to-end", precision, robots,
-                model.nq, model.nv, operation, elapsed,
-            )
+            elapsed = time_operation(operations[operation], args.warmup, args.iterations)
+            results_out.record(model_name, backend_label, "end-to-end", precision, robots,
+                               model.nq, model.nv, operation, elapsed)
             result = operations[operation]()
-            compare_outputs(
+            check(
                 model_name,
                 backend_label,
                 precision,
@@ -466,29 +330,30 @@ def run_articulus_simd(
 
 def main() -> None:
     args = parse_args()
-    check_positive_options(args)
+    check_options(args, "simd_threads")
     grid_rbd, articulus = require_imports()
+    results_out = Results("grid", args.csv)
     if not articulus.cuda.is_available():
         raise SystemExit("Articulus has no CUDA device available")
 
     backends = ("grid", "cuda", "simd") if args.backend == "all" else (args.backend,)
     for model_name in args.models:
-        path = URDFS[model_name]
         for precision in requested_precisions(args.precision):
-            articulus_model = articulus.load_urdf(
-                str(path), merge_fixed_joints=True, free_floating_base=True
-            )
+            articulus_model = load_model(articulus, model_name, "double", floating_base=True)
             grid_results = None
             if "grid" in backends:
                 grid_results = run_grid(
-                    args, grid_rbd, articulus, model_name, path, precision, articulus_model
+                    args, results_out, grid_rbd, articulus, model_name, precision,
+                    articulus_model
                 )
             if "cuda" in backends:
-                run_articulus_cuda(args, articulus, model_name, path, precision, grid_results)
+                run_articulus_cuda(args, results_out, articulus, model_name, precision,
+                                   grid_results)
             if "simd" in backends:
                 for threads in args.simd_threads:
                     run_articulus_simd(
-                        args, articulus, model_name, path, precision, threads, grid_results
+                        args, results_out, articulus, model_name, precision, threads,
+                        grid_results
                     )
 
 

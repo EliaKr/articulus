@@ -1,0 +1,212 @@
+#pragma once
+
+// Result rows. Every family reports through report(), which knows the current section
+// (model, pose, precision, simulation scenario) and writes either aligned text or CSV
+// (`--output csv`, read by scripts/benchmarks/make_tables.py).
+//
+// The checksum of a row is computed once after timing, from the outputs the last timed
+// call left behind, as the sum of (x + x^2) over every entry of robot 0's output (see
+// checksum_entries). Rows of one algorithm on different backends therefore report the
+// same checksum (to rounding) when they compute the same quantity; make_tables.py checks
+// that. A row whose output is not comparable across backends reports no checksum.
+
+#include "options.hpp"
+
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <iomanip>
+#include <iostream>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+
+namespace articulus::benchmarks
+{
+
+    inline constexpr double no_checksum = std::numeric_limits<double>::quiet_NaN();
+
+    struct Section
+    {
+        std::string model; // arm, a1, g1, go2, panda, talos
+        std::string label; // human-readable model description for the text header
+        std::string pose;
+        std::string precision; // double or float
+        std::string scenario; // simulation scenario, empty otherwise
+        std::string details; // extra text-header line(s)
+    };
+
+    class Report
+    {
+    public:
+        void configure(OutputFormat format, std::string filter)
+        {
+            format_ = format;
+            filter_ = std::move(filter);
+            if (format_ == OutputFormat::Csv) {
+                std::cout << "family,model,pose,precision,scenario,backend,robots,algorithm,mode,"
+                             "ns_per_batch,ns_per_robot,checksum\n";
+            }
+        }
+
+        void set_family(std::string_view family) { family_ = family; }
+        void set_precision(std::string_view precision) { precision_ = precision; }
+
+        void begin_section(Section section)
+        {
+            section_ = std::move(section);
+            if (section_.precision.empty()) {
+                section_.precision = precision_;
+            }
+            header_printed_ = false;
+        }
+
+        // Whether the --filter selects `algorithm`; families skip unselected rows untimed.
+        bool wants(std::string_view algorithm) const
+        {
+            return filter_.empty() || algorithm.find(filter_) != std::string_view::npos;
+        }
+
+        void row(std::string_view backend, int robots, std::string_view mode,
+            std::string_view algorithm, double ns_per_batch, double checksum)
+        {
+            if (format_ == OutputFormat::Csv) {
+                std::cout << family_ << ',' << section_.model << ',' << section_.pose << ','
+                          << section_.precision << ',' << section_.scenario << ',' << backend << ','
+                          << robots << ',' << algorithm << ',' << mode << ','
+                          << std::setprecision(10) << ns_per_batch << ',' << ns_per_batch / robots
+                          << ',';
+                if (!std::isnan(checksum)) {
+                    std::cout << std::setprecision(17) << checksum;
+                }
+                std::cout << '\n';
+                return;
+            }
+            print_header();
+            std::cout << std::left << std::setw(13) << backend << std::right << std::setw(6)
+                      << robots << "  " << std::left << std::setw(26) << algorithm << std::setw(11)
+                      << mode << std::right << std::fixed << std::setprecision(2) << std::setw(14)
+                      << ns_per_batch << " ns/batch " << std::setw(12) << ns_per_batch / robots
+                      << " ns/robot";
+            if (!std::isnan(checksum)) {
+                std::cout << "  checksum=" << std::defaultfloat << std::setprecision(10)
+                          << checksum;
+            }
+            std::cout << std::defaultfloat << '\n';
+        }
+
+        // A free-form line (speed-ups, skipped rows); text output only.
+        void note(std::string_view text)
+        {
+            if (format_ == OutputFormat::Text) {
+                print_header();
+                std::cout << "  " << text << '\n';
+            }
+        }
+
+    private:
+        void print_header()
+        {
+            if (header_printed_) {
+                return;
+            }
+            header_printed_ = true;
+            std::cout << '\n'
+                      << '[' << family_ << "] " << section_.label << " [pose=" << section_.pose;
+            if (!section_.scenario.empty()) {
+                std::cout << ", scenario=" << section_.scenario;
+            }
+            std::cout << "] " << section_.precision << '\n';
+            if (!section_.details.empty()) {
+                std::cout << section_.details << '\n';
+            }
+        }
+
+        OutputFormat format_ { OutputFormat::Text };
+        std::string filter_;
+        std::string family_;
+        std::string precision_ { "double" };
+        Section section_;
+        bool header_printed_ { false };
+    };
+
+    inline Report& report()
+    {
+        static Report instance;
+        return instance;
+    }
+
+    // Keeps the compiler from discarding a timed call whose result is otherwise unused.
+    inline volatile double benchmark_sink = 0.0;
+
+    template <class Function> void call_and_sink(Function& function)
+    {
+        if constexpr (std::is_void_v<decltype(function())>) {
+            function();
+        } else {
+            benchmark_sink = benchmark_sink + static_cast<double>(function());
+        }
+    }
+
+    // Nanoseconds per call of `function`, after `warmup` untimed calls.
+    template <class Function> double time_host(Function&& function, int warmup, int iterations)
+    {
+        for (int iteration = 0; iteration < warmup; ++iteration) {
+            call_and_sink(function);
+        }
+        const auto start = std::chrono::steady_clock::now();
+        for (int iteration = 0; iteration < iterations; ++iteration) {
+            call_and_sink(function);
+        }
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() * 1e9
+            / iterations;
+    }
+
+    // Times `compute` on the host and reports one row whose checksum is `checksum()`, read
+    // after timing. Rows the --filter does not select are skipped untimed.
+    // Returns the time per call, or NaN for a skipped row.
+    template <class Compute, class Checksum>
+    double host_row(const Options& options, std::string_view backend, int robots,
+        std::string_view mode, std::string_view algorithm, Compute&& compute, Checksum&& checksum)
+    {
+        if (!report().wants(algorithm)) {
+            return no_checksum;
+        }
+        const double ns = time_host(compute, options.warmup, options.iterations);
+        report().row(backend, robots, mode, algorithm, ns, checksum());
+        return ns;
+    }
+
+    // A "compute" row followed by an "end-to-end" row (inputs copied or uploaded and outputs
+    // downloaded inside the timed call), both checked with `checksum`.
+    template <class Compute, class EndToEnd, class Checksum>
+    void host_rows(const Options& options, std::string_view backend, int robots,
+        std::string_view algorithm, Compute&& compute, EndToEnd&& end_to_end, Checksum&& checksum)
+    {
+        host_row(options, backend, robots, "compute", algorithm, compute, checksum);
+        host_row(options, backend, robots, "end-to-end", algorithm, end_to_end, checksum);
+    }
+
+    inline double checksum_value(double x) { return x + x * x; }
+
+    // Sum of (x + x^2) over `count` entries `stride` apart: one robot's whole output from a
+    // robot-fastest batch array when `stride` is the robot count. A plain sum over entries,
+    // so it does not depend on how a library orders DoFs or spatial components.
+    template <class T>
+    double checksum_entries(const T* values, std::size_t count, std::size_t stride = 1)
+    {
+        double sum = 0.0;
+        for (std::size_t index = 0; index < count; ++index) {
+            sum += checksum_value(static_cast<double>(values[index * stride]));
+        }
+        return sum;
+    }
+
+    template <class Container> double checksum_all(const Container& values)
+    {
+        return checksum_entries(values.data(), values.size());
+    }
+
+} // namespace articulus::benchmarks

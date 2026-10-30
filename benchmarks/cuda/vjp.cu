@@ -1,0 +1,51 @@
+// vjp: the matrix-free reverse-mode products on the device (RNEA-vjp, ABA-vjp,
+// CRBA-mvp-vjp, CRBA-vjp), with the same seeds as the host rows (see host/vjp.cpp; the CRBA
+// products take x = da and x = dtau). Every row checks q_bar.
+
+#include "common.cuh"
+#include "families.cuh"
+
+namespace articulus::benchmarks
+{
+
+    void run_cuda_vjp(const Options& options)
+    {
+        for_each_cuda_case(options,
+            [&](auto tag, const ModelSpec&, const Model<double>& model_double,
+                const KinematicsTargets&, std::string_view pose) {
+                using T = typename decltype(tag)::type;
+                DeviceSetup<T> setup(options, model_double, pose);
+                auto& device_model = setup.device_model;
+                auto& batch = setup.batch;
+                const int nv = static_cast<int>(setup.nv);
+                batch.upload_da(make_direction<T>(direction_da, nv, setup.robots));
+                batch.upload_dtau(make_direction<T>(direction_dtau, nv, setup.robots));
+                batch.upload_tau_bar(make_direction<T>(direction_tau_bar, nv, setup.robots));
+                batch.upload_a_bar(make_direction<T>(direction_a_bar, nv, setup.robots));
+                batch.upload_crba_vjp_y_bar(make_direction<T>(direction_y_bar, nv, setup.robots));
+                std::vector<T> output(setup.nv * static_cast<std::size_t>(setup.robots));
+
+                // rnea_vjp() overwrites tau and aba_vjp() a; restore the state before each.
+                const auto row = [&](const char* algorithm, auto&& compute, auto&& q_bar) {
+                    setup.upload();
+                    cuda_compute_row<T>(options, algorithm, compute, [&] {
+                        batch.download(q_bar(), output);
+                        return setup.robot0(output, setup.nv);
+                    });
+                };
+                row(
+                    "RNEA-vjp", [&] { articulus::cuda::rnea_vjp(device_model, batch); },
+                    [&] { return batch.rnea_vjp_q_bar_device(); });
+                row(
+                    "ABA-vjp", [&] { articulus::cuda::aba_vjp(device_model, batch); },
+                    [&] { return batch.aba_vjp_q_bar_device(); });
+                row(
+                    "CRBA-mvp-vjp", [&] { articulus::cuda::crba_mvp_vjp(device_model, batch); },
+                    [&] { return batch.crba_mvp_vjp_q_bar_device(); });
+                row(
+                    "CRBA-vjp", [&] { articulus::cuda::crba_vjp(device_model, batch); },
+                    [&] { return batch.crba_vjp_q_bar_device(); });
+            });
+    }
+
+} // namespace articulus::benchmarks

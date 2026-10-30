@@ -5,9 +5,10 @@
         --doc docs/benchmarks.md --csv docs/benchmarks_data.csv \\
         --tex docs/algorithms_math/benchmark_teaser.tex
 
-`--results` is the directory written by run_benchmarks.sh (rep1/, rep2/, ...; rnea, aba,
-crba, derivatives, kin, com, cuda and simulation outputs). Every table
-cell is the MEDIAN over the repetitions, in nanoseconds per robot. Tables in the document
+`--results` is the directory written by run_benchmarks.sh (rep1/, rep2/, ..., each holding
+the `--output csv` files of articulus_benchmarks and articulus_cuda_benchmarks). Every table
+cell is the MEDIAN over the repetitions, in nanoseconds per robot. Host rows of a float run
+are keyed as "<backend>-f32" (CUDA rows already name their precision). Tables in the document
 live between marker comments, and only what is between them is rewritten:
 
     <!-- bench:begin TABLE_ID -->
@@ -16,6 +17,11 @@ live between marker comments, and only what is between them is rewritten:
 
 The CSV holds n / min / p10 / p25 / median / p75 / p90 / max for every measured cell
 (percentiles by linear interpolation), and a variability summary is generated too.
+
+Before writing anything the checksums are cross-checked: within one repetition, every row
+of an algorithm (same model, pose, precision and scenario) must report the same checksum on
+every backend, to a relative tolerance (CHECKSUM_TOLERANCE). A mismatch means two backends
+computed different things and is an error unless --allow-checksum-mismatch is given.
 """
 import argparse
 import collections
@@ -27,15 +33,13 @@ import re
 import statistics
 import sys
 
-BACKENDS = ("CPU", "CPU-loop", "SIMD", "Pinocchio", "Articulus", "CUDA-f64", "CUDA-f32")
-LINE = re.compile(
-    r"^(CPU-loop|CPU|SIMD|Pinocchio|Articulus|CUDA-f64|CUDA-f32|CUDA)\s+(\d+)\s+(\S+)\s+(compute|end-to-end|rollout)"
-    r"\s+([\d.]+) ns/batch\s+([\d.]+) ns/robot")
-# The trailing (?:,[^]]*)? tolerates cuda_benchmark.cu's Simulation section
-# header, "... [pose=neutral, scenario=fixed-gravity-comp] (...)", alongside
-# every other benchmark's plain "... [pose=neutral] (...)".
-HEAD = re.compile(r"^(?:(?:Simulation|Pinocchio|Articulus) )?(.+?) \[pose=(\w+)(?:,[^]]*)?\]")
-NAMES = {"7-DoF arm": "Arm", "a1": "A1", "g1": "G1", "go2": "Go2", "panda": "Panda", "talos": "Talos"}
+BACKENDS = ("CPU", "CPU-loop", "CPU-parallel", "SIMD", "Pinocchio", "CUDA-f64", "CUDA-f32",
+            "CPU-f32", "CPU-loop-f32", "CPU-parallel-f32", "SIMD-f32")
+NAMES = {"arm": "Arm", "a1": "A1", "g1": "G1", "go2": "Go2", "panda": "Panda", "talos": "Talos"}
+# Relative checksum tolerance by (precision, rollout): a rollout amplifies rounding over its
+# steps (see report_checksum_match in benchmarks/support/simulation.hpp).
+CHECKSUM_TOLERANCE = {("double", False): 1e-6, ("double", True): 1e-4,
+                      ("float", False): 5e-3, ("float", True): 5e-2}
 ROWS = [("Arm", "neutral"), ("A1", "neutral"), ("G1", "neutral"), ("Go2", "neutral"),
         ("Go2", "standing"), ("Go2", "crouched"), ("Panda", "neutral"), ("Talos", "neutral")]
 SIMULATION_ROWS = [("A1", "neutral"), ("G1", "neutral"), ("Go2", "neutral"),
@@ -45,45 +49,61 @@ SIMULATION_SCENARIOS = ("fixed-gravity-comp", "fixed-pid-sine", "floating-gravit
 
 
 # ---------------------------------------------------------------------------- parsing
+def backend_key(row):
+    backend = row["backend"]
+    if row["precision"] == "float" and not backend.startswith("CUDA"):
+        return backend + "-f32"
+    return backend
+
+
 def parse_results(results):
     """-> ({(model, pose, backend, algo, mode): [ns per robot, one per repetition]},
-           num_reps, {backend: robot count used for that backend's rows})"""
+           num_reps, {backend: robot count used for that backend's rows},
+           [checksum mismatches])"""
     data = collections.defaultdict(list)
     robot_counts = {}
+    mismatches = []
     reps = sorted(glob.glob(os.path.join(results, "rep*")),
                   key=lambda p: int(re.sub(r"\D", "", os.path.basename(p)) or 0))
     if not reps:
         sys.exit(f"no rep*/ directories in {results}")
     for rep in reps:
         seen = {}
-        for name in ("rnea", "aba", "crba", "derivatives", "kin", "com", "cuda", "simulation"):
-            path = os.path.join(rep, f"{name}.txt")
-            if not os.path.exists(path):
-                continue
-            current = None
-            with open(path) as handle:
-                for line in handle:
-                    m = HEAD.match(line)
-                    if m and not LINE.match(line):
-                        # A header whose model name isn't in NAMES (e.g. a
-                        # mislabeled row from an unrelated benchmark, such as
-                        # kinematics_benchmark.cpp's "Pinocchio " + label
-                        # double-prefixing an already-"Articulus "-prefixed
-                        # label into "Pinocchio Articulus a1") is skipped
-                        # rather than treated as a parse error: its data
-                        # rows are simply not attributed to any model/pose
-                        # until current is set by a later, recognized header.
-                        name = NAMES.get(m.group(1))
-                        current = (name, m.group(2)) if name else None
+        checksums = collections.defaultdict(list)
+        for path in sorted(glob.glob(os.path.join(rep, "*.csv"))):
+            with open(path, newline="") as handle:
+                for row in csv.DictReader(handle):
+                    model = NAMES.get(row["model"])
+                    if model is None:
                         continue
-                    m = LINE.match(line)
-                    if m and current:
-                        backend = "CUDA-f64" if m.group(1) == "CUDA" else m.group(1)
-                        robot_counts.setdefault(backend, int(m.group(2)))
-                        seen[current + (backend, m.group(3), m.group(4))] = float(m.group(6))
+                    backend = backend_key(row)
+                    robot_counts.setdefault(backend, int(row["robots"]))
+                    seen[(model, row["pose"], backend, row["algorithm"], row["mode"])] = \
+                        float(row["ns_per_robot"])
+                    if row["checksum"]:
+                        group = (model, row["pose"], row["precision"], row["scenario"],
+                                 row["algorithm"])
+                        checksums[group].append((backend, row["mode"], float(row["checksum"])))
         for key, value in seen.items():
             data[key].append(value)
-    return data, len(reps), robot_counts
+        mismatches += check_checksums(os.path.basename(rep), checksums)
+    return data, len(reps), robot_counts, mismatches
+
+
+def check_checksums(rep, checksums):
+    """Every row of one algorithm must report the same checksum on every backend."""
+    mismatches = []
+    for (model, pose, precision, scenario, algorithm), rows in checksums.items():
+        tolerance = CHECKSUM_TOLERANCE[(precision, bool(scenario))]
+        reference = rows[0]
+        for backend, mode, value in rows[1:]:
+            scale = max(1.0, abs(reference[2]), abs(value))
+            if abs(value - reference[2]) > tolerance * scale:
+                mismatches.append(
+                    f"{rep}: {model} / {pose} {scenario} {precision} {algorithm}: "
+                    f"{reference[0]} {reference[1]} = {reference[2]:.12g} but "
+                    f"{backend} {mode} = {value:.12g}")
+    return mismatches
 
 
 def percentile(values, p):
@@ -148,9 +168,9 @@ def simulation_table(cells, scenario):
 
     def simulation_ratio(row):
         return x(v(row, "Pinocchio", algorithm, "rollout"),
-                 v(row, "Articulus", algorithm, "rollout"))
+                 v(row, "CPU", algorithm, "rollout"))
 
-    # Host rows (Articulus/CPU-loop/SIMD/Pinocchio) report one number: they
+    # Host rows (CPU/CPU-loop/SIMD/Pinocchio) report one number: they
     # always reset the whole rollout state on the host between rollouts, so
     # there is no separate transfer-only cost to split out. CUDA rows keep
     # the compute/end-to-end split used everywhere else in this report,
@@ -158,9 +178,9 @@ def simulation_table(cells, scenario):
     # (end-to-end) is exactly the kind of transfer-cost difference that
     # split exists to show.
     return (
-        ["Articulus ns/step", "CPU loop ns/step", "SIMD ns/step", "CUDA-f64 C / E",
-         "CUDA-f32 C / E", "Pinocchio ns/step", "Pinocchio / Articulus"],
-        [lambda r: simulation_value(r, "Articulus"),
+        ["CPU ns/step", "CPU loop ns/step", "SIMD ns/step", "CUDA-f64 C / E",
+         "CUDA-f32 C / E", "Pinocchio ns/step", "Pinocchio / CPU"],
+        [lambda r: simulation_value(r, "CPU"),
          lambda r: simulation_value(r, "CPU-loop"),
          lambda r: simulation_value(r, "SIMD"),
          lambda r: ce(cells, r, "CUDA-f64", algorithm),
@@ -184,11 +204,7 @@ def build_tables(cells, robot_counts, simulation_only=False):
 
     T["rnea"] = rnea_like("RNEA")
     T["aba"] = rnea_like("ABA")
-    # crba_benchmark.cpp has no CPU-loop row (see docs/crba_performance_investigation.md):
-    # the CRBA-optimization work simplified it down to CPU/SIMD/Pinocchio only.
-    T["crba"] = (["CPU C / E", "SIMD C / E", "Pinocchio C"],
-                 [lambda r: ce(cells, r, "CPU", "CRBA"), lambda r: ce(cells, r, "SIMD", "CRBA"),
-                  lambda r: c(cells, r, "Pinocchio", "CRBA")])
+    T["crba"] = rnea_like("CRBA")
 
     # Analytical derivatives: compute-only timings (ns per robot) for every backend, one table
     # per algorithm (ratios are in the speed-up table).
@@ -226,7 +242,7 @@ def build_tables(cells, robot_counts, simulation_only=False):
                 [lambda r: ce(cells, r, "CPU", "JacobianTree"),
                  lambda r: ce(cells, r, "SIMD", "JacobianTree"),
                  lambda r: f"{v(r, 'Pinocchio', 'JacobianTree'):.2f} / "
-                           f"{v(r, 'Pinocchio', 'JacobianTreeCached'):.2f}"])
+                           f"{v(r, 'Pinocchio', 'JacobianTree-cached'):.2f}"])
 
     T["host-jacobians"] = concat(
         tree(), triple("BodyJac-L", "body J-L"), triple("BodyJac-W", "body J-W"),
@@ -274,9 +290,34 @@ def build_tables(cells, robot_counts, simulation_only=False):
                 [lambda r, a=a: c(cells, r, prec, a)
                  for a in ("BodyJacDot-L-cached", "FrameJacDot-L-cached", "COM-JacDot-cached")])
 
+    # Matrix-free products: "product / dense baseline" on the CPU and SIMD backends, the
+    # product alone on CUDA, and the dense baseline on Pinocchio (which has no products).
+    def product(name, dense, pinocchio=True):
+        def pair(backend):
+            return lambda r: f"{v(r, backend, name):.2f} / {v(r, backend, dense):.2f}"
+        headers = [f"{name} CPU / dense", f"{name} SIMD / dense", f"{name} CUDA f64",
+                   f"{name} CUDA f32"]
+        columns = [pair("CPU"), pair("SIMD"), lambda r: c(cells, r, "CUDA-f64", name),
+                   lambda r: c(cells, r, "CUDA-f32", name)]
+        if pinocchio:
+            headers.append(f"{name} Pinocchio dense")
+            columns.append(lambda r: c(cells, r, "Pinocchio", dense))
+        return headers, columns
+
+    have_products = any(key[3] == "RNEA-jvp" for key in cells.stats)
+    if have_products:
+        T["jvp-dynamics"] = concat(product("RNEA-jvp", "RNEA-deriv+CRBA+matvec"),
+                                   product("ABA-jvp", "ABA-deriv+matvec"))
+        T["jvp-mass"] = concat(product("CRBA-jvp", "CRBA+matvec"),
+                               product("Minv-jvp", "Minv+matvec"))
+        T["vjp-dynamics"] = concat(product("RNEA-vjp", "RNEA-deriv+CRBA+matvec^T"),
+                                   product("ABA-vjp", "ABA-deriv+matvec^T"))
+        T["vjp-mass"] = concat(product("CRBA-mvp-vjp", "CRBA+FD(2nv)+matvec", False),
+                               product("CRBA-vjp", "Minv+FD(2nv)+matvec", False))
+
     for scenario in SIMULATION_SCENARIOS:
         algorithm = f"SE-Euler-{scenario}"
-        if any(key[2:] == ("Articulus", algorithm, "rollout") for key in cells.stats):
+        if any(key[2:] == ("CPU", algorithm, "rollout") for key in cells.stats):
             T[f"simulation-{scenario}"] = simulation_table(cells, scenario)
 
     # speed-ups: P = Pinocchio / CPU, S = CPU / SIMD, C64 / C32 = CPU (double) / CUDA
@@ -312,7 +353,7 @@ def build_tables(cells, robot_counts, simulation_only=False):
          sc("FrameAccAll"), psc("FrameAccTarget")])
     T["speedup-jacobians"] = (
         [f"Tree {S}", f"Body J-L {S}", f"Body J-W {S}", f"Frame J-L {S}", f"Frame J-W {S}"],
-        [psc("JacobianTree", pin_algo="JacobianTreeCached"), psc("BodyJac-L"), psc("BodyJac-W"),
+        [psc("JacobianTree", pin_algo="JacobianTree-cached"), psc("BodyJac-L"), psc("BodyJac-W"),
          psc("FrameJac-L"), psc("FrameJac-W")])
     if have_com:
         T["speedup-com"] = (
@@ -335,7 +376,7 @@ def speedup_ranges(cells):
            ("Frame poses", "FramePose", "FramePose"), ("FK + frames", "FK+Frames", "FK+Frames"),
            ("Body velocity", "BodyVel", "BodyVel"), ("Target frame velocity", "FrameVelTarget", "FrameVelTarget"),
            ("Body acceleration", "BodyAcc", "BodyAcc"), ("Target frame acceleration", "FrameAccTarget", "FrameAccTarget"),
-           ("Jacobian tree (cached)", "JacobianTree", "JacobianTreeCached"),
+           ("Jacobian tree (cached)", "JacobianTree", "JacobianTree-cached"),
            ("Body Jacobian, local (with FK)", "BodyJac-L", "BodyJac-L"),
            ("Body Jacobian, world (with FK)", "BodyJac-W", "BodyJac-W"),
            ("Frame Jacobian, local (with FK)", "FrameJac-L", "FrameJac-L"),
@@ -458,6 +499,92 @@ def variability(cells, reps):
     return lines
 
 
+# ---------------------------------------------------------------------------- cross-library
+def parse_compare(directory):
+    """{(family, model, precision, backend, algorithm, mode, robots): ns per robot} from the CSV
+    files of the Python scripts (bard_benchmark.py, grid_benchmark.py, grid_backward_benchmark.py,
+    python_overhead.py --csv). One run each, so these cells are single measurements."""
+    data = {}
+    for path in sorted(glob.glob(os.path.join(directory, "*.csv"))):
+        with open(path, newline="") as handle:
+            for row in csv.DictReader(handle):
+                key = (row["family"], row["model"], row["precision"], row["backend"],
+                       row["algorithm"], row["mode"], int(row["robots"]))
+                data[key] = float(row["ns_per_robot"])
+    return data
+
+
+def ns(value):
+    if value is None:
+        return "-"
+    return f"{value:.0f}" if value >= 100 else f"{value:.1f}"
+
+
+def versus(other, articulus):
+    """'other / articulus (other/articulus x)': above 1x means Articulus is faster."""
+    if other is None or articulus is None:
+        return f"{ns(other)} / {ns(articulus)}"
+    return f"{ns(other)} / {ns(articulus)} ({other / articulus:.1f}x)"
+
+
+def compare_tables(data):
+    blocks = {}
+    groups = sorted({(k[0], k[1], k[2]) for k in data})
+
+    def get(family, model, precision, backend, algorithm, mode, robots):
+        return data.get((family, model, precision, backend, algorithm, mode, robots))
+
+    def robots_of(family, model, precision):
+        return sorted({k[6] for k in data if k[:3] == (family, model, precision)})
+
+    def block(header, rows):
+        return (["| Robots | " + " | ".join(header) + " |", "|---:|" + "---:|" * len(header)]
+                + ["| " + " | ".join(row) + " |" for row in rows])
+
+    for family, model, precision in groups:
+        robots = robots_of(family, model, precision)
+        g = lambda backend, algo, mode, n: get(family, model, precision, backend, algo, mode, n)
+        if family == "bard":
+            ops = ("Jacobian", "RNEA", "ABA", "CRBA")
+            header = [h for op in ops for h in (f"{op} Bard / Articulus CPU",
+                                                 f"{op} Bard / Articulus CUDA")]
+            rows = [[str(n)] + [cell for op in ops for cell in (
+                versus(g("Bard-CPU", op, "compute", n), g("Articulus-SIMD", op, "compute", n)),
+                versus(g("Bard-CUDA", op, "compute", n), g("Articulus-CUDA", op, "compute", n)))]
+                for n in robots]
+        elif family == "grid":
+            ops = ("RNEA", "ABA", "CRBA", "Minv")
+            header = [h for op in ops for h in (f"{op} GRiD / Articulus CUDA E",
+                                                 f"{op} Articulus CUDA C")]
+            rows = [[str(n)] + [cell for op in ops for cell in (
+                versus(g("GRiD", op, "end-to-end", n), g("Articulus-CUDA", op, "end-to-end", n)),
+                ns(g("Articulus-CUDA", op, "compute", n)))] for n in robots]
+        elif family == "grid_backward":
+            ops = ("ABA", "RNEA")
+            header = [h for op in ops for h in (f"{op} GRiD-torch / Articulus CUDA E",
+                                                 f"{op} Articulus CUDA C",
+                                                 f"{op} Articulus SIMD")]
+            rows = [[str(n)] + [cell for op in ops for cell in (
+                versus(g("GRiD-torch", op, "backward", n), g("Articulus-CUDA", op, "end-to-end", n)),
+                ns(g("Articulus-CUDA", op, "compute", n)),
+                ns(g("Articulus-SIMD-t1", op, "backward", n)))] for n in robots]
+        else:
+            continue
+        blocks[f"compare-{family.replace('_', '-')}-{model}-{precision}"] = block(header, rows)
+
+    overhead = sorted(k for k in data if k[0] == "python_overhead" and not k[3].startswith("C++/"))
+    if overhead:
+        lines = ["| Model | Precision | Algorithm | Python call | Robots | Python ns/robot "
+                 "| C++ ns/robot | Python - C++ |", "|---|---|---|---|---:|---:|---:|---:|"]
+        for family, model, precision, backend, algorithm, mode, robots in overhead:
+            python = data[(family, model, precision, backend, algorithm, mode, robots)]
+            cpp = data.get((family, model, precision, "C++/" + backend, algorithm, mode, robots))
+            lines.append(f"| {model} | {precision} | {algorithm} | `{backend}` | {robots} "
+                         f"| {ns(python)} | {ns(cpp)} | {'-' if cpp is None else ns(python - cpp)} |")
+        blocks["compare-python-overhead"] = lines
+    return blocks
+
+
 # ---------------------------------------------------------------------------- document
 def rewrite_blocks(text, blocks):
     for block_id, lines in blocks.items():
@@ -521,23 +648,53 @@ def write_teaser(path, cells, reps):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--results", required=True, help="directory written by run_benchmarks.sh")
+    parser.add_argument("--results", help="directory written by run_benchmarks.sh")
     parser.add_argument("--doc", help="markdown document with bench:begin/bench:end blocks")
     parser.add_argument("--csv", help="write per-cell statistics here")
     parser.add_argument("--tex", help="write the LaTeX benchmark teaser here")
     parser.add_argument("--simulation-only", action="store_true",
                         help="rewrite only the multi-step simulation table")
     parser.add_argument("--min-reps", type=int, default=5, help="refuse fewer repetitions (default 5)")
+    parser.add_argument("--allow-checksum-mismatch", action="store_true",
+                        help="report checksum mismatches but write the tables anyway")
+    parser.add_argument("--check-only", action="store_true",
+                        help="only cross-check the checksums (any number of repetitions)")
+    parser.add_argument("--compare", metavar="DIR",
+                        help="only rewrite the cross-library tables, from the --csv files of "
+                             "the Python benchmark scripts in DIR")
     args = parser.parse_args()
 
-    data, reps, robot_counts = parse_results(args.results)
+    if args.compare:
+        blocks = compare_tables(parse_compare(args.compare))
+        if not blocks:
+            sys.exit(f"no cross-library rows in {args.compare}")
+        if args.doc:
+            with open(args.doc) as handle:
+                text = handle.read()
+            with open(args.doc, "w") as handle:
+                handle.write(rewrite_blocks(text, blocks))
+        print(f"{len(blocks)} cross-library tables: {', '.join(sorted(blocks))}")
+        return
+
+    if not args.results:
+        parser.error("--results is required (unless --compare is given)")
+    data, reps, robot_counts, mismatches = parse_results(args.results)
+    if mismatches:
+        print(f"{len(mismatches)} checksum mismatches:", file=sys.stderr)
+        for line in mismatches[:50]:
+            print("  " + line, file=sys.stderr)
+        if not args.allow_checksum_mismatch:
+            sys.exit("checksums disagree between backends (see above)")
+    if args.check_only:
+        print(f"checksums agree: {reps} repetitions, {len(data)} cells")
+        return
     if reps < args.min_reps:
         sys.exit(f"only {reps} repetitions found; medians and percentiles need at least {args.min_reps} "
                  f"(use --min-reps to override)")
     cells = Cells(data)
     tables = build_tables(cells, robot_counts, args.simulation_only)
     if args.simulation_only:
-        if not any(key[2] == "Articulus" and key[3].startswith("SE-Euler-")
+        if not any(key[2] == "CPU" and key[3].startswith("SE-Euler-")
                    and key[4] == "rollout" for key in data):
             sys.exit("no simulation measurements found")
     blocks = {tid: table(header, columns, cells,

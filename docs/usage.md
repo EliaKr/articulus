@@ -848,201 +848,184 @@ only upload changed state, launch algorithms, and download required outputs.
 
 ## Benchmarking
 
-Build the host benchmarks with:
+Configure with `ARTICULUS_BUILD_BENCHMARKS=ON` to build two executables:
+`articulus_benchmarks` (the host backends: one scalar robot, a scalar loop over
+the batch, a thread pool over the batch, and SIMD) and, with CUDA,
+`articulus_cuda_benchmarks`. Both run the same benchmark *families* and accept
+the same options:
 
 ```sh
 cmake -S . -B build-bench \
   -DCMAKE_BUILD_TYPE=Release \
-  -DARTICULUS_BUILD_BENCHMARKS=ON \
-  -DARTICULUS_BUILD_URDF=OFF
+  -DARTICULUS_BUILD_BENCHMARKS=ON
 cmake --build build-bench
-./build-bench/articulus_rnea_benchmark --model arm --robots 32 \
+./build-bench/articulus_benchmarks --list
+./build-bench/articulus_benchmarks --family dynamics --model arm --robots 32 \
   --warmup 100 --iterations 2000
 ```
 
-The benchmark accepts `--model arm|go2|all` (`chain` is also accepted as an
-alias). RNEA, ABA, and CRBA are separate executables:
+| Family | Rows |
+|---|---|
+| `dynamics` | RNEA, ABA, CRBA |
+| `derivatives` | RNEA-deriv (dtau/dq, dtau/dv), Minv, ABA-deriv (da/dq, da/dv, da/dtau) |
+| `jvp` | RNEA/CRBA/ABA/Minv Jacobian-vector products, each against its dense baseline |
+| `vjp` | RNEA/ABA/CRBA/Minv vector-Jacobian products, each against its baseline |
+| `kinematics` | FK, frame poses, body/frame velocities and accelerations |
+| `jacobian` | body/frame Jacobians (local `*-L`, world-aligned `*-W`), their time derivatives, the joint-column trees and the `-cached` queries |
+| `center_of_mass` | COM, COM velocity/acceleration, COM Jacobian and its derivative |
+| `simulation` | multi-step semi-implicit Euler rollouts (URDF robots only) |
 
-```sh
-./build-bench/articulus_rnea_benchmark --model arm --robots 32
-./build-bench/articulus_aba_benchmark --model arm --robots 32
-./build-bench/articulus_crba_benchmark --model arm --robots 32
-```
+Without `--family` every family runs; `--family dynamics,jvp` selects several,
+and `--filter TEXT` keeps only the algorithms whose name contains `TEXT`
+(`--filter RNEA`). `--help` lists every option.
 
 Unlike RNEA/ABA, CRBA's cost also depends on tree depth, not only on body
 count; see
 [docs/crba_performance_investigation.md](crba_performance_investigation.md)
 for a profiling-based explanation and what was and was not fixed.
 
-Kinematics and frame propagation are measured by a separate executable:
+### Rows and modes
 
-```sh
-./build-bench/articulus_kinematics_benchmark --model arm --robots 32
-```
+Every row names a backend, the robots it ran, the algorithm and a mode:
 
-It reports FK, frame-only pose updates, combined body/frame FK, body and
-frame velocities, body and frame accelerations, and body/frame Jacobians in
-both local (`*-L`) and world-aligned (`*-W`, `ReferenceFrame::LocalWorldAligned`)
-coordinates. The benchmark adds the same
-fixed tool frame to each model so frame rows are comparable across assets.
-Frame-only `compute` rows assume the corresponding body state is already in
-the workspace; their `end-to-end` rows include body propagation and output
-retrieval.
+* `CPU`: one robot on the scalar implementation;
+* `CPU-loop`: every robot of the batch, one after another, on one scalar
+  workspace (dense per-robot algorithms: dynamics and derivatives);
+* `CPU-parallel`: the same on a pool of `--threads` workers, reported only when
+  `--threads` is not 1;
+* `SIMD`: the batched host backend;
+* `CUDA-f64`, `CUDA-f32`: the device backend in double and single precision;
+* `Pinocchio`: one robot on Pinocchio, when built with
+  `ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON`.
 
-Host SIMD execution is serial by default for reproducible baseline timings.
-All host benchmark executables accept `--precision float|double` (double is
-the default) and `--threads N`; zero selects hardware concurrency
-automatically. The thread setting controls SIMD batch workers, and the RNEA,
-ABA, and derivative benchmarks also use it for their explicit scalar-parallel
-rows:
-
-```sh
-./build-bench/articulus_rnea_benchmark --model go2 --robots 256 --threads 0
-./build-bench/articulus_aba_benchmark --model go2 --robots 256 --threads 4
-./build-bench/articulus_rnea_benchmark --model go2 --robots 256 \
-  --precision float --threads 16
-```
-
-The arm is a small synthetic 7-DoF model. The Go2 case loads the canonical
-`assets/urdf/go2/go2.urdf` through the optional private URDF parser and is available
-when `ARTICULUS_BUILD_URDF=ON` (the default). Go2 uses valid configurations by
-default and accepts `--pose neutral|standing|crouched|all`; `standing` is the
-default. `all` runs every selected model and pose. Go2 fixed-joint components
-are merged by default. Use `--merge-fixed on` for the standard Pinocchio
-comparison: Pinocchio's URDF loader also collapses fixed joints into the
-articulated model and retains them as frames. Use `--merge-fixed off` only to
-benchmark the original unmerged Articulus body topology.
-
-To benchmark a floating-root model, add `--free-floating-base on`. This
-synthesizes an `SE(3)` root for URDFs that do not declare one; the base adds
-seven configuration values (`w,x,y,z,tx,ty,tz`) and six tangent values
-(`angular[3],linear[3]`). For example:
-
-```sh
-./build-bench-go2/articulus_rnea_benchmark --model go2 --pose standing \
-  --robots 32 --merge-fixed on --free-floating-base on
-./build-bench-go2/articulus_aba_benchmark --model go2 --pose standing \
-  --robots 32 --merge-fixed on --free-floating-base on
-```
-
-With CUDA enabled, use the same flag on the CUDA benchmark:
-
-```sh
-./build-bench-cuda/articulus_cuda_benchmark --model go2 --pose standing \
-  --robots 4096 --merge-fixed on --free-floating-base on
-```
-
-The host Pinocchio rows automatically use a free-flyer when this option is
-enabled. Pinocchio remains a single-robot reference; SIMD and CUDA run the
-Articulus batch path.
-
-The CUDA benchmark runs in double precision by default. `--precision float` runs
-the device kernels in single precision (the model is built in double and cast) and
-`--precision both` runs both, labelling the rows `CUDA-f64` and `CUDA-f32`.
-CUDA launch parallelism is selected automatically by default; use
-`--threads-per-block N` to set the CUDA block size explicitly. The legacy
-`--threads N` spelling remains accepted as an alias, but it means CUDA
-threads-per-block rather than host worker threads.
-
-To reproduce the published report rather than a single run, use the scripts in
-`scripts/benchmarks/`: `run_benchmarks.sh` repeats the whole suite (at least five
-repetitions, each benchmark pinned to its own core) and `make_tables.py` turns the
-repetitions into the medians, percentiles and tables of
-[docs/benchmarks.md](benchmarks.md). See that document's "Reproducing" section.
-
-For a build including the Go2 case and the optional single-robot Pinocchio
-reference rows:
-
-```sh
-cmake -S . -B build-bench-go2 \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DARTICULUS_BUILD_BENCHMARKS=ON \
-  -DARTICULUS_BUILD_URDF=ON \
-  -DARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON \
-  -DARTICULUS_DEPENDENCY_MODE=PREBUILT \
-  -DARTICULUS_PREBUILT_PREFIX="$PWD/build-dependencies/prefix"
-cmake --build build-bench-go2
-./build-bench-go2/articulus_rnea_benchmark --model all --pose all
-./build-bench-go2/articulus_aba_benchmark --model all --pose all
-./build-bench-go2/articulus_simulation_benchmark --model all --pose all \
-  --merge-fixed on --simulation-scenario all --steps 100
-```
-
-The host benchmarks report one scalar CPU robot and a SIMD batch for each
-selected model and pose. When Pinocchio is enabled, they also report one
-single-robot Pinocchio row for the same arm or Go2 pose. Each algorithm is
-reported in two modes:
+and the modes are
 
 * `compute`: resident workspace and state, measuring algorithm execution;
-* `end-to-end`: state copies, algorithm execution, and output copies.
+* `end-to-end`: state copies (CPU), uploads (SIMD's state-owning `Batch`, CUDA),
+  algorithm execution, and output copies or downloads;
+* `rollout`: one simulation step, averaged over a rollout.
 
 For SIMD, `compute` uses a non-owning `BatchView` over the benchmark state,
-whereas `end-to-end` uses the copying, state-owning `Batch` façade. This keeps
-the two measurements explicit about whether host-to-host state movement is
-part of the path.
+whereas `end-to-end` uses the copying, state-owning `Batch` façade. CUDA
+`compute` timings use CUDA events around already-resident kernels; `end-to-end`
+timings use a host wall clock around upload, kernels and download. The values
+are nanoseconds per batch and per robot, intended for relative comparisons on
+one machine; report the CPU/GPU, compiler and build flags with any result.
 
-The simulation benchmark runs a multi-step rollout for every supported URDF
-asset and reports Articulus scalar CPU, CPU-loop, and SIMD rows alongside
-Pinocchio, the same backend set as RNEA/ABA/CRBA/kinematics. Each step
-performs the selected control computation, ABA, and semi-implicit Euler
-integration. `--steps N` controls the rollout length; the initial state is
-reset before each timed rollout, and reset time is excluded from the result.
-The reported time is the average cost per simulation step. By default,
-`--simulation-scenario all` runs zero-velocity gravity compensation for fixed
-bases, conservative sinusoidal joint-space PID tracking for fixed bases, and
-floating-base gravity compensation with model-solved balanced contact forces.
-The scenarios are `fixed-gravity-comp`, `fixed-pid-sine`, and
-`floating-gravity-comp`. Fixed links are merged and contact wrenches are
-transformed through their selected frames before they are accumulated and
-passed to ABA. The floating-base contact wrench is solved once, at the
-rollout's initial configuration, and held fixed for the whole rollout (see
-[docs/benchmarks.md](benchmarks.md)'s "Multi-step simulation" section for that
-modeling limit and the dependency-free contact solver in
-`benchmarks/benchmark_contact.hpp` that computes it). Each rollout's
-checksum is the sum of the final acceleration, velocity, and tau over every
-degree of freedom of one robot, and Articulus's own scalar row is
-cross-checked against both Pinocchio and its own SIMD row with an explicit
-match/mismatch line, rather than leaving two printed numbers to compare by
-eye.
+Every row also prints a checksum of robot 0's whole output (the sum of
+`x + x^2` over its entries), computed once after timing. Every robot's input
+depends only on its index, so one algorithm reports the same checksum on every
+backend, in every process and at every batch size, Pinocchio included;
+`scripts/benchmarks/make_tables.py` checks that. Rows whose output cannot be
+compared (CUDA's joint-column trees, which stay on the device) print none.
 
-`articulus_cuda_benchmark`, when built with `ARTICULUS_BUILD_URDF=ON`, adds the
-matching CUDA-f64/CUDA-f32 rows for the same three scenarios; it accepts the
-same `--simulation-scenario` selector plus `--simulation-steps N`. It has no
-Pinocchio dependency (see below), so its floating-base rows use the same
-dependency-free contact solver as the host's Articulus rows.
+The kinematics family distinguishes `FrameVelAll`/`FrameAccAll`, which populate
+every registered frame, from `FrameVelTarget`/`FrameAccTarget`, which compute
+and retrieve only the selected frame. The target rows are the correct
+comparison with Pinocchio's single-frame getters; all-frame rows measure full
+frame-cache production. Frame-only `compute` rows assume the corresponding body
+state is already in the workspace; their `end-to-end` rows include body
+propagation and output retrieval. Every model gets the same fixed tool frame so
+frame rows are comparable across assets.
 
-CUDA adds the GPU counterpart:
+### Models, states and precision
+
+`--model arm|a1|g1|go2|panda|talos|all` selects the models (`chain` is an alias
+of `arm`). The arm is a small synthetic 7-DoF model; the others load the
+URDF assets in `assets/urdf/` and need `ARTICULUS_BUILD_URDF=ON` (the default).
+Go2 accepts `--pose neutral|standing|crouched|all` (`standing` is the default);
+the other models use their neutral configuration. Fixed-joint components are
+merged by default (`--merge-fixed on`), which matches Pinocchio's URDF loader;
+`--merge-fixed off` benchmarks the original unmerged body topology.
+`--free-floating-base on` synthesizes an `SE(3)` root for URDFs that do not
+declare one (seven configuration values `w,x,y,z,tx,ty,tz` and six tangent
+values `angular[3],linear[3]`); the Pinocchio rows then use a free-flyer.
+`--mimic constrain` loads URDF mimic joints as enforced constraints; Pinocchio
+has no mimic constraints, so its rows are skipped in that mode.
+
+`--state fixed` (the default) gives every robot the selected pose and
+deterministic velocities, accelerations and torques; `--state random --seed N`
+gives every robot its own random valid configuration. `--precision
+float|double|both` selects the scalar type; host rows of a float run carry the
+same backend names, with `float` in the section header and CSV.
+
+Host SIMD execution is serial by default for reproducible baseline timings.
+`--threads N` (zero selects the hardware concurrency) sets the SIMD batch
+workers and adds the `CPU-parallel` rows:
+
+```sh
+./build-bench/articulus_benchmarks --family dynamics --model go2 --robots 256 --threads 0
+./build-bench/articulus_benchmarks --family dynamics,derivatives --model go2 \
+  --robots 256 --precision float --threads 16
+```
+
+CUDA launch parallelism is selected automatically by default; use
+`--threads-per-block N` to set the CUDA block size explicitly
+(`articulus_cuda_benchmarks` rejects `--threads`, which is the host worker
+count):
 
 ```sh
 cmake -S . -B build-bench-cuda \
   -DCMAKE_BUILD_TYPE=Release \
   -DARTICULUS_BUILD_CUDA=ON \
-  -DARTICULUS_BUILD_BENCHMARKS=ON \
-  -DARTICULUS_BUILD_URDF=OFF
+  -DARTICULUS_BUILD_BENCHMARKS=ON
 cmake --build build-bench-cuda
-./build-bench-cuda/articulus_cuda_benchmark --model arm --robots 4096 \
-  --warmup 100 --iterations 1000
+./build-bench-cuda/articulus_cuda_benchmarks --model go2 --pose standing \
+  --robots 4096 --precision both
 ```
 
-When the CUDA benchmark is configured with `ARTICULUS_BUILD_URDF=ON`, it
-accepts the same `--model arm|go2|all` selector and runs the Go2 case with the
-same batch size. It also accepts `--pose neutral|standing|crouched|all`,
-`--merge-fixed on|off`, and `--free-floating-base on|off`. Pinocchio is
-intentionally used only by the host benchmark for one scalar robot; it is a
-reference implementation, not a SIMD or CUDA batch backend.
+For the optional single-robot Pinocchio reference rows:
 
-CUDA `compute` timings use CUDA events around already-resident kernels. CUDA
-`end-to-end` timings use a host wall clock around host-to-device state upload,
-the kernel, and device-to-host output download. The printed values include
-nanoseconds per batch and nanoseconds per robot. They are intended for relative
-backend comparisons on the same machine; repeat with several batch sizes and
-report the GPU model, compiler, architecture, and build flags with any result.
+```sh
+cmake -S . -B build-bench-go2 \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DARTICULUS_BUILD_BENCHMARKS=ON \
+  -DARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON \
+  -DARTICULUS_DEPENDENCY_MODE=PREBUILT \
+  -DARTICULUS_PREBUILT_PREFIX="$PWD/build-dependencies/prefix"
+cmake --build build-bench-go2
+./build-bench-go2/articulus_benchmarks --model all --pose all
+```
 
-The kinematics benchmark distinguishes `FrameVelAll`/`FrameAccAll`, which
-populate every registered frame, from `FrameVelTarget`/`FrameAccTarget`, which
-compute and retrieve only the selected frame. The target rows are the correct
-comparison with Pinocchio's single-frame getters; all-frame rows measure full
-frame-cache production.
+Pinocchio is a single-robot reference implementation, not a SIMD or CUDA batch
+backend, and it is never linked into the CUDA executable.
+
+### Simulation rollouts
+
+The `simulation` family runs a multi-step rollout for every supported URDF
+asset on the CPU, CPU-loop and SIMD backends (and CUDA, Pinocchio when
+available). Each step performs the selected control computation, ABA and
+semi-implicit Euler integration. `--simulation-steps N` sets the rollout length
+and `--simulation-warmup` / `--simulation-iterations` the number of rollouts
+(they cost about `steps` algorithm calls each, so they have their own counts);
+the initial state is reset before each timed rollout, and reset time is
+excluded. The reported time is the average cost per step.
+`--simulation-scenario all` (the default) runs zero-velocity gravity
+compensation for fixed bases (`fixed-gravity-comp`), conservative sinusoidal
+joint-space PID tracking for fixed bases (`fixed-pid-sine`), and floating-base
+gravity compensation with model-solved balanced contact forces
+(`floating-gravity-comp`). The floating-base contact wrench is solved once, at
+the rollout's initial configuration, and held fixed for the whole rollout (see
+[docs/benchmarks.md](benchmarks.md)'s "Multi-step simulation" section for that
+modeling limit and the dependency-free contact solver in
+`benchmarks/support/contact.hpp` that computes it). A rollout's checksum is the
+sum of the final acceleration, velocity and tau over every degree of freedom of
+robot 0; the text output also prints an explicit match/mismatch line for the
+CPU row against SIMD and Pinocchio.
+
+### Machine-readable output and the published report
+
+`--output csv` writes one row per line (`family, model, pose, precision,
+scenario, backend, robots, algorithm, mode, ns_per_batch, ns_per_robot,
+checksum`). To reproduce the published report rather than a single run, use the
+scripts in `scripts/benchmarks/`: `run_benchmarks.sh` repeats every family (at
+least five repetitions, each process pinned to its own core) and
+`make_tables.py` checks the checksums and turns the repetitions into the
+medians, percentiles and tables of [docs/benchmarks.md](benchmarks.md). See
+that document's "Reproducing" section.
+
+Each family is also a quick CTest smoke run (`ctest -L benchmark`), so a broken
+benchmark fails the test suite.
 
 ## Testing the backends
 

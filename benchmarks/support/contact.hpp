@@ -1,12 +1,12 @@
 #pragma once
 
 // A small, dependency-free (no Eigen, no Pinocchio) static contact-wrench
-// solver used by the floating-base simulation scenario. cuda_benchmark.cu
+// solver used by the floating-base simulation scenario. cuda/simulation.cu
 // intentionally links neither Eigen nor Pinocchio (see docs/core.md: "it is
 // not linked into the CUDA benchmark"), so its floating-balance rows need an
 // Articulus-only way to compute the same physical quantity that
-// simulation_benchmark.cpp obtains from Pinocchio for its own Pinocchio
-// reference row. simulation_benchmark.cpp uses this solver too for every
+// host/simulation.cpp obtains from Pinocchio for its own Pinocchio
+// reference row. host/simulation.cpp uses this solver too for every
 // Articulus-side row (scalar/CPU-loop/SIMD), so all Articulus backends solve
 // the balance with one canonical implementation instead of one file trusting
 // a value converted from Pinocchio's solve and another trusting its own.
@@ -58,8 +58,7 @@ namespace articulus::benchmarks
         std::vector<SpatialForce<T>> external_forces(
             static_cast<std::size_t>(model.num_bodies()), SpatialForce<T> { });
         const auto& frame_model = model.frames()[static_cast<std::size_t>(frame)];
-        const SpatialForce<T> force(
-            { T(wrench[3]), T(wrench[4]), T(wrench[5]) },
+        const SpatialForce<T> force({ T(wrench[3]), T(wrench[4]), T(wrench[5]) },
             { T(wrench[0]), T(wrench[1]), T(wrench[2]) });
         external_forces[static_cast<std::size_t>(frame_model.parent_body)]
             += frame_model.Xframe.apply_force_to_parent(force);
@@ -69,8 +68,8 @@ namespace articulus::benchmarks
     // Combines one solved wrench per contact frame into a single per-body
     // external-force vector for the whole model.
     template <class T>
-    inline std::vector<SpatialForce<T>> combine_frame_external_forces(
-        const Model<T>& model, const std::vector<std::string>& force_frames,
+    inline std::vector<SpatialForce<T>> combine_frame_external_forces(const Model<T>& model,
+        const std::vector<std::string>& force_frames,
         const std::vector<FrameWrench>& frame_wrenches)
     {
         if (force_frames.empty()) {
@@ -85,8 +84,7 @@ namespace articulus::benchmarks
             const int frame = model.frame_index(force_frames[index]);
             const auto& frame_model = model.frames()[static_cast<std::size_t>(frame)];
             const FrameWrench& wrench = frame_wrenches[index];
-            const SpatialForce<T> force(
-                { T(wrench[3]), T(wrench[4]), T(wrench[5]) },
+            const SpatialForce<T> force({ T(wrench[3]), T(wrench[4]), T(wrench[5]) },
                 { T(wrench[0]), T(wrench[1]), T(wrench[2]) });
             external_forces[static_cast<std::size_t>(frame_model.parent_body)]
                 += frame_model.Xframe.apply_force_to_parent(force);
@@ -198,8 +196,8 @@ namespace articulus::benchmarks
     // solution cannot balance the wrench within tolerance, exactly like the
     // Pinocchio-based solver this mirrors.
     template <class T>
-    inline std::vector<FrameWrench> solve_static_contact_wrenches(const Model<T>& model,
-        const T* q, const std::vector<std::string>& force_frames, bool full_wrench = false)
+    inline std::vector<FrameWrench> solve_static_contact_wrenches(const Model<T>& model, const T* q,
+        const std::vector<std::string>& force_frames, bool full_wrench = false)
     {
         if (model.nv() < 6) {
             throw std::runtime_error("Floating balance requires a free-flyer model");

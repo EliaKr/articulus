@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure how SIMD time per robot changes with batch size.
 
-Runs the RNEA and ABA benchmarks at increasing batch sizes, single threaded and
+Runs the RNEA and ABA rows of articulus_benchmarks at increasing batch sizes, single threaded and
 pinned to one core, and prints a markdown table of the median SIMD compute time
 per robot over several repetitions. It exists because the main report fixes the
 SIMD batch at 32 robots; this shows what happens away from that operating point.
@@ -13,36 +13,35 @@ The table is written to stdout (or --out); per-repetition values go to --csv.
 
 import argparse
 import csv
-import re
+import io
 import shutil
 import statistics
 import subprocess
 import sys
 
-LINE = re.compile(r"^SIMD\s+(\d+)\s+(\w+)\s+compute\s+[\d.]+ ns/batch\s+([\d.]+) ns/robot")
 DEFAULT_SIZES = "8,32,128,512,1024,2048,4096,16384,65536"
-ALGORITHMS = ("rnea", "aba")
+ALGORITHMS = ("RNEA", "ABA")
 
 
 def run_once(build_dir, algorithm, robots, core, model, pose):
     iterations = max(20, min(2000, 400000 // robots))
-    command = [f"{build_dir}/articulus_{algorithm}_benchmark", "--robots", str(robots),
-               "--iterations", str(iterations), "--warmup", str(max(5, iterations // 10)),
-               "--model", model, "--pose", pose, "--threads", "1"]
+    command = [f"{build_dir}/articulus_benchmarks", "--family", "dynamics", "--filter", algorithm,
+               "--output", "csv", "--robots", str(robots), "--iterations", str(iterations),
+               "--warmup", str(max(5, iterations // 10)), "--model", model, "--pose", pose,
+               "--threads", "1"]
     if core is not None and shutil.which("taskset"):
         command = ["taskset", "-c", str(core)] + command
     output = subprocess.run(command, capture_output=True, text=True, check=True).stdout
-    for line in output.splitlines():
-        match = LINE.match(line)
-        if match and int(match.group(1)) == robots and match.group(2).upper() == algorithm.upper():
-            return float(match.group(3))
-    sys.exit(f"no SIMD compute line for {algorithm} at {robots} robots in:\n{output}")
+    for row in csv.DictReader(io.StringIO(output)):
+        if (row["backend"], row["mode"], row["algorithm"]) == ("SIMD", "compute", algorithm):
+            return float(row["ns_per_robot"])
+    sys.exit(f"no SIMD compute row for {algorithm} at {robots} robots in:\n{output}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--build-dir", required=True, help="directory holding the benchmark binaries")
+    parser.add_argument("--build-dir", required=True, help="directory holding articulus_benchmarks")
     parser.add_argument("--core", type=int, default=None, help="pin to this CPU core (taskset)")
     parser.add_argument("--reps", type=int, default=5, help="repetitions per point (default 5)")
     parser.add_argument("--model", default="go2")

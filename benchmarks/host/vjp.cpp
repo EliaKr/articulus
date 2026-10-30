@@ -1,0 +1,362 @@
+// vjp: the matrix-free reverse-mode products, each against a baseline on the same backend:
+//
+//   RNEA-vjp      (q_bar, v_bar, a_bar) = J^T tau_bar   vs RNEA-deriv+CRBA+matvec^T
+//   ABA-vjp       (tau_bar, q_bar, v_bar) = J^T a_bar   vs ABA-deriv+matvec^T
+//   CRBA-mvp-vjp  cotangents of y = M(q) x              vs CRBA+FD(2nv)+matvec
+//   CRBA-vjp      cotangents of z = M(q)^-1 x           vs Minv+FD(2nv)+matvec
+//
+// There is no dense dM/dq in Articulus, so the CRBA baselines get q_bar from central finite
+// differences of crba_mvp()/crba_jvp() over every coordinate (2 nv calls) and x_bar from the
+// dense (symmetric) M or M^-1. Every row checks q_bar. Pinocchio has no matrix-free
+// products; its rows are the RNEA and ABA dense baselines.
+
+#include "families.hpp"
+#include "matvec.hpp"
+#include "products.hpp"
+
+#include "../support/models.hpp"
+#include "../support/pinocchio.hpp"
+#include "../support/state.hpp"
+
+#include <articulus/algorithm/aba_derivatives.hpp>
+#include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/configuration.hpp>
+#include <articulus/algorithm/crba.hpp>
+#include <articulus/algorithm/crba_derivatives.hpp>
+#include <articulus/algorithm/crba_jvp.hpp>
+#include <articulus/algorithm/crba_mvp.hpp>
+#include <articulus/algorithm/crba_vjp.hpp>
+#include <articulus/algorithm/rnea_derivatives.hpp>
+#include <articulus/algorithm/rnea_vjp.hpp>
+#include <articulus/algorithm/simd/aba_derivatives.hpp>
+#include <articulus/algorithm/simd/aba_vjp.hpp>
+#include <articulus/algorithm/simd/configuration.hpp>
+#include <articulus/algorithm/simd/crba_derivatives.hpp>
+#include <articulus/algorithm/simd/crba_jvp.hpp>
+#include <articulus/algorithm/simd/crba_mvp.hpp>
+#include <articulus/algorithm/simd/crba_vjp.hpp>
+#include <articulus/algorithm/simd/rnea_derivatives.hpp>
+#include <articulus/algorithm/simd/rnea_vjp.hpp>
+#include <articulus/math/constants.hpp>
+#include <articulus/simd.hpp>
+
+#include <cstddef>
+#include <string_view>
+#include <vector>
+
+#if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
+#include <pinocchio/algorithm/aba-derivatives.hpp>
+#include <pinocchio/algorithm/rnea-derivatives.hpp>
+#endif
+
+namespace articulus::benchmarks
+{
+    namespace
+    {
+
+        // The cotangent seeds and products' inputs of every robot (robot-fastest).
+        // CRBA-mvp-vjp takes x = da and CRBA-vjp x = dtau, like the jvp family and CUDA.
+        template <class T> struct Cotangents
+        {
+            Cotangents(int nv, int robots) :
+                tau_bar(make_direction<T>(direction_tau_bar, nv, robots)),
+                a_bar(make_direction<T>(direction_a_bar, nv, robots)),
+                y_bar(make_direction<T>(direction_y_bar, nv, robots)),
+                x_mvp(make_direction<T>(direction_da, nv, robots)),
+                x_minv(make_direction<T>(direction_dtau, nv, robots))
+            { }
+
+            std::vector<T> tau_bar, a_bar, y_bar, x_mvp, x_minv;
+        };
+
+        // q_bar[i] = y_bar . (f(q + eps e_i) - f(q - eps e_i)) / (2 eps) for every robot:
+        // `perturb(i, sign)` integrates q along coordinate i into q_plus/q_minus and
+        // `product(sign)` evaluates f there into plus/minus.
+        template <class T, class Perturb, class Product>
+        void finite_difference_q_bar(int nv, int robots, const std::vector<T>& y_bar,
+            const std::vector<T>& plus, const std::vector<T>& minus, std::vector<T>& q_bar,
+            Perturb&& perturb, Product&& product)
+        {
+            const T eps = articulus::math::constants<T>::finite_difference_step;
+            for (int i = 0; i < nv; ++i) {
+                perturb(i, eps);
+                product();
+                for (int r = 0; r < robots; ++r) {
+                    T dot = T(0);
+                    for (int j = 0; j < nv; ++j) {
+                        const std::size_t index = static_cast<std::size_t>(j) * robots + r;
+                        dot += y_bar[index] * (plus[index] - minus[index]);
+                    }
+                    q_bar[static_cast<std::size_t>(i) * robots + r] = dot / (T(2) * eps);
+                }
+            }
+        }
+
+        template <class T>
+        void cpu_rows(const Options& options, const Model<T>& model, const BatchState<T>& state)
+        {
+            const int nv = model.nv();
+            const std::size_t n = static_cast<std::size_t>(nv);
+            const RobotInputs<T> in = first_robot(model, state);
+            const Cotangents<T> c(nv, 1);
+            Workspace<T> workspace(model);
+            VjpWorkspace<T> vjp(model);
+            JvpWorkspace<T> jvp(model);
+            DerivativeWorkspace<T> derivatives(model);
+            std::vector<T> A(n * n), B(n * n), C(n * n), primal(n);
+            std::vector<T> q_bar(n), v_bar(n), a_bar(n), dense_q_bar(n), dense_v_bar(n),
+                dense_a_bar(n);
+
+            compare_rows(
+                options, "CPU", 1, "RNEA-vjp", "RNEA-deriv+CRBA+matvec^T", n, q_bar, dense_q_bar,
+                [&] {
+                    articulus::rnea_vjp(model, workspace, vjp, in.q.data(), in.v.data(),
+                        in.a.data(), c.tau_bar.data(), primal.data(), q_bar.data(), v_bar.data(),
+                        a_bar.data());
+                },
+                [&] {
+                    articulus::rnea_derivatives(model, workspace, derivatives, in.q.data(),
+                        in.v.data(), in.a.data(), A.data(), B.data());
+                    articulus::crba(model, workspace, in.q.data(), C.data());
+                    simd_matvec_transpose(A.data(), c.tau_bar.data(), dense_q_bar.data(), nv);
+                    simd_matvec_transpose(B.data(), c.tau_bar.data(), dense_v_bar.data(), nv);
+                    simd_matvec_transpose(C.data(), c.tau_bar.data(), dense_a_bar.data(), nv);
+                },
+                { { &q_bar, &dense_q_bar }, { &v_bar, &dense_v_bar }, { &a_bar, &dense_a_bar } });
+
+            // ABA-vjp's cotangents: tau_bar (in a_bar), q_bar, v_bar.
+            compare_rows(
+                options, "CPU", 1, "ABA-vjp", "ABA-deriv+matvec^T", n, q_bar, dense_q_bar,
+                [&] {
+                    articulus::aba_vjp(model, workspace, vjp, in.q.data(), in.v.data(),
+                        in.tau.data(), c.a_bar.data(), primal.data(), a_bar.data(), q_bar.data(),
+                        v_bar.data());
+                },
+                [&] {
+                    articulus::aba_derivatives(model, workspace, derivatives, in.q.data(),
+                        in.v.data(), in.tau.data(), A.data(), B.data(), C.data(), primal.data());
+                    simd_matvec_transpose(A.data(), c.a_bar.data(), dense_q_bar.data(), nv);
+                    simd_matvec_transpose(B.data(), c.a_bar.data(), dense_v_bar.data(), nv);
+                    simd_matvec_transpose(C.data(), c.a_bar.data(), dense_a_bar.data(), nv);
+                },
+                { { &q_bar, &dense_q_bar }, { &v_bar, &dense_v_bar }, { &a_bar, &dense_a_bar } });
+
+            std::vector<T> unit(n, T(0)), q_plus(in.q.size()), q_minus(in.q.size()), plus(n),
+                minus(n);
+            const auto perturb = [&](int i, T eps) {
+                unit[static_cast<std::size_t>(i)] = T(1);
+                articulus::integrate(model, in.q.data(), unit.data(), eps, q_plus.data());
+                articulus::integrate(model, in.q.data(), unit.data(), -eps, q_minus.data());
+                unit[static_cast<std::size_t>(i)] = T(0);
+            };
+            const auto mvp_fd = [&] {
+                articulus::crba(model, workspace, in.q.data(), C.data());
+                simd_matvec(C.data(), c.y_bar.data(), dense_v_bar.data(), nv);
+                finite_difference_q_bar(nv, 1, c.y_bar, plus, minus, dense_q_bar, perturb, [&] {
+                    articulus::crba_mvp(
+                        model, workspace, jvp, q_plus.data(), c.x_mvp.data(), plus.data());
+                    articulus::crba_mvp(
+                        model, workspace, jvp, q_minus.data(), c.x_mvp.data(), minus.data());
+                });
+            };
+            compare_rows(options, "CPU", 1, "CRBA-mvp-vjp", "CRBA+FD(2nv)+matvec", n, q_bar,
+                dense_q_bar,
+                [&] {
+                    articulus::crba_mvp_vjp(model, workspace, vjp, in.q.data(), c.x_mvp.data(),
+                        c.y_bar.data(), primal.data(), q_bar.data(), v_bar.data());
+                },
+                mvp_fd, { { &q_bar, &dense_q_bar }, { &v_bar, &dense_v_bar } });
+
+            const auto minv_fd = [&] {
+                articulus::crba_derivatives(model, workspace, in.q.data(), C.data());
+                simd_matvec(C.data(), c.y_bar.data(), dense_v_bar.data(), nv);
+                finite_difference_q_bar(nv, 1, c.y_bar, plus, minus, dense_q_bar, perturb, [&] {
+                    articulus::crba_jvp(
+                        model, workspace, jvp, q_plus.data(), c.x_minv.data(), plus.data());
+                    articulus::crba_jvp(
+                        model, workspace, jvp, q_minus.data(), c.x_minv.data(), minus.data());
+                });
+            };
+            compare_rows(options, "CPU", 1, "CRBA-vjp", "Minv+FD(2nv)+matvec", n, q_bar,
+                dense_q_bar,
+                [&] {
+                    articulus::crba_vjp(model, workspace, vjp, in.q.data(), c.x_minv.data(),
+                        c.y_bar.data(), primal.data(), q_bar.data(), v_bar.data());
+                },
+                minv_fd, { { &q_bar, &dense_q_bar }, { &v_bar, &dense_v_bar } });
+        }
+
+        template <class T>
+        void simd_rows(const Options& options, const Model<T>& model, const BatchState<T>& state)
+        {
+            constexpr int Width = articulus::simd::native_width_v<T>;
+            const int nv = model.nv();
+            const int robots = options.robots;
+            const std::size_t n = static_cast<std::size_t>(nv) * robots;
+            const std::size_t n2 = n * static_cast<std::size_t>(nv);
+            const std::size_t count = static_cast<std::size_t>(nv);
+            const Cotangents<T> c(nv, robots);
+            articulus::simd::Workspace<T, Width> workspace(model, robots, options.threads);
+            const T* q = state.q.data();
+            const T* v = state.v.data();
+            std::vector<T> A(n2), B(n2), C(n2), primal(n);
+            std::vector<T> q_bar(n), v_bar(n), a_bar(n), dense_q_bar(n), dense_v_bar(n),
+                dense_a_bar(n);
+
+            compare_rows(
+                options, "SIMD", robots, "RNEA-vjp", "RNEA-deriv+CRBA+matvec^T", count, q_bar,
+                dense_q_bar,
+                [&] {
+                    articulus::simd::rnea_vjp(model, workspace, q, v, state.a.data(),
+                        c.tau_bar.data(), primal.data(), q_bar.data(), v_bar.data(), a_bar.data());
+                },
+                [&] {
+                    articulus::simd::rnea_derivatives(
+                        model, workspace, q, v, state.a.data(), A.data(), B.data());
+                    articulus::simd::crba(model, workspace, q, C.data());
+                    batched_matvec_transpose<T, Width>(
+                        A.data(), c.tau_bar.data(), dense_q_bar.data(), nv, robots);
+                    batched_matvec_transpose<T, Width>(
+                        B.data(), c.tau_bar.data(), dense_v_bar.data(), nv, robots);
+                    batched_matvec_transpose<T, Width>(
+                        C.data(), c.tau_bar.data(), dense_a_bar.data(), nv, robots);
+                },
+                { { &q_bar, &dense_q_bar }, { &v_bar, &dense_v_bar }, { &a_bar, &dense_a_bar } });
+
+            compare_rows(
+                options, "SIMD", robots, "ABA-vjp", "ABA-deriv+matvec^T", count, q_bar, dense_q_bar,
+                [&] {
+                    articulus::simd::aba_vjp(model, workspace, q, v, state.tau.data(),
+                        c.a_bar.data(), primal.data(), a_bar.data(), q_bar.data(), v_bar.data());
+                },
+                [&] {
+                    articulus::simd::aba_derivatives(model, workspace, q, v, state.tau.data(),
+                        A.data(), B.data(), C.data(), primal.data());
+                    batched_matvec_transpose<T, Width>(
+                        A.data(), c.a_bar.data(), dense_q_bar.data(), nv, robots);
+                    batched_matvec_transpose<T, Width>(
+                        B.data(), c.a_bar.data(), dense_v_bar.data(), nv, robots);
+                    batched_matvec_transpose<T, Width>(
+                        C.data(), c.a_bar.data(), dense_a_bar.data(), nv, robots);
+                },
+                { { &q_bar, &dense_q_bar }, { &v_bar, &dense_v_bar }, { &a_bar, &dense_a_bar } });
+
+            std::vector<T> unit(n, T(0)), q_plus(state.q.size()), q_minus(state.q.size()), plus(n),
+                minus(n);
+            const auto perturb = [&](int i, T eps) {
+                std::fill(unit.begin() + static_cast<std::ptrdiff_t>(i) * robots,
+                    unit.begin() + static_cast<std::ptrdiff_t>(i + 1) * robots, T(1));
+                articulus::simd::integrate(model, workspace, q, unit.data(), eps, q_plus.data());
+                articulus::simd::integrate(model, workspace, q, unit.data(), -eps, q_minus.data());
+                std::fill(unit.begin() + static_cast<std::ptrdiff_t>(i) * robots,
+                    unit.begin() + static_cast<std::ptrdiff_t>(i + 1) * robots, T(0));
+            };
+            const auto mvp_fd = [&] {
+                articulus::simd::crba(model, workspace, q, C.data());
+                batched_matvec<T, Width>(C.data(), c.y_bar.data(), dense_v_bar.data(), nv, robots);
+                finite_difference_q_bar(
+                    nv, robots, c.y_bar, plus, minus, dense_q_bar, perturb, [&] {
+                        articulus::simd::crba_mvp(
+                            model, workspace, q_plus.data(), c.x_mvp.data(), plus.data());
+                        articulus::simd::crba_mvp(
+                            model, workspace, q_minus.data(), c.x_mvp.data(), minus.data());
+                    });
+            };
+            compare_rows(options, "SIMD", robots, "CRBA-mvp-vjp", "CRBA+FD(2nv)+matvec", count,
+                q_bar, dense_q_bar,
+                [&] {
+                    articulus::simd::crba_mvp_vjp(model, workspace, q, c.x_mvp.data(),
+                        c.y_bar.data(), primal.data(), q_bar.data(), v_bar.data());
+                },
+                mvp_fd, { { &q_bar, &dense_q_bar }, { &v_bar, &dense_v_bar } });
+
+            const auto minv_fd = [&] {
+                articulus::simd::crba_derivatives(model, workspace, q, C.data());
+                batched_matvec<T, Width>(C.data(), c.y_bar.data(), dense_v_bar.data(), nv, robots);
+                finite_difference_q_bar(
+                    nv, robots, c.y_bar, plus, minus, dense_q_bar, perturb, [&] {
+                        articulus::simd::crba_jvp(
+                            model, workspace, q_plus.data(), c.x_minv.data(), plus.data());
+                        articulus::simd::crba_jvp(
+                            model, workspace, q_minus.data(), c.x_minv.data(), minus.data());
+                    });
+            };
+            compare_rows(options, "SIMD", robots, "CRBA-vjp", "Minv+FD(2nv)+matvec", count, q_bar,
+                dense_q_bar,
+                [&] {
+                    articulus::simd::crba_vjp(model, workspace, q, c.x_minv.data(), c.y_bar.data(),
+                        primal.data(), q_bar.data(), v_bar.data());
+                },
+                minv_fd, { { &q_bar, &dense_q_bar }, { &v_bar, &dense_v_bar } });
+        }
+
+#if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
+        void pinocchio_rows(const Options& options, const ModelSpec& spec,
+            const Model<double>& model, const BatchState<double>& state)
+        {
+            const pinocchio::Model pin_model
+                = make_pinocchio_model(spec, options.free_floating_base);
+            check_pinocchio_dimensions(model, pin_model, spec.name);
+            pinocchio::Data data(pin_model);
+            const PinocchioInputs in = pinocchio_inputs(model, pin_model, state);
+            const Cotangents<double> c(model.nv(), 1);
+            const Eigen::VectorXd tau_bar = to_pinocchio_tangent(model, pin_model, c.tau_bar, 1);
+            const Eigen::VectorXd a_bar = to_pinocchio_tangent(model, pin_model, c.a_bar, 1);
+            Eigen::VectorXd q_bar(pin_model.nv), v_bar(pin_model.nv), x_bar(pin_model.nv);
+            const auto checksum = [&] { return checksum_matrix(q_bar); };
+
+            pinocchio_row(
+                options, "RNEA-deriv+CRBA+matvec^T",
+                [&] {
+                    pinocchio::computeRNEADerivatives(pin_model, data, in.q, in.v, in.a);
+                    q_bar.noalias() = data.dtau_dq.transpose() * tau_bar;
+                    v_bar.noalias() = data.dtau_dv.transpose() * tau_bar;
+                    x_bar.noalias() = data.M.selfadjointView<Eigen::Upper>() * tau_bar;
+                    return q_bar[0];
+                },
+                checksum);
+            pinocchio_row(
+                options, "ABA-deriv+matvec^T",
+                [&] {
+                    pinocchio::computeABADerivatives(pin_model, data, in.q, in.v, in.tau);
+                    q_bar.noalias() = data.ddq_dq.transpose() * a_bar;
+                    v_bar.noalias() = data.ddq_dv.transpose() * a_bar;
+                    x_bar.noalias() = data.Minv.selfadjointView<Eigen::Upper>() * a_bar;
+                    return q_bar[0];
+                },
+                checksum);
+        }
+#endif
+
+        template <class T>
+        void run_model(const Options& options, const ModelSpec& spec,
+            const Model<double>& model_double, std::string_view pose)
+        {
+            const Model<T> model = model_double.template cast<T>();
+            const BatchState<T> state = make_state(model, options.robots, pose);
+            cpu_rows(options, model, state);
+            simd_rows(options, model, state);
+#if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
+            if constexpr (std::is_same_v<T, double>) {
+                if (want_pinocchio_rows<T>(options)) {
+                    pinocchio_rows(options, spec, model, state);
+                }
+            }
+#else
+            (void)spec;
+#endif
+        }
+
+    } // namespace
+
+    void run_vjp(const Options& options)
+    {
+        for_each_precision(options, [&](auto tag) {
+            using T = typename decltype(tag)::type;
+            for_each_model_pose(options,
+                [&](const ModelSpec& spec, const Model<double>& model, const KinematicsTargets&,
+                    std::string_view pose) { run_model<T>(options, spec, model, pose); });
+        });
+    }
+
+} // namespace articulus::benchmarks

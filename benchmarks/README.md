@@ -1,0 +1,70 @@
+# Benchmark layout
+
+The benchmarks mirror the test layout: one executable per backend boundary, built from a small
+runner (`main.cpp` / `main.cu`) and one source per *family*, with the same family names on both:
+
+- `host/` builds `articulus_benchmarks`: the scalar CPU (one robot), CPU loop and CPU parallel
+  (every robot of the batch on the scalar implementation), SIMD, and, when configured with
+  `ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS=ON`, Pinocchio rows.
+- `cuda/` builds `articulus_cuda_benchmarks` (with `ARTICULUS_BUILD_CUDA=ON`): the CUDA rows, in
+  double (`CUDA-f64`) and single (`CUDA-f32`) precision. It exits with 77 (skipped) when there
+  is no device.
+- `support/` holds what both share: the option parser (`options.hpp`), the family runner
+  (`runner.hpp`), the result rows, timing and checksums (`report.hpp`, `checksum.hpp`), the
+  models and the model/pose/precision loops (`models.hpp`), the input states and JVP/VJP
+  directions (`state.hpp`), the Pinocchio counterparts (`pinocchio.hpp`), and the simulation
+  scenarios and contact solver (`simulation.hpp`, `contact.hpp`).
+
+| Family | Host rows | CUDA rows |
+| --- | --- | --- |
+| `dynamics` | RNEA, ABA, CRBA on CPU, CPU loop, (CPU parallel), SIMD, Pinocchio | RNEA, ABA, CRBA |
+| `derivatives` | RNEA-deriv, Minv, ABA-deriv on the same backends | the same |
+| `jvp` | RNEA/CRBA/ABA/Minv JVPs against their dense baselines (`host/matvec.hpp`); Pinocchio dense baselines | the JVPs |
+| `vjp` | RNEA/ABA/CRBA-mvp/CRBA VJPs against their dense or finite-difference baselines; Pinocchio dense baselines | the VJPs |
+| `kinematics` | FK, frame poses, body/frame velocities and accelerations | the same |
+| `jacobian` | Jacobian trees, body/frame Jacobians, their time derivatives, `-cached` queries | the same |
+| `center_of_mass` | COM, COM state, COM Jacobian and its derivative | the same |
+| `simulation` | semi-implicit Euler rollouts (three scenarios, URDF robots) | the same |
+
+Run an executable directly:
+
+```text
+articulus_benchmarks --list                        # the families
+articulus_benchmarks --family dynamics --model go2 # one family
+articulus_benchmarks --filter Jac --model arm      # algorithms whose name contains "Jac"
+articulus_benchmarks --output csv > rows.csv       # machine-readable rows
+```
+
+[docs/usage.md](../docs/usage.md#benchmarking) describes every option and row, and
+[docs/benchmarks.md](../docs/benchmarks.md) the published report, which
+`scripts/benchmarks/run_benchmarks.sh` and `scripts/benchmarks/make_tables.py` regenerate.
+
+## Conventions
+
+- A family runs every selected precision, model and pose (`for_each_precision`,
+  `for_each_model_pose`) and reports rows through `report()`: `host_row` / `host_rows`
+  (`compute` and `end-to-end`) on the host, `cuda_compute_row` / `cuda_rows` on the device.
+  A row the `--filter` does not select is skipped untimed.
+- Every row's checksum is robot 0's whole output, `sum(x + x^2)`, read once after timing, and
+  every robot's input depends only on its index. One algorithm therefore reports the same
+  checksum on every backend, in every process and at every batch size; `make_tables.py`
+  refuses to write the report when two of them disagree. A new row must keep that property
+  (compare the same quantity, from the same inputs) or report `no_checksum`.
+- The dense per-robot algorithms (`dynamics`, `derivatives`) use `host/rows.hpp`, which gives
+  every algorithm the same CPU, CPU-loop, CPU-parallel and SIMD rows from one scalar and one
+  batched call.
+- Every family is registered as a CTest smoke run (`ctest -L benchmark`, or
+  `ctest -L benchmark_<family>`), one tiny model at two iterations, so a broken benchmark fails
+  the test suite.
+
+## Python
+
+`scripts/benchmarks/` also holds the Python benchmarks, which share `common.py` (asset paths,
+options, timing, output checks and `RESULT` / CSV rows):
+
+- `python_overhead.py` times the Python bindings and the PyTorch layer against the C++ rows of
+  the same call.
+- `bard_benchmark.py`, `grid_benchmark.py` and `grid_backward_benchmark.py` compare Articulus
+  with [Bard](https://github.com/YueWang996/bard-pytorch-dynamics) and
+  [GRiD](https://github.com/A2R-Lab/GRiD), which are installed separately.
+- `batch_sweep.py` measures SIMD time per robot across batch sizes.

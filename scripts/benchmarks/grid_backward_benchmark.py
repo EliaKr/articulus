@@ -51,30 +51,17 @@ Typical use (GRiD's own venv python, with Articulus's build on PYTHONPATH):
 from __future__ import annotations
 
 import argparse
-import sys
+import gc
 import time
-from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from grid_benchmark import (  # noqa: E402
-    ASSET_DIR,
-    articulus_q_to_grid,
-    checksum,
-    floating_swap,
-    make_states,
-    precision_dtype,
-    print_result,
-    requested_precisions,
-    time_operation,
-)
+from common import (URDFS, Results, add_common_arguments, check_options, checksum,
+                    load_model, precision_dtype, random_states, requested_precisions,
+                    time_operation)
+from grid_benchmark import articulus_q_to_grid, floating_swap, make_states, require_imports
 
-URDFS = {
-    "go2": ASSET_DIR / "go2" / "go2.urdf",
-    "g1": ASSET_DIR / "g1" / "g1_23dof.urdf",
-    "talos_reduced": ASSET_DIR / "talos" / "talos_reduced.urdf",
-}
+MODELS = ("go2", "g1", "talos_reduced")
 OPERATIONS = ("ABA", "RNEA")
 TORCH_ALGORITHM_LIST = [
     "inverse_dynamics",
@@ -90,48 +77,14 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Time GRiD-torch's autograd backward against Articulus's analytic VJPs."
     )
-    parser.add_argument("--models", nargs="+", choices=tuple(URDFS), default=list(URDFS))
-    parser.add_argument(
-        "--robots", nargs="+", type=int, default=[1, 16, 64, 256, 1024, 4096],
-        help="batch sizes to benchmark",
-    )
-    parser.add_argument("--precision", choices=("float", "double", "both"), default="float")
+    add_common_arguments(parser, MODELS, [1, 16, 64, 256, 1024, 4096], 20, 100)
     parser.add_argument(
         "--backend", choices=("grid", "cuda", "simd", "all"), default="all",
         help="'cuda' and 'simd' both mean Articulus; 'all' runs GRiD-torch + both",
     )
     parser.add_argument("--simd-threads", nargs="+", type=int, default=[1, 16])
-    parser.add_argument("--warmup", type=int, default=20)
-    parser.add_argument("--iterations", type=int, default=100)
-    parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--force-rebuild", action="store_true")
     return parser.parse_args()
-
-
-def check_positive_options(args: argparse.Namespace) -> None:
-    if any(value <= 0 for value in args.robots):
-        raise SystemExit("all --robots values must be positive")
-    if args.warmup < 0 or args.iterations <= 0:
-        raise SystemExit("--warmup must be non-negative and --iterations must be positive")
-    if any(value < 0 for value in args.simd_threads):
-        raise SystemExit("all --simd-threads values must be non-negative")
-
-
-def require_imports():
-    try:
-        import grid_rbd
-    except ImportError as error:  # pragma: no cover - depends on the benchmark environment
-        raise SystemExit(
-            "grid_rbd is not installed; see grid_benchmark.py's module docstring for GRiD's "
-            "install steps (https://github.com/A2R-Lab/GRiD)"
-        ) from error
-    try:
-        import articulus
-    except ImportError as error:  # pragma: no cover - depends on the benchmark environment
-        raise SystemExit(
-            "Articulus is not importable; set PYTHONPATH to the build's python directory"
-        ) from error
-    return grid_rbd, articulus
 
 
 def require_torch():
@@ -154,13 +107,7 @@ def grid_backward_leaves(articulus, model, robots: int, dtype: np.dtype, seed: i
                           perm: np.ndarray, torch) -> dict:
     """Same random states as grid_benchmark.make_states, but materialized as CUDA torch leaf
     tensors in GRiD's own batch-first / [linear;angular] / [px,py,pz,qx,qy,qz,qw] layout."""
-    rng = np.random.default_rng(seed + robots)
-    q0 = np.asarray(articulus.neutral(model), dtype=np.float64)
-    q = np.repeat(q0[None, :], robots, axis=0)
-    v = rng.uniform(-1.0, 1.0, size=(robots, model.nv))
-    a = rng.uniform(-1.0, 1.0, size=(robots, model.nv))
-    u = rng.uniform(-1.0, 1.0, size=(robots, model.nv))
-
+    q, v, a, u = random_states(articulus, model, robots, seed)
     q_grid = articulus_q_to_grid(q).astype(dtype, copy=False)
     qd_grid = v[:, perm].astype(dtype, copy=False)
     qdd_grid = a[:, perm].astype(dtype, copy=False)
@@ -208,13 +155,13 @@ def grid_backward_once(forward_fn) -> None:
     forward_fn().sum().backward()
 
 
-def run_grid_torch(args, grid_rbd, articulus, model_name: str, path: Path,
-                    precision: str, articulus_model) -> dict[int, dict[str, dict]]:
+def run_grid_torch(args, results_out: Results, grid_rbd, articulus, model_name: str,
+                   precision: str, articulus_model) -> dict[int, dict[str, dict]]:
     torch = require_torch()
     dtype = precision_dtype(precision)
     handle = grid_rbd.register_robot(
         name=f"{model_name}_articulus_backward_bench",
-        urdf_path=str(path),
+        urdf_path=str(URDFS[model_name]),
         floating_base=True,
         max_batch_size=max(args.robots),
         dtype="float32" if precision == "float" else "float64",
@@ -238,7 +185,7 @@ def run_grid_torch(args, grid_rbd, articulus, model_name: str, path: Path,
             lambda: handle.aba(timing_leaves["q"], timing_leaves["qd"], timing_leaves["u"]),
             args.warmup, args.iterations, torch,
         )
-        print_result(model_name, "GRiD-torch", "backward", precision, robots,
+        results_out.record(model_name, "GRiD-torch", "backward", precision, robots,
                       handle.num_joints, handle.num_vel, "ABA", elapsed)
         check_leaves = grid_backward_leaves(articulus, articulus_model, robots, dtype,
                                              args.seed, perm, torch)
@@ -257,7 +204,7 @@ def run_grid_torch(args, grid_rbd, articulus, model_name: str, path: Path,
                                              qdd=timing_leaves["qdd"]),
             args.warmup, args.iterations, torch,
         )
-        print_result(model_name, "GRiD-torch", "backward", precision, robots,
+        results_out.record(model_name, "GRiD-torch", "backward", precision, robots,
                       handle.num_joints, handle.num_vel, "RNEA", elapsed)
         check_leaves = grid_backward_leaves(articulus, articulus_model, robots, dtype,
                                              args.seed, perm, torch)
@@ -312,11 +259,10 @@ def compare_gradient(model_name: str, backend: str, precision: str, robots: int,
 # ---- Articulus side ----------------------------------------------------------
 
 
-def run_articulus_simd_vjp(args, articulus, model_name: str, path: Path, precision: str,
+def run_articulus_simd_vjp(args, results_out: Results, articulus, model_name: str, precision: str,
                             threads: int, grid_results: dict[int, dict[str, dict]] | None) -> None:
     dtype = precision_dtype(precision)
-    model64 = articulus.load_urdf(str(path), merge_fixed_joints=True, free_floating_base=True)
-    model = model64 if precision == "double" else model64.to_float32()
+    model = load_model(articulus, model_name, precision, floating_base=True)
     workspace_type = (
         articulus.batch.BatchWorkspace if precision == "double" else articulus.batch.BatchWorkspace32
     )
@@ -332,9 +278,9 @@ def run_articulus_simd_vjp(args, articulus, model_name: str, path: Path, precisi
         elapsed = time_operation(
             lambda: articulus.batch.aba_vjp(workspace, states.q_art, states.v_art,
                                              states.tau_art, ones),
-            args.warmup, args.iterations, lambda: None,
+            args.warmup, args.iterations,
         )
-        print_result(model_name, backend_label, "backward", precision, robots,
+        results_out.record(model_name, backend_label, "backward", precision, robots,
                       model.nq, model.nv, "ABA", elapsed)
         _, tau_bar, _, v_bar = articulus.batch.aba_vjp(
             workspace, states.q_art, states.v_art, states.tau_art, ones
@@ -348,9 +294,9 @@ def run_articulus_simd_vjp(args, articulus, model_name: str, path: Path, precisi
         elapsed = time_operation(
             lambda: articulus.batch.rnea_vjp(workspace, states.q_art, states.v_art,
                                               states.a_art, ones),
-            args.warmup, args.iterations, lambda: None,
+            args.warmup, args.iterations,
         )
-        print_result(model_name, backend_label, "backward", precision, robots,
+        results_out.record(model_name, backend_label, "backward", precision, robots,
                       model.nq, model.nv, "RNEA", elapsed)
         _, _, v_bar, _ = articulus.batch.rnea_vjp(
             workspace, states.q_art, states.v_art, states.a_art, ones
@@ -360,13 +306,12 @@ def run_articulus_simd_vjp(args, articulus, model_name: str, path: Path, precisi
                           None if grid is None else grid["qd_grad"], v_bar, perm)
 
 
-def run_articulus_cuda_vjp(args, articulus, model_name: str, path: Path, precision: str,
+def run_articulus_cuda_vjp(args, results_out: Results, articulus, model_name: str, precision: str,
                             grid_results: dict[int, dict[str, dict]] | None) -> None:
     if articulus.cuda is None or not articulus.cuda.is_available():
         return
     dtype = precision_dtype(precision)
-    model64 = articulus.load_urdf(str(path), merge_fixed_joints=True, free_floating_base=True)
-    model = model64 if precision == "double" else model64.to_float32()
+    model = load_model(articulus, model_name, precision, floating_base=True)
     device_model_type = (
         articulus.cuda.DeviceModel if precision == "double" else articulus.cuda.DeviceModel32
     )
@@ -386,7 +331,7 @@ def run_articulus_cuda_vjp(args, articulus, model_name: str, path: Path, precisi
                 lambda: articulus.cuda.aba_vjp(batch, download=download),
                 args.warmup, args.iterations, articulus.cuda.synchronize,
             )
-            print_result(model_name, "Articulus-CUDA", mode, precision, robots,
+            results_out.record(model_name, "Articulus-CUDA", mode, precision, robots,
                          model.nq, model.nv, "ABA", elapsed)
         _, tau_bar, _, v_bar = articulus.cuda.aba_vjp(batch, download=True)
         grid = None if grid_results is None else grid_results[robots]["ABA"]
@@ -406,7 +351,7 @@ def run_articulus_cuda_vjp(args, articulus, model_name: str, path: Path, precisi
                 lambda: articulus.cuda.rnea_vjp(batch, download=download),
                 args.warmup, args.iterations, articulus.cuda.synchronize,
             )
-            print_result(model_name, "Articulus-CUDA", mode, precision, robots,
+            results_out.record(model_name, "Articulus-CUDA", mode, precision, robots,
                          model.nq, model.nv, "RNEA", elapsed)
         _, _, v_bar, _ = articulus.cuda.rnea_vjp(batch, download=True)
         grid = None if grid_results is None else grid_results[robots]["RNEA"]
@@ -416,27 +361,30 @@ def run_articulus_cuda_vjp(args, articulus, model_name: str, path: Path, precisi
 
 def main() -> None:
     args = parse_args()
-    check_positive_options(args)
+    check_options(args, "simd_threads")
     grid_rbd, articulus = require_imports()
+    results_out = Results("grid_backward", args.csv)
 
     backends = ("grid", "cuda", "simd") if args.backend == "all" else (args.backend,)
     for model_name in args.models:
-        path = URDFS[model_name]
         for precision in requested_precisions(args.precision):
-            articulus_model = articulus.load_urdf(
-                str(path), merge_fixed_joints=True, free_floating_base=True
-            )
+            articulus_model = load_model(articulus, model_name, "double", floating_base=True)
             grid_results = None
             if "grid" in backends:
                 grid_results = run_grid_torch(
-                    args, grid_rbd, articulus, model_name, path, precision, articulus_model
+                    args, results_out, grid_rbd, articulus, model_name, precision, articulus_model
                 )
+                # GRiD-torch's retained autograd graphs leave PyTorch's caching allocator
+                # holding most of the device; give it back before Articulus allocates.
+                gc.collect()
+                require_torch().cuda.empty_cache()
             if "cuda" in backends:
-                run_articulus_cuda_vjp(args, articulus, model_name, path, precision, grid_results)
+                run_articulus_cuda_vjp(args, results_out, articulus, model_name, precision,
+                                       grid_results)
             if "simd" in backends:
                 for threads in args.simd_threads:
                     run_articulus_simd_vjp(
-                        args, articulus, model_name, path, precision, threads, grid_results
+                        args, results_out, articulus, model_name, precision, threads, grid_results
                     )
 
 

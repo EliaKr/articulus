@@ -1,9 +1,13 @@
 #pragma once
 
-#include "benchmark_common.hpp"
+// Pinocchio counterparts of the benchmark models and inputs (single-robot rows only).
+
+#include "models.hpp"
+#include "report.hpp"
 
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
 #include <Eigen/Core>
+#include <Eigen/Geometry>
 #include <pinocchio/algorithm/aba.hpp>
 #include <pinocchio/algorithm/crba.hpp>
 #include <pinocchio/algorithm/rnea.hpp>
@@ -17,7 +21,7 @@ namespace articulus::benchmarks
 
     // Same checksum as checksum_entries() for a Pinocchio result. Pinocchio's M and Minv are
     // only valid in the upper triangle, so symmetric_checksum mirrors it first.
-    inline double checksum_entries(const Eigen::MatrixXd& matrix)
+    inline double checksum_matrix(const Eigen::MatrixXd& matrix)
     {
         double sum = 0.0;
         for (Eigen::Index column = 0; column < matrix.cols(); ++column) {
@@ -33,7 +37,7 @@ namespace articulus::benchmarks
     {
         Eigen::MatrixXd full = upper;
         full.triangularView<Eigen::StrictlyLower>() = upper.transpose();
-        return checksum_entries(full);
+        return checksum_matrix(full);
     }
 
     inline pinocchio::Model make_pinocchio_arm_model()
@@ -164,12 +168,12 @@ namespace articulus::benchmarks
     }
 
     inline void check_pinocchio_dimensions(const Model<double>& articulus_model,
-        const pinocchio::Model& pinocchio_model, const char* label)
+        const pinocchio::Model& pinocchio_model, std::string_view label)
     {
         if (pinocchio_model.nq != articulus_model.nq()
             || pinocchio_model.nv != articulus_model.nv()) {
             throw std::runtime_error(
-                std::string(label) + " Pinocchio and Articulus dimensions differ");
+                std::string(label) + ": Pinocchio and Articulus dimensions differ");
         }
     }
 
@@ -194,6 +198,108 @@ namespace articulus::benchmarks
             return pin_model.idx_vs[pin_joint] + offset;
         }
         return articulus_index;
+    }
+
+    inline pinocchio::Model make_pinocchio_model(const ModelSpec& spec, bool free_floating_base)
+    {
+        if (!is_urdf(spec)) {
+            return make_pinocchio_arm_model();
+        }
+#if defined(ARTICULUS_BENCHMARK_HAS_URDF)
+        return make_pinocchio_urdf_model(urdf_path(spec), free_floating_base);
+#else
+        (void)free_floating_base;
+        throw std::runtime_error("URDF benchmarks are unavailable");
+#endif
+    }
+
+    // Robot 0's (q, v, a, tau) in Pinocchio's coordinates.
+    struct PinocchioInputs
+    {
+        Eigen::VectorXd q, v, a, tau;
+    };
+
+    inline PinocchioInputs pinocchio_inputs(const Model<double>& model,
+        const pinocchio::Model& pin_model, const BatchState<double>& state)
+    {
+        PinocchioInputs inputs { Eigen::VectorXd(pin_model.nq), Eigen::VectorXd(pin_model.nv),
+            Eigen::VectorXd(pin_model.nv), Eigen::VectorXd(pin_model.nv) };
+        copy_state_to_pinocchio(model, pin_model, state, inputs.q, inputs.v, inputs.a, inputs.tau);
+        return inputs;
+    }
+
+    // An Articulus tangent vector (robot 0 of a robot-fastest array with `stride` robots) in
+    // Pinocchio's velocity ordering.
+    template <class T>
+    Eigen::VectorXd to_pinocchio_tangent(const Model<double>& model,
+        const pinocchio::Model& pin_model, const std::vector<T>& values, int stride)
+    {
+        Eigen::VectorXd result(pin_model.nv);
+        for (int index = 0; index < model.nv(); ++index) {
+            result[pinocchio_velocity_index(model, pin_model, index)]
+                = static_cast<double>(values[static_cast<std::size_t>(index) * stride]);
+        }
+        return result;
+    }
+
+    // The Pinocchio counterpart of add_benchmark_targets(): the same body (by joint name)
+    // and tool frame, plus an operational frame on the body itself for LOCAL_WORLD_ALIGNED
+    // body Jacobians.
+    struct PinocchioTargets
+    {
+        pinocchio::JointIndex body { 0 };
+        pinocchio::FrameIndex body_frame { 0 };
+        pinocchio::FrameIndex frame { 0 };
+    };
+
+    inline PinocchioTargets add_pinocchio_targets(const Model<double>& model,
+        pinocchio::Model& pinocchio_model, const KinematicsTargets& targets)
+    {
+        const std::string& name = model.joint_info()[targets.body].name;
+        const pinocchio::JointIndex body = pinocchio_model.getJointId(name);
+        if (body == 0 || body >= static_cast<pinocchio::JointIndex>(pinocchio_model.njoints)) {
+            throw std::runtime_error("Could not map benchmark body to Pinocchio: " + name);
+        }
+        const pinocchio::SE3 frame_pose(
+            Eigen::AngleAxisd(0.18, Eigen::Vector3d::UnitZ()).toRotationMatrix(),
+            Eigen::Vector3d(0.12, -0.04, 0.08));
+        const pinocchio::FrameIndex body_frame = pinocchio_model.addFrame(pinocchio::Frame(
+            "articulus_benchmark_body", body, pinocchio::SE3::Identity(), pinocchio::OP_FRAME));
+        const pinocchio::FrameIndex frame = pinocchio_model.addFrame(
+            pinocchio::Frame("articulus_benchmark_tool", body, frame_pose, pinocchio::OP_FRAME));
+        return { body, body_frame, frame };
+    }
+
+    inline double pinocchio_pose_checksum(const pinocchio::SE3& pose)
+    {
+        return checksum_matrix(pose.rotation()) + checksum_matrix(pose.translation());
+    }
+
+    inline double pinocchio_motion_checksum(const pinocchio::Motion& motion)
+    {
+        return checksum_matrix(motion.toVector());
+    }
+
+    // Times a Pinocchio "compute" row (single robot).
+    template <class Compute, class Checksum>
+    void pinocchio_row(
+        const Options& options, std::string_view algorithm, Compute&& compute, Checksum&& checksum)
+    {
+        host_row(options, "Pinocchio", 1, "compute", algorithm, compute, checksum);
+    }
+
+    // Whether a family should add Pinocchio rows for this model and precision; notes why not.
+    template <class T> bool want_pinocchio_rows(const Options& options)
+    {
+        if constexpr (!std::is_same_v<T, double>) {
+            return false;
+        } else {
+            if (options.constrain_mimic) {
+                report().note("Pinocchio rows skipped: Pinocchio has no mimic constraints");
+                return false;
+            }
+            return true;
+        }
     }
 
 } // namespace articulus::benchmarks

@@ -272,14 +272,18 @@ if(ARTICULUS_BUILD_PYTHON)
 endif()
 
 if(ARTICULUS_BUILD_BENCHMARKS)
-    # A benchmark executable. Pass CUDA for a .cu source: links articulus::cuda instead of
-    # articulus and sets the CUDA_STANDARD properties; Pinocchio comparison rows (CPU-only) are
-    # skipped for it.
-    function(articulus_configure_host_benchmark target source)
-        cmake_parse_arguments(ARG "CUDA" "" "" ${ARGN})
-        add_executable(${target} ${source})
-        target_include_directories(${target} PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks")
+    # The benchmark families (benchmarks/README.md): articulus_benchmarks (host: scalar CPU,
+    # CPU-loop, CPU-parallel, SIMD, and Pinocchio rows when available) and, with CUDA,
+    # articulus_cuda_benchmarks. Each family is also registered as a quick CTest smoke run
+    # (label "benchmark") so a broken benchmark fails the test suite instead of the next
+    # published run.
+    set(ARTICULUS_BENCHMARK_FAMILIES
+        dynamics derivatives jvp vjp kinematics jacobian center_of_mass simulation)
+    enable_testing()
+
+    function(articulus_configure_benchmark target)
+        cmake_parse_arguments(ARG "CUDA" "" "SOURCES" ${ARGN})
+        add_executable(${target} ${ARG_SOURCES})
         if(ARG_CUDA)
             target_link_libraries(${target} PRIVATE articulus::cuda)
             set_target_properties(${target} PROPERTIES
@@ -288,51 +292,73 @@ if(ARTICULUS_BUILD_BENCHMARKS)
             target_link_libraries(${target} PRIVATE articulus)
         endif()
 
+        set(_urdf FALSE)
         if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
+            set(_urdf TRUE)
             target_compile_definitions(${target} PRIVATE
                 ARTICULUS_BENCHMARK_HAS_URDF=1
                 ARTICULUS_BENCHMARK_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
             target_link_libraries(${target} PRIVATE articulus::urdf)
         endif()
 
-        if(ARG_CUDA)
-            return()
+        # Pinocchio rows are host-only.
+        if(NOT ARG_CUDA)
+            if(ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS AND ARTICULUS_PINOCCHIO_TARGET)
+                target_compile_definitions(${target} PRIVATE
+                    ARTICULUS_BENCHMARK_HAS_PINOCCHIO=1)
+                target_link_libraries(${target} PRIVATE ${ARTICULUS_PINOCCHIO_TARGET})
+            elseif(ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS)
+                message(STATUS
+                    "Pinocchio benchmark rows require a suitable static Pinocchio target")
+            endif()
         endif()
 
-        if(ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS AND ARTICULUS_PINOCCHIO_TARGET)
-            target_compile_definitions(${target} PRIVATE
-                ARTICULUS_BENCHMARK_HAS_PINOCCHIO=1)
-            target_link_libraries(${target} PRIVATE
-                ${ARTICULUS_PINOCCHIO_TARGET})
-        elseif(ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS)
-            message(STATUS
-                "Pinocchio benchmark rows require a suitable static Pinocchio target")
-        endif()
+        foreach(_family IN LISTS ARTICULUS_BENCHMARK_FAMILIES)
+            # The simulation scenarios use the URDF robots only; Panda is the smallest.
+            if(_family STREQUAL "simulation")
+                if(NOT _urdf)
+                    continue()
+                endif()
+                set(_model panda)
+            else()
+                set(_model arm)
+            endif()
+            add_test(NAME ${target}.${_family}
+                COMMAND ${target} --family ${_family} --model ${_model} --precision both
+                    --robots 5 --warmup 1 --iterations 2 --simulation-steps 3
+                    --simulation-warmup 0 --simulation-iterations 1)
+            set_tests_properties(${target}.${_family} PROPERTIES
+                LABELS "benchmark;benchmark_${_family}")
+            if(ARG_CUDA)
+                set_tests_properties(${target}.${_family} PROPERTIES SKIP_RETURN_CODE 77)
+            endif()
+        endforeach()
     endfunction()
 
-    articulus_configure_host_benchmark(
-        articulus_rnea_benchmark benchmarks/rnea_benchmark.cpp)
-    articulus_configure_host_benchmark(
-        articulus_aba_benchmark benchmarks/aba_benchmark.cpp)
-    articulus_configure_host_benchmark(
-        articulus_crba_benchmark benchmarks/crba_benchmark.cpp)
-    articulus_configure_host_benchmark(
-        articulus_kinematics_benchmark benchmarks/kinematics_benchmark.cpp)
-    articulus_configure_host_benchmark(
-        articulus_derivatives_benchmark benchmarks/derivatives_benchmark.cpp)
-    articulus_configure_host_benchmark(
-        articulus_com_benchmark benchmarks/center_of_mass_benchmark.cpp)
-    articulus_configure_host_benchmark(
-        articulus_jvp_benchmark benchmarks/jvp_benchmark.cpp)
-
-    if(ARTICULUS_BUILD_PINOCCHIO_BENCHMARKS AND ARTICULUS_PINOCCHIO_TARGET)
-        articulus_configure_host_benchmark(
-            articulus_simulation_benchmark benchmarks/simulation_benchmark.cpp)
-    endif()
+    articulus_configure_benchmark(articulus_benchmarks
+        SOURCES
+            benchmarks/host/main.cpp
+            benchmarks/host/dynamics.cpp
+            benchmarks/host/derivatives.cpp
+            benchmarks/host/jvp.cpp
+            benchmarks/host/vjp.cpp
+            benchmarks/host/kinematics.cpp
+            benchmarks/host/jacobian.cpp
+            benchmarks/host/center_of_mass.cpp
+            benchmarks/host/simulation.cpp)
 
     if(TARGET articulus_cuda)
-        articulus_configure_host_benchmark(
-            articulus_cuda_benchmark benchmarks/cuda_benchmark.cu CUDA)
+        articulus_configure_benchmark(articulus_cuda_benchmarks CUDA
+            SOURCES
+                benchmarks/cuda/main.cu
+                benchmarks/cuda/dynamics.cu
+                benchmarks/cuda/derivatives.cu
+                benchmarks/cuda/jvp.cu
+                benchmarks/cuda/vjp.cu
+                benchmarks/cuda/kinematics.cu
+                benchmarks/cuda/jacobian.cu
+                benchmarks/cuda/center_of_mass.cu
+                benchmarks/cuda/simulation.cu)
     endif()
 endif()
 
@@ -387,7 +413,7 @@ if(ARTICULUS_BUILD_TESTS)
 
     # A test executable: add_executable, runtime-validation (unless NO_VALIDATION), public-header
     # tracking, links, and ctest registration (labels, and SKIP_RETURN_CODE when given), in one
-    # call. CUDA sets the CUDA_STANDARD properties, mirroring articulus_configure_host_benchmark
+    # call. CUDA sets the CUDA_STANDARD properties, mirroring articulus_configure_benchmark
     # above.
     #
     # An executable with a `*main.cpp`/`*main.cu` runner registers one CTest test per family,

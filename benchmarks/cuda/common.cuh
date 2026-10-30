@@ -1,0 +1,164 @@
+#pragma once
+
+// Shared pieces of the CUDA benchmark families: device timing, rows, and the per-model
+// device state (model, batch and the uploaded inputs).
+//
+// "compute" rows time the kernels alone with CUDA events (inputs resident on the device);
+// "end-to-end" rows time upload + kernels + download on the host clock. Every checksum
+// downloads robot 0's output after timing, matching the host rows of the same algorithm.
+
+#include "../support/checksum.hpp"
+#include "../support/models.hpp"
+#include "../support/report.hpp"
+#include "../support/state.hpp"
+
+#include <articulus/cuda.hpp>
+
+#include <cuda_runtime_api.h>
+
+#include <chrono>
+#include <cstddef>
+#include <string_view>
+#include <type_traits>
+#include <vector>
+
+namespace articulus::benchmarks
+{
+
+    template <class T> constexpr std::string_view cuda_backend()
+    {
+        return std::is_same_v<T, float> ? "CUDA-f32" : "CUDA-f64";
+    }
+
+    inline void synchronize(const char* label)
+    {
+        articulus::cuda::detail::check(cudaDeviceSynchronize(), label);
+    }
+
+    template <class Function> double time_cuda(Function&& function, int warmup, int iterations)
+    {
+        for (int iteration = 0; iteration < warmup; ++iteration) {
+            function();
+        }
+        synchronize("CUDA benchmark warmup");
+        cudaEvent_t start = nullptr;
+        cudaEvent_t stop = nullptr;
+        articulus::cuda::detail::check(cudaEventCreate(&start), "cudaEventCreate start");
+        articulus::cuda::detail::check(cudaEventCreate(&stop), "cudaEventCreate stop");
+        articulus::cuda::detail::check(cudaEventRecord(start), "cudaEventRecord start");
+        for (int iteration = 0; iteration < iterations; ++iteration) {
+            function();
+        }
+        articulus::cuda::detail::check(cudaEventRecord(stop), "cudaEventRecord stop");
+        articulus::cuda::detail::check(cudaEventSynchronize(stop), "cudaEventSynchronize stop");
+        float milliseconds = 0.0F;
+        articulus::cuda::detail::check(
+            cudaEventElapsedTime(&milliseconds, start, stop), "cudaEventElapsedTime");
+        articulus::cuda::detail::check(cudaEventDestroy(start), "cudaEventDestroy start");
+        articulus::cuda::detail::check(cudaEventDestroy(stop), "cudaEventDestroy stop");
+        return static_cast<double>(milliseconds) * 1e6 / iterations;
+    }
+
+    // Host-clock timing; `function` must end with a synchronizing download.
+    template <class Function>
+    double time_end_to_end(Function&& function, int warmup, int iterations)
+    {
+        for (int iteration = 0; iteration < warmup; ++iteration) {
+            function();
+        }
+        synchronize("CUDA benchmark end-to-end warmup");
+        const auto start = std::chrono::steady_clock::now();
+        for (int iteration = 0; iteration < iterations; ++iteration) {
+            function();
+        }
+        synchronize("CUDA benchmark end-to-end");
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() * 1e9
+            / iterations;
+    }
+
+    template <class T, class Compute, class Checksum>
+    void cuda_compute_row(
+        const Options& options, std::string_view algorithm, Compute&& compute, Checksum&& checksum)
+    {
+        if (!report().wants(algorithm)) {
+            return;
+        }
+        const double ns = time_cuda(compute, options.warmup, options.iterations);
+        report().row(cuda_backend<T>(), options.robots, "compute", algorithm, ns, checksum());
+    }
+
+    template <class T, class EndToEnd, class Checksum>
+    void cuda_end_to_end_row(const Options& options, std::string_view algorithm,
+        EndToEnd&& end_to_end, Checksum&& checksum)
+    {
+        if (!report().wants(algorithm)) {
+            return;
+        }
+        const double ns = time_end_to_end(end_to_end, options.warmup, options.iterations);
+        report().row(cuda_backend<T>(), options.robots, "end-to-end", algorithm, ns, checksum());
+    }
+
+    template <class T, class Compute, class EndToEnd, class Checksum>
+    void cuda_rows(const Options& options, std::string_view algorithm, Compute&& compute,
+        EndToEnd&& end_to_end, Checksum&& checksum)
+    {
+        cuda_compute_row<T>(options, algorithm, compute, checksum);
+        cuda_end_to_end_row<T>(options, algorithm, end_to_end, checksum);
+    }
+
+    inline articulus::cuda::LaunchConfig launch_config(const Options& options)
+    {
+        return options.threads_per_block == 0
+            ? articulus::cuda::LaunchConfig::automatic_config()
+            : articulus::cuda::LaunchConfig { options.threads_per_block };
+    }
+
+    // One model in precision T on the device, with the benchmark state uploaded.
+    template <class T> struct DeviceSetup
+    {
+        DeviceSetup(
+            const Options& options, const Model<double>& model_double, std::string_view pose) :
+            model(model_double.template cast<T>()),
+            device_model(model),
+            batch(device_model, options.robots, launch_config(options)),
+            state(make_state(model, options.robots, pose)),
+            robots(options.robots),
+            nv(static_cast<std::size_t>(model.nv()))
+        {
+            upload();
+        }
+
+        // Restores (q, v, a, tau) on the device: rnea() overwrites tau and aba() a.
+        void upload()
+        {
+            batch.upload_state(state);
+            batch.upload_tau(state);
+            synchronize("CUDA benchmark state upload");
+        }
+
+        // Robot 0's `count` entries of a robot-fastest array.
+        double robot0(const std::vector<T>& values, std::size_t count) const
+        {
+            return checksum_entries(values.data(), count, static_cast<std::size_t>(robots));
+        }
+
+        Model<T> model;
+        articulus::cuda::DeviceModel<T> device_model;
+        articulus::cuda::Batch<T> batch;
+        BatchState<T> state;
+        int robots;
+        std::size_t nv;
+    };
+
+    // Runs function(PrecisionTag, spec, model, targets, pose) for every precision, model and pose.
+    template <class Function> void for_each_cuda_case(const Options& options, Function&& function)
+    {
+        for_each_precision(options, [&](auto tag) {
+            for_each_model_pose(options,
+                [&](const ModelSpec& spec, const Model<double>& model,
+                    const KinematicsTargets& targets,
+                    std::string_view pose) { function(tag, spec, model, targets, pose); });
+        });
+    }
+
+} // namespace articulus::benchmarks

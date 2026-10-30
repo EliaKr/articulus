@@ -972,7 +972,12 @@ Useful test categories are:
 
 For changes to a hot loop, add or update a benchmark only after correctness
 tests pass. Benchmark changes belong with their methodology and should not be
-used as a substitute for a regression test. Keep generated benchmark results
+used as a substitute for a regression test. A new benchmark row goes in the
+family source of its algorithm on every backend it runs on
+([`benchmarks/README.md`](../benchmarks/README.md)); give it the same algorithm
+name on every backend and a checksum of robot 0's whole output computed from the
+shared states, so `make_tables.py` can verify that the backends compute the same
+thing, and run `ctest -L benchmark` before publishing. Keep generated benchmark results
 and unrelated working-tree changes intact when working on documentation or
 algorithm code.
 

@@ -2,15 +2,18 @@
 
 // Scenario definitions, physical constants, and small helpers shared by every
 // backend's multi-step simulation rollout benchmark (scalar/CPU-loop/SIMD in
-// simulation_benchmark.cpp, CUDA in cuda_benchmark.cu). Keeping these in one
+// host/simulation.cpp, CUDA in cuda/simulation.cu). Keeping these in one
 // place means every backend times the exact same control law and physical
 // constants instead of risking silently drifted copies.
 
+#include "report.hpp"
+
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <iomanip>
-#include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -179,9 +182,11 @@ namespace articulus::benchmarks
         const double scale = std::max({ 1.0, std::abs(reference), std::abs(candidate) });
         const double delta = std::abs(reference - candidate);
         const bool matches = delta <= tolerance * scale;
-        std::cout << "  checksum " << (matches ? "match   " : "MISMATCH") << " (" << label
-                  << "): " << std::setprecision(12) << reference << " vs " << candidate
-                  << " (delta=" << delta << ")\n";
+        std::ostringstream text;
+        text << "checksum " << (matches ? "match   " : "MISMATCH") << " (" << label
+             << "): " << std::setprecision(12) << reference << " vs " << candidate
+             << " (delta=" << delta << ")";
+        report().note(text.str());
         return matches;
     }
 

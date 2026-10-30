@@ -1,0 +1,69 @@
+// derivatives: RNEA-deriv (dtau/dq, dtau/dv), Minv and ABA-deriv (da/dq, da/dv, da/dtau) on
+// the device. The end-to-end rows download every matrix.
+
+#include "common.cuh"
+#include "families.cuh"
+
+namespace articulus::benchmarks
+{
+
+    void run_cuda_derivatives(const Options& options)
+    {
+        for_each_cuda_case(options,
+            [&](auto tag, const ModelSpec&, const Model<double>& model_double,
+                const KinematicsTargets&, std::string_view pose) {
+                using T = typename decltype(tag)::type;
+                DeviceSetup<T> setup(options, model_double, pose);
+                auto& device_model = setup.device_model;
+                auto& batch = setup.batch;
+                const std::size_t matrix = setup.nv * setup.nv;
+                std::vector<T> first(matrix * static_cast<std::size_t>(setup.robots)),
+                    second(first.size()), third(first.size());
+
+                const auto download_rnea = [&] { batch.download_rnea_derivatives(first, second); };
+                cuda_rows<T>(
+                    options, "RNEA-deriv",
+                    [&] { articulus::cuda::rnea_derivatives(device_model, batch); },
+                    [&] {
+                        batch.upload_state(setup.state);
+                        articulus::cuda::rnea_derivatives(device_model, batch);
+                        download_rnea();
+                    },
+                    [&] {
+                        download_rnea();
+                        return setup.robot0(first, matrix) + setup.robot0(second, matrix);
+                    });
+
+                cuda_rows<T>(
+                    options, "Minv",
+                    [&] { articulus::cuda::crba_derivatives(device_model, batch); },
+                    [&] {
+                        batch.upload_state(setup.state);
+                        articulus::cuda::crba_derivatives(device_model, batch);
+                        batch.download_crba_derivatives(first);
+                    },
+                    [&] {
+                        batch.download_crba_derivatives(first);
+                        return setup.robot0(first, matrix);
+                    });
+
+                const auto download_aba
+                    = [&] { batch.download_aba_derivatives(first, second, third); };
+                cuda_rows<T>(
+                    options, "ABA-deriv",
+                    [&] { articulus::cuda::aba_derivatives(device_model, batch); },
+                    [&] {
+                        batch.upload_state(setup.state);
+                        batch.upload_tau(setup.state);
+                        articulus::cuda::aba_derivatives(device_model, batch);
+                        download_aba();
+                    },
+                    [&] {
+                        download_aba();
+                        return setup.robot0(first, matrix) + setup.robot0(second, matrix)
+                            + setup.robot0(third, matrix);
+                    });
+            });
+    }
+
+} // namespace articulus::benchmarks

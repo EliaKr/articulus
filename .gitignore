@@ -1,13 +1,14 @@
 /build/
 /build-*/
-/bench-results/
+/bench-results*/
 /docs/api/
 .DS_Store
 handoff.md
 derivatives-pytorch-jax.md
 aba_jvp_implementation.md
 aba_jvp_mimic.md
-rnea_aba_vjp_with_mimic
+rnea_aba_vjp_with_mimic.md
+se3_pytorch.tex
 /.agents/
 /.codex/
 __pycache__

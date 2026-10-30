@@ -1,0 +1,196 @@
+#pragma once
+
+// The benchmark models (a 7-DoF arm built in code and the project-local URDF assets), the
+// body/frame every kinematics query targets, and the model/pose/precision loops every
+// family runs inside.
+
+#include "options.hpp"
+#include "report.hpp"
+#include "state.hpp"
+
+#include <articulus/articulus.hpp>
+
+#if defined(ARTICULUS_BENCHMARK_HAS_URDF)
+#include <articulus/io/urdf.hpp>
+#endif
+
+#include <array>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace articulus::benchmarks
+{
+
+    template <class T> Model<T> make_arm_model()
+    {
+        Model<T> model;
+        model.add_root();
+        for (int body = 0; body < 7; ++body) {
+            const Vec3<T> axis
+                = body % 2 == 0 ? Vec3<T> { T(0), T(0), T(1) } : Vec3<T> { T(0), T(1), T(0) };
+            const SpatialInertia<T> inertia = SpatialInertia<T>::from_com(
+                T(1), { T(0.15), T(0), T(0) }, Mat3<T>::identity() * T(0.01));
+            JointInfo<T> joint_info;
+            joint_info.name = "link" + std::to_string(body);
+            model.add_body("link" + std::to_string(body), body, JointModel<T>::revolute(axis),
+                SE3<T> { SO3<T>::identity(), { T(0.3), T(0), T(0) } }, inertia,
+                std::move(joint_info));
+        }
+        model.set_gravity({ T(0), T(0), T(-9.81) });
+        return model;
+    }
+
+    struct ModelSpec
+    {
+        std::string_view name; // arm, a1, g1, go2, panda, talos
+        std::string_view label;
+        std::string_view urdf; // relative to the URDF asset directory; empty for the arm
+    };
+
+    inline constexpr std::array<ModelSpec, 6> model_specs = {
+        ModelSpec { "arm", "7-DoF arm", "" },
+        ModelSpec { "a1", "a1", "a1/a1.urdf" },
+        ModelSpec { "g1", "g1", "g1/g1_23dof.urdf" },
+        ModelSpec { "go2", "go2", "go2/go2.urdf" },
+        ModelSpec { "panda", "panda", "panda/panda.urdf" },
+        ModelSpec { "talos", "talos", "talos/talos.urdf" },
+    };
+
+    inline bool is_urdf(const ModelSpec& spec) { return !spec.urdf.empty(); }
+
+    // The selected models. --model all skips the URDF assets when the build has no URDF
+    // loader; naming one of them explicitly is an error instead.
+    inline std::vector<ModelSpec> selected_models(const Options& options, bool urdf_only = false)
+    {
+        std::vector<ModelSpec> result;
+        for (const ModelSpec& spec : model_specs) {
+            if (options.model != "all" && options.model != spec.name) {
+                continue;
+            }
+            if (urdf_only && !is_urdf(spec)) {
+                continue;
+            }
+#if !defined(ARTICULUS_BENCHMARK_HAS_URDF)
+            if (is_urdf(spec)) {
+                if (options.model == spec.name) {
+                    throw std::runtime_error(
+                        "URDF benchmarks are unavailable; configure with ARTICULUS_BUILD_URDF=ON");
+                }
+                continue;
+            }
+#endif
+            result.push_back(spec);
+        }
+        return result;
+    }
+
+#if defined(ARTICULUS_BENCHMARK_HAS_URDF)
+    inline std::string urdf_path(const ModelSpec& spec)
+    {
+        return std::string(ARTICULUS_BENCHMARK_URDF_DIR) + "/" + std::string(spec.urdf);
+    }
+#endif
+
+    // The double-precision model; families cast it to the precision they run.
+    inline Model<double> load_model(
+        const ModelSpec& spec, const Options& options, bool free_floating_base)
+    {
+        if (!is_urdf(spec)) {
+            return make_arm_model<double>();
+        }
+#if defined(ARTICULUS_BENCHMARK_HAS_URDF)
+        articulus::urdf::UrdfOptions urdf_options;
+        urdf_options.merge_fixed_joints = options.merge_fixed_joints;
+        urdf_options.allow_mimic_joints = true;
+        urdf_options.constrain_mimic_joints = options.constrain_mimic;
+        urdf_options.free_floating_base = free_floating_base;
+        return articulus::urdf::load_file(urdf_path(spec), urdf_options);
+#else
+        (void)options;
+        (void)free_floating_base;
+        throw std::runtime_error("URDF benchmarks are unavailable");
+#endif
+    }
+
+    inline Model<double> load_model(const ModelSpec& spec, const Options& options)
+    {
+        return load_model(spec, options, options.free_floating_base);
+    }
+
+    // The body and tool frame every kinematics/Jacobian query targets: the last body with
+    // a degree of freedom, plus a frame at a fixed offset from it.
+    struct KinematicsTargets
+    {
+        int body { -1 };
+        int frame { -1 };
+    };
+
+    template <class T> KinematicsTargets add_benchmark_targets(Model<T>& model)
+    {
+        int body = model.num_bodies() - 1;
+        while (body > 0 && model.v_index()[body] < 0) {
+            --body;
+        }
+        if (body < 0 || model.num_bodies() == 0) {
+            throw std::runtime_error("Benchmark model has no body target");
+        }
+        const SE3<T> frame_pose { SO3<T>(Mat3<T>::rotation_z(T(0.18))),
+            { T(0.12), T(-0.04), T(0.08) } };
+        return { body, model.add_frame("articulus_benchmark_tool", body, frame_pose) };
+    }
+
+    template <class T> struct PrecisionTag
+    {
+        using type = T;
+    };
+
+    // Calls function(PrecisionTag<T>{}) for each requested scalar type, double first.
+    template <class Function> void for_each_precision(const Options& options, Function&& function)
+    {
+        if (options.precision != Precision::Float) {
+            report().set_precision("double");
+            function(PrecisionTag<double> { });
+        }
+        if (options.precision != Precision::Double) {
+            report().set_precision("float");
+            function(PrecisionTag<float> { });
+        }
+    }
+
+    template <class T> std::string model_details(const Model<T>& model)
+    {
+        std::string text = std::to_string(model.nv()) + " DoF, "
+            + std::to_string(model.num_bodies()) + " bodies";
+        if (state_mode().random) {
+            text += "; state: random (seed " + std::to_string(state_mode().seed) + ")";
+        }
+        text += "; runtime validation: ";
+        text += ARTICULUS_ENABLE_RUNTIME_VALIDATION ? "on" : "off";
+        return text;
+    }
+
+    template <class T>
+    void begin_model_section(const ModelSpec& spec, const Model<T>& model, std::string_view pose)
+    {
+        report().begin_section({ std::string(spec.name), std::string(spec.label), std::string(pose),
+            { }, { }, model_details(model) });
+    }
+
+    // Calls function(spec, model, pose) for every selected model and pose, with `model` the
+    // double-precision model (benchmark targets added) and the report section already set.
+    template <class Function> void for_each_model_pose(const Options& options, Function&& function)
+    {
+        for (const ModelSpec& spec : selected_models(options)) {
+            Model<double> model = load_model(spec, options);
+            const KinematicsTargets targets = add_benchmark_targets(model);
+            for (const std::string_view pose : selected_poses(options.pose, spec.name == "go2")) {
+                begin_model_section(spec, model, pose);
+                function(spec, model, targets, pose);
+            }
+        }
+    }
+
+} // namespace articulus::benchmarks
