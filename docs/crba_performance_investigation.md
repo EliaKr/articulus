@@ -78,19 +78,21 @@ pair:
 Single ad hoc runs before/after, ns per call: Panda 600 -> 428, G1 1369 -> 1056,
 Talos 3441 -> 2452. The pipeline numbers are in the table below.
 
-**Current results.** 7-repetition median, compute-only:
+**Current results.** 7-repetition median, compute-only (2026-10-30 snapshot):
 
 | Model / pose | CPU (ns/robot) | SIMD, 32 robots (ns/robot) | CUDA f64, 4096 robots (ns/robot) | Pinocchio CPU (ns/robot) | Pinocchio/Articulus CPU |
 |---|---:|---:|---:|---:|---:|
-| Arm / neutral | 315.07 | 238.26 | 22.59 | 352.41 | 1.12x |
-| A1 / neutral | 539.97 | 369.74 | 33.99 | 535.39 | 0.99x |
-| G1 / neutral | 1050.90 | 1042.54 | 75.69 | 1246.57 | 1.19x |
-| Go2 / neutral | 548.94 | 365.26 | 34.34 | 545.53 | 0.99x |
-| Panda / neutral | 424.75 | 332.49 | 30.84 | 484.02 | 1.14x |
-| Talos / neutral | 2331.29 | 3434.27 | 190.16 | 2911.71 | 1.25x |
+| Arm / neutral | 341.39 | 181.26 | 22.42 | 355.14 | 1.04x |
+| A1 / neutral | 585.80 | 319.63 | 33.82 | 548.30 | 0.94x |
+| G1 / neutral | 1113.85 | 844.53 | 75.10 | 1273.09 | 1.14x |
+| Go2 / neutral | 581.03 | 354.36 | 33.89 | 545.75 | 0.94x |
+| Go2 / standing | 579.93 | 360.14 | 33.90 | 528.82 | 0.91x |
+| Go2 / crouched | 584.64 | 357.02 | 33.93 | 539.95 | 0.92x |
+| Panda / neutral | 453.36 | 259.75 | 30.39 | 497.87 | 1.10x |
+| Talos / neutral | 2355.63 | 3106.91 | 188.90 | 2875.42 | 1.22x |
 
-Scalar CPU CRBA is ahead of Pinocchio on Arm, G1, Panda and Talos (up to 1.25x on
-Talos) and level (within 1%) on A1 and Go2. SIMD now uses the same world-frame CRBA (`crba_world`, with the ancestor column lists
+Scalar CPU CRBA is ahead of Pinocchio on Arm, G1, Panda and Talos (up to 1.22x on
+Talos) and 6-9% behind on A1 and Go2. SIMD now uses the same world-frame CRBA (`crba_world`, with the ancestor column lists
 now stored in `Model`): about 15-20% faster than the old ancestor walk on Talos and
 Panda (Talos 115k to 92k ns per batch of 32, noisy machine, best-of-5). CUDA was tried
 and kept on the ancestor walk (`crba_rigid`): the per-thread world transforms and

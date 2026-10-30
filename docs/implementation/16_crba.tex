@@ -17,7 +17,7 @@ with the hardware:
   \item \textbf{Scalar CPU}: world frame. Per body it pays one world transform and
     one inertia rotation, and saves a force transform for every ancestor of every
     coordinate; it is ahead of Pinocchio's CRBA~\cite{pinocchio} on the humanoids and the arm, and
-    within about $3\%$ of it on the quadrupeds (\code{docs/benchmarks.md}).
+    \benchPinCrbaQuadrupedBehind{}$\%$ behind it on the quadrupeds (Section~\ref{sec:impl-performance}).
   \item \textbf{SIMD}: world frame, one robot per lane. The lane arithmetic is
     identical; the gain is smaller than on the scalar path because the scalar
     path's hand-vectorized $6\times6$ kernels are hard to beat by packing

@@ -1403,8 +1403,9 @@ for the backward comparison; GRiD's backward pass is timed at 1, 16, 64, 256, 10
 (other / Articulus)`: above 1x means Articulus is faster. Snapshot: 2026-10-30, the
 machine of the main report, Bard 0.4.3, GRiD (`grid-rbd`) 0.6.0, PyTorch 2.14.1, single
 Articulus SIMD thread (`--threads 1`) and single PyTorch CPU thread (`--torch-threads 1`).
-Regenerate them with `make_tables.py --compare DIR --doc docs/benchmarks.md`, where `DIR`
-holds the scripts' `--csv` files.
+Regenerate them with `make_tables.py --compare DIR --doc docs/benchmarks.md
+--cross-library-tex docs/implementation/benchmark_cross_library.tex`, where `DIR` holds the
+scripts' `--csv` files; the second option also updates the summary in the implementation guide.
 
 ### Bard
 
@@ -1415,7 +1416,7 @@ ABA and CRBA.
 Articulus is faster in every cell but one: at 4096 robots on the CPU, Bard's G1 Jacobian
 in double precision is 0.7x. Bard pays a PyTorch dispatch cost per call that a batch
 amortizes, so the CPU gap shrinks from a few hundred times at one robot to 16-82x for the
-dynamics algorithms at 4096 robots (4-9x for the Jacobian). On the GPU, Articulus is
+dynamics algorithms at 4096 robots (0.7-4.3x for the Jacobian). On the GPU, Articulus is
 8.5-58x faster at 4096 robots and up to 121x at small batches.
 
 #### Go2 (float)
