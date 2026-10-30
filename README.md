@@ -145,9 +145,10 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-Everything else — building the examples, the CUDA and viewer backends, formatting, benchmark CLI
-flags, the dependency-resolution modes (`AUTO`/`FETCH`/`PREBUILT`), the private dependency cache,
-and the optional Pinocchio comparison tests — is in [docs/build.md](docs/build.md).
+Everything else — building the examples, the CUDA and viewer backends, installing and using the
+CMake package, formatting, benchmark CLI flags, the dependency-resolution modes
+(`AUTO`/`FETCH`/`PREBUILT`), the private dependency cache, and the optional Pinocchio comparison
+tests — is in [docs/build.md](docs/build.md).
 
 ## Documentation
 
@@ -216,6 +217,11 @@ Third-party code: SLEEF (optional AVX2 sine/cosine), TinyXML2 (URDF loader), the
 for the optional comparison tests and benchmarks only, Pinocchio with Eigen, Boost, urdfdom, and console_bridge.
 The URDF robot descriptions under `assets/` (Unitree A1, G1, Go2; Franka Emika Panda; TALOS) are third-party
 assets and remain subject to their own licenses.
+
+## License
+
+Articulus is released under the [BSD 3-Clause License](LICENSE). The third-party code and assets
+listed above keep their own licenses.
 
 <p align="center">
   <img src="docs/assets/articulus_logo_small.png" alt="Articulus logo mark" height="110">

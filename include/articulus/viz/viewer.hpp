@@ -59,8 +59,8 @@ namespace articulus::viz
         bool open_browser { false };
 
         /**
-         * Path of the `viewer.html` page to serve. Empty uses the copy in the
-         * source tree that the library was built from.
+         * Path of the `viewer.html` page to serve; a `logo.png` next to it is
+         * served too. Empty uses the page embedded in the library.
          */
         std::string frontend_path;
     };

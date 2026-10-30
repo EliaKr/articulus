@@ -7,9 +7,11 @@ name = "articulus"
 version = "0.1.0"
 description = "Rigid-body dynamics (kinematics, Jacobians, center of mass, RNEA, ABA, CRBA, analytical derivatives) with scalar and SIMD-batched execution"
 readme = "python/README.md"
+license = { text = "BSD-3-Clause" }
 requires-python = ">=3.9"
 dependencies = ["numpy>=1.22"]
 classifiers = [
+    "License :: OSI Approved :: BSD License",
     "Programming Language :: C++",
     "Programming Language :: Python :: 3",
     "Topic :: Scientific/Engineering",
@@ -28,6 +30,7 @@ sdist.include = ["include", "src", "cmake", "python", "assets/urdf/go2"]
 
 [tool.scikit-build.cmake.define]
 ARTICULUS_BUILD_PYTHON = "ON"
+ARTICULUS_INSTALL = "OFF"       # the wheel holds the extension modules, not the C++ package
 ARTICULUS_BUILD_TESTS = "OFF"
 ARTICULUS_BUILD_SIMD_TESTS = "OFF"
 ARTICULUS_BUILD_URDF = "ON"

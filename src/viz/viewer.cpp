@@ -3,6 +3,7 @@
 #include <articulus/algorithm/kinematics.hpp>
 #include <articulus/algorithm/workspace.hpp>
 
+#include "frontend_assets.hpp"
 #include "net/ws_server.hpp"
 
 #include <algorithm>
@@ -363,12 +364,19 @@ namespace articulus::viz
         static net::StaticFileResolver build_file_resolver(
             MeshRoot mesh_root, const std::string& frontend_path)
         {
-            const fs::path page
-                = frontend_path.empty() ? frontend_html_path() : fs::path(frontend_path);
-            auto frontend = read_file(page);
-            // The logo shown by the page sits next to it.
-            auto logo = std::make_shared<std::optional<std::string>>(
-                read_file(page.parent_path() / "logo.png"));
+            std::optional<std::string> frontend;
+            auto logo = std::make_shared<std::optional<std::string>>();
+            if (frontend_path.empty()) {
+                frontend = std::string(reinterpret_cast<const char*>(detail::viewer_html_data),
+                    detail::viewer_html_size);
+                *logo = std::string(reinterpret_cast<const char*>(detail::viewer_logo_data),
+                    detail::viewer_logo_size);
+            } else {
+                const fs::path page(frontend_path);
+                frontend = read_file(page);
+                // The logo shown by the page sits next to it.
+                *logo = read_file(page.parent_path() / "logo.png");
+            }
             auto index_html = std::make_shared<std::string>(
                 frontend.value_or(std::string("<html><body>"
                                               "articulus viewer: could not find viewer.html"
@@ -393,15 +401,6 @@ namespace articulus::viz
                 }
                 return false;
             };
-        }
-
-        static fs::path frontend_html_path()
-        {
-#if defined(ARTICULUS_VIEWER_FRONTEND_DIR)
-            return fs::path(ARTICULUS_VIEWER_FRONTEND_DIR) / "viewer.html";
-#else
-            return fs::path("src/viz/frontend/viewer.html");
-#endif
         }
 
         static std::string mesh_url(const fs::path& mesh_root, const std::string& mesh_path)

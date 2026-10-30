@@ -78,11 +78,20 @@ set(ARTICULUS_SLEEF_GIT_REPOSITORY
     "https://github.com/shibatch/sleef.git" CACHE STRING "SLEEF repository")
 set(ARTICULUS_SLEEF_GIT_TAG "3.7" CACHE STRING "SLEEF git tag")
 
-if(ARTICULUS_BUILD_PYTHON)
-    # The extension module links the static URDF and SIMD-math archives.
+if(PROJECT_IS_TOP_LEVEL AND NOT ARTICULUS_BUILD_PYTHON)
+    set(_articulus_install_default ON)
+else()
+    set(_articulus_install_default OFF)
+endif()
+option(ARTICULUS_INSTALL "Generate the install rules and the CMake package"
+    ${_articulus_install_default})
+
+if(ARTICULUS_BUILD_PYTHON OR ARTICULUS_INSTALL)
+    # The extension module and shared libraries of consumers link the static helper archives.
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 endif()
 
+include(GNUInstallDirs)
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ArticulusOptimization.cmake")
 articulus_configure_release_optimization_flags()
 
@@ -154,16 +163,30 @@ if(ARTICULUS_ENABLE_RUNTIME_VALIDATION)
     target_compile_definitions(articulus INTERFACE ARTICULUS_ENABLE_RUNTIME_VALIDATION=1)
 endif()
 articulus_apply_release_optimization_flags(articulus INTERFACE)
+# The SIMD path is selected by the compiler flags of whoever includes the headers, so the package
+# carries the architecture its libraries were built for.
+if(ARTICULUS_ENABLE_NATIVE_ARCHITECTURE AND ARTICULUS_NATIVE_ARCHITECTURE
+    AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang|IntelLLVM|Intel|NVHPC")
+    target_compile_options(articulus INTERFACE
+        "$<INSTALL_INTERFACE:$<$<AND:$<CONFIG:Release>,$<COMPILE_LANGUAGE:CXX>>:-march=${ARTICULUS_NATIVE_ARCHITECTURE}>>")
+endif()
 target_include_directories(articulus INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 
 # Keep the header-only target public interface visible to the build graph and
 # installation machinery. Compiler-generated dependency files remain the
-# source of truth for which translation units include which headers.
+# source of truth for which translation units include which headers. Headers
+# of a backend that is not built would install without a library to link.
 file(GLOB_RECURSE _articulus_public_headers CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/include/articulus/*.hpp")
+if(NOT ARTICULUS_BUILD_CUDA)
+    list(FILTER _articulus_public_headers EXCLUDE REGEX "/cuda(/|\\.hpp$)")
+endif()
+if(NOT ARTICULUS_BUILD_VIEWER)
+    list(FILTER _articulus_public_headers EXCLUDE REGEX "/include/articulus/viz/")
+endif()
 target_sources(articulus INTERFACE
     FILE_SET articulus_public_headers
     TYPE HEADERS
@@ -176,6 +199,32 @@ target_sources(articulus INTERFACE
 # is optimized for trusted, validated inputs.
 function(articulus_enable_test_validation target)
     target_compile_definitions(${target} PRIVATE ARTICULUS_ENABLE_RUNTIME_VALIDATION=1)
+endfunction()
+
+# Links a static dependency that stays private to a helper library. The build tree links the
+# dependency's own target; the package links a copy of its archive, installed under a private name
+# so that it cannot overwrite another installation of that dependency.
+function(articulus_link_private_archive target dependency name)
+    target_link_libraries(${target} PRIVATE "$<BUILD_INTERFACE:${dependency}>")
+    if(NOT ARTICULUS_INSTALL)
+        return()
+    endif()
+    _articulus_target_is_static("${dependency}" _static)
+    if(NOT _static)
+        message(WARNING "${dependency} is not a static library, which the Articulus package "
+            "cannot carry: disabling the install rules")
+        set(ARTICULUS_INSTALL OFF PARENT_SCOPE)
+        return()
+    endif()
+    set(_archive
+        "${CMAKE_STATIC_LIBRARY_PREFIX}articulus_private_${name}${CMAKE_STATIC_LIBRARY_SUFFIX}")
+    install(FILES "$<TARGET_FILE:${dependency}>"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}" RENAME "${_archive}")
+    target_link_libraries(${target} INTERFACE
+        "$<INSTALL_INTERFACE:$<INSTALL_PREFIX>/${CMAKE_INSTALL_LIBDIR}/${_archive}>")
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(${target} INTERFACE "$<INSTALL_INTERFACE:m>")
+    endif()
 endfunction()
 
 if(ARTICULUS_SLEEF_TARGET)
@@ -203,10 +252,8 @@ if(ARTICULUS_SLEEF_TARGET)
     # SLEEF remains an implementation dependency: no SLEEF headers or types
     # are present in Articulus' public API. It is linked as a static target so
     # consumers never need to discover or link a shared SLEEF library.
-    target_link_libraries(articulus_private_simd_math PRIVATE ${ARTICULUS_SLEEF_TARGET})
+    articulus_link_private_archive(articulus_private_simd_math "${ARTICULUS_SLEEF_TARGET}" sleef)
     target_link_libraries(articulus INTERFACE articulus_private_simd_math)
-    target_link_libraries(articulus INTERFACE
-        "$<LINK_ONLY:${ARTICULUS_SLEEF_TARGET}>")
     target_compile_definitions(articulus INTERFACE ARTICULUS_USE_SLEEF=1)
 endif()
 
@@ -244,11 +291,11 @@ if(ARTICULUS_BUILD_URDF OR ARTICULUS_BUILD_PINOCCHIO_TESTS
                 "${ARTICULUS_TINYXML2_SOURCE_DIR}")
         endif()
         if(NOT _articulus_tinyxml2_embedded)
-            target_link_libraries(articulus_urdf PRIVATE ${ARTICULUS_TINYXML2_TARGET})
+            articulus_link_private_archive(articulus_urdf "${ARTICULUS_TINYXML2_TARGET}" tinyxml2)
         endif()
         target_include_directories(articulus_urdf PUBLIC
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-            $<INSTALL_INTERFACE:include>
+            $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
         )
     else()
         message(WARNING "A suitable TinyXML2 target was not found; the URDF loader will not be built")
@@ -257,17 +304,26 @@ endif()
 
 if(ARTICULUS_BUILD_VIEWER)
     if(ARTICULUS_TINYXML2_TARGET)
+        include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ArticulusEmbedFrontend.cmake")
+        set(_articulus_viewer_assets "${CMAKE_CURRENT_BINARY_DIR}/articulus_viewer_assets.cpp")
+        articulus_embed_viewer_frontend(
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/viz/frontend" "${_articulus_viewer_assets}")
         add_library(articulus_viewer STATIC
             src/viz/geometry.cpp
             src/viz/net/ws_server.cpp
-            src/viz/viewer.cpp)
+            src/viz/viewer.cpp
+            "${_articulus_viewer_assets}")
         add_library(articulus::viewer ALIAS articulus_viewer)
         target_compile_features(articulus_viewer PUBLIC cxx_std_17)
         target_link_libraries(articulus_viewer PUBLIC articulus)
-        target_link_libraries(articulus_viewer PRIVATE
-            ${ARTICULUS_TINYXML2_TARGET} Threads::Threads)
-        target_compile_definitions(articulus_viewer PRIVATE
-            ARTICULUS_VIEWER_FRONTEND_DIR="${CMAKE_CURRENT_SOURCE_DIR}/src/viz/frontend")
+        target_link_libraries(articulus_viewer PRIVATE Threads::Threads)
+        # Both archives may embed the same TinyXML2 object: a link pulls it from the first one only.
+        if(TARGET articulus_private_tinyxml2)
+            target_sources(articulus_viewer PRIVATE $<TARGET_OBJECTS:articulus_private_tinyxml2>)
+            target_include_directories(articulus_viewer PRIVATE "${ARTICULUS_TINYXML2_SOURCE_DIR}")
+        else()
+            articulus_link_private_archive(articulus_viewer "${ARTICULUS_TINYXML2_TARGET}" tinyxml2)
+        endif()
     else()
         message(WARNING
             "A suitable TinyXML2 target was not found; the optional viewer will not be built")
@@ -312,6 +368,51 @@ endif()
 
 if(ARTICULUS_BUILD_PYTHON)
     add_subdirectory(python)
+endif()
+
+if(ARTICULUS_INSTALL)
+    include(CMakePackageConfigHelpers)
+    set(_articulus_install_targets articulus)
+    if(TARGET articulus_private_simd_math)
+        set_target_properties(articulus_private_simd_math PROPERTIES
+            EXPORT_NAME private_simd_math)
+        list(APPEND _articulus_install_targets articulus_private_simd_math)
+    endif()
+    foreach(_component IN ITEMS urdf viewer cuda)
+        if(TARGET articulus_${_component})
+            set_target_properties(articulus_${_component} PROPERTIES EXPORT_NAME ${_component})
+            list(APPEND _articulus_install_targets articulus_${_component})
+        endif()
+    endforeach()
+
+    install(TARGETS ${_articulus_install_targets}
+        EXPORT articulusTargets
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        FILE_SET articulus_public_headers DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+
+    set(_articulus_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/articulus")
+    install(EXPORT articulusTargets
+        NAMESPACE articulus::
+        DESTINATION "${_articulus_package_dir}")
+
+    if(TARGET articulus_cuda)
+        set(ARTICULUS_PACKAGE_HAS_CUDA TRUE)
+    else()
+        set(ARTICULUS_PACKAGE_HAS_CUDA FALSE)
+    endif()
+    configure_package_config_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/cmake/articulusConfig.cmake.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/articulusConfig.cmake"
+        INSTALL_DESTINATION "${_articulus_package_dir}")
+    # Until 1.0 a minor version may change the API.
+    write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/articulusConfigVersion.cmake"
+        COMPATIBILITY SameMinorVersion)
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/articulusConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/articulusConfigVersion.cmake"
+        DESTINATION "${_articulus_package_dir}")
+    install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DOCDIR}")
 endif()
 
 if(ARTICULUS_BUILD_BENCHMARKS)
@@ -639,6 +740,20 @@ if(ARTICULUS_BUILD_TESTS)
             LINK_LIBRARIES articulus::cuda
             SKIP_RETURN_CODE 77
             LABELS "cuda;structural")
+    endif()
+
+    # Installs this build tree to a temporary prefix and builds a separate project against it.
+    if(ARTICULUS_INSTALL)
+        add_test(NAME articulus_install
+            COMMAND "${CMAKE_COMMAND}"
+                "-DBUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+                "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/tests/install"
+                "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}/articulus_install_test"
+                "-DCONFIG=$<CONFIG>"
+                "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+                "-DCUDA_ARCHITECTURES=${CMAKE_CUDA_ARCHITECTURES}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/install/run.cmake")
+        set_tests_properties(articulus_install PROPERTIES LABELS "install" RUN_SERIAL TRUE)
     endif()
 
     if(TARGET articulus_urdf)

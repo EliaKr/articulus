@@ -1,0 +1,149 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # A fixed baseline instead of -march=native: hosted runners differ, and it keeps the AVX2 SIMD path on.
+  ARCHITECTURE: x86-64-v3
+
+jobs:
+  docs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/check_docs.py
+
+  linux:
+    name: linux (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: gcc
+            cxx: g++
+            options: >-
+              -DARTICULUS_NATIVE_ARCHITECTURE=x86-64-v3
+              -DARTICULUS_BUILD_VIEWER=ON
+              -DARTICULUS_BUILD_EXAMPLES=ON
+              -DARTICULUS_BUILD_BENCHMARKS=ON
+          - name: clang
+            cxx: clang++
+            options: >-
+              -DARTICULUS_NATIVE_ARCHITECTURE=x86-64-v3
+              -DARTICULUS_BUILD_VIEWER=ON
+              -DARTICULUS_BUILD_EXAMPLES=ON
+              -DARTICULUS_BUILD_BENCHMARKS=ON
+          # The generic Pack path, and a package with neither the SIMD helper nor the viewer.
+          - name: portable
+            cxx: g++
+            options: >-
+              -DARTICULUS_ENABLE_NATIVE_ARCHITECTURE=OFF
+              -DARTICULUS_ENABLE_SLEEF=OFF
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Configure
+        run: >-
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+          -DARTICULUS_DEPENDENCY_MODE=FETCH
+          ${{ matrix.options }}
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel 4
+
+  pinocchio:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - name: Restore the dependency prefix
+        id: dependencies
+        uses: actions/cache@v4
+        with:
+          path: build-dependencies
+          key: pinocchio-${{ runner.os }}-${{ env.ARCHITECTURE }}-${{ hashFiles('cmake/dependencies/**', 'cmake/ArticulusOptimization.cmake', 'cmake/ArticulusPatchDependency.cmake', 'cmake/*.cmake.in') }}
+      - name: Build the dependency prefix
+        if: steps.dependencies.outputs.cache-hit != 'true'
+        run: |
+          cmake -S cmake/dependencies -B build-dependencies \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DARTICULUS_NATIVE_ARCHITECTURE=$ARCHITECTURE \
+            -DARTICULUS_DEPENDENCY_CACHE_PREFIX=$PWD/build-dependencies/prefix
+          cmake --build build-dependencies --parallel 4
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DARTICULUS_NATIVE_ARCHITECTURE=$ARCHITECTURE \
+            -DARTICULUS_DEPENDENCY_MODE=PREBUILT \
+            -DARTICULUS_BUILD_PINOCCHIO_TESTS=ON \
+            -DARTICULUS_PREBUILT_PREFIX=$PWD/build-dependencies/prefix \
+            -DARTICULUS_TINYXML2_SOURCE_DIR=$PWD/build-dependencies/external/tinyxml2/src/articulus_dep_tinyxml2 \
+            -DARTICULUS_TINYXML2_DIR=$PWD/build-dependencies/prefix/lib/cmake/tinyxml2 \
+            -DARTICULUS_PINOCCHIO_DIR=$PWD/build-dependencies/prefix/lib/pinocchio/cmake
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel 4 --label-regex pinocchio
+
+  cuda:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the CUDA toolkit and Ninja
+        run: |
+          curl -fsSLO https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb
+          sudo dpkg -i cuda-keyring_1.1-1_all.deb
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cuda-toolkit ninja-build
+          echo /usr/local/cuda/bin >> "$GITHUB_PATH"
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DARTICULUS_NATIVE_ARCHITECTURE=$ARCHITECTURE \
+            -DARTICULUS_DEPENDENCY_MODE=FETCH \
+            -DARTICULUS_BUILD_CUDA=ON \
+            -DCMAKE_CUDA_ARCHITECTURES=86
+      - name: Build
+        run: cmake --build build
+      # Hosted runners have no GPU: the CUDA tests exit 77, which CTest reports as skipped.
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel 4
+
+  python:
+    name: python (${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install PyTorch
+        run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Install Articulus
+        run: python -m pip install ".[test]" -Ccmake.define.ARTICULUS_NATIVE_ARCHITECTURE=$ARCHITECTURE
+      # From another directory, so the tests import the installed package and not python/articulus.
+      - name: Test
+        working-directory: python/tests
+        run: python -m pytest .
