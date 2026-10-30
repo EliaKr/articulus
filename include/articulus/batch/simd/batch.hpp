@@ -98,10 +98,7 @@ namespace articulus::simd
         T* tau_data() { return tau_; }
         const T* tau_data() const { return tau_; }
 
-        void set_external_forces(const T* external_forces)
-        {
-            external_forces_ = external_forces;
-        }
+        void set_external_forces(const T* external_forces) { external_forces_ = external_forces; }
 
         void clear_external_forces() { external_forces_ = nullptr; }
 

@@ -160,7 +160,8 @@ namespace articulus
 
         ARTICULUS_HD static Twist6<T> to_twist6(const Twist3<T>& tangent)
         {
-            return { { T(0), T(0), tangent.angular }, { tangent.linear.x, tangent.linear.y, T(0) } };
+            return { { T(0), T(0), tangent.angular },
+                { tangent.linear.x, tangent.linear.y, T(0) } };
         }
 
         ARTICULUS_HD static Twist3<T> from_twist6(const Twist6<T>& tangent)
@@ -192,8 +193,8 @@ namespace articulus
         ARTICULUS_HD static Twist3<T> exp_right_jacobian_transpose_action(
             const Twist3<T>& tangent, const Twist3<T>& cotangent)
         {
-            return from_twist6(
-                SE3<T>::exp_right_jacobian_transpose_action(to_twist6(tangent), to_twist6(cotangent)));
+            return from_twist6(SE3<T>::exp_right_jacobian_transpose_action(
+                to_twist6(tangent), to_twist6(cotangent)));
         }
 
         // clang-format off
@@ -287,8 +288,8 @@ namespace articulus
         ARTICULUS_HD static Twist3<T> log_jvp(
             const SE2& p, const SE2& q, const Twist3<T>& delta_p, const Twist3<T>& delta_q)
         {
-            return from_twist6(SE3<T>::log_jvp(
-                p.to_se3(), q.to_se3(), to_twist6(delta_p), to_twist6(delta_q)));
+            return from_twist6(
+                SE3<T>::log_jvp(p.to_se3(), q.to_se3(), to_twist6(delta_p), to_twist6(delta_q)));
         }
 
         // clang-format off
@@ -330,8 +331,7 @@ namespace articulus
             const T a_norm = z.a.norm();
             const Vec2<T> r1 = z.a / a_norm;
             const Vec2<T> r2 { -r1.y, r1.x };
-            const Vec2<T> delta_r1
-                = (dz.a - r1 * (r1.x * dz.a.x + r1.y * dz.a.y)) / a_norm;
+            const Vec2<T> delta_r1 = (dz.a - r1 * (r1.x * dz.a.x + r1.y * dz.a.y)) / a_norm;
             const T delta_omega = r2.x * delta_r1.x + r2.y * delta_r1.y;
 
             const T c = r1.x;

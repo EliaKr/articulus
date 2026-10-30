@@ -619,8 +619,7 @@ namespace articulus_py
                     run_native(b.mutex, release_gil, [&] {
                         simd::aba_jvp(b.model(), b.workspace, pq, pv, ptau, pdq, pdv, pdtau,
                             external_forces_data(external_forces),
-                            external_forces_data(external_force_tangents), a.data(),
-                            da.data());
+                            external_forces_data(external_force_tangents), a.data(), da.data());
                     });
                     return nb::make_tuple(a.object, da.object);
                 },
@@ -670,8 +669,7 @@ namespace articulus_py
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* ptau = input(b, tau, b.nv(), "tau");
                     const T* pa_bar = input(b, a_bar, b.nv(), "a_bar");
-                    VecOut<T> a(b, b.nv()), tau_bar(b, b.nv()), q_bar(b, b.nv()),
-                        v_bar(b, b.nv());
+                    VecOut<T> a(b, b.nv()), tau_bar(b, b.nv()), q_bar(b, b.nv()), v_bar(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
                         simd::aba_vjp(b.model(), b.workspace, pq, pv, ptau, pa_bar,
                             external_forces_data(external_forces), a.data(), tau_bar.data(),

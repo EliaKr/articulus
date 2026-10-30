@@ -190,8 +190,7 @@ namespace articulus::viz::net
                 char byte;
                 const ssize_t received = ::recv(socket, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
                 return received == 0
-                    || (received < 0 && errno != EINTR && errno != EAGAIN
-                        && errno != EWOULDBLOCK);
+                    || (received < 0 && errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK);
             }
             return false;
         }
@@ -348,8 +347,8 @@ namespace articulus::viz::net
             constexpr const char* ready_prefix = "/ready?token=";
             if (request.path.rfind(ready_prefix, 0) == 0) {
                 const std::string token = request.path.substr(std::strlen(ready_prefix));
-                const bool is_numeric = !token.empty()
-                    && token.find_first_not_of("0123456789") == std::string::npos;
+                const bool is_numeric
+                    = !token.empty() && token.find_first_not_of("0123456789") == std::string::npos;
                 if (is_numeric && mark_loaded(token)) {
                     write_http_response(
                         client_socket, 200, "OK", "ok", "text/plain; charset=utf-8");
@@ -361,7 +360,6 @@ namespace articulus::viz::net
             }
             ::close(client_socket);
         }
-
     }
 
     void HttpWsServer::serve_static(int client_socket, const std::string& path)
@@ -414,8 +412,7 @@ namespace articulus::viz::net
             scene_message = scene_message_;
         }
         if (!scene_message.empty() && scene_message.back() == '}') {
-            scene_message.insert(scene_message.size() - 1,
-                ",\"readyToken\":" + connection->token);
+            scene_message.insert(scene_message.size() - 1, ",\"readyToken\":" + connection->token);
         }
         std::string frame_message;
         {

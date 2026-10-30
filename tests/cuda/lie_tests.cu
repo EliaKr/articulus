@@ -99,17 +99,14 @@ template <class T> void test_cuda_se3_exp()
     std::vector<T> actual_pose(expected_pose.size());
     std::vector<T> actual_dtau(expected_dtau.size());
     std::vector<T> actual_xi_bar(expected_xi_bar.size());
-    articulus::cuda::detail::check(
-        cudaMemcpy(actual_pose.data(), d_pose, actual_pose.size() * sizeof(T),
-            cudaMemcpyDeviceToHost),
+    articulus::cuda::detail::check(cudaMemcpy(actual_pose.data(), d_pose,
+                                       actual_pose.size() * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA se3_exp pose D2H");
-    articulus::cuda::detail::check(
-        cudaMemcpy(actual_dtau.data(), d_dtau, actual_dtau.size() * sizeof(T),
-            cudaMemcpyDeviceToHost),
+    articulus::cuda::detail::check(cudaMemcpy(actual_dtau.data(), d_dtau,
+                                       actual_dtau.size() * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA se3_exp_jvp D2H");
-    articulus::cuda::detail::check(
-        cudaMemcpy(actual_xi_bar.data(), d_xi_bar, actual_xi_bar.size() * sizeof(T),
-            cudaMemcpyDeviceToHost),
+    articulus::cuda::detail::check(cudaMemcpy(actual_xi_bar.data(), d_xi_bar,
+                                       actual_xi_bar.size() * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA se3_exp_vjp D2H");
 
     const T tolerance = std::is_same_v<T, float> ? T(3e-5) : T(3e-12);
@@ -220,17 +217,14 @@ template <class T> void test_cuda_se3_gram_schmidt()
     std::vector<T> actual_pose(expected_pose.size());
     std::vector<T> actual_dtau(expected_dtau.size());
     std::vector<T> actual_z_bar(expected_z_bar.size());
-    articulus::cuda::detail::check(
-        cudaMemcpy(actual_pose.data(), d_pose, actual_pose.size() * sizeof(T),
-            cudaMemcpyDeviceToHost),
+    articulus::cuda::detail::check(cudaMemcpy(actual_pose.data(), d_pose,
+                                       actual_pose.size() * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA se3_gram_schmidt pose D2H");
-    articulus::cuda::detail::check(
-        cudaMemcpy(actual_dtau.data(), d_dtau, actual_dtau.size() * sizeof(T),
-            cudaMemcpyDeviceToHost),
+    articulus::cuda::detail::check(cudaMemcpy(actual_dtau.data(), d_dtau,
+                                       actual_dtau.size() * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA se3_gram_schmidt_jvp D2H");
-    articulus::cuda::detail::check(
-        cudaMemcpy(actual_z_bar.data(), d_z_bar, actual_z_bar.size() * sizeof(T),
-            cudaMemcpyDeviceToHost),
+    articulus::cuda::detail::check(cudaMemcpy(actual_z_bar.data(), d_z_bar,
+                                       actual_z_bar.size() * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA se3_gram_schmidt_vjp D2H");
 
     const T tolerance = std::is_same_v<T, float> ? T(3e-5) : T(3e-12);
@@ -311,17 +305,14 @@ template <class T> void test_cuda_so3_exp()
     std::vector<T> actual_pose(expected_pose.size());
     std::vector<T> actual_dtau(expected_dtau.size());
     std::vector<T> actual_xi_bar(expected_xi_bar.size());
-    articulus::cuda::detail::check(
-        cudaMemcpy(actual_pose.data(), d_pose, actual_pose.size() * sizeof(T),
-            cudaMemcpyDeviceToHost),
+    articulus::cuda::detail::check(cudaMemcpy(actual_pose.data(), d_pose,
+                                       actual_pose.size() * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA so3_exp pose D2H");
-    articulus::cuda::detail::check(
-        cudaMemcpy(actual_dtau.data(), d_dtau, actual_dtau.size() * sizeof(T),
-            cudaMemcpyDeviceToHost),
+    articulus::cuda::detail::check(cudaMemcpy(actual_dtau.data(), d_dtau,
+                                       actual_dtau.size() * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA so3_exp_jvp D2H");
-    articulus::cuda::detail::check(
-        cudaMemcpy(actual_xi_bar.data(), d_xi_bar, actual_xi_bar.size() * sizeof(T),
-            cudaMemcpyDeviceToHost),
+    articulus::cuda::detail::check(cudaMemcpy(actual_xi_bar.data(), d_xi_bar,
+                                       actual_xi_bar.size() * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA so3_exp_vjp D2H");
 
     const T tolerance = std::is_same_v<T, float> ? T(3e-5) : T(3e-12);
@@ -415,17 +406,14 @@ template <class T> void test_cuda_so3_gram_schmidt()
     std::vector<T> actual_pose(expected_pose.size());
     std::vector<T> actual_dtau(expected_dtau.size());
     std::vector<T> actual_z_bar(expected_z_bar.size());
-    articulus::cuda::detail::check(
-        cudaMemcpy(actual_pose.data(), d_pose, actual_pose.size() * sizeof(T),
-            cudaMemcpyDeviceToHost),
+    articulus::cuda::detail::check(cudaMemcpy(actual_pose.data(), d_pose,
+                                       actual_pose.size() * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA so3_gram_schmidt pose D2H");
-    articulus::cuda::detail::check(
-        cudaMemcpy(actual_dtau.data(), d_dtau, actual_dtau.size() * sizeof(T),
-            cudaMemcpyDeviceToHost),
+    articulus::cuda::detail::check(cudaMemcpy(actual_dtau.data(), d_dtau,
+                                       actual_dtau.size() * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA so3_gram_schmidt_jvp D2H");
-    articulus::cuda::detail::check(
-        cudaMemcpy(actual_z_bar.data(), d_z_bar, actual_z_bar.size() * sizeof(T),
-            cudaMemcpyDeviceToHost),
+    articulus::cuda::detail::check(cudaMemcpy(actual_z_bar.data(), d_z_bar,
+                                       actual_z_bar.size() * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA so3_gram_schmidt_vjp D2H");
 
     const T tolerance = std::is_same_v<T, float> ? T(3e-5) : T(3e-12);
@@ -505,17 +493,14 @@ template <class T> void test_cuda_se2_exp()
     std::vector<T> actual_pose(expected_pose.size());
     std::vector<T> actual_dtau(expected_dtau.size());
     std::vector<T> actual_xi_bar(expected_xi_bar.size());
-    articulus::cuda::detail::check(
-        cudaMemcpy(actual_pose.data(), d_pose, actual_pose.size() * sizeof(T),
-            cudaMemcpyDeviceToHost),
+    articulus::cuda::detail::check(cudaMemcpy(actual_pose.data(), d_pose,
+                                       actual_pose.size() * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA se2_exp pose D2H");
-    articulus::cuda::detail::check(
-        cudaMemcpy(actual_dtau.data(), d_dtau, actual_dtau.size() * sizeof(T),
-            cudaMemcpyDeviceToHost),
+    articulus::cuda::detail::check(cudaMemcpy(actual_dtau.data(), d_dtau,
+                                       actual_dtau.size() * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA se2_exp_jvp D2H");
-    articulus::cuda::detail::check(
-        cudaMemcpy(actual_xi_bar.data(), d_xi_bar, actual_xi_bar.size() * sizeof(T),
-            cudaMemcpyDeviceToHost),
+    articulus::cuda::detail::check(cudaMemcpy(actual_xi_bar.data(), d_xi_bar,
+                                       actual_xi_bar.size() * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA se2_exp_vjp D2H");
 
     const T tolerance = std::is_same_v<T, float> ? T(3e-5) : T(3e-12);
@@ -602,17 +587,14 @@ template <class T> void test_cuda_se2_gram_schmidt()
     std::vector<T> actual_pose(expected_pose.size());
     std::vector<T> actual_dtau(expected_dtau.size());
     std::vector<T> actual_z_bar(expected_z_bar.size());
-    articulus::cuda::detail::check(
-        cudaMemcpy(actual_pose.data(), d_pose, actual_pose.size() * sizeof(T),
-            cudaMemcpyDeviceToHost),
+    articulus::cuda::detail::check(cudaMemcpy(actual_pose.data(), d_pose,
+                                       actual_pose.size() * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA se2_gram_schmidt pose D2H");
-    articulus::cuda::detail::check(
-        cudaMemcpy(actual_dtau.data(), d_dtau, actual_dtau.size() * sizeof(T),
-            cudaMemcpyDeviceToHost),
+    articulus::cuda::detail::check(cudaMemcpy(actual_dtau.data(), d_dtau,
+                                       actual_dtau.size() * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA se2_gram_schmidt_jvp D2H");
-    articulus::cuda::detail::check(
-        cudaMemcpy(actual_z_bar.data(), d_z_bar, actual_z_bar.size() * sizeof(T),
-            cudaMemcpyDeviceToHost),
+    articulus::cuda::detail::check(cudaMemcpy(actual_z_bar.data(), d_z_bar,
+                                       actual_z_bar.size() * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA se2_gram_schmidt_vjp D2H");
 
     const T tolerance = std::is_same_v<T, float> ? T(3e-5) : T(3e-12);

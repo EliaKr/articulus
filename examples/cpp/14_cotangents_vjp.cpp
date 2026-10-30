@@ -79,8 +79,8 @@ int main(int argc, char** argv)
             a_bar[i] = aba_a[i] - a_target[i]; // dL/da
         }
         Vec a_out(nv), tau_bar(nv), q_bar(nv), v_bar(nv);
-        aba_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(), a_bar.data(),
-            a_out.data(), tau_bar.data(), q_bar.data(), v_bar.data());
+        aba_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(), a_bar.data(), a_out.data(),
+            tau_bar.data(), q_bar.data(), v_bar.data());
 
         Vec grad_tau_fd(nv), grad_v_fd(nv), grad_q_fd(nv);
         for (int i = 0; i < nv; ++i) {

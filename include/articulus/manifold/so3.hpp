@@ -467,7 +467,10 @@ namespace articulus
         // clang-format off
         /** @brief JVP of `inverse`: @f$\delta y=-\mathrm{Ad}_R\delta\tau@f$. */
         // clang-format on
-        ARTICULUS_HD Vec3<T> inverse_jvp(const Vec3<T>& delta_tau) const { return -adjoint(delta_tau); }
+        ARTICULUS_HD Vec3<T> inverse_jvp(const Vec3<T>& delta_tau) const
+        {
+            return -adjoint(delta_tau);
+        }
 
         // clang-format off
         /** @brief VJP of `inverse`: @f$\bar\tau=-\mathrm{Ad}_R^{\mathsf T}\bar y@f$. */
@@ -505,7 +508,10 @@ namespace articulus
          * overload of `log()` above: `log(p) == log(p, identity)`).
          */
         // clang-format on
-        ARTICULUS_HD static Vec3<T> log(const SO3& p, const SO3& q) { return (q.inverse() * p).log(); }
+        ARTICULUS_HD static Vec3<T> log(const SO3& p, const SO3& q)
+        {
+            return (q.inverse() * p).log();
+        }
 
         // clang-format off
         /**
@@ -568,8 +574,8 @@ namespace articulus
             const Vec3<T> r3 = r1.cross(r2);
 
             const Vec3<T> delta_r1 = (dz.a - r1 * r1.dot(dz.a)) / a_norm;
-            const Vec3<T> delta_c = (dz.b - r1 * r1.dot(dz.b)) - delta_r1 * r1.dot(z.b)
-                - r1 * z.b.dot(delta_r1);
+            const Vec3<T> delta_c
+                = (dz.b - r1 * r1.dot(dz.b)) - delta_r1 * r1.dot(z.b) - r1 * z.b.dot(delta_r1);
             const Vec3<T> delta_r2 = (delta_c - r2 * r2.dot(delta_c)) / c_norm;
             const Vec3<T> delta_r3 = delta_r1.cross(r2) + r1.cross(delta_r2);
 

@@ -113,8 +113,8 @@ namespace articulus
             const SpatialForce<T>* external_forces, T* a, T* tau_bar, T* q_bar, T* v_bar)
         {
             if (model.nmimic > 0) {
-                aba_vjp_mimic_unchecked(model, workspace, vjp, q, v, tau, a_bar, external_forces,
-                    a, tau_bar, q_bar, v_bar);
+                aba_vjp_mimic_unchecked(model, workspace, vjp, q, v, tau, a_bar, external_forces, a,
+                    tau_bar, q_bar, v_bar);
                 return;
             }
 
@@ -263,8 +263,7 @@ namespace articulus
     // clang-format on
     template <class T>
     void aba_vjp(const ModelView<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp,
-        const T* q, const T* v, const T* tau, const T* a_bar, T* a, T* tau_bar, T* q_bar,
-        T* v_bar)
+        const T* q, const T* v, const T* tau, const T* a_bar, T* a, T* tau_bar, T* q_bar, T* v_bar)
     {
         aba_vjp(model, workspace, vjp, q, v, tau, a_bar,
             static_cast<const SpatialForce<T>*>(nullptr), a, tau_bar, q_bar, v_bar);

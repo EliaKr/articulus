@@ -87,13 +87,13 @@ namespace articulus_test::pinocchio_lie
         using T = double;
         std::mt19937 rng(7);
         std::uniform_real_distribution<T> uniform(-1.0, 1.0);
-        const auto random_vec3 = [&]() {
-            return articulus::Vec3<T> { uniform(rng), uniform(rng), uniform(rng) };
-        };
+        const auto random_vec3
+            = [&]() { return articulus::Vec3<T> { uniform(rng), uniform(rng), uniform(rng) }; };
 
         // A few fixed angles (including near-zero and near-pi) plus random ones, each with a
         // random translation part and a random perturbation direction.
-        std::vector<T> angles { 0.0, 1e-7, 1e-4, 0.8, -2.4, articulus::math::constants<T>::pi - 1e-2 };
+        std::vector<T> angles { 0.0, 1e-7, 1e-4, 0.8, -2.4,
+            articulus::math::constants<T>::pi - 1e-2 };
         for (int i = 0; i < 20; ++i) {
             angles.push_back(uniform(rng) * articulus::math::constants<T>::pi);
         }
@@ -104,8 +104,7 @@ namespace articulus_test::pinocchio_lie
             const articulus::Twist6<T> direction { random_vec3(), random_vec3() };
 
             // Against Pinocchio's Jexp6 (right Jacobian of exp6, (linear, angular) tangent order).
-            const pinocchio::Motion nu(
-                to_eigen(tangent.linear), to_eigen(tangent.angular));
+            const pinocchio::Motion nu(to_eigen(tangent.linear), to_eigen(tangent.angular));
             const Eigen::Matrix<T, 6, 6> jacobian = pinocchio::Jexp6(nu);
             Eigen::Matrix<T, 6, 1> direction_pin;
             direction_pin << to_eigen(direction.linear), to_eigen(direction.angular);
@@ -166,13 +165,13 @@ namespace articulus_test::pinocchio_lie
         using T = double;
         std::mt19937 rng(11);
         std::uniform_real_distribution<T> uniform(-1.0, 1.0);
-        const auto random_vec3 = [&]() {
-            return articulus::Vec3<T> { uniform(rng), uniform(rng), uniform(rng) };
-        };
+        const auto random_vec3
+            = [&]() { return articulus::Vec3<T> { uniform(rng), uniform(rng), uniform(rng) }; };
 
         for (int i = 0; i < 20; ++i) {
             const articulus::SE3<T> pose {
-                articulus::SO3<T>::exp(random_vec3() * (uniform(rng) * articulus::math::constants<T>::pi)),
+                articulus::SO3<T>::exp(
+                    random_vec3() * (uniform(rng) * articulus::math::constants<T>::pi)),
                 random_vec3(),
             };
             const pinocchio::SE3 pin_pose(
@@ -197,7 +196,8 @@ namespace articulus_test::pinocchio_lie
 
             // Adjoint-transpose consistency: <ybar, Ad v> == <Ad^T ybar, v>.
             const articulus::Twist6<T> cotangent { random_vec3(), random_vec3() };
-            const T lhs = cotangent.angular.dot(actual.angular) + cotangent.linear.dot(actual.linear);
+            const T lhs
+                = cotangent.angular.dot(actual.angular) + cotangent.linear.dot(actual.linear);
             const articulus::Twist6<T> transposed = pose.adjoint_transpose(cotangent);
             const T rhs
                 = transposed.angular.dot(twist.angular) + transposed.linear.dot(twist.linear);
@@ -210,9 +210,8 @@ namespace articulus_test::pinocchio_lie
         using T = double;
         std::mt19937 rng(13);
         std::uniform_real_distribution<T> uniform(-1.0, 1.0);
-        const auto random_vec3 = [&]() {
-            return articulus::Vec3<T> { uniform(rng), uniform(rng), uniform(rng) };
-        };
+        const auto random_vec3
+            = [&]() { return articulus::Vec3<T> { uniform(rng), uniform(rng), uniform(rng) }; };
 
         std::vector<T> angles { 1e-7, 1e-4, 0.8, -2.4, articulus::math::constants<T>::pi - 1e-2 };
         for (int i = 0; i < 20; ++i) {
@@ -251,8 +250,8 @@ namespace articulus_test::pinocchio_lie
             // Against a finite difference of log itself.
             constexpr T eps = 1e-6;
             const articulus::Twist6<T> base = pose.log();
-            const articulus::SE3<T> perturbed
-                = pose * articulus::SE3<T>::exp({ direction.angular * eps, direction.linear * eps });
+            const articulus::SE3<T> perturbed = pose
+                * articulus::SE3<T>::exp({ direction.angular * eps, direction.linear * eps });
             const articulus::Twist6<T> perturbed_log = perturbed.log();
             expect_near(actual.angular.x, (perturbed_log.angular.x - base.angular.x) / eps, 2e-4,
                 "SE(3) log right-Jacobian angular part differs from finite difference");
@@ -271,7 +270,8 @@ namespace articulus_test::pinocchio_lie
             const articulus::Twist6<T> cotangent { random_vec3(), random_vec3() };
             const T lhs
                 = cotangent.angular.dot(actual.angular) + cotangent.linear.dot(actual.linear);
-            const articulus::Twist6<T> transposed = pose.log_right_jacobian_transpose_action(cotangent);
+            const articulus::Twist6<T> transposed
+                = pose.log_right_jacobian_transpose_action(cotangent);
             const T rhs = transposed.angular.dot(direction.angular)
                 + transposed.linear.dot(direction.linear);
             expect_near(lhs, rhs, 1e-8, "SE(3) log right-Jacobian transpose is not the adjoint");
@@ -288,12 +288,10 @@ namespace articulus_test::pinocchio_lie
         using T = double;
         std::mt19937 rng(17);
         std::uniform_real_distribution<T> uniform(-1.0, 1.0);
-        const auto random_vec3 = [&]() {
-            return articulus::Vec3<T> { uniform(rng), uniform(rng), uniform(rng) };
-        };
-        const auto random_twist = [&]() {
-            return articulus::Twist6<T> { random_vec3(), random_vec3() };
-        };
+        const auto random_vec3
+            = [&]() { return articulus::Vec3<T> { uniform(rng), uniform(rng), uniform(rng) }; };
+        const auto random_twist
+            = [&]() { return articulus::Twist6<T> { random_vec3(), random_vec3() }; };
         const auto random_pose = [&]() {
             return articulus::SE3<T> {
                 articulus::SO3<T>::exp(random_vec3() * (uniform(rng) * 3.0)),
@@ -311,10 +309,10 @@ namespace articulus_test::pinocchio_lie
             // compose
             {
                 const articulus::SE3<T> c = a * b;
-                const articulus::SE3<T> a2 = a * articulus::SE3<T>::exp(
-                    { delta_a.angular * eps, delta_a.linear * eps });
-                const articulus::SE3<T> b2 = b * articulus::SE3<T>::exp(
-                    { delta_b.angular * eps, delta_b.linear * eps });
+                const articulus::SE3<T> a2
+                    = a * articulus::SE3<T>::exp({ delta_a.angular * eps, delta_a.linear * eps });
+                const articulus::SE3<T> b2
+                    = b * articulus::SE3<T>::exp({ delta_b.angular * eps, delta_b.linear * eps });
                 const articulus::Twist6<T> finite_difference = (c.inverse() * (a2 * b2)).log();
                 const articulus::Twist6<T> actual
                     = articulus::SE3<T>::compose_jvp(b, delta_a, delta_b);
@@ -335,8 +333,8 @@ namespace articulus_test::pinocchio_lie
             // inverse
             {
                 const articulus::SE3<T> y = a.inverse();
-                const articulus::SE3<T> a2 = a * articulus::SE3<T>::exp(
-                    { delta_a.angular * eps, delta_a.linear * eps });
+                const articulus::SE3<T> a2
+                    = a * articulus::SE3<T>::exp({ delta_a.angular * eps, delta_a.linear * eps });
                 const articulus::Twist6<T> finite_difference = (y.inverse() * a2.inverse()).log();
                 const articulus::Twist6<T> actual = a.inverse_jvp(delta_a);
                 expect_near(actual.angular.x, finite_difference.angular.x / eps, 2e-4,
@@ -358,30 +356,33 @@ namespace articulus_test::pinocchio_lie
                 const articulus::Vec3<T> point = random_vec3();
                 const articulus::Vec3<T> delta_point = random_vec3();
                 const articulus::Vec3<T> y = a.act(point);
-                const articulus::SE3<T> a2 = a * articulus::SE3<T>::exp(
-                    { delta_a.angular * eps, delta_a.linear * eps });
+                const articulus::SE3<T> a2
+                    = a * articulus::SE3<T>::exp({ delta_a.angular * eps, delta_a.linear * eps });
                 const articulus::Vec3<T> y2 = a2.act(point + delta_point * eps);
                 const articulus::Vec3<T> finite_difference = (y2 - y) / eps;
                 const articulus::Vec3<T> actual = a.act_jvp(point, delta_a, delta_point);
-                expect_near(actual.x, finite_difference.x, 2e-4, "act JVP differs from finite difference");
-                expect_near(actual.y, finite_difference.y, 2e-4, "act JVP differs from finite difference");
-                expect_near(actual.z, finite_difference.z, 2e-4, "act JVP differs from finite difference");
+                expect_near(
+                    actual.x, finite_difference.x, 2e-4, "act JVP differs from finite difference");
+                expect_near(
+                    actual.y, finite_difference.y, 2e-4, "act JVP differs from finite difference");
+                expect_near(
+                    actual.z, finite_difference.z, 2e-4, "act JVP differs from finite difference");
 
                 const articulus::Vec3<T> y_bar = random_vec3();
                 const T lhs = y_bar.dot(actual);
                 const auto [tau_bar, point_bar] = a.act_vjp(point, y_bar);
-                const T rhs = tau_bar.angular.dot(delta_a.angular) + tau_bar.linear.dot(delta_a.linear)
-                    + point_bar.dot(delta_point);
+                const T rhs = tau_bar.angular.dot(delta_a.angular)
+                    + tau_bar.linear.dot(delta_a.linear) + point_bar.dot(delta_point);
                 expect_near(lhs, rhs, 1e-9, "act VJP is not the adjoint of act JVP");
             }
 
             // log (two-pose overload)
             {
                 const articulus::Twist6<T> r = articulus::SE3<T>::log(a, b);
-                const articulus::SE3<T> a2 = a * articulus::SE3<T>::exp(
-                    { delta_a.angular * eps, delta_a.linear * eps });
-                const articulus::SE3<T> b2 = b * articulus::SE3<T>::exp(
-                    { delta_b.angular * eps, delta_b.linear * eps });
+                const articulus::SE3<T> a2
+                    = a * articulus::SE3<T>::exp({ delta_a.angular * eps, delta_a.linear * eps });
+                const articulus::SE3<T> b2
+                    = b * articulus::SE3<T>::exp({ delta_b.angular * eps, delta_b.linear * eps });
                 const articulus::Twist6<T> r2 = articulus::SE3<T>::log(a2, b2);
                 const articulus::Twist6<T> actual
                     = articulus::SE3<T>::log_jvp(a, b, delta_a, delta_b);
@@ -409,9 +410,8 @@ namespace articulus_test::pinocchio_lie
         using T = double;
         std::mt19937 rng(23);
         std::uniform_real_distribution<T> uniform(-1.0, 1.0);
-        const auto random_vec3 = [&]() {
-            return articulus::Vec3<T> { uniform(rng), uniform(rng), uniform(rng) };
-        };
+        const auto random_vec3
+            = [&]() { return articulus::Vec3<T> { uniform(rng), uniform(rng), uniform(rng) }; };
         constexpr T eps = 1e-6;
 
         for (int i = 0; i < 30; ++i) {
@@ -430,9 +430,11 @@ namespace articulus_test::pinocchio_lie
                 }
             }
             expect_near(R.determinant(), 1.0, 1e-12, "from_gram_schmidt's rotation is not proper");
-            expect_near(pose.translation.x, z.t.x, 1e-15, "from_gram_schmidt's translation differs from t");
+            expect_near(
+                pose.translation.x, z.t.x, 1e-15, "from_gram_schmidt's translation differs from t");
 
-            const articulus::GramSchmidtTangent<T> dz { random_vec3(), random_vec3(), random_vec3() };
+            const articulus::GramSchmidtTangent<T> dz { random_vec3(), random_vec3(),
+                random_vec3() };
             const articulus::Twist6<T> actual = articulus::SE3<T>::from_gram_schmidt_jvp(z, dz);
 
             const articulus::GramSchmidtTangent<T> z2 {
@@ -461,8 +463,8 @@ namespace articulus_test::pinocchio_lie
             const articulus::GramSchmidtTangent<T> z_bar
                 = articulus::SE3<T>::from_gram_schmidt_vjp(z, cotangent);
             const T rhs = z_bar.a.dot(dz.a) + z_bar.b.dot(dz.b) + z_bar.t.dot(dz.t);
-            expect_near(
-                lhs, rhs, 1e-8, "from_gram_schmidt_vjp is not the adjoint of from_gram_schmidt_jvp");
+            expect_near(lhs, rhs, 1e-8,
+                "from_gram_schmidt_vjp is not the adjoint of from_gram_schmidt_jvp");
         }
     }
 
@@ -476,9 +478,8 @@ namespace articulus_test::pinocchio_lie
         using T = double;
         std::mt19937 rng(29);
         std::uniform_real_distribution<T> uniform(-1.0, 1.0);
-        const auto random_vec3 = [&]() {
-            return articulus::Vec3<T> { uniform(rng), uniform(rng), uniform(rng) };
-        };
+        const auto random_vec3
+            = [&]() { return articulus::Vec3<T> { uniform(rng), uniform(rng), uniform(rng) }; };
         constexpr T eps = 1e-6;
 
         std::vector<T> angles { 1e-7, 1e-4, 0.8, -2.4, articulus::math::constants<T>::pi - 1e-2 };
@@ -497,9 +498,12 @@ namespace articulus_test::pinocchio_lie
             const Eigen::Matrix<T, 3, 1> expected = jacobian * to_eigen(direction);
             const articulus::Vec3<T> actual
                 = articulus::SO3<T>::exp_right_jacobian_action(phi, direction);
-            expect_near(actual.x, expected[0], 1e-9, "SO(3) exp right-Jacobian differs from Pinocchio");
-            expect_near(actual.y, expected[1], 1e-9, "SO(3) exp right-Jacobian differs from Pinocchio");
-            expect_near(actual.z, expected[2], 1e-9, "SO(3) exp right-Jacobian differs from Pinocchio");
+            expect_near(
+                actual.x, expected[0], 1e-9, "SO(3) exp right-Jacobian differs from Pinocchio");
+            expect_near(
+                actual.y, expected[1], 1e-9, "SO(3) exp right-Jacobian differs from Pinocchio");
+            expect_near(
+                actual.z, expected[2], 1e-9, "SO(3) exp right-Jacobian differs from Pinocchio");
 
             const articulus::SO3<T> perturbed = articulus::SO3<T>::exp(phi + direction * eps);
             const articulus::Vec3<T> finite_difference = (rotation.inverse() * perturbed).log();
@@ -521,9 +525,12 @@ namespace articulus_test::pinocchio_lie
             pinocchio::Jlog3(to_eigen(rotation.matrix()), log_jacobian);
             const Eigen::Matrix<T, 3, 1> expected_log = log_jacobian * to_eigen(direction);
             const articulus::Vec3<T> actual_log = rotation.log_right_jacobian_action(direction);
-            expect_near(actual_log.x, expected_log[0], 1e-8, "SO(3) log right-Jacobian differs from Pinocchio");
-            expect_near(actual_log.y, expected_log[1], 1e-8, "SO(3) log right-Jacobian differs from Pinocchio");
-            expect_near(actual_log.z, expected_log[2], 1e-8, "SO(3) log right-Jacobian differs from Pinocchio");
+            expect_near(actual_log.x, expected_log[0], 1e-8,
+                "SO(3) log right-Jacobian differs from Pinocchio");
+            expect_near(actual_log.y, expected_log[1], 1e-8,
+                "SO(3) log right-Jacobian differs from Pinocchio");
+            expect_near(actual_log.z, expected_log[2], 1e-8,
+                "SO(3) log right-Jacobian differs from Pinocchio");
 
             const articulus::Vec3<T> base_log = rotation.log();
             const articulus::SO3<T> perturbed_rotation
@@ -544,8 +551,10 @@ namespace articulus_test::pinocchio_lie
         }
 
         for (int i = 0; i < 30; ++i) {
-            const articulus::SO3<T> a = articulus::SO3<T>::exp(random_vec3() * (uniform(rng) * 3.0));
-            const articulus::SO3<T> b = articulus::SO3<T>::exp(random_vec3() * (uniform(rng) * 3.0));
+            const articulus::SO3<T> a
+                = articulus::SO3<T>::exp(random_vec3() * (uniform(rng) * 3.0));
+            const articulus::SO3<T> b
+                = articulus::SO3<T>::exp(random_vec3() * (uniform(rng) * 3.0));
             const articulus::Vec3<T> delta_a = random_vec3();
             const articulus::Vec3<T> delta_b = random_vec3();
 
@@ -566,8 +575,10 @@ namespace articulus_test::pinocchio_lie
                 const articulus::SO3<T> a2 = a * articulus::SO3<T>::exp(delta_a * eps);
                 const articulus::SO3<T> b2 = b * articulus::SO3<T>::exp(delta_b * eps);
                 const articulus::Vec3<T> finite_difference = (c.inverse() * (a2 * b2)).log();
-                const articulus::Vec3<T> actual = articulus::SO3<T>::compose_jvp(b, delta_a, delta_b);
-                expect_near(actual.x, finite_difference.x / eps, 2e-4, "SO(3) compose JVP differs from finite difference");
+                const articulus::Vec3<T> actual
+                    = articulus::SO3<T>::compose_jvp(b, delta_a, delta_b);
+                expect_near(actual.x, finite_difference.x / eps, 2e-4,
+                    "SO(3) compose JVP differs from finite difference");
 
                 const articulus::Vec3<T> cotangent = random_vec3();
                 const T lhs = cotangent.dot(actual);
@@ -582,7 +593,8 @@ namespace articulus_test::pinocchio_lie
                 const articulus::SO3<T> a2 = a * articulus::SO3<T>::exp(delta_a * eps);
                 const articulus::Vec3<T> finite_difference = (y.inverse() * a2.inverse()).log();
                 const articulus::Vec3<T> actual = a.inverse_jvp(delta_a);
-                expect_near(actual.x, finite_difference.x / eps, 2e-4, "SO(3) inverse JVP differs from finite difference");
+                expect_near(actual.x, finite_difference.x / eps, 2e-4,
+                    "SO(3) inverse JVP differs from finite difference");
 
                 const articulus::Vec3<T> cotangent = random_vec3();
                 const T lhs = cotangent.dot(actual);
@@ -600,9 +612,12 @@ namespace articulus_test::pinocchio_lie
                 const articulus::Vec3<T> y2 = a2.act(point + delta_point * eps);
                 const articulus::Vec3<T> finite_difference = (y2 - y) / eps;
                 const articulus::Vec3<T> actual = a.act_jvp(point, delta_a, delta_point);
-                expect_near(actual.x, finite_difference.x, 2e-4, "SO(3) act JVP differs from finite difference");
-                expect_near(actual.y, finite_difference.y, 2e-4, "SO(3) act JVP differs from finite difference");
-                expect_near(actual.z, finite_difference.z, 2e-4, "SO(3) act JVP differs from finite difference");
+                expect_near(actual.x, finite_difference.x, 2e-4,
+                    "SO(3) act JVP differs from finite difference");
+                expect_near(actual.y, finite_difference.y, 2e-4,
+                    "SO(3) act JVP differs from finite difference");
+                expect_near(actual.z, finite_difference.z, 2e-4,
+                    "SO(3) act JVP differs from finite difference");
 
                 const articulus::Vec3<T> y_bar = random_vec3();
                 const T lhs = y_bar.dot(actual);
@@ -617,8 +632,10 @@ namespace articulus_test::pinocchio_lie
                 const articulus::SO3<T> a2 = a * articulus::SO3<T>::exp(delta_a * eps);
                 const articulus::SO3<T> b2 = b * articulus::SO3<T>::exp(delta_b * eps);
                 const articulus::Vec3<T> r2 = articulus::SO3<T>::log(a2, b2);
-                const articulus::Vec3<T> actual = articulus::SO3<T>::log_jvp(a, b, delta_a, delta_b);
-                expect_near(actual.x, (r2.x - r.x) / eps, 2e-4, "SO(3) log JVP differs from finite difference");
+                const articulus::Vec3<T> actual
+                    = articulus::SO3<T>::log_jvp(a, b, delta_a, delta_b);
+                expect_near(actual.x, (r2.x - r.x) / eps, 2e-4,
+                    "SO(3) log JVP differs from finite difference");
 
                 const articulus::Vec3<T> cotangent = random_vec3();
                 const T lhs = cotangent.dot(actual);
@@ -644,10 +661,10 @@ namespace articulus_test::pinocchio_lie
         using T = double;
         std::mt19937 rng(31);
         std::uniform_real_distribution<T> uniform(-1.0, 1.0);
-        const auto random_vec2 = [&]() { return articulus::Vec2<T> { uniform(rng), uniform(rng) }; };
-        const auto random_twist3 = [&]() {
-            return articulus::Twist3<T> { uniform(rng) * 3.0, random_vec2() };
-        };
+        const auto random_vec2
+            = [&]() { return articulus::Vec2<T> { uniform(rng), uniform(rng) }; };
+        const auto random_twist3
+            = [&]() { return articulus::Twist3<T> { uniform(rng) * 3.0, random_vec2() }; };
         const auto random_pose = [&]() { return articulus::SE2<T>::exp(random_twist3()); };
         constexpr T eps = 1e-6;
 
@@ -695,9 +712,12 @@ namespace articulus_test::pinocchio_lie
                 const articulus::Vec2<T> point = random_vec2();
                 const articulus::Vec2<T> act_direct = a.act(point);
                 const articulus::Vec3<T> act_embedded = a.to_se3().act({ point.x, point.y, T(0) });
-                expect_near(act_direct.x, act_embedded.x, 1e-11, "SE(2) act differs from its SE(3) embedding");
-                expect_near(act_direct.y, act_embedded.y, 1e-11, "SE(2) act differs from its SE(3) embedding");
-                expect_near(act_embedded.z, 0.0, 1e-11, "SE(2)-embedded point action has nonzero z");
+                expect_near(act_direct.x, act_embedded.x, 1e-11,
+                    "SE(2) act differs from its SE(3) embedding");
+                expect_near(act_direct.y, act_embedded.y, 1e-11,
+                    "SE(2) act differs from its SE(3) embedding");
+                expect_near(
+                    act_embedded.z, 0.0, 1e-11, "SE(2)-embedded point action has nonzero z");
             }
 
             const articulus::Twist3<T> delta_a = random_twist3();
@@ -710,8 +730,8 @@ namespace articulus_test::pinocchio_lie
                 const articulus::Twist3<T> actual
                     = articulus::SE2<T>::exp_right_jacobian_action(tangent, direction);
                 const articulus::SE2<T> base = articulus::SE2<T>::exp(tangent);
-                const articulus::SE2<T> perturbed = articulus::SE2<T>::exp(
-                    { tangent.angular + direction.angular * eps,
+                const articulus::SE2<T> perturbed
+                    = articulus::SE2<T>::exp({ tangent.angular + direction.angular * eps,
                         { tangent.linear.x + direction.linear.x * eps,
                             tangent.linear.y + direction.linear.y * eps } });
                 const articulus::Twist3<T> finite_difference = (base.inverse() * perturbed).log();
@@ -725,26 +745,32 @@ namespace articulus_test::pinocchio_lie
                 const articulus::Twist3<T> cotangent = random_twist3();
                 const articulus::Twist3<T> transposed
                     = articulus::SE2<T>::exp_right_jacobian_transpose_action(tangent, cotangent);
-                const T lhs = cotangent.angular * actual.angular + dot2(cotangent.linear, actual.linear);
-                const T rhs
-                    = transposed.angular * direction.angular + dot2(transposed.linear, direction.linear);
-                expect_near(lhs, rhs, 1e-8, "SE(2) exp right-Jacobian transpose is not the adjoint");
+                const T lhs
+                    = cotangent.angular * actual.angular + dot2(cotangent.linear, actual.linear);
+                const T rhs = transposed.angular * direction.angular
+                    + dot2(transposed.linear, direction.linear);
+                expect_near(
+                    lhs, rhs, 1e-8, "SE(2) exp right-Jacobian transpose is not the adjoint");
             }
 
             // compose
             {
                 const articulus::SE2<T> c = a * b;
-                const articulus::SE2<T> a2 = a * articulus::SE2<T>::exp(
-                    { delta_a.angular * eps, { delta_a.linear.x * eps, delta_a.linear.y * eps } });
-                const articulus::SE2<T> b2 = b * articulus::SE2<T>::exp(
-                    { delta_b.angular * eps, { delta_b.linear.x * eps, delta_b.linear.y * eps } });
+                const articulus::SE2<T> a2 = a
+                    * articulus::SE2<T>::exp({ delta_a.angular * eps,
+                        { delta_a.linear.x * eps, delta_a.linear.y * eps } });
+                const articulus::SE2<T> b2 = b
+                    * articulus::SE2<T>::exp({ delta_b.angular * eps,
+                        { delta_b.linear.x * eps, delta_b.linear.y * eps } });
                 const articulus::Twist3<T> finite_difference = (c.inverse() * (a2 * b2)).log();
-                const articulus::Twist3<T> actual = articulus::SE2<T>::compose_jvp(b, delta_a, delta_b);
+                const articulus::Twist3<T> actual
+                    = articulus::SE2<T>::compose_jvp(b, delta_a, delta_b);
                 expect_near(actual.angular, finite_difference.angular / eps, 2e-4,
                     "SE(2) compose JVP differs from finite difference");
 
                 const articulus::Twist3<T> cotangent = random_twist3();
-                const T lhs = cotangent.angular * actual.angular + dot2(cotangent.linear, actual.linear);
+                const T lhs
+                    = cotangent.angular * actual.angular + dot2(cotangent.linear, actual.linear);
                 const auto [a_bar, b_bar] = articulus::SE2<T>::compose_vjp(b, cotangent);
                 const T rhs = a_bar.angular * delta_a.angular + dot2(a_bar.linear, delta_a.linear)
                     + b_bar.angular * delta_b.angular + dot2(b_bar.linear, delta_b.linear);
@@ -754,17 +780,21 @@ namespace articulus_test::pinocchio_lie
             // log (two-pose overload)
             {
                 const articulus::Twist3<T> r = articulus::SE2<T>::log(a, b);
-                const articulus::SE2<T> a2 = a * articulus::SE2<T>::exp(
-                    { delta_a.angular * eps, { delta_a.linear.x * eps, delta_a.linear.y * eps } });
-                const articulus::SE2<T> b2 = b * articulus::SE2<T>::exp(
-                    { delta_b.angular * eps, { delta_b.linear.x * eps, delta_b.linear.y * eps } });
+                const articulus::SE2<T> a2 = a
+                    * articulus::SE2<T>::exp({ delta_a.angular * eps,
+                        { delta_a.linear.x * eps, delta_a.linear.y * eps } });
+                const articulus::SE2<T> b2 = b
+                    * articulus::SE2<T>::exp({ delta_b.angular * eps,
+                        { delta_b.linear.x * eps, delta_b.linear.y * eps } });
                 const articulus::Twist3<T> r2 = articulus::SE2<T>::log(a2, b2);
-                const articulus::Twist3<T> actual = articulus::SE2<T>::log_jvp(a, b, delta_a, delta_b);
+                const articulus::Twist3<T> actual
+                    = articulus::SE2<T>::log_jvp(a, b, delta_a, delta_b);
                 expect_near(actual.angular, (r2.angular - r.angular) / eps, 2e-4,
                     "SE(2) log JVP differs from finite difference");
 
                 const articulus::Twist3<T> cotangent = random_twist3();
-                const T lhs = cotangent.angular * actual.angular + dot2(cotangent.linear, actual.linear);
+                const T lhs
+                    = cotangent.angular * actual.angular + dot2(cotangent.linear, actual.linear);
                 const auto [a_bar, b_bar] = articulus::SE2<T>::log_vjp(a, b, cotangent);
                 const T rhs = a_bar.angular * delta_a.angular + dot2(a_bar.linear, delta_a.linear)
                     + b_bar.angular * delta_b.angular + dot2(b_bar.linear, delta_b.linear);
@@ -778,9 +808,8 @@ namespace articulus_test::pinocchio_lie
         using T = double;
         std::mt19937 rng(37);
         std::uniform_real_distribution<T> uniform(-1.0, 1.0);
-        const auto random_vec3 = [&]() {
-            return articulus::Vec3<T> { uniform(rng), uniform(rng), uniform(rng) };
-        };
+        const auto random_vec3
+            = [&]() { return articulus::Vec3<T> { uniform(rng), uniform(rng), uniform(rng) }; };
         constexpr T eps = 1e-6;
 
         for (int i = 0; i < 30; ++i) {
@@ -797,13 +826,14 @@ namespace articulus_test::pinocchio_lie
                         "SO(3) from_gram_schmidt's rotation is not orthonormal");
                 }
             }
-            expect_near(R.determinant(), 1.0, 1e-12, "SO(3) from_gram_schmidt's rotation is not proper");
+            expect_near(
+                R.determinant(), 1.0, 1e-12, "SO(3) from_gram_schmidt's rotation is not proper");
 
             const articulus::RotationGramSchmidtTangent<T> dz { random_vec3(), random_vec3() };
-            const articulus::Vec3<T> actual
-                = articulus::SO3<T>::from_gram_schmidt_jvp(z, dz);
+            const articulus::Vec3<T> actual = articulus::SO3<T>::from_gram_schmidt_jvp(z, dz);
 
-            const articulus::RotationGramSchmidtTangent<T> z2 { z.a + dz.a * eps, z.b + dz.b * eps };
+            const articulus::RotationGramSchmidtTangent<T> z2 { z.a + dz.a * eps,
+                z.b + dz.b * eps };
             const articulus::Vec3<T> finite_difference
                 = (rotation.inverse() * articulus::SO3<T>::from_gram_schmidt(z2)).log();
             expect_near(actual.x, finite_difference.x / eps, 2e-4,
@@ -818,8 +848,8 @@ namespace articulus_test::pinocchio_lie
             const articulus::RotationGramSchmidtTangent<T> z_bar
                 = articulus::SO3<T>::from_gram_schmidt_vjp(z, cotangent);
             const T rhs = z_bar.a.dot(dz.a) + z_bar.b.dot(dz.b);
-            expect_near(
-                lhs, rhs, 1e-8, "SO(3) from_gram_schmidt_vjp is not the adjoint of from_gram_schmidt_jvp");
+            expect_near(lhs, rhs, 1e-8,
+                "SO(3) from_gram_schmidt_vjp is not the adjoint of from_gram_schmidt_jvp");
         }
     }
 
@@ -828,7 +858,8 @@ namespace articulus_test::pinocchio_lie
         using T = double;
         std::mt19937 rng(41);
         std::uniform_real_distribution<T> uniform(-1.0, 1.0);
-        const auto random_vec2 = [&]() { return articulus::Vec2<T> { uniform(rng), uniform(rng) }; };
+        const auto random_vec2
+            = [&]() { return articulus::Vec2<T> { uniform(rng), uniform(rng) }; };
         constexpr T eps = 1e-6;
 
         for (int i = 0; i < 30; ++i) {
@@ -837,8 +868,10 @@ namespace articulus_test::pinocchio_lie
             const articulus::PlanarGramSchmidtTangent<T> z { a, t };
 
             const articulus::SE2<T> pose = articulus::SE2<T>::from_gram_schmidt(z);
-            expect_near(pose.translation.x, t.x, 1e-15, "SE(2) from_gram_schmidt's translation differs from t");
-            expect_near(pose.translation.y, t.y, 1e-15, "SE(2) from_gram_schmidt's translation differs from t");
+            expect_near(pose.translation.x, t.x, 1e-15,
+                "SE(2) from_gram_schmidt's translation differs from t");
+            expect_near(pose.translation.y, t.y, 1e-15,
+                "SE(2) from_gram_schmidt's translation differs from t");
 
             const articulus::PlanarGramSchmidtTangent<T> dz { random_vec2(), random_vec2() };
             const articulus::Twist3<T> actual = articulus::SE2<T>::from_gram_schmidt_jvp(z, dz);
@@ -854,12 +887,13 @@ namespace articulus_test::pinocchio_lie
                 "SE(2) from_gram_schmidt_jvp differs from finite difference");
 
             const articulus::Twist3<T> cotangent { uniform(rng), random_vec2() };
-            const T lhs = cotangent.angular * actual.angular + dot2(cotangent.linear, actual.linear);
+            const T lhs
+                = cotangent.angular * actual.angular + dot2(cotangent.linear, actual.linear);
             const articulus::PlanarGramSchmidtTangent<T> z_bar
                 = articulus::SE2<T>::from_gram_schmidt_vjp(z, cotangent);
             const T rhs = dot2(z_bar.a, dz.a) + dot2(z_bar.t, dz.t);
-            expect_near(
-                lhs, rhs, 1e-7, "SE(2) from_gram_schmidt_vjp is not the adjoint of from_gram_schmidt_jvp");
+            expect_near(lhs, rhs, 1e-7,
+                "SE(2) from_gram_schmidt_vjp is not the adjoint of from_gram_schmidt_jvp");
         }
     }
 

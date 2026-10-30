@@ -73,7 +73,7 @@ namespace articulus_test::scalar_mimic
         struct Expansion
         {
             T G[5][3] = { { 1, 0, 0 }, { 0, 1, 0 }, { k1, 0, 0 }, { k1 * k2, 0, 0 }, { 0, 0, 1 } };
-            T bias[5] = { 0, 0, b1, k2* b1 + b2, 0 };
+            T bias[5] = { 0, 0, b1, k2 * b1 + b2, 0 };
         };
 
         std::vector<T> expand_positions(const T* q)
@@ -724,16 +724,14 @@ namespace articulus_test::scalar_mimic
         articulus::JvpWorkspace<T> jvp(model);
         std::vector<T> a(static_cast<std::size_t>(n)), da(static_cast<std::size_t>(n));
         articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(), dq.data(),
-            dv.data(), dtau.data(), external.data(), external_tangent.data(), a.data(),
-            da.data());
+            dv.data(), dtau.data(), external.data(), external_tangent.data(), a.data(), da.data());
 
         std::vector<T> a_reference(static_cast<std::size_t>(n));
-        articulus::aba(model, workspace, q.data(), v.data(), tau.data(), external.data(),
-            a_reference.data());
+        articulus::aba(
+            model, workspace, q.data(), v.data(), tau.data(), external.data(), a_reference.data());
         for (int row = 0; row < n; ++row) {
             const std::size_t r = static_cast<std::size_t>(row);
-            expect_near(
-                a[r], a_reference[r], 1e-12, std::string(name) + " aba_jvp primal a");
+            expect_near(a[r], a_reference[r], 1e-12, std::string(name) + " aba_jvp primal a");
         }
 
         // Oracle 1: dq = dv = dExternal = 0 must give exactly Minv . dtau,
@@ -831,8 +829,7 @@ namespace articulus_test::scalar_mimic
             for (int row = 0; row < n; ++row) {
                 const std::size_t r = static_cast<std::size_t>(row);
                 const T fd = (a_plus[r] - a_minus[r]) / (T(2) * epsilon);
-                expect_near(
-                    da[r], fd, 2e-5, std::string(name) + " aba_jvp vs finite difference");
+                expect_near(da[r], fd, 2e-5, std::string(name) + " aba_jvp vs finite difference");
             }
         }
 

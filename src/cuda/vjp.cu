@@ -85,8 +85,8 @@ namespace articulus::cuda
         // outputs below, rather than relying on propagation through already-NaN data.
         template <class T>
         __global__ void aba_vjp_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
-            const T* q, const T* v, const T* tau, const T* a_bar, const T* external_forces,
-            T* a, T* tau_bar, T* q_bar, T* v_bar, T* discard)
+            const T* q, const T* v, const T* tau, const T* a_bar, const T* external_forces, T* a,
+            T* tau_bar, T* q_bar, T* v_bar, T* discard)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -136,8 +136,8 @@ namespace articulus::cuda
 
         template <class T>
         __global__ void aba_vjp_mimic_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
-            const T* q, const T* v, const T* tau, const T* a_bar, const T* external_forces,
-            T* a, T* tau_bar, T* q_bar, T* v_bar, T* discard)
+            const T* q, const T* v, const T* tau, const T* a_bar, const T* external_forces, T* a,
+            T* tau_bar, T* q_bar, T* v_bar, T* discard)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {

@@ -34,8 +34,8 @@ namespace articulus::viz::net
         // latest frame, when set, follows it so a tab connecting after updates
         // starts from the current dynamic state. `files` serves ordinary HTTP
         // GET requests.
-        HttpWsServer(
-            int port, std::string scene_message, std::string frame_message, StaticFileResolver files);
+        HttpWsServer(int port, std::string scene_message, std::string frame_message,
+            StaticFileResolver files);
         ~HttpWsServer();
 
         HttpWsServer(const HttpWsServer&) = delete;

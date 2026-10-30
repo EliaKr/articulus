@@ -129,8 +129,7 @@ namespace articulus_test::simd_jvp
             dv.data(), dtau.data(), external.data(), external_tangent.data(), tau_out.data(),
             dtau_out.data());
         articulus::simd::aba_jvp(model, workspace, q.data(), v.data(), tau.data(), dq.data(),
-            dv.data(), dtau.data(), external.data(), external_tangent.data(), a.data(),
-            da.data());
+            dv.data(), dtau.data(), external.data(), external_tangent.data(), a.data(), da.data());
         articulus::simd::mass_matvec(model, workspace, q.data(), x.data(), Mx.data());
         articulus::simd::inverse_mass_matvec(model, workspace, q.data(), x.data(), z.data());
 

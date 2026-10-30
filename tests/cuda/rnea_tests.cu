@@ -36,8 +36,7 @@ template <class T> void test_cuda_rnea_external_forces()
 
     constexpr int batch_size = 5;
     articulus::BatchState<T> host_state(model, batch_size);
-    std::vector<T> external_forces(
-        static_cast<std::size_t>(6) * model.num_bodies() * batch_size);
+    std::vector<T> external_forces(static_cast<std::size_t>(6) * model.num_bodies() * batch_size);
     for (int environment = 0; environment < batch_size; ++environment) {
         const T scale = T(environment + 1);
         host_state.q_at(0)[environment] = T(0.1) * scale;
@@ -68,9 +67,8 @@ template <class T> void test_cuda_rnea_external_forces()
         T a[2] { host_state.a_at(0)[environment], host_state.a_at(1)[environment] };
         articulus::SpatialForce<T> environment_forces[3] { };
         for (int body = 0; body < model.num_bodies(); ++body) {
-            environment_forces[body]
-                = articulus_test::get_batched_external_force(
-                    external_forces, body, batch_size, environment);
+            environment_forces[body] = articulus_test::get_batched_external_force(
+                external_forces, body, batch_size, environment);
         }
         T expected_tau[2] { };
         articulus::rnea(model, workspace, q, v, a, environment_forces, expected_tau);

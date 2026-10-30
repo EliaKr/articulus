@@ -40,7 +40,10 @@ namespace articulus_py
         // device" is a per-thread global the caller (or unrelated code running on the same
         // thread in between calls) could have changed since -- so each call must set it back
         // before touching this batch, rather than trusting whatever happens to be current.
-        inline void select_device(int device_id) { cu::detail::check(cudaSetDevice(device_id), "cudaSetDevice"); }
+        inline void select_device(int device_id)
+        {
+            cu::detail::check(cudaSetDevice(device_id), "cudaSetDevice");
+        }
 
         // The device copy of a model.
         template <class T> struct PyDeviceModel
@@ -117,7 +120,8 @@ namespace articulus_py
         // and read stale memory, since nothing would tell PyTorch to wait first. Allocating via
         // torch.empty keeps the tensor inside PyTorch's own allocator/stream-tracking, exactly
         // like a native PyTorch CUDA op's output, so every consumer waits correctly.
-        template <class T> nb::object new_cuda_tensor(std::size_t batch, std::size_t dims, int device_id)
+        template <class T>
+        nb::object new_cuda_tensor(std::size_t batch, std::size_t dims, int device_id)
         {
             static nb::object* torch_module = new nb::object(nb::module_::import_("torch"));
             static nb::object* empty = new nb::object(torch_module->attr("empty"));
@@ -141,9 +145,8 @@ namespace articulus_py
             int device_id, cudaStream_t stream)
         {
             nb::object tensor = new_cuda_tensor<T>(batch, dims, device_id);
-            cu::coordinate_major_to_batch_major(
-                cuda_tensor_data<T>(tensor), source, static_cast<int>(dims),
-                static_cast<int>(batch), stream);
+            cu::coordinate_major_to_batch_major(cuda_tensor_data<T>(tensor), source,
+                static_cast<int>(dims), static_cast<int>(batch), stream);
             return tensor;
         }
 
@@ -280,12 +283,11 @@ namespace articulus_py
                         // torch.cuda.current_stream().cuda_stream) for correct ordering against
                         // whatever produced these tensors.
                         const cudaStream_t cuda_stream = to_stream(stream);
-                        const auto check_shape
-                            = [&](const CudaIn2<T>& array, std::size_t dims, const char* name) {
-                                  require(array.shape(0) == b.robots() && array.shape(1) == dims,
-                                      std::string(name) + " must have shape (batch, " + name
-                                          + "_dim)");
-                              };
+                        const auto check_shape = [&](const CudaIn2<T>& array, std::size_t dims,
+                                                     const char* name) {
+                            require(array.shape(0) == b.robots() && array.shape(1) == dims,
+                                std::string(name) + " must have shape (batch, " + name + "_dim)");
+                        };
                         if (q) {
                             check_shape(*q, b.nq(), "q");
                         }
@@ -613,8 +615,7 @@ namespace articulus_py
                 "download_rnea_jvp_dtau", fetch_rnea_jvp_dtau, "rnea_jvp's dtau, (nv, batch).");
             download_method("download_mass_matvec", fetch_mass_matvec_Mx,
                 "mass_matvec's M(q) @ x, (nv, batch).");
-            download_method(
-                "download_aba_jvp_da", fetch_aba_jvp_da, "aba_jvp's da, (nv, batch).");
+            download_method("download_aba_jvp_da", fetch_aba_jvp_da, "aba_jvp's da, (nv, batch).");
             download_method("download_inverse_mass_matvec", fetch_inverse_mass_matvec_z,
                 "inverse_mass_matvec's M(q)^-1 @ x, (nv, batch).");
             download_method(
@@ -692,18 +693,14 @@ namespace articulus_py
                     std::lock_guard<std::mutex> lock(b.mutex);
                     cu::rnea_vjp(b.model.device, b.batch, cuda_stream);
                     const int device_id = b.model.device_id;
-                    return nb::make_tuple(
-                        cuda_batch_by_dims<T>(
-                            b.batch.tau_data(), b.nv(), b.robots(), device_id, cuda_stream),
-                        cuda_batch_by_dims<T>(
-                            b.batch.rnea_vjp_q_bar_device(), b.nv(), b.robots(), device_id,
-                            cuda_stream),
-                        cuda_batch_by_dims<T>(
-                            b.batch.rnea_vjp_v_bar_device(), b.nv(), b.robots(), device_id,
-                            cuda_stream),
-                        cuda_batch_by_dims<T>(
-                            b.batch.rnea_vjp_a_bar_device(), b.nv(), b.robots(), device_id,
-                            cuda_stream));
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.tau_data(), b.nv(),
+                                              b.robots(), device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(), b.nv(), b.robots(),
+                            device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_v_bar_device(), b.nv(), b.robots(),
+                            device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_a_bar_device(), b.nv(), b.robots(),
+                            device_id, cuda_stream));
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0,
                 "Reverse-mode (VJP) companion to rnea_cuda, entirely on the device: "
@@ -736,17 +733,14 @@ namespace articulus_py
                     std::lock_guard<std::mutex> lock(b.mutex);
                     cu::aba_vjp(b.model.device, b.batch, cuda_stream);
                     const int device_id = b.model.device_id;
-                    return nb::make_tuple(
-                        cuda_batch_by_dims<T>(
-                            b.batch.a_data(), b.nv(), b.robots(), device_id, cuda_stream),
-                        cuda_batch_by_dims<T>(b.batch.aba_vjp_tau_bar_device(), b.nv(),
-                            b.robots(), device_id, cuda_stream),
-                        cuda_batch_by_dims<T>(
-                            b.batch.aba_vjp_q_bar_device(), b.nv(), b.robots(), device_id,
-                            cuda_stream),
-                        cuda_batch_by_dims<T>(
-                            b.batch.aba_vjp_v_bar_device(), b.nv(), b.robots(), device_id,
-                            cuda_stream));
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.a_data(), b.nv(),
+                                              b.robots(), device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.aba_vjp_tau_bar_device(), b.nv(), b.robots(),
+                            device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.aba_vjp_q_bar_device(), b.nv(), b.robots(),
+                            device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.aba_vjp_v_bar_device(), b.nv(), b.robots(),
+                            device_id, cuda_stream));
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0,
                 "Reverse-mode (VJP) companion to aba_cuda, entirely on the device: "
@@ -1208,8 +1202,8 @@ namespace articulus_py
                     const int device_id = z.device_id();
                     select_device(device_id);
                     nb::object out = new_cuda_tensor<T>(n, 7, device_id);
-                    cu::se3_gram_schmidt(cuda_tensor_data<T>(out), z.data(),
-                        static_cast<int>(n), to_stream(stream));
+                    cu::se3_gram_schmidt(
+                        cuda_tensor_data<T>(out), z.data(), static_cast<int>(n), to_stream(stream));
                     return out;
                 },
                 "z"_a, nb::kw_only(), "stream"_a = 0,
@@ -1305,8 +1299,8 @@ namespace articulus_py
                     const int device_id = z.device_id();
                     select_device(device_id);
                     nb::object out = new_cuda_tensor<T>(n, 4, device_id);
-                    cu::so3_gram_schmidt(cuda_tensor_data<T>(out), z.data(),
-                        static_cast<int>(n), to_stream(stream));
+                    cu::so3_gram_schmidt(
+                        cuda_tensor_data<T>(out), z.data(), static_cast<int>(n), to_stream(stream));
                     return out;
                 },
                 "z"_a, nb::kw_only(), "stream"_a = 0,
@@ -1403,8 +1397,8 @@ namespace articulus_py
                     const int device_id = z.device_id();
                     select_device(device_id);
                     nb::object out = new_cuda_tensor<T>(n, 3, device_id);
-                    cu::se2_gram_schmidt(cuda_tensor_data<T>(out), z.data(),
-                        static_cast<int>(n), to_stream(stream));
+                    cu::se2_gram_schmidt(
+                        cuda_tensor_data<T>(out), z.data(), static_cast<int>(n), to_stream(stream));
                     return out;
                 },
                 "z"_a, nb::kw_only(), "stream"_a = 0,

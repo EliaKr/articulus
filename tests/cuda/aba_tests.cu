@@ -45,8 +45,7 @@ template <class T> void test_cuda_one_dof_aba()
 
     constexpr int batch_size = 5;
     articulus::BatchState<T> host_state(model, batch_size);
-    std::vector<T> external_forces(
-        static_cast<std::size_t>(6) * model.num_bodies() * batch_size);
+    std::vector<T> external_forces(static_cast<std::size_t>(6) * model.num_bodies() * batch_size);
     for (int env = 0; env < batch_size; ++env) {
         const T scale = T(env + 1);
         host_state.q_at(0)[env] = T(0.15) * scale;
@@ -71,9 +70,9 @@ template <class T> void test_cuda_one_dof_aba()
         const T q[] = { host_state.q_at(0)[env] };
         const T v[] = { host_state.v_at(0)[env] };
         const T tau[] = { host_state.tau_at(0)[env] };
-        const articulus::SpatialForce<T> external[] = {
-            articulus_test::get_batched_external_force(external_forces, 0, batch_size, env),
-            articulus_test::get_batched_external_force(external_forces, 1, batch_size, env) };
+        const articulus::SpatialForce<T> external[]
+            = { articulus_test::get_batched_external_force(external_forces, 0, batch_size, env),
+                  articulus_test::get_batched_external_force(external_forces, 1, batch_size, env) };
         T expected[1] { };
         articulus::aba(model, workspace, q, v, tau, external, expected);
         const T tolerance = std::is_same_v<T, float> ? T(4e-4) : T(4e-12);
@@ -222,8 +221,7 @@ template <class T> void test_cuda_two_dof_aba()
 
     constexpr int batch_size = 5;
     articulus::BatchState<T> host_state(model, batch_size);
-    std::vector<T> external_forces(
-        static_cast<std::size_t>(6) * model.num_bodies() * batch_size);
+    std::vector<T> external_forces(static_cast<std::size_t>(6) * model.num_bodies() * batch_size);
     for (int env = 0; env < batch_size; ++env) {
         const T scale = T(env + 1);
         host_state.q_at(0)[env] = -T(0.12) * scale;
@@ -251,9 +249,9 @@ template <class T> void test_cuda_two_dof_aba()
         const T q[] = { host_state.q_at(0)[env], host_state.q_at(1)[env] };
         const T v[] = { host_state.v_at(0)[env], host_state.v_at(1)[env] };
         const T tau[] = { host_state.tau_at(0)[env], host_state.tau_at(1)[env] };
-        const articulus::SpatialForce<T> external[] = {
-            articulus_test::get_batched_external_force(external_forces, 0, batch_size, env),
-            articulus_test::get_batched_external_force(external_forces, 1, batch_size, env) };
+        const articulus::SpatialForce<T> external[]
+            = { articulus_test::get_batched_external_force(external_forces, 0, batch_size, env),
+                  articulus_test::get_batched_external_force(external_forces, 1, batch_size, env) };
         T expected[2] { };
         articulus::aba(model, workspace, q, v, tau, external, expected);
         const T tolerance = std::is_same_v<T, float> ? T(5e-4) : T(5e-12);

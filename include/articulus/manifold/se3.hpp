@@ -142,7 +142,8 @@ namespace articulus
         // clang-format off
         /** @brief Transpose action of the adjoint, @f$\mathrm{Ad}_g^{\mathsf T}\bar y@f$. */
         // clang-format on
-        ARTICULUS_HD ARTICULUS_FORCEINLINE Twist6<T> adjoint_transpose(const Twist6<T>& cotangent) const
+        ARTICULUS_HD ARTICULUS_FORCEINLINE Twist6<T> adjoint_transpose(
+            const Twist6<T>& cotangent) const
         {
             const SO3<T> inverse_rotation = rotation.inverse();
             return { inverse_rotation.act(cotangent.angular - translation.cross(cotangent.linear)),
@@ -153,10 +154,11 @@ namespace articulus
         // the matrix-free action of
         //   0.5*skew(p) + beta_dot*(w.p)*w*w^T - (theta2*beta_dot+2*beta)*p*w^T
         //   + beta*w*p^T + beta*(w.p)*I,
-        // where theta2 = |w|^2 and beta, beta_dot are SO3::inverse_jacobian_coefficients(theta2).beta
-        // and SO3::right_jacobian_beta_dot_over_theta(theta2). `exp_right_jacobian_action` passes
-        // w=phi (the exponential's own tangent) and p=J_l(phi)*rho; `log_right_jacobian_action`
-        // passes w=this->rotation.log() and p=this->translation directly.
+        // where theta2 = |w|^2 and beta, beta_dot are
+        // SO3::inverse_jacobian_coefficients(theta2).beta and
+        // SO3::right_jacobian_beta_dot_over_theta(theta2). `exp_right_jacobian_action` passes w=phi
+        // (the exponential's own tangent) and p=J_l(phi)*rho; `log_right_jacobian_action` passes
+        // w=this->rotation.log() and p=this->translation directly.
         ARTICULUS_HD static Vec3<T> jacobian_correction_action(
             const Vec3<T>& w, const Vec3<T>& p, T beta, T beta_dot, T theta2, const Vec3<T>& u)
         {
@@ -207,7 +209,8 @@ namespace articulus
 
             const Vec3<T>& dphi = direction.angular;
             const Vec3<T>& drho = direction.linear;
-            const Vec3<T> correction = jacobian_correction_action(phi, p, beta, beta_dot, theta2, dphi);
+            const Vec3<T> correction
+                = jacobian_correction_action(phi, p, beta, beta_dot, theta2, dphi);
 
             return { jr * dphi, jr * (drho - correction) };
         }
@@ -351,8 +354,7 @@ namespace articulus
         ARTICULUS_HD Vec3<T> act_jvp(
             const Vec3<T>& point, const Twist6<T>& delta_tau, const Vec3<T>& delta_point) const
         {
-            return rotation.act(
-                delta_point + delta_tau.linear + delta_tau.angular.cross(point));
+            return rotation.act(delta_point + delta_tau.linear + delta_tau.angular.cross(point));
         }
 
         // clang-format off
@@ -377,7 +379,10 @@ namespace articulus
          * @guide{math,Section "Derivation of the SE(3) exponential and its Jacobians"}
          */
         // clang-format on
-        ARTICULUS_HD static Twist6<T> log(const SE3& p, const SE3& q) { return (q.inverse() * p).log(); }
+        ARTICULUS_HD static Twist6<T> log(const SE3& p, const SE3& q)
+        {
+            return (q.inverse() * p).log();
+        }
 
         // clang-format off
         /**
@@ -427,7 +432,8 @@ namespace articulus
             const Vec3<T> c = z.b - r1 * r1.dot(z.b);
             const Vec3<T> r2 = c.normalized();
             const Vec3<T> r3 = r1.cross(r2);
-            return { SO3<T>(Mat3<T> { r1.x, r2.x, r3.x, r1.y, r2.y, r3.y, r1.z, r2.z, r3.z }), z.t };
+            return { SO3<T>(Mat3<T> { r1.x, r2.x, r3.x, r1.y, r2.y, r3.y, r1.z, r2.z, r3.z }),
+                z.t };
         }
 
         // clang-format off
@@ -457,8 +463,8 @@ namespace articulus
             const Vec3<T> r3 = r1.cross(r2);
 
             const Vec3<T> delta_r1 = (dz.a - r1 * r1.dot(dz.a)) / a_norm;
-            const Vec3<T> delta_c = (dz.b - r1 * r1.dot(dz.b)) - delta_r1 * r1.dot(z.b)
-                - r1 * z.b.dot(delta_r1);
+            const Vec3<T> delta_c
+                = (dz.b - r1 * r1.dot(dz.b)) - delta_r1 * r1.dot(z.b) - r1 * z.b.dot(delta_r1);
             const Vec3<T> delta_r2 = (delta_c - r2 * r2.dot(delta_c)) / c_norm;
             const Vec3<T> delta_r3 = delta_r1.cross(r2) + r1.cross(delta_r2);
 

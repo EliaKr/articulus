@@ -148,8 +148,8 @@ namespace articulus::simd
         const P gravity_z(model.gravity().z);
         const SpatialMotion<P> root_acceleration { { }, { -gravity_x, -gravity_y, -gravity_z } };
         if (model.num_mimic_joints() > 0) {
-            detail::aba_vjp_pass<true>(model, workspace, v, tau, a_bar, external_forces, a,
-                tau_bar, q_bar, v_bar, root_acceleration);
+            detail::aba_vjp_pass<true>(model, workspace, v, tau, a_bar, external_forces, a, tau_bar,
+                q_bar, v_bar, root_acceleration);
         } else {
             detail::aba_vjp_pass<false>(model, workspace, v, tau, a_bar, external_forces, a,
                 tau_bar, q_bar, v_bar, root_acceleration);

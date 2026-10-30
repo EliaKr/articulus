@@ -268,8 +268,7 @@ namespace articulus
     // clang-format on
     template <class T>
     void aba_jvp(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
-        const T* q, const T* v, const T* tau, const T* dq, const T* dv, const T* dtau, T* a,
-        T* da)
+        const T* q, const T* v, const T* tau, const T* dq, const T* dv, const T* dtau, T* a, T* da)
     {
         aba_jvp(model, workspace, jvp, q, v, tau, dq, dv, dtau,
             static_cast<const SpatialForce<T>*>(nullptr),
