@@ -3,10 +3,10 @@
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/aba_jvp.hpp>
 #include <articulus/algorithm/simd/aba_vjp.hpp>
-#include <articulus/algorithm/simd/crba_derivatives.hpp>
-#include <articulus/algorithm/simd/crba_jvp.hpp>
-#include <articulus/algorithm/simd/crba_mvp.hpp>
-#include <articulus/algorithm/simd/crba_vjp.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matvec.hpp>
+#include <articulus/algorithm/simd/mass_matvec.hpp>
+#include <articulus/algorithm/simd/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/rnea_jvp.hpp>
 #include <articulus/algorithm/simd/rnea_vjp.hpp>
@@ -518,12 +518,12 @@ namespace articulus_py
                 "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true,
                 "Mass matrices, shape (nv, nv, batch).");
             sub.def(
-                "crba_derivatives",
+                "inverse_mass_matrix",
                 [](B& b, const In2<T>& q, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     MatOut<T> inverse(b, b.nv(), b.nv(), true);
                     run_native(b.mutex, release_gil, [&] {
-                        simd::crba_derivatives(b.model(), b.workspace, pq, inverse.data());
+                        simd::inverse_mass_matrix(b.model(), b.workspace, pq, inverse.data());
                     });
                     return inverse.object;
                 },
@@ -592,13 +592,13 @@ namespace articulus_py
                 "release_gil"_a = true,
                 "Forward-mode (JVP) companion to rnea: (tau, dtau), each (nv, batch).");
             sub.def(
-                "crba_mvp",
+                "mass_matvec",
                 [](B& b, const In2<T>& q, const In2<T>& x, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* px = input(b, x, b.nv(), "x");
                     VecOut<T> Mx(b, b.nv());
                     run_native(b.mutex, release_gil,
-                        [&] { simd::crba_mvp(b.model(), b.workspace, pq, px, Mx.data()); });
+                        [&] { simd::mass_matvec(b.model(), b.workspace, pq, px, Mx.data()); });
                     return Mx.object;
                 },
                 "workspace"_a, "q"_a, "x"_a, nb::kw_only(), "release_gil"_a = true,
@@ -629,14 +629,15 @@ namespace articulus_py
                 "release_gil"_a = true,
                 "Forward-mode (JVP) companion to aba: (a, da), each (nv, batch).");
             sub.def(
-                "crba_jvp",
+                "inverse_mass_matvec",
                 [](B& b, const In2<T>& q, const In2<T>& x, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* px = input(b, x, b.nv(), "x");
-                    VecOut<T> Mx(b, b.nv());
-                    run_native(b.mutex, release_gil,
-                        [&] { simd::crba_jvp(b.model(), b.workspace, pq, px, Mx.data()); });
-                    return Mx.object;
+                    VecOut<T> z(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::inverse_mass_matvec(b.model(), b.workspace, pq, px, z.data());
+                    });
+                    return z.object;
                 },
                 "workspace"_a, "q"_a, "x"_a, nb::kw_only(), "release_gil"_a = true,
                 "M(q)^-1 @ x directly, without assembling the inverse mass matrix, shape (nv, "
@@ -683,35 +684,37 @@ namespace articulus_py
                 "Reverse-mode (VJP) companion to aba: (a, tau_bar, q_bar, v_bar), each (nv, "
                 "batch).");
             sub.def(
-                "crba_mvp_vjp",
+                "mass_matvec_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& x, const In2<T>& y_bar, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* px = input(b, x, b.nv(), "x");
                     const T* py_bar = input(b, y_bar, b.nv(), "y_bar");
                     VecOut<T> y(b, b.nv()), q_bar(b, b.nv()), x_bar(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::crba_mvp_vjp(b.model(), b.workspace, pq, px, py_bar, y.data(),
+                        simd::mass_matvec_vjp(b.model(), b.workspace, pq, px, py_bar, y.data(),
                             q_bar.data(), x_bar.data());
                     });
                     return nb::make_tuple(y.object, q_bar.object, x_bar.object);
                 },
                 "workspace"_a, "q"_a, "x"_a, "y_bar"_a, nb::kw_only(), "release_gil"_a = true,
-                "Reverse-mode (VJP) companion to crba_mvp: (y, q_bar, x_bar), each (nv, batch).");
+                "Reverse-mode (VJP) companion to mass_matvec: (y, q_bar, x_bar), each (nv, "
+                "batch).");
             sub.def(
-                "crba_vjp",
+                "inverse_mass_matvec_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& x, const In2<T>& z_bar, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* px = input(b, x, b.nv(), "x");
                     const T* pz_bar = input(b, z_bar, b.nv(), "z_bar");
                     VecOut<T> z(b, b.nv()), q_bar(b, b.nv()), x_bar(b, b.nv());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::crba_vjp(b.model(), b.workspace, pq, px, pz_bar, z.data(),
-                            q_bar.data(), x_bar.data());
+                        simd::inverse_mass_matvec_vjp(b.model(), b.workspace, pq, px, pz_bar,
+                            z.data(), q_bar.data(), x_bar.data());
                     });
                     return nb::make_tuple(z.object, q_bar.object, x_bar.object);
                 },
                 "workspace"_a, "q"_a, "x"_a, "z_bar"_a, nb::kw_only(), "release_gil"_a = true,
-                "Reverse-mode (VJP) companion to crba_jvp: (z, q_bar, x_bar), each (nv, batch).");
+                "Reverse-mode (VJP) companion to inverse_mass_matvec: (z, q_bar, x_bar), each (nv, "
+                "batch).");
 
             // ---- configuration -------------------------------------------------------------
             sub.def(

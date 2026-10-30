@@ -158,7 +158,7 @@ namespace articulus::simd
      * @param a Output generalized acceleration (same as `aba`).
      * @param da Output directional derivative, same layout.
      *
-     * @see articulus::aba_jvp, aba, rnea_jvp, crba_jvp
+     * @see articulus::aba_jvp, aba, rnea_jvp, inverse_mass_matvec
      */
     // clang-format on
     template <class T, int Width = native_width_v<T>>

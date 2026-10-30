@@ -3,10 +3,10 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
-#include <articulus/algorithm/crba_derivatives.hpp>
-#include <articulus/algorithm/crba_jvp.hpp>
-#include <articulus/algorithm/crba_mvp.hpp>
-#include <articulus/algorithm/crba_vjp.hpp>
+#include <articulus/algorithm/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/inverse_mass_matvec.hpp>
+#include <articulus/algorithm/mass_matvec.hpp>
+#include <articulus/algorithm/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
@@ -539,10 +539,10 @@ namespace articulus_py
                 "model"_a, "q"_a, nb::kw_only(), "workspace"_a = none, "out"_a = none,
                 "The (nv, nv) joint-space mass matrix M(q).");
             m.def(
-                "crba_derivatives",
+                "inverse_mass_matrix",
                 [](Handle& h, const In1<T>& q, W* workspace, const nb::object& out) {
                     auto inverse = matrix_output<T>(out, nv(h), nv(h));
-                    articulus::crba_derivatives(
+                    articulus::inverse_mass_matrix(
                         h.model, pick_workspace(h, workspace), q.data(), inverse.data);
                     return inverse.object;
                 },
@@ -605,11 +605,11 @@ namespace articulus_py
                 "Forward-mode (JVP) companion to rnea: (tau, dtau) for the tangent direction "
                 "(dq, dv, da).");
             m.def(
-                "crba_mvp",
+                "mass_matvec",
                 [](Handle& h, const In1<T>& q, const In1<T>& x, W* workspace,
                     const nb::object& out) {
                     auto Mx = vector_output<T>(out, nv(h));
-                    articulus::crba_mvp(h.model, pick_workspace(h, workspace),
+                    articulus::mass_matvec(h.model, pick_workspace(h, workspace),
                         pick_jvp(h, workspace), q.data(), x.data(), Mx.data);
                     return Mx.object;
                 },
@@ -637,13 +637,13 @@ namespace articulus_py
                 "Forward-mode (JVP) companion to aba: (a, da) for the tangent direction "
                 "(dq, dv, dtau).");
             m.def(
-                "crba_jvp",
+                "inverse_mass_matvec",
                 [](Handle& h, const In1<T>& q, const In1<T>& x, W* workspace,
                     const nb::object& out) {
-                    auto Mx = vector_output<T>(out, nv(h));
-                    articulus::crba_jvp(h.model, pick_workspace(h, workspace),
-                        pick_jvp(h, workspace), q.data(), x.data(), Mx.data);
-                    return Mx.object;
+                    auto z = vector_output<T>(out, nv(h));
+                    articulus::inverse_mass_matvec(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), x.data(), z.data);
+                    return z.object;
                 },
                 "model"_a, "q"_a, "x"_a, nb::kw_only(), "workspace"_a = none, "out"_a = none,
                 "M(q)^-1 @ x directly, without assembling the inverse mass matrix.");
@@ -686,32 +686,32 @@ namespace articulus_py
                 "Reverse-mode (VJP) companion to aba: (a, tau_bar, q_bar, v_bar) for the "
                 "cotangent a_bar.");
             m.def(
-                "crba_mvp_vjp",
+                "mass_matvec_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& x, const In1<T>& y_bar, W* workspace) {
                     auto y = vector_output<T>(nb::none(), nv(h));
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
                     auto x_bar = vector_output<T>(nb::none(), nv(h));
-                    articulus::crba_mvp_vjp(h.model, pick_workspace(h, workspace),
+                    articulus::mass_matvec_vjp(h.model, pick_workspace(h, workspace),
                         pick_vjp(h, workspace), q.data(), x.data(), y_bar.data(), y.data,
                         q_bar.data, x_bar.data);
                     return nb::make_tuple(y.object, q_bar.object, x_bar.object);
                 },
                 "model"_a, "q"_a, "x"_a, "y_bar"_a, nb::kw_only(), "workspace"_a = none,
-                "Reverse-mode (VJP) companion to crba_mvp: (y, q_bar, x_bar) for y = M(q) @ x "
+                "Reverse-mode (VJP) companion to mass_matvec: (y, q_bar, x_bar) for y = M(q) @ x "
                 "and the cotangent y_bar.");
             m.def(
-                "crba_vjp",
+                "inverse_mass_matvec_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& x, const In1<T>& z_bar, W* workspace) {
                     auto z = vector_output<T>(nb::none(), nv(h));
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
                     auto x_bar = vector_output<T>(nb::none(), nv(h));
-                    articulus::crba_vjp(h.model, pick_workspace(h, workspace),
+                    articulus::inverse_mass_matvec_vjp(h.model, pick_workspace(h, workspace),
                         pick_vjp(h, workspace), q.data(), x.data(), z_bar.data(), z.data,
                         q_bar.data, x_bar.data);
                     return nb::make_tuple(z.object, q_bar.object, x_bar.object);
                 },
                 "model"_a, "q"_a, "x"_a, "z_bar"_a, nb::kw_only(), "workspace"_a = none,
-                "Reverse-mode (VJP) companion to crba_jvp: (z, q_bar, x_bar) for "
+                "Reverse-mode (VJP) companion to inverse_mass_matvec: (z, q_bar, x_bar) for "
                 "z = M(q)^-1 @ x and the cotangent z_bar.");
         }
 

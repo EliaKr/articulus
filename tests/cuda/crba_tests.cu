@@ -99,7 +99,7 @@ template <class T> void test_cuda_mimic_crba(bool floating = false)
         ++environment) {
         std::vector<T> M(nv2), minv(nv2);
         articulus::crba(m.model, workspace, m.q[environment].data(), M.data());
-        articulus::crba_derivatives(m.model, workspace, m.q[environment].data(), minv.data());
+        articulus::inverse_mass_matrix(m.model, workspace, m.q[environment].data(), minv.data());
         m.scatter(e_M, M, environment);
         m.scatter(e_minv, minv, environment);
     }
@@ -108,9 +108,9 @@ template <class T> void test_cuda_mimic_crba(bool floating = false)
     m.sync();
     m.batch.download_mass_matrix(M);
     m.compare(M, e_M, "CUDA mimic CRBA differs from CPU");
-    articulus::cuda::crba_derivatives(m.device_model, m.batch);
+    articulus::cuda::inverse_mass_matrix(m.device_model, m.batch);
     m.sync();
-    m.batch.download_crba_derivatives(minv);
+    m.batch.download_inverse_mass_matrix(minv);
     m.compare(minv, e_minv, "CUDA mimic Minv differs from CPU");
 }
 

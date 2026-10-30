@@ -1,10 +1,10 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
-#include <articulus/algorithm/crba_derivatives.hpp>
-#include <articulus/algorithm/crba_jvp.hpp>
-#include <articulus/algorithm/crba_mvp.hpp>
-#include <articulus/algorithm/crba_vjp.hpp>
+#include <articulus/algorithm/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/inverse_mass_matvec.hpp>
+#include <articulus/algorithm/mass_matvec.hpp>
+#include <articulus/algorithm/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
@@ -312,7 +312,7 @@ namespace articulus_test::scalar_aba
 
     // A joint-space inertia that is not positive (a massless body on a revolute
     // joint) must be reported like ABA does: the call throws and every output is
-    // NaN, never stale or partly written. crba_derivatives() has no
+    // NaN, never stale or partly written. inverse_mass_matrix() has no
     // acceleration output, so the failure handler must not touch one.
     void test_inverse_failure_policy()
     {
@@ -329,7 +329,7 @@ namespace articulus_test::scalar_aba
         const T tau[] = { T(0) };
 
         T minv[] = { T(7) };
-        expect_throws([&] { articulus::crba_derivatives(model, workspace, q, minv); },
+        expect_throws([&] { articulus::inverse_mass_matrix(model, workspace, q, minv); },
             "Minv accepted a non-positive joint-space inertia");
         expect(std::isnan(minv[0]), "Minv left a stale value after failing");
 

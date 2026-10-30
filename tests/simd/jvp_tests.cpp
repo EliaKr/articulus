@@ -1,10 +1,10 @@
 #include <articulus/algorithm/aba_jvp.hpp>
-#include <articulus/algorithm/crba_jvp.hpp>
-#include <articulus/algorithm/crba_mvp.hpp>
+#include <articulus/algorithm/inverse_mass_matvec.hpp>
+#include <articulus/algorithm/mass_matvec.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/simd/aba_jvp.hpp>
-#include <articulus/algorithm/simd/crba_jvp.hpp>
-#include <articulus/algorithm/simd/crba_mvp.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matvec.hpp>
+#include <articulus/algorithm/simd/mass_matvec.hpp>
 #include <articulus/algorithm/simd/rnea_jvp.hpp>
 #include <articulus/simd.hpp>
 
@@ -39,7 +39,7 @@ namespace articulus_test::simd_jvp
 
         struct Expected
         {
-            std::vector<T> tau, dtau, a, da, Mx, Mx_inv;
+            std::vector<T> tau, dtau, a, da, Mx, z;
         };
         std::vector<Expected> expected(static_cast<std::size_t>(batch_size));
 
@@ -110,29 +110,29 @@ namespace articulus_test::simd_jvp
             e.a.resize(static_cast<std::size_t>(nv));
             e.da.resize(static_cast<std::size_t>(nv));
             e.Mx.resize(static_cast<std::size_t>(nv));
-            e.Mx_inv.resize(static_cast<std::size_t>(nv));
+            e.z.resize(static_cast<std::size_t>(nv));
             articulus::rnea_jvp(model, scalar_workspace, scalar_jvp, q_env.data(), v_env.data(),
                 tau_env.data(), dq_env.data(), dv_env.data(), dtau_env.data(), external_env.data(),
                 external_tangent_env.data(), e.tau.data(), e.dtau.data());
             articulus::aba_jvp(model, scalar_workspace, scalar_jvp, q_env.data(), v_env.data(),
                 tau_env.data(), dq_env.data(), dv_env.data(), dtau_env.data(), external_env.data(),
                 external_tangent_env.data(), e.a.data(), e.da.data());
-            articulus::crba_mvp(
+            articulus::mass_matvec(
                 model, scalar_workspace, scalar_jvp, q_env.data(), x_env.data(), e.Mx.data());
-            articulus::crba_jvp(
-                model, scalar_workspace, scalar_jvp, q_env.data(), x_env.data(), e.Mx_inv.data());
+            articulus::inverse_mass_matvec(
+                model, scalar_workspace, scalar_jvp, q_env.data(), x_env.data(), e.z.data());
         }
 
         articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
-        std::vector<T> tau_out(v), dtau_out(v), a(v), da(v), Mx(v), Mx_inv(v);
+        std::vector<T> tau_out(v), dtau_out(v), a(v), da(v), Mx(v), z(v);
         articulus::simd::rnea_jvp(model, workspace, q.data(), v.data(), tau.data(), dq.data(),
             dv.data(), dtau.data(), external.data(), external_tangent.data(), tau_out.data(),
             dtau_out.data());
         articulus::simd::aba_jvp(model, workspace, q.data(), v.data(), tau.data(), dq.data(),
             dv.data(), dtau.data(), external.data(), external_tangent.data(), a.data(),
             da.data());
-        articulus::simd::crba_mvp(model, workspace, q.data(), x.data(), Mx.data());
-        articulus::simd::crba_jvp(model, workspace, q.data(), x.data(), Mx_inv.data());
+        articulus::simd::mass_matvec(model, workspace, q.data(), x.data(), Mx.data());
+        articulus::simd::inverse_mass_matvec(model, workspace, q.data(), x.data(), z.data());
 
         const T tolerance = std::is_same_v<T, float> ? T(2e-3) : T(1e-9);
         for (int environment = 0; environment < batch_size; ++environment) {
@@ -148,14 +148,15 @@ namespace articulus_test::simd_jvp
                 expect_near(da[idx], e.da[static_cast<std::size_t>(dof)], tolerance,
                     "SIMD aba_jvp da does not match scalar");
                 expect_near(Mx[idx], e.Mx[static_cast<std::size_t>(dof)], tolerance,
-                    "SIMD crba_mvp Mx does not match scalar");
-                expect_near(Mx_inv[idx], e.Mx_inv[static_cast<std::size_t>(dof)], tolerance,
-                    "SIMD crba_jvp Mx does not match scalar");
+                    "SIMD mass_matvec Mx does not match scalar");
+                expect_near(z[idx], e.z[static_cast<std::size_t>(dof)], tolerance,
+                    "SIMD inverse_mass_matvec z does not match scalar");
             }
         }
     }
 
-    // Mimic model: rnea_jvp and aba_jvp (with external-force tangents), crba_mvp and crba_jvp.
+    // Mimic model: rnea_jvp and aba_jvp (with external-force tangents), mass_matvec and
+    // inverse_mass_matvec.
     template <class T, int Width> void test_mimic_jvp(int threads, bool floating = false)
     {
         const articulus::Model<T> model = simd_mimic::make_model<T>(floating);
@@ -165,15 +166,17 @@ namespace articulus_test::simd_jvp
         articulus::simd::Workspace<T, Width> workspace(model, batch_size, threads);
         std::vector<T> rnea_jvp_tau(static_cast<std::size_t>(nv) * batch_size),
             rnea_jvp_dtau(rnea_jvp_tau), aba_jvp_a(rnea_jvp_tau), aba_jvp_da(rnea_jvp_tau),
-            crba_mvp_Mx(rnea_jvp_tau), crba_jvp_Mx(rnea_jvp_tau);
+            mass_matvec_Mx(rnea_jvp_tau), inverse_mass_matvec_z(rnea_jvp_tau);
         articulus::simd::rnea_jvp(model, workspace, in.q.data(), in.v.data(), in.a.data(),
             in.dq.data(), in.dv.data(), in.x.data(), in.external.data(), in.external_tangent.data(),
             rnea_jvp_tau.data(), rnea_jvp_dtau.data());
         articulus::simd::aba_jvp(model, workspace, in.q.data(), in.v.data(), in.tau.data(),
             in.dq.data(), in.dv.data(), in.dtau.data(), in.external.data(),
             in.external_tangent.data(), aba_jvp_a.data(), aba_jvp_da.data());
-        articulus::simd::crba_mvp(model, workspace, in.q.data(), in.x.data(), crba_mvp_Mx.data());
-        articulus::simd::crba_jvp(model, workspace, in.q.data(), in.x.data(), crba_jvp_Mx.data());
+        articulus::simd::mass_matvec(
+            model, workspace, in.q.data(), in.x.data(), mass_matvec_Mx.data());
+        articulus::simd::inverse_mass_matvec(
+            model, workspace, in.q.data(), in.x.data(), inverse_mass_matvec_z.data());
 
         articulus::Workspace<T> scalar_workspace(model);
         articulus::JvpWorkspace<T> scalar_jvp(model);
@@ -195,9 +198,9 @@ namespace articulus_test::simd_jvp
                 in.tau_env[environment].data(), dq.data(), dv.data(),
                 in.dtau_env[environment].data(), in.external_env[environment].data(),
                 in.external_tangent_env[environment].data(), a.data(), da.data());
-            articulus::crba_mvp(
+            articulus::mass_matvec(
                 model, scalar_workspace, scalar_jvp, q.data(), x.data(), mvp.data());
-            articulus::crba_jvp(
+            articulus::inverse_mass_matvec(
                 model, scalar_workspace, scalar_jvp, q.data(), x.data(), jvp.data());
             simd_mimic::scatter(e_rnea_tau, tau, batch_size, environment);
             simd_mimic::scatter(e_rnea_dtau, dtau, batch_size, environment);
@@ -210,8 +213,9 @@ namespace articulus_test::simd_jvp
         simd_mimic::expect_batched_near(rnea_jvp_dtau, e_rnea_dtau, "SIMD mimic rnea_jvp dtau");
         simd_mimic::expect_batched_near(aba_jvp_a, e_aba_a, "SIMD mimic aba_jvp a");
         simd_mimic::expect_batched_near(aba_jvp_da, e_aba_da, "SIMD mimic aba_jvp da");
-        simd_mimic::expect_batched_near(crba_mvp_Mx, e_mvp, "SIMD mimic crba_mvp Mx");
-        simd_mimic::expect_batched_near(crba_jvp_Mx, e_jvp, "SIMD mimic crba_jvp Mx");
+        simd_mimic::expect_batched_near(mass_matvec_Mx, e_mvp, "SIMD mimic mass_matvec Mx");
+        simd_mimic::expect_batched_near(
+            inverse_mass_matvec_z, e_jvp, "SIMD mimic inverse_mass_matvec z");
     }
 
     TestCases cases()

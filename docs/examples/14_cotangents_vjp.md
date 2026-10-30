@@ -9,7 +9,7 @@ outputs. VJPs run the other way — a cotangent on an *output* produces the cota
 $\partial L/\partial(q,v,\tau)$, not $\partial(\text{output})/\partial(\text{input})$). This example
 builds two real scalar losses — a tracking loss through `aba_vjp` and an effort loss through
 `rnea_vjp` — and checks each gradient the way a machine-learning framework's gradient check works:
-against a central finite difference of the loss itself. `crba_mvp_vjp`/`crba_vjp` have no natural
+against a central finite difference of the loss itself. `mass_matvec_vjp`/`inverse_mass_matvec_vjp` have no natural
 scalar loss (they're linear maps, not something you'd minimize), so those two are checked instead
 against the adjoint identity $\bar y\cdot\delta y=\bar q\cdot\delta q+\bar x\cdot\delta x$, with
 `δy` itself obtained from a finite difference — the same methodology the test suite already uses
@@ -81,7 +81,7 @@ rnea_vjp(model, workspace, vjp, q.data(), v.data(), a.data(), tau_bar_seed.data(
 Same finite-difference check as above, this time perturbing `(q, v, a)` and comparing against
 `effort_loss`; same three `report.small` calls, same tolerances.
 
-**`crba_mvp_vjp`/`crba_vjp`**: for `y = M(q) @ x`, there's no scalar loss to differentiate — `y` is
+**`mass_matvec_vjp`/`inverse_mass_matvec_vjp`**: for `y = M(q) @ x`, there's no scalar loss to differentiate — `y` is
 a vector, not a number — so instead of a loss gradient check, the adjoint identity itself is
 verified directly. A VJP's defining property, for any map $y=f(q,x)$ with Jacobian
 $J=[\partial y/\partial q\ \ \partial y/\partial x]$, is that it returns $(\bar q,\bar x)=J^\mathsf{T}\bar y$;
@@ -95,10 +95,10 @@ dense $J$ is ever formed:
 
 ```cpp
 Vec y(nv), q_bar3(nv), x_bar3(nv);
-crba_mvp_vjp(model, workspace, vjp, q.data(), x.data(), y_bar.data(), y.data(),
+mass_matvec_vjp(model, workspace, vjp, q.data(), x.data(), y_bar.data(), y.data(),
     q_bar3.data(), x_bar3.data());
 
-const auto mass_matvec = [&](const Vec& qi, const Vec& xi) {
+const auto apply_mass_matrix = [&](const Vec& qi, const Vec& xi) {
     Vec Mi(nv * nv), result(nv, 0.0);
     crba(model, workspace, qi.data(), Mi.data());
     for (int i = 0; i < nv; ++i) {
@@ -108,23 +108,23 @@ const auto mass_matvec = [&](const Vec& qi, const Vec& xi) {
     }
     return result;
 };
-const Vec y_plus = mass_matvec(q_plus, x_plus);
-const Vec y_minus = mass_matvec(q_minus, x_minus);
+const Vec y_plus = apply_mass_matrix(q_plus, x_plus);
+const Vec y_minus = apply_mass_matrix(q_minus, x_minus);
 dy_fd[i] = (y_plus[i] - y_minus[i]) / (2 * h);
 // mvp_lhs = dot(y_bar, dy_fd); mvp_rhs = dot(q_bar3, dq) + dot(x_bar3, dx);
 ```
 
-> **`crba_mvp_vjp(model, workspace, vjp, q, x, y_bar, y, q_bar, x_bar)`** — given a cotangent `y_bar`
+> **`mass_matvec_vjp(model, workspace, vjp, q, x, y_bar, y, q_bar, x_bar)`** — given a cotangent `y_bar`
 > on `M(q) @ x`, returns `(q_bar, x_bar)` such that the adjoint identity above holds for every
-> tangent direction; `y` (the primal `M(q) @ x`) comes back too. Declared in `crba_vjp.hpp` despite
-> the `mvp` name, alongside `crba_vjp` itself.
+> tangent direction; `y` (the primal `M(q) @ x`) comes back too. Declared in `mass_matvec_vjp.hpp` despite
+> the `mvp` name, alongside `inverse_mass_matvec_vjp` itself.
 >
-> **`crba_vjp(model, workspace, vjp, q, x, z_bar, z, q_bar, x_bar)`** — the same adjoint relationship
+> **`inverse_mass_matvec_vjp(model, workspace, vjp, q, x, z_bar, z, q_bar, x_bar)`** — the same adjoint relationship
 > for `z = M(q)^{-1} @ x` instead of `M(q) @ x`; checked the identical way below against a finite
-> difference of `inverse_mass_matvec` (built from `crba_derivatives`'s `Minv`, the same helper
+> difference of `inverse_mass_matvec` (built from `inverse_mass_matrix`'s `Minv`, the same helper
 > pattern as example 12).
 
-`report.small` on `mvp_lhs - mvp_rhs` (and the analogous `vjp_lhs - vjp_rhs` for `crba_vjp`)
+`report.small` on `mvp_lhs - mvp_rhs` (and the analogous `vjp_lhs - vjp_rhs` for `inverse_mass_matvec_vjp`)
 confirms both sides of the identity agree to within `1e-4` — note this is one check per function,
 not three, since the identity bundles `q_bar` and `x_bar` together into a single scalar comparison
 rather than checking each gradient component separately.

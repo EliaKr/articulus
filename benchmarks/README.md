@@ -19,8 +19,8 @@ runner (`main.cpp` / `main.cu`) and one source per *family*, with the same famil
 | --- | --- | --- |
 | `dynamics` | RNEA, ABA, CRBA on CPU, CPU loop, (CPU parallel), SIMD, Pinocchio | RNEA, ABA, CRBA |
 | `derivatives` | RNEA-deriv, Minv, ABA-deriv on the same backends | the same |
-| `jvp` | RNEA/CRBA/ABA/Minv JVPs against their dense baselines (`host/matvec.hpp`); Pinocchio dense baselines | the JVPs |
-| `vjp` | RNEA/ABA/CRBA-mvp/CRBA VJPs against their dense or finite-difference baselines; Pinocchio dense baselines | the VJPs |
+| `jvp` | RNEA/ABA JVPs and the `M`/`Minv` matvecs against their dense baselines (`host/matvec.hpp`); Pinocchio dense baselines | the JVPs and matvecs |
+| `vjp` | RNEA/ABA VJPs and the VJPs of the `M`/`Minv` matvecs against their dense or finite-difference baselines; Pinocchio dense baselines | the VJPs |
 | `kinematics` | FK, frame poses, body/frame velocities and accelerations | the same |
 | `jacobian` | Jacobian trees, body/frame Jacobians, their time derivatives, `-cached` queries | the same |
 | `center_of_mass` | COM, COM state, COM Jacobian and its derivative | the same |

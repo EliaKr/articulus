@@ -17,13 +17,13 @@
 #include <articulus/algorithm/cuda/center_of_mass.hpp>
 #include <articulus/algorithm/cuda/configuration.hpp>
 #include <articulus/algorithm/cuda/crba.hpp>
-#include <articulus/algorithm/cuda/crba_derivatives.hpp>
-#include <articulus/algorithm/cuda/crba_jvp.hpp>
-#include <articulus/algorithm/cuda/crba_mvp.hpp>
-#include <articulus/algorithm/cuda/crba_vjp.hpp>
+#include <articulus/algorithm/cuda/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/cuda/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/cuda/jacobian.hpp>
 #include <articulus/algorithm/cuda/jacobian_time_derivative.hpp>
 #include <articulus/algorithm/cuda/kinematics.hpp>
+#include <articulus/algorithm/cuda/mass_matvec.hpp>
+#include <articulus/algorithm/cuda/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/cuda/rnea.hpp>
 #include <articulus/algorithm/cuda/rnea_derivatives.hpp>
 #include <articulus/algorithm/cuda/rnea_jvp.hpp>

@@ -197,9 +197,9 @@ namespace articulus
      * 2(\mathrm{RNEA}(q,v,a)-\mathrm{RNEA}(q,0,a))@f$ (the bias force is quadratic in @f$v@f$).
      * For finite-difference checks use central differences on the manifold with
      * step @f$\approx\epsilon^{1/3}@f$. For forward-dynamics derivatives use
-     * `aba_derivatives`, which is cheaper than combining this call with `crba_derivatives`.
+     * `aba_derivatives`, which is cheaper than combining this call with `inverse_mass_matrix`.
      *
-     * @see aba_derivatives, crba_derivatives, crba
+     * @see aba_derivatives, inverse_mass_matrix, crba
      * @guide{Section "Analytical derivatives"}
      */
     // clang-format on

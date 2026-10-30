@@ -247,7 +247,7 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/center_of_mass.cu
         src/cuda/configuration.cu
         src/cuda/crba.cu
-        src/cuda/crba_vjp.cu
+        src/cuda/mass_matvec_vjp.cu
         src/cuda/derivatives.cu
         src/cuda/jacobian.cu
         src/cuda/jacobian_time_derivative.cu

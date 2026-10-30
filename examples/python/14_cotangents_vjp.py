@@ -2,7 +2,7 @@
 one O(N_b) pass, without ever assembling a Jacobian -- the building block of differentiable
 simulation / trajectory optimization, where a scalar loss's gradient needs to flow back through
 RNEA/ABA/the mass matrix. Each one is checked the way a machine-learning gradient check works:
-against a central finite difference of the loss itself (or, for crba_mvp_vjp/crba_vjp, which have
+against a central finite difference of the loss itself (or, for mass_matvec_vjp/inverse_mass_matvec_vjp, which have
 no natural scalar loss, against the adjoint identity ybar.dy = qbar.dq + xbar.dx with a
 finite-differenced dy)."""
 import sys
@@ -80,24 +80,24 @@ report.small(float(np.linalg.norm(v_bar2 - grad_v2_fd)), 1e-5,
 report.small(float(np.linalg.norm(q_bar2 - grad_q2_fd)), 1e-4,
              "rnea_vjp's q_bar = dL/dq  [finite-difference gradient check]")
 
-# ---- crba_mvp_vjp / crba_vjp: no scalar loss to check against, so verify the adjoint identity
+# ---- mass_matvec_vjp / inverse_mass_matvec_vjp: no scalar loss to check against, so verify the adjoint identity
 # ybar.dy = qbar.dq + xbar.dx directly, with dy from a finite difference.
 dq, dx = rng.uniform(-1, 1, nv), rng.uniform(-1, 1, nv)
 q_plus, q_minus = arti.integrate(model, q, dq, h), arti.integrate(model, q, dq, -h)
 x_plus, x_minus = x + h * dx, x - h * dx
 
-y, q_bar3, x_bar3 = arti.crba_mvp_vjp(model, q, x, y_bar, workspace=workspace)
+y, q_bar3, x_bar3 = arti.mass_matvec_vjp(model, q, x, y_bar, workspace=workspace)
 y_plus = arti.crba(model, q_plus, workspace=workspace) @ x_plus
 y_minus = arti.crba(model, q_minus, workspace=workspace) @ x_minus
 dy_fd = (y_plus - y_minus) / (2 * h)
 report.small(float(y_bar @ dy_fd - (q_bar3 @ dq + x_bar3 @ dx)), 1e-4,
-             "crba_mvp_vjp adjoint identity: ybar.dy = qbar.dq + xbar.dx  [finite-differenced dy]")
+             "mass_matvec_vjp adjoint identity: ybar.dy = qbar.dq + xbar.dx  [finite-differenced dy]")
 
-z, q_bar4, x_bar4 = arti.crba_vjp(model, q, x, z_bar, workspace=workspace)
-z_plus = arti.crba_derivatives(model, q_plus, workspace=workspace) @ x_plus
-z_minus = arti.crba_derivatives(model, q_minus, workspace=workspace) @ x_minus
+z, q_bar4, x_bar4 = arti.inverse_mass_matvec_vjp(model, q, x, z_bar, workspace=workspace)
+z_plus = arti.inverse_mass_matrix(model, q_plus, workspace=workspace) @ x_plus
+z_minus = arti.inverse_mass_matrix(model, q_minus, workspace=workspace) @ x_minus
 dz_fd = (z_plus - z_minus) / (2 * h)
 report.small(float(z_bar @ dz_fd - (q_bar4 @ dq + x_bar4 @ dx)), 1e-4,
-             "crba_vjp adjoint identity: zbar.dz = qbar.dq + xbar.dx  [finite-differenced dz]")
+             "inverse_mass_matvec_vjp adjoint identity: zbar.dz = qbar.dq + xbar.dx  [finite-differenced dz]")
 
 sys.exit(report.finish())

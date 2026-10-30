@@ -1210,10 +1210,10 @@ no exception (the host does not detect it); NaN for that robot\\
 \end{center}
 
 ``The outputs'' means every output of the call: the acceleration for \code{aba}; the
-matrix for \code{mass\_matrix\_inverse}; the primal acceleration and all three
+matrix for \code{inverse\_mass\_matrix}; the primal acceleration and all three
 matrices for \code{aba\_derivatives}. The shared failure handler is
 \emph{host-only code that the device compiler must still parse}, and it must not
-assume an acceleration output exists (\code{mass\_matrix\_inverse} has none): an
+assume an acceleration output exists (\code{inverse\_mass\_matrix} has none): an
 earlier revision dereferenced a null pointer there, so a non-positive inertia crashed
 the scalar inverse instead of throwing. The policy is covered by a regression test.
 This prevents a caller from accidentally consuming stale workspace values after an
@@ -1555,7 +1555,7 @@ derivation below is written in Articulus' notation.
 
 \subsection{Why not invert CRBA's dense matrix}
 
-The public \code{mass\_matrix\_inverse} operation returns the dense matrix
+The public \code{inverse\_mass\_matrix} operation returns the dense matrix
 $M^{-1}$, but it does not first call CRBA and then a dense $n_v^3$
 factorization. ABA already performs a tree-structured elimination of $M$: its
 backward pass produces, per body, the joint-space pivot $D_i=S_i\transpose I^A_iS_i$
@@ -2526,7 +2526,7 @@ per robot.
 \paragraph{Failure semantics.} Same condition and the same all-NaN policy as ABA
 (Section~\ref{sec:aba-positive-definite}): the scalar functions throw after poisoning
 \emph{every} output (for \code{aba\_derivatives}, the primal acceleration and all three
-matrices; for \code{mass\_matrix\_inverse}, the matrix), SIMD poisons only the failed
+matrices; for \code{inverse\_mass\_matrix}, the matrix), SIMD poisons only the failed
 lanes of all outputs, and CUDA poisons all outputs of the failed robot and cannot
 throw.
 
@@ -2621,7 +2621,7 @@ placements cannot distinguish them; Section~\ref{sec:guide-derivative-tests}'s s
 accordingly insists on a branched robot with a rotated placement, not only an axis-aligned chain.
 \end{derivbox}
 
-\subsubsection{CRBA-JVP: $M(q)\,\delta a$ without $M$}
+\subsubsection{Mass-matrix product: $M(q)\,\delta a$ without $M$}
 
 RNEA is affine in $a$ (equation~\eqref{eq:guide-dynamics-affine}), so setting $\delta q=\delta v=0$
 in equations~\eqref{eq:guide-jvp-velocity}--\eqref{eq:guide-jvp-propagation} must collapse to
@@ -2639,7 +2639,7 @@ as well, leaving exactly
 \end{equation}
 CRBA's own defining recursion (one unit column at a time in the usual presentation, here generalized
 to an arbitrary direction $\delta a$), needing only $q$ and $\delta a$ -- no velocity, bias,
-gravity, or primal RNEA pass at all. \code{crba\_jvp} is this dedicated specialization, cheaper than
+gravity, or primal RNEA pass at all. \code{mass\_matvec} is this dedicated specialization, cheaper than
 calling \code{rnea\_jvp} with $\delta q=\delta v=0$ and discarding the (then provably zero)
 velocity-tangent work.
 
@@ -2682,26 +2682,26 @@ Two further special cases are exact oracles on their own: $\delta q=\delta v=0$ 
 $\delta\ddot q=M^{-1}\delta\tau$ (validating the matrix-free solve independently of RNEA-JVP), and
 $\delta\tau=0$ must give $\delta\ddot q=-M^{-1}g$.
 
-\subsubsection{A dedicated $M(q)^{-1}x$: \code{mass\_matrix\_inverse\_jvp}}
+\subsubsection{A dedicated $M(q)^{-1}x$: \code{inverse\_mass\_matvec}}
 
 Setting $\delta q=\delta v=0$ in equation~\eqref{eq:guide-aba-jvp} makes $g$ (RNEA-JVP)
 identically zero -- no velocity, no primal \code{rnea()} pass, nothing left to evaluate --
 leaving exactly $\delta\ddot q=M(q)^{-1}\delta\tau$. Routing this special case through
 \code{aba\_jvp} still pays for a full, velocity-dependent primal \code{aba()} call and
 RNEA-JVP's own (then provably zero) forward-velocity/acceleration/force tangent sweeps before
-reaching the useful part. \code{mass\_matrix\_inverse\_jvp} is the dedicated, cheaper
-specialization that skips straight to it, exactly mirroring how \code{crba\_jvp} above
+reaching the useful part. \code{inverse\_mass\_matvec} is the dedicated, cheaper
+specialization that skips straight to it, exactly mirroring how \code{mass\_matvec} above
 specializes \code{rnea\_jvp}'s $\delta q=\delta a=0$ case: the \emph{same} position-only
-articulated-inertia factorization Section~\ref{sec:guide-minv}'s \code{mass\_matrix\_inverse}
+articulated-inertia factorization Section~\ref{sec:guide-minv}'s \code{inverse\_mass\_matrix}
 itself builds (\code{initialize\_aba\_position\_only}/\code{backward\_aba\_position\_only}, or
 its constraint-embedding cluster counterpart for a mimic model), followed directly by this
 section's own matrix-free backward/forward solve against it -- needing only $q$ and $x$, no
-$v$, $\tau$, bias, or external force at all, and cheaper than \code{mass\_matrix\_inverse}
+$v$, $\tau$, bias, or external force at all, and cheaper than \code{inverse\_mass\_matrix}
 itself, which still has to run three further world-frame passes to assemble the dense
 $n_v\times n_v$ output this entry point never needs.
 
 \paragraph{Verification.} Exact (not approximate) on two independent counts, since $M^{-1}$ is
-linear: against \code{mass\_matrix\_inverse}'s own dense output times $x$, and against
+linear: against \code{inverse\_mass\_matrix}'s own dense output times $x$, and against
 \code{aba\_jvp} evaluated with $\delta q=\delta v=0$, $\delta\tau=x$ (any $(v,\tau)$), which by
 construction above must return the identical answer.
 
@@ -3495,7 +3495,7 @@ Public operation & Preparation & Core passes\\
 \code{rnea} & local transforms and context & forward $V$, forward $A$, force init, reverse forces\\
 \code{aba} & local transforms and context & forward $V$, ABA backward, ABA forward\\
 \code{crba} & world pose and world subspaces & compact composite merge, ancestor projection\\
-\code{mass\_matrix\_inverse} & local transforms and position-only context & ABA position-only, three Minv passes\\
+\code{inverse\_mass\_matrix} & local transforms and position-only context & ABA position-only, three Minv passes\\
 \code{rnea\_derivatives} & RNEA primal quantities and world conversion & derivative forward and reverse passes\\
 \code{aba\_derivatives} & fused ABA quantities & derivative passes plus Minv and chain rule\\
 \bottomrule

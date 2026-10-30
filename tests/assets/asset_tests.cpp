@@ -1,4 +1,4 @@
-#include <articulus/algorithm/crba_derivatives.hpp>
+#include <articulus/algorithm/inverse_mass_matrix.hpp>
 #include <articulus/articulus.hpp>
 
 #include <algorithm>
@@ -351,7 +351,7 @@ namespace articulus_test::scalar_asset
         std::vector<double> Mf(static_cast<std::size_t>(nf) * nf),
             Minv(static_cast<std::size_t>(n) * n);
         articulus::crba(full, wf, qf.data(), Mf.data());
-        articulus::crba_derivatives(model, wm, q.data(), Minv.data());
+        articulus::inverse_mass_matrix(model, wm, q.data(), Minv.data());
         std::vector<double> Mr(static_cast<std::size_t>(n) * n, 0.0);
         for (int i = 0; i < n; ++i) {
             for (int j = 0; j < n; ++j) {

@@ -20,9 +20,9 @@
 
 #include <articulus/algorithm/detail/core/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/aba.hpp>
-#include <articulus/algorithm/simd/crba_derivatives.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 #include <articulus/algorithm/simd/detail/mimic_tree.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 
 #include <type_traits>
@@ -132,7 +132,7 @@ namespace articulus::simd
         const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
         const std::size_t n = static_cast<std::size_t>(model.nv());
         aba_impl<false>(model, workspace, q, v, tau, external_forces, a);
-        crba_derivatives_impl<false>(model, workspace, q, ddq_dtau);
+        inverse_mass_matrix_impl<false>(model, workspace, q, ddq_dtau);
         detail::mimic_expand_positions(model, workspace, q, tree.q.data());
         detail::mimic_expand_rates(model, workspace, v, tree.v.data());
         detail::mimic_expand_rates(model, workspace, a, tree.a.data());

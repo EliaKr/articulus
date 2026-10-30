@@ -2,12 +2,12 @@
 //
 //   RNEA-vjp      (q_bar, v_bar, a_bar) = J^T tau_bar   vs RNEA-deriv+CRBA+matvec^T
 //   ABA-vjp       (tau_bar, q_bar, v_bar) = J^T a_bar   vs ABA-deriv+matvec^T
-//   CRBA-mvp-vjp  cotangents of y = M(q) x              vs CRBA+FD(2nv)+matvec
-//   CRBA-vjp      cotangents of z = M(q)^-1 x           vs Minv+FD(2nv)+matvec
+//   M-matvec-vjp  cotangents of y = M(q) x              vs CRBA+FD(2nv)+matvec
+//   Minv-matvec-vjp      cotangents of z = M(q)^-1 x           vs Minv+FD(2nv)+matvec
 //
 // There is no dense dM/dq in Articulus, so the CRBA baselines get q_bar from central finite
-// differences of crba_mvp()/crba_jvp() over every coordinate (2 nv calls) and x_bar from the
-// dense (symmetric) M or M^-1. Every row checks q_bar. Pinocchio has no matrix-free
+// differences of mass_matvec()/inverse_mass_matvec() over every coordinate (2 nv calls) and x_bar
+// from the dense (symmetric) M or M^-1. Every row checks q_bar. Pinocchio has no matrix-free
 // products; its rows are the RNEA and ABA dense baselines.
 
 #include "families.hpp"
@@ -22,19 +22,19 @@
 #include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/algorithm/configuration.hpp>
 #include <articulus/algorithm/crba.hpp>
-#include <articulus/algorithm/crba_derivatives.hpp>
-#include <articulus/algorithm/crba_jvp.hpp>
-#include <articulus/algorithm/crba_mvp.hpp>
-#include <articulus/algorithm/crba_vjp.hpp>
+#include <articulus/algorithm/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/inverse_mass_matvec.hpp>
+#include <articulus/algorithm/mass_matvec.hpp>
+#include <articulus/algorithm/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/aba_vjp.hpp>
 #include <articulus/algorithm/simd/configuration.hpp>
-#include <articulus/algorithm/simd/crba_derivatives.hpp>
-#include <articulus/algorithm/simd/crba_jvp.hpp>
-#include <articulus/algorithm/simd/crba_mvp.hpp>
-#include <articulus/algorithm/simd/crba_vjp.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matvec.hpp>
+#include <articulus/algorithm/simd/mass_matvec.hpp>
+#include <articulus/algorithm/simd/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/rnea_vjp.hpp>
 #include <articulus/math/constants.hpp>
@@ -55,7 +55,7 @@ namespace articulus::benchmarks
     {
 
         // The cotangent seeds and products' inputs of every robot (robot-fastest).
-        // CRBA-mvp-vjp takes x = da and CRBA-vjp x = dtau, like the jvp family and CUDA.
+        // M-matvec-vjp takes x = da and Minv-matvec-vjp x = dtau, like the jvp family and CUDA.
         template <class T> struct Cotangents
         {
             Cotangents(int nv, int robots) :
@@ -153,35 +153,35 @@ namespace articulus::benchmarks
                 articulus::crba(model, workspace, in.q.data(), C.data());
                 simd_matvec(C.data(), c.y_bar.data(), dense_v_bar.data(), nv);
                 finite_difference_q_bar(nv, 1, c.y_bar, plus, minus, dense_q_bar, perturb, [&] {
-                    articulus::crba_mvp(
+                    articulus::mass_matvec(
                         model, workspace, jvp, q_plus.data(), c.x_mvp.data(), plus.data());
-                    articulus::crba_mvp(
+                    articulus::mass_matvec(
                         model, workspace, jvp, q_minus.data(), c.x_mvp.data(), minus.data());
                 });
             };
-            compare_rows(options, "CPU", 1, "CRBA-mvp-vjp", "CRBA+FD(2nv)+matvec", n, q_bar,
+            compare_rows(options, "CPU", 1, "M-matvec-vjp", "CRBA+FD(2nv)+matvec", n, q_bar,
                 dense_q_bar,
                 [&] {
-                    articulus::crba_mvp_vjp(model, workspace, vjp, in.q.data(), c.x_mvp.data(),
+                    articulus::mass_matvec_vjp(model, workspace, vjp, in.q.data(), c.x_mvp.data(),
                         c.y_bar.data(), primal.data(), q_bar.data(), v_bar.data());
                 },
                 mvp_fd, { { &q_bar, &dense_q_bar }, { &v_bar, &dense_v_bar } });
 
             const auto minv_fd = [&] {
-                articulus::crba_derivatives(model, workspace, in.q.data(), C.data());
+                articulus::inverse_mass_matrix(model, workspace, in.q.data(), C.data());
                 simd_matvec(C.data(), c.y_bar.data(), dense_v_bar.data(), nv);
                 finite_difference_q_bar(nv, 1, c.y_bar, plus, minus, dense_q_bar, perturb, [&] {
-                    articulus::crba_jvp(
+                    articulus::inverse_mass_matvec(
                         model, workspace, jvp, q_plus.data(), c.x_minv.data(), plus.data());
-                    articulus::crba_jvp(
+                    articulus::inverse_mass_matvec(
                         model, workspace, jvp, q_minus.data(), c.x_minv.data(), minus.data());
                 });
             };
-            compare_rows(options, "CPU", 1, "CRBA-vjp", "Minv+FD(2nv)+matvec", n, q_bar,
+            compare_rows(options, "CPU", 1, "Minv-matvec-vjp", "Minv+FD(2nv)+matvec", n, q_bar,
                 dense_q_bar,
                 [&] {
-                    articulus::crba_vjp(model, workspace, vjp, in.q.data(), c.x_minv.data(),
-                        c.y_bar.data(), primal.data(), q_bar.data(), v_bar.data());
+                    articulus::inverse_mass_matvec_vjp(model, workspace, vjp, in.q.data(),
+                        c.x_minv.data(), c.y_bar.data(), primal.data(), q_bar.data(), v_bar.data());
                 },
                 minv_fd, { { &q_bar, &dense_q_bar }, { &v_bar, &dense_v_bar } });
         }
@@ -256,36 +256,36 @@ namespace articulus::benchmarks
                 batched_matvec<T, Width>(C.data(), c.y_bar.data(), dense_v_bar.data(), nv, robots);
                 finite_difference_q_bar(
                     nv, robots, c.y_bar, plus, minus, dense_q_bar, perturb, [&] {
-                        articulus::simd::crba_mvp(
+                        articulus::simd::mass_matvec(
                             model, workspace, q_plus.data(), c.x_mvp.data(), plus.data());
-                        articulus::simd::crba_mvp(
+                        articulus::simd::mass_matvec(
                             model, workspace, q_minus.data(), c.x_mvp.data(), minus.data());
                     });
             };
-            compare_rows(options, "SIMD", robots, "CRBA-mvp-vjp", "CRBA+FD(2nv)+matvec", count,
+            compare_rows(options, "SIMD", robots, "M-matvec-vjp", "CRBA+FD(2nv)+matvec", count,
                 q_bar, dense_q_bar,
                 [&] {
-                    articulus::simd::crba_mvp_vjp(model, workspace, q, c.x_mvp.data(),
+                    articulus::simd::mass_matvec_vjp(model, workspace, q, c.x_mvp.data(),
                         c.y_bar.data(), primal.data(), q_bar.data(), v_bar.data());
                 },
                 mvp_fd, { { &q_bar, &dense_q_bar }, { &v_bar, &dense_v_bar } });
 
             const auto minv_fd = [&] {
-                articulus::simd::crba_derivatives(model, workspace, q, C.data());
+                articulus::simd::inverse_mass_matrix(model, workspace, q, C.data());
                 batched_matvec<T, Width>(C.data(), c.y_bar.data(), dense_v_bar.data(), nv, robots);
                 finite_difference_q_bar(
                     nv, robots, c.y_bar, plus, minus, dense_q_bar, perturb, [&] {
-                        articulus::simd::crba_jvp(
+                        articulus::simd::inverse_mass_matvec(
                             model, workspace, q_plus.data(), c.x_minv.data(), plus.data());
-                        articulus::simd::crba_jvp(
+                        articulus::simd::inverse_mass_matvec(
                             model, workspace, q_minus.data(), c.x_minv.data(), minus.data());
                     });
             };
-            compare_rows(options, "SIMD", robots, "CRBA-vjp", "Minv+FD(2nv)+matvec", count, q_bar,
-                dense_q_bar,
+            compare_rows(options, "SIMD", robots, "Minv-matvec-vjp", "Minv+FD(2nv)+matvec", count,
+                q_bar, dense_q_bar,
                 [&] {
-                    articulus::simd::crba_vjp(model, workspace, q, c.x_minv.data(), c.y_bar.data(),
-                        primal.data(), q_bar.data(), v_bar.data());
+                    articulus::simd::inverse_mass_matvec_vjp(model, workspace, q, c.x_minv.data(),
+                        c.y_bar.data(), primal.data(), q_bar.data(), v_bar.data());
                 },
                 minv_fd, { { &q_bar, &dense_q_bar }, { &v_bar, &dense_v_bar } });
         }

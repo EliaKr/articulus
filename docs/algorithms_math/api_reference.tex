@@ -193,7 +193,7 @@ registered frame\\
 \eqref{eq:crba-offdiagonal} and, in the world frame,
 \eqref{eq:guide-world-crba-derived} & computes the dense joint-space mass matrix
 \code{M} from \code{q} alone\\
-\code{mass\_matrix\_inverse} & equations~\eqref{eq:guide-minv-back},
+\code{inverse\_mass\_matrix} & equations~\eqref{eq:guide-minv-back},
 \eqref{eq:guide-minv-fwd} & the dense $M^{-1}$ from \code{q}, without a dense
 solve\\
 \code{rnea\_derivatives} & equations~\eqref{eq:guide-rnea-derivative-entry},
@@ -297,7 +297,7 @@ tree model used for parity tests and by \code{crba} and the derivatives\\
 \end{center}
 
 \code{rnea} returns $G\transpose\operatorname{RNEA}_{\mathrm{tree}}$, \code{aba}
-and \code{mass\_matrix\_inverse} use the cluster elimination of
+and \code{inverse\_mass\_matrix} use the cluster elimination of
 Section~\ref{sec:guide-mimic}, and \code{crba} and the derivatives project the
 tree-model result with $G$. Mimic-free models take the unchanged fast path.
 The SIMD and CUDA facades support the same calls.

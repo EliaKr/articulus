@@ -248,7 +248,7 @@ def run_articulus_cuda(
             "RNEA": lambda download: articulus.cuda.rnea(batch, download=download),
             "ABA": lambda download: articulus.cuda.aba(batch, download=download),
             "CRBA": lambda download: articulus.cuda.crba(batch, download=download),
-            "Minv": lambda download: articulus.cuda.crba_derivatives(batch, download=download),
+            "Minv": lambda download: articulus.cuda.inverse_mass_matrix(batch, download=download),
         }
         for operation in OPERATIONS:
             if operation == "ABA":
@@ -310,7 +310,7 @@ def run_articulus_simd(
                 workspace, states.q_art, states.v_art, states.tau_art
             ),
             "CRBA": lambda: articulus.batch.crba(workspace, states.q_art),
-            "Minv": lambda: articulus.batch.crba_derivatives(workspace, states.q_art),
+            "Minv": lambda: articulus.batch.inverse_mass_matrix(workspace, states.q_art),
         }
         for operation in OPERATIONS:
             elapsed = time_operation(operations[operation], args.warmup, args.iterations)

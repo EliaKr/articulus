@@ -2,9 +2,9 @@
 // Jacobian, then multiply) on the same backend:
 //
 //   RNEA-jvp   dtau = dtau/dq dq + dtau/dv dv + M da   vs RNEA-deriv+CRBA+matvec
-//   CRBA-jvp   M(q) x                                  vs CRBA+matvec
+//   M-matvec   M(q) x                                  vs CRBA+matvec
 //   ABA-jvp    da = da/dq dq + da/dv dv + M^-1 dtau    vs ABA-deriv+matvec
-//   Minv-jvp   M(q)^-1 x                               vs Minv+matvec
+//   Minv-matvec   M(q)^-1 x                               vs Minv+matvec
 //
 // Pinocchio has no matrix-free products; its rows are the dense baselines.
 
@@ -19,16 +19,16 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/crba.hpp>
-#include <articulus/algorithm/crba_derivatives.hpp>
-#include <articulus/algorithm/crba_jvp.hpp>
-#include <articulus/algorithm/crba_mvp.hpp>
+#include <articulus/algorithm/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/inverse_mass_matvec.hpp>
+#include <articulus/algorithm/mass_matvec.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/aba_jvp.hpp>
-#include <articulus/algorithm/simd/crba_derivatives.hpp>
-#include <articulus/algorithm/simd/crba_jvp.hpp>
-#include <articulus/algorithm/simd/crba_mvp.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matvec.hpp>
+#include <articulus/algorithm/simd/mass_matvec.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/rnea_jvp.hpp>
 #include <articulus/simd.hpp>
@@ -49,8 +49,8 @@ namespace articulus::benchmarks
     namespace
     {
 
-        // The tangent directions of every robot (robot-fastest). CRBA-jvp multiplies `da`,
-        // Minv-jvp multiplies `dtau`, like the CUDA rows.
+        // The tangent directions of every robot (robot-fastest). M-matvec multiplies `da`,
+        // Minv-matvec multiplies `dtau`, like the CUDA rows.
         template <class T> struct Tangents
         {
             Tangents(int nv, int robots) :
@@ -100,9 +100,9 @@ namespace articulus::benchmarks
                 { { &fast, &dense } });
 
             compare_rows(
-                options, "CPU", 1, "CRBA-jvp", "CRBA+matvec", n, fast, dense,
+                options, "CPU", 1, "M-matvec", "CRBA+matvec", n, fast, dense,
                 [&] {
-                    articulus::crba_mvp(
+                    articulus::mass_matvec(
                         model, workspace, jvp, in.q.data(), t.da.data(), fast.data());
                 },
                 [&] {
@@ -129,13 +129,13 @@ namespace articulus::benchmarks
                 { { &fast, &dense } });
 
             compare_rows(
-                options, "CPU", 1, "Minv-jvp", "Minv+matvec", n, fast, dense,
+                options, "CPU", 1, "Minv-matvec", "Minv+matvec", n, fast, dense,
                 [&] {
-                    articulus::crba_jvp(
+                    articulus::inverse_mass_matvec(
                         model, workspace, jvp, in.q.data(), t.dtau.data(), fast.data());
                 },
                 [&] {
-                    articulus::crba_derivatives(model, workspace, in.q.data(), C.data());
+                    articulus::inverse_mass_matrix(model, workspace, in.q.data(), C.data());
                     simd_matvec(C.data(), t.dtau.data(), dense.data(), nv);
                 },
                 { { &fast, &dense } });
@@ -179,9 +179,11 @@ namespace articulus::benchmarks
                 { { &fast, &dense } });
 
             compare_rows(
-                options, "SIMD", robots, "CRBA-jvp", "CRBA+matvec", static_cast<std::size_t>(nv),
+                options, "SIMD", robots, "M-matvec", "CRBA+matvec", static_cast<std::size_t>(nv),
                 fast, dense,
-                [&] { articulus::simd::crba_mvp(model, workspace, q, t.da.data(), fast.data()); },
+                [&] {
+                    articulus::simd::mass_matvec(model, workspace, q, t.da.data(), fast.data());
+                },
                 [&] {
                     articulus::simd::crba(model, workspace, q, C.data());
                     batched_matvec<T, Width>(C.data(), t.da.data(), dense.data(), nv, robots);
@@ -206,11 +208,14 @@ namespace articulus::benchmarks
                 { { &fast, &dense } });
 
             compare_rows(
-                options, "SIMD", robots, "Minv-jvp", "Minv+matvec", static_cast<std::size_t>(nv),
+                options, "SIMD", robots, "Minv-matvec", "Minv+matvec", static_cast<std::size_t>(nv),
                 fast, dense,
-                [&] { articulus::simd::crba_jvp(model, workspace, q, t.dtau.data(), fast.data()); },
                 [&] {
-                    articulus::simd::crba_derivatives(model, workspace, q, C.data());
+                    articulus::simd::inverse_mass_matvec(
+                        model, workspace, q, t.dtau.data(), fast.data());
+                },
+                [&] {
+                    articulus::simd::inverse_mass_matrix(model, workspace, q, C.data());
                     batched_matvec<T, Width>(C.data(), t.dtau.data(), dense.data(), nv, robots);
                 },
                 { { &fast, &dense } });

@@ -13,7 +13,7 @@ def test_dynamics_identities(seed, floating, mimic):
     np.testing.assert_allclose(arti.aba(model, q, v, tau), a, atol=1e-8)
     mass = arti.crba(model, q)
     np.testing.assert_allclose(mass, mass.T, atol=1e-10)
-    np.testing.assert_allclose(arti.crba_derivatives(model, q) @ mass, np.eye(model.nv), atol=1e-8)
+    np.testing.assert_allclose(arti.inverse_mass_matrix(model, q) @ mass, np.eye(model.nv), atol=1e-8)
     # tau = M a + h(q, v): linear in a.
     bias = arti.rnea(model, q, v, np.zeros(model.nv))
     np.testing.assert_allclose(tau, mass @ a + bias, atol=1e-8)
@@ -41,7 +41,7 @@ def test_derivatives_match_finite_differences(seed, floating, mimic):
     tau = arti.rnea(model, q, v, a)
     ddq, ddv, ddtau, acc = arti.aba_derivatives(model, q, v, tau)
     np.testing.assert_allclose(acc, a, atol=1e-8)
-    np.testing.assert_allclose(ddtau, arti.crba_derivatives(model, q), atol=1e-8)
+    np.testing.assert_allclose(ddtau, arti.inverse_mass_matrix(model, q), atol=1e-8)
     fd = np.empty_like(ddq)
     for k in range(model.nv):
         e = np.zeros(model.nv)
@@ -65,11 +65,11 @@ def test_jvp_vjp_match_primals_and_adjoint_identity(seed, floating, mimic):
     a_jvp, da_jvp = arti.aba_jvp(model, q, v, tau, dq, dv, dtau)
     np.testing.assert_allclose(a_jvp, arti.aba(model, q, v, tau), atol=1e-8)
 
-    # crba_mvp/crba_jvp: M(q) @ x and M(q)^-1 @ x without assembling the matrix.
+    # mass_matvec/inverse_mass_matvec: M(q) @ x and M(q)^-1 @ x without assembling the matrix.
     mass = arti.crba(model, q)
-    minv = arti.crba_derivatives(model, q)
-    np.testing.assert_allclose(arti.crba_mvp(model, q, da), mass @ da, atol=1e-8)
-    np.testing.assert_allclose(arti.crba_jvp(model, q, dtau), minv @ dtau, atol=1e-8)
+    minv = arti.inverse_mass_matrix(model, q)
+    np.testing.assert_allclose(arti.mass_matvec(model, q, da), mass @ da, atol=1e-8)
+    np.testing.assert_allclose(arti.inverse_mass_matvec(model, q, dtau), minv @ dtau, atol=1e-8)
 
     # rnea_vjp/aba_vjp: primal matches, and the adjoint identity holds exactly against
     # the JVPs above (bar . d(output) == sum of bar . d(input) for every tangent direction).
@@ -87,21 +87,21 @@ def test_jvp_vjp_match_primals_and_adjoint_identity(seed, floating, mimic):
     rhs2 = q_bar2 @ dq + v_bar2 @ dv + tau_bar2 @ dtau
     assert lhs2 == pytest.approx(rhs2, abs=1e-8)
 
-    # crba_mvp_vjp/crba_vjp: primal matches crba_mvp/crba_jvp, and (since there is no dense
+    # mass_matvec_vjp/inverse_mass_matvec_vjp: primal matches mass_matvec/inverse_mass_matvec, and (since there is no dense
     # dM(q)/dq oracle to contract against) the adjoint identity is checked against a finite
-    # difference of crba_mvp/crba_jvp themselves.
+    # difference of mass_matvec/inverse_mass_matvec themselves.
     y_bar = rng.uniform(-1, 1, model.nv)
-    y, qb, xb = arti.crba_mvp_vjp(model, q, da, y_bar)
-    np.testing.assert_allclose(y, arti.crba_mvp(model, q, da), atol=1e-10)
+    y, qb, xb = arti.mass_matvec_vjp(model, q, da, y_bar)
+    np.testing.assert_allclose(y, arti.mass_matvec(model, q, da), atol=1e-10)
     h = 1e-6
-    dmx = (arti.crba_mvp(model, arti.integrate(model, q, dq, h), da + h * dtau)
-           - arti.crba_mvp(model, arti.integrate(model, q, dq, -h), da - h * dtau)) / (2 * h)
+    dmx = (arti.mass_matvec(model, arti.integrate(model, q, dq, h), da + h * dtau)
+           - arti.mass_matvec(model, arti.integrate(model, q, dq, -h), da - h * dtau)) / (2 * h)
     assert y_bar @ dmx == pytest.approx(qb @ dq + xb @ dtau, abs=1e-4)
 
-    z, qbz, xbz = arti.crba_vjp(model, q, da, y_bar)
-    np.testing.assert_allclose(z, arti.crba_jvp(model, q, da), atol=1e-10)
-    dz = (arti.crba_jvp(model, arti.integrate(model, q, dq, h), da + h * dtau)
-          - arti.crba_jvp(model, arti.integrate(model, q, dq, -h), da - h * dtau)) / (2 * h)
+    z, qbz, xbz = arti.inverse_mass_matvec_vjp(model, q, da, y_bar)
+    np.testing.assert_allclose(z, arti.inverse_mass_matvec(model, q, da), atol=1e-10)
+    dz = (arti.inverse_mass_matvec(model, arti.integrate(model, q, dq, h), da + h * dtau)
+          - arti.inverse_mass_matvec(model, arti.integrate(model, q, dq, -h), da - h * dtau)) / (2 * h)
     assert y_bar @ dz == pytest.approx(qbz @ dq + xbz @ dtau, abs=1e-4)
 
 

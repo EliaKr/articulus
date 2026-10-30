@@ -2,11 +2,11 @@
 
 // clang-format off
 /**
- * @file crba_mvp.hpp
+ * @file mass_matvec.hpp
  * @brief Packed CPU SIMD mass matrix applied to a vector, without assembling it.
  *
  * @details
- * The scalar `articulus::crba_mvp` evaluated on `Width` independent robots per pack:
+ * The scalar `articulus::mass_matvec` evaluated on `Width` independent robots per pack:
  * @f$M(q)\,x@f$ in one forward+backward tree pass, never assembling @f$M@f$. Only the value
  * type differs from the scalar backend; the recursion
  * (`articulus::detail::algorithm_core::mass_matrix_vector_product`) is the exact same shared
@@ -14,11 +14,11 @@
  * not need the tree-expansion `crba()` itself uses for mimic models -- this stays in each
  * body's own local frame exactly like `rnea_jvp`.
  *
- * @see articulus::crba_mvp
+ * @see articulus::mass_matvec
  */
 // clang-format on
 
-#include <articulus/algorithm/detail/core/crba_mvp.hpp>
+#include <articulus/algorithm/detail/core/mass_matvec.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 
 namespace articulus::simd
@@ -28,7 +28,8 @@ namespace articulus::simd
     {
 
         template <bool HasMimic, class T, int Width>
-        void crba_mvp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* x, T* Mx)
+        void mass_matvec_pass(
+            const Model<T>& model, Workspace<T, Width>& workspace, const T* x, T* Mx)
         {
             auto& jvp_storage = workspace.jvp_storage();
             workspace.parallel_for(
@@ -44,7 +45,7 @@ namespace articulus::simd
         }
 
         template <bool Validate, class T, int Width>
-        void crba_mvp_impl(
+        void mass_matvec_impl(
             const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x, T* Mx)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -61,9 +62,9 @@ namespace articulus::simd
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, workspace, q);
             if (model.num_mimic_joints() > 0) {
-                crba_mvp_pass<true>(model, workspace, x, Mx);
+                mass_matvec_pass<true>(model, workspace, x, Mx);
             } else {
-                crba_mvp_pass<false>(model, workspace, x, Mx);
+                mass_matvec_pass<false>(model, workspace, x, Mx);
             }
         }
 
@@ -81,14 +82,14 @@ namespace articulus::simd
      * @param Mx Output @f$M(q)x@f$, same layout.
      *
      * @hint Position-only (no `v`, bias, gravity, or external-force state).
-     * @see articulus::crba_mvp, crba
+     * @see articulus::mass_matvec, crba
      */
     // clang-format on
     template <class T, int Width = native_width_v<T>>
-    void crba_mvp(
+    void mass_matvec(
         const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x, T* Mx)
     {
-        detail::crba_mvp_impl<true>(model, workspace, q, x, Mx);
+        detail::mass_matvec_impl<true>(model, workspace, q, x, Mx);
     }
 
 } // namespace articulus::simd

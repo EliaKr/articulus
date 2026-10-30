@@ -6,8 +6,8 @@ When only one directional derivative is needed — not the full `nv x nv` Jacobi
 computing it directly with a JVP is cheaper than building the dense object and contracting it. The
 example makes that concrete by reusing a *single* random direction across four unrelated-looking
 quantities, since a JVP is nothing more than "the derivative along one direction": the same vector
-plays the acceleration tangent for `rnea_jvp`, the input vector for `crba_mvp`, the torque tangent
-for `aba_jvp`, and the input vector for `crba_jvp` again. A floating base is used throughout
+plays the acceleration tangent for `rnea_jvp`, the input vector for `mass_matvec`, the torque tangent
+for `aba_jvp`, and the input vector for `inverse_mass_matvec` again. A floating base is used throughout
 specifically to prove the tangent-length convention holds even when `nq != nv`.
 
 ## Walkthrough
@@ -64,16 +64,16 @@ rnea(model, workspace, q_minus.data(), v_minus.data(), a_minus.data(), tau_minus
 dtau_fd[i] = (tau_plus[i] - tau_minus[i]) / (2 * h);
 ```
 
-**`crba_mvp`**: `M(q) @ x`, with `x = dx`, never assembling `M` — the special case of `rnea_jvp`
+**`mass_matvec`**: `M(q) @ x`, with `x = dx`, never assembling `M` — the special case of `rnea_jvp`
 with `dq = dv = 0`, `da = x` (RNEA is affine in its acceleration argument), but implemented as its
 own cheaper recursion rather than literally calling `rnea_jvp` that way:
 
 ```cpp
 Vec Mx(nv);
-crba_mvp(model, workspace, jvp, q.data(), dx.data(), Mx.data());
+mass_matvec(model, workspace, jvp, q.data(), dx.data(), Mx.data());
 ```
 
-> **`crba_mvp(model, workspace, jvp, q, x, Mx)`** — `M(q) @ x` directly, skipping both the
+> **`mass_matvec(model, workspace, jvp, q, x, Mx)`** — `M(q) @ x` directly, skipping both the
 > then-provably-zero velocity tangent and the primal `rnea` pass that `rnea_jvp` would otherwise do;
 > it needs only `q` and `x`.
 
@@ -96,16 +96,16 @@ aba_jvp(model, workspace, jvp, q.data(), v.data(), tau_consistent.data(), dq.dat
 > matrix-free application of $M(q)^{-1}$ that *reuses* (not recomputes) the articulated-inertia
 > factorization `aba` itself leaves behind — never building a dense `Minv`.
 
-**`crba_jvp`**: `M(q)^-1 @ x`, with `x = dx`, never assembling `Minv` — `aba_jvp`'s own chain rule
+**`inverse_mass_matvec`**: `M(q)^-1 @ x`, with `x = dx`, never assembling `Minv` — `aba_jvp`'s own chain rule
 with `dq = dv = 0`, so no primal `aba`/`rnea` pass runs at all:
 
 ```cpp
 Vec Minv_x(nv);
-crba_jvp(model, workspace, jvp, q.data(), dx.data(), Minv_x.data());
+inverse_mass_matvec(model, workspace, jvp, q.data(), dx.data(), Minv_x.data());
 ```
 
-> **`crba_jvp(model, workspace, jvp, q, x, Mx)`** — `M(q)^{-1} @ x` directly, using only the
-> position-only articulated-inertia factorization `crba_derivatives` itself already builds, followed
+> **`inverse_mass_matvec(model, workspace, jvp, q, x, Mx)`** — `M(q)^{-1} @ x` directly, using only the
+> position-only articulated-inertia factorization `inverse_mass_matrix` itself already builds, followed
 > by the same matrix-free solve `aba_jvp` uses.
 
 ## Options

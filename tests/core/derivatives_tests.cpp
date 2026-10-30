@@ -3,10 +3,10 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
-#include <articulus/algorithm/crba_derivatives.hpp>
-#include <articulus/algorithm/crba_jvp.hpp>
-#include <articulus/algorithm/crba_mvp.hpp>
-#include <articulus/algorithm/crba_vjp.hpp>
+#include <articulus/algorithm/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/inverse_mass_matvec.hpp>
+#include <articulus/algorithm/mass_matvec.hpp>
+#include <articulus/algorithm/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
@@ -191,16 +191,16 @@ namespace articulus_test::scalar_derivatives
         }
     }
 
-    // crba_derivatives()'s Minv must invert M on the chain, the branching tree (where M has a
+    // inverse_mass_matrix()'s Minv must invert M on the chain, the branching tree (where M has a
     // genuinely zero sibling block that Minv does not), and a chain with a fixed body mid-chain
     // (descendants below it must still see their ancestors' contribution to Minv).
-    void test_crba_derivatives_inverts_mass_matrix()
+    void test_inverse_mass_matrix_inverts_crba()
     {
         using T = double;
         DerivativeStates s = make_derivative_states();
 
         // On the chain, M comes from RNEA columns, not CRBA or ABA's own articulated-inertia
-        // machinery, so crba_derivatives() is checked against an oracle built by a completely
+        // machinery, so inverse_mass_matrix() is checked against an oracle built by a completely
         // different route. Gravity is nonzero, so each column must subtract the
         // zero-acceleration baseline RNEA(q,0,0) - otherwise every column picks up the same
         // constant gravity-bias term and this is no longer a mass-matrix column at all:
@@ -227,8 +227,8 @@ namespace articulus_test::scalar_derivatives
             }
         }
         std::vector<T> minv(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
-        articulus::crba_derivatives(chain, workspace, s.q.data(), minv.data());
-        expect_inverse(minv, mass_matrix, nv, "crba_derivatives Minv * M");
+        articulus::inverse_mass_matrix(chain, workspace, s.q.data(), minv.data());
+        expect_inverse(minv, mass_matrix, nv, "inverse_mass_matrix Minv * M");
 
         const auto check_crba = [](const articulus::Model<T>& model, const std::vector<T>& q,
                                     const char* message) {
@@ -237,11 +237,11 @@ namespace articulus_test::scalar_derivatives
             std::vector<T> m(static_cast<std::size_t>(n) * static_cast<std::size_t>(n));
             std::vector<T> m_inverse(static_cast<std::size_t>(n) * static_cast<std::size_t>(n));
             articulus::crba(model, model_workspace, q.data(), m.data());
-            articulus::crba_derivatives(model, model_workspace, q.data(), m_inverse.data());
+            articulus::inverse_mass_matrix(model, model_workspace, q.data(), m_inverse.data());
             expect_inverse(m_inverse, m, n, message);
         };
-        check_crba(s.branch, s.branch_q, "crba_derivatives Minv * M (branching tree)");
-        check_crba(s.fixed_mid, s.fixed_q, "crba_derivatives Minv * M (fixed body mid-chain)");
+        check_crba(s.branch, s.branch_q, "inverse_mass_matrix Minv * M (branching tree)");
+        check_crba(s.fixed_mid, s.fixed_q, "inverse_mass_matrix Minv * M (fixed body mid-chain)");
     }
 
     // rnea_derivatives() on the branching tree against central finite differences of rnea(),
@@ -408,7 +408,7 @@ namespace articulus_test::scalar_derivatives
     }
 
     // ABA derivatives are not a separate recursion but the chain rule through
-    // rnea_derivatives() and crba_derivatives(): check the composed result against finite
+    // rnea_derivatives() and inverse_mass_matrix(): check the composed result against finite
     // differences of aba() directly, rather than re-deriving the same chain rule in the test.
     void check_aba_derivatives(const articulus::Model<double>& model, const std::vector<double>& q,
         const std::vector<double>& v, const std::vector<double>& tau, const std::string& suffix)
@@ -502,7 +502,7 @@ namespace articulus_test::scalar_derivatives
     // enough that the float path's 32-row blocking crosses a block boundary (one full block,
     // one partial/masked block), against central finite differences of aba(), plus a
     // Minv * M = I cross-check of ddq_dtau against the same RNEA-column mass-matrix oracle
-    // test_crba_derivatives_inverts_mass_matrix() uses.
+    // test_inverse_mass_matrix_inverts_crba() uses.
     void test_aba_derivatives_float_wide_chain()
     {
         using T = float;
@@ -589,7 +589,7 @@ namespace articulus_test::scalar_derivatives
 
         // ddq_dtau = Minv: cross-check it inverts the mass matrix built from RNEA columns
         // (M e_j = RNEA(q,0,e_j) - RNEA(q,0,0)), the same oracle
-        // test_crba_derivatives_inverts_mass_matrix() uses above.
+        // test_inverse_mass_matrix_inverts_crba() uses above.
         std::vector<T> mass_matrix(static_cast<std::size_t>(nv) * nv);
         std::vector<T> zero_v(static_cast<std::size_t>(nv), T(0));
         std::vector<T> basis(static_cast<std::size_t>(nv));
@@ -628,8 +628,7 @@ namespace articulus_test::scalar_derivatives
             { "rnea_derivatives_branching_tree", [] { test_rnea_derivatives_branching_tree(); } },
             { "rnea_derivatives_homogeneity", [] { test_rnea_derivatives_homogeneity(); } },
             { "rnea_derivatives_external_forces", [] { test_rnea_derivatives_external_forces(); } },
-            { "crba_derivatives_inverts_mass_matrix",
-                [] { test_crba_derivatives_inverts_mass_matrix(); } },
+            { "inverse_mass_matrix_inverts_crba", [] { test_inverse_mass_matrix_inverts_crba(); } },
             { "aba_derivatives_chain", [] { test_aba_derivatives_chain(); } },
             { "aba_derivatives_branching_tree", [] { test_aba_derivatives_branching_tree(); } },
             { "aba_derivatives_float_wide_chain", [] { test_aba_derivatives_float_wide_chain(); } },

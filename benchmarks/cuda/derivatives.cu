@@ -36,14 +36,14 @@ namespace articulus::benchmarks
 
                 cuda_rows<T>(
                     options, "Minv",
-                    [&] { articulus::cuda::crba_derivatives(device_model, batch); },
+                    [&] { articulus::cuda::inverse_mass_matrix(device_model, batch); },
                     [&] {
                         batch.upload_state(setup.state);
-                        articulus::cuda::crba_derivatives(device_model, batch);
-                        batch.download_crba_derivatives(first);
+                        articulus::cuda::inverse_mass_matrix(device_model, batch);
+                        batch.download_inverse_mass_matrix(first);
                     },
                     [&] {
-                        batch.download_crba_derivatives(first);
+                        batch.download_inverse_mass_matrix(first);
                         return setup.robot0(first, matrix);
                     });
 

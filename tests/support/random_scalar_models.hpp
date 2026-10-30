@@ -76,7 +76,7 @@ namespace articulus_test
     }
 
     // A branching tree (one body with two children), unlike make_scalar_chain()'s
-    // pure serial chain. crba_derivatives() needs this: M(q) is exactly
+    // pure serial chain. inverse_mass_matrix() needs this: M(q) is exactly
     // zero for two joints that are neither ancestor nor descendant of each
     // other (e.g. two siblings), but its inverse generally is not - a plain
     // chain can never exercise that fill-in, since every pair of joints in a

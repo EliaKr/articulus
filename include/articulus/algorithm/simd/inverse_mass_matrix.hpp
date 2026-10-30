@@ -2,23 +2,23 @@
 
 // clang-format off
 /**
- * @file crba_derivatives.hpp
+ * @file inverse_mass_matrix.hpp
  * @brief Packed CPU SIMD inverse mass matrices.
  *
  * @details
- * The scalar three-pass recursion of `articulus::crba_derivatives` evaluated per lane. The
+ * The scalar three-pass recursion of `articulus::inverse_mass_matrix` evaluated per lane. The
  * working matrix is kept packed in the workspace (`nv * nv` packs per worker) and written out
  * once in the batch layout at the end; the scratch is allocated on the first call.
  *
  * @failure Positivity of the joint-space inertia is checked only when
  * `ARTICULUS_ENABLE_RUNTIME_VALIDATION` is on; failed lanes' outputs become NaN, other lanes
  * are unaffected, and nothing throws.
- * @see articulus::crba_derivatives
+ * @see articulus::inverse_mass_matrix
  */
 // clang-format on
 
-#include <articulus/algorithm/detail/core/crba_derivatives.hpp>
-#include <articulus/algorithm/detail/core/crba_derivatives_mimic.hpp>
+#include <articulus/algorithm/detail/core/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/detail/core/inverse_mass_matrix_mimic.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 
 namespace articulus::simd
@@ -29,10 +29,10 @@ namespace articulus::simd
 
         // Dispatch on whether the model has mimic joints, matching the `_impl<HasMimic>`
         // pattern used by rnea_pass/kinematics/jacobian: HasMimic = true runs the
-        // constraint-embedding recursion of algorithm/detail/core/crba_derivatives_mimic.hpp,
+        // constraint-embedding recursion of algorithm/detail/core/inverse_mass_matrix_mimic.hpp,
         // HasMimic = false the plain one.
         template <bool HasMimic, class T, int Width, class Storage>
-        void crba_derivatives_pass(
+        void inverse_mass_matrix_pass(
             const Model<T>& model, Workspace<T, Width>& workspace, T* Minv, Storage& storage)
         {
             if constexpr (HasMimic) {
@@ -44,7 +44,7 @@ namespace articulus::simd
                         context.storage = &storage;
                         context.mimic_storage = &clusters;
                         context.slot = worker;
-                        articulus::detail::algorithm_core::crba_derivatives_clustered(
+                        articulus::detail::algorithm_core::inverse_mass_matrix_clustered(
                             context, Minv);
                         context.poison_matrix(Minv);
                     });
@@ -55,7 +55,7 @@ namespace articulus::simd
                             packed_robot, nullptr, nullptr, nullptr, nullptr };
                         context.storage = &storage;
                         context.slot = worker;
-                        articulus::detail::algorithm_core::crba_derivatives(context, Minv);
+                        articulus::detail::algorithm_core::inverse_mass_matrix(context, Minv);
                         context.poison_matrix(Minv);
                     });
             }
@@ -66,7 +66,7 @@ namespace articulus::simd
     // Position-only, like the scalar backend: velocity, tau and external
     // forces never enter Minv.
     template <bool Validate, class T, int Width>
-    void crba_derivatives_impl(
+    void inverse_mass_matrix_impl(
         const Model<T>& model, Workspace<T, Width>& workspace, const T* q, T* Minv)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -86,9 +86,9 @@ namespace articulus::simd
         auto& storage = workspace.minv_storage();
 
         if (model.num_mimic_joints() > 0) {
-            detail::crba_derivatives_pass<true>(model, workspace, Minv, storage);
+            detail::inverse_mass_matrix_pass<true>(model, workspace, Minv, storage);
         } else {
-            detail::crba_derivatives_pass<false>(model, workspace, Minv, storage);
+            detail::inverse_mass_matrix_pass<false>(model, workspace, Minv, storage);
         }
     }
 
@@ -108,25 +108,25 @@ namespace articulus::simd
      * T}\,{}^{i}X_{p(i)}A^{(c)}_{p(i)}@f$ per column
      * @f$c@f$: a leaves-to-root pass for the subtree part and a root-to-leaves pass for the
      * ancestor correction; only the upper triangle is computed and mirrored (see
-     * `articulus::crba_derivatives`).
+     * `articulus::inverse_mass_matrix`).
      * @impl The scratch is indexed by *worker thread* (one slot each), not by packed robot, so a
      * large batch does not stream megabytes of scratch through the caches.
      * @hint The first call allocates the scratch; later calls do not allocate.
      */
     // clang-format on
     template <class T, int Width = native_width_v<T>>
-    void crba_derivatives(
+    void inverse_mass_matrix(
         const Model<T>& model, Workspace<T, Width>& workspace, const T* q, T* Minv)
     {
-        crba_derivatives_impl<true>(model, workspace, q, Minv);
+        inverse_mass_matrix_impl<true>(model, workspace, q, Minv);
     }
 
     // Batch and BatchView overloads: q comes from the batch's own packed storage (a Batch's own
     // copy, or a BatchView's caller-owned state; no copy).
     template <class T, class BatchType>
-    void crba_derivatives(const Model<T>& model, BatchType& batch, T* Minv)
+    void inverse_mass_matrix(const Model<T>& model, BatchType& batch, T* Minv)
     {
-        crba_derivatives_impl<false>(model, batch.workspace(), batch.q_data(), Minv);
+        inverse_mass_matrix_impl<false>(model, batch.workspace(), batch.q_data(), Minv);
     }
 
 } // namespace articulus::simd

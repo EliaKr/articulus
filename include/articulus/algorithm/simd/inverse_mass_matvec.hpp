@@ -2,13 +2,13 @@
 
 // clang-format off
 /**
- * @file crba_jvp.hpp
+ * @file inverse_mass_matvec.hpp
  * @brief Packed CPU SIMD inverse mass matrix applied to a vector, without assembling it.
  *
  * @details
- * The scalar `articulus::crba_jvp` evaluated on `Width` independent robots per
+ * The scalar `articulus::inverse_mass_matvec` evaluated on `Width` independent robots per
  * pack: @f$M(q)^{-1}x@f$ via `aba_jvp`'s own matrix-free solve against the position-only
- * articulated-inertia factorization `crba_derivatives()` itself builds, with @f$\delta
+ * articulated-inertia factorization `inverse_mass_matrix()` itself builds, with @f$\delta
  * q=\delta v=0@f$ so no primal `aba`/`rnea` pass runs at all. Only the value type differs from
  * the scalar backend; the recursion is the exact same shared code.
  *
@@ -16,14 +16,14 @@
  * `ARTICULUS_ENABLE_RUNTIME_VALIDATION` is on; a failed lane's output becomes NaN, other lanes
  * are unaffected, and nothing throws.
  *
- * @see articulus::crba_jvp
+ * @see articulus::inverse_mass_matvec
  */
 // clang-format on
 
 #include <articulus/algorithm/detail/core/aba_jvp.hpp>
 #include <articulus/algorithm/detail/core/aba_jvp_mimic.hpp>
-#include <articulus/algorithm/simd/crba_derivatives.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
 
 #include <algorithm>
 
@@ -34,19 +34,20 @@ namespace articulus::simd
     {
 
         template <bool HasMimic, class T, int Width>
-        void crba_jvp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* x, T* Mx)
+        void inverse_mass_matvec_pass(
+            const Model<T>& model, Workspace<T, Width>& workspace, const T* x, T* z)
         {
             auto& jvp_storage = workspace.jvp_storage();
             auto& storage = workspace.minv_storage();
 
             // The residual that aba_jvp's solve would eliminate, dtau - g, is exactly x
-            // here (dq = dv = 0 makes g identically zero): copy it into Mx once, up
+            // here (dq = dv = 0 makes g identically zero): copy it into z once, up
             // front over the whole batch, and alias dtau_output/ddq_output to the same
             // buffer inside each lane's job below (every later write only follows reads
             // already done with it, the same "answer buffer doubles as scratch" trick
             // the scalar backend uses).
             const std::size_t count = static_cast<std::size_t>(workspace.batch_size()) * model.nv();
-            std::copy(x, x + count, Mx);
+            std::copy(x, x + count, z);
 
             if constexpr (HasMimic) {
                 auto& clusters = workspace.mimic_storage();
@@ -62,14 +63,14 @@ namespace articulus::simd
                         articulus::detail::algorithm_core::backward_aba_clustered<false>(context);
 
                         context.jvp_storage = &jvp_storage;
-                        context.dtau_output = Mx;
-                        context.ddq_output = Mx;
+                        context.dtau_output = z;
+                        context.ddq_output = z;
                         for (int body = 0; body < context.body_count(); ++body) {
                             context.tangent_force(body) = SpatialForce<Pack<T, Width>> { };
                         }
                         articulus::detail::algorithm_core::solve_mass_clustered_from_aba_factors(
                             context);
-                        context.poison(Mx);
+                        context.poison(z);
                     });
             } else {
                 workspace.parallel_for(
@@ -82,20 +83,20 @@ namespace articulus::simd
                         articulus::detail::algorithm_core::backward_aba_position_only(context);
 
                         context.jvp_storage = &jvp_storage;
-                        context.dtau_output = Mx;
-                        context.ddq_output = Mx;
+                        context.dtau_output = z;
+                        context.ddq_output = z;
                         for (int body = 0; body < context.body_count(); ++body) {
                             context.tangent_force(body) = SpatialForce<Pack<T, Width>> { };
                         }
                         articulus::detail::algorithm_core::solve_mass_from_aba_factors(context);
-                        context.poison(Mx);
+                        context.poison(z);
                     });
             }
         }
 
         template <bool Validate, class T, int Width>
-        void crba_jvp_impl(
-            const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x, T* Mx)
+        void inverse_mass_matvec_impl(
+            const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x, T* z)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if constexpr (Validate) {
@@ -103,7 +104,7 @@ namespace articulus::simd
                 const auto n = static_cast<std::size_t>(workspace.batch_size());
                 articulus::detail::require_buffer(q, n * model.nq(), "q input");
                 articulus::detail::require_buffer(x, n * model.nv(), "x input");
-                articulus::detail::require_buffer(Mx, n * model.nv(), "Mx output");
+                articulus::detail::require_buffer(z, n * model.nv(), "z output");
             }
 #else
             (void)Validate;
@@ -111,9 +112,9 @@ namespace articulus::simd
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, workspace, q);
             if (model.num_mimic_joints() > 0) {
-                crba_jvp_pass<true>(model, workspace, x, Mx);
+                inverse_mass_matvec_pass<true>(model, workspace, x, z);
             } else {
-                crba_jvp_pass<false>(model, workspace, x, Mx);
+                inverse_mass_matvec_pass<false>(model, workspace, x, z);
             }
         }
 
@@ -121,23 +122,23 @@ namespace articulus::simd
 
     // clang-format off
     /**
-     * @brief Compute @f$Mx=M(q)^{-1}x@f$ directly, without assembling @f$M^{-1}@f$, for every
+     * @brief Compute @f$z=M(q)^{-1}x@f$ directly, without assembling @f$M^{-1}@f$, for every
      * robot in the batch.
      *
      * @param model Shared articulated model (mimic joints are supported).
      * @param workspace SIMD workspace built for `model` and the batch size.
      * @param q Configurations, `q[coordinate * batch_size + env]`.
      * @param x Input vector, same layout.
-     * @param Mx Output @f$M(q)^{-1}x@f$, same layout.
+     * @param z Output @f$M(q)^{-1}x@f$, same layout.
      *
-     * @see articulus::crba_jvp, crba_derivatives, aba_jvp
+     * @see articulus::inverse_mass_matvec, inverse_mass_matrix, aba_jvp
      */
     // clang-format on
     template <class T, int Width = native_width_v<T>>
-    void crba_jvp(
-        const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x, T* Mx)
+    void inverse_mass_matvec(
+        const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x, T* z)
     {
-        detail::crba_jvp_impl<true>(model, workspace, q, x, Mx);
+        detail::inverse_mass_matvec_impl<true>(model, workspace, q, x, z);
     }
 
 } // namespace articulus::simd

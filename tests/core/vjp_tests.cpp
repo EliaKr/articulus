@@ -3,9 +3,9 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
-#include <articulus/algorithm/crba_jvp.hpp>
-#include <articulus/algorithm/crba_mvp.hpp>
-#include <articulus/algorithm/crba_vjp.hpp>
+#include <articulus/algorithm/inverse_mass_matvec.hpp>
+#include <articulus/algorithm/mass_matvec.hpp>
+#include <articulus/algorithm/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
@@ -204,12 +204,12 @@ namespace articulus_test::scalar_vjp
         check(make_jvp_test_model());
     }
 
-    // crba_mvp_vjp/crba_vjp must agree with the adjoint dot-product identity against a
-    // central finite difference of crba_mvp()/crba_jvp() themselves (the only oracle
-    // available: no other function in this library differentiates M(q) with respect to
+    // mass_matvec_vjp/inverse_mass_matvec_vjp must agree with the adjoint dot-product identity
+    // against a central finite difference of mass_matvec()/inverse_mass_matvec() themselves (the
+    // only oracle available: no other function in this library differentiates M(q) with respect to
     // q, so there is no independent dense reference to contract against), plus their
-    // own primal output matching crba_mvp()/crba_jvp() exactly.
-    void test_crba_vjp()
+    // own primal output matching mass_matvec()/inverse_mass_matvec() exactly.
+    void test_inverse_mass_matvec_vjp()
     {
         using T = double;
         Random random(0x6c1f0a9dULL);
@@ -245,25 +245,25 @@ namespace articulus_test::scalar_vjp
                 x_minus[idx] = x[idx] - epsilon * dx[idx];
             }
 
-            // crba_mvp_vjp vs finite difference of crba_mvp.
+            // mass_matvec_vjp vs finite difference of mass_matvec.
             std::vector<T> y(static_cast<std::size_t>(nv));
             std::vector<T> q_bar(static_cast<std::size_t>(nv));
             std::vector<T> x_bar(static_cast<std::size_t>(nv));
-            articulus::crba_mvp_vjp(model, workspace, vjp, q.data(), x.data(), y_bar.data(),
+            articulus::mass_matvec_vjp(model, workspace, vjp, q.data(), x.data(), y_bar.data(),
                 y.data(), q_bar.data(), x_bar.data());
 
             std::vector<T> y_direct(static_cast<std::size_t>(nv));
-            articulus::crba_mvp(model, workspace, jvpws, q.data(), x.data(), y_direct.data());
+            articulus::mass_matvec(model, workspace, jvpws, q.data(), x.data(), y_direct.data());
             for (int i = 0; i < nv; ++i) {
                 expect_near(y[static_cast<std::size_t>(i)], y_direct[static_cast<std::size_t>(i)],
-                    T(1e-9), "crba_mvp_vjp primal y vs crba_mvp");
+                    T(1e-9), "mass_matvec_vjp primal y vs mass_matvec");
             }
 
             std::vector<T> y_plus(static_cast<std::size_t>(nv));
             std::vector<T> y_minus(static_cast<std::size_t>(nv));
-            articulus::crba_mvp(
+            articulus::mass_matvec(
                 model, workspace, jvpws, q_plus.data(), x_plus.data(), y_plus.data());
-            articulus::crba_mvp(
+            articulus::mass_matvec(
                 model, workspace, jvpws, q_minus.data(), x_minus.data(), y_minus.data());
             T lhs { }, rhs { };
             for (int i = 0; i < nv; ++i) {
@@ -272,27 +272,28 @@ namespace articulus_test::scalar_vjp
                 lhs += y_bar[idx] * dy;
                 rhs += q_bar[idx] * dq[idx] + x_bar[idx] * dx[idx];
             }
-            expect_near(lhs, rhs, T(2e-4), "crba_mvp_vjp adjoint dot-product identity");
+            expect_near(lhs, rhs, T(2e-4), "mass_matvec_vjp adjoint dot-product identity");
 
-            // crba_vjp vs finite difference of crba_jvp.
+            // inverse_mass_matvec_vjp vs finite difference of inverse_mass_matvec.
             std::vector<T> z(static_cast<std::size_t>(nv));
             std::vector<T> qz_bar(static_cast<std::size_t>(nv));
             std::vector<T> xz_bar(static_cast<std::size_t>(nv));
-            articulus::crba_vjp(model, workspace, vjp, q.data(), x.data(), y_bar.data(), z.data(),
-                qz_bar.data(), xz_bar.data());
+            articulus::inverse_mass_matvec_vjp(model, workspace, vjp, q.data(), x.data(),
+                y_bar.data(), z.data(), qz_bar.data(), xz_bar.data());
 
             std::vector<T> z_direct(static_cast<std::size_t>(nv));
-            articulus::crba_jvp(model, workspace, jvpws, q.data(), x.data(), z_direct.data());
+            articulus::inverse_mass_matvec(
+                model, workspace, jvpws, q.data(), x.data(), z_direct.data());
             for (int i = 0; i < nv; ++i) {
                 expect_near(z[static_cast<std::size_t>(i)], z_direct[static_cast<std::size_t>(i)],
-                    T(1e-9), "crba_vjp primal z vs crba_jvp");
+                    T(1e-9), "inverse_mass_matvec_vjp primal z vs inverse_mass_matvec");
             }
 
             std::vector<T> z_plus(static_cast<std::size_t>(nv));
             std::vector<T> z_minus(static_cast<std::size_t>(nv));
-            articulus::crba_jvp(
+            articulus::inverse_mass_matvec(
                 model, workspace, jvpws, q_plus.data(), x_plus.data(), z_plus.data());
-            articulus::crba_jvp(
+            articulus::inverse_mass_matvec(
                 model, workspace, jvpws, q_minus.data(), x_minus.data(), z_minus.data());
             T lhs2 { }, rhs2 { };
             for (int i = 0; i < nv; ++i) {
@@ -301,7 +302,8 @@ namespace articulus_test::scalar_vjp
                 lhs2 += y_bar[idx] * dz;
                 rhs2 += qz_bar[idx] * dq[idx] + xz_bar[idx] * dx[idx];
             }
-            expect_near(lhs2, rhs2, T(2e-4), "crba_vjp adjoint dot-product identity");
+            expect_near(
+                lhs2, rhs2, T(2e-4), "inverse_mass_matvec_vjp adjoint dot-product identity");
         };
 
         check(make_scalar_chain());
@@ -313,7 +315,7 @@ namespace articulus_test::scalar_vjp
         return {
             { "rnea_vjp", [] { test_rnea_vjp(); } },
             { "aba_vjp", [] { test_aba_vjp(); } },
-            { "crba_vjp", [] { test_crba_vjp(); } },
+            { "inverse_mass_matvec_vjp", [] { test_inverse_mass_matvec_vjp(); } },
         };
     }
 

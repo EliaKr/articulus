@@ -16,9 +16,9 @@ plus three Python-only examples (15, 16, 17, PyTorch):
 | 09 | `cuda_batch` | many robots at once on the GPU |
 | 10 | `visualize_robot` | animate and inspect a URDF in the browser |
 | 11 | `multi_robot_viewer` | view two robots and independent objects in one browser scene |
-| 12 | `dynamics_derivatives` | solving for an equilibrium and linearizing the dynamics with `rnea_derivatives`/`aba_derivatives`/`crba_derivatives` |
-| 13 | `directional_derivatives_jvp` | one directional derivative at a time, no dense Jacobian (`rnea_jvp`/`crba_mvp`/`aba_jvp`/`crba_jvp`) |
-| 14 | `cotangents_vjp` | backpropagating a loss gradient through the dynamics (`rnea_vjp`/`aba_vjp`/`crba_mvp_vjp`/`crba_vjp`) |
+| 12 | `dynamics_derivatives` | solving for an equilibrium and linearizing the dynamics with `rnea_derivatives`/`aba_derivatives`/`inverse_mass_matrix` |
+| 13 | `directional_derivatives_jvp` | one directional derivative at a time, no dense Jacobian (`rnea_jvp`/`mass_matvec`/`aba_jvp`/`inverse_mass_matvec`) |
+| 14 | `cotangents_vjp` | backpropagating a loss gradient through the dynamics (`rnea_vjp`/`aba_vjp`/`mass_matvec_vjp`/`inverse_mass_matvec_vjp`) |
 | 15 | `pytorch_se3` (Python only) | fitting SE(3) poses, then `aba`/`rnea` through a mixed SE3/SO3/SE2/revolute `Configuration`, with PyTorch (`articulus.torch`) gradients flowing through `loss.backward()` |
 | 16 | `pytorch_policy_training` (Python only) | training a small MLP policy through an unrolled `aba`/`rnea` rollout with `torch.optim.Adam`: `aba`/`rnea` as one differentiable layer inside a longer training loop |
 | 17 | `pytorch_cuda_dynamics` (Python only) | the CUDA path of `at.aba`/`at.rnea`: identical call signature, entirely device-resident, checked against the CPU path, `torch.autograd.gradcheck`ed on CUDA tensors, and timed per robot at a large batch size |

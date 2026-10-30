@@ -268,7 +268,7 @@ in three headers that are not pulled in by `articulus.hpp`:
 ```cpp
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/aba_derivatives.hpp>
-#include <articulus/algorithm/crba_derivatives.hpp>
+#include <articulus/algorithm/inverse_mass_matrix.hpp>
 
 articulus::DerivativeWorkspace<double> derivatives(model);   // scratch, reused like Workspace
 const int nv = model.nv();
@@ -281,12 +281,12 @@ articulus::aba_derivatives(model, workspace, derivatives, q, v, tau,
                            ddq_dq.data(), ddq_dv.data(), ddq_dtau.data());
 
 std::vector<double> Minv(nv * nv);
-articulus::crba_derivatives(model, workspace, q, Minv.data());
+articulus::inverse_mass_matrix(model, workspace, q, Minv.data());
 ```
 
 * `rnea_derivatives` returns $\partial\tau/\partial q$ and $\partial\tau/\partial v$ at
   the given $(q,v,a)$. ($\partial\tau/\partial a$ is the mass matrix $M(q)$ from `crba`.)
-* `crba_derivatives` returns $M(q)^{-1}$ directly from the articulated-body
+* `inverse_mass_matrix` returns $M(q)^{-1}$ directly from the articulated-body
   quantities (Featherstone's efficient recursion); it never factorizes or
   solves against a dense `M`.
 * `aba_derivatives` returns $\partial a/\partial q$, $\partial a/\partial v$ and
@@ -302,9 +302,9 @@ articulus::crba_derivatives(model, workspace, q, Minv.data());
 * `DerivativeWorkspace` is a per-model scratch object like `Workspace` (it is
   not allocated per call). The scalar algorithms above are CPU-only.
 * SIMD batch versions live in `articulus/simd` (headers
-  `algorithm/simd/rnea_derivatives.hpp`, `crba_derivatives.hpp` and
+  `algorithm/simd/rnea_derivatives.hpp`, `inverse_mass_matrix.hpp` and
   `aba_derivatives.hpp`): `simd::rnea_derivatives(model, workspace, q, v, a[,
-  external_forces], dtau_dq, dtau_dv)`, `simd::crba_derivatives(model, workspace,
+  external_forces], dtau_dq, dtau_dv)`, `simd::inverse_mass_matrix(model, workspace,
   q, Minv)` and `simd::aba_derivatives(model, workspace, q, v, tau[,
   external_forces], ddq_dq, ddq_dv, ddq_dtau[, a])`, plus `Batch`/`BatchView`
   overloads that take only the output pointers. Outputs use the same dense
@@ -313,13 +313,13 @@ articulus::crba_derivatives(model, workspace, q, Minv.data());
   allocates its Minv/derivative scratch on the first call that needs it (so that
   first call allocates; later calls do not).
 * CUDA versions live in `articulus::cuda` (headers `algorithm/cuda/rnea_derivatives.hpp`,
-  `crba_derivatives.hpp`, `aba_derivatives.hpp`): `cuda::rnea_derivatives(model,
-  batch)`, `cuda::crba_derivatives(model, batch)` and `cuda::aba_derivatives(model,
+  `inverse_mass_matrix.hpp`, `aba_derivatives.hpp`): `cuda::rnea_derivatives(model,
+  batch)`, `cuda::inverse_mass_matrix(model, batch)` and `cuda::aba_derivatives(model,
   batch)` work on the batch's own `q`, `v`, `a`/`tau` and external forces, like
   `cuda::rnea`/`aba`/`crba`. Results stay on the device and are read with
-  `Batch::download_rnea_derivatives`, `download_crba_derivatives` and
+  `Batch::download_rnea_derivatives`, `download_inverse_mass_matrix` and
   `download_aba_derivatives` (or the `dtau_dq_device()`, `dtau_dv_device()`,
-  `crba_derivatives_device()`, `ddq_dq_device()`, `ddq_dv_device()` pointers), in the
+  `inverse_mass_matrix_device()`, `ddq_dq_device()`, `ddq_dv_device()` pointers), in the
   same `nv x nv` entry-major, environment-fastest layout as `download_mass_matrix`.
   The device scratch (about 150-250 KB per robot on a humanoid) is allocated on the
   first call that needs it. `aba_derivatives` also writes the primal accelerations and
@@ -332,23 +332,23 @@ them directly is cheaper than assembling a full `nv x nv` Jacobian and then cont
 
 ```cpp
 #include <articulus/algorithm/rnea_jvp.hpp>
-#include <articulus/algorithm/crba_mvp.hpp>
+#include <articulus/algorithm/mass_matvec.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
-#include <articulus/algorithm/crba_jvp.hpp>
+#include <articulus/algorithm/inverse_mass_matvec.hpp>
 
 articulus::JvpWorkspace<double> jvp(model);   // scratch, reused like Workspace
 std::vector<double> tau(nv), dtau(nv);
 articulus::rnea_jvp(model, workspace, jvp, q, v, a, dq, dv, da, tau.data(), dtau.data());
 
 std::vector<double> Mx(nv);
-articulus::crba_mvp(model, workspace, jvp, q, dq_direction, Mx.data());   // M(q) . x, no M
+articulus::mass_matvec(model, workspace, jvp, q, dq_direction, Mx.data());   // M(q) . x, no M
 
 std::vector<double> aba_a(nv), aba_da(nv);
 articulus::aba_jvp(model, workspace, jvp, q, v, tau_input, dq, dv, dtau,
                    aba_a.data(), aba_da.data());
 
 std::vector<double> Minv_x(nv);
-articulus::crba_jvp(model, workspace, jvp, q, dtau.data(), Minv_x.data());   // M(q)^-1 . x, no Minv
+articulus::inverse_mass_matvec(model, workspace, jvp, q, dtau.data(), Minv_x.data());   // M(q)^-1 . x, no Minv
 ```
 
 * `rnea_jvp` returns `tau` (same as `rnea`) and `dtau`, the directional derivative of `tau`
@@ -357,7 +357,7 @@ articulus::crba_jvp(model, workspace, jvp, q, dtau.data(), Minv_x.data());   // 
   recursion rather than `rnea_derivatives`'s world-frame one, and accepts the same optional
   `external_forces` array, plus an optional `external_force_tangent` array (a capability
   `rnea_derivatives` does not have, since it holds external forces fixed).
-* `crba_mvp` returns `M(q) . x` directly, without ever assembling `M`. It is the special
+* `mass_matvec` returns `M(q) . x` directly, without ever assembling `M`. It is the special
   case of `rnea_jvp` with `dq = dv = 0`, `da = x` (RNEA is affine in its acceleration
   argument), implemented as its own cheaper recursion that skips the then-provably-zero
   velocity tangent and the primal `rnea` pass entirely — it needs only `q` and `x`.
@@ -369,36 +369,36 @@ articulus::crba_jvp(model, workspace, jvp, q, dtau.data(), Minv_x.data());   // 
   joints are supported too: the matrix-free solve instead reuses the constraint-embedding
   factorization `aba`'s cluster recursion leaves behind, through a second, RHS-only pass
   over the same elimination tree.
-* `crba_jvp` returns `M(q)^{-1} . x` directly, without ever assembling
+* `inverse_mass_matvec` returns `M(q)^{-1} . x` directly, without ever assembling
   `Minv`. It is `aba_jvp`'s own chain rule with `dq = dv = 0`, so the RNEA-JVP term `g`
   vanishes identically and no primal `aba`/`rnea` pass runs at all; what remains is the
-  position-only articulated-inertia factorization `crba_derivatives` itself already
+  position-only articulated-inertia factorization `inverse_mass_matrix` itself already
   builds, followed by `aba_jvp`'s matrix-free backward/forward solve against it — needing
-  only `q` and `x`, and cheaper than `crba_derivatives` itself (which still has to
+  only `q` and `x`, and cheaper than `inverse_mass_matrix` itself (which still has to
   assemble the dense `nv x nv` output). Models with mimic joints are supported the same
   way `aba_jvp` supports them.
 * All four also have a packed CPU SIMD backend (headers `algorithm/simd/rnea_jvp.hpp`,
-  `crba_mvp.hpp`, `aba_jvp.hpp`, `crba_jvp.hpp`): the exact same shared
+  `mass_matvec.hpp`, `aba_jvp.hpp`, `inverse_mass_matvec.hpp`): the exact same shared
   recursions evaluated on `Width` independent robots per pack, including mimic-model
   support, with the batch layout `simd::rnea`/`aba`/`crba` already use (coordinate-major,
   environment-fastest) --
   `simd::rnea_jvp(model, workspace, q, v, a, dq, dv, da[, external_forces,
-  external_force_tangents], tau, dtau)`, `simd::crba_mvp(model, workspace, q, x, Mx)`,
+  external_force_tangents], tau, dtau)`, `simd::mass_matvec(model, workspace, q, x, Mx)`,
   `simd::aba_jvp(model, workspace, q, v, tau, dq, dv, dtau[, external_forces,
-  external_force_tangents], a, da)`, `simd::crba_jvp(model,
-  workspace, q, x, Mx)`. They take no separate workspace of their own: the tangent scratch
+  external_force_tangents], a, da)`, `simd::inverse_mass_matvec(model,
+  workspace, q, x, z)`. They take no separate workspace of their own: the tangent scratch
   lives inside `Workspace<T, Width>`, allocated lazily on first use like the Minv/derivative
   scratch.
 * All four also have a CUDA batch backend (headers `algorithm/cuda/rnea_jvp.hpp`,
-  `crba_mvp.hpp`, `aba_jvp.hpp`, `crba_jvp.hpp`), one thread per robot,
+  `mass_matvec.hpp`, `aba_jvp.hpp`, `inverse_mass_matvec.hpp`), one thread per robot,
   mirroring `cuda::aba`'s own `Batch<T>`-only call shape: `cuda::rnea_jvp(model, batch)`,
-  `cuda::crba_mvp(model, batch)`, `cuda::aba_jvp(model, batch)`,
-  `cuda::crba_jvp(model, batch)` (each with an optional trailing
+  `cuda::mass_matvec(model, batch)`, `cuda::aba_jvp(model, batch)`,
+  `cuda::inverse_mass_matvec(model, batch)` (each with an optional trailing
   `cudaStream_t`). Tangent inputs go through `Batch::upload_dq`/`upload_dv`/`upload_da`/
   `upload_dtau`/`upload_external_force_tangent` and results through
-  `Batch::rnea_jvp_dtau_device`/`crba_mvp_Mx_device`/`aba_jvp_da_device`/
-  `crba_jvp_Mx_device` (or the generic `Batch::download`). `da` doubles as `crba_mvp`'s own
-  input direction `x`, and `dtau` doubles as `crba_jvp`'s own `x`, the same
+  `Batch::rnea_jvp_dtau_device`/`mass_matvec_Mx_device`/`aba_jvp_da_device`/
+  `inverse_mass_matvec_z_device` (or the generic `Batch::download`). `da` doubles as `mass_matvec`'s own
+  input direction `x`, and `dtau` doubles as `inverse_mass_matvec`'s own `x`, the same
   role each plays on the scalar/SIMD backends; `aba_jvp`/`rnea_jvp` legitimately overwrite
   `Batch::a_data`/`tau_data` (same as `aba`/`rnea` themselves), so re-upload the original
   state between them if both are needed from the same inputs.
@@ -473,7 +473,7 @@ derivative is not a new thing to differentiate, it is already exactly the (trans
 Jacobian. By virtual work, $\partial\tau/\partial F_{\mathrm{ext},B}=J_B(q)^{\mathsf T}$ (the
 body Jacobian of `jacobian.hpp`, transposed) and
 $\partial\dot v/\partial F_{\mathrm{ext},B}=M(q)^{-1}J_B(q)^{\mathsf T}$, so a dedicated
-function would only ever be a thin wrapper composing `jacobian`/`crba_derivatives`
+function would only ever be a thin wrapper composing `jacobian`/`inverse_mass_matrix`
 calls that already exist — not a new RNEA/ABA-style recursion.
 
 Composing those two dense primitives is also not the cheapest way to get it. `rnea_jvp`/
@@ -868,8 +868,8 @@ cmake --build build-bench
 |---|---|
 | `dynamics` | RNEA, ABA, CRBA |
 | `derivatives` | RNEA-deriv (dtau/dq, dtau/dv), Minv, ABA-deriv (da/dq, da/dv, da/dtau) |
-| `jvp` | RNEA/CRBA/ABA/Minv Jacobian-vector products, each against its dense baseline |
-| `vjp` | RNEA/ABA/CRBA/Minv vector-Jacobian products, each against its baseline |
+| `jvp` | RNEA/ABA and `M`/`Minv` matvec Jacobian-vector products, each against its dense baseline |
+| `vjp` | RNEA/ABA and `M`/`Minv` matvec vector-Jacobian products, each against its baseline |
 | `kinematics` | FK, frame poses, body/frame velocities and accelerations |
 | `jacobian` | body/frame Jacobians (local `*-L`, world-aligned `*-W`), their time derivatives, the joint-column trees and the `-cached` queries |
 | `center_of_mass` | COM, COM velocity/acceleration, COM Jacobian and its derivative |

@@ -88,14 +88,14 @@ namespace articulus_test::simd_crba
         articulus::simd::Workspace<T, Width> workspace(model, batch_size, threads);
         std::vector<T> M(nv2 * batch_size), minv(M);
         articulus::simd::crba(model, workspace, in.q.data(), M.data());
-        articulus::simd::crba_derivatives(model, workspace, in.q.data(), minv.data());
+        articulus::simd::inverse_mass_matrix(model, workspace, in.q.data(), minv.data());
 
         articulus::Workspace<T> scalar_workspace(model);
         std::vector<T> expected_M(M.size()), expected_minv(M.size());
         for (int environment = 0; environment < batch_size; ++environment) {
             std::vector<T> lane_M(nv2), lane_minv(nv2);
             articulus::crba(model, scalar_workspace, in.q_env[environment].data(), lane_M.data());
-            articulus::crba_derivatives(
+            articulus::inverse_mass_matrix(
                 model, scalar_workspace, in.q_env[environment].data(), lane_minv.data());
             simd_mimic::scatter(expected_M, lane_M, batch_size, environment);
             simd_mimic::scatter(expected_minv, lane_minv, batch_size, environment);

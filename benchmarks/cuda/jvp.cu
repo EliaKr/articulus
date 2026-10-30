@@ -1,5 +1,5 @@
-// jvp: the matrix-free forward-mode products on the device (RNEA-jvp, CRBA-jvp, ABA-jvp,
-// Minv-jvp), with the same directions as the host rows (see host/jvp.cpp). The dense
+// jvp: the matrix-free forward-mode products on the device (RNEA-jvp, M-matvec, ABA-jvp,
+// Minv-matvec), with the same directions as the host rows (see host/jvp.cpp). The dense
 // baselines are the derivatives family's rows.
 
 #include "common.cuh"
@@ -37,14 +37,15 @@ namespace articulus::benchmarks
                     "RNEA-jvp", [&] { articulus::cuda::rnea_jvp(device_model, batch); },
                     [&] { return batch.rnea_jvp_dtau_device(); });
                 row(
-                    "CRBA-jvp", [&] { articulus::cuda::crba_mvp(device_model, batch); },
-                    [&] { return batch.crba_mvp_Mx_device(); });
+                    "M-matvec", [&] { articulus::cuda::mass_matvec(device_model, batch); },
+                    [&] { return batch.mass_matvec_Mx_device(); });
                 row(
                     "ABA-jvp", [&] { articulus::cuda::aba_jvp(device_model, batch); },
                     [&] { return batch.aba_jvp_da_device(); });
                 row(
-                    "Minv-jvp", [&] { articulus::cuda::crba_jvp(device_model, batch); },
-                    [&] { return batch.crba_jvp_Mx_device(); });
+                    "Minv-matvec",
+                    [&] { articulus::cuda::inverse_mass_matvec(device_model, batch); },
+                    [&] { return batch.inverse_mass_matvec_z_device(); });
             });
     }
 

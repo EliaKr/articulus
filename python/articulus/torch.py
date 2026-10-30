@@ -1552,14 +1552,14 @@ class _MassMatvecImpl:
         ctx.dtype = x.dtype
         ctx.q_native = _to_native_batch_last(q_value)
         ctx.x_native = _to_native_batch_last(x)
-        y_native = _batch.crba_mvp(ctx.workspace, ctx.q_native, ctx.x_native)
+        y_native = _batch.mass_matvec(ctx.workspace, ctx.q_native, ctx.x_native)
         return _from_native_batch_last(torch, np.asarray(y_native), x.dtype)
 
     @staticmethod
     def backward(ctx, grad_y):
         torch = _require_torch()
         y_bar_native = _to_native_batch_last(grad_y)
-        _, q_bar, x_bar = _batch.crba_mvp_vjp(
+        _, q_bar, x_bar = _batch.mass_matvec_vjp(
             ctx.workspace, ctx.q_native, ctx.x_native, y_bar_native)
         return (
             None,
@@ -1586,7 +1586,7 @@ class _CudaMassMatvecImpl:
         ctx.save_for_backward(q_c, x_c)
         ctx.cuda_batch.upload_cuda(q=q_c, stream=stream)
         ctx.cuda_batch.upload_tangents_cuda(da=x_c, stream=stream)
-        return _cuda.crba_mvp_cuda(ctx.cuda_batch, stream=stream)
+        return _cuda.mass_matvec_cuda(ctx.cuda_batch, stream=stream)
 
     @staticmethod
     def backward(ctx, grad_y):
@@ -1596,7 +1596,7 @@ class _CudaMassMatvecImpl:
         ctx.cuda_batch.upload_cuda(q=q_c, stream=stream)
         ctx.cuda_batch.upload_tangents_cuda(da=x_c, stream=stream)
         ctx.cuda_batch.upload_cotangents_cuda(y_bar=grad_y.contiguous(), stream=stream)
-        _, q_bar, x_bar = _cuda.crba_mvp_vjp_cuda(ctx.cuda_batch, stream=stream)
+        _, q_bar, x_bar = _cuda.mass_matvec_vjp_cuda(ctx.cuda_batch, stream=stream)
         return q_bar, x_bar, None, None
 
 
@@ -1618,7 +1618,7 @@ class _CudaConfigurationMassMatvecImpl:
         ctx.q_cuda = q_value.detach().contiguous().to(device=x.device, non_blocking=True)
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
         ctx.cuda_batch.upload_tangents_cuda(da=x_c, stream=stream)
-        return _cuda.crba_mvp_cuda(ctx.cuda_batch, stream=stream)
+        return _cuda.mass_matvec_cuda(ctx.cuda_batch, stream=stream)
 
     @staticmethod
     def backward(ctx, grad_y):
@@ -1628,7 +1628,7 @@ class _CudaConfigurationMassMatvecImpl:
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
         ctx.cuda_batch.upload_tangents_cuda(da=x_c, stream=stream)
         ctx.cuda_batch.upload_cotangents_cuda(y_bar=grad_y.contiguous(), stream=stream)
-        _, q_bar_cuda, x_bar = _cuda.crba_mvp_vjp_cuda(ctx.cuda_batch, stream=stream)
+        _, q_bar_cuda, x_bar = _cuda.mass_matvec_vjp_cuda(ctx.cuda_batch, stream=stream)
         q_bar = q_bar_cuda if ctx.q_value_was_cuda else q_bar_cuda.cpu()
         return None, q_bar, x_bar, None, None, None
 
@@ -1664,14 +1664,14 @@ class _InverseMassMatvecImpl:
         ctx.dtype = x.dtype
         ctx.q_native = _to_native_batch_last(q_value)
         ctx.x_native = _to_native_batch_last(x)
-        z_native = _batch.crba_jvp(ctx.workspace, ctx.q_native, ctx.x_native)
+        z_native = _batch.inverse_mass_matvec(ctx.workspace, ctx.q_native, ctx.x_native)
         return _from_native_batch_last(torch, np.asarray(z_native), x.dtype)
 
     @staticmethod
     def backward(ctx, grad_z):
         torch = _require_torch()
         z_bar_native = _to_native_batch_last(grad_z)
-        _, q_bar, x_bar = _batch.crba_vjp(ctx.workspace, ctx.q_native, ctx.x_native, z_bar_native)
+        _, q_bar, x_bar = _batch.inverse_mass_matvec_vjp(ctx.workspace, ctx.q_native, ctx.x_native, z_bar_native)
         return (
             None,
             _from_native_batch_last(torch, np.asarray(q_bar), ctx.dtype),
@@ -1697,7 +1697,7 @@ class _CudaInverseMassMatvecImpl:
         ctx.save_for_backward(q_c, x_c)
         ctx.cuda_batch.upload_cuda(q=q_c, stream=stream)
         ctx.cuda_batch.upload_tangents_cuda(dtau=x_c, stream=stream)
-        return _cuda.crba_jvp_cuda(ctx.cuda_batch, stream=stream)
+        return _cuda.inverse_mass_matvec_cuda(ctx.cuda_batch, stream=stream)
 
     @staticmethod
     def backward(ctx, grad_z):
@@ -1707,7 +1707,7 @@ class _CudaInverseMassMatvecImpl:
         ctx.cuda_batch.upload_cuda(q=q_c, stream=stream)
         ctx.cuda_batch.upload_tangents_cuda(dtau=x_c, stream=stream)
         ctx.cuda_batch.upload_cotangents_cuda(y_bar=grad_z.contiguous(), stream=stream)
-        _, q_bar, x_bar = _cuda.crba_vjp_cuda(ctx.cuda_batch, stream=stream)
+        _, q_bar, x_bar = _cuda.inverse_mass_matvec_vjp_cuda(ctx.cuda_batch, stream=stream)
         return q_bar, x_bar, None, None
 
 
@@ -1729,7 +1729,7 @@ class _CudaConfigurationInverseMassMatvecImpl:
         ctx.q_cuda = q_value.detach().contiguous().to(device=x.device, non_blocking=True)
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
         ctx.cuda_batch.upload_tangents_cuda(dtau=x_c, stream=stream)
-        return _cuda.crba_jvp_cuda(ctx.cuda_batch, stream=stream)
+        return _cuda.inverse_mass_matvec_cuda(ctx.cuda_batch, stream=stream)
 
     @staticmethod
     def backward(ctx, grad_z):
@@ -1739,7 +1739,7 @@ class _CudaConfigurationInverseMassMatvecImpl:
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
         ctx.cuda_batch.upload_tangents_cuda(dtau=x_c, stream=stream)
         ctx.cuda_batch.upload_cotangents_cuda(y_bar=grad_z.contiguous(), stream=stream)
-        _, q_bar_cuda, x_bar = _cuda.crba_vjp_cuda(ctx.cuda_batch, stream=stream)
+        _, q_bar_cuda, x_bar = _cuda.inverse_mass_matvec_vjp_cuda(ctx.cuda_batch, stream=stream)
         q_bar = q_bar_cuda if ctx.q_value_was_cuda else q_bar_cuda.cpu()
         return None, q_bar, x_bar, None, None, None
 

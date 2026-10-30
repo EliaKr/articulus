@@ -59,7 +59,7 @@ def test_cuda_matches_scalar(seed, floating, mimic):
     b.upload(tau=tau)
     np.testing.assert_allclose(cu.aba(b), a, atol=1e-7)
     np.testing.assert_allclose(cu.crba(b), per_robot(lambda x: arti.crba(model, x), q), **tol)
-    np.testing.assert_allclose(cu.crba_derivatives(b), per_robot(lambda x: arti.crba_derivatives(model, x), q), **tol)
+    np.testing.assert_allclose(cu.inverse_mass_matrix(b), per_robot(lambda x: arti.inverse_mass_matrix(model, x), q), **tol)
     dq, dv = cu.rnea_derivatives(b)
     sdq = [arti.rnea_derivatives(model, q[:, i], v[:, i], a[:, i]) for i in range(count)]
     np.testing.assert_allclose(dq, np.stack([s[0] for s in sdq], axis=-1), **tol)
@@ -90,12 +90,12 @@ def test_cuda_jvp_vjp_matches_scalar(seed, floating, mimic):
         per_robot(lambda *x: arti.rnea_jvp(model, *x)[1], q, v, a, dq, dv, da), **tol)
 
     b.upload(q=q, v=v, a=a, tau=tau)
-    np.testing.assert_allclose(cu.crba_mvp(b),
-        per_robot(lambda x, y: arti.crba_mvp(model, x, y), q, da), **tol)
+    np.testing.assert_allclose(cu.mass_matvec(b),
+        per_robot(lambda x, y: arti.mass_matvec(model, x, y), q, da), **tol)
 
     b.upload_tangents(dtau=dtau)
-    np.testing.assert_allclose(cu.crba_jvp(b),
-        per_robot(lambda x, y: arti.crba_jvp(model, x, y), q, dtau), **tol)
+    np.testing.assert_allclose(cu.inverse_mass_matvec(b),
+        per_robot(lambda x, y: arti.inverse_mass_matvec(model, x, y), q, dtau), **tol)
 
     b.upload_tangents(dq=dq, dv=dv, dtau=dtau)
     a_jvp, da_jvp = cu.aba_jvp(b)
@@ -127,16 +127,16 @@ def test_cuda_jvp_vjp_matches_scalar(seed, floating, mimic):
     b.upload_tangents(da=da)
     y_bar = rng.uniform(-1, 1, (model.nv, count))
     b.upload_cotangents(y_bar=y_bar)
-    y, qb, xb = cu.crba_mvp_vjp(b)
+    y, qb, xb = cu.mass_matvec_vjp(b)
     for got, k in ((y, 0), (qb, 1), (xb, 2)):
         np.testing.assert_allclose(got,
-            per_robot(lambda *x, k=k: arti.crba_mvp_vjp(model, *x)[k], q, da, y_bar), **tol)
+            per_robot(lambda *x, k=k: arti.mass_matvec_vjp(model, *x)[k], q, da, y_bar), **tol)
 
     b.upload_tangents(dtau=da)
-    z, qbz, xbz = cu.crba_vjp(b)
+    z, qbz, xbz = cu.inverse_mass_matvec_vjp(b)
     for got, k in ((z, 0), (qbz, 1), (xbz, 2)):
         np.testing.assert_allclose(got,
-            per_robot(lambda *x, k=k: arti.crba_vjp(model, *x)[k], q, da, y_bar), **tol)
+            per_robot(lambda *x, k=k: arti.inverse_mass_matvec_vjp(model, *x)[k], q, da, y_bar), **tol)
 
 
 def test_cuda_external_forces_and_state_persistence():

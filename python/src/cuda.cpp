@@ -271,9 +271,9 @@ namespace articulus_py
                     "Uploading q, v or a invalidates the computed state.")
                 .def(
                     "upload_cuda",
-                    [](B& b, const std::optional<CudaIn2<T>>& q,
-                        const std::optional<CudaIn2<T>>& v, const std::optional<CudaIn2<T>>& a,
-                        const std::optional<CudaIn2<T>>& tau, std::uintptr_t stream) {
+                    [](B& b, const std::optional<CudaIn2<T>>& q, const std::optional<CudaIn2<T>>& v,
+                        const std::optional<CudaIn2<T>>& a, const std::optional<CudaIn2<T>>& tau,
+                        std::uintptr_t stream) {
                         // Ordinary (batch, dims) row-major tensors (e.g. straight from PyTorch),
                         // transposed into Batch's own (dims, batch) layout on the device via
                         // batch_major_to_coordinate_major, enqueued on the caller's stream (e.g.
@@ -361,7 +361,8 @@ namespace articulus_py
                         }
                     },
                     "da"_a = none, "dtau"_a = none, nb::kw_only(), "stream"_a = 0,
-                    "Tangent inputs for crba_mvp_cuda's own x (da) and crba_jvp_cuda's own x "
+                    "Tangent inputs for mass_matvec_cuda's own x (da) and "
+                    "inverse_mass_matvec_cuda's own x "
                     "(dtau), CUDA-resident, enqueued on `stream`.")
                 .def(
                     "upload_cotangents_cuda",
@@ -395,17 +396,19 @@ namespace articulus_py
                                 static_cast<int>(b.robots()), cuda_stream);
                         }
                         if (y_bar) {
-                            cu::batch_major_to_coordinate_major(b.batch.crba_vjp_y_bar_data(),
-                                y_bar->data(), static_cast<int>(b.nv()),
-                                static_cast<int>(b.robots()), cuda_stream);
+                            cu::batch_major_to_coordinate_major(
+                                b.batch.inverse_mass_matvec_vjp_y_bar_data(), y_bar->data(),
+                                static_cast<int>(b.nv()), static_cast<int>(b.robots()),
+                                cuda_stream);
                         }
                     },
                     "tau_bar"_a = none, "a_bar"_a = none, "y_bar"_a = none, nb::kw_only(),
                     "stream"_a = 0,
                     "Cotangent inputs for the VJP (reverse-mode) calls (CUDA-resident, "
                     "(batch, nv), no host round trip), enqueued on `stream`: tau_bar for "
-                    "rnea_vjp_cuda, a_bar for aba_vjp_cuda, y_bar for crba_mvp_vjp_cuda "
-                    "(cotangent on M(q) @ x) and crba_vjp_cuda (cotangent on M(q)^-1 @ x).")
+                    "rnea_vjp_cuda, a_bar for aba_vjp_cuda, y_bar for mass_matvec_vjp_cuda "
+                    "(cotangent on M(q) @ x) and inverse_mass_matvec_vjp_cuda (cotangent on "
+                    "M(q)^-1 @ x).")
                 .def(
                     "upload_external_forces",
                     [](B& b, const In3<T>& forces, bool release_gil) {
@@ -444,7 +447,8 @@ namespace articulus_py
                     "dq"_a = none, "dv"_a = none, "da"_a = none, "dtau"_a = none, nb::kw_only(),
                     "release_gil"_a = true,
                     "Tangent directions for the JVP (forward-mode) calls below: dq/dv for "
-                    "rnea_jvp/aba_jvp; da is also crba_mvp's own x; dtau is also crba_jvp's own "
+                    "rnea_jvp/aba_jvp; da is also mass_matvec's own x; dtau is also "
+                    "inverse_mass_matvec's own "
                     "x. The others keep their last uploaded values.")
                 .def(
                     "upload_external_force_tangents",
@@ -472,7 +476,7 @@ namespace articulus_py
                                     std::vector<T>(a_bar->data(), a_bar->data() + a_bar->size()));
                             }
                             if (y_bar) {
-                                b.batch.upload_crba_vjp_y_bar(
+                                b.batch.upload_inverse_mass_matvec_vjp_y_bar(
                                     std::vector<T>(y_bar->data(), y_bar->data() + y_bar->size()));
                             }
                         });
@@ -480,8 +484,9 @@ namespace articulus_py
                     "tau_bar"_a = none, "a_bar"_a = none, "y_bar"_a = none, nb::kw_only(),
                     "release_gil"_a = true,
                     "Cotangent inputs for the VJP (reverse-mode) calls below: tau_bar for "
-                    "rnea_vjp, a_bar for aba_vjp, y_bar for crba_mvp_vjp (cotangent on "
-                    "M(q) @ x) and crba_vjp (cotangent on M(q)^-1 @ x). The others keep their "
+                    "rnea_vjp, a_bar for aba_vjp, y_bar for mass_matvec_vjp (cotangent on "
+                    "M(q) @ x) and inverse_mass_matvec_vjp (cotangent on M(q)^-1 @ x). The others "
+                    "keep their "
                     "last uploaded values.");
 
             // ---- result fetchers: allocate (GIL), download (native, GIL released), wrap (GIL)
@@ -510,7 +515,7 @@ namespace articulus_py
             const auto fetch_minv = [](B& b, bool release) {
                 Owned<T> d(b.nv() * b.nv() * b.robots());
                 run_native(
-                    b.mutex, release, [&] { b.batch.download_crba_derivatives(*d.storage); });
+                    b.mutex, release, [&] { b.batch.download_inverse_mass_matrix(*d.storage); });
                 return row_major_batch(d, b.nv(), b.nv(), b.robots());
             };
             const auto fetch_jac = [](B& b, bool release) {
@@ -566,10 +571,10 @@ namespace articulus_py
                     [&] { b.batch.download(b.batch.rnea_jvp_dtau_device(), *d.storage); });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
-            const auto fetch_crba_mvp_Mx = [](B& b, bool release) {
+            const auto fetch_mass_matvec_Mx = [](B& b, bool release) {
                 Owned<T> d(b.nv() * b.robots());
                 run_native(b.mutex, release,
-                    [&] { b.batch.download(b.batch.crba_mvp_Mx_device(), *d.storage); });
+                    [&] { b.batch.download(b.batch.mass_matvec_Mx_device(), *d.storage); });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
             const auto fetch_aba_jvp_da = [](B& b, bool release) {
@@ -578,10 +583,10 @@ namespace articulus_py
                     [&] { b.batch.download(b.batch.aba_jvp_da_device(), *d.storage); });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
-            const auto fetch_crba_jvp_Mx = [](B& b, bool release) {
+            const auto fetch_inverse_mass_matvec_z = [](B& b, bool release) {
                 Owned<T> d(b.nv() * b.robots());
                 run_native(b.mutex, release,
-                    [&] { b.batch.download(b.batch.crba_jvp_Mx_device(), *d.storage); });
+                    [&] { b.batch.download(b.batch.inverse_mass_matvec_z_device(), *d.storage); });
                 return rows_by_batch(d, b.nv(), b.robots());
             };
 
@@ -600,18 +605,18 @@ namespace articulus_py
             download_method("download_accelerations", fetch_acc,
                 "Accelerations of the last aba / aba_derivatives, (nv, batch).");
             download_method("download_mass_matrix", fetch_mass, "Mass matrices, (nv, nv, batch).");
-            download_method(
-                "download_crba_derivatives", fetch_minv, "Inverse mass matrices, (nv, nv, batch).");
+            download_method("download_inverse_mass_matrix", fetch_minv,
+                "Inverse mass matrices, (nv, nv, batch).");
             download_method(
                 "download_rnea_derivatives", fetch_rnea_derivatives, "(dtau/dq, dtau/dv).");
             download_method(
                 "download_rnea_jvp_dtau", fetch_rnea_jvp_dtau, "rnea_jvp's dtau, (nv, batch).");
-            download_method(
-                "download_crba_mvp", fetch_crba_mvp_Mx, "crba_mvp's M(q) @ x, (nv, batch).");
+            download_method("download_mass_matvec", fetch_mass_matvec_Mx,
+                "mass_matvec's M(q) @ x, (nv, batch).");
             download_method(
                 "download_aba_jvp_da", fetch_aba_jvp_da, "aba_jvp's da, (nv, batch).");
-            download_method(
-                "download_crba_jvp", fetch_crba_jvp_Mx, "crba_jvp's M(q)^-1 @ x, (nv, batch).");
+            download_method("download_inverse_mass_matvec", fetch_inverse_mass_matvec_z,
+                "inverse_mass_matvec's M(q)^-1 @ x, (nv, batch).");
             download_method(
                 "download_jacobian", fetch_jac, "The last body/frame Jacobian, (6, nv, batch).");
             download_method("download_jacobian_time_derivative", fetch_jdot,
@@ -752,8 +757,9 @@ namespace articulus_py
                 "crba", [](B& b) { cu::crba(b.model.device, b.batch); }, fetch_mass,
                 "Mass matrices, (nv, nv, batch).");
             simple(
-                "crba_derivatives", [](B& b) { cu::crba_derivatives(b.model.device, b.batch); },
-                fetch_minv, "Inverse mass matrices, (nv, nv, batch).");
+                "inverse_mass_matrix",
+                [](B& b) { cu::inverse_mass_matrix(b.model.device, b.batch); }, fetch_minv,
+                "Inverse mass matrices, (nv, nv, batch).");
             simple(
                 "rnea_derivatives", [](B& b) { cu::rnea_derivatives(b.model.device, b.batch); },
                 fetch_rnea_derivatives, "(dtau/dq, dtau/dv), each (nv, nv, batch).");
@@ -793,42 +799,40 @@ namespace articulus_py
                 "upload_tangents (and optionally external_force_tangents); overwrites tau the "
                 "same way rnea() itself does.");
             simple(
-                "crba_mvp", [](B& b) { cu::crba_mvp(b.model.device, b.batch); }, fetch_crba_mvp_Mx,
+                "mass_matvec", [](B& b) { cu::mass_matvec(b.model.device, b.batch); },
+                fetch_mass_matvec_Mx,
                 "M(q) @ x directly, without assembling M, (nv, batch). Needs x uploaded via "
                 "upload_tangents(da=...).");
             m.def(
-                "crba_mvp_cuda",
+                "mass_matvec_cuda",
                 [](B& b, std::uintptr_t stream) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     select_device(b.model.device_id);
                     std::lock_guard<std::mutex> lock(b.mutex);
-                    cu::crba_mvp(b.model.device, b.batch, cuda_stream);
-                    return cuda_batch_by_dims<T>(b.batch.crba_mvp_Mx_device(), b.nv(), b.robots(),
-                        b.model.device_id, cuda_stream);
+                    cu::mass_matvec(b.model.device, b.batch, cuda_stream);
+                    return cuda_batch_by_dims<T>(b.batch.mass_matvec_Mx_device(), b.nv(),
+                        b.robots(), b.model.device_id, cuda_stream);
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0,
                 "M(q) @ x directly, entirely on the device, without assembling M: a fresh CUDA "
                 "(batch, nv) tensor. Needs x uploaded via upload_tangents_cuda(da=...).");
             m.def(
-                "crba_mvp_vjp_cuda",
+                "mass_matvec_vjp_cuda",
                 [](B& b, std::uintptr_t stream) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     select_device(b.model.device_id);
                     std::lock_guard<std::mutex> lock(b.mutex);
-                    cu::crba_mvp_vjp(b.model.device, b.batch, cuda_stream);
+                    cu::mass_matvec_vjp(b.model.device, b.batch, cuda_stream);
                     const int device_id = b.model.device_id;
-                    return nb::make_tuple(
-                        cuda_batch_by_dims<T>(b.batch.crba_mvp_Mx_device(), b.nv(), b.robots(),
-                            device_id, cuda_stream),
-                        cuda_batch_by_dims<T>(
-                            b.batch.crba_mvp_vjp_q_bar_device(), b.nv(), b.robots(), device_id,
-                            cuda_stream),
-                        cuda_batch_by_dims<T>(
-                            b.batch.crba_mvp_vjp_x_bar_device(), b.nv(), b.robots(), device_id,
-                            cuda_stream));
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.mass_matvec_Mx_device(),
+                                              b.nv(), b.robots(), device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.mass_matvec_vjp_q_bar_device(), b.nv(),
+                            b.robots(), device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.mass_matvec_vjp_x_bar_device(), b.nv(),
+                            b.robots(), device_id, cuda_stream));
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0,
-                "Reverse-mode (VJP) companion to crba_mvp_cuda, entirely on the device: "
+                "Reverse-mode (VJP) companion to mass_matvec_cuda, entirely on the device: "
                 "(y, q_bar, x_bar) for y = M(q) @ x, each a fresh CUDA (batch, nv) tensor. Needs "
                 "x uploaded via upload_tangents_cuda(da=...) and the cotangent via "
                 "upload_cotangents_cuda(y_bar=...).");
@@ -847,43 +851,43 @@ namespace articulus_py
                 "uploaded via upload_tangents; overwrites the accelerations the same way aba() "
                 "itself does.");
             simple(
-                "crba_jvp", [](B& b) { cu::crba_jvp(b.model.device, b.batch); }, fetch_crba_jvp_Mx,
+                "inverse_mass_matvec",
+                [](B& b) { cu::inverse_mass_matvec(b.model.device, b.batch); },
+                fetch_inverse_mass_matvec_z,
                 "M(q)^-1 @ x directly, without assembling the inverse mass matrix, (nv, batch). "
                 "Needs x uploaded via upload_tangents(dtau=...).");
             m.def(
-                "crba_jvp_cuda",
+                "inverse_mass_matvec_cuda",
                 [](B& b, std::uintptr_t stream) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     select_device(b.model.device_id);
                     std::lock_guard<std::mutex> lock(b.mutex);
-                    cu::crba_jvp(b.model.device, b.batch, cuda_stream);
-                    return cuda_batch_by_dims<T>(b.batch.crba_jvp_Mx_device(), b.nv(), b.robots(),
-                        b.model.device_id, cuda_stream);
+                    cu::inverse_mass_matvec(b.model.device, b.batch, cuda_stream);
+                    return cuda_batch_by_dims<T>(b.batch.inverse_mass_matvec_z_device(), b.nv(),
+                        b.robots(), b.model.device_id, cuda_stream);
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0,
                 "M(q)^-1 @ x directly, entirely on the device, without assembling the inverse "
                 "mass matrix: a fresh CUDA (batch, nv) tensor. Needs x uploaded via "
                 "upload_tangents_cuda(dtau=...).");
             m.def(
-                "crba_vjp_cuda",
+                "inverse_mass_matvec_vjp_cuda",
                 [](B& b, std::uintptr_t stream) {
                     const cudaStream_t cuda_stream = to_stream(stream);
                     select_device(b.model.device_id);
                     std::lock_guard<std::mutex> lock(b.mutex);
-                    cu::crba_vjp(b.model.device, b.batch, cuda_stream);
+                    cu::inverse_mass_matvec_vjp(b.model.device, b.batch, cuda_stream);
                     const int device_id = b.model.device_id;
                     return nb::make_tuple(
-                        cuda_batch_by_dims<T>(b.batch.crba_jvp_Mx_device(), b.nv(), b.robots(),
-                            device_id, cuda_stream),
-                        cuda_batch_by_dims<T>(
-                            b.batch.crba_vjp_q_bar_device(), b.nv(), b.robots(), device_id,
-                            cuda_stream),
-                        cuda_batch_by_dims<T>(
-                            b.batch.crba_vjp_x_bar_device(), b.nv(), b.robots(), device_id,
-                            cuda_stream));
+                        cuda_batch_by_dims<T>(b.batch.inverse_mass_matvec_z_device(), b.nv(),
+                            b.robots(), device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.inverse_mass_matvec_vjp_q_bar_device(),
+                            b.nv(), b.robots(), device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.inverse_mass_matvec_vjp_x_bar_device(),
+                            b.nv(), b.robots(), device_id, cuda_stream));
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0,
-                "Reverse-mode (VJP) companion to crba_jvp_cuda, entirely on the device: "
+                "Reverse-mode (VJP) companion to inverse_mass_matvec_cuda, entirely on the device: "
                 "(z, q_bar, x_bar) for z = M(q)^-1 @ x, each a fresh CUDA (batch, nv) tensor. "
                 "Needs x uploaded via upload_tangents_cuda(dtau=...) and the cotangent via "
                 "upload_cotangents_cuda(y_bar=...).");
@@ -936,45 +940,48 @@ namespace articulus_py
                 "a_bar uploaded via upload_cotangents; overwrites the accelerations the same "
                 "way aba() itself does.");
             m.def(
-                "crba_mvp_vjp",
+                "mass_matvec_vjp",
                 [=](B& b, bool download, bool release) -> nb::object {
-                    launch(b, release, [&] { cu::crba_mvp_vjp(b.model.device, b.batch); });
+                    launch(b, release, [&] { cu::mass_matvec_vjp(b.model.device, b.batch); });
                     if (!download) {
                         return nb::none();
                     }
                     sync(b, release);
                     Owned<T> q_bar(b.nv() * b.robots()), x_bar(b.nv() * b.robots());
                     run_native(b.mutex, release, [&] {
-                        b.batch.download(b.batch.crba_mvp_vjp_q_bar_device(), *q_bar.storage);
-                        b.batch.download(b.batch.crba_mvp_vjp_x_bar_device(), *x_bar.storage);
+                        b.batch.download(b.batch.mass_matvec_vjp_q_bar_device(), *q_bar.storage);
+                        b.batch.download(b.batch.mass_matvec_vjp_x_bar_device(), *x_bar.storage);
                     });
-                    return nb::make_tuple(fetch_crba_mvp_Mx(b, release),
+                    return nb::make_tuple(fetch_mass_matvec_Mx(b, release),
                         rows_by_batch(q_bar, b.nv(), b.robots()),
                         rows_by_batch(x_bar, b.nv(), b.robots()));
                 },
                 "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true,
-                "Reverse-mode (VJP) companion to crba_mvp: (y, q_bar, x_bar) for y = M(q) @ x. "
+                "Reverse-mode (VJP) companion to mass_matvec: (y, q_bar, x_bar) for y = M(q) @ x. "
                 "Needs x uploaded via upload_tangents(da=...) and the cotangent via "
                 "upload_cotangents(y_bar=...).");
             m.def(
-                "crba_vjp",
+                "inverse_mass_matvec_vjp",
                 [=](B& b, bool download, bool release) -> nb::object {
-                    launch(b, release, [&] { cu::crba_vjp(b.model.device, b.batch); });
+                    launch(
+                        b, release, [&] { cu::inverse_mass_matvec_vjp(b.model.device, b.batch); });
                     if (!download) {
                         return nb::none();
                     }
                     sync(b, release);
                     Owned<T> q_bar(b.nv() * b.robots()), x_bar(b.nv() * b.robots());
                     run_native(b.mutex, release, [&] {
-                        b.batch.download(b.batch.crba_vjp_q_bar_device(), *q_bar.storage);
-                        b.batch.download(b.batch.crba_vjp_x_bar_device(), *x_bar.storage);
+                        b.batch.download(
+                            b.batch.inverse_mass_matvec_vjp_q_bar_device(), *q_bar.storage);
+                        b.batch.download(
+                            b.batch.inverse_mass_matvec_vjp_x_bar_device(), *x_bar.storage);
                     });
-                    return nb::make_tuple(fetch_crba_jvp_Mx(b, release),
+                    return nb::make_tuple(fetch_inverse_mass_matvec_z(b, release),
                         rows_by_batch(q_bar, b.nv(), b.robots()),
                         rows_by_batch(x_bar, b.nv(), b.robots()));
                 },
                 "batch"_a, "download"_a = true, nb::kw_only(), "release_gil"_a = true,
-                "Reverse-mode (VJP) companion to crba_jvp: (z, q_bar, x_bar) for "
+                "Reverse-mode (VJP) companion to inverse_mass_matvec: (z, q_bar, x_bar) for "
                 "z = M(q)^-1 @ x. Needs x uploaded via upload_tangents(dtau=...) and the "
                 "cotangent via upload_cotangents(y_bar=...).");
 

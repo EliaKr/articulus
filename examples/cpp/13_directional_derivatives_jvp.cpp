@@ -3,18 +3,18 @@
 // random direction dx plays three different roles below -- JVPs don't care what you call the
 // direction, only that it is a vector in the tangent space:
 //   rnea_jvp:  dx is the acceleration tangent da
-//   crba_mvp:  dx is the input vector x of y = M(q) x
+//   mass_matvec:  dx is the input vector x of y = M(q) x
 //   aba_jvp:   dx is the torque tangent dtau
-//   crba_jvp:  dx is the input vector x of y = M(q)^-1 x
+//   inverse_mass_matvec:  dx is the input vector x of y = M(q)^-1 x
 // A floating base (go2/a1) is used on purpose: dq uses the same right, body-local tangent layout
 // as v, so it has length nv even though nq != nv for the floating joint.
 #include "common.hpp"
 
 #include <articulus/algorithm/aba_jvp.hpp>
-#include <articulus/algorithm/crba_derivatives.hpp>
-#include <articulus/algorithm/crba_jvp.hpp>
-#include <articulus/algorithm/crba_mvp.hpp>
+#include <articulus/algorithm/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/jvp_workspace.hpp>
+#include <articulus/algorithm/mass_matvec.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 
 #include <random>
@@ -87,10 +87,10 @@ int main(int argc, char** argv)
         report.small(norm(dtau_diff), 1e-5,
             "rnea_jvp's dtau along (dq, dv, da)  [vs. finite differences of RNEA]");
 
-        // ---- crba_mvp: M(q) . x, with x = dx, never assembling M
+        // ---- mass_matvec: M(q) . x, with x = dx, never assembling M
         // -----------------------------
         Vec Mx(nv);
-        crba_mvp(model, workspace, jvp, q.data(), dx.data(), Mx.data());
+        mass_matvec(model, workspace, jvp, q.data(), dx.data(), Mx.data());
         Vec M(nv * nv), Mx_dense(nv, 0.0);
         crba(model, workspace, q.data(), M.data());
         for (int i = 0; i < nv; ++i) {
@@ -102,7 +102,8 @@ int main(int argc, char** argv)
         for (int i = 0; i < nv; ++i) {
             Mx_diff[i] = Mx[i] - Mx_dense[i];
         }
-        report.small(norm(Mx_diff), 1e-9, "crba_mvp(q, x) = M(q) @ x  [vs. dense CRBA + matvec]");
+        report.small(
+            norm(Mx_diff), 1e-9, "mass_matvec(q, x) = M(q) @ x  [vs. dense CRBA + matvec]");
 
         // ---- aba_jvp: a and its directional derivative along (dq, dv, dtau = dx)
         // ---------
@@ -136,12 +137,12 @@ int main(int argc, char** argv)
         report.small(norm(da_diff), 1e-4,
             "aba_jvp's da along (dq, dv, dtau)  [vs. finite differences of ABA]");
 
-        // ---- crba_jvp: M(q)^-1 . x, with x = dx, never assembling Minv
+        // ---- inverse_mass_matvec: M(q)^-1 . x, with x = dx, never assembling Minv
         // --------------------
         Vec Minv_x(nv);
-        crba_jvp(model, workspace, jvp, q.data(), dx.data(), Minv_x.data());
+        inverse_mass_matvec(model, workspace, jvp, q.data(), dx.data(), Minv_x.data());
         Vec Minv(nv * nv), Minv_x_dense(nv, 0.0);
-        crba_derivatives(model, workspace, q.data(), Minv.data());
+        inverse_mass_matrix(model, workspace, q.data(), Minv.data());
         for (int i = 0; i < nv; ++i) {
             for (int j = 0; j < nv; ++j) {
                 Minv_x_dense[i] += Minv[i * nv + j] * dx[j];
@@ -152,7 +153,7 @@ int main(int argc, char** argv)
             Minv_x_diff[i] = Minv_x[i] - Minv_x_dense[i];
         }
         report.small(norm(Minv_x_diff), 1e-8,
-            "crba_jvp(q, x) = M(q)^-1 @ x  [vs. crba_derivatives + matvec]");
+            "inverse_mass_matvec(q, x) = M(q)^-1 @ x  [vs. inverse_mass_matrix + matvec]");
 
         display.show(0.0, q.data());
         return report.finish();

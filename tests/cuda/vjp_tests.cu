@@ -2,7 +2,7 @@
 
 #include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/algorithm/configuration.hpp>
-#include <articulus/algorithm/crba_vjp.hpp>
+#include <articulus/algorithm/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
 
 #include <cuda_runtime_api.h>
@@ -149,11 +149,11 @@ template <class T> void test_cuda_vjp_match_scalar()
     compare(a_bar_out, e_a_bar, "CUDA rnea_vjp a_bar differs from CPU");
 }
 
-// Oracle: the scalar crba_mvp_vjp/crba_vjp (themselves already verified against the
-// adjoint dot-product identity via finite differences, see
-// articulus/algorithm/crba_vjp.hpp). Isolates the device kernels' context, indexing and
+// Oracle: the scalar mass_matvec_vjp/inverse_mass_matvec_vjp (themselves already verified against
+// the adjoint dot-product identity via finite differences, see
+// articulus/algorithm/mass_matvec_vjp.hpp). Isolates the device kernels' context, indexing and
 // Batch scratch buffers. batch_size is not a multiple of a block size.
-template <class T> void test_cuda_crba_vjp_match_scalar()
+template <class T> void test_cuda_inverse_mass_matvec_vjp_match_scalar()
 {
     const articulus::Model<T> model = articulus_test::models::branching_tree<T>();
     constexpr int batch_size = 37;
@@ -201,11 +201,11 @@ template <class T> void test_cuda_crba_vjp_match_scalar()
         }
 
         std::vector<T> y(static_cast<std::size_t>(nv)), q_bar(y), x_bar(y);
-        articulus::crba_mvp_vjp(model, workspace, vjp, q.data(), x_env.data(), y_bar_env.data(),
+        articulus::mass_matvec_vjp(model, workspace, vjp, q.data(), x_env.data(), y_bar_env.data(),
             y.data(), q_bar.data(), x_bar.data());
         std::vector<T> z(static_cast<std::size_t>(nv)), qz_bar(z), xz_bar(z);
-        articulus::crba_vjp(model, workspace, vjp, q.data(), x_env.data(), y_bar_env.data(),
-            z.data(), qz_bar.data(), xz_bar.data());
+        articulus::inverse_mass_matvec_vjp(model, workspace, vjp, q.data(), x_env.data(),
+            y_bar_env.data(), z.data(), qz_bar.data(), xz_bar.data());
 
         for (int dof = 0; dof < nv; ++dof) {
             const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
@@ -232,28 +232,29 @@ template <class T> void test_cuda_crba_vjp_match_scalar()
           };
 
     batch.upload_da(x);
-    batch.upload_crba_vjp_y_bar(y_bar);
-    articulus::cuda::crba_mvp_vjp(device_model, batch);
-    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA CRBA-MVP-VJP synchronization");
+    batch.upload_inverse_mass_matvec_vjp_y_bar(y_bar);
+    articulus::cuda::mass_matvec_vjp(device_model, batch);
+    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA mass-matvec-VJP synchronization");
     std::vector<T> y, q_bar, x_bar;
-    batch.download(batch.crba_mvp_Mx_device(), y);
-    batch.download(batch.crba_mvp_vjp_q_bar_device(), q_bar);
-    batch.download(batch.crba_mvp_vjp_x_bar_device(), x_bar);
-    compare(y, e_y, "CUDA crba_mvp_vjp y differs from CPU");
-    compare(q_bar, e_q_bar, "CUDA crba_mvp_vjp q_bar differs from CPU");
-    compare(x_bar, e_x_bar, "CUDA crba_mvp_vjp x_bar differs from CPU");
+    batch.download(batch.mass_matvec_Mx_device(), y);
+    batch.download(batch.mass_matvec_vjp_q_bar_device(), q_bar);
+    batch.download(batch.mass_matvec_vjp_x_bar_device(), x_bar);
+    compare(y, e_y, "CUDA mass_matvec_vjp y differs from CPU");
+    compare(q_bar, e_q_bar, "CUDA mass_matvec_vjp q_bar differs from CPU");
+    compare(x_bar, e_x_bar, "CUDA mass_matvec_vjp x_bar differs from CPU");
 
     batch.upload_dtau(x);
-    batch.upload_crba_vjp_y_bar(y_bar);
-    articulus::cuda::crba_vjp(device_model, batch);
-    articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA CRBA-VJP synchronization");
+    batch.upload_inverse_mass_matvec_vjp_y_bar(y_bar);
+    articulus::cuda::inverse_mass_matvec_vjp(device_model, batch);
+    articulus::cuda::detail::check(
+        cudaDeviceSynchronize(), "CUDA inverse-mass-matvec-VJP synchronization");
     std::vector<T> z, qz_bar, xz_bar;
-    batch.download(batch.crba_jvp_Mx_device(), z);
-    batch.download(batch.crba_vjp_q_bar_device(), qz_bar);
-    batch.download(batch.crba_vjp_x_bar_device(), xz_bar);
-    compare(z, e_z, "CUDA crba_vjp z differs from CPU");
-    compare(qz_bar, e_qz_bar, "CUDA crba_vjp q_bar differs from CPU");
-    compare(xz_bar, e_xz_bar, "CUDA crba_vjp x_bar differs from CPU");
+    batch.download(batch.inverse_mass_matvec_z_device(), z);
+    batch.download(batch.inverse_mass_matvec_vjp_q_bar_device(), qz_bar);
+    batch.download(batch.inverse_mass_matvec_vjp_x_bar_device(), xz_bar);
+    compare(z, e_z, "CUDA inverse_mass_matvec_vjp z differs from CPU");
+    compare(qz_bar, e_qz_bar, "CUDA inverse_mass_matvec_vjp q_bar differs from CPU");
+    compare(xz_bar, e_xz_bar, "CUDA inverse_mass_matvec_vjp x_bar differs from CPU");
 }
 
 // Mimic model: rnea_vjp and aba_vjp with the external force applied.
@@ -320,8 +321,10 @@ articulus_test::TestCases cuda_vjp_cases()
     return {
         { "vjp_match_scalar<float>", [] { test_cuda_vjp_match_scalar<float>(); } },
         { "vjp_match_scalar<double>", [] { test_cuda_vjp_match_scalar<double>(); } },
-        { "crba_vjp_match_scalar<float>", [] { test_cuda_crba_vjp_match_scalar<float>(); } },
-        { "crba_vjp_match_scalar<double>", [] { test_cuda_crba_vjp_match_scalar<double>(); } },
+        { "inverse_mass_matvec_vjp_match_scalar<float>",
+            [] { test_cuda_inverse_mass_matvec_vjp_match_scalar<float>(); } },
+        { "inverse_mass_matvec_vjp_match_scalar<double>",
+            [] { test_cuda_inverse_mass_matvec_vjp_match_scalar<double>(); } },
         { "mimic<float>", [] { test_cuda_mimic_vjp<float>(); } },
         { "mimic<double>", [] { test_cuda_mimic_vjp<double>(); } },
         { "mimic<float>(floating)", [] { test_cuda_mimic_vjp<float>(true); } },

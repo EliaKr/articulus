@@ -414,7 +414,7 @@ The CPU algorithms are:
   ancestors, so its cost scales with tree depth as well as body count; see
   [docs/crba_performance_investigation.md](crba_performance_investigation.md).
 
-* `crba_derivatives(model, workspace, q, Minv)` computes $M(q)^{-1}$ (dense,
+* `inverse_mass_matrix(model, workspace, q, Minv)` computes $M(q)^{-1}$ (dense,
   row-major, $n_v\times n_v$) from ABA's articulated-body quantities with Featherstone's
   efficient recursion; it is position-only like `crba`.
 * `rnea_derivatives(model, workspace, derivatives, q, v, a[, external_forces],
@@ -780,7 +780,7 @@ state and project onto the independent coordinates:
 (`algorithm/mimic.hpp`) return the implied $q_m$, $\dot q_m$, $\ddot q_m$ of every
 mimic joint (indexed like `Model::mimic_joints()`).
 
-ABA and `crba_derivatives` also avoid forming $G$.
+ABA and `inverse_mass_matrix` also avoid forming $G$.
 
 **ABA** is a constraint-embedding recursion (Chignoli et al., 2024; the mimic
 special case of a cluster joint). A leader joint $s$ and its mimic joints
@@ -852,7 +852,7 @@ backends, with the same public layout (mimic joints add no coordinates):
 
 - The kinematics, Jacobian, RNEA, ABA, and Minv code is shared: the mimic branches sit in
   the backend contexts (`KinematicsContext`, `DynamicsContext`, `JacobianContext`) and the
-  cluster algorithms in `core/aba_mimic.hpp` and `core/crba_derivatives_mimic.hpp` reach
+  cluster algorithms in `core/aba_mimic.hpp` and `core/inverse_mass_matrix_mimic.hpp` reach
   the cluster tables and per-robot scratch through a small accessor interface
   (`mimic_view()`, `mimic_ub()`, ...). SIMD keeps the scratch per worker slot in
   `Workspace::mimic_storage()`; CUDA keeps one contiguous region per environment

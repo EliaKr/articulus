@@ -54,7 +54,7 @@ v = np.zeros(model.nv); a = np.zeros(model.nv)
 
 tau = arti.rnea(model, q, v, a)                                  # inverse dynamics (gravity from model.gravity)
 a2 = arti.aba(model, q, v, tau)                                  # forward dynamics
-M = arti.crba(model, q); Minv = arti.crba_derivatives(model, q) # (nv, nv)
+M = arti.crba(model, q); Minv = arti.inverse_mass_matrix(model, q) # (nv, nv)
 dq, dv = arti.rnea_derivatives(model, q, v, a)                   # analytical, (nv, nv) each
 ddq, ddv, ddtau, acc = arti.aba_derivatives(model, q, v, tau)
 
@@ -184,7 +184,7 @@ motions `(num_bodies, 6, batch)`, center of mass `(3, batch)`. External forces a
 `(num_bodies, 6, batch)` layout described above.
 Available: `forward_kinematics`, `forward_velocities`, `forward_accelerations`, `body_jacobian`, `frame_jacobian`, the
 two `*_time_derivative`, `center_of_mass`, `center_of_mass_jacobian` (+ its derivative), the cached-state
-functions above, `rnea`, `aba`, `crba`, `crba_derivatives`, `rnea_derivatives`, `aba_derivatives`, `integrate`,
+functions above, `rnea`, `aba`, `crba`, `inverse_mass_matrix`, `rnea_derivatives`, `aba_derivatives`, `integrate`,
 `interpolate`, `distance`, `random_configuration`, `is_configuration_valid` (`rnea`, `aba` and the derivatives accept
 `external_forces`). `BatchWorkspace32` is the float32 version.
 
@@ -216,7 +216,7 @@ The arrays follow the same conventions as `articulus.batch` (the batch is the la
 layout; matrices `(n, n, batch)`, Jacobians `(rows, cols, batch)`, poses `(num_bodies, 4, 4, batch)`, motions
 `(num_bodies, 6, batch)`). The functions are `forward_kinematics`, `forward_velocities`, `forward_accelerations`,
 `body_jacobian`, `frame_jacobian`, the two `*_time_derivative`, `center_of_mass`, `center_of_mass_jacobian` (+ its
-derivative), `rnea`, `aba`, `crba`, `crba_derivatives`, `rnea_derivatives` and `aba_derivatives`. The Jacobian
+derivative), `rnea`, `aba`, `crba`, `inverse_mass_matrix`, `rnea_derivatives` and `aba_derivatives`. The Jacobian
 caches are `compute_jacobians` and `compute_jacobians_time_derivative`: they cache every joint column (and its rate)
 on the device, and later Jacobian calls on the same state reuse them; like the C++ API, a call reuses the poses and
 velocities the batch already holds and recomputes them from `q`, `v` after an upload.

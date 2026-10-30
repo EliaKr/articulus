@@ -60,7 +60,7 @@ def test_batch_matches_scalar(seed, floating, mimic, count):
     np.testing.assert_allclose(tau, per_robot(lambda x, y, z: arti.rnea(model, x, y, z), q, v, a), **tol)
     np.testing.assert_allclose(batch.aba(ws, q, v, tau), a, atol=1e-8)
     np.testing.assert_allclose(batch.crba(ws, q), per_robot(lambda x: arti.crba(model, x), q), **tol)
-    np.testing.assert_allclose(batch.crba_derivatives(ws, q), per_robot(lambda x: arti.crba_derivatives(model, x), q), **tol)
+    np.testing.assert_allclose(batch.inverse_mass_matrix(ws, q), per_robot(lambda x: arti.inverse_mass_matrix(model, x), q), **tol)
     dq, dv = batch.rnea_derivatives(ws, q, v, a)
     sdq = [arti.rnea_derivatives(model, q[:, i], v[:, i], a[:, i]) for i in range(count)]
     np.testing.assert_allclose(dq, np.stack([s[0] for s in sdq], axis=-1), **tol)
@@ -105,10 +105,10 @@ def test_batch_jvp_vjp_matches_scalar(seed, floating, mimic, count):
     np.testing.assert_allclose(dtau_jvp,
         per_robot(lambda *x: arti.rnea_jvp(model, *x)[1], q, v, a, dq, dv, da), **tol)
 
-    np.testing.assert_allclose(batch.crba_mvp(ws, q, da),
-        per_robot(lambda x, y: arti.crba_mvp(model, x, y), q, da), **tol)
-    np.testing.assert_allclose(batch.crba_jvp(ws, q, dtau),
-        per_robot(lambda x, y: arti.crba_jvp(model, x, y), q, dtau), **tol)
+    np.testing.assert_allclose(batch.mass_matvec(ws, q, da),
+        per_robot(lambda x, y: arti.mass_matvec(model, x, y), q, da), **tol)
+    np.testing.assert_allclose(batch.inverse_mass_matvec(ws, q, dtau),
+        per_robot(lambda x, y: arti.inverse_mass_matvec(model, x, y), q, dtau), **tol)
 
     a_jvp, da_jvp = batch.aba_jvp(ws, q, v, tau, dq, dv, dtau)
     np.testing.assert_allclose(a_jvp, batch.aba(ws, q, v, tau), **tol)
@@ -130,15 +130,15 @@ def test_batch_jvp_vjp_matches_scalar(seed, floating, mimic, count):
             per_robot(lambda *x, k=k: arti.aba_vjp(model, *x)[k], q, v, tau, a_bar_in), **tol)
 
     y_bar = rng.uniform(-1, 1, (model.nv, count))
-    y, qb, xb = batch.crba_mvp_vjp(ws, q, da, y_bar)
+    y, qb, xb = batch.mass_matvec_vjp(ws, q, da, y_bar)
     for got, k in ((y, 0), (qb, 1), (xb, 2)):
         np.testing.assert_allclose(got,
-            per_robot(lambda *x, k=k: arti.crba_mvp_vjp(model, *x)[k], q, da, y_bar), **tol)
+            per_robot(lambda *x, k=k: arti.mass_matvec_vjp(model, *x)[k], q, da, y_bar), **tol)
 
-    z, qbz, xbz = batch.crba_vjp(ws, q, da, y_bar)
+    z, qbz, xbz = batch.inverse_mass_matvec_vjp(ws, q, da, y_bar)
     for got, k in ((z, 0), (qbz, 1), (xbz, 2)):
         np.testing.assert_allclose(got,
-            per_robot(lambda *x, k=k: arti.crba_vjp(model, *x)[k], q, da, y_bar), **tol)
+            per_robot(lambda *x, k=k: arti.inverse_mass_matvec_vjp(model, *x)[k], q, da, y_bar), **tol)
 
 
 def test_native_layout_is_used_in_place():

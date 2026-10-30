@@ -43,9 +43,9 @@ namespace articulus::detail
         const int* crba_subtree_columns_data { nullptr };
         const int* crba_subtree_child_offset_data { nullptr };
         SpatialInertia<T>* crba_composite_inertia_data { nullptr };
-        // crba_derivatives() pass-3 scratch: dense njoints x nv (see
-        // Workspace::crba_derivatives_fcrb).
-        SpatialForce<T>* crba_derivatives_fcrb_data { nullptr };
+        // inverse_mass_matrix() pass-3 scratch: dense njoints x nv (see
+        // Workspace::inverse_mass_matrix_fcrb).
+        SpatialForce<T>* inverse_mass_matrix_fcrb_data { nullptr };
         SpatialTransform<T>* minv_world_transform_data { nullptr };
         SpatialMotion<T>* world_subspace_data { nullptr };
         // Per velocity coordinate, world frame: U and U * Dinv (Minv only).
@@ -67,7 +67,7 @@ namespace articulus::detail
         T* mimic_tmp_data { nullptr };
         const int* mimic_sq_offset_data { nullptr };
         // Mimic clusters: the core algorithms (core/aba_mimic.hpp,
-        // core/crba_derivatives_mimic.hpp) reach the model's cluster tables and their
+        // core/inverse_mass_matrix_mimic.hpp) reach the model's cluster tables and their
         // per-robot scratch through these accessors, which every backend provides.
         ARTICULUS_HD const ModelView<T>& mimic_view() const { return model; }
         ARTICULUS_HD SpatialForce<T>* mimic_ub() const { return mimic_ub_data; }
@@ -346,7 +346,7 @@ namespace articulus::detail
             M[row * model.nv + column] = value;
         }
 
-        // Minv's working access (see crba_derivatives.hpp): the scalar
+        // Minv's working access (see inverse_mass_matrix.hpp): the scalar
         // backend works directly in the output; batched backends keep a
         // packed scratch and write the output once in minv_finish().
         ARTICULUS_HD void minv_clear(T* Minv) const { clear_mass_matrix(Minv); }
@@ -391,7 +391,8 @@ namespace articulus::detail
         // Minv pass-3 scratch entry for (body, global column).
         ARTICULUS_HD SpatialForce<T>& minv_fcrb(int body, int column)
         {
-            return crba_derivatives_fcrb_data[static_cast<std::size_t>(body) * model.nv + column];
+            return inverse_mass_matrix_fcrb_data[static_cast<std::size_t>(body) * model.nv
+                + column];
         }
 
         // Derivative outputs. With HasMimic they belong to the tree layout of a mimic
@@ -432,7 +433,7 @@ namespace articulus::detail
         }
 
         // nullptr tau_input reads as zero everywhere (same convention as
-        // external_force() below) - crba_derivatives() relies on this to
+        // external_force() below) - inverse_mass_matrix() relies on this to
         // avoid allocating a throwaway zero-filled buffer on every call: it
         // does not need tau at all (only the geometric D/U pieces
         // backward_aba() also produces), but backward_aba() itself always

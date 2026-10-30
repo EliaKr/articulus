@@ -2,15 +2,15 @@
 
 // clang-format off
 /**
- * @file crba_derivatives.hpp
+ * @file inverse_mass_matrix.hpp
  * @brief Dense inverse of the joint-space mass matrix without a dense solve.
  *
  * @guide{Section "Direct inverse mass matrix"}
  */
 // clang-format on
 
-#include <articulus/algorithm/detail/core/crba_derivatives.hpp>
-#include <articulus/algorithm/detail/core/crba_derivatives_mimic.hpp>
+#include <articulus/algorithm/detail/core/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/detail/core/inverse_mass_matrix_mimic.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 
 #include <algorithm>
@@ -27,7 +27,7 @@ namespace articulus
         // they are held at zero here rather than exposed as parameters.
         // Dispatch on whether the model has mimic joints, matching the `_impl<HasMimic>`
         // pattern used by rnea_impl/kinematics/jacobian: HasMimic = true calls the
-        // constraint-embedding recursion (algorithm/detail/core/crba_derivatives_mimic.hpp),
+        // constraint-embedding recursion (algorithm/detail/core/inverse_mass_matrix_mimic.hpp),
         // HasMimic = false the plain one.
         // `geometry_ready` (mimic models only): the cluster ABA has just run on this
         // workspace, so kinematics and the position-only articulated-body quantities
@@ -35,8 +35,8 @@ namespace articulus
         // directly (HasMimic = true, geometry_ready = true) by aba_derivatives.hpp, which is
         // already inside its own mimic branch and has already run the cluster ABA there.
         template <bool HasMimic, class T>
-        void crba_derivatives_impl(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
-            T* Minv, bool geometry_ready = false)
+        void inverse_mass_matrix_impl(const ModelView<T>& model, Workspace<T>& workspace,
+            const T* q, T* Minv, bool geometry_ready = false)
         {
             if (!geometry_ready) {
                 workspace.invalidate_body_state();
@@ -60,7 +60,7 @@ namespace articulus
             context.crba_subtree_columns_data = workspace.crba_subtree_columns_data();
             context.crba_subtree_child_offset_data = workspace.crba_subtree_child_offset_data();
             context.crba_composite_inertia_data = workspace.crba_composite_inertia_data();
-            context.crba_derivatives_fcrb_data = workspace.crba_derivatives_fcrb_data();
+            context.inverse_mass_matrix_fcrb_data = workspace.inverse_mass_matrix_fcrb_data();
             context.minv_world_transform_data = workspace.minv_world_transform_data();
             context.world_subspace_data = workspace.world_subspace_data();
             context.minv_world_u_data = workspace.minv_world_u_data();
@@ -83,10 +83,10 @@ namespace articulus
                     context.mimic_minv_y_data = minv.y.data();
                     context.mimic_minv_e_offset_data = minv.e_offset.data();
                     context.mimic_minv_start_data = minv.start.data();
-                    succeeded
-                        = algorithm_core::crba_derivatives_clustered(context, Minv, geometry_ready);
+                    succeeded = algorithm_core::inverse_mass_matrix_clustered(
+                        context, Minv, geometry_ready);
                 } else {
-                    succeeded = algorithm_core::crba_derivatives(context, Minv);
+                    succeeded = algorithm_core::inverse_mass_matrix(context, Minv);
                 }
                 if (!succeeded) {
                     context.handle_aba_failure(0);
@@ -101,13 +101,13 @@ namespace articulus
         }
 
         template <class T>
-        void crba_derivatives_entry(
+        void inverse_mass_matrix_entry(
             const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* Minv)
         {
             if (model.nmimic > 0) {
-                crba_derivatives_impl<true>(model, workspace, q, Minv);
+                inverse_mass_matrix_impl<true>(model, workspace, q, Minv);
             } else {
-                crba_derivatives_impl<false>(model, workspace, q, Minv);
+                inverse_mass_matrix_impl<false>(model, workspace, q, Minv);
             }
         }
 
@@ -169,7 +169,8 @@ namespace articulus
      */
     // clang-format on
     template <class T>
-    void crba_derivatives(const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* Minv)
+    void inverse_mass_matrix(
+        const ModelView<T>& model, Workspace<T>& workspace, const T* q, T* Minv)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
@@ -177,16 +178,16 @@ namespace articulus
         detail::require_buffer(Minv,
             static_cast<std::size_t>(model.nv) * static_cast<std::size_t>(model.nv), "Minv output");
 #endif
-        detail::crba_derivatives_entry(model, workspace, q, Minv);
+        detail::inverse_mass_matrix_entry(model, workspace, q, Minv);
     }
 
     // clang-format off
     /** @overload
-     *  @brief Overload taking an owning `Model`; equivalent to `crba_derivatives(model.view(), ...)`.
+     *  @brief Overload taking an owning `Model`; equivalent to `inverse_mass_matrix(model.view(), ...)`.
      */
     // clang-format on
     template <class T>
-    void crba_derivatives(const Model<T>& model, Workspace<T>& workspace, const T* q, T* Minv)
+    void inverse_mass_matrix(const Model<T>& model, Workspace<T>& workspace, const T* q, T* Minv)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
@@ -195,7 +196,7 @@ namespace articulus
             static_cast<std::size_t>(model.nv()) * static_cast<std::size_t>(model.nv()),
             "Minv output");
 #endif
-        detail::crba_derivatives_entry(model.view(), workspace, q, Minv);
+        detail::inverse_mass_matrix_entry(model.view(), workspace, q, Minv);
     }
 
 } // namespace articulus

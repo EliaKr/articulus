@@ -80,7 +80,7 @@ twice (once with the real acceleration, once at zero) separates the inertia term
 ```cpp
 Vec M(nv * nv), Minv(nv * nv), bias(nv), rebuilt(nv), a_forward(nv);
 crba(model, workspace, q.data(), M.data());
-crba_derivatives(model, workspace, q.data(), Minv.data());
+inverse_mass_matrix(model, workspace, q.data(), Minv.data());
 rnea(model, workspace, q.data(), v.data(), a.data(), tau.data());
 const Vec zero(nv, 0.0);
 rnea(model, workspace, q.data(), v.data(), zero.data(), bias.data());   // gravity + Coriolis
@@ -88,7 +88,7 @@ rnea(model, workspace, q.data(), v.data(), zero.data(), bias.data());   // gravi
 
 > **`crba(model, workspace, q, M)`** — the composite-rigid-body algorithm: the dense joint-space mass
 > matrix $M(q)$, row-major, `nv x nv`. It only reads `q` (no `v`, `a`, or `tau`).
-> **`crba_derivatives(model, workspace, q, Minv)`** — a *separate*, dedicated recursion that returns
+> **`inverse_mass_matrix(model, workspace, q, Minv)`** — a *separate*, dedicated recursion that returns
 > $M(q)^{-1}$ directly; it never forms, factorizes, or solves against the dense `M` above — the two
 > functions compute related but independently-derived quantities, which is exactly what the next
 > check verifies.
@@ -111,7 +111,7 @@ aba(model, workspace, q.data(), v.data(), tau.data(), a_forward.data());
 > acceleration `a` produced by generalized force `tau` at state `(q, v)`. It is the mathematical
 > inverse of `rnea` for the acceleration argument: `aba(q, v, rnea(q, v, a)) == a`.
 
-`crba`'s `M` and `crba_derivatives`'s `Minv` get one more cross-check, `M @ Minv = I` (not shown here
+`crba`'s `M` and `inverse_mass_matrix`'s `Minv` get one more cross-check, `M @ Minv = I` (not shown here
 — see the source), closing the loop between the two independent recursions.
 
 Next, a different equation entirely — pure kinematics, no mass or force anywhere. A frame's spatial

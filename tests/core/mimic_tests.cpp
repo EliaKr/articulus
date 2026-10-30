@@ -1,7 +1,7 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
-#include <articulus/algorithm/crba_derivatives.hpp>
-#include <articulus/algorithm/crba_jvp.hpp>
+#include <articulus/algorithm/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/articulus.hpp>
@@ -358,7 +358,7 @@ namespace articulus_test::scalar_mimic
         }
 
         T Minv[9] { };
-        articulus::crba_derivatives(reduced, wr, q, Minv);
+        articulus::inverse_mass_matrix(reduced, wr, q, Minv);
         for (int i = 0; i < 3; ++i) {
             for (int j = 0; j < 3; ++j) {
                 T product = 0;
@@ -507,7 +507,7 @@ namespace articulus_test::scalar_mimic
             std::vector<T> Mf(static_cast<std::size_t>(nf) * nf),
                 inverse(static_cast<std::size_t>(n) * n);
             articulus::crba(full, wf, qf.data(), Mf.data());
-            articulus::crba_derivatives(model, wm, q.data(), inverse.data());
+            articulus::inverse_mass_matrix(model, wm, q.data(), inverse.data());
             for (int i = 0; i < n; ++i) {
                 for (int j = 0; j < n; ++j) {
                     T product = 0;
@@ -534,7 +534,7 @@ namespace articulus_test::scalar_mimic
             bias(static_cast<std::size_t>(n)), minv(static_cast<std::size_t>(n) * n);
         articulus::aba(model, wm, q.data(), v.data(), tau.data(), a_tau.data());
         articulus::rnea(model, wm, q.data(), v.data(), zero_a.data(), bias.data());
-        articulus::crba_derivatives(model, wm, q.data(), minv.data());
+        articulus::inverse_mass_matrix(model, wm, q.data(), minv.data());
         for (int i = 0; i < n; ++i) {
             T expected = 0;
             for (int k = 0; k < n; ++k)
@@ -648,7 +648,7 @@ namespace articulus_test::scalar_mimic
                 1e-10, std::string(name) + " ABA-derivatives primal");
         }
         std::vector<T> minv(n2);
-        articulus::crba_derivatives(model, wm, q.data(), minv.data());
+        articulus::inverse_mass_matrix(model, wm, q.data(), minv.data());
         for (std::size_t i = 0; i < n2; ++i) {
             expect_near(ddq_dtau[i], minv[i], 1e-10, std::string(name) + " ddq/dtau is Minv");
         }
@@ -746,7 +746,7 @@ namespace articulus_test::scalar_mimic
                 zero.data(), dtau.data(), external.data(), zero_external_tangent.data(),
                 a_only.data(), da_only.data());
             std::vector<T> minv(static_cast<std::size_t>(n) * static_cast<std::size_t>(n));
-            articulus::crba_derivatives(model, workspace, q.data(), minv.data());
+            articulus::inverse_mass_matrix(model, workspace, q.data(), minv.data());
             for (int row = 0; row < n; ++row) {
                 T expected { };
                 for (int column = 0; column < n; ++column) {
@@ -852,13 +852,13 @@ namespace articulus_test::scalar_mimic
         }
     }
 
-    // crba_jvp() for a mimic model: dq = dv = 0 collapses
+    // inverse_mass_matvec() for a mimic model: dq = dv = 0 collapses
     // aba_jvp's chain rule to exactly M_y(q)^-1 . x, so this is the SAME
     // matrix-free clustered solve check_aba_jvp()'s dq=dv=0 oracle already
-    // exercises, but checked directly against the dense crba_derivatives()
+    // exercises, but checked directly against the dense inverse_mass_matrix()
     // output (an independent, already-mimic-aware oracle) rather than through
     // aba_jvp.
-    void check_crba_jvp(const Model<T>& model, const char* name)
+    void check_inverse_mass_matvec(const Model<T>& model, const char* name)
     {
         const int n = model.nv();
         const int nq = model.nq();
@@ -873,19 +873,19 @@ namespace articulus_test::scalar_mimic
 
         articulus::Workspace<T> workspace(model);
         articulus::JvpWorkspace<T> jvp(model);
-        std::vector<T> Mx(static_cast<std::size_t>(n));
-        articulus::crba_jvp(model, workspace, jvp, q.data(), x.data(), Mx.data());
+        std::vector<T> z(static_cast<std::size_t>(n));
+        articulus::inverse_mass_matvec(model, workspace, jvp, q.data(), x.data(), z.data());
 
         std::vector<T> minv(static_cast<std::size_t>(n) * static_cast<std::size_t>(n));
-        articulus::crba_derivatives(model, workspace, q.data(), minv.data());
+        articulus::inverse_mass_matrix(model, workspace, q.data(), minv.data());
         for (int row = 0; row < n; ++row) {
             T expected { };
             for (int column = 0; column < n; ++column) {
                 expected += minv[static_cast<std::size_t>(row) * n + column]
                     * x[static_cast<std::size_t>(column)];
             }
-            expect_near(Mx[static_cast<std::size_t>(row)], expected, 1e-9,
-                std::string(name) + " crba_jvp vs crba_derivatives()");
+            expect_near(z[static_cast<std::size_t>(row)], expected, 1e-9,
+                std::string(name) + " inverse_mass_matvec vs inverse_mass_matrix()");
         }
     }
 
@@ -907,7 +907,7 @@ namespace articulus_test::scalar_mimic
         // another cluster) a simple leader-is-its-own-LCA model can't
         // exercise.
         check_aba_jvp(model, "complex mimic model");
-        check_crba_jvp(model, "complex mimic model");
+        check_inverse_mass_matvec(model, "complex mimic model");
     }
 
     using random_tree::build_random;
@@ -934,7 +934,7 @@ namespace articulus_test::scalar_mimic
                 check_against_full(model, full, name.c_str());
                 check_crba_and_derivatives(model, full, name.c_str());
                 check_aba_jvp(model, name.c_str());
-                check_crba_jvp(model, name.c_str());
+                check_inverse_mass_matvec(model, name.c_str());
             }
         }
         expect(with_mimics >= 20, "the random trees exercise mimic joints");

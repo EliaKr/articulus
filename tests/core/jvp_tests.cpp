@@ -2,9 +2,9 @@
 
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
-#include <articulus/algorithm/crba_derivatives.hpp>
-#include <articulus/algorithm/crba_jvp.hpp>
-#include <articulus/algorithm/crba_mvp.hpp>
+#include <articulus/algorithm/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/inverse_mass_matvec.hpp>
+#include <articulus/algorithm/mass_matvec.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 
@@ -217,12 +217,12 @@ namespace articulus_test::scalar_jvp
         }
     }
 
-    // crba_mvp() computes M(q).x directly; cross-check against two
+    // mass_matvec() computes M(q).x directly; cross-check against two
     // independent EXACT (not finite-difference) oracles, since M is linear
     // in x so there is no approximation to tolerate: crba()'s own assembled
     // matrix times x, and RNEA's affinity in its acceleration argument
     // (M(q)e = rnea(q, 0, e) - rnea(q, 0, 0)).
-    void test_crba_mvp()
+    void test_mass_matvec()
     {
         using T = double;
         Random random(0x3d2f9b17ULL);
@@ -240,7 +240,7 @@ namespace articulus_test::scalar_jvp
             articulus::Workspace<T> workspace(model);
             articulus::JvpWorkspace<T> jvp(model);
             std::vector<T> Mx(static_cast<std::size_t>(nv));
-            articulus::crba_mvp(model, workspace, jvp, q.data(), x.data(), Mx.data());
+            articulus::mass_matvec(model, workspace, jvp, q.data(), x.data(), Mx.data());
 
             std::vector<T> M(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
             articulus::crba(model, workspace, q.data(), M.data());
@@ -252,7 +252,7 @@ namespace articulus_test::scalar_jvp
                         * x[static_cast<std::size_t>(column)];
                 }
                 expect_near(Mx[static_cast<std::size_t>(row)], expected, T(1e-9),
-                    "crba_mvp vs crba() matrix-vector product");
+                    "mass_matvec vs crba() matrix-vector product");
             }
 
             std::vector<T> zero(static_cast<std::size_t>(nv), T(0));
@@ -263,7 +263,7 @@ namespace articulus_test::scalar_jvp
             for (int row = 0; row < nv; ++row) {
                 const std::size_t r = static_cast<std::size_t>(row);
                 expect_near(Mx[r], tau_x[r] - tau_zero[r], T(1e-9),
-                    "crba_mvp vs RNEA affinity in acceleration");
+                    "mass_matvec vs RNEA affinity in acceleration");
             }
         };
 
@@ -422,14 +422,14 @@ namespace articulus_test::scalar_jvp
         check(make_jvp_test_model());
     }
 
-    // crba_jvp() computes M(q)^-1 . x directly; cross-check
+    // inverse_mass_matvec() computes M(q)^-1 . x directly; cross-check
     // against two independent EXACT (not finite-difference) oracles, since
     // M^-1 is linear in x so there is no approximation to tolerate:
-    // crba_derivatives()'s own dense matrix times x, and aba_jvp with
+    // inverse_mass_matrix()'s own dense matrix times x, and aba_jvp with
     // dq = dv = 0 (which the implicit-function-theorem identity reduces to
     // exactly the same matrix-free solve). Covers both plain and mimic
     // models, the latter through the constraint-embedding cluster path.
-    void test_crba_jvp()
+    void test_inverse_mass_matvec()
     {
         using T = double;
         Random random(0x51c8af2eULL);
@@ -446,11 +446,11 @@ namespace articulus_test::scalar_jvp
 
             articulus::Workspace<T> workspace(model);
             articulus::JvpWorkspace<T> jvp(model);
-            std::vector<T> Mx(static_cast<std::size_t>(nv));
-            articulus::crba_jvp(model, workspace, jvp, q.data(), x.data(), Mx.data());
+            std::vector<T> z(static_cast<std::size_t>(nv));
+            articulus::inverse_mass_matvec(model, workspace, jvp, q.data(), x.data(), z.data());
 
             std::vector<T> Minv(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv));
-            articulus::crba_derivatives(model, workspace, q.data(), Minv.data());
+            articulus::inverse_mass_matrix(model, workspace, q.data(), Minv.data());
             for (int row = 0; row < nv; ++row) {
                 T expected { };
                 for (int column = 0; column < nv; ++column) {
@@ -458,8 +458,8 @@ namespace articulus_test::scalar_jvp
                                     + static_cast<std::size_t>(column)]
                         * x[static_cast<std::size_t>(column)];
                 }
-                expect_near(Mx[static_cast<std::size_t>(row)], expected, T(1e-9),
-                    "crba_jvp vs crba_derivatives() matrix-vector product");
+                expect_near(z[static_cast<std::size_t>(row)], expected, T(1e-9),
+                    "inverse_mass_matvec vs inverse_mass_matrix() matrix-vector product");
             }
 
             std::vector<T> zero(static_cast<std::size_t>(nv), T(0));
@@ -477,7 +477,7 @@ namespace articulus_test::scalar_jvp
                 zero.data(), x.data(), a.data(), da.data());
             for (int row = 0; row < nv; ++row) {
                 const std::size_t r = static_cast<std::size_t>(row);
-                expect_near(Mx[r], da[r], T(1e-9), "crba_jvp vs aba_jvp(dq=dv=0)");
+                expect_near(z[r], da[r], T(1e-9), "inverse_mass_matvec vs aba_jvp(dq=dv=0)");
             }
         };
 
@@ -489,9 +489,9 @@ namespace articulus_test::scalar_jvp
     {
         return {
             { "rnea_jvp", [] { test_rnea_jvp(); } },
-            { "crba_mvp", [] { test_crba_mvp(); } },
+            { "mass_matvec", [] { test_mass_matvec(); } },
             { "aba_jvp", [] { test_aba_jvp(); } },
-            { "crba_jvp", [] { test_crba_jvp(); } },
+            { "inverse_mass_matvec", [] { test_inverse_mass_matvec(); } },
         };
     }
 

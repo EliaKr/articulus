@@ -450,7 +450,7 @@ measured 5-40% slower there (see `docs/crba_performance_investigation.md`).
 
 ## Analytical derivatives
 
-`rnea_derivatives` (`d tau / d q`, `d tau / d v`), `crba_derivatives` (`Minv`) and
+`rnea_derivatives` (`d tau / d q`, `d tau / d v`), `inverse_mass_matrix` (`Minv`) and
 `aba_derivatives` (`d a / d q`, `d a / d v`, `d a / d tau`; fused, so it includes its
 own `Minv`) are compared with Pinocchio's `computeRNEADerivatives`, `computeMinverse`
 and `computeABADerivatives`. Every backend is measured: the scalar CPU, the SIMD batch
@@ -521,22 +521,22 @@ The `jvp` and `vjp` families time the matrix-free products against the dense
 alternative a user would otherwise write on the same backend: assemble the
 Jacobian with the analytical derivatives above, then multiply it with a
 vectorized matrix-vector product (`benchmarks/host/matvec.hpp`). Directions are
-uniform in $[-1, 1]$; the CRBA products multiply the `da` direction and the
+uniform in $[-1, 1]$; the `M` products multiply the `da` direction and the
 `Minv` products the `dtau` one, on every backend.
 
 | Product | Computes | Dense baseline |
 |---|---|---|
 | `RNEA-jvp` | $\partial\tau/\partial q\,dq + \partial\tau/\partial v\,dv + M\,da$ | `RNEA-deriv+CRBA+matvec` |
-| `CRBA-jvp` | $M(q)\,x$ (`crba_mvp`) | `CRBA+matvec` |
+| `M-matvec` | $M(q)\,x$ (`mass_matvec`) | `CRBA+matvec` |
 | `ABA-jvp` | $\partial a/\partial q\,dq + \partial a/\partial v\,dv + M^{-1}d\tau$ | `ABA-deriv+matvec` |
-| `Minv-jvp` | $M(q)^{-1}x$ (`crba_jvp`) | `Minv+matvec` |
+| `Minv-matvec` | $M(q)^{-1}x$ (`inverse_mass_matvec`) | `Minv+matvec` |
 | `RNEA-vjp` | $(\bar q, \bar v, \bar a)$ for a seed $\bar\tau$ | `RNEA-deriv+CRBA+matvec^T` |
 | `ABA-vjp` | $(\bar\tau, \bar q, \bar v)$ for a seed $\bar a$ | `ABA-deriv+matvec^T` |
-| `CRBA-mvp-vjp` | cotangents of $y = M(q)\,x$ | `CRBA+FD(2nv)+matvec` |
-| `CRBA-vjp` | cotangents of $z = M(q)^{-1}x$ | `Minv+FD(2nv)+matvec` |
+| `M-matvec-vjp` | cotangents of $y = M(q)\,x$ | `CRBA+FD(2nv)+matvec` |
+| `Minv-matvec-vjp` | cotangents of $z = M(q)^{-1}x$ | `Minv+FD(2nv)+matvec` |
 
-Articulus has no dense $\partial M/\partial q$, so the two CRBA reverse-mode
-baselines get $\bar q$ from central finite differences of `crba_mvp`/`crba_jvp`
+Articulus has no dense $\partial M/\partial q$, so the two mass-matrix reverse-mode
+baselines get $\bar q$ from central finite differences of `mass_matvec`/`inverse_mass_matvec`
 over every coordinate ($2n_v$ calls); they bound what a user without the
 products would pay rather than an optimized alternative. Pinocchio has no
 matrix-free products: its column is the same dense baseline built from
@@ -548,10 +548,10 @@ run prints each product's speed-up over its baseline and the largest difference
 between their outputs. Cells are `product / dense` compute times in ns per robot.
 
 In this snapshot every product beats its dense baseline on every model: on the scalar
-CPU, RNEA-jvp/vjp by 2.6-3.4x, ABA-jvp/vjp by 1.9-3.0x, CRBA-jvp by 1.6-2.0x and
-Minv-jvp by 1.6-2.8x (SIMD: 1.6-5.7x across the four forward products), with the gap
+CPU, RNEA-jvp/vjp by 2.6-3.4x, ABA-jvp/vjp by 1.9-3.0x, M-matvec by 1.6-2.0x and
+Minv-matvec by 1.6-2.8x (SIMD: 1.6-5.7x across the four forward products), with the gap
 growing with the model size (Talos at the top of each range). Against Pinocchio's dense
-baseline the scalar CPU products are 1.3-3.8x faster. The two CRBA reverse-mode products
+baseline the scalar CPU products are 1.3-3.8x faster. The two mass-matrix reverse-mode products
 avoid $2n_v$ product calls, so they are 2.3-21x (CPU) and 3.2-26x (SIMD) faster than
 their finite-difference baselines.
 
@@ -573,7 +573,7 @@ their finite-difference baselines.
 ### Forward mode: mass matrix and its inverse
 
 <!-- bench:begin jvp-mass -->
-| Model / pose | CRBA-jvp CPU / dense | CRBA-jvp SIMD / dense | CRBA-jvp CUDA f64 | CRBA-jvp CUDA f32 | CRBA-jvp Pinocchio dense | Minv-jvp CPU / dense | Minv-jvp SIMD / dense | Minv-jvp CUDA f64 | Minv-jvp CUDA f32 | Minv-jvp Pinocchio dense |
+| Model / pose | M-matvec CPU / dense | M-matvec SIMD / dense | M-matvec CUDA f64 | M-matvec CUDA f32 | M-matvec Pinocchio dense | Minv-matvec CPU / dense | Minv-matvec SIMD / dense | Minv-matvec CUDA f64 | Minv-matvec CUDA f32 | Minv-matvec Pinocchio dense |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Arm / neutral | 223.02 / 364.25 | 114.80 / 203.40 | 12.34 | 3.98 | 391.44 | 680.61 / 1064.29 | 386.52 / 614.57 | 50.15 | 40.19 | 905.95 |
 | A1 / neutral | 386.75 / 614.37 | 195.79 / 380.87 | 20.92 | 7.89 | 602.82 | 1162.02 / 1838.68 | 669.41 / 1126.69 | 82.33 | 70.78 | 1479.81 |
@@ -603,7 +603,7 @@ their finite-difference baselines.
 ### Reverse mode: mass matrix and its inverse
 
 <!-- bench:begin vjp-mass -->
-| Model / pose | CRBA-mvp-vjp CPU / dense | CRBA-mvp-vjp SIMD / dense | CRBA-mvp-vjp CUDA f64 | CRBA-mvp-vjp CUDA f32 | CRBA-vjp CPU / dense | CRBA-vjp SIMD / dense | CRBA-vjp CUDA f64 | CRBA-vjp CUDA f32 |
+| Model / pose | M-matvec-vjp CPU / dense | M-matvec-vjp SIMD / dense | M-matvec-vjp CUDA f64 | M-matvec-vjp CUDA f32 | Minv-matvec-vjp CPU / dense | Minv-matvec-vjp SIMD / dense | Minv-matvec-vjp CUDA f64 | Minv-matvec-vjp CUDA f32 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | Arm / neutral | 1852.69 / 4338.57 | 666.75 / 2128.53 | 79.83 | 26.20 | 3258.96 / 11488.37 | 1471.93 / 6328.95 | 134.63 | 61.89 |
 | A1 / neutral | 3006.13 / 12048.97 | 1150.63 / 5914.34 | 141.32 | 57.82 | 5350.76 / 30561.44 | 2518.75 / 17954.00 | 236.55 | 120.95 |

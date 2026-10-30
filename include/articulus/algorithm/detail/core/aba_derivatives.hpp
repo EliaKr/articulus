@@ -1,13 +1,13 @@
 #pragma once
 
-#include <articulus/algorithm/detail/core/crba_derivatives.hpp>
+#include <articulus/algorithm/detail/core/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/detail/core/rnea_derivatives.hpp>
 
 namespace articulus::detail::algorithm_core
 {
 
     // Fused ABA derivatives. Calling rnea_derivatives() and
-    // crba_derivatives() as two independent algorithms after aba() itself
+    // inverse_mass_matrix() as two independent algorithms after aba() itself
     // is correct (see aba_derivatives.hpp's earlier, unfused version) but
     // wasteful: all three do an O(n) tree traversal, and two pieces of work
     // are pure duplication rather than merely similar-shaped -
@@ -19,9 +19,9 @@ namespace articulus::detail::algorithm_core
     //     Calling rnea_derivatives(context, root_acceleration) as the all-in-one
     //     entry point would recompute those same v_i/a_i values a second time
     //     via its own forward_velocities()/forward_accelerations() calls.
-    //   - crba_derivatives() needs exactly the articulated_inertia / U /
+    //   - inverse_mass_matrix() needs exactly the articulated_inertia / U /
     //     D_factor / D_inverse_scalar quantities backward_aba() already
-    //     leaves behind - calling crba_derivatives(context, Minv) would
+    //     leaves behind - calling inverse_mass_matrix(context, Minv) would
     //     redundantly re-run initialize_aba()+backward_aba() (the most
     //     expensive of the three traversals, per-joint Cholesky
     //     factorizations included) a second time.
@@ -47,7 +47,7 @@ namespace articulus::detail::algorithm_core
         compute_world_frame(context);
         rnea_derivatives_world_passes(context);
 
-        fill_crba_derivatives(context, Minv, true);
+        fill_inverse_mass_matrix(context, Minv, true);
         return true;
     }
 

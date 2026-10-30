@@ -7,13 +7,13 @@
 //      (q*, 0, tau_cmd); the linear model's predicted acceleration after a small
 //      (dq, dv, dtau) is checked against nonlinear ABA at two step sizes, showing the O(h^2)
 //      error of dropping the linearization's own higher-order terms.
-//   3. ddq_dtau (from aba_derivatives) and crba_derivatives' Minv are the same quantity by two
+//   3. ddq_dtau (from aba_derivatives) and inverse_mass_matrix' Minv are the same quantity by two
 //      different fused recursions; M Minv = I closes the loop back to CRBA's own dense M.
 #include "common.hpp"
 
 #include <articulus/algorithm/aba_derivatives.hpp>
-#include <articulus/algorithm/crba_derivatives.hpp>
 #include <articulus/algorithm/derivative_workspace.hpp>
+#include <articulus/algorithm/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 
 #include <random>
@@ -148,16 +148,17 @@ int main(int argc, char** argv)
         report.check(error_2h / error_h > 2.5 && error_2h / error_h < 6.0,
             "doubling the step roughly quadruples the error (O(h^2), not O(h))");
 
-        // ---- 3. ddq_dtau and crba_derivatives agree; both invert CRBA's own M
+        // ---- 3. ddq_dtau and inverse_mass_matrix agree; both invert CRBA's own M
         // --------------
         Vec Minv(nv * nv), M(nv * nv);
-        crba_derivatives(model, workspace, q.data(), Minv.data());
+        inverse_mass_matrix(model, workspace, q.data(), Minv.data());
         Vec Minv_difference(nv * nv);
         for (int i = 0; i < nv * nv; ++i) {
             Minv_difference[i] = ddq_dtau[i] - Minv[i];
         }
         report.small(norm(Minv_difference), 1e-9,
-            "aba_derivatives' ddq_dtau = crba_derivatives' Minv  [same quantity, two recursions]");
+            "aba_derivatives' ddq_dtau = inverse_mass_matrix' Minv  [same quantity, two "
+            "recursions]");
 
         crba(model, workspace, q.data(), M.data());
         double identity_error = 0;
@@ -170,7 +171,7 @@ int main(int argc, char** argv)
                 identity_error = std::max(identity_error, std::abs(entry - (i == j ? 1.0 : 0.0)));
             }
         }
-        report.small(identity_error, 1e-8, "M M^-1 = I  [CRBA vs crba_derivatives]");
+        report.small(identity_error, 1e-8, "M M^-1 = I  [CRBA vs inverse_mass_matrix]");
 
         return report.finish();
     } catch (const std::exception& error) {

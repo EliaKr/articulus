@@ -2,13 +2,13 @@
 
 // clang-format off
 /**
- * @file crba_vjp.hpp
- * @brief Packed CPU SIMD reverse-mode (VJP) companions to crba_mvp/crba_jvp.
+ * @file mass_matvec_vjp.hpp
+ * @brief Packed CPU SIMD reverse-mode (VJP) companions to mass_matvec/inverse_mass_matvec.
  *
  * @details
- * The scalar `articulus::crba_mvp_vjp`/`articulus::crba_vjp` evaluated on `Width` independent
- * robots per pack: see `articulus/algorithm/crba_vjp.hpp` for the derivation (both are built
- * entirely out of `rnea_vjp`/`crba_jvp` reuse, no new math). Only the value type differs from the
+ * The scalar `articulus::mass_matvec_vjp`/`articulus::inverse_mass_matvec_vjp` evaluated on `Width` independent
+ * robots per pack: see `articulus/algorithm/mass_matvec_vjp.hpp` for the derivation (both are built
+ * entirely out of `rnea_vjp`/`inverse_mass_matvec` reuse, no new math). Only the value type differs from the
  * scalar backend, and the recursion (`articulus::detail::algorithm_core::rnea_vjp`,
  * `solve_mass_from_aba_factors`/`solve_mass_clustered_from_aba_factors`) is the exact same shared
  * code, including its mimic support.
@@ -18,16 +18,16 @@
  * allocates its own `std::vector` scratch (zero velocity, and the second `rnea_vjp` pass's
  * discarded outputs), sized once per call rather than reused across calls.
  *
- * @see articulus::crba_mvp_vjp, articulus::crba_vjp
+ * @see articulus::mass_matvec_vjp, articulus::inverse_mass_matvec_vjp
  */
 // clang-format on
 
 #include <articulus/algorithm/detail/core/aba_jvp.hpp>
 #include <articulus/algorithm/detail/core/aba_jvp_mimic.hpp>
 #include <articulus/algorithm/detail/core/rnea_vjp.hpp>
-#include <articulus/algorithm/simd/crba_derivatives.hpp>
-#include <articulus/algorithm/simd/crba_jvp.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matvec.hpp>
 
 #include <algorithm>
 #include <vector>
@@ -42,11 +42,11 @@ namespace articulus::simd
         // same worker job, at (q, v=0, a=x) seeded with y_bar into
         // (y, q_bar, discard, x_bar), then at (q, v=0, a=0) seeded with the
         // same y_bar into (tau0, q_bar0, discard, discard); see
-        // articulus::crba_mvp_vjp for the identity. The caller combines
+        // articulus::mass_matvec_vjp for the identity. The caller combines
         // y -= tau0 and q_bar -= q_bar0 afterwards (flat over the whole
         // batch, outside the per-robot job below).
         template <bool HasMimic, class T, int Width>
-        void crba_mvp_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace,
+        void mass_matvec_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace,
             const T* zero_v, const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar, T* tau0,
             T* q_bar0, T* discard, const SpatialMotion<Pack<T, Width>>& root_acceleration)
         {
@@ -85,7 +85,7 @@ namespace articulus::simd
         }
 
         template <bool Validate, class T, int Width>
-        void crba_mvp_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        void mass_matvec_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -118,11 +118,11 @@ namespace articulus::simd
             const SpatialMotion<P> root_acceleration { { },
                 { -gravity_x, -gravity_y, -gravity_z } };
             if (model.num_mimic_joints() > 0) {
-                crba_mvp_vjp_pass<true>(model, workspace, zero_v.data(), x, y_bar, y, q_bar, x_bar,
-                    tau0.data(), q_bar0.data(), discard.data(), root_acceleration);
+                mass_matvec_vjp_pass<true>(model, workspace, zero_v.data(), x, y_bar, y, q_bar,
+                    x_bar, tau0.data(), q_bar0.data(), discard.data(), root_acceleration);
             } else {
-                crba_mvp_vjp_pass<false>(model, workspace, zero_v.data(), x, y_bar, y, q_bar, x_bar,
-                    tau0.data(), q_bar0.data(), discard.data(), root_acceleration);
+                mass_matvec_vjp_pass<false>(model, workspace, zero_v.data(), x, y_bar, y, q_bar,
+                    x_bar, tau0.data(), q_bar0.data(), discard.data(), root_acceleration);
             }
             for (std::size_t i = 0; i < n; ++i) {
                 y[i] -= tau0[i];
@@ -142,26 +142,26 @@ namespace articulus::simd
      * @param q Configurations, `q[coordinate * batch_size + env]`.
      * @param x Input vector, same layout.
      * @param y_bar Cotangent on `y`, same layout.
-     * @param y Output @f$y=M(q)x@f$, same layout (same as `crba_mvp(..., x, y)`).
+     * @param y Output @f$y=M(q)x@f$, same layout (same as `mass_matvec(..., x, y)`).
      * @param q_bar Output cotangent on `q` (same tangent layout as `v`), same layout.
      * @param x_bar Output cotangent on `x`, same layout.
      *
-     * @see articulus::crba_mvp_vjp, crba_mvp, crba_vjp, rnea_vjp
+     * @see articulus::mass_matvec_vjp, mass_matvec, inverse_mass_matvec_vjp, rnea_vjp
      */
     // clang-format on
     template <class T, int Width = native_width_v<T>>
-    void crba_mvp_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x,
-        const T* y_bar, T* y, T* q_bar, T* x_bar)
+    void mass_matvec_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar)
     {
-        detail::crba_mvp_vjp_impl<true>(model, workspace, q, x, y_bar, y, q_bar, x_bar);
+        detail::mass_matvec_vjp_impl<true>(model, workspace, q, x, y_bar, y, q_bar, x_bar);
     }
 
     namespace detail
     {
 
         template <bool Validate, class T, int Width>
-        void crba_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-            const T* x, const T* z_bar, T* z, T* q_bar, T* x_bar)
+        void inverse_mass_matvec_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace,
+            const T* q, const T* x, const T* z_bar, T* z, T* q_bar, T* x_bar)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if constexpr (Validate) {
@@ -178,10 +178,10 @@ namespace articulus::simd
             (void)Validate;
 #endif
             const std::size_t n = static_cast<std::size_t>(workspace.batch_size()) * model.nv();
-            crba_jvp(model, workspace, q, x, z);
-            crba_jvp(model, workspace, q, z_bar, x_bar);
+            inverse_mass_matvec(model, workspace, q, x, z);
+            inverse_mass_matvec(model, workspace, q, z_bar, x_bar);
             std::vector<T> discard_y(n), discard_x_bar(n);
-            crba_mvp_vjp(
+            mass_matvec_vjp(
                 model, workspace, q, z, x_bar, discard_y.data(), q_bar, discard_x_bar.data());
             for (std::size_t i = 0; i < n; ++i) {
                 q_bar[i] = -q_bar[i];
@@ -200,18 +200,18 @@ namespace articulus::simd
      * @param q Configurations, `q[coordinate * batch_size + env]`.
      * @param x Input vector, same layout.
      * @param z_bar Cotangent on `z`, same layout.
-     * @param z Output @f$z=M(q)^{-1}x@f$, same layout (same as `crba_jvp(..., x, z)`).
+     * @param z Output @f$z=M(q)^{-1}x@f$, same layout (same as `inverse_mass_matvec(..., x, z)`).
      * @param q_bar Output cotangent on `q` (same tangent layout as `v`), same layout.
      * @param x_bar Output cotangent on `x`, same layout.
      *
-     * @see articulus::crba_vjp, crba_jvp, crba_mvp_vjp, aba_vjp
+     * @see articulus::inverse_mass_matvec_vjp, inverse_mass_matvec, mass_matvec_vjp, aba_vjp
      */
     // clang-format on
     template <class T, int Width = native_width_v<T>>
-    void crba_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x,
-        const T* z_bar, T* z, T* q_bar, T* x_bar)
+    void inverse_mass_matvec_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* x, const T* z_bar, T* z, T* q_bar, T* x_bar)
     {
-        detail::crba_vjp_impl<true>(model, workspace, q, x, z_bar, z, q_bar, x_bar);
+        detail::inverse_mass_matvec_vjp_impl<true>(model, workspace, q, x, z_bar, z, q_bar, x_bar);
     }
 
 } // namespace articulus::simd

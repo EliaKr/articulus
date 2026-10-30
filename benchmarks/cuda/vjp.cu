@@ -1,5 +1,5 @@
 // vjp: the matrix-free reverse-mode products on the device (RNEA-vjp, ABA-vjp,
-// CRBA-mvp-vjp, CRBA-vjp), with the same seeds as the host rows (see host/vjp.cpp; the CRBA
+// M-matvec-vjp, Minv-matvec-vjp), with the same seeds as the host rows (see host/vjp.cpp; the CRBA
 // products take x = da and x = dtau). Every row checks q_bar.
 
 #include "common.cuh"
@@ -22,7 +22,8 @@ namespace articulus::benchmarks
                 batch.upload_dtau(make_direction<T>(direction_dtau, nv, setup.robots));
                 batch.upload_tau_bar(make_direction<T>(direction_tau_bar, nv, setup.robots));
                 batch.upload_a_bar(make_direction<T>(direction_a_bar, nv, setup.robots));
-                batch.upload_crba_vjp_y_bar(make_direction<T>(direction_y_bar, nv, setup.robots));
+                batch.upload_inverse_mass_matvec_vjp_y_bar(
+                    make_direction<T>(direction_y_bar, nv, setup.robots));
                 std::vector<T> output(setup.nv * static_cast<std::size_t>(setup.robots));
 
                 // rnea_vjp() overwrites tau and aba_vjp() a; restore the state before each.
@@ -40,11 +41,12 @@ namespace articulus::benchmarks
                     "ABA-vjp", [&] { articulus::cuda::aba_vjp(device_model, batch); },
                     [&] { return batch.aba_vjp_q_bar_device(); });
                 row(
-                    "CRBA-mvp-vjp", [&] { articulus::cuda::crba_mvp_vjp(device_model, batch); },
-                    [&] { return batch.crba_mvp_vjp_q_bar_device(); });
+                    "M-matvec-vjp", [&] { articulus::cuda::mass_matvec_vjp(device_model, batch); },
+                    [&] { return batch.mass_matvec_vjp_q_bar_device(); });
                 row(
-                    "CRBA-vjp", [&] { articulus::cuda::crba_vjp(device_model, batch); },
-                    [&] { return batch.crba_vjp_q_bar_device(); });
+                    "Minv-matvec-vjp",
+                    [&] { articulus::cuda::inverse_mass_matvec_vjp(device_model, batch); },
+                    [&] { return batch.inverse_mass_matvec_vjp_q_bar_device(); });
             });
     }
 

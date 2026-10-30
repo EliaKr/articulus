@@ -20,8 +20,8 @@ int main(int argc, char** argv)
     const std::vector<Family> families = {
         { "dynamics", "RNEA, ABA, CRBA", run_cuda_dynamics },
         { "derivatives", "RNEA/ABA derivatives and the mass-matrix inverse", run_cuda_derivatives },
-        { "jvp", "RNEA/ABA/CRBA/Minv Jacobian-vector products", run_cuda_jvp },
-        { "vjp", "RNEA/ABA/CRBA/Minv vector-Jacobian products", run_cuda_vjp },
+        { "jvp", "RNEA/ABA Jacobian-vector products and M/Minv matvecs", run_cuda_jvp },
+        { "vjp", "RNEA/ABA vector-Jacobian products and M/Minv matvec VJPs", run_cuda_vjp },
         { "kinematics", "poses, velocities and accelerations of bodies and frames",
             run_cuda_kinematics },
         { "jacobian", "body/frame Jacobians and their time derivatives", run_cuda_jacobian },

@@ -3,9 +3,9 @@ assembling the dense nv x nv Jacobian/mass-matrix the dense derivatives would ne
 random direction dx plays three different roles below -- JVPs don't care what you call the
 direction, only that it is a vector in the tangent space:
   rnea_jvp:  dx is the acceleration tangent da
-  crba_mvp:  dx is the input vector x of y = M(q) x
+  mass_matvec:  dx is the input vector x of y = M(q) x
   aba_jvp:   dx is the torque tangent dtau
-  crba_jvp:  dx is the input vector x of y = M(q)^-1 x
+  inverse_mass_matvec:  dx is the input vector x of y = M(q)^-1 x
 A floating base (go2/a1) is used on purpose: dq uses the same right, body-local tangent layout as
 v, so it has length nv even though nq != nv for the floating joint."""
 import sys
@@ -45,10 +45,10 @@ dtau_fd = (tau_plus - tau_minus) / (2 * h)
 report.small(float(np.linalg.norm(dtau - dtau_fd)), 1e-5,
              "rnea_jvp's dtau along (dq, dv, da)  [vs. finite differences of RNEA]")
 
-# ---- crba_mvp: M(q) . x, with x = dx, never assembling M ------------------------------------
-Mx = arti.crba_mvp(model, q, dx, workspace=workspace)
+# ---- mass_matvec: M(q) . x, with x = dx, never assembling M ------------------------------------
+Mx = arti.mass_matvec(model, q, dx, workspace=workspace)
 M = arti.crba(model, q, workspace=workspace)
-report.small(float(np.linalg.norm(Mx - M @ dx)), 1e-9, "crba_mvp(q, x) = M(q) @ x  [vs. dense CRBA + matvec]")
+report.small(float(np.linalg.norm(Mx - M @ dx)), 1e-9, "mass_matvec(q, x) = M(q) @ x  [vs. dense CRBA + matvec]")
 
 # ---- aba_jvp: a and its directional derivative along (dq, dv, dtau = dx) -----------------
 tau_consistent = arti.rnea(model, q, v, a, workspace=workspace)   # physically consistent with a
@@ -62,10 +62,10 @@ da_fd = (aba_a_plus - aba_a_minus) / (2 * h)
 report.small(float(np.linalg.norm(da - da_fd)), 1e-4,
              "aba_jvp's da along (dq, dv, dtau)  [vs. finite differences of ABA]")
 
-# ---- crba_jvp: M(q)^-1 . x, with x = dx, never assembling Minv ------------------------------
-Minv_x = arti.crba_jvp(model, q, dx, workspace=workspace)
-Minv = arti.crba_derivatives(model, q, workspace=workspace)
+# ---- inverse_mass_matvec: M(q)^-1 . x, with x = dx, never assembling Minv ------------------------------
+Minv_x = arti.inverse_mass_matvec(model, q, dx, workspace=workspace)
+Minv = arti.inverse_mass_matrix(model, q, workspace=workspace)
 report.small(float(np.linalg.norm(Minv_x - Minv @ dx)), 1e-8,
-             "crba_jvp(q, x) = M(q)^-1 @ x  [vs. crba_derivatives + matvec]")
+             "inverse_mass_matvec(q, x) = M(q)^-1 @ x  [vs. inverse_mass_matrix + matvec]")
 
 sys.exit(report.finish())

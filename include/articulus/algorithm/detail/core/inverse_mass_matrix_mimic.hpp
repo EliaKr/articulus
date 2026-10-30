@@ -1,14 +1,14 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/aba_mimic.hpp>
-#include <articulus/algorithm/detail/core/crba_derivatives.hpp>
+#include <articulus/algorithm/detail/core/inverse_mass_matrix.hpp>
 
 // Inverse mass matrix of a model with mimic joints, by constraint embedding.
 //
 // Minv is ABA with one right-hand side per independent coordinate (a unit force
 // on it), so this is aba_mimic.hpp's recursion (position-only) with column
 // vectors instead of scalars, in the world frame like the plain Minv
-// (crba_derivatives.hpp):
+// (inverse_mass_matrix.hpp):
 //
 //   pass 2 (leaf -> root): per column j of the body's subtree, the bias force
 //   P_j passed to the parent and, for every open variable alive at the body,
@@ -361,7 +361,7 @@ namespace articulus::detail::algorithm_core
     }
 
     template <class Context>
-    ARTICULUS_HD bool crba_derivatives_clustered(
+    ARTICULUS_HD bool inverse_mass_matrix_clustered(
         Context& context, typename Context::scalar_type* Minv, bool geometry_ready = false)
     {
         using T = typename Context::value_type;

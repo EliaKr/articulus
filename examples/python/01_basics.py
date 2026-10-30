@@ -34,7 +34,7 @@ print(f"frame '{frame_name}' is at ({p[0]:.3f}, {p[1]:.3f}, {p[2]:.3f}) in the w
 
 # ---- dynamics: the three algorithms must agree --------------------------------------------------------
 M = arti.crba(model, q)
-Minv = arti.crba_derivatives(model, q)
+Minv = arti.inverse_mass_matrix(model, q)
 tau = arti.rnea(model, q, v, a)
 bias = arti.rnea(model, q, v, np.zeros(nv))                # gravity + Coriolis
 report.small(np.linalg.norm(tau - (M @ a + bias)), 1e-9, "RNEA(a) = M a + RNEA(0)  [CRBA vs RNEA]")

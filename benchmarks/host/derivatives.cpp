@@ -1,5 +1,5 @@
 // derivatives: the analytical derivatives dtau/dq, dtau/dv (RNEA-deriv), the mass-matrix
-// inverse (Minv, crba_derivatives) and da/dq, da/dv, da/dtau (ABA-deriv) on every host
+// inverse (Minv, inverse_mass_matrix) and da/dq, da/dv, da/dtau (ABA-deriv) on every host
 // backend, plus Pinocchio.
 
 #include "families.hpp"
@@ -10,10 +10,10 @@
 #include "../support/state.hpp"
 
 #include <articulus/algorithm/aba_derivatives.hpp>
-#include <articulus/algorithm/crba_derivatives.hpp>
+#include <articulus/algorithm/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
-#include <articulus/algorithm/simd/crba_derivatives.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/simd.hpp>
 
@@ -69,16 +69,16 @@ namespace articulus::benchmarks
 
             scalar_rows(options, model, state, "Minv", uses_q, nv * nv,
                 [&](ScalarWorker<T>& worker, const T* q, const T*, const T*, const T*, T* out) {
-                    articulus::crba_derivatives(model, worker.workspace, q, out);
+                    articulus::inverse_mass_matrix(model, worker.workspace, q, out);
                 });
             simd_rows<T, Width>(
                 options, model, state, "Minv", uses_q, nv * nv,
                 [&](View&, SimdWorkspace& workspace, BatchState<T>& work) {
-                    articulus::simd::crba_derivatives(model, workspace, work.q.data(), first);
+                    articulus::simd::inverse_mass_matrix(model, workspace, work.q.data(), first);
                     return first;
                 },
                 [&](Batch& batch, BatchState<T>&) {
-                    articulus::simd::crba_derivatives(model, batch, first);
+                    articulus::simd::inverse_mass_matrix(model, batch, first);
                     return first;
                 });
 

@@ -381,7 +381,7 @@ namespace articulus
          * the child-link frame at the joint origin.
          * @hint Inertias must satisfy the physical triangle inequalities and the joint-space inertia
          * of every actuated joint must be positive; a massless body on an actuated joint makes
-         * ABA/`crba_derivatives` ill-posed (detected when validation is enabled).
+         * ABA/`inverse_mass_matrix` ill-posed (detected when validation is enabled).
          */
         // clang-format on
         int add_body(std::string name, int parent, const JointModel<T>& joint,
@@ -449,7 +449,7 @@ namespace articulus
          * @return The new body's index. The source always has a smaller index.
          *
          * @hint Supported by every algorithm (kinematics, Jacobians, RNEA, CRBA, ABA,
-         * `crba_derivatives`, and the derivatives) on the scalar CPU, SIMD, and CUDA backends.
+         * `inverse_mass_matrix`, and the derivatives) on the scalar CPU, SIMD, and CUDA backends.
          */
         // clang-format on
         int add_mimic_body(std::string name, int parent, const JointModel<T>& joint,

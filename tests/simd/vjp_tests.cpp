@@ -1,8 +1,8 @@
 #include <articulus/algorithm/aba_vjp.hpp>
-#include <articulus/algorithm/crba_vjp.hpp>
+#include <articulus/algorithm/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/algorithm/simd/aba_vjp.hpp>
-#include <articulus/algorithm/simd/crba_vjp.hpp>
+#include <articulus/algorithm/simd/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/simd/rnea_vjp.hpp>
 #include <articulus/simd.hpp>
 
@@ -131,7 +131,7 @@ namespace articulus_test::simd_vjp
         }
     }
 
-    template <class T, int Width> void test_crba_vjp_match_scalar()
+    template <class T, int Width> void test_inverse_mass_matvec_vjp_match_scalar()
     {
         const articulus::Model<T> model = models::branching_tree<T>();
         const int batch_size = Width + 1;
@@ -181,20 +181,20 @@ namespace articulus_test::simd_vjp
             e.z.resize(static_cast<std::size_t>(nv));
             e.qz_bar.resize(static_cast<std::size_t>(nv));
             e.xz_bar.resize(static_cast<std::size_t>(nv));
-            articulus::crba_mvp_vjp(model, scalar_workspace, scalar_vjp, q_env.data(), x_env.data(),
-                y_bar_env.data(), e.y.data(), e.q_bar.data(), e.x_bar.data());
-            articulus::crba_vjp(model, scalar_workspace, scalar_vjp, q_env.data(), x_env.data(),
-                y_bar_env.data(), e.z.data(), e.qz_bar.data(), e.xz_bar.data());
+            articulus::mass_matvec_vjp(model, scalar_workspace, scalar_vjp, q_env.data(),
+                x_env.data(), y_bar_env.data(), e.y.data(), e.q_bar.data(), e.x_bar.data());
+            articulus::inverse_mass_matvec_vjp(model, scalar_workspace, scalar_vjp, q_env.data(),
+                x_env.data(), y_bar_env.data(), e.z.data(), e.qz_bar.data(), e.xz_bar.data());
         }
 
         articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
         std::vector<T> y(x), q_bar(x), x_bar(x);
-        articulus::simd::crba_mvp_vjp(model, workspace, q.data(), x.data(), y_bar.data(), y.data(),
-            q_bar.data(), x_bar.data());
+        articulus::simd::mass_matvec_vjp(model, workspace, q.data(), x.data(), y_bar.data(),
+            y.data(), q_bar.data(), x_bar.data());
 
         std::vector<T> z(x), qz_bar(x), xz_bar(x);
-        articulus::simd::crba_vjp(model, workspace, q.data(), x.data(), y_bar.data(), z.data(),
-            qz_bar.data(), xz_bar.data());
+        articulus::simd::inverse_mass_matvec_vjp(model, workspace, q.data(), x.data(), y_bar.data(),
+            z.data(), qz_bar.data(), xz_bar.data());
 
         const T tolerance = std::is_same_v<T, float> ? T(2e-3) : T(1e-9);
         for (int environment = 0; environment < batch_size; ++environment) {
@@ -202,17 +202,17 @@ namespace articulus_test::simd_vjp
             for (int dof = 0; dof < nv; ++dof) {
                 const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + environment;
                 expect_near(y[idx], e.y[static_cast<std::size_t>(dof)], tolerance,
-                    "SIMD crba_mvp_vjp y does not match scalar");
+                    "SIMD mass_matvec_vjp y does not match scalar");
                 expect_near(q_bar[idx], e.q_bar[static_cast<std::size_t>(dof)], tolerance,
-                    "SIMD crba_mvp_vjp q_bar does not match scalar");
+                    "SIMD mass_matvec_vjp q_bar does not match scalar");
                 expect_near(x_bar[idx], e.x_bar[static_cast<std::size_t>(dof)], tolerance,
-                    "SIMD crba_mvp_vjp x_bar does not match scalar");
+                    "SIMD mass_matvec_vjp x_bar does not match scalar");
                 expect_near(z[idx], e.z[static_cast<std::size_t>(dof)], tolerance,
-                    "SIMD crba_vjp z does not match scalar");
+                    "SIMD inverse_mass_matvec_vjp z does not match scalar");
                 expect_near(qz_bar[idx], e.qz_bar[static_cast<std::size_t>(dof)], tolerance,
-                    "SIMD crba_vjp q_bar does not match scalar");
+                    "SIMD inverse_mass_matvec_vjp q_bar does not match scalar");
                 expect_near(xz_bar[idx], e.xz_bar[static_cast<std::size_t>(dof)], tolerance,
-                    "SIMD crba_vjp x_bar does not match scalar");
+                    "SIMD inverse_mass_matvec_vjp x_bar does not match scalar");
             }
         }
     }
@@ -271,15 +271,18 @@ namespace articulus_test::simd_vjp
             { "vjp_match_scalar<double, native>",
                 [] { test_vjp_match_scalar<double, articulus::simd::native_width_v<double>>(); } },
             { "vjp_match_scalar<double, 1>", [] { test_vjp_match_scalar<double, 1>(); } },
-            { "crba_vjp_match_scalar<float, native>",
+            { "inverse_mass_matvec_vjp_match_scalar<float, native>",
                 [] {
-                    test_crba_vjp_match_scalar<float, articulus::simd::native_width_v<float>>();
+                    test_inverse_mass_matvec_vjp_match_scalar<float,
+                        articulus::simd::native_width_v<float>>();
                 } },
-            { "crba_vjp_match_scalar<double, native>",
+            { "inverse_mass_matvec_vjp_match_scalar<double, native>",
                 [] {
-                    test_crba_vjp_match_scalar<double, articulus::simd::native_width_v<double>>();
+                    test_inverse_mass_matvec_vjp_match_scalar<double,
+                        articulus::simd::native_width_v<double>>();
                 } },
-            { "crba_vjp_match_scalar<double, 1>", [] { test_crba_vjp_match_scalar<double, 1>(); } },
+            { "inverse_mass_matvec_vjp_match_scalar<double, 1>",
+                [] { test_inverse_mass_matvec_vjp_match_scalar<double, 1>(); } },
             { "mimic<float, native>(1)",
                 [] { test_mimic_vjp<float, articulus::simd::native_width_v<float>>(1); } },
             { "mimic<double, native>(1)",

@@ -7,7 +7,7 @@ isolation. Three phases, all at the SAME found configuration:
      (q*, 0, tau_cmd); the linear model's predicted acceleration after a small (dq, dv, dtau) is
      checked against nonlinear ABA at two step sizes, showing the O(h^2) error of dropping the
      linearization's own higher-order terms.
-  3. ddq_dtau (from aba_derivatives) and crba_derivatives' Minv are the same quantity by two
+  3. ddq_dtau (from aba_derivatives) and inverse_mass_matrix' Minv are the same quantity by two
      different fused recursions; M Minv = I closes the loop back to CRBA's own dense M."""
 import sys
 
@@ -77,11 +77,11 @@ print(f"linearized prediction error: h={h:g} -> {error_h:.3e}, h={2*h:g} -> {err
 report.small(error_h, 1e-3, "linearized a prediction error at h")
 report.check(2.5 < error_2h / error_h < 6.0, "doubling the step roughly quadruples the error (O(h^2), not O(h))")
 
-# ---- 3. ddq_dtau and crba_derivatives agree; both invert CRBA's own M -----------------------
-Minv = arti.crba_derivatives(model, q)
+# ---- 3. ddq_dtau and inverse_mass_matrix agree; both invert CRBA's own M -----------------------
+Minv = arti.inverse_mass_matrix(model, q)
 report.small(float(np.linalg.norm(ddq_dtau - Minv)), 1e-9,
-             "aba_derivatives' ddq_dtau = crba_derivatives' Minv  [same quantity, two recursions]")
+             "aba_derivatives' ddq_dtau = inverse_mass_matrix' Minv  [same quantity, two recursions]")
 M = arti.crba(model, q)
-report.small(float(np.max(np.abs(M @ Minv - np.eye(nv)))), 1e-8, "M M^-1 = I  [CRBA vs crba_derivatives]")
+report.small(float(np.max(np.abs(M @ Minv - np.eye(nv)))), 1e-8, "M M^-1 = I  [CRBA vs inverse_mass_matrix]")
 
 sys.exit(report.finish())

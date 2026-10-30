@@ -2,7 +2,7 @@
 
 // clang-format off
 /**
- * @file crba_mvp.hpp
+ * @file mass_matvec.hpp
  * @brief The mass matrix applied to a vector, without assembling the matrix.
  *
  * @details
@@ -20,7 +20,7 @@
  */
 // clang-format on
 
-#include <articulus/algorithm/detail/core/crba_mvp.hpp>
+#include <articulus/algorithm/detail/core/mass_matvec.hpp>
 #include <articulus/algorithm/jvp_workspace.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 
@@ -31,8 +31,8 @@ namespace articulus
     {
 
         template <bool HasMimic, class T>
-        void crba_mvp_impl(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
-            const T* x, T* Mx)
+        void mass_matvec_impl(const ModelView<T>& model, Workspace<T>& workspace,
+            JvpWorkspace<T>& jvp, const T* x, T* Mx)
         {
             DynamicsContext<T, HasMimic> context { model, nullptr, nullptr, workspace.Xup.data(),
                 workspace.v.data(), workspace.a.data(), workspace.c.data(),
@@ -46,15 +46,15 @@ namespace articulus
         }
 
         template <class T>
-        void crba_mvp_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
+        void mass_matvec_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
             JvpWorkspace<T>& jvp, const T* q, const T* x, T* Mx)
         {
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
             if (model.nmimic > 0) {
-                crba_mvp_impl<true>(model, workspace, jvp, x, Mx);
+                mass_matvec_impl<true>(model, workspace, jvp, x, Mx);
             } else {
-                crba_mvp_impl<false>(model, workspace, jvp, x, Mx);
+                mass_matvec_impl<false>(model, workspace, jvp, x, Mx);
             }
         }
 
@@ -74,7 +74,7 @@ namespace articulus
      *
      * @impl
      * One forward+backward tree pass over `a_i = X_i a_{p(i)} + S_i x_i`,
-     * `f_i = I_i a_i`, `(Mx)_i = S_i^T f_i`; see `detail/core/crba_mvp.hpp`.
+     * `f_i = I_i a_i`, `(Mx)_i = S_i^T f_i`; see `detail/core/mass_matvec.hpp`.
      * No velocity, bias, gravity, or external-force state is read or
      * computed, since @f$M@f$ depends only on @f$q@f$.
      *
@@ -82,7 +82,7 @@ namespace articulus
      *
      * @hint
      * Exact check without finite differences (CRBA's own mass-matrix identity,
-     * since `M` is linear, not approximated): `crba_mvp(..., x, Mx)` equals
+     * since `M` is linear, not approximated): `mass_matvec(..., x, Mx)` equals
      * `rnea(q, 0, x, tau) - rnea(q, 0, 0, tau0); Mx = tau - tau0`, and equals
      * `rnea_jvp(q, v, a, dq=0, dv=0, da=x, tau, dtau).dtau` for any `(v, a)`.
      *
@@ -91,7 +91,7 @@ namespace articulus
      */
     // clang-format on
     template <class T>
-    void crba_mvp(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
+    void mass_matvec(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
         const T* q, const T* x, T* Mx)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -101,17 +101,17 @@ namespace articulus
         detail::require_buffer(x, static_cast<std::size_t>(model.nv), "x input");
         detail::require_buffer(Mx, static_cast<std::size_t>(model.nv), "Mx output");
 #endif
-        detail::crba_mvp_unchecked(model, workspace, jvp, q, x, Mx);
+        detail::mass_matvec_unchecked(model, workspace, jvp, q, x, Mx);
     }
 
     // clang-format off
     /** @overload
-     *  @brief Overload taking an owning `Model`; equivalent to `crba_mvp(model.view(), ...)`.
+     *  @brief Overload taking an owning `Model`; equivalent to `mass_matvec(model.view(), ...)`.
      */
     // clang-format on
     template <class T>
-    void crba_mvp(const Model<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp, const T* q,
-        const T* x, T* Mx)
+    void mass_matvec(const Model<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
+        const T* q, const T* x, T* Mx)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         detail::validate_workspace(model, workspace);
@@ -120,7 +120,7 @@ namespace articulus
         detail::require_buffer(x, static_cast<std::size_t>(model.nv()), "x input");
         detail::require_buffer(Mx, static_cast<std::size_t>(model.nv()), "Mx output");
 #endif
-        detail::crba_mvp_unchecked(model.view(), workspace, jvp, q, x, Mx);
+        detail::mass_matvec_unchecked(model.view(), workspace, jvp, q, x, Mx);
     }
 
 } // namespace articulus

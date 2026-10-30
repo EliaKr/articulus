@@ -2,7 +2,7 @@
 
 ## The big picture
 
-The dense analytical derivatives (`rnea_derivatives`, `aba_derivatives`, `crba_derivatives`) are
+The dense analytical derivatives (`rnea_derivatives`, `aba_derivatives`, `inverse_mass_matrix`) are
 usually introduced as "closed-form Jacobians of the dynamics," which doesn't say *why* you'd want
 one. This example answers that by using them for something concrete, in one continuous story at a
 single found configuration `q*`: first, `dtau_dq` is a real Newton-method Jacobian that *solves for*
@@ -86,7 +86,7 @@ aba_derivatives(model, workspace, derivatives, q.data(), zero.data(), tau_cmd.da
 > **`aba_derivatives(model, workspace, derivatives, q, v, tau, ddq_dq, ddq_dv, ddq_dtau, [a])`** —
 > $\partial\dot v/\partial q$, $\partial\dot v/\partial v$, and $\partial\dot v/\partial\tau = M(q)^{-1}$
 > for the acceleration `aba` would produce at this state, all from one fused traversal
-> (calling `aba`, `rnea_derivatives`, and `crba_derivatives` separately would repeat the underlying
+> (calling `aba`, `rnea_derivatives`, and `inverse_mass_matrix` separately would repeat the underlying
 > kinematics and articulated-body pass); the optional trailing `a` pointer returns that primal
 > acceleration too, at no extra cost.
 
@@ -118,19 +118,19 @@ const double error_h = linearized_prediction_error(h);
 const double error_2h = linearized_prediction_error(2 * h);
 ```
 
-Finally, `ddq_dtau` (from the fused ABA-derivatives pass above) and `crba_derivatives`'s `Minv` (its
+Finally, `ddq_dtau` (from the fused ABA-derivatives pass above) and `inverse_mass_matrix`'s `Minv` (its
 own dedicated, cheaper-than-`crba`+solve recursion) are the same $M(q)^{-1}$ computed two completely
 different ways — a cross-check between two independent implementations of the same mathematical
 object:
 
 ```cpp
-crba_derivatives(model, workspace, q.data(), Minv.data());
+inverse_mass_matrix(model, workspace, q.data(), Minv.data());
 // ddq_dtau and Minv are numerically the same matrix here
 crba(model, workspace, q.data(), M.data());
 // M @ Minv should be the identity
 ```
 
-> **`crba_derivatives(model, workspace, q, Minv)`** — $M(q)^{-1}$ directly, via Featherstone's
+> **`inverse_mass_matrix(model, workspace, q, Minv)`** — $M(q)^{-1}$ directly, via Featherstone's
 > articulated-body recursion; it never forms, factorizes, or solves against the dense `M` that
 > `crba` builds.
 

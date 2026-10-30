@@ -308,12 +308,12 @@ def build_tables(cells, robot_counts, simulation_only=False):
     if have_products:
         T["jvp-dynamics"] = concat(product("RNEA-jvp", "RNEA-deriv+CRBA+matvec"),
                                    product("ABA-jvp", "ABA-deriv+matvec"))
-        T["jvp-mass"] = concat(product("CRBA-jvp", "CRBA+matvec"),
-                               product("Minv-jvp", "Minv+matvec"))
+        T["jvp-mass"] = concat(product("M-matvec", "CRBA+matvec"),
+                               product("Minv-matvec", "Minv+matvec"))
         T["vjp-dynamics"] = concat(product("RNEA-vjp", "RNEA-deriv+CRBA+matvec^T"),
                                    product("ABA-vjp", "ABA-deriv+matvec^T"))
-        T["vjp-mass"] = concat(product("CRBA-mvp-vjp", "CRBA+FD(2nv)+matvec", False),
-                               product("CRBA-vjp", "Minv+FD(2nv)+matvec", False))
+        T["vjp-mass"] = concat(product("M-matvec-vjp", "CRBA+FD(2nv)+matvec", False),
+                               product("Minv-matvec-vjp", "Minv+FD(2nv)+matvec", False))
 
     for scenario in SIMULATION_SCENARIOS:
         algorithm = f"SE-Euler-{scenario}"

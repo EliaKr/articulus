@@ -2,14 +2,14 @@
 // one O(N_b) pass, without ever assembling a Jacobian -- the building block of differentiable
 // simulation / trajectory optimization, where a scalar loss's gradient needs to flow back through
 // RNEA/ABA/the mass matrix. Each one is checked the way a machine-learning gradient check works:
-// against a central finite difference of the loss itself (or, for crba_mvp_vjp/crba_vjp, which have
-// no natural scalar loss, against the adjoint identity ybar.dy = qbar.dq + xbar.dx with a
-// finite-differenced dy).
+// against a central finite difference of the loss itself (or, for
+// mass_matvec_vjp/inverse_mass_matvec_vjp, which have no natural scalar loss, against the adjoint
+// identity ybar.dy = qbar.dq + xbar.dx with a finite-differenced dy).
 #include "common.hpp"
 
 #include <articulus/algorithm/aba_vjp.hpp>
-#include <articulus/algorithm/crba_derivatives.hpp>
-#include <articulus/algorithm/crba_vjp.hpp>
+#include <articulus/algorithm/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/mass_matvec_vjp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/algorithm/vjp_workspace.hpp>
 
@@ -155,8 +155,9 @@ int main(int argc, char** argv)
         report.small(
             norm(diff_q2), 1e-4, "rnea_vjp's q_bar = dL/dq  [finite-difference gradient check]");
 
-        // ---- crba_mvp_vjp / crba_vjp: no scalar loss to check against, so verify the adjoint
-        // identity ybar.dy = qbar.dq + xbar.dx directly, with dy from a finite difference.
+        // ---- mass_matvec_vjp / inverse_mass_matvec_vjp: no scalar loss to check against, so
+        // verify the adjoint identity ybar.dy = qbar.dq + xbar.dx directly, with dy from a finite
+        // difference.
         Vec dq(nv), dx(nv);
         for (int i = 0; i < nv; ++i) {
             dq[i] = uniform(rng);
@@ -170,7 +171,7 @@ int main(int argc, char** argv)
             x_minus[i] = x[i] - h * dx[i];
         }
 
-        const auto mass_matvec = [&](const Vec& qi, const Vec& xi) {
+        const auto apply_mass_matrix = [&](const Vec& qi, const Vec& xi) {
             Vec Mi(nv * nv), result(nv, 0.0);
             crba(model, workspace, qi.data(), Mi.data());
             for (int i = 0; i < nv; ++i) {
@@ -181,10 +182,10 @@ int main(int argc, char** argv)
             return result;
         };
         Vec y(nv), q_bar3(nv), x_bar3(nv);
-        crba_mvp_vjp(model, workspace, vjp, q.data(), x.data(), y_bar.data(), y.data(),
+        mass_matvec_vjp(model, workspace, vjp, q.data(), x.data(), y_bar.data(), y.data(),
             q_bar3.data(), x_bar3.data());
-        const Vec y_plus = mass_matvec(q_plus, x_plus);
-        const Vec y_minus = mass_matvec(q_minus, x_minus);
+        const Vec y_plus = apply_mass_matrix(q_plus, x_plus);
+        const Vec y_minus = apply_mass_matrix(q_minus, x_minus);
         Vec dy_fd(nv);
         for (int i = 0; i < nv; ++i) {
             dy_fd[i] = (y_plus[i] - y_minus[i]) / (2 * h);
@@ -192,11 +193,12 @@ int main(int argc, char** argv)
         const double mvp_lhs = dot(y_bar, dy_fd);
         const double mvp_rhs = dot(q_bar3, dq) + dot(x_bar3, dx);
         report.small(mvp_lhs - mvp_rhs, 1e-4,
-            "crba_mvp_vjp adjoint identity: ybar.dy = qbar.dq + xbar.dx  [finite-differenced dy]");
+            "mass_matvec_vjp adjoint identity: ybar.dy = qbar.dq + xbar.dx  [finite-differenced "
+            "dy]");
 
-        const auto inverse_mass_matvec = [&](const Vec& qi, const Vec& xi) {
+        const auto apply_inverse_mass_matrix = [&](const Vec& qi, const Vec& xi) {
             Vec Minvi(nv * nv), result(nv, 0.0);
-            crba_derivatives(model, workspace, qi.data(), Minvi.data());
+            inverse_mass_matrix(model, workspace, qi.data(), Minvi.data());
             for (int i = 0; i < nv; ++i) {
                 for (int j = 0; j < nv; ++j) {
                     result[i] += Minvi[i * nv + j] * xi[j];
@@ -205,10 +207,10 @@ int main(int argc, char** argv)
             return result;
         };
         Vec z(nv), q_bar4(nv), x_bar4(nv);
-        crba_vjp(model, workspace, vjp, q.data(), x.data(), z_bar.data(), z.data(), q_bar4.data(),
-            x_bar4.data());
-        const Vec z_plus = inverse_mass_matvec(q_plus, x_plus);
-        const Vec z_minus = inverse_mass_matvec(q_minus, x_minus);
+        inverse_mass_matvec_vjp(model, workspace, vjp, q.data(), x.data(), z_bar.data(), z.data(),
+            q_bar4.data(), x_bar4.data());
+        const Vec z_plus = apply_inverse_mass_matrix(q_plus, x_plus);
+        const Vec z_minus = apply_inverse_mass_matrix(q_minus, x_minus);
         Vec dz_fd(nv);
         for (int i = 0; i < nv; ++i) {
             dz_fd[i] = (z_plus[i] - z_minus[i]) / (2 * h);
@@ -216,7 +218,8 @@ int main(int argc, char** argv)
         const double vjp_lhs = dot(z_bar, dz_fd);
         const double vjp_rhs = dot(q_bar4, dq) + dot(x_bar4, dx);
         report.small(vjp_lhs - vjp_rhs, 1e-4,
-            "crba_vjp adjoint identity: zbar.dz = qbar.dq + xbar.dx  [finite-differenced dz]");
+            "inverse_mass_matvec_vjp adjoint identity: zbar.dz = qbar.dq + xbar.dx  "
+            "[finite-differenced dz]");
 
         display.show(0.0, q.data());
         return report.finish();
