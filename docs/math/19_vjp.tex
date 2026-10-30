@@ -59,7 +59,8 @@ motion-typed. The reverse recursion, seeded by $\bar\tau$:
     w''_i:={}^iX_{p(i)}\,{}^{p(i)}V_{p(i)}.
   \label{eq:guide-vjp-velocity}
 \end{align}
-Equations~\eqref{eq:guide-vjp-force}, \eqref{eq:guide-vjp-acceleration} and
+In equation~\eqref{eq:guide-vjp-force}, $f_i$ is the primal force after the backward accumulation (the total of the
+subtree of body $i$), as in the JVP. Equations~\eqref{eq:guide-vjp-force}, \eqref{eq:guide-vjp-acceleration} and
 \eqref{eq:guide-vjp-velocity} run root~$\to$~leaves, leaves~$\to$~root and leaves~$\to$~root
 respectively (the reduction/broadcast argument above), with equation~\eqref{eq:guide-vjp-bias}
 local to each body (no traversal order) and equation~\eqref{eq:guide-vjp-c} folded into the

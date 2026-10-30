@@ -65,7 +65,7 @@ linear system, not a physical recursion):
   u &= r - S\transpose\rho,
   \qquad
   \eta^\star = \eta - W\transpose D^{-1}u
-  \quad(W=S\transpose U_y^\star\text{ unchanged, cached}),
+  \quad(W=S\transpose U_y\text{, with the cached }U_y\text{ from before the regular joint's elimination}),
   \label{eq:guide-mimic-jvp-joint}\\
   \rho &\mathrel{+}= U\,D^{-1}u,
   \label{eq:guide-mimic-jvp-bias}
@@ -73,15 +73,14 @@ linear system, not a physical recursion):
 then the usual Schur elimination of the variables whose LCA is $b$ (set $E$), reusing the cached
 leading factor of $D^\star_{EE}$,
 \begin{equation}
-  \delta y_E = \bigl(D^\star_{EE}\bigr)^{-1}\bigl(\eta^\star_E-U^{\star\mathsf T}_E\,\rho^{\mathrm{sp}}\bigr),
+  z = \bigl(D^\star_{EE}\bigr)^{-1}\eta^\star_E,
   \qquad
-  \rho\mathrel{+}=U^\star_E\,\delta y_E,
+  \rho\mathrel{+}=U^\star_E\,z,
   \qquad
-  \eta^\star_O\mathrel{-}=D^\star_{OE}\,\delta y_E,
+  \eta^\star_O\mathrel{-}=D^\star_{OE}\,z,
   \label{eq:guide-mimic-jvp-yE}
 \end{equation}
-($\rho^{\mathrm{sp}}$ the spatial RHS \emph{before} the own-column/regular-joint updates above, as in
-equation~\eqref{eq:guide-mimic-yE}), and finally $\rho\leftarrow{}^{b}X_{p}\transpose\rho$, handed to
+and finally $\rho\leftarrow{}^{b}X_{p}\transpose\rho$, handed to
 the parent exactly as in Lemma~\ref{lem:guide-mimic-bordered}.
 \end{lemma}
 \begin{proof}

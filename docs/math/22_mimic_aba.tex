@@ -145,11 +145,11 @@ for b = N-1 downto 0:                     // children before parents
         for open $o$:  $U^*_o$ -= $U^*_E D^{*-1}_{EE} D^*_{Eo}$;  $e^*_o$ -= $D^*_{oE} D^{*-1}_{EE} e^*_E$
                        for open $o'$:  $D^*_{oo'}$ -= $D^*_{oE} D^{*-1}_{EE} D^*_{Eo'}$
     // 4. hand over to the parent
-    $p^A \leftarrow p^A + I^A c_b$;  store $I^A$, $p^A$
+    $p^A \leftarrow p^A + I^A c^{\text{vp}}_b$;  store $I^A$, $p^A$
     parent.$I^A$ += ${}^{b}X_p^{\top}$-transformed $I^A$;   parent.$p^A$ += ${}^{b}X_p^{\top}p^A$
     for open $o$ (slot = position of $o$ in alive(parent)):
         parent.$U_y$[slot] += ${}^{b}X_p^{\top} U^*_o$
-        parent.$e$[slot]   += $e^*_o - c_b^\top U^*_o$
+        parent.$e$[slot]   += $e^*_o - (c^{\text{vp}}_b)^\top U^*_o$
         for open $o'$: parent.$D_y$[slot, slot'] += $D^*_{oo'}$
 \end{lstlisting}
 
