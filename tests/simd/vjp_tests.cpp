@@ -11,6 +11,7 @@
 
 #include "../support/assertions.hpp"
 #include "../support/models.hpp"
+#include "../support/simd_mimic_model.hpp"
 #include "../support/test_runner.hpp"
 
 namespace articulus_test::simd_vjp
@@ -216,6 +217,52 @@ namespace articulus_test::simd_vjp
         }
     }
 
+    // Mimic model: rnea_vjp and aba_vjp.
+    template <class T, int Width> void test_mimic_vjp(int threads, bool floating = false)
+    {
+        const articulus::Model<T> model = simd_mimic::make_model<T>(floating);
+        const int batch_size = Width + 1;
+        const int nv = model.nv();
+        const simd_mimic::Inputs<T> in = simd_mimic::make_inputs(model, batch_size);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, threads);
+        std::vector<T> rnea_vjp_tau(static_cast<std::size_t>(nv) * batch_size),
+            rnea_vjp_q_bar(rnea_vjp_tau), rnea_vjp_v_bar(rnea_vjp_tau),
+            rnea_vjp_a_bar(rnea_vjp_tau), aba_vjp_a(rnea_vjp_tau), aba_vjp_tau_bar(rnea_vjp_tau),
+            aba_vjp_q_bar(rnea_vjp_tau), aba_vjp_v_bar(rnea_vjp_tau);
+        articulus::simd::rnea_vjp(model, workspace, in.q.data(), in.v.data(), in.a.data(),
+            in.tau_bar.data(), rnea_vjp_tau.data(), rnea_vjp_q_bar.data(), rnea_vjp_v_bar.data(),
+            rnea_vjp_a_bar.data());
+        articulus::simd::aba_vjp(model, workspace, in.q.data(), in.v.data(), in.tau.data(),
+            in.a_bar.data(), aba_vjp_a.data(), aba_vjp_tau_bar.data(), aba_vjp_q_bar.data(),
+            aba_vjp_v_bar.data());
+
+        articulus::Workspace<T> scalar_workspace(model);
+        articulus::VjpWorkspace<T> scalar_vjp(model);
+        std::vector<std::vector<T>> expected(8, std::vector<T>(rnea_vjp_tau.size()));
+        for (int environment = 0; environment < batch_size; ++environment) {
+            std::vector<std::vector<T>> lane(8, std::vector<T>(static_cast<std::size_t>(nv)));
+            articulus::rnea_vjp(model, scalar_workspace, scalar_vjp, in.q_env[environment].data(),
+                in.v_env[environment].data(), in.a_env[environment].data(),
+                in.tau_bar_env[environment].data(), lane[0].data(), lane[1].data(), lane[2].data(),
+                lane[3].data());
+            articulus::aba_vjp(model, scalar_workspace, scalar_vjp, in.q_env[environment].data(),
+                in.v_env[environment].data(), in.tau_env[environment].data(),
+                in.a_bar_env[environment].data(), lane[4].data(), lane[5].data(), lane[6].data(),
+                lane[7].data());
+            for (std::size_t output = 0; output < lane.size(); ++output) {
+                simd_mimic::scatter(expected[output], lane[output], batch_size, environment);
+            }
+        }
+        simd_mimic::expect_batched_near(rnea_vjp_tau, expected[0], "SIMD mimic rnea_vjp tau");
+        simd_mimic::expect_batched_near(rnea_vjp_q_bar, expected[1], "SIMD mimic rnea_vjp q_bar");
+        simd_mimic::expect_batched_near(rnea_vjp_v_bar, expected[2], "SIMD mimic rnea_vjp v_bar");
+        simd_mimic::expect_batched_near(rnea_vjp_a_bar, expected[3], "SIMD mimic rnea_vjp a_bar");
+        simd_mimic::expect_batched_near(aba_vjp_a, expected[4], "SIMD mimic aba_vjp a");
+        simd_mimic::expect_batched_near(aba_vjp_tau_bar, expected[5], "SIMD mimic aba_vjp tau_bar");
+        simd_mimic::expect_batched_near(aba_vjp_q_bar, expected[6], "SIMD mimic aba_vjp q_bar");
+        simd_mimic::expect_batched_near(aba_vjp_v_bar, expected[7], "SIMD mimic aba_vjp v_bar");
+    }
+
     TestCases cases()
     {
         return {
@@ -233,6 +280,17 @@ namespace articulus_test::simd_vjp
                     test_crba_vjp_match_scalar<double, articulus::simd::native_width_v<double>>();
                 } },
             { "crba_vjp_match_scalar<double, 1>", [] { test_crba_vjp_match_scalar<double, 1>(); } },
+            { "mimic<float, native>(1)",
+                [] { test_mimic_vjp<float, articulus::simd::native_width_v<float>>(1); } },
+            { "mimic<double, native>(1)",
+                [] { test_mimic_vjp<double, articulus::simd::native_width_v<double>>(1); } },
+            { "mimic<double, native>(2)",
+                [] { test_mimic_vjp<double, articulus::simd::native_width_v<double>>(2); } },
+            { "mimic<double, 1>(1)", [] { test_mimic_vjp<double, 1>(1); } },
+            { "mimic<float, native>(1, true)",
+                [] { test_mimic_vjp<float, articulus::simd::native_width_v<float>>(1, true); } },
+            { "mimic<double, native>(2, true)",
+                [] { test_mimic_vjp<double, articulus::simd::native_width_v<double>>(2, true); } },
         };
     }
 

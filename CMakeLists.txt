@@ -485,7 +485,6 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/derivatives_tests.cpp
             tests/simd/jvp_tests.cpp
             tests/simd/vjp_tests.cpp
-            tests/simd/mimic_tests.cpp
             tests/simd/batch_tests.cpp
             tests/simd/allocation_tests.cpp
             tests/simd/error_tests.cpp)
@@ -543,7 +542,6 @@ if(ARTICULUS_BUILD_TESTS)
             tests/cuda/derivatives_tests.cu
             tests/cuda/jvp_tests.cu
             tests/cuda/vjp_tests.cu
-            tests/cuda/mimic_tests.cu
             tests/cuda/batch_tests.cu
             tests/cuda/error_tests.cu)
         set(_articulus_cuda_test_libs ${_articulus_cuda_test_target})

@@ -37,9 +37,9 @@ The backend directories use the same family names, so the same algorithm family 
 | `jacobian` | ✓ | ✓ | ✓ | | Jacobians and their time derivatives |
 | `center_of_mass` | ✓ | ✓ | ✓ | ✓ | total mass, COM, COM Jacobian and derivative |
 | `rnea` / `aba` / `crba` | ✓ | ✓ | ✓ | | inverse/forward dynamics, mass matrix, numerical edge cases |
-| `dynamics` | | | | ✓ | RNEA and ABA on a random chain |
+| `dynamics` | | | | ✓ | RNEA and ABA (random chain, spherical/free model, Go2) |
 | `derivatives` / `jvp` / `vjp` | ✓ | ✓ | ✓ | | analytical, directional, and cotangent derivatives |
-| `mimic` | ✓ | ✓ | ✓ | | mimic-joint (constrained) models |
+| `mimic` | ✓ | | | | mimic-joint semantics; SIMD and CUDA run each algorithm family on a mimic model (`mimic<...>` cases) |
 | `batch` | | ✓ | ✓ | | batch facade/views and batch-size boundaries |
 | `allocation` | ✓ | ✓ | | | algorithm calls do not allocate |
 | `error` | ✓ | ✓ | ✓ | | runtime input validation |
@@ -48,10 +48,13 @@ The backend directories use the same family names, so the same algorithm family 
 - `core/` contains the scalar CPU tests, the reference for every other backend.
 - `simd/` contains the SIMD batch tests, compared with the scalar results.
 - `support/` holds shared fixtures, including `models.hpp` (small hand-built models shared by
-  several families), `random_tree_model.hpp` (random trees with
-  mixed joint families, floating bases and mimic followers, built constrained and free),
-  `simd_batch_state.hpp` / `cuda_batch_state.hpp` (random batched states), and
-  `pinocchio_center_of_mass.hpp` (Pinocchio comparison helpers).
+  several families), `random_scalar_models.hpp` (seeded random scalar chains and trees),
+  `random_tree_model.hpp` (random trees with mixed joint families, floating bases and mimic
+  followers, built constrained and free), `simd_batch_state.hpp` / `cuda_batch_state.hpp` (random
+  batched states), `simd_mimic_model.hpp` / `cuda_mimic_batch.hpp` (the mimic model the SIMD and
+  CUDA families run on), `cuda_ball_free_chain.hpp` (the CUDA kinematics/dynamics fixture), and
+  the Pinocchio comparison helpers (`pinocchio_center_of_mass.hpp`, `pinocchio_go2.hpp`,
+  `pinocchio_manifold_joints.hpp`, ...).
 - `cuda/` contains the CUDA batch tests, compared with the scalar results.
 - `urdf/` contains the URDF parser and model/metadata/frame tests.
 - `assets/` contains the scalar tests on the project URDF assets (the SIMD, CUDA and

@@ -21,19 +21,40 @@
 namespace articulus_test::simd_configuration
 {
 
-    template <class T, int Width> void test_configuration_batch(const articulus::Model<T>& model)
+    // A batch of 2 * Width + 1 lanes (the first two at the edges of the rotation branch cut), with
+    // the scalar integrate/difference/interpolate/distance results each SIMD lane must match.
+    template <class T, int Width> struct ConfigurationStates
     {
-        constexpr int batch_size = 2 * Width + 1;
+        static constexpr int batch_size = 2 * Width + 1;
+        std::vector<T> q;
+        std::vector<T> v;
+        std::vector<T> expected_next;
+        std::vector<T> expected_difference;
+        std::vector<T> expected_interpolation;
+        std::vector<T> expected_distance;
+    };
+
+    template <class T, int Width>
+    ConfigurationStates<T, Width> make_configuration_states(const articulus::Model<T>& model)
+    {
+        ConfigurationStates<T, Width> states;
+        constexpr int batch_size = ConfigurationStates<T, Width>::batch_size;
         const int nq = model.nq();
         const int nv = model.nv();
         const std::size_t q_count = static_cast<std::size_t>(nq) * batch_size;
         const std::size_t v_count = static_cast<std::size_t>(nv) * batch_size;
-        std::vector<T> q(q_count);
-        std::vector<T> v(v_count);
-        std::vector<T> expected_next(q_count);
-        std::vector<T> expected_difference(v_count);
-        std::vector<T> expected_interpolation(q_count);
-        std::vector<T> expected_distance(batch_size);
+        auto& q = states.q;
+        q.resize(q_count);
+        auto& v = states.v;
+        v.resize(v_count);
+        auto& expected_next = states.expected_next;
+        expected_next.resize(q_count);
+        auto& expected_difference = states.expected_difference;
+        expected_difference.resize(v_count);
+        auto& expected_interpolation = states.expected_interpolation;
+        expected_interpolation.resize(q_count);
+        auto& expected_distance = states.expected_distance;
+        expected_distance.resize(batch_size);
         const int revolute = model.q_index()[1];
         const int prismatic = model.q_index()[2];
         const int continuous = model.q_index()[3];
@@ -106,7 +127,23 @@ namespace articulus_test::simd_configuration
             expected_distance[environment]
                 = articulus::distance(model, q_lane.data(), next_lane.data());
         }
+        return states;
+    }
 
+    // Batched integrate and interpolate against the scalar lanes, up to the quaternion sign.
+    template <class T, int Width>
+    void test_integrate_and_interpolate(const articulus::Model<T>& model)
+    {
+        constexpr int batch_size = ConfigurationStates<T, Width>::batch_size;
+        const auto states = make_configuration_states<T, Width>(model);
+        const auto& q = states.q;
+        const auto& v = states.v;
+        const auto& expected_next = states.expected_next;
+        const auto& expected_interpolation = states.expected_interpolation;
+        const int nq = model.nq();
+        const std::size_t q_count = static_cast<std::size_t>(model.nq()) * batch_size;
+        const int so3 = model.q_index()[5];
+        const int se3 = model.q_index()[7];
         articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
         std::vector<T> actual(q_count);
         articulus::simd::integrate(model, workspace, q.data(), v.data(), T(0.025), actual.data());
@@ -165,7 +202,20 @@ namespace articulus_test::simd_configuration
                     T(3e-5), "SIMD configuration interpolate mismatch");
             }
         }
+    }
 
+    // Batched difference and distance against the scalar lanes.
+    template <class T, int Width>
+    void test_difference_and_distance(const articulus::Model<T>& model)
+    {
+        constexpr int batch_size = ConfigurationStates<T, Width>::batch_size;
+        const auto states = make_configuration_states<T, Width>(model);
+        const auto& q = states.q;
+        const auto& expected_next = states.expected_next;
+        const auto& expected_difference = states.expected_difference;
+        const auto& expected_distance = states.expected_distance;
+        const std::size_t v_count = static_cast<std::size_t>(model.nv()) * batch_size;
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
         std::vector<T> actual_difference(v_count);
         articulus::simd::difference(
             model, workspace, q.data(), expected_next.data(), actual_difference.data());
@@ -182,7 +232,16 @@ namespace articulus_test::simd_configuration
                 expected_distance[static_cast<std::size_t>(environment)], T(3e-5),
                 "SIMD configuration distance mismatch");
         }
+    }
 
+    // Every lane of the batched zero and neutral configurations.
+    template <class T, int Width> void test_zero_and_neutral(const articulus::Model<T>& model)
+    {
+        constexpr int batch_size = ConfigurationStates<T, Width>::batch_size;
+        const int nq = model.nq();
+        const std::size_t q_count = static_cast<std::size_t>(model.nq()) * batch_size;
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
+        std::vector<T> actual(q_count);
         std::vector<T> expected_zero(static_cast<std::size_t>(nq));
         std::vector<T> expected_neutral(static_cast<std::size_t>(nq));
         articulus::zero(model, expected_zero.data());
@@ -201,7 +260,16 @@ namespace articulus_test::simd_configuration
                     expected_neutral[coordinate], T(3e-6), "SIMD neutral configuration mismatch");
             }
         }
+    }
 
+    // Batched random configurations are valid, and validity rejects a non-unit quaternion.
+    template <class T, int Width> void test_random_and_validity(const articulus::Model<T>& model)
+    {
+        constexpr int batch_size = ConfigurationStates<T, Width>::batch_size;
+        const std::size_t q_count = static_cast<std::size_t>(model.nq()) * batch_size;
+        const int so3 = model.q_index()[5];
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
+        std::vector<T> actual(q_count);
         std::mt19937_64 generator(0x4d53494dULL);
         articulus::simd::random_configuration(model, workspace, generator, actual.data(), T(1));
         std::vector<std::uint8_t> valid(static_cast<std::size_t>(batch_size));
@@ -344,16 +412,56 @@ namespace articulus_test::simd_configuration
     TestCases cases()
     {
         return {
-            { "configuration_batch<float, native>",
+            { "integrate_and_interpolate<float, native>",
                 [] {
-                    test_configuration_batch<float, articulus::simd::native_width_v<float>>(
+                    test_integrate_and_interpolate<float, articulus::simd::native_width_v<float>>(
                         models::joint_family_chain<float>());
                 } },
-            { "configuration_batch<float, 1>",
-                [] { test_configuration_batch<float, 1>(models::joint_family_chain<float>()); } },
-            { "configuration_batch<double, native>",
+            { "integrate_and_interpolate<float, 1>",
                 [] {
-                    test_configuration_batch<double, articulus::simd::native_width_v<double>>(
+                    test_integrate_and_interpolate<float, 1>(models::joint_family_chain<float>());
+                } },
+            { "integrate_and_interpolate<double, native>",
+                [] {
+                    test_integrate_and_interpolate<double, articulus::simd::native_width_v<double>>(
+                        models::joint_family_chain<double>());
+                } },
+            { "difference_and_distance<float, native>",
+                [] {
+                    test_difference_and_distance<float, articulus::simd::native_width_v<float>>(
+                        models::joint_family_chain<float>());
+                } },
+            { "difference_and_distance<float, 1>",
+                [] {
+                    test_difference_and_distance<float, 1>(models::joint_family_chain<float>());
+                } },
+            { "difference_and_distance<double, native>",
+                [] {
+                    test_difference_and_distance<double, articulus::simd::native_width_v<double>>(
+                        models::joint_family_chain<double>());
+                } },
+            { "zero_and_neutral<float, native>",
+                [] {
+                    test_zero_and_neutral<float, articulus::simd::native_width_v<float>>(
+                        models::joint_family_chain<float>());
+                } },
+            { "zero_and_neutral<float, 1>",
+                [] { test_zero_and_neutral<float, 1>(models::joint_family_chain<float>()); } },
+            { "zero_and_neutral<double, native>",
+                [] {
+                    test_zero_and_neutral<double, articulus::simd::native_width_v<double>>(
+                        models::joint_family_chain<double>());
+                } },
+            { "random_and_validity<float, native>",
+                [] {
+                    test_random_and_validity<float, articulus::simd::native_width_v<float>>(
+                        models::joint_family_chain<float>());
+                } },
+            { "random_and_validity<float, 1>",
+                [] { test_random_and_validity<float, 1>(models::joint_family_chain<float>()); } },
+            { "random_and_validity<double, native>",
+                [] {
+                    test_random_and_validity<double, articulus::simd::native_width_v<double>>(
                         models::joint_family_chain<double>());
                 } },
             { "small_rotation_difference_accuracy<float, native>",

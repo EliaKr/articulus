@@ -17,7 +17,6 @@ articulus_test::TestCases cuda_crba_cases();
 articulus_test::TestCases cuda_derivatives_cases();
 articulus_test::TestCases cuda_jvp_cases();
 articulus_test::TestCases cuda_vjp_cases();
-articulus_test::TestCases cuda_mimic_cases();
 articulus_test::TestCases cuda_batch_cases();
 articulus_test::TestCases cuda_error_cases();
 #if defined(ARTICULUS_CUDA_HAS_URDF_ASSETS)
@@ -49,7 +48,6 @@ int main(int argc, char** argv)
             { "derivatives", &cuda_derivatives_cases },
             { "jvp", &cuda_jvp_cases },
             { "vjp", &cuda_vjp_cases },
-            { "mimic", &cuda_mimic_cases },
             { "batch", &cuda_batch_cases },
             { "error", &cuda_error_cases },
 #if defined(ARTICULUS_CUDA_HAS_URDF_ASSETS)

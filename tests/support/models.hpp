@@ -5,6 +5,8 @@
 
 #include <articulus/articulus.hpp>
 
+#include <array>
+
 namespace articulus_test::models
 {
 
@@ -154,6 +156,39 @@ namespace articulus_test::models
             inertia);
         model.set_gravity({ T(0.7), T(-1.1), T(-9.2) });
         return model;
+    }
+
+    // `hinge_ball_free_chain` with a `tool` frame on the floating body and a `base_sensor` frame
+    // on the root.
+    template <class T> articulus::Model<T> hinge_ball_free_chain_with_frames()
+    {
+        articulus::Model<T> model = hinge_ball_free_chain<T>();
+        model.add_frame("tool", 3,
+            articulus::SE3<T> {
+                articulus::SO3<T>::exp({ T(0.0), T(0.2), T(-0.1) }), { T(0.25), T(0.0), T(0.1) } });
+        model.add_frame("base_sensor", 0,
+            articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.0), T(0.0), T(0.5) } });
+        return model;
+    }
+
+    // A fixed (q, v, a) of `hinge_ball_free_chain`.
+    template <class T> struct HingeBallFreeState
+    {
+        std::array<T, 12> q;
+        std::array<T, 10> v;
+        std::array<T, 10> a;
+    };
+
+    template <class T> HingeBallFreeState<T> hinge_ball_free_state()
+    {
+        const auto ball_rotation = articulus::Quaternion<T>::exp({ T(0.2), T(-0.1), T(0.3) });
+        const auto free_rotation = articulus::Quaternion<T>::exp({ T(-0.1), T(0.15), T(0.05) });
+        return { { T(0.4), ball_rotation.w, ball_rotation.x, ball_rotation.y, ball_rotation.z,
+                     free_rotation.w, free_rotation.x, free_rotation.y, free_rotation.z, T(0.3),
+                     T(-0.2), T(0.1) },
+            { T(0.6), T(-0.4), T(0.2), T(0.3), T(-0.1), T(0.5), T(-0.2), T(0.4), T(0.7), T(-0.3) },
+            { T(-0.2), T(0.3), T(-0.1), T(0.4), T(-0.5), T(0.2), T(0.1), T(-0.3), T(0.6),
+                T(-0.4) } };
     }
 
     // The smallest model with a frame: one massless revolute joint and a `tool` frame on it.

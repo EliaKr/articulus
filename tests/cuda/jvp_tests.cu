@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/cuda_mimic_batch.hpp"
 #include "../support/models.hpp"
 #include "../support/test_runner.hpp"
 using articulus_test::expect_near;
@@ -162,10 +163,86 @@ template <class T> void test_cuda_jvp_match_scalar()
     compare(Mxinv, e_Mxinv, "CUDA crba_jvp Mx differs from CPU");
 }
 
+// Mimic model: rnea_jvp and aba_jvp (the external force doubling as its own tangent), crba_mvp, and
+// crba_jvp. aba_jvp()'s dtau tangent doubles as crba_jvp()'s x input (same role, see
+// articulus::crba_jvp_mimic_kernel); crba_mvp()'s x is the separate da/x direction.
+template <class T> void test_cuda_mimic_jvp(bool floating = false)
+{
+    articulus_test::cuda_mimic::MimicBatch<T> m(floating);
+    const int nv = m.model.nv();
+    constexpr int batch_size = articulus_test::cuda_mimic::MimicBatch<T>::batch_size;
+    articulus::Workspace<T> workspace(m.model);
+    articulus::JvpWorkspace<T> jvp(m.model);
+    std::vector<T> e_rnea_jvp_tau(static_cast<std::size_t>(nv) * batch_size),
+        e_rnea_jvp_dtau(e_rnea_jvp_tau), e_aba_jvp_a(e_rnea_jvp_tau), e_aba_jvp_da(e_rnea_jvp_tau),
+        e_crba_mvp_Mx(e_rnea_jvp_tau), e_crba_jvp_Mx(e_rnea_jvp_tau);
+    for (int environment = 0; environment < batch_size; ++environment) {
+        const auto& q = m.q[environment];
+        const auto& v = m.v[environment];
+        const auto& external = m.external_env[environment];
+        std::vector<T> rnea_jvp_tau(static_cast<std::size_t>(nv)), rnea_jvp_dtau(rnea_jvp_tau),
+            aba_jvp_a(rnea_jvp_tau), aba_jvp_da(rnea_jvp_tau), crba_mvp_Mx(rnea_jvp_tau),
+            crba_jvp_Mx(rnea_jvp_tau);
+        articulus::rnea_jvp(m.model, workspace, jvp, q.data(), v.data(), m.a[environment].data(),
+            m.dq[environment].data(), m.dv[environment].data(), m.x[environment].data(),
+            external.data(), external.data(), rnea_jvp_tau.data(), rnea_jvp_dtau.data());
+        articulus::aba_jvp(m.model, workspace, jvp, q.data(), v.data(), m.tau[environment].data(),
+            m.dq[environment].data(), m.dv[environment].data(), m.dtau[environment].data(),
+            external.data(), external.data(), aba_jvp_a.data(), aba_jvp_da.data());
+        articulus::crba_mvp(
+            m.model, workspace, jvp, q.data(), m.x[environment].data(), crba_mvp_Mx.data());
+        articulus::crba_jvp(
+            m.model, workspace, jvp, q.data(), m.dtau[environment].data(), crba_jvp_Mx.data());
+        m.scatter(e_rnea_jvp_tau, rnea_jvp_tau, environment);
+        m.scatter(e_rnea_jvp_dtau, rnea_jvp_dtau, environment);
+        m.scatter(e_aba_jvp_a, aba_jvp_a, environment);
+        m.scatter(e_aba_jvp_da, aba_jvp_da, environment);
+        m.scatter(e_crba_mvp_Mx, crba_mvp_Mx, environment);
+        m.scatter(e_crba_jvp_Mx, crba_jvp_Mx, environment);
+    }
+
+    // aba_jvp() must run before rnea_jvp() since both legitimately share
+    // a_data()/tau_data() with the primal algorithms (see articulus::cuda::aba_jvp's
+    // docs); restore the original (q, v, a, tau) before rnea_jvp()/crba_mvp()/
+    // crba_jvp() run.
+    m.batch.upload_dq(m.dq_batch);
+    m.batch.upload_dv(m.dv_batch);
+    m.batch.upload_da(m.x_batch);
+    m.batch.upload_dtau(m.dtau_batch);
+    m.batch.upload_external_force_tangent(m.external);
+    articulus::cuda::aba_jvp(m.device_model, m.batch);
+    m.sync();
+    std::vector<T> aba_jvp_a_batch, aba_jvp_da_batch;
+    m.batch.download(m.batch.a_data(), aba_jvp_a_batch);
+    m.batch.download(m.batch.aba_jvp_da_device(), aba_jvp_da_batch);
+    m.compare(aba_jvp_a_batch, e_aba_jvp_a, "CUDA mimic aba_jvp a differs from CPU");
+    m.compare(aba_jvp_da_batch, e_aba_jvp_da, "CUDA mimic aba_jvp da differs from CPU");
+
+    m.batch.upload_state(m.state);
+    m.batch.upload_tau(m.state);
+    articulus::cuda::rnea_jvp(m.device_model, m.batch);
+    articulus::cuda::crba_mvp(m.device_model, m.batch);
+    articulus::cuda::crba_jvp(m.device_model, m.batch);
+    m.sync();
+    std::vector<T> rnea_jvp_tau_batch, rnea_jvp_dtau_batch, crba_mvp_Mx_batch, crba_jvp_Mx_batch;
+    m.batch.download(m.batch.tau_data(), rnea_jvp_tau_batch);
+    m.batch.download(m.batch.rnea_jvp_dtau_device(), rnea_jvp_dtau_batch);
+    m.batch.download(m.batch.crba_mvp_Mx_device(), crba_mvp_Mx_batch);
+    m.batch.download(m.batch.crba_jvp_Mx_device(), crba_jvp_Mx_batch);
+    m.compare(rnea_jvp_tau_batch, e_rnea_jvp_tau, "CUDA mimic rnea_jvp tau differs from CPU");
+    m.compare(rnea_jvp_dtau_batch, e_rnea_jvp_dtau, "CUDA mimic rnea_jvp dtau differs from CPU");
+    m.compare(crba_mvp_Mx_batch, e_crba_mvp_Mx, "CUDA mimic crba_mvp Mx differs from CPU");
+    m.compare(crba_jvp_Mx_batch, e_crba_jvp_Mx, "CUDA mimic crba_jvp Mx differs from CPU");
+}
+
 articulus_test::TestCases cuda_jvp_cases()
 {
     return {
         { "jvp_match_scalar<float>", [] { test_cuda_jvp_match_scalar<float>(); } },
         { "jvp_match_scalar<double>", [] { test_cuda_jvp_match_scalar<double>(); } },
+        { "mimic<float>", [] { test_cuda_mimic_jvp<float>(); } },
+        { "mimic<double>", [] { test_cuda_mimic_jvp<double>(); } },
+        { "mimic<float>(floating)", [] { test_cuda_mimic_jvp<float>(true); } },
+        { "mimic<double>(floating)", [] { test_cuda_mimic_jvp<double>(true); } },
     };
 }

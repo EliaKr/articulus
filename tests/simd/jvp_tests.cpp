@@ -14,6 +14,7 @@
 #include "../support/assertions.hpp"
 #include "../support/batched_external_forces.hpp"
 #include "../support/models.hpp"
+#include "../support/simd_mimic_model.hpp"
 #include "../support/test_runner.hpp"
 
 namespace articulus_test::simd_jvp
@@ -154,6 +155,65 @@ namespace articulus_test::simd_jvp
         }
     }
 
+    // Mimic model: rnea_jvp and aba_jvp (with external-force tangents), crba_mvp and crba_jvp.
+    template <class T, int Width> void test_mimic_jvp(int threads, bool floating = false)
+    {
+        const articulus::Model<T> model = simd_mimic::make_model<T>(floating);
+        const int batch_size = Width + 1;
+        const int nv = model.nv();
+        const simd_mimic::Inputs<T> in = simd_mimic::make_inputs(model, batch_size);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, threads);
+        std::vector<T> rnea_jvp_tau(static_cast<std::size_t>(nv) * batch_size),
+            rnea_jvp_dtau(rnea_jvp_tau), aba_jvp_a(rnea_jvp_tau), aba_jvp_da(rnea_jvp_tau),
+            crba_mvp_Mx(rnea_jvp_tau), crba_jvp_Mx(rnea_jvp_tau);
+        articulus::simd::rnea_jvp(model, workspace, in.q.data(), in.v.data(), in.a.data(),
+            in.dq.data(), in.dv.data(), in.x.data(), in.external.data(), in.external_tangent.data(),
+            rnea_jvp_tau.data(), rnea_jvp_dtau.data());
+        articulus::simd::aba_jvp(model, workspace, in.q.data(), in.v.data(), in.tau.data(),
+            in.dq.data(), in.dv.data(), in.dtau.data(), in.external.data(),
+            in.external_tangent.data(), aba_jvp_a.data(), aba_jvp_da.data());
+        articulus::simd::crba_mvp(model, workspace, in.q.data(), in.x.data(), crba_mvp_Mx.data());
+        articulus::simd::crba_jvp(model, workspace, in.q.data(), in.x.data(), crba_jvp_Mx.data());
+
+        articulus::Workspace<T> scalar_workspace(model);
+        articulus::JvpWorkspace<T> scalar_jvp(model);
+        std::vector<T> e_rnea_tau(rnea_jvp_tau.size()), e_rnea_dtau(e_rnea_tau),
+            e_aba_a(e_rnea_tau), e_aba_da(e_rnea_tau), e_mvp(e_rnea_tau), e_jvp(e_rnea_tau);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            const auto& q = in.q_env[environment];
+            const auto& v = in.v_env[environment];
+            const auto& x = in.x_env[environment];
+            const auto& dq = in.dq_env[environment];
+            const auto& dv = in.dv_env[environment];
+            std::vector<T> tau(static_cast<std::size_t>(nv)), dtau(tau), a(tau), da(tau), mvp(tau),
+                jvp(tau);
+            articulus::rnea_jvp(model, scalar_workspace, scalar_jvp, q.data(), v.data(),
+                in.a_env[environment].data(), dq.data(), dv.data(), x.data(),
+                in.external_env[environment].data(), in.external_tangent_env[environment].data(),
+                tau.data(), dtau.data());
+            articulus::aba_jvp(model, scalar_workspace, scalar_jvp, q.data(), v.data(),
+                in.tau_env[environment].data(), dq.data(), dv.data(),
+                in.dtau_env[environment].data(), in.external_env[environment].data(),
+                in.external_tangent_env[environment].data(), a.data(), da.data());
+            articulus::crba_mvp(
+                model, scalar_workspace, scalar_jvp, q.data(), x.data(), mvp.data());
+            articulus::crba_jvp(
+                model, scalar_workspace, scalar_jvp, q.data(), x.data(), jvp.data());
+            simd_mimic::scatter(e_rnea_tau, tau, batch_size, environment);
+            simd_mimic::scatter(e_rnea_dtau, dtau, batch_size, environment);
+            simd_mimic::scatter(e_aba_a, a, batch_size, environment);
+            simd_mimic::scatter(e_aba_da, da, batch_size, environment);
+            simd_mimic::scatter(e_mvp, mvp, batch_size, environment);
+            simd_mimic::scatter(e_jvp, jvp, batch_size, environment);
+        }
+        simd_mimic::expect_batched_near(rnea_jvp_tau, e_rnea_tau, "SIMD mimic rnea_jvp tau");
+        simd_mimic::expect_batched_near(rnea_jvp_dtau, e_rnea_dtau, "SIMD mimic rnea_jvp dtau");
+        simd_mimic::expect_batched_near(aba_jvp_a, e_aba_a, "SIMD mimic aba_jvp a");
+        simd_mimic::expect_batched_near(aba_jvp_da, e_aba_da, "SIMD mimic aba_jvp da");
+        simd_mimic::expect_batched_near(crba_mvp_Mx, e_mvp, "SIMD mimic crba_mvp Mx");
+        simd_mimic::expect_batched_near(crba_jvp_Mx, e_jvp, "SIMD mimic crba_jvp Mx");
+    }
+
     TestCases cases()
     {
         return {
@@ -162,6 +222,17 @@ namespace articulus_test::simd_jvp
             { "jvp_match_scalar<double, native>",
                 [] { test_jvp_match_scalar<double, articulus::simd::native_width_v<double>>(); } },
             { "jvp_match_scalar<double, 1>", [] { test_jvp_match_scalar<double, 1>(); } },
+            { "mimic<float, native>(1)",
+                [] { test_mimic_jvp<float, articulus::simd::native_width_v<float>>(1); } },
+            { "mimic<double, native>(1)",
+                [] { test_mimic_jvp<double, articulus::simd::native_width_v<double>>(1); } },
+            { "mimic<double, native>(2)",
+                [] { test_mimic_jvp<double, articulus::simd::native_width_v<double>>(2); } },
+            { "mimic<double, 1>(1)", [] { test_mimic_jvp<double, 1>(1); } },
+            { "mimic<float, native>(1, true)",
+                [] { test_mimic_jvp<float, articulus::simd::native_width_v<float>>(1, true); } },
+            { "mimic<double, native>(2, true)",
+                [] { test_mimic_jvp<double, articulus::simd::native_width_v<double>>(2, true); } },
         };
     }
 

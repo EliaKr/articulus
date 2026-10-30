@@ -2,24 +2,13 @@
 
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
-#include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/algorithm/crba_derivatives.hpp>
 #include <articulus/algorithm/crba_jvp.hpp>
 #include <articulus/algorithm/crba_mvp.hpp>
-#include <articulus/algorithm/crba_vjp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
-#include <articulus/algorithm/rnea_vjp.hpp>
 
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <cstdint>
-#include <cstdlib>
-#include <functional>
-#include <iostream>
-#include <random>
-#include <stdexcept>
+#include <cstddef>
 #include <string>
 #include <vector>
 

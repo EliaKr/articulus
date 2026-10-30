@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/cuda_mimic_batch.hpp"
 #include "../support/models.hpp"
 #include "../support/test_runner.hpp"
 using articulus_test::expect_near;
@@ -137,11 +138,72 @@ template <class T> void test_cuda_derivatives_match_scalar()
     }
 }
 
+// Mimic model: rnea_derivatives and aba_derivatives (with its primal acceleration), external forces
+// applied.
+template <class T> void test_cuda_mimic_derivatives(bool floating = false)
+{
+    articulus_test::cuda_mimic::MimicBatch<T> m(floating);
+    const int nv = m.model.nv();
+    constexpr int batch_size = articulus_test::cuda_mimic::MimicBatch<T>::batch_size;
+    const std::size_t nv2 = static_cast<std::size_t>(nv) * nv;
+    articulus::Workspace<T> workspace(m.model);
+    articulus::DerivativeWorkspace<T> derivatives(m.model);
+    std::vector<T> e_dq(nv2 * batch_size), e_dv(e_dq), e_ddq(e_dq), e_ddv(e_dq), e_ddtau(e_dq);
+    std::vector<T> e_acc(static_cast<std::size_t>(nv) * batch_size);
+    for (int environment = 0; environment < batch_size; ++environment) {
+        const auto& q = m.q[environment];
+        const auto& v = m.v[environment];
+        const auto& external = m.external_env[environment];
+        std::vector<T> dq(nv2), dv(nv2), ddq(nv2), ddv(nv2), ddtau(nv2),
+            acc(static_cast<std::size_t>(nv));
+        articulus::rnea_derivatives(m.model, workspace, derivatives, q.data(), v.data(),
+            m.a[environment].data(), external.data(), dq.data(), dv.data());
+        articulus::aba_derivatives(m.model, workspace, derivatives, q.data(), v.data(),
+            m.tau[environment].data(), external.data(), ddq.data(), ddv.data(), ddtau.data(),
+            acc.data());
+        m.scatter(e_dq, dq, environment);
+        m.scatter(e_dv, dv, environment);
+        m.scatter(e_ddq, ddq, environment);
+        m.scatter(e_ddv, ddv, environment);
+        m.scatter(e_ddtau, ddtau, environment);
+        m.scatter(e_acc, acc, environment);
+    }
+    std::vector<T> dq(e_dq.size()), dv(e_dv.size()), ddq(e_ddq.size()), ddv(e_ddv.size()),
+        ddtau(e_ddtau.size());
+    articulus::cuda::rnea_derivatives(m.device_model, m.batch);
+    m.sync();
+    m.batch.download_rnea_derivatives(dq, dv);
+    m.compare(dq, e_dq, "CUDA mimic dtau/dq differs from CPU");
+    m.compare(dv, e_dv, "CUDA mimic dtau/dv differs from CPU");
+
+    m.batch.upload_state(m.state);
+    articulus::cuda::aba_derivatives(m.device_model, m.batch);
+    m.sync();
+    m.batch.download_aba_derivatives(ddq, ddv, ddtau);
+    m.compare(ddtau, e_ddtau, "CUDA mimic da/dtau differs from CPU");
+    m.compare(ddq, e_ddq, "CUDA mimic da/dq differs from CPU");
+    m.compare(ddv, e_ddv, "CUDA mimic da/dv differs from CPU");
+    articulus::BatchState<T> acceleration_state(m.model, batch_size);
+    m.batch.download_accelerations(acceleration_state);
+    for (int dof = 0; dof < nv; ++dof) {
+        for (int environment = 0; environment < batch_size; ++environment) {
+            expect_near(acceleration_state.a_at(dof)[environment],
+                e_acc[static_cast<std::size_t>(dof) * batch_size + environment],
+                articulus_test::cuda_mimic::MimicBatch<T>::tolerance,
+                "CUDA mimic ABA-derivative acceleration differs from CPU");
+        }
+    }
+}
+
 articulus_test::TestCases cuda_derivatives_cases()
 {
     return {
         { "derivatives_match_scalar<float>", [] { test_cuda_derivatives_match_scalar<float>(); } },
         { "derivatives_match_scalar<double>",
             [] { test_cuda_derivatives_match_scalar<double>(); } },
+        { "mimic<float>", [] { test_cuda_mimic_derivatives<float>(); } },
+        { "mimic<double>", [] { test_cuda_mimic_derivatives<double>(); } },
+        { "mimic<float>(floating)", [] { test_cuda_mimic_derivatives<float>(true); } },
+        { "mimic<double>(floating)", [] { test_cuda_mimic_derivatives<double>(true); } },
     };
 }

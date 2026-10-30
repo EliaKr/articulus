@@ -11,6 +11,8 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/models.hpp"
+#include "../support/random_scalar_models.hpp"
 #include "../support/random_tree_model.hpp"
 #include "../support/test_runner.hpp"
 
@@ -279,11 +281,167 @@ namespace articulus_test::scalar_jacobian
 
     } // namespace
 
+    // J v equals the body and frame velocities, for the Local Jacobians of the floating body and
+    // of the `tool` frame.
+    void test_velocity_jacobian_consistency()
+    {
+        using T = double;
+        const articulus::Model<T> model = models::hinge_ball_free_chain_with_frames<T>();
+        const auto state = models::hinge_ball_free_state<T>();
+        const T* q = state.q.data();
+        const T* v = state.v.data();
+        const int free = 3;
+        const int tool = model.frame_index("tool");
+        articulus::Workspace<T> workspace(model);
+        std::vector<articulus::SpatialMotion<T>> body_velocities(model.num_bodies());
+        std::vector<articulus::SpatialMotion<T>> frame_velocities(model.num_frames());
+        articulus::forward_frame_velocities(model, workspace, q, v, body_velocities.data(),
+            frame_velocities.data(), articulus::ReferenceFrame::Local);
+        std::vector<T> local_body_jacobian(6 * model.nv());
+        std::vector<T> local_frame_jacobian(6 * model.nv());
+        articulus::body_jacobian(model, workspace, q, free, local_body_jacobian.data());
+        articulus::frame_jacobian(model, workspace, q, tool, local_frame_jacobian.data());
+        articulus::SpatialMotion<T> expected_body_velocity;
+        articulus::SpatialMotion<T> expected_frame_velocity;
+        for (int column = 0; column < model.nv(); ++column) {
+            expected_body_velocity.angular.x += local_body_jacobian[6 * column] * v[column];
+            expected_body_velocity.angular.y += local_body_jacobian[6 * column + 1] * v[column];
+            expected_body_velocity.angular.z += local_body_jacobian[6 * column + 2] * v[column];
+            expected_body_velocity.linear.x += local_body_jacobian[6 * column + 3] * v[column];
+            expected_body_velocity.linear.y += local_body_jacobian[6 * column + 4] * v[column];
+            expected_body_velocity.linear.z += local_body_jacobian[6 * column + 5] * v[column];
+            expected_frame_velocity.angular.x += local_frame_jacobian[6 * column] * v[column];
+            expected_frame_velocity.angular.y += local_frame_jacobian[6 * column + 1] * v[column];
+            expected_frame_velocity.angular.z += local_frame_jacobian[6 * column + 2] * v[column];
+            expected_frame_velocity.linear.x += local_frame_jacobian[6 * column + 3] * v[column];
+            expected_frame_velocity.linear.y += local_frame_jacobian[6 * column + 4] * v[column];
+            expected_frame_velocity.linear.z += local_frame_jacobian[6 * column + 5] * v[column];
+        }
+        expect_near((expected_body_velocity.angular - body_velocities[free].angular).norm(), 0.0,
+            1e-11, "body velocity/Jacobian consistency");
+        expect_near((expected_frame_velocity.linear - frame_velocities[tool].linear).norm(), 0.0,
+            1e-11, "frame velocity/Jacobian consistency");
+    }
+
+    // Local and LocalWorldAligned body and frame Jacobians of a random scalar chain against finite
+    // differences of FK.
+    void test_scalar_chain_jacobians_finite_difference()
+    {
+        using T = double;
+        articulus::Model<T> chain = make_scalar_chain();
+        std::vector<T> q(chain.nq());
+        std::vector<T> v(chain.nv());
+        std::vector<T> a(chain.nv());
+        Random random(0x5f28d3e1ULL);
+        for (int i = 0; i < chain.nq(); ++i) {
+            q[i] = random.uniform(-2.0, 2.0);
+            v[i] = random.uniform(-1.0, 1.0);
+            a[i] = random.uniform(-1.0, 1.0);
+        }
+
+        articulus::Workspace<T> workspace(chain);
+        articulus::forward_kinematics(chain, workspace, q.data());
+        articulus::update_frames(chain, workspace);
+        const int target_body = chain.num_bodies() - 1;
+        const int target_frame = chain.frame_index("tip");
+        std::array<T, 42> local_body_jacobian { };
+        std::array<T, 42> world_body_jacobian { };
+        std::array<T, 42> local_frame_jacobian { };
+        std::array<T, 42> world_frame_jacobian { };
+        articulus::body_jacobian(chain, workspace, q.data(), target_body,
+            local_body_jacobian.data(), articulus::ReferenceFrame::Local);
+        articulus::body_jacobian(chain, workspace, q.data(), target_body,
+            world_body_jacobian.data(), articulus::ReferenceFrame::LocalWorldAligned);
+        articulus::frame_jacobian(chain, workspace, q.data(), target_frame,
+            local_frame_jacobian.data(), articulus::ReferenceFrame::Local);
+        articulus::frame_jacobian(chain, workspace, q.data(), target_frame,
+            world_frame_jacobian.data(), articulus::ReferenceFrame::LocalWorldAligned);
+
+        const T epsilon = articulus::math::constants<T>::finite_difference_step;
+        for (int coordinate = 0; coordinate < chain.nq(); ++coordinate) {
+            std::vector<T> q_plus = q;
+            q_plus[coordinate] += epsilon;
+            articulus::Workspace<T> plus_workspace(chain);
+            articulus::forward_kinematics(chain, plus_workspace, q_plus.data());
+
+            const articulus::SE3<T>& body_pose = workspace.pose[target_body];
+            const articulus::SE3<T>& body_plus_pose = plus_workspace.pose[target_body];
+            const articulus::Twist6<T> body_local_delta
+                = (body_pose.inverse() * body_plus_pose).log();
+            const articulus::Vec3<T> body_world_angular
+                = (body_plus_pose.rotation * body_pose.rotation.inverse()).log();
+            const articulus::Vec3<T> body_world_linear
+                = body_plus_pose.translation - body_pose.translation;
+            expect_near(local_body_jacobian[6 * coordinate + 0],
+                body_local_delta.angular.x / epsilon, 4e-6, "local body Jacobian angular x");
+            expect_near(local_body_jacobian[6 * coordinate + 1],
+                body_local_delta.angular.y / epsilon, 4e-6, "local body Jacobian angular y");
+            expect_near(local_body_jacobian[6 * coordinate + 2],
+                body_local_delta.angular.z / epsilon, 4e-6, "local body Jacobian angular z");
+            expect_near(local_body_jacobian[6 * coordinate + 3],
+                body_local_delta.linear.x / epsilon, 4e-6, "local body Jacobian linear x");
+            expect_near(local_body_jacobian[6 * coordinate + 4],
+                body_local_delta.linear.y / epsilon, 4e-6, "local body Jacobian linear y");
+            expect_near(local_body_jacobian[6 * coordinate + 5],
+                body_local_delta.linear.z / epsilon, 4e-6, "local body Jacobian linear z");
+            expect_near(world_body_jacobian[6 * coordinate + 0], body_world_angular.x / epsilon,
+                4e-6, "world body Jacobian angular x");
+            expect_near(world_body_jacobian[6 * coordinate + 1], body_world_angular.y / epsilon,
+                4e-6, "world body Jacobian angular y");
+            expect_near(world_body_jacobian[6 * coordinate + 2], body_world_angular.z / epsilon,
+                4e-6, "world body Jacobian angular z");
+            expect_near(world_body_jacobian[6 * coordinate + 3], body_world_linear.x / epsilon,
+                4e-6, "world body Jacobian linear x");
+            expect_near(world_body_jacobian[6 * coordinate + 4], body_world_linear.y / epsilon,
+                4e-6, "world body Jacobian linear y");
+            expect_near(world_body_jacobian[6 * coordinate + 5], body_world_linear.z / epsilon,
+                4e-6, "world body Jacobian linear z");
+
+            const articulus::SE3<T>& frame_pose = workspace.frame_pose[target_frame];
+            const articulus::SE3<T>& frame_plus_pose
+                = plus_workspace.pose[chain.frames()[target_frame].parent_body]
+                * chain.frames()[target_frame].Xframe.to_pose();
+            const articulus::Twist6<T> frame_local_delta
+                = (frame_pose.inverse() * frame_plus_pose).log();
+            const articulus::Vec3<T> frame_world_angular
+                = (frame_plus_pose.rotation * frame_pose.rotation.inverse()).log();
+            const articulus::Vec3<T> frame_world_linear
+                = frame_plus_pose.translation - frame_pose.translation;
+            expect_near(local_frame_jacobian[6 * coordinate + 0],
+                frame_local_delta.angular.x / epsilon, 4e-6, "local frame Jacobian angular x");
+            expect_near(local_frame_jacobian[6 * coordinate + 1],
+                frame_local_delta.angular.y / epsilon, 4e-6, "local frame Jacobian angular y");
+            expect_near(local_frame_jacobian[6 * coordinate + 2],
+                frame_local_delta.angular.z / epsilon, 4e-6, "local frame Jacobian angular z");
+            expect_near(local_frame_jacobian[6 * coordinate + 3],
+                frame_local_delta.linear.x / epsilon, 4e-6, "local frame Jacobian linear x");
+            expect_near(local_frame_jacobian[6 * coordinate + 4],
+                frame_local_delta.linear.y / epsilon, 4e-6, "local frame Jacobian linear y");
+            expect_near(local_frame_jacobian[6 * coordinate + 5],
+                frame_local_delta.linear.z / epsilon, 4e-6, "local frame Jacobian linear z");
+            expect_near(world_frame_jacobian[6 * coordinate + 0], frame_world_angular.x / epsilon,
+                4e-6, "world frame Jacobian angular x");
+            expect_near(world_frame_jacobian[6 * coordinate + 1], frame_world_angular.y / epsilon,
+                4e-6, "world frame Jacobian angular y");
+            expect_near(world_frame_jacobian[6 * coordinate + 2], frame_world_angular.z / epsilon,
+                4e-6, "world frame Jacobian angular z");
+            expect_near(world_frame_jacobian[6 * coordinate + 3], frame_world_linear.x / epsilon,
+                4e-6, "world frame Jacobian linear x");
+            expect_near(world_frame_jacobian[6 * coordinate + 4], frame_world_linear.y / epsilon,
+                4e-6, "world frame Jacobian linear y");
+            expect_near(world_frame_jacobian[6 * coordinate + 5], frame_world_linear.z / epsilon,
+                4e-6, "world frame Jacobian linear z");
+        }
+    }
+
     TestCases cases()
     {
         return {
             { "frames_and_jacobians", [] { test_frames_and_jacobians(); } },
             { "time_derivatives", [] { test_time_derivatives(); } },
+            { "velocity_jacobian_consistency", [] { test_velocity_jacobian_consistency(); } },
+            { "scalar_chain_jacobians_finite_difference",
+                [] { test_scalar_chain_jacobians_finite_difference(); } },
         };
     }
 

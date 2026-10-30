@@ -11,6 +11,7 @@
 
 #include "../support/assertions.hpp"
 #include "../support/models.hpp"
+#include "../support/simd_mimic_model.hpp"
 #include "../support/test_runner.hpp"
 
 namespace articulus_test::simd_derivatives
@@ -135,6 +136,54 @@ namespace articulus_test::simd_derivatives
         }
     }
 
+    // Mimic model: rnea_derivatives and aba_derivatives (with its primal acceleration), external
+    // forces applied.
+    template <class T, int Width> void test_mimic_derivatives(int threads, bool floating = false)
+    {
+        const articulus::Model<T> model = simd_mimic::make_model<T>(floating);
+        const int batch_size = Width + 1;
+        const int nv = model.nv();
+        const std::size_t nv2 = static_cast<std::size_t>(nv) * nv;
+        const simd_mimic::Inputs<T> in = simd_mimic::make_inputs(model, batch_size);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, threads);
+        std::vector<T> dq_dense(nv2 * batch_size), dv_dense(dq_dense), ddq(dq_dense), ddv(dq_dense),
+            ddtau(dq_dense);
+        std::vector<T> acc(static_cast<std::size_t>(nv) * batch_size);
+        articulus::simd::rnea_derivatives(model, workspace, in.q.data(), in.v.data(), in.a.data(),
+            in.external.data(), dq_dense.data(), dv_dense.data());
+        articulus::simd::aba_derivatives(model, workspace, in.q.data(), in.v.data(), in.tau.data(),
+            in.external.data(), ddq.data(), ddv.data(), ddtau.data(), acc.data());
+
+        articulus::Workspace<T> scalar_workspace(model);
+        articulus::DerivativeWorkspace<T> scalar_derivatives(model);
+        std::vector<T> e_dq(dq_dense.size()), e_dv(e_dq), e_ddq(e_dq), e_ddv(e_dq), e_ddtau(e_dq),
+            e_acc(acc.size());
+        for (int environment = 0; environment < batch_size; ++environment) {
+            std::vector<T> dq(nv2), dv(nv2), dd_q(nv2), dd_v(nv2), dd_tau(nv2),
+                a(static_cast<std::size_t>(nv));
+            articulus::rnea_derivatives(model, scalar_workspace, scalar_derivatives,
+                in.q_env[environment].data(), in.v_env[environment].data(),
+                in.a_env[environment].data(), in.external_env[environment].data(), dq.data(),
+                dv.data());
+            articulus::aba_derivatives(model, scalar_workspace, scalar_derivatives,
+                in.q_env[environment].data(), in.v_env[environment].data(),
+                in.tau_env[environment].data(), in.external_env[environment].data(), dd_q.data(),
+                dd_v.data(), dd_tau.data(), a.data());
+            simd_mimic::scatter(e_dq, dq, batch_size, environment);
+            simd_mimic::scatter(e_dv, dv, batch_size, environment);
+            simd_mimic::scatter(e_ddq, dd_q, batch_size, environment);
+            simd_mimic::scatter(e_ddv, dd_v, batch_size, environment);
+            simd_mimic::scatter(e_ddtau, dd_tau, batch_size, environment);
+            simd_mimic::scatter(e_acc, a, batch_size, environment);
+        }
+        simd_mimic::expect_batched_near(acc, e_acc, "SIMD mimic ABA-derivative primal");
+        simd_mimic::expect_batched_near(dq_dense, e_dq, "SIMD mimic dtau/dq");
+        simd_mimic::expect_batched_near(dv_dense, e_dv, "SIMD mimic dtau/dv");
+        simd_mimic::expect_batched_near(ddq, e_ddq, "SIMD mimic da/dq");
+        simd_mimic::expect_batched_near(ddv, e_ddv, "SIMD mimic da/dv");
+        simd_mimic::expect_batched_near(ddtau, e_ddtau, "SIMD mimic da/dtau");
+    }
+
     TestCases cases()
     {
         return {
@@ -149,6 +198,26 @@ namespace articulus_test::simd_derivatives
                 } },
             { "derivatives_match_scalar<double, 1>",
                 [] { test_derivatives_match_scalar<double, 1>(); } },
+            { "mimic<float, native>(1)",
+                [] { test_mimic_derivatives<float, articulus::simd::native_width_v<float>>(1); } },
+            { "mimic<double, native>(1)",
+                [] {
+                    test_mimic_derivatives<double, articulus::simd::native_width_v<double>>(1);
+                } },
+            { "mimic<double, native>(2)",
+                [] {
+                    test_mimic_derivatives<double, articulus::simd::native_width_v<double>>(2);
+                } },
+            { "mimic<double, 1>(1)", [] { test_mimic_derivatives<double, 1>(1); } },
+            { "mimic<float, native>(1, true)",
+                [] {
+                    test_mimic_derivatives<float, articulus::simd::native_width_v<float>>(1, true);
+                } },
+            { "mimic<double, native>(2, true)",
+                [] {
+                    test_mimic_derivatives<double, articulus::simd::native_width_v<double>>(
+                        2, true);
+                } },
         };
     }
 

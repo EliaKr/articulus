@@ -44,10 +44,6 @@ namespace articulus_test::simd_vjp
 {
     TestCases cases();
 }
-namespace articulus_test::simd_mimic
-{
-    TestCases cases();
-}
 namespace articulus_test::simd_batch
 {
     TestCases cases();
@@ -83,7 +79,6 @@ int main(int argc, char** argv)
             { "derivatives", &articulus_test::simd_derivatives::cases },
             { "jvp", &articulus_test::simd_jvp::cases },
             { "vjp", &articulus_test::simd_vjp::cases },
-            { "mimic", &articulus_test::simd_mimic::cases },
             { "batch", &articulus_test::simd_batch::cases },
             { "allocation", &articulus_test::simd_allocations::cases },
             { "error", &articulus_test::simd_errors::cases },

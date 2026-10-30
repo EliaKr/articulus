@@ -1,3 +1,4 @@
+#include <articulus/algorithm/jacobian.hpp>
 #include <articulus/cuda.hpp>
 
 #include <articulus/algorithm/jacobian_time_derivative.hpp>
@@ -9,7 +10,9 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/cuda_ball_free_chain.hpp"
 #include "../support/cuda_batch_state.hpp"
+#include "../support/cuda_mimic_batch.hpp"
 #include "../support/random_tree_model.hpp"
 #include "../support/test_runner.hpp"
 using articulus_test::expect;
@@ -117,10 +120,133 @@ namespace
 
 } // namespace
 
+// Body and frame Jacobians in Local and LocalWorldAligned against the CPU, and the full Jacobian
+// cache of compute_jacobians against the per-target results.
+template <class T> void test_cuda_jacobians_match_cpu()
+{
+    articulus_test::CudaBallFreeChain<T> chain;
+    using Chain = articulus_test::CudaBallFreeChain<T>;
+    const auto& model = chain.model;
+    const int tool = chain.tool;
+    constexpr int batch_size = Chain::batch_size;
+    constexpr T jacobian_tolerance = Chain::jacobian_tolerance;
+    const std::size_t jacobian_size = static_cast<std::size_t>(6) * model.nv() * batch_size;
+    const auto device_jacobian = [&](auto compute, const char* label) {
+        compute();
+        articulus_test::synchronize_device(label);
+        std::vector<T> jacobian(jacobian_size);
+        chain.batch.download_jacobian(jacobian);
+        return jacobian;
+    };
+    const std::vector<T> device_frame_jacobian = device_jacobian(
+        [&] { articulus::cuda::frame_jacobian(chain.device_model, chain.batch, tool); },
+        "CUDA frame Jacobian");
+    const std::vector<T> device_world_frame_jacobian = device_jacobian(
+        [&] {
+            articulus::cuda::frame_jacobian(chain.device_model, chain.batch, tool,
+                articulus::ReferenceFrame::LocalWorldAligned);
+        },
+        "CUDA world frame Jacobian");
+    const std::vector<T> device_body_jacobian = device_jacobian(
+        [&] { articulus::cuda::body_jacobian(chain.device_model, chain.batch, 2); },
+        "CUDA body Jacobian");
+    const std::vector<T> device_world_body_jacobian = device_jacobian(
+        [&] {
+            articulus::cuda::body_jacobian(
+                chain.device_model, chain.batch, 2, articulus::ReferenceFrame::LocalWorldAligned);
+        },
+        "CUDA world body Jacobian");
+
+    articulus::cuda::compute_jacobians(chain.device_model, chain.batch);
+    articulus_test::synchronize_device("CUDA Jacobian cache");
+    expect(chain.batch.has_jacobians(), "CUDA Jacobian cache is not valid");
+    const std::vector<T> cached_body_jacobian = device_jacobian(
+        [&] { articulus::cuda::body_jacobian(chain.device_model, chain.batch, 2); },
+        "CUDA cached body Jacobian");
+    for (std::size_t index = 0; index < cached_body_jacobian.size(); ++index) {
+        expect_near(cached_body_jacobian[index], device_body_jacobian[index], jacobian_tolerance,
+            "CUDA cached body Jacobian differs from target computation");
+    }
+    const std::vector<T> cached_frame_jacobian = device_jacobian(
+        [&] { articulus::cuda::frame_jacobian(chain.device_model, chain.batch, tool); },
+        "CUDA cached frame Jacobian");
+    for (std::size_t index = 0; index < cached_frame_jacobian.size(); ++index) {
+        expect_near(cached_frame_jacobian[index], device_frame_jacobian[index], jacobian_tolerance,
+            "CUDA cached frame Jacobian differs from target computation");
+    }
+
+    articulus::Workspace<T> host_workspace(model);
+    for (int env = 0; env < batch_size; ++env) {
+        T q[11] { };
+        T v[9] { };
+        T a[9] { };
+        chain.inputs(env, q, v, a);
+        const auto expect_jacobian
+            = [&](const std::vector<T>& device, const T* expected, const char* message) {
+                  for (int column = 0; column < model.nv(); ++column) {
+                      for (int row = 0; row < 6; ++row) {
+                          expect_near(device[chain.jacobian_index(row, column, env)],
+                              expected[6 * column + row], jacobian_tolerance, message);
+                      }
+                  }
+              };
+        T expected_frame_jacobian[54] { };
+        articulus::frame_jacobian(model, host_workspace, q, tool, expected_frame_jacobian);
+        expect_jacobian(
+            device_frame_jacobian, expected_frame_jacobian, "CUDA frame Jacobian differs from CPU");
+        T expected_world_frame_jacobian[54] { };
+        articulus::frame_jacobian(model, host_workspace, q, tool, expected_world_frame_jacobian,
+            articulus::ReferenceFrame::LocalWorldAligned);
+        expect_jacobian(device_world_frame_jacobian, expected_world_frame_jacobian,
+            "CUDA world frame Jacobian differs from CPU");
+        T expected_body_jacobian[54] { };
+        articulus::body_jacobian(model, host_workspace, q, 2, expected_body_jacobian);
+        expect_jacobian(
+            device_body_jacobian, expected_body_jacobian, "CUDA body Jacobian differs from CPU");
+        T expected_world_body_jacobian[54] { };
+        articulus::body_jacobian(model, host_workspace, q, 2, expected_world_body_jacobian,
+            articulus::ReferenceFrame::LocalWorldAligned);
+        expect_jacobian(device_world_body_jacobian, expected_world_body_jacobian,
+            "CUDA world body Jacobian differs from CPU");
+    }
+}
+
+// Mimic model: The World Jacobian of the last body.
+template <class T> void test_cuda_mimic_jacobian(bool floating = false)
+{
+    articulus_test::cuda_mimic::MimicBatch<T> m(floating);
+    const int nv = m.model.nv();
+    const int jacobian_body = m.model.num_bodies() - 1;
+    articulus::Workspace<T> workspace(m.model);
+    std::vector<T> e_jacobian(
+        static_cast<std::size_t>(6) * nv * articulus_test::cuda_mimic::MimicBatch<T>::batch_size);
+    for (int environment = 0; environment < articulus_test::cuda_mimic::MimicBatch<T>::batch_size;
+        ++environment) {
+        std::vector<T> jacobian(static_cast<std::size_t>(6) * nv);
+        articulus::body_jacobian(m.model, workspace, m.q[environment].data(), jacobian_body,
+            jacobian.data(), articulus::ReferenceFrame::World);
+        m.scatter(e_jacobian, jacobian, environment);
+    }
+    articulus::cuda::body_jacobian(
+        m.device_model, m.batch, jacobian_body, articulus::ReferenceFrame::World);
+    m.sync();
+    std::vector<T> jacobian(e_jacobian.size());
+    m.batch.download_jacobian(jacobian);
+    m.compare(jacobian, e_jacobian, "CUDA mimic Jacobian differs from CPU");
+}
+
 // One case per random tree and precision: fixed/floating base, free/mimic-constrained.
 articulus_test::TestCases cuda_jacobian_cases()
 {
     articulus_test::TestCases cases;
+    cases.push_back({ "mimic<float>", [] { test_cuda_mimic_jacobian<float>(); } });
+    cases.push_back({ "mimic<double>", [] { test_cuda_mimic_jacobian<double>(); } });
+    cases.push_back({ "mimic<float>(floating)", [] { test_cuda_mimic_jacobian<float>(true); } });
+    cases.push_back({ "mimic<double>(floating)", [] { test_cuda_mimic_jacobian<double>(true); } });
+    cases.push_back(
+        { "jacobians_match_cpu<float>", [] { test_cuda_jacobians_match_cpu<float>(); } });
+    cases.push_back(
+        { "jacobians_match_cpu<double>", [] { test_cuda_jacobians_match_cpu<double>(); } });
     for (const bool floating : { false, true }) {
         for (unsigned seed = 1; seed <= 3; ++seed) {
             for (const bool constrained : { false, true }) {

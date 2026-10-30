@@ -9,7 +9,9 @@
 #include <stdexcept>
 
 #include "../support/assertions.hpp"
+#include "../support/models.hpp"
 #include "../support/principal_axis_model.hpp"
+#include "../support/random_scalar_models.hpp"
 #include "../support/test_runner.hpp"
 
 namespace articulus_test::scalar_kinematics
@@ -418,12 +420,124 @@ namespace articulus_test::scalar_kinematics
         check_axis_aligned_model_matches_tilted<float>(2e-3);
     }
 
+    // The body and frame velocity/acceleration outputs, in Local and LocalWorldAligned, against the
+    // motions the recursions leave in the workspace.
+    void test_motion_outputs_match_workspace()
+    {
+        using T = double;
+        const articulus::Model<T> model = models::hinge_ball_free_chain_with_frames<T>();
+        const auto state = models::hinge_ball_free_state<T>();
+        const T* q = state.q.data();
+        const T* v = state.v.data();
+        const T* a = state.a.data();
+        const int free = 3;
+        const int tool = model.frame_index("tool");
+        articulus::Workspace<T> workspace(model);
+        std::vector<articulus::SpatialMotion<T>> body_velocities(model.num_bodies());
+        std::vector<articulus::SpatialMotion<T>> frame_velocities(model.num_frames());
+        std::vector<articulus::SpatialMotion<T>> body_accelerations(model.num_bodies());
+        std::vector<articulus::SpatialMotion<T>> frame_accelerations(model.num_frames());
+        std::vector<articulus::SpatialMotion<T>> world_body_velocities(model.num_bodies());
+        std::vector<articulus::SpatialMotion<T>> world_frame_velocities(model.num_frames());
+        std::vector<articulus::SpatialMotion<T>> world_body_accelerations(model.num_bodies());
+        std::vector<articulus::SpatialMotion<T>> world_frame_accelerations(model.num_frames());
+
+        articulus::forward_frame_velocities(model, workspace, q, v, body_velocities.data(),
+            frame_velocities.data(), articulus::ReferenceFrame::Local);
+        articulus::forward_frame_accelerations(model, workspace, q, v, a, body_accelerations.data(),
+            frame_accelerations.data(), articulus::ReferenceFrame::Local);
+        articulus::forward_frame_velocities(model, workspace, q, v, world_body_velocities.data(),
+            world_frame_velocities.data(), articulus::ReferenceFrame::LocalWorldAligned);
+        articulus::forward_frame_accelerations(model, workspace, q, v, a,
+            world_body_accelerations.data(), world_frame_accelerations.data(),
+            articulus::ReferenceFrame::LocalWorldAligned);
+        expect_near(workspace.v[0].angular.norm(), 0.0, 1e-12, "root velocity");
+        expect_near(workspace.a[0].angular.norm(), 0.0, 1e-12, "root acceleration");
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            expect_near((body_velocities[body].angular - workspace.v[body].angular).norm(), 0.0,
+                1e-12, "body velocity output");
+            expect_near((body_accelerations[body].linear - workspace.a[body].linear).norm(), 0.0,
+                1e-12, "body acceleration output");
+        }
+        expect_near((frame_velocities[tool].linear - workspace.frame_v[tool].linear).norm(), 0.0,
+            1e-12, "frame velocity output");
+        expect_near((frame_accelerations[tool].angular - workspace.frame_a[tool].angular).norm(),
+            0.0, 1e-12, "frame acceleration output");
+        expect_near((world_body_velocities[free].angular
+                        - workspace.pose[free].rotation.act(workspace.v[free].angular))
+                        .norm(),
+            0.0, 1e-12, "world body velocity output");
+        const auto tool_rotation
+            = workspace.pose[free].rotation * model.frames()[tool].Xframe.to_pose().rotation;
+        expect_near((world_frame_velocities[tool].linear
+                        - tool_rotation.act(workspace.frame_v[tool].linear))
+                        .norm(),
+            0.0, 1e-12, "world frame velocity output");
+        expect_near((world_body_accelerations[free].linear
+                        - workspace.pose[free].rotation.act(workspace.a[free].linear))
+                        .norm(),
+            0.0, 1e-12, "world body acceleration output");
+        expect_near((world_frame_accelerations[tool].angular
+                        - tool_rotation.act(workspace.frame_a[tool].angular))
+                        .norm(),
+            0.0, 1e-12, "world frame acceleration output");
+    }
+
+    // On a random scalar chain: FK and frame outputs match the workspace, and combined FK matches
+    // the split path.
+    void test_scalar_chain_kinematics_outputs()
+    {
+        using T = double;
+        articulus::Model<T> chain = make_scalar_chain();
+        expect(chain.num_bodies() == 8 && chain.num_frames() == 2, "random chain dimensions");
+        expect(chain.nq() == 7 && chain.nv() == 7, "random chain state dimensions");
+        std::vector<T> q(chain.nq());
+        std::vector<T> v(chain.nv());
+        std::vector<T> a(chain.nv());
+        Random random(0x5f28d3e1ULL);
+        for (int i = 0; i < chain.nq(); ++i) {
+            q[i] = random.uniform(-2.0, 2.0);
+            v[i] = random.uniform(-1.0, 1.0);
+            a[i] = random.uniform(-1.0, 1.0);
+        }
+
+        articulus::Workspace<T> workspace(chain);
+        std::vector<articulus::SE3<T>> body_output(chain.num_bodies());
+        std::vector<articulus::SE3<T>> frame_output(chain.num_frames());
+        articulus::forward_kinematics(chain, workspace, q.data(), body_output.data());
+        for (int body = 0; body < chain.num_bodies(); ++body) {
+            expect_pose_near(
+                body_output[body], workspace.pose[body], 1e-13, "FK output/workspace mismatch");
+        }
+        articulus::update_frames(chain, workspace, frame_output.data());
+        for (int frame_index = 0; frame_index < chain.num_frames(); ++frame_index) {
+            const auto& descriptor = chain.frames()[frame_index];
+            expect_pose_near(frame_output[frame_index],
+                workspace.pose[descriptor.parent_body] * descriptor.Xframe.to_pose(), 1e-13,
+                "frame update mismatch");
+        }
+        std::vector<articulus::SE3<T>> combined_bodies(chain.num_bodies());
+        std::vector<articulus::SE3<T>> combined_frames(chain.num_frames());
+        articulus::forward_frame_kinematics(
+            chain, workspace, q.data(), combined_bodies.data(), combined_frames.data());
+        for (int body = 0; body < chain.num_bodies(); ++body) {
+            expect_pose_near(
+                combined_bodies[body], body_output[body], 1e-13, "combined FK body mismatch");
+        }
+        for (int frame_index = 0; frame_index < chain.num_frames(); ++frame_index) {
+            expect_pose_near(combined_frames[frame_index], frame_output[frame_index], 1e-13,
+                "combined FK frame mismatch");
+        }
+    }
+
     TestCases cases()
     {
         return {
             { "frames_and_kinematics", [] { test_frames_and_kinematics(); } },
             { "world_reference_frame", [] { test_world_reference_frame(); } },
             { "axis_specialization", [] { test_axis_specialization(); } },
+            { "motion_outputs_match_workspace", [] { test_motion_outputs_match_workspace(); } },
+            { "scalar_chain_kinematics_outputs", [] { test_scalar_chain_kinematics_outputs(); } },
         };
     }
 

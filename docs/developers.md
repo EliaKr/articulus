@@ -305,8 +305,9 @@ Rules for algorithm authors:
   (`Model::independent_copy`, `tree_coordinate_map`) and project with $G$.
 - **Extending.** A new algorithm needs a mimic story: fuse it into the
   recursion, or run on the tree model and project. Add a parity test against
-  `independent_copy` (see `tests/core/mimic_tests.cpp`, and the SIMD/CUDA
-  counterparts).
+  `independent_copy` (see `tests/core/mimic_tests.cpp`), and a `mimic<...>` case
+  in the algorithm's SIMD/CUDA family on the shared mimic model
+  (`tests/support/simd_mimic_model.hpp`, `tests/support/cuda_mimic_batch.hpp`).
 
 Full derivations, backend table, and cost measurements are in the Articulus
 Guide (developer guide, "Mimic joints") and `docs/core.md`.

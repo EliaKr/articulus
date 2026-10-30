@@ -11,6 +11,8 @@
 
 #include "../support/assertions.hpp"
 #include "../support/batched_external_forces.hpp"
+#include "../support/cuda_ball_free_chain.hpp"
+#include "../support/cuda_mimic_batch.hpp"
 #include "../support/test_runner.hpp"
 using articulus_test::expect_near;
 
@@ -80,10 +82,84 @@ template <class T> void test_cuda_rnea_external_forces()
     }
 }
 
+// RNEA with external forces on the ball/free chain against the CPU, and the same RNEA under an
+// explicit launch configuration against the automatic one.
+template <class T> void test_cuda_rnea_matches_cpu()
+{
+    articulus_test::CudaBallFreeChain<T> chain;
+    using Chain = articulus_test::CudaBallFreeChain<T>;
+    const auto& model = chain.model;
+    constexpr int batch_size = Chain::batch_size;
+    chain.batch.upload_external_forces(chain.external_forces);
+    articulus::cuda::rnea(chain.device_model, chain.batch);
+    articulus_test::synchronize_device("CUDA RNEA");
+    chain.batch.download_tau(chain.state);
+    const std::vector<T> automatic_tau = chain.state.tau;
+
+    chain.batch.set_launch_config({ 64 });
+    articulus::cuda::rnea(chain.device_model, chain.batch);
+    articulus_test::synchronize_device("CUDA RNEA with an explicit launch configuration");
+    chain.batch.download_tau(chain.state);
+    for (std::size_t index = 0; index < chain.state.tau.size(); ++index) {
+        expect_near(chain.state.tau[index], automatic_tau[index], Chain::rnea_tolerance,
+            "CUDA launch configurations produce different RNEA results");
+    }
+
+    articulus::Workspace<T> host_workspace(model);
+    for (int env = 0; env < batch_size; ++env) {
+        T q[11] { };
+        T v[9] { };
+        T a[9] { };
+        chain.inputs(env, q, v, a);
+        articulus::SpatialForce<T> external_force_at_body[3] { };
+        chain.forces(env, external_force_at_body);
+        T expected[9] { };
+        articulus::rnea(model, host_workspace, q, v, a, external_force_at_body, expected);
+        for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
+            expect_near(chain.state.tau_at(coordinate)[env], expected[coordinate],
+                Chain::rnea_tolerance, "CUDA RNEA differs from CPU");
+        }
+    }
+}
+
+// Mimic model: RNEA with an external force on the last body.
+template <class T> void test_cuda_mimic_rnea(bool floating = false)
+{
+    articulus_test::cuda_mimic::MimicBatch<T> m(floating);
+    const int nv = m.model.nv();
+    constexpr int batch_size = articulus_test::cuda_mimic::MimicBatch<T>::batch_size;
+    articulus::Workspace<T> workspace(m.model);
+    std::vector<T> e_rnea(static_cast<std::size_t>(nv) * batch_size);
+    for (int environment = 0; environment < batch_size; ++environment) {
+        std::vector<T> rnea(static_cast<std::size_t>(nv));
+        articulus::rnea(m.model, workspace, m.q[environment].data(), m.v[environment].data(),
+            m.a[environment].data(), m.external_env[environment].data(), rnea.data());
+        m.scatter(e_rnea, rnea, environment);
+    }
+    articulus::cuda::rnea(m.device_model, m.batch);
+    m.sync();
+    articulus::BatchState<T> tau_state(m.model, batch_size);
+    m.batch.download_tau(tau_state);
+    for (int dof = 0; dof < nv; ++dof) {
+        for (int environment = 0; environment < batch_size; ++environment) {
+            expect_near(tau_state.tau_at(dof)[environment],
+                e_rnea[static_cast<std::size_t>(dof) * batch_size + environment],
+                articulus_test::cuda_mimic::MimicBatch<T>::tolerance,
+                "CUDA mimic RNEA differs from CPU");
+        }
+    }
+}
+
 articulus_test::TestCases cuda_rnea_cases()
 {
     return {
         { "rnea_external_forces<float>", [] { test_cuda_rnea_external_forces<float>(); } },
         { "rnea_external_forces<double>", [] { test_cuda_rnea_external_forces<double>(); } },
+        { "rnea_matches_cpu<float>", [] { test_cuda_rnea_matches_cpu<float>(); } },
+        { "rnea_matches_cpu<double>", [] { test_cuda_rnea_matches_cpu<double>(); } },
+        { "mimic<float>", [] { test_cuda_mimic_rnea<float>(); } },
+        { "mimic<double>", [] { test_cuda_mimic_rnea<double>(); } },
+        { "mimic<float>(floating)", [] { test_cuda_mimic_rnea<float>(true); } },
+        { "mimic<double>(floating)", [] { test_cuda_mimic_rnea<double>(true); } },
     };
 }

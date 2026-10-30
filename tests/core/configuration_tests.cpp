@@ -9,53 +9,23 @@
 #include <stdexcept>
 
 #include "../support/assertions.hpp"
+#include "../support/models.hpp"
 #include "../support/test_runner.hpp"
 
 namespace articulus_test::scalar_configuration
 {
 
-    void test_configuration_algorithms()
+    // neutral() and zero() (free functions and Model members), including the neutral value of
+    // one-sided position limits.
+    void test_neutral_and_zero()
     {
         using T = double;
-        articulus::Model<T> model;
-        model.add_root();
-
-        articulus::JointInfo<T> bounded_revolute;
-        bounded_revolute.limits.has_position_limits = true;
-        bounded_revolute.limits.position_lower = -0.5;
-        bounded_revolute.limits.position_upper = 0.75;
-        int parent = 0;
-        const int revolute = model.add_body("revolute", parent,
-            articulus::JointModel<T>::revolute({ 0.0, 0.0, 1.0 }), articulus::SE3<T>::identity(),
-            articulus::SpatialInertia<T> { }, bounded_revolute);
-        parent = revolute;
-        const int prismatic = model.add_body("prismatic", parent,
-            articulus::JointModel<T>::prismatic({ 1.0, 0.0, 0.0 }), articulus::SE3<T>::identity());
-        parent = prismatic;
-        const int continuous = model.add_body("continuous", parent,
-            articulus::JointModel<T>::continuous_rotation({ 0.0, 1.0, 0.0 }),
-            articulus::SE3<T>::identity());
-        parent = continuous;
-        const int so2 = model.add_body(
-            "so2", parent, articulus::JointModel<T>::so2(), articulus::SE3<T>::identity());
-        parent = so2;
-        const int so3 = model.add_body(
-            "so3", parent, articulus::JointModel<T>::so3(), articulus::SE3<T>::identity());
-        parent = so3;
-        const int se2 = model.add_body(
-            "se2", parent, articulus::JointModel<T>::se2(), articulus::SE3<T>::identity());
-        parent = se2;
-        const int se3 = model.add_body(
-            "se3", parent, articulus::JointModel<T>::se3(), articulus::SE3<T>::identity());
-        (void)se3;
-
-        std::mt19937_64 generator(0x5a17c9e3ULL);
+        // One body per joint family: revolute (bounded to [-0.5, 0.75]), prismatic, continuous,
+        // SO(2), SO(3), SE(2), SE(3).
+        const articulus::Model<T> model = models::joint_family_chain<T>();
+        const int revolute = 1;
+        const int so3 = 5;
         std::vector<T> q(model.nq());
-        std::vector<T> next(model.nq());
-        std::vector<T> midpoint(model.nq());
-        std::vector<T> delta(model.nv());
-        std::vector<T> half_delta(model.nv());
-        std::vector<T> v(model.nv());
 
         articulus::neutral(model, q.data());
         expect(
@@ -104,7 +74,26 @@ namespace articulus_test::scalar_configuration
         check_one_sided_neutral(-0.4, false, -0.4, "one-sided upper neutral endpoint");
         check_one_sided_neutral(-0.4, true, 0.0, "one-sided lower neutral zero");
         check_one_sided_neutral(0.4, false, 0.0, "one-sided upper neutral zero");
+    }
 
+    // Random configurations are valid, respect scalar limits and principal angles, and
+    // integrate/difference/distance/interpolate round-trip on them.
+    void test_random_round_trips()
+    {
+        using T = double;
+        // One body per joint family: revolute (bounded to [-0.5, 0.75]), prismatic, continuous,
+        // SO(2), SO(3), SE(2), SE(3).
+        const articulus::Model<T> model = models::joint_family_chain<T>();
+        const int revolute = 1;
+        const int continuous = 3;
+        const int so2 = 4;
+        std::mt19937_64 generator(0x5a17c9e3ULL);
+        std::vector<T> q(model.nq());
+        std::vector<T> next(model.nq());
+        std::vector<T> midpoint(model.nq());
+        std::vector<T> delta(model.nv());
+        std::vector<T> half_delta(model.nv());
+        std::vector<T> v(model.nv());
         for (int iteration = 0; iteration < 128; ++iteration) {
             articulus::random_configuration(model, generator, q.data(), 2.0);
             expect(articulus::is_configuration_valid(model, q.data()),
@@ -144,7 +133,18 @@ namespace articulus_test::scalar_configuration
             expect_near(articulus::distance(model, q.data(), q.data()), 0.0, 1e-14,
                 "configuration self-distance");
         }
+    }
 
+    // A zero quaternion is not a valid configuration, a non-positive unbounded sampling range is
+    // rejected, and an empty model accepts null buffers.
+    void test_invalid_and_empty()
+    {
+        using T = double;
+        const articulus::Model<T> model = models::joint_family_chain<T>();
+        const int so3 = 5;
+        std::mt19937_64 generator(0x5a17c9e3ULL);
+        std::vector<T> q(model.nq());
+        articulus::neutral(model, q.data());
         const int so3_q = model.q_index()[so3];
         q[so3_q] = 0.0;
         q[so3_q + 1] = 0.0;
@@ -170,7 +170,9 @@ namespace articulus_test::scalar_configuration
     TestCases cases()
     {
         return {
-            { "configuration_algorithms", [] { test_configuration_algorithms(); } },
+            { "neutral_and_zero", [] { test_neutral_and_zero(); } },
+            { "random_round_trips", [] { test_random_round_trips(); } },
+            { "invalid_and_empty", [] { test_invalid_and_empty(); } },
         };
     }
 

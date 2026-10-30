@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/cuda_mimic_batch.hpp"
 #include "../support/models.hpp"
 #include "../support/test_runner.hpp"
 using articulus_test::expect_near;
@@ -87,10 +88,40 @@ template <class T> void test_cuda_crba_matches_scalar()
     }
 }
 
+// Mimic model: The mass matrix and its inverse.
+template <class T> void test_cuda_mimic_crba(bool floating = false)
+{
+    articulus_test::cuda_mimic::MimicBatch<T> m(floating);
+    const std::size_t nv2 = static_cast<std::size_t>(m.model.nv()) * m.model.nv();
+    articulus::Workspace<T> workspace(m.model);
+    std::vector<T> e_M(nv2 * articulus_test::cuda_mimic::MimicBatch<T>::batch_size), e_minv(e_M);
+    for (int environment = 0; environment < articulus_test::cuda_mimic::MimicBatch<T>::batch_size;
+        ++environment) {
+        std::vector<T> M(nv2), minv(nv2);
+        articulus::crba(m.model, workspace, m.q[environment].data(), M.data());
+        articulus::crba_derivatives(m.model, workspace, m.q[environment].data(), minv.data());
+        m.scatter(e_M, M, environment);
+        m.scatter(e_minv, minv, environment);
+    }
+    std::vector<T> M(e_M.size()), minv(e_minv.size());
+    articulus::cuda::crba(m.device_model, m.batch);
+    m.sync();
+    m.batch.download_mass_matrix(M);
+    m.compare(M, e_M, "CUDA mimic CRBA differs from CPU");
+    articulus::cuda::crba_derivatives(m.device_model, m.batch);
+    m.sync();
+    m.batch.download_crba_derivatives(minv);
+    m.compare(minv, e_minv, "CUDA mimic Minv differs from CPU");
+}
+
 articulus_test::TestCases cuda_crba_cases()
 {
     return {
         { "crba_matches_scalar<float>", [] { test_cuda_crba_matches_scalar<float>(); } },
         { "crba_matches_scalar<double>", [] { test_cuda_crba_matches_scalar<double>(); } },
+        { "mimic<float>", [] { test_cuda_mimic_crba<float>(); } },
+        { "mimic<double>", [] { test_cuda_mimic_crba<double>(); } },
+        { "mimic<float>(floating)", [] { test_cuda_mimic_crba<float>(true); } },
+        { "mimic<double>(floating)", [] { test_cuda_mimic_crba<double>(true); } },
     };
 }

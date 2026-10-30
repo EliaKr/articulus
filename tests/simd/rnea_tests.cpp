@@ -14,6 +14,7 @@
 #include "../support/assertions.hpp"
 #include "../support/batched_external_forces.hpp"
 #include "../support/models.hpp"
+#include "../support/simd_mimic_model.hpp"
 #include "../support/test_runner.hpp"
 
 namespace articulus_test::simd_rnea
@@ -132,6 +133,30 @@ namespace articulus_test::simd_rnea
         }
     }
 
+    // Mimic model: RNEA with an external force on the last body.
+    template <class T, int Width> void test_mimic_rnea(int threads, bool floating = false)
+    {
+        const articulus::Model<T> model = simd_mimic::make_model<T>(floating);
+        const int batch_size = Width + 1;
+        const int nv = model.nv();
+        const simd_mimic::Inputs<T> in = simd_mimic::make_inputs(model, batch_size);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, threads);
+        std::vector<T> rnea(static_cast<std::size_t>(nv) * batch_size);
+        articulus::simd::rnea(model, workspace, in.q.data(), in.v.data(), in.a.data(),
+            in.external.data(), rnea.data());
+
+        articulus::Workspace<T> scalar_workspace(model);
+        std::vector<T> expected(rnea.size());
+        for (int environment = 0; environment < batch_size; ++environment) {
+            std::vector<T> lane(static_cast<std::size_t>(nv));
+            articulus::rnea(model, scalar_workspace, in.q_env[environment].data(),
+                in.v_env[environment].data(), in.a_env[environment].data(),
+                in.external_env[environment].data(), lane.data());
+            simd_mimic::scatter(expected, lane, batch_size, environment);
+        }
+        simd_mimic::expect_batched_near(rnea, expected, "SIMD mimic RNEA");
+    }
+
     TestCases cases()
     {
         return {
@@ -147,6 +172,17 @@ namespace articulus_test::simd_rnea
                     test_dynamics_batch<double, articulus::simd::native_width_v<double>>(
                         models::dynamics_chain<double>());
                 } },
+            { "mimic<float, native>(1)",
+                [] { test_mimic_rnea<float, articulus::simd::native_width_v<float>>(1); } },
+            { "mimic<double, native>(1)",
+                [] { test_mimic_rnea<double, articulus::simd::native_width_v<double>>(1); } },
+            { "mimic<double, native>(2)",
+                [] { test_mimic_rnea<double, articulus::simd::native_width_v<double>>(2); } },
+            { "mimic<double, 1>(1)", [] { test_mimic_rnea<double, 1>(1); } },
+            { "mimic<float, native>(1, true)",
+                [] { test_mimic_rnea<float, articulus::simd::native_width_v<float>>(1, true); } },
+            { "mimic<double, native>(2, true)",
+                [] { test_mimic_rnea<double, articulus::simd::native_width_v<double>>(2, true); } },
         };
     }
 

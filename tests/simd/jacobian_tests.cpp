@@ -10,6 +10,7 @@
 #include "../support/assertions.hpp"
 #include "../support/random_tree_model.hpp"
 #include "../support/simd_batch_state.hpp"
+#include "../support/simd_mimic_model.hpp"
 #include "../support/test_runner.hpp"
 
 namespace articulus_test::simd_jacobian
@@ -335,6 +336,30 @@ namespace articulus_test::simd_jacobian
         }
     }
 
+    // Mimic model: The World Jacobian of the last body.
+    template <class T, int Width> void test_mimic_jacobian(int threads, bool floating = false)
+    {
+        const articulus::Model<T> model = simd_mimic::make_model<T>(floating);
+        const int batch_size = Width + 1;
+        const int nv = model.nv();
+        const int jacobian_body = model.num_bodies() - 1;
+        const simd_mimic::Inputs<T> in = simd_mimic::make_inputs(model, batch_size);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, threads);
+        std::vector<T> jacobian(static_cast<std::size_t>(6) * nv * batch_size);
+        articulus::simd::body_jacobian(model, workspace, in.q.data(), jacobian_body,
+            jacobian.data(), articulus::ReferenceFrame::World);
+
+        articulus::Workspace<T> scalar_workspace(model);
+        std::vector<T> expected(jacobian.size());
+        for (int environment = 0; environment < batch_size; ++environment) {
+            std::vector<T> lane(static_cast<std::size_t>(6) * nv);
+            articulus::body_jacobian(model, scalar_workspace, in.q_env[environment].data(),
+                jacobian_body, lane.data(), articulus::ReferenceFrame::World);
+            simd_mimic::scatter(expected, lane, batch_size, environment);
+        }
+        simd_mimic::expect_batched_near(jacobian, expected, "SIMD mimic Jacobian");
+    }
+
     TestCases cases()
     {
         return {
@@ -371,6 +396,21 @@ namespace articulus_test::simd_jacobian
                 [] {
                     test_batch_view<double, articulus::simd::native_width_v<double>>(
                         make_model<double>());
+                } },
+            { "mimic<float, native>(1)",
+                [] { test_mimic_jacobian<float, articulus::simd::native_width_v<float>>(1); } },
+            { "mimic<double, native>(1)",
+                [] { test_mimic_jacobian<double, articulus::simd::native_width_v<double>>(1); } },
+            { "mimic<double, native>(2)",
+                [] { test_mimic_jacobian<double, articulus::simd::native_width_v<double>>(2); } },
+            { "mimic<double, 1>(1)", [] { test_mimic_jacobian<double, 1>(1); } },
+            { "mimic<float, native>(1, true)",
+                [] {
+                    test_mimic_jacobian<float, articulus::simd::native_width_v<float>>(1, true);
+                } },
+            { "mimic<double, native>(2, true)",
+                [] {
+                    test_mimic_jacobian<double, articulus::simd::native_width_v<double>>(2, true);
                 } },
         };
     }

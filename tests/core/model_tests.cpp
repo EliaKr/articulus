@@ -450,7 +450,9 @@ namespace articulus_test::scalar_model
         }
     }
 
-    void test_model_algorithms_and_edges()
+    // Empty-model algorithms, model construction errors, body/frame lookup, and FK through a fixed
+    // body.
+    void test_construction_and_lookup()
     {
         using T = double;
         articulus::Model<T> empty;
@@ -497,188 +499,13 @@ namespace articulus_test::scalar_model
         articulus::forward_kinematics(model, fixed_workspace, fixed_q);
         expect_vec_near(
             fixed_workspace.pose[1].translation, { 1.0, 2.0, 3.0 }, 1e-13, "fixed body FK");
+    }
 
-        articulus::Model<T> chain = make_scalar_chain();
-        expect(chain.num_bodies() == 8 && chain.num_frames() == 2, "random chain dimensions");
-        expect(chain.nq() == 7 && chain.nv() == 7, "random chain state dimensions");
-        std::vector<T> q(chain.nq());
-        std::vector<T> v(chain.nv());
-        std::vector<T> a(chain.nv());
-        Random random(0x5f28d3e1ULL);
-        for (int i = 0; i < chain.nq(); ++i) {
-            q[i] = random.uniform(-2.0, 2.0);
-            v[i] = random.uniform(-1.0, 1.0);
-            a[i] = random.uniform(-1.0, 1.0);
-        }
-
-        articulus::Workspace<T> workspace(chain);
-        std::vector<articulus::SE3<T>> body_output(chain.num_bodies());
-        std::vector<articulus::SE3<T>> frame_output(chain.num_frames());
-        articulus::forward_kinematics(chain, workspace, q.data(), body_output.data());
-        for (int body = 0; body < chain.num_bodies(); ++body) {
-            expect_pose_near(
-                body_output[body], workspace.pose[body], 1e-13, "FK output/workspace mismatch");
-        }
-        articulus::update_frames(chain, workspace, frame_output.data());
-        for (int frame_index = 0; frame_index < chain.num_frames(); ++frame_index) {
-            const auto& descriptor = chain.frames()[frame_index];
-            expect_pose_near(frame_output[frame_index],
-                workspace.pose[descriptor.parent_body] * descriptor.Xframe.to_pose(), 1e-13,
-                "frame update mismatch");
-        }
-        std::vector<articulus::SE3<T>> combined_bodies(chain.num_bodies());
-        std::vector<articulus::SE3<T>> combined_frames(chain.num_frames());
-        articulus::forward_frame_kinematics(
-            chain, workspace, q.data(), combined_bodies.data(), combined_frames.data());
-        for (int body = 0; body < chain.num_bodies(); ++body) {
-            expect_pose_near(
-                combined_bodies[body], body_output[body], 1e-13, "combined FK body mismatch");
-        }
-        for (int frame_index = 0; frame_index < chain.num_frames(); ++frame_index) {
-            expect_pose_near(combined_frames[frame_index], frame_output[frame_index], 1e-13,
-                "combined FK frame mismatch");
-        }
-
-        const int target_body = chain.num_bodies() - 1;
-        const int target_frame = chain.frame_index("tip");
-        std::array<T, 42> local_body_jacobian { };
-        std::array<T, 42> world_body_jacobian { };
-        std::array<T, 42> local_frame_jacobian { };
-        std::array<T, 42> world_frame_jacobian { };
-        articulus::body_jacobian(chain, workspace, q.data(), target_body,
-            local_body_jacobian.data(), articulus::ReferenceFrame::Local);
-        articulus::body_jacobian(chain, workspace, q.data(), target_body,
-            world_body_jacobian.data(), articulus::ReferenceFrame::LocalWorldAligned);
-        articulus::frame_jacobian(chain, workspace, q.data(), target_frame,
-            local_frame_jacobian.data(), articulus::ReferenceFrame::Local);
-        articulus::frame_jacobian(chain, workspace, q.data(), target_frame,
-            world_frame_jacobian.data(), articulus::ReferenceFrame::LocalWorldAligned);
-
-        const T epsilon = articulus::math::constants<T>::finite_difference_step;
-        for (int coordinate = 0; coordinate < chain.nq(); ++coordinate) {
-            std::vector<T> q_plus = q;
-            q_plus[coordinate] += epsilon;
-            articulus::Workspace<T> plus_workspace(chain);
-            articulus::forward_kinematics(chain, plus_workspace, q_plus.data());
-
-            const articulus::SE3<T>& body_pose = workspace.pose[target_body];
-            const articulus::SE3<T>& body_plus_pose = plus_workspace.pose[target_body];
-            const articulus::Twist6<T> body_local_delta
-                = (body_pose.inverse() * body_plus_pose).log();
-            const articulus::Vec3<T> body_world_angular
-                = (body_plus_pose.rotation * body_pose.rotation.inverse()).log();
-            const articulus::Vec3<T> body_world_linear
-                = body_plus_pose.translation - body_pose.translation;
-            expect_near(local_body_jacobian[6 * coordinate + 0],
-                body_local_delta.angular.x / epsilon, 4e-6, "local body Jacobian angular x");
-            expect_near(local_body_jacobian[6 * coordinate + 1],
-                body_local_delta.angular.y / epsilon, 4e-6, "local body Jacobian angular y");
-            expect_near(local_body_jacobian[6 * coordinate + 2],
-                body_local_delta.angular.z / epsilon, 4e-6, "local body Jacobian angular z");
-            expect_near(local_body_jacobian[6 * coordinate + 3],
-                body_local_delta.linear.x / epsilon, 4e-6, "local body Jacobian linear x");
-            expect_near(local_body_jacobian[6 * coordinate + 4],
-                body_local_delta.linear.y / epsilon, 4e-6, "local body Jacobian linear y");
-            expect_near(local_body_jacobian[6 * coordinate + 5],
-                body_local_delta.linear.z / epsilon, 4e-6, "local body Jacobian linear z");
-            expect_near(world_body_jacobian[6 * coordinate + 0], body_world_angular.x / epsilon,
-                4e-6, "world body Jacobian angular x");
-            expect_near(world_body_jacobian[6 * coordinate + 1], body_world_angular.y / epsilon,
-                4e-6, "world body Jacobian angular y");
-            expect_near(world_body_jacobian[6 * coordinate + 2], body_world_angular.z / epsilon,
-                4e-6, "world body Jacobian angular z");
-            expect_near(world_body_jacobian[6 * coordinate + 3], body_world_linear.x / epsilon,
-                4e-6, "world body Jacobian linear x");
-            expect_near(world_body_jacobian[6 * coordinate + 4], body_world_linear.y / epsilon,
-                4e-6, "world body Jacobian linear y");
-            expect_near(world_body_jacobian[6 * coordinate + 5], body_world_linear.z / epsilon,
-                4e-6, "world body Jacobian linear z");
-
-            const articulus::SE3<T>& frame_pose = workspace.frame_pose[target_frame];
-            const articulus::SE3<T>& frame_plus_pose
-                = plus_workspace.pose[chain.frames()[target_frame].parent_body]
-                * chain.frames()[target_frame].Xframe.to_pose();
-            const articulus::Twist6<T> frame_local_delta
-                = (frame_pose.inverse() * frame_plus_pose).log();
-            const articulus::Vec3<T> frame_world_angular
-                = (frame_plus_pose.rotation * frame_pose.rotation.inverse()).log();
-            const articulus::Vec3<T> frame_world_linear
-                = frame_plus_pose.translation - frame_pose.translation;
-            expect_near(local_frame_jacobian[6 * coordinate + 0],
-                frame_local_delta.angular.x / epsilon, 4e-6, "local frame Jacobian angular x");
-            expect_near(local_frame_jacobian[6 * coordinate + 1],
-                frame_local_delta.angular.y / epsilon, 4e-6, "local frame Jacobian angular y");
-            expect_near(local_frame_jacobian[6 * coordinate + 2],
-                frame_local_delta.angular.z / epsilon, 4e-6, "local frame Jacobian angular z");
-            expect_near(local_frame_jacobian[6 * coordinate + 3],
-                frame_local_delta.linear.x / epsilon, 4e-6, "local frame Jacobian linear x");
-            expect_near(local_frame_jacobian[6 * coordinate + 4],
-                frame_local_delta.linear.y / epsilon, 4e-6, "local frame Jacobian linear y");
-            expect_near(local_frame_jacobian[6 * coordinate + 5],
-                frame_local_delta.linear.z / epsilon, 4e-6, "local frame Jacobian linear z");
-            expect_near(world_frame_jacobian[6 * coordinate + 0], frame_world_angular.x / epsilon,
-                4e-6, "world frame Jacobian angular x");
-            expect_near(world_frame_jacobian[6 * coordinate + 1], frame_world_angular.y / epsilon,
-                4e-6, "world frame Jacobian angular y");
-            expect_near(world_frame_jacobian[6 * coordinate + 2], frame_world_angular.z / epsilon,
-                4e-6, "world frame Jacobian angular z");
-            expect_near(world_frame_jacobian[6 * coordinate + 3], frame_world_linear.x / epsilon,
-                4e-6, "world frame Jacobian linear x");
-            expect_near(world_frame_jacobian[6 * coordinate + 4], frame_world_linear.y / epsilon,
-                4e-6, "world frame Jacobian linear y");
-            expect_near(world_frame_jacobian[6 * coordinate + 5], frame_world_linear.z / epsilon,
-                4e-6, "world frame Jacobian linear z");
-        }
-
-        chain.set_gravity({ 0.7, -3.2, -9.1 });
-        std::vector<T> tau(chain.nv());
-        std::fill(v.begin(), v.end(), 0.0);
-        std::fill(a.begin(), a.end(), 0.0);
-        articulus::rnea(chain, workspace, q.data(), v.data(), a.data(), tau.data());
-        const T energy_epsilon = articulus::math::constants<T>::finite_difference_step;
-        for (int coordinate = 0; coordinate < chain.nq(); ++coordinate) {
-            std::vector<T> q_plus = q;
-            std::vector<T> q_minus = q;
-            q_plus[coordinate] += energy_epsilon;
-            q_minus[coordinate] -= energy_epsilon;
-            articulus::Workspace<T> plus_workspace(chain);
-            articulus::Workspace<T> minus_workspace(chain);
-            const T derivative = (potential_energy(chain, plus_workspace, q_plus)
-                                     - potential_energy(chain, minus_workspace, q_minus))
-                / (2.0 * energy_epsilon);
-            expect_near(tau[coordinate], derivative, 3e-6, "RNEA gravity gradient");
-        }
-
-        chain.set_gravity({ 0.0, 0.0, 0.0 });
-        std::vector<std::vector<T>> mass_matrix(
-            chain.nv(), std::vector<T>(static_cast<std::size_t>(chain.nv())));
-        for (int column = 0; column < chain.nv(); ++column) {
-            std::fill(a.begin(), a.end(), 0.0);
-            a[column] = 1.0;
-            articulus::rnea(chain, workspace, q.data(), v.data(), a.data(), tau.data());
-            for (int row = 0; row < chain.nv(); ++row) {
-                mass_matrix[row][column] = tau[row];
-            }
-        }
-        for (int row = 0; row < chain.nv(); ++row) {
-            for (int column = 0; column < chain.nv(); ++column) {
-                expect_near(mass_matrix[row][column], mass_matrix[column][row], 2e-10,
-                    "RNEA mass matrix symmetry");
-            }
-        }
-        std::fill(a.begin(), a.end(), 0.0);
-        for (int coordinate = 0; coordinate < chain.nv(); ++coordinate) {
-            a[coordinate] = random.uniform(-1.0, 1.0);
-        }
-        articulus::rnea(chain, workspace, q.data(), v.data(), a.data(), tau.data());
-        for (int row = 0; row < chain.nv(); ++row) {
-            T expected { };
-            for (int column = 0; column < chain.nv(); ++column) {
-                expected += mass_matrix[row][column] * a[column];
-            }
-            expect_near(tau[row], expected, 3e-10, "RNEA mass matrix application");
-        }
-
+    // BatchState storage of a manifold model starts at the neutral configuration, and a zero-sized
+    // batch is empty.
+    void test_batch_state_neutral()
+    {
+        using T = double;
         articulus::Model<T> manifold_model;
         manifold_model.add_root();
         manifold_model.add_body(
@@ -706,7 +533,8 @@ namespace articulus_test::scalar_model
                 [] { test_joint_models_and_variable_dimensions(); } },
             { "free_floating_base_construction", [] { test_free_floating_base_construction(); } },
             { "joint_manifold_properties", [] { test_joint_manifold_properties(); } },
-            { "model_algorithms_and_edges", [] { test_model_algorithms_and_edges(); } },
+            { "construction_and_lookup", [] { test_construction_and_lookup(); } },
+            { "batch_state_neutral", [] { test_batch_state_neutral(); } },
         };
     }
 

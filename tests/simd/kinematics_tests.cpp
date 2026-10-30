@@ -17,6 +17,7 @@
 #include "../support/assertions.hpp"
 #include "../support/models.hpp"
 #include "../support/principal_axis_model.hpp"
+#include "../support/simd_mimic_model.hpp"
 #include "../support/test_runner.hpp"
 
 namespace articulus_test::simd_kinematics
@@ -211,9 +212,33 @@ namespace articulus_test::simd_kinematics
         }
     }
 
-    template <class T, int Width> void test_kinematics_batch(const articulus::Model<T>& model)
+    // The batched inputs of the SIMD velocity and acceleration tests and the scalar results
+    // they must match lane by lane: body and frame motions in Local and LocalWorldAligned.
+    template <class T, int Width> struct KinematicsStates
     {
-        constexpr int batch_size = Width + 1;
+        static constexpr int batch_size = Width + 1;
+        static constexpr T tolerance = std::is_same_v<T, float> ? T(8e-5) : T(3e-12);
+        std::size_t body_count;
+        std::size_t frame_count;
+        int target_frame;
+        std::vector<T> q;
+        std::vector<T> v;
+        std::vector<T> a;
+        std::vector<articulus::SpatialMotion<T>> expected_body_velocities_local;
+        std::vector<articulus::SpatialMotion<T>> expected_body_velocities_world;
+        std::vector<articulus::SpatialMotion<T>> expected_body_accelerations_local;
+        std::vector<articulus::SpatialMotion<T>> expected_body_accelerations_world;
+        std::vector<articulus::SpatialMotion<T>> expected_frame_velocities_local;
+        std::vector<articulus::SpatialMotion<T>> expected_frame_velocities_world;
+        std::vector<articulus::SpatialMotion<T>> expected_frame_accelerations_local;
+        std::vector<articulus::SpatialMotion<T>> expected_frame_accelerations_world;
+    };
+
+    template <class T, int Width>
+    KinematicsStates<T, Width> make_kinematics_states(const articulus::Model<T>& model)
+    {
+        KinematicsStates<T, Width> states;
+        constexpr int batch_size = KinematicsStates<T, Width>::batch_size;
         const int nq = model.nq();
         const int nv = model.nv();
         const int so3 = model.q_index()[5];
@@ -222,18 +247,32 @@ namespace articulus_test::simd_kinematics
         const auto rotation_axis = articulus::Vec3<T> { T(1), T(2), T(3) }.normalized();
         const std::size_t body_count = static_cast<std::size_t>(model.num_bodies()) * batch_size;
         const std::size_t frame_count = static_cast<std::size_t>(model.num_frames()) * batch_size;
+        states.body_count = body_count;
+        states.frame_count = frame_count;
+        states.target_frame = model.num_frames() - 1;
 
-        std::vector<T> q(static_cast<std::size_t>(nq) * batch_size);
-        std::vector<T> v(static_cast<std::size_t>(nv) * batch_size);
-        std::vector<T> a(static_cast<std::size_t>(nv) * batch_size);
-        std::vector<articulus::SpatialMotion<T>> expected_body_velocities_local(body_count);
-        std::vector<articulus::SpatialMotion<T>> expected_body_velocities_world(body_count);
-        std::vector<articulus::SpatialMotion<T>> expected_frame_velocities_local(frame_count);
-        std::vector<articulus::SpatialMotion<T>> expected_frame_velocities_world(frame_count);
-        std::vector<articulus::SpatialMotion<T>> expected_body_accelerations_local(body_count);
-        std::vector<articulus::SpatialMotion<T>> expected_body_accelerations_world(body_count);
-        std::vector<articulus::SpatialMotion<T>> expected_frame_accelerations_local(frame_count);
-        std::vector<articulus::SpatialMotion<T>> expected_frame_accelerations_world(frame_count);
+        auto& q = states.q;
+        q.resize(static_cast<std::size_t>(nq) * batch_size);
+        auto& v = states.v;
+        v.resize(static_cast<std::size_t>(nv) * batch_size);
+        auto& a = states.a;
+        a.resize(static_cast<std::size_t>(nv) * batch_size);
+        auto& expected_body_velocities_local = states.expected_body_velocities_local;
+        expected_body_velocities_local.resize(body_count);
+        auto& expected_body_velocities_world = states.expected_body_velocities_world;
+        expected_body_velocities_world.resize(body_count);
+        auto& expected_frame_velocities_local = states.expected_frame_velocities_local;
+        expected_frame_velocities_local.resize(frame_count);
+        auto& expected_frame_velocities_world = states.expected_frame_velocities_world;
+        expected_frame_velocities_world.resize(frame_count);
+        auto& expected_body_accelerations_local = states.expected_body_accelerations_local;
+        expected_body_accelerations_local.resize(body_count);
+        auto& expected_body_accelerations_world = states.expected_body_accelerations_world;
+        expected_body_accelerations_world.resize(body_count);
+        auto& expected_frame_accelerations_local = states.expected_frame_accelerations_local;
+        expected_frame_accelerations_local.resize(frame_count);
+        auto& expected_frame_accelerations_world = states.expected_frame_accelerations_world;
+        expected_frame_accelerations_world.resize(frame_count);
         articulus::Workspace<T> reference_workspace(model);
 
         for (int environment = 0; environment < batch_size; ++environment) {
@@ -333,13 +372,29 @@ namespace articulus_test::simd_kinematics
                     + environment] = frame_accelerations[frame];
             }
         }
+        return states;
+    }
 
+    // Workspace API velocities: combined, split, and a single target frame.
+    template <class T, int Width> void test_velocities_workspace(const articulus::Model<T>& model)
+    {
+        const auto states = make_kinematics_states<T, Width>(model);
+        constexpr int batch_size = KinematicsStates<T, Width>::batch_size;
+        constexpr T tolerance = KinematicsStates<T, Width>::tolerance;
+        const auto& q = states.q;
+        const auto& v = states.v;
+        const auto& expected_body_velocities_local = states.expected_body_velocities_local;
+        const auto& expected_body_velocities_world = states.expected_body_velocities_world;
+        const auto& expected_frame_velocities_local = states.expected_frame_velocities_local;
+        const auto& expected_frame_velocities_world = states.expected_frame_velocities_world;
+        const auto& body_count = states.body_count;
+        const auto& frame_count = states.frame_count;
+        const auto& target_frame = states.target_frame;
         articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
         std::vector<articulus::SpatialMotion<T>> actual_bodies(body_count);
         std::vector<articulus::SpatialMotion<T>> actual_frames(frame_count);
         articulus::simd::forward_frame_velocities(model, workspace, q.data(), v.data(),
             actual_bodies.data(), actual_frames.data(), articulus::ReferenceFrame::Local);
-        const T tolerance = std::is_same_v<T, float> ? T(8e-5) : T(3e-12);
         for (std::size_t index = 0; index < body_count; ++index) {
             expect_motion_near(actual_bodies[index], expected_body_velocities_local[index],
                 tolerance, "SIMD body velocity mismatch");
@@ -387,7 +442,6 @@ namespace articulus_test::simd_kinematics
                 tolerance, "SIMD split world frame velocity mismatch");
         }
 
-        const int target_frame = model.num_frames() - 1;
         std::vector<articulus::SpatialMotion<T>> target_frame_velocities(batch_size);
         articulus::simd::frame_velocity(model, workspace, target_frame,
             target_frame_velocities.data(), articulus::ReferenceFrame::Local);
@@ -405,7 +459,28 @@ namespace articulus_test::simd_kinematics
                     + environment],
                 tolerance, "SIMD target world frame velocity mismatch");
         }
+    }
 
+    // Workspace API accelerations: combined, split, and a single target frame.
+    template <class T, int Width>
+    void test_accelerations_workspace(const articulus::Model<T>& model)
+    {
+        const auto states = make_kinematics_states<T, Width>(model);
+        constexpr int batch_size = KinematicsStates<T, Width>::batch_size;
+        constexpr T tolerance = KinematicsStates<T, Width>::tolerance;
+        const auto& q = states.q;
+        const auto& v = states.v;
+        const auto& a = states.a;
+        const auto& expected_body_accelerations_local = states.expected_body_accelerations_local;
+        const auto& expected_body_accelerations_world = states.expected_body_accelerations_world;
+        const auto& expected_frame_accelerations_local = states.expected_frame_accelerations_local;
+        const auto& expected_frame_accelerations_world = states.expected_frame_accelerations_world;
+        const auto& body_count = states.body_count;
+        const auto& frame_count = states.frame_count;
+        const auto& target_frame = states.target_frame;
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, 2);
+        std::vector<articulus::SpatialMotion<T>> actual_bodies(body_count);
+        std::vector<articulus::SpatialMotion<T>> actual_frames(frame_count);
         articulus::simd::forward_frame_accelerations(model, workspace, q.data(), v.data(), a.data(),
             actual_bodies.data(), actual_frames.data(), articulus::ReferenceFrame::Local);
         for (std::size_t index = 0; index < body_count; ++index) {
@@ -474,7 +549,25 @@ namespace articulus_test::simd_kinematics
             expect_motion_near(actual_frames[index], expected_frame_accelerations_world[index],
                 tolerance, "SIMD split world frame acceleration mismatch");
         }
+    }
 
+    // The same velocities through the owning Batch facade.
+    template <class T, int Width> void test_velocities_batch(const articulus::Model<T>& model)
+    {
+        const auto states = make_kinematics_states<T, Width>(model);
+        constexpr int batch_size = KinematicsStates<T, Width>::batch_size;
+        constexpr T tolerance = KinematicsStates<T, Width>::tolerance;
+        const auto& q = states.q;
+        const auto& v = states.v;
+        const auto& a = states.a;
+        const auto& expected_body_velocities_local = states.expected_body_velocities_local;
+        const auto& expected_body_velocities_world = states.expected_body_velocities_world;
+        const auto& expected_frame_velocities_local = states.expected_frame_velocities_local;
+        const auto& expected_frame_velocities_world = states.expected_frame_velocities_world;
+        const auto& body_count = states.body_count;
+        const auto& frame_count = states.frame_count;
+        const auto& target_frame = states.target_frame;
+        std::vector<articulus::SpatialMotion<T>> target_frame_velocities(batch_size);
         articulus::BatchState<T> input(model, batch_size);
         input.q = q;
         input.v = v;
@@ -531,7 +624,35 @@ namespace articulus_test::simd_kinematics
                     + environment],
                 tolerance, "SIMD Batch target frame velocity mismatch");
         }
+    }
 
+    // The same accelerations through the owning Batch facade.
+    template <class T, int Width> void test_accelerations_batch(const articulus::Model<T>& model)
+    {
+        const auto states = make_kinematics_states<T, Width>(model);
+        constexpr int batch_size = KinematicsStates<T, Width>::batch_size;
+        constexpr T tolerance = KinematicsStates<T, Width>::tolerance;
+        const auto& expected_body_accelerations_local = states.expected_body_accelerations_local;
+        const auto& expected_body_accelerations_world = states.expected_body_accelerations_world;
+        const auto& expected_frame_accelerations_local = states.expected_frame_accelerations_local;
+        const auto& expected_frame_accelerations_world = states.expected_frame_accelerations_world;
+        const auto& body_count = states.body_count;
+        const auto& frame_count = states.frame_count;
+        const auto& target_frame = states.target_frame;
+        const auto& q = states.q;
+        const auto& v = states.v;
+        const auto& a = states.a;
+        articulus::BatchState<T> input(model, batch_size);
+        input.q = q;
+        input.v = v;
+        input.a = a;
+        articulus::simd::Batch<T, Width> batch(model, batch_size, 2);
+        batch.upload_state(input);
+        std::vector<articulus::SpatialMotion<T>> downloaded_bodies(body_count);
+        std::vector<articulus::SpatialMotion<T>> downloaded_frames(frame_count);
+        std::vector<articulus::SpatialMotion<T>> split_batch_bodies(body_count);
+        std::vector<articulus::SpatialMotion<T>> split_batch_frames(frame_count);
+        std::vector<articulus::SpatialMotion<T>> target_frame_accelerations(batch_size);
         articulus::simd::forward_frame_accelerations(model, batch);
         batch.download_body_accelerations(
             downloaded_bodies, articulus::ReferenceFrame::LocalWorldAligned);
@@ -772,6 +893,46 @@ namespace articulus_test::simd_kinematics
         }
     }
 
+    // Mimic model: Body poses and velocities.
+    template <class T, int Width> void test_mimic_kinematics(int threads, bool floating = false)
+    {
+        const articulus::Model<T> model = simd_mimic::make_model<T>(floating);
+        expect(model.num_mimic_joints() == 3, "model has mimic joints");
+        const int batch_size = Width + 1;
+        const int bodies = model.num_bodies();
+        const simd_mimic::Inputs<T> in = simd_mimic::make_inputs(model, batch_size);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, threads);
+        std::vector<articulus::SE3<T>> poses(static_cast<std::size_t>(bodies) * batch_size);
+        std::vector<articulus::SpatialMotion<T>> velocities(poses.size());
+        articulus::simd::forward_kinematics(model, workspace, in.q.data(), poses.data());
+        articulus::simd::forward_velocities(
+            model, workspace, in.q.data(), in.v.data(), velocities.data());
+
+        const T tolerance = simd_mimic::tolerance<T>;
+        articulus::Workspace<T> scalar_workspace(model);
+        for (int environment = 0; environment < batch_size; ++environment) {
+            std::vector<articulus::SE3<T>> pose(static_cast<std::size_t>(bodies));
+            std::vector<articulus::SpatialMotion<T>> velocity(static_cast<std::size_t>(bodies));
+            articulus::forward_kinematics(
+                model, scalar_workspace, in.q_env[environment].data(), pose.data());
+            articulus::forward_velocities(model, scalar_workspace, in.q_env[environment].data(),
+                in.v_env[environment].data(), velocity.data());
+            for (int body = 0; body < bodies; ++body) {
+                const std::size_t index = static_cast<std::size_t>(body) * batch_size + environment;
+                expect_near(poses[index].translation.x, pose[body].translation.x, tolerance,
+                    "SIMD mimic pose x");
+                expect_near(poses[index].translation.y, pose[body].translation.y, tolerance,
+                    "SIMD mimic pose y");
+                expect_near(poses[index].translation.z, pose[body].translation.z, tolerance,
+                    "SIMD mimic pose z");
+                expect_near(velocities[index].angular.x, velocity[body].angular.x, tolerance,
+                    "SIMD mimic body velocity");
+                expect_near(velocities[index].linear.y, velocity[body].linear.y, tolerance,
+                    "SIMD mimic body velocity");
+            }
+        }
+    }
+
     TestCases cases()
     {
         return {
@@ -787,16 +948,54 @@ namespace articulus_test::simd_kinematics
                     test_fk_batch<double, articulus::simd::native_width_v<double>>(
                         models::joint_family_chain<double>());
                 } },
-            { "kinematics_batch<float, native>",
+            { "velocities_workspace<float, native>",
                 [] {
-                    test_kinematics_batch<float, articulus::simd::native_width_v<float>>(
+                    test_velocities_workspace<float, articulus::simd::native_width_v<float>>(
                         models::joint_family_chain<float>());
                 } },
-            { "kinematics_batch<float, 1>",
-                [] { test_kinematics_batch<float, 1>(models::joint_family_chain<float>()); } },
-            { "kinematics_batch<double, native>",
+            { "velocities_workspace<float, 1>",
+                [] { test_velocities_workspace<float, 1>(models::joint_family_chain<float>()); } },
+            { "velocities_workspace<double, native>",
                 [] {
-                    test_kinematics_batch<double, articulus::simd::native_width_v<double>>(
+                    test_velocities_workspace<double, articulus::simd::native_width_v<double>>(
+                        models::joint_family_chain<double>());
+                } },
+            { "accelerations_workspace<float, native>",
+                [] {
+                    test_accelerations_workspace<float, articulus::simd::native_width_v<float>>(
+                        models::joint_family_chain<float>());
+                } },
+            { "accelerations_workspace<float, 1>",
+                [] {
+                    test_accelerations_workspace<float, 1>(models::joint_family_chain<float>());
+                } },
+            { "accelerations_workspace<double, native>",
+                [] {
+                    test_accelerations_workspace<double, articulus::simd::native_width_v<double>>(
+                        models::joint_family_chain<double>());
+                } },
+            { "velocities_batch<float, native>",
+                [] {
+                    test_velocities_batch<float, articulus::simd::native_width_v<float>>(
+                        models::joint_family_chain<float>());
+                } },
+            { "velocities_batch<float, 1>",
+                [] { test_velocities_batch<float, 1>(models::joint_family_chain<float>()); } },
+            { "velocities_batch<double, native>",
+                [] {
+                    test_velocities_batch<double, articulus::simd::native_width_v<double>>(
+                        models::joint_family_chain<double>());
+                } },
+            { "accelerations_batch<float, native>",
+                [] {
+                    test_accelerations_batch<float, articulus::simd::native_width_v<float>>(
+                        models::joint_family_chain<float>());
+                } },
+            { "accelerations_batch<float, 1>",
+                [] { test_accelerations_batch<float, 1>(models::joint_family_chain<float>()); } },
+            { "accelerations_batch<double, native>",
+                [] {
+                    test_accelerations_batch<double, articulus::simd::native_width_v<double>>(
                         models::joint_family_chain<double>());
                 } },
             { "world_reference_frame<float, native>",
@@ -833,6 +1032,21 @@ namespace articulus_test::simd_kinematics
                 } },
             { "batch_matches_tilted<double, 1>",
                 [] { check_batch_matches_tilted<double, 1>(1e-6); } },
+            { "mimic<float, native>(1)",
+                [] { test_mimic_kinematics<float, articulus::simd::native_width_v<float>>(1); } },
+            { "mimic<double, native>(1)",
+                [] { test_mimic_kinematics<double, articulus::simd::native_width_v<double>>(1); } },
+            { "mimic<double, native>(2)",
+                [] { test_mimic_kinematics<double, articulus::simd::native_width_v<double>>(2); } },
+            { "mimic<double, 1>(1)", [] { test_mimic_kinematics<double, 1>(1); } },
+            { "mimic<float, native>(1, true)",
+                [] {
+                    test_mimic_kinematics<float, articulus::simd::native_width_v<float>>(1, true);
+                } },
+            { "mimic<double, native>(2, true)",
+                [] {
+                    test_mimic_kinematics<double, articulus::simd::native_width_v<double>>(2, true);
+                } },
         };
     }
 

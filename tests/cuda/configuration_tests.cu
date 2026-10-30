@@ -26,124 +26,193 @@ namespace
 
 } // namespace
 
-template <class T> void test_cuda_configuration_algorithms()
+// A revolute (limited to [-1.25, 1.5]) -> SO(3) -> SE(2) -> SE(3) chain, a batch of 7 pairs of
+// configurations and velocities with the scalar integrate/difference/interpolate/distance/zero/
+// neutral results, and device buffers for the batched configuration functions.
+template <class T> struct ConfigurationBatch
 {
+    static constexpr int batch_size = 7;
+    static constexpr T tolerance = std::is_same_v<T, float> ? T(3e-5) : T(3e-12);
+
     articulus::Model<T> model;
-    model.add_root();
-    articulus::JointInfo<T> hinge_info;
-    hinge_info.limits = { true, T(-1.25), T(1.5), false, T(0), false, T(0) };
-    model.add_body("hinge", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
-        articulus::SE3<T>::identity(), articulus::SpatialInertia<T> { }, hinge_info);
-    model.add_body("ball", 1, articulus::JointModel<T>::so3(), articulus::SE3<T>::identity());
-    model.add_body("planar", 2, articulus::JointModel<T>::se2(), articulus::SE3<T>::identity());
-    model.add_body("free", 3, articulus::JointModel<T>::se3(), articulus::SE3<T>::identity());
+    int nq;
+    int nv;
+    std::size_t q_count;
+    std::size_t v_count;
+    std::vector<T> q_from;
+    std::vector<T> q_to;
+    std::vector<T> v;
+    std::vector<T> expected;
+    std::vector<T> expected_difference;
+    std::vector<T> expected_interpolation;
+    std::vector<T> expected_zero;
+    std::vector<T> expected_neutral;
+    std::vector<T> expected_distance;
+    articulus::cuda::DeviceModel<T> device_model;
+    articulus::cuda::Batch<T> device_batch;
+    T* d_q_from = nullptr;
+    T* d_q_to = nullptr;
+    T* d_v = nullptr;
+    T* d_q_output = nullptr;
+    T* d_difference = nullptr;
+    T* d_distance = nullptr;
+    T* d_random = nullptr;
+    std::uint8_t* d_valid = nullptr;
 
-    constexpr int batch_size = 7;
-    const int nq = model.nq();
-    const int nv = model.nv();
-    const std::size_t q_count = static_cast<std::size_t>(nq) * batch_size;
-    const std::size_t v_count = static_cast<std::size_t>(nv) * batch_size;
-    std::vector<T> q_from(q_count);
-    std::vector<T> q_to(q_count);
-    std::vector<T> v(v_count);
-    std::vector<T> expected(q_count);
-    std::vector<T> expected_difference(v_count);
-    std::vector<T> expected_interpolation(q_count);
-    std::vector<T> expected_zero(nq);
-    std::vector<T> expected_neutral(nq);
-    std::vector<T> expected_distance(batch_size);
+    ConfigurationBatch() :
+        model(build_model()),
+        nq(model.nq()),
+        nv(model.nv()),
+        q_count(static_cast<std::size_t>(nq) * batch_size),
+        v_count(static_cast<std::size_t>(nv) * batch_size),
+        device_model(model),
+        device_batch(device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config())
+    {
+        q_from.resize(q_count);
+        q_to.resize(q_count);
+        v.resize(v_count);
+        expected.resize(q_count);
+        expected_difference.resize(v_count);
+        expected_interpolation.resize(q_count);
+        expected_zero.resize(nq);
+        expected_neutral.resize(nq);
+        expected_distance.resize(batch_size);
 
-    articulus::zero(model, expected_zero.data());
-    articulus::neutral(model, expected_neutral.data());
-    for (int env = 0; env < batch_size; ++env) {
-        T q_env[15] { };
-        T v_env[13] { };
-        const T scale = T(env + 1);
-        q_env[0] = T(0.1) * scale;
-        const auto ball_rotation = articulus::Quaternion<T>::exp(
-            { T(0.02) * scale, -T(0.01) * scale, T(0.015) * scale });
-        q_env[1] = ball_rotation.w;
-        q_env[2] = ball_rotation.x;
-        q_env[3] = ball_rotation.y;
-        q_env[4] = ball_rotation.z;
-        q_env[5] = T(0.03) * scale;
-        q_env[6] = -T(0.02) * scale;
-        q_env[7] = T(0.04) * scale;
-        const auto free_rotation = articulus::Quaternion<T>::exp(
-            { -T(0.01) * scale, T(0.015) * scale, T(0.02) * scale });
-        q_env[8] = free_rotation.w;
-        q_env[9] = free_rotation.x;
-        q_env[10] = free_rotation.y;
-        q_env[11] = free_rotation.z;
-        q_env[12] = T(0.05) * scale;
-        q_env[13] = -T(0.03) * scale;
-        q_env[14] = T(0.02) * scale;
-        for (int coordinate = 0; coordinate < nq; ++coordinate) {
-            q_from[static_cast<std::size_t>(coordinate) * batch_size + env] = q_env[coordinate];
+        articulus::zero(model, expected_zero.data());
+        articulus::neutral(model, expected_neutral.data());
+        for (int env = 0; env < batch_size; ++env) {
+            T q_env[15] { };
+            T v_env[13] { };
+            const T scale = T(env + 1);
+            q_env[0] = T(0.1) * scale;
+            const auto ball_rotation = articulus::Quaternion<T>::exp(
+                { T(0.02) * scale, -T(0.01) * scale, T(0.015) * scale });
+            q_env[1] = ball_rotation.w;
+            q_env[2] = ball_rotation.x;
+            q_env[3] = ball_rotation.y;
+            q_env[4] = ball_rotation.z;
+            q_env[5] = T(0.03) * scale;
+            q_env[6] = -T(0.02) * scale;
+            q_env[7] = T(0.04) * scale;
+            const auto free_rotation = articulus::Quaternion<T>::exp(
+                { -T(0.01) * scale, T(0.015) * scale, T(0.02) * scale });
+            q_env[8] = free_rotation.w;
+            q_env[9] = free_rotation.x;
+            q_env[10] = free_rotation.y;
+            q_env[11] = free_rotation.z;
+            q_env[12] = T(0.05) * scale;
+            q_env[13] = -T(0.03) * scale;
+            q_env[14] = T(0.02) * scale;
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                q_from[static_cast<std::size_t>(coordinate) * batch_size + env] = q_env[coordinate];
+            }
+            for (int coordinate = 0; coordinate < nv; ++coordinate) {
+                v_env[coordinate] = T(0.01) * (T(coordinate) - T(4)) + T(0.002) * scale;
+                v[static_cast<std::size_t>(coordinate) * batch_size + env] = v_env[coordinate];
+            }
+            T q_to_env[15] { };
+            articulus::integrate(model, q_env, v_env, T(0.025), q_to_env);
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                q_to[static_cast<std::size_t>(coordinate) * batch_size + env]
+                    = q_to_env[coordinate];
+            }
+            T difference_env[13] { };
+            articulus::difference(model, q_env, q_to_env, difference_env);
+            for (int coordinate = 0; coordinate < nv; ++coordinate) {
+                expected_difference[static_cast<std::size_t>(coordinate) * batch_size + env]
+                    = difference_env[coordinate];
+            }
+            expected_distance[env] = articulus::distance(model, q_env, q_to_env);
+            T interpolation_env[15] { };
+            articulus::interpolate(model, q_env, q_to_env, T(0.5), interpolation_env);
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                expected_interpolation[static_cast<std::size_t>(coordinate) * batch_size + env]
+                    = interpolation_env[coordinate];
+            }
         }
-        for (int coordinate = 0; coordinate < nv; ++coordinate) {
-            v_env[coordinate] = T(0.01) * (T(coordinate) - T(4)) + T(0.002) * scale;
-            v[static_cast<std::size_t>(coordinate) * batch_size + env] = v_env[coordinate];
+
+        // Recompute the expected integrated configurations into the same layout
+        // without relying on a temporary pointer with a non-contiguous stride.
+        for (int env = 0; env < batch_size; ++env) {
+            T q_env[15] { };
+            T v_env[13] { };
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                q_env[coordinate] = q_from[static_cast<std::size_t>(coordinate) * batch_size + env];
+            }
+            for (int coordinate = 0; coordinate < nv; ++coordinate) {
+                v_env[coordinate] = v[static_cast<std::size_t>(coordinate) * batch_size + env];
+            }
+            articulus::integrate(model, q_env, v_env, T(0.025), q_env);
+            for (int coordinate = 0; coordinate < nq; ++coordinate) {
+                expected[static_cast<std::size_t>(coordinate) * batch_size + env]
+                    = q_env[coordinate];
+            }
         }
-        T q_to_env[15] { };
-        articulus::integrate(model, q_env, v_env, T(0.025), q_to_env);
-        for (int coordinate = 0; coordinate < nq; ++coordinate) {
-            q_to[static_cast<std::size_t>(coordinate) * batch_size + env] = q_to_env[coordinate];
-        }
-        T difference_env[13] { };
-        articulus::difference(model, q_env, q_to_env, difference_env);
-        for (int coordinate = 0; coordinate < nv; ++coordinate) {
-            expected_difference[static_cast<std::size_t>(coordinate) * batch_size + env]
-                = difference_env[coordinate];
-        }
-        expected_distance[env] = articulus::distance(model, q_env, q_to_env);
-        T interpolation_env[15] { };
-        articulus::interpolate(model, q_env, q_to_env, T(0.5), interpolation_env);
-        for (int coordinate = 0; coordinate < nq; ++coordinate) {
-            expected_interpolation[static_cast<std::size_t>(coordinate) * batch_size + env]
-                = interpolation_env[coordinate];
-        }
+        d_q_from = articulus::cuda::detail::allocate<T>(q_count);
+        d_q_to = articulus::cuda::detail::allocate<T>(q_count);
+        d_v = articulus::cuda::detail::allocate<T>(v_count);
+        d_q_output = articulus::cuda::detail::allocate<T>(q_count);
+        d_difference = articulus::cuda::detail::allocate<T>(v_count);
+        d_distance = articulus::cuda::detail::allocate<T>(batch_size);
+        d_random = articulus::cuda::detail::allocate<T>(q_count);
+        d_valid = articulus::cuda::detail::allocate<std::uint8_t>(batch_size);
+        articulus::cuda::detail::copy_to_device(d_q_from, q_from.data(), q_count);
+        articulus::cuda::detail::copy_to_device(d_q_to, q_to.data(), q_count);
+        articulus::cuda::detail::copy_to_device(d_v, v.data(), v_count);
     }
 
-    // Recompute the expected integrated configurations into the same layout
-    // without relying on a temporary pointer with a non-contiguous stride.
-    for (int env = 0; env < batch_size; ++env) {
-        T q_env[15] { };
-        T v_env[13] { };
-        for (int coordinate = 0; coordinate < nq; ++coordinate) {
-            q_env[coordinate] = q_from[static_cast<std::size_t>(coordinate) * batch_size + env];
-        }
-        for (int coordinate = 0; coordinate < nv; ++coordinate) {
-            v_env[coordinate] = v[static_cast<std::size_t>(coordinate) * batch_size + env];
-        }
-        articulus::integrate(model, q_env, v_env, T(0.025), q_env);
-        for (int coordinate = 0; coordinate < nq; ++coordinate) {
-            expected[static_cast<std::size_t>(coordinate) * batch_size + env] = q_env[coordinate];
-        }
+    ~ConfigurationBatch()
+    {
+        cudaFree(d_q_from);
+        cudaFree(d_q_to);
+        cudaFree(d_v);
+        cudaFree(d_q_output);
+        cudaFree(d_difference);
+        cudaFree(d_distance);
+        cudaFree(d_random);
+        cudaFree(d_valid);
     }
 
-    articulus::cuda::DeviceModel<T> device_model(model);
-    articulus::cuda::Batch<T> device_batch(
-        device_model, batch_size, articulus::cuda::LaunchConfig::automatic_config());
-    T* d_q_from = articulus::cuda::detail::allocate<T>(q_count);
-    T* d_q_to = articulus::cuda::detail::allocate<T>(q_count);
-    T* d_v = articulus::cuda::detail::allocate<T>(v_count);
-    T* d_q_output = articulus::cuda::detail::allocate<T>(q_count);
-    T* d_difference = articulus::cuda::detail::allocate<T>(v_count);
-    T* d_distance = articulus::cuda::detail::allocate<T>(batch_size);
-    T* d_random = articulus::cuda::detail::allocate<T>(q_count);
-    std::uint8_t* d_valid = articulus::cuda::detail::allocate<std::uint8_t>(batch_size);
-    articulus::cuda::detail::copy_to_device(d_q_from, q_from.data(), q_count);
-    articulus::cuda::detail::copy_to_device(d_q_to, q_to.data(), q_count);
-    articulus::cuda::detail::copy_to_device(d_v, v.data(), v_count);
+    ConfigurationBatch(const ConfigurationBatch&) = delete;
+    ConfigurationBatch& operator=(const ConfigurationBatch&) = delete;
 
+private:
+    static articulus::Model<T> build_model()
+    {
+        articulus::Model<T> model;
+        model.add_root();
+        articulus::JointInfo<T> hinge_info;
+        hinge_info.limits = { true, T(-1.25), T(1.5), false, T(0), false, T(0) };
+        model.add_body("hinge", 0, articulus::JointModel<T>::revolute({ 0, 0, 1 }),
+            articulus::SE3<T>::identity(), articulus::SpatialInertia<T> { }, hinge_info);
+        model.add_body("ball", 1, articulus::JointModel<T>::so3(), articulus::SE3<T>::identity());
+        model.add_body("planar", 2, articulus::JointModel<T>::se2(), articulus::SE3<T>::identity());
+        model.add_body("free", 3, articulus::JointModel<T>::se3(), articulus::SE3<T>::identity());
+        return model;
+    }
+};
+
+// Batched integrate and interpolate against the scalar results.
+template <class T> void test_cuda_integrate_and_interpolate()
+{
+    ConfigurationBatch<T> f;
+    constexpr int batch_size = ConfigurationBatch<T>::batch_size;
+    const T tolerance = ConfigurationBatch<T>::tolerance;
+    const auto& expected = f.expected;
+    const auto& expected_interpolation = f.expected_interpolation;
+    const auto d_q_from = f.d_q_from;
+    const auto d_q_to = f.d_q_to;
+    const auto d_v = f.d_v;
+    const auto d_q_output = f.d_q_output;
+    const auto& device_model = f.device_model;
+    auto& device_batch = f.device_batch;
+    const auto q_count = f.q_count;
     articulus::cuda::integrate(device_model, device_batch, d_q_from, d_v, T(0.025), d_q_output);
     articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA integrate synchronization");
     std::vector<T> actual(q_count);
     articulus::cuda::detail::check(
         cudaMemcpy(actual.data(), d_q_output, q_count * sizeof(T), cudaMemcpyDeviceToHost),
         "CUDA integrate output D2H");
-    const T tolerance = std::is_same_v<T, float> ? T(3e-5) : T(3e-12);
     for (std::size_t index = 0; index < q_count; ++index) {
         expect_near(actual[index], expected[index], tolerance,
             "CUDA configuration integrate differs from CPU");
@@ -158,7 +227,23 @@ template <class T> void test_cuda_configuration_algorithms()
         expect_near(actual[index], expected_interpolation[index], tolerance,
             "CUDA configuration interpolate differs from CPU");
     }
+}
 
+// Batched difference and distance against the scalar results.
+template <class T> void test_cuda_difference_and_distance()
+{
+    ConfigurationBatch<T> f;
+    constexpr int batch_size = ConfigurationBatch<T>::batch_size;
+    const T tolerance = ConfigurationBatch<T>::tolerance;
+    const auto& expected_difference = f.expected_difference;
+    const auto& expected_distance = f.expected_distance;
+    const auto d_q_from = f.d_q_from;
+    const auto d_q_to = f.d_q_to;
+    const auto d_difference = f.d_difference;
+    const auto d_distance = f.d_distance;
+    const auto& device_model = f.device_model;
+    auto& device_batch = f.device_batch;
+    const auto v_count = f.v_count;
     articulus::cuda::difference(device_model, device_batch, d_q_from, d_q_to, d_difference);
     articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA difference synchronization");
     std::vector<T> actual_difference(v_count);
@@ -180,7 +265,22 @@ template <class T> void test_cuda_configuration_algorithms()
         expect_near(actual_distance[env], expected_distance[env], tolerance,
             "CUDA configuration distance differs from CPU");
     }
+}
 
+// Every lane of the batched zero and neutral configurations.
+template <class T> void test_cuda_zero_and_neutral()
+{
+    ConfigurationBatch<T> f;
+    constexpr int batch_size = ConfigurationBatch<T>::batch_size;
+    const T tolerance = ConfigurationBatch<T>::tolerance;
+    const auto& expected_zero = f.expected_zero;
+    const auto& expected_neutral = f.expected_neutral;
+    const auto d_q_output = f.d_q_output;
+    const auto& device_model = f.device_model;
+    auto& device_batch = f.device_batch;
+    const auto nq = f.nq;
+    const auto q_count = f.q_count;
+    std::vector<T> actual(f.q_count);
     articulus::cuda::zero(device_model, device_batch, d_q_output);
     articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA zero synchronization");
     articulus::cuda::detail::check(
@@ -205,7 +305,23 @@ template <class T> void test_cuda_configuration_algorithms()
                 "CUDA neutral configuration differs from CPU");
         }
     }
+}
 
+// Batched random configurations are valid and within the scalar limits, and validity rejects a
+// non-unit quaternion.
+template <class T> void test_cuda_random_and_validity()
+{
+    ConfigurationBatch<T> f;
+    constexpr int batch_size = ConfigurationBatch<T>::batch_size;
+    const T tolerance = ConfigurationBatch<T>::tolerance;
+    const auto d_random = f.d_random;
+    const auto d_valid = f.d_valid;
+    const auto& model = f.model;
+    const auto& device_model = f.device_model;
+    auto& device_batch = f.device_batch;
+    const auto nq = f.nq;
+    const auto q_count = f.q_count;
+    std::vector<T> actual(f.q_count);
     articulus::cuda::random_configuration(
         device_model, device_batch, 0x12345678ULL, d_random, T(1));
     articulus::cuda::detail::check(cudaDeviceSynchronize(), "CUDA random synchronization");
@@ -246,15 +362,6 @@ template <class T> void test_cuda_configuration_algorithms()
     if (validity[0] != 0) {
         throw std::runtime_error("CUDA validity accepts an invalid quaternion");
     }
-
-    cudaFree(d_q_from);
-    cudaFree(d_q_to);
-    cudaFree(d_v);
-    cudaFree(d_q_output);
-    cudaFree(d_difference);
-    cudaFree(d_distance);
-    cudaFree(d_random);
-    cudaFree(d_valid);
 }
 
 // The device SE(3)/SE(2) logarithms must be as accurate as the host ones (a few
@@ -322,9 +429,16 @@ template <class T> void test_cuda_integrate_matches_reference()
 articulus_test::TestCases cuda_configuration_cases()
 {
     return {
-        { "configuration_algorithms<float>", [] { test_cuda_configuration_algorithms<float>(); } },
-        { "configuration_algorithms<double>",
-            [] { test_cuda_configuration_algorithms<double>(); } },
+        { "integrate_and_interpolate<float>",
+            [] { test_cuda_integrate_and_interpolate<float>(); } },
+        { "integrate_and_interpolate<double>",
+            [] { test_cuda_integrate_and_interpolate<double>(); } },
+        { "difference_and_distance<float>", [] { test_cuda_difference_and_distance<float>(); } },
+        { "difference_and_distance<double>", [] { test_cuda_difference_and_distance<double>(); } },
+        { "zero_and_neutral<float>", [] { test_cuda_zero_and_neutral<float>(); } },
+        { "zero_and_neutral<double>", [] { test_cuda_zero_and_neutral<double>(); } },
+        { "random_and_validity<float>", [] { test_cuda_random_and_validity<float>(); } },
+        { "random_and_validity<double>", [] { test_cuda_random_and_validity<double>(); } },
         { "small_rotation_difference_accuracy<float>",
             [] { test_cuda_small_rotation_difference_accuracy<float>(); } },
         { "small_rotation_difference_accuracy<double>",

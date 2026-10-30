@@ -6,6 +6,7 @@
 
 #include "../support/assertions.hpp"
 #include "../support/models.hpp"
+#include "../support/simd_mimic_model.hpp"
 #include "../support/test_runner.hpp"
 
 namespace articulus_test::simd_crba
@@ -77,6 +78,32 @@ namespace articulus_test::simd_crba
         }
     }
 
+    // Mimic model: The mass matrix and its inverse.
+    template <class T, int Width> void test_mimic_crba(int threads, bool floating = false)
+    {
+        const articulus::Model<T> model = simd_mimic::make_model<T>(floating);
+        const int batch_size = Width + 1;
+        const std::size_t nv2 = static_cast<std::size_t>(model.nv()) * model.nv();
+        const simd_mimic::Inputs<T> in = simd_mimic::make_inputs(model, batch_size);
+        articulus::simd::Workspace<T, Width> workspace(model, batch_size, threads);
+        std::vector<T> M(nv2 * batch_size), minv(M);
+        articulus::simd::crba(model, workspace, in.q.data(), M.data());
+        articulus::simd::crba_derivatives(model, workspace, in.q.data(), minv.data());
+
+        articulus::Workspace<T> scalar_workspace(model);
+        std::vector<T> expected_M(M.size()), expected_minv(M.size());
+        for (int environment = 0; environment < batch_size; ++environment) {
+            std::vector<T> lane_M(nv2), lane_minv(nv2);
+            articulus::crba(model, scalar_workspace, in.q_env[environment].data(), lane_M.data());
+            articulus::crba_derivatives(
+                model, scalar_workspace, in.q_env[environment].data(), lane_minv.data());
+            simd_mimic::scatter(expected_M, lane_M, batch_size, environment);
+            simd_mimic::scatter(expected_minv, lane_minv, batch_size, environment);
+        }
+        simd_mimic::expect_batched_near(M, expected_M, "SIMD mimic CRBA");
+        simd_mimic::expect_batched_near(minv, expected_minv, "SIMD mimic Minv");
+    }
+
     TestCases cases()
     {
         return {
@@ -89,6 +116,17 @@ namespace articulus_test::simd_crba
                     test_crba_batch_matches_scalar<double,
                         articulus::simd::native_width_v<double>>();
                 } },
+            { "mimic<float, native>(1)",
+                [] { test_mimic_crba<float, articulus::simd::native_width_v<float>>(1); } },
+            { "mimic<double, native>(1)",
+                [] { test_mimic_crba<double, articulus::simd::native_width_v<double>>(1); } },
+            { "mimic<double, native>(2)",
+                [] { test_mimic_crba<double, articulus::simd::native_width_v<double>>(2); } },
+            { "mimic<double, 1>(1)", [] { test_mimic_crba<double, 1>(1); } },
+            { "mimic<float, native>(1, true)",
+                [] { test_mimic_crba<float, articulus::simd::native_width_v<float>>(1, true); } },
+            { "mimic<double, native>(2, true)",
+                [] { test_mimic_crba<double, articulus::simd::native_width_v<double>>(2, true); } },
         };
     }
 

@@ -20,6 +20,8 @@
 
 #include "../support/assertions.hpp"
 #include "../support/batched_external_forces.hpp"
+#include "../support/cuda_ball_free_chain.hpp"
+#include "../support/cuda_mimic_batch.hpp"
 #include "../support/test_runner.hpp"
 using articulus_test::expect_near;
 
@@ -453,6 +455,75 @@ template <class T> void test_cuda_aba_failure_is_per_robot()
     }
 }
 
+// ABA with external forces on the ball/free chain against the CPU, driven by the torques of the
+// device RNEA on the same states.
+template <class T> void test_cuda_aba_external_forces_match_cpu()
+{
+    articulus_test::CudaBallFreeChain<T> chain;
+    using Chain = articulus_test::CudaBallFreeChain<T>;
+    const auto& model = chain.model;
+    constexpr int batch_size = Chain::batch_size;
+    chain.batch.upload_external_forces(chain.external_forces);
+    articulus::cuda::rnea(chain.device_model, chain.batch);
+    articulus_test::synchronize_device("CUDA RNEA");
+    chain.batch.download_tau(chain.state);
+    chain.batch.upload_tau(chain.state);
+    articulus::cuda::aba(chain.device_model, chain.batch);
+    articulus_test::synchronize_device("CUDA ABA");
+    articulus::BatchState<T> result(model, batch_size);
+    chain.batch.download_accelerations(result);
+
+    articulus::Workspace<T> host_workspace(model);
+    for (int env = 0; env < batch_size; ++env) {
+        T q[11] { };
+        T v[9] { };
+        T a[9] { };
+        chain.inputs(env, q, v, a);
+        T tau[9] { };
+        for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
+            tau[coordinate] = chain.state.tau_at(coordinate)[env];
+        }
+        articulus::SpatialForce<T> external_force_at_body[3] { };
+        chain.forces(env, external_force_at_body);
+        T expected_a[9] { };
+        articulus::aba(model, host_workspace, q, v, tau, external_force_at_body, expected_a);
+        for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
+            expect_near(result.a_at(coordinate)[env], expected_a[coordinate],
+                Chain::motion_tolerance,
+                "CUDA ABA differs from CPU at environment " + std::to_string(env) + ", coordinate "
+                    + std::to_string(coordinate));
+        }
+    }
+}
+
+// Mimic model: ABA with an external force on the last body.
+template <class T> void test_cuda_mimic_aba(bool floating = false)
+{
+    articulus_test::cuda_mimic::MimicBatch<T> m(floating);
+    const int nv = m.model.nv();
+    constexpr int batch_size = articulus_test::cuda_mimic::MimicBatch<T>::batch_size;
+    articulus::Workspace<T> workspace(m.model);
+    std::vector<T> e_aba(static_cast<std::size_t>(nv) * batch_size);
+    for (int environment = 0; environment < batch_size; ++environment) {
+        std::vector<T> aba(static_cast<std::size_t>(nv));
+        articulus::aba(m.model, workspace, m.q[environment].data(), m.v[environment].data(),
+            m.tau[environment].data(), m.external_env[environment].data(), aba.data());
+        m.scatter(e_aba, aba, environment);
+    }
+    articulus::cuda::aba(m.device_model, m.batch);
+    m.sync();
+    articulus::BatchState<T> acceleration_state(m.model, batch_size);
+    m.batch.download_accelerations(acceleration_state);
+    for (int dof = 0; dof < nv; ++dof) {
+        for (int environment = 0; environment < batch_size; ++environment) {
+            expect_near(acceleration_state.a_at(dof)[environment],
+                e_aba[static_cast<std::size_t>(dof) * batch_size + environment],
+                articulus_test::cuda_mimic::MimicBatch<T>::tolerance,
+                "CUDA mimic ABA differs from CPU");
+        }
+    }
+}
+
 articulus_test::TestCases cuda_aba_cases()
 {
     return {
@@ -473,5 +544,13 @@ articulus_test::TestCases cuda_aba_cases()
         { "aba_failure_is_per_robot<float>", [] { test_cuda_aba_failure_is_per_robot<float>(); } },
         { "aba_failure_is_per_robot<double>",
             [] { test_cuda_aba_failure_is_per_robot<double>(); } },
+        { "aba_external_forces_match_cpu<float>",
+            [] { test_cuda_aba_external_forces_match_cpu<float>(); } },
+        { "aba_external_forces_match_cpu<double>",
+            [] { test_cuda_aba_external_forces_match_cpu<double>(); } },
+        { "mimic<float>", [] { test_cuda_mimic_aba<float>(); } },
+        { "mimic<double>", [] { test_cuda_mimic_aba<double>(); } },
+        { "mimic<float>(floating)", [] { test_cuda_mimic_aba<float>(true); } },
+        { "mimic<double>(floating)", [] { test_cuda_mimic_aba<double>(true); } },
     };
 }

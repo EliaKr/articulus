@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/cuda_mimic_batch.hpp"
 #include "../support/models.hpp"
 #include "../support/test_runner.hpp"
 using articulus_test::expect_near;
@@ -255,6 +256,65 @@ template <class T> void test_cuda_crba_vjp_match_scalar()
     compare(xz_bar, e_xz_bar, "CUDA crba_vjp x_bar differs from CPU");
 }
 
+// Mimic model: rnea_vjp and aba_vjp with the external force applied.
+template <class T> void test_cuda_mimic_vjp(bool floating = false)
+{
+    articulus_test::cuda_mimic::MimicBatch<T> m(floating);
+    const int nv = m.model.nv();
+    constexpr int batch_size = articulus_test::cuda_mimic::MimicBatch<T>::batch_size;
+    articulus::Workspace<T> workspace(m.model);
+    articulus::VjpWorkspace<T> vjp(m.model);
+    std::vector<std::vector<T>> expected(
+        8, std::vector<T>(static_cast<std::size_t>(nv) * batch_size));
+    for (int environment = 0; environment < batch_size; ++environment) {
+        const auto& q = m.q[environment];
+        const auto& v = m.v[environment];
+        const auto& external = m.external_env[environment];
+        std::vector<std::vector<T>> lane(8, std::vector<T>(static_cast<std::size_t>(nv)));
+        articulus::rnea_vjp(m.model, workspace, vjp, q.data(), v.data(), m.a[environment].data(),
+            m.tau_bar[environment].data(), external.data(), lane[0].data(), lane[1].data(),
+            lane[2].data(), lane[3].data());
+        articulus::aba_vjp(m.model, workspace, vjp, q.data(), v.data(), m.tau[environment].data(),
+            m.a_bar[environment].data(), external.data(), lane[4].data(), lane[5].data(),
+            lane[6].data(), lane[7].data());
+        for (std::size_t output = 0; output < lane.size(); ++output) {
+            m.scatter(expected[output], lane[output], environment);
+        }
+    }
+
+    // aba_vjp() must run before rnea_vjp() since both legitimately share
+    // a_data()/tau_data() with the primal algorithms (see articulus::cuda::aba_vjp's
+    // docs); restore the original (q, v, a, tau) before rnea_vjp() runs.
+    m.batch.upload_tau_bar(m.tau_bar_batch);
+    m.batch.upload_a_bar(m.a_bar_batch);
+    articulus::cuda::aba_vjp(m.device_model, m.batch);
+    m.sync();
+    std::vector<T> aba_vjp_a_batch, aba_vjp_tau_bar_batch, aba_vjp_q_bar_batch, aba_vjp_v_bar_batch;
+    m.batch.download(m.batch.a_data(), aba_vjp_a_batch);
+    m.batch.download(m.batch.aba_vjp_tau_bar_device(), aba_vjp_tau_bar_batch);
+    m.batch.download(m.batch.aba_vjp_q_bar_device(), aba_vjp_q_bar_batch);
+    m.batch.download(m.batch.aba_vjp_v_bar_device(), aba_vjp_v_bar_batch);
+    m.compare(aba_vjp_a_batch, expected[4], "CUDA mimic aba_vjp a differs from CPU");
+    m.compare(aba_vjp_tau_bar_batch, expected[5], "CUDA mimic aba_vjp tau_bar differs from CPU");
+    m.compare(aba_vjp_q_bar_batch, expected[6], "CUDA mimic aba_vjp q_bar differs from CPU");
+    m.compare(aba_vjp_v_bar_batch, expected[7], "CUDA mimic aba_vjp v_bar differs from CPU");
+
+    m.batch.upload_state(m.state);
+    m.batch.upload_tau(m.state);
+    articulus::cuda::rnea_vjp(m.device_model, m.batch);
+    m.sync();
+    std::vector<T> rnea_vjp_tau_batch, rnea_vjp_q_bar_batch, rnea_vjp_v_bar_batch,
+        rnea_vjp_a_bar_batch;
+    m.batch.download(m.batch.tau_data(), rnea_vjp_tau_batch);
+    m.batch.download(m.batch.rnea_vjp_q_bar_device(), rnea_vjp_q_bar_batch);
+    m.batch.download(m.batch.rnea_vjp_v_bar_device(), rnea_vjp_v_bar_batch);
+    m.batch.download(m.batch.rnea_vjp_a_bar_device(), rnea_vjp_a_bar_batch);
+    m.compare(rnea_vjp_tau_batch, expected[0], "CUDA mimic rnea_vjp tau differs from CPU");
+    m.compare(rnea_vjp_q_bar_batch, expected[1], "CUDA mimic rnea_vjp q_bar differs from CPU");
+    m.compare(rnea_vjp_v_bar_batch, expected[2], "CUDA mimic rnea_vjp v_bar differs from CPU");
+    m.compare(rnea_vjp_a_bar_batch, expected[3], "CUDA mimic rnea_vjp a_bar differs from CPU");
+}
+
 articulus_test::TestCases cuda_vjp_cases()
 {
     return {
@@ -262,5 +322,9 @@ articulus_test::TestCases cuda_vjp_cases()
         { "vjp_match_scalar<double>", [] { test_cuda_vjp_match_scalar<double>(); } },
         { "crba_vjp_match_scalar<float>", [] { test_cuda_crba_vjp_match_scalar<float>(); } },
         { "crba_vjp_match_scalar<double>", [] { test_cuda_crba_vjp_match_scalar<double>(); } },
+        { "mimic<float>", [] { test_cuda_mimic_vjp<float>(); } },
+        { "mimic<double>", [] { test_cuda_mimic_vjp<double>(); } },
+        { "mimic<float>(floating)", [] { test_cuda_mimic_vjp<float>(true); } },
+        { "mimic<double>(floating)", [] { test_cuda_mimic_vjp<double>(true); } },
     };
 }
