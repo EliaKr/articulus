@@ -201,6 +201,8 @@ function(_articulus_cache_add_project name)
         ${_patch_args}
         PREFIX "${CMAKE_BINARY_DIR}/external/${name}"
         INSTALL_DIR "${ARTICULUS_DEPENDENCY_CACHE_PREFIX}"
+        # A semicolon would not survive this function's argument forwarding: list values use "|".
+        LIST_SEPARATOR "|"
         CMAKE_ARGS ${_articulus_cache_common_cmake_args} ${ARG_CMAKE_ARGS}
         UPDATE_DISCONNECTED ${ARTICULUS_CACHE_UPDATE_DISCONNECTED}
         LOG_DOWNLOAD ON
@@ -282,7 +284,13 @@ if(ARTICULUS_CACHE_BUILD_PINOCCHIO
         GIT_TAG "${ARTICULUS_CACHE_BOOST_GIT_TAG}"
         CMAKE_ARGS
             -DBOOST_ENABLE_CMAKE:BOOL=ON
-            -DBOOST_INCLUDE_LIBRARIES:STRING=filesystem\\;serialization
+            # Pinocchio's headers use these beyond the two libraries it links; only those two need to be
+            # compiled for it, so the iostreams compression backends stay off.
+            -DBOOST_INCLUDE_LIBRARIES:STRING=asio|filesystem|foreach|graph|iostreams|logic|math|property_tree|serialization
+            -DBOOST_IOSTREAMS_ENABLE_BZIP2:BOOL=OFF
+            -DBOOST_IOSTREAMS_ENABLE_LZMA:BOOL=OFF
+            -DBOOST_IOSTREAMS_ENABLE_ZLIB:BOOL=OFF
+            -DBOOST_IOSTREAMS_ENABLE_ZSTD:BOOL=OFF
             -DBOOST_ENABLE_MPI:BOOL=OFF
             -DBOOST_ENABLE_PYTHON:BOOL=OFF)
     list(APPEND _articulus_cache_targets articulus_dep_boost)

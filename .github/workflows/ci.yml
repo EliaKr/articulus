@@ -86,6 +86,10 @@ jobs:
             -DARTICULUS_NATIVE_ARCHITECTURE=$ARCHITECTURE \
             -DARTICULUS_DEPENDENCY_CACHE_PREFIX=$PWD/build-dependencies/prefix
           cmake --build build-dependencies --parallel 4
+      # The dependency builds write their output to log files that the job would otherwise lose.
+      - name: Show the dependency logs
+        if: failure()
+        run: find build-dependencies/external -name '*-configure-*.log' -o -name '*-build-err.log' | xargs -r tail -n 40
       - name: Configure
         run: |
           cmake -S . -B build -G Ninja \

@@ -43,6 +43,18 @@ if(EXISTS "${_pinocchio_cmake}")
     file(WRITE "${_pinocchio_cmake}" "${_pinocchio_text}")
 endif()
 
+# jrl-cmakemodules forces Boost_USE_STATIC_LIBS off, here and in the package config it exports, and
+# a static-only Boost's package config rejects such a search. A -D option cannot override it.
+set(_jrl_boost_cmake "${ARTICULUS_PATCH_SOURCE_DIR}/cmake/boost.cmake")
+if(EXISTS "${_jrl_boost_cmake}")
+    file(READ "${_jrl_boost_cmake}" _jrl_boost_text)
+    string(REGEX REPLACE
+        "([Ss][Ee][Tt]\\(Boost_USE_STATIC_LIBS) OFF\\)"
+        "\\1 ON)"
+        _jrl_boost_text "${_jrl_boost_text}")
+    file(WRITE "${_jrl_boost_cmake}" "${_jrl_boost_text}")
+endif()
+
 # urdfdom 5.1.2's parser header uses world types without including them.
 set(_urdf_parser_header
     "${ARTICULUS_PATCH_SOURCE_DIR}/urdf_parser/include/urdf_parser/urdf_parser.h")
