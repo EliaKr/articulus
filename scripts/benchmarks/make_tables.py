@@ -507,7 +507,8 @@ def variability(cells, reps):
 def parse_compare(directory):
     """{(family, model, precision, backend, algorithm, mode, robots): ns per robot} from the CSV
     files of the Python scripts (bard_benchmark.py, grid_benchmark.py, grid_backward_benchmark.py,
-    python_overhead.py --csv). One run each, so these cells are single measurements."""
+    python_overhead.py --csv). One run each, so these cells are single measurements, except that
+    python_overhead.py keeps the fastest of its rounds."""
     data = {}
     for path in sorted(glob.glob(os.path.join(directory, "*.csv"))):
         with open(path, newline="") as handle:

@@ -1774,69 +1774,74 @@ the SIMD batch against the `SIMD` row, `articulus.torch` (forward only) against 
 row, and the Python CUDA batch against the `CUDA` compute row. `articulus.torch` with the
 backward pass has no C++ counterpart.
 
-Crossing the binding costs about 0.6-0.8 µs per scalar call, and up to about 110 ns per
-robot for a SIMD batch (often below the run-to-run noise at 4096 robots). `articulus.torch` adds about 0.8 µs per robot at
-32 robots, but only a few percent of the C++ time at 4096. With 32 robots the CUDA rows are
-launch-latency bound and differ between runs by more than the binding cost, so they can
-come out negative. This table used `--warmup 20 --iterations 200`.
+Crossing the binding costs about 0.7-1.1 µs per scalar call, 44-137 ns per robot for a SIMD
+batch at 32 robots, and at most 41 ns at 4096, where it is often below the run-to-run noise.
+`articulus.torch` adds about 0.8-1.0 µs per robot at 32 robots and 5-23% of the C++ time at 4096.
+The Python CUDA rows match C++ to within about 1%, because they launch the same kernels, so
+the small negative values in the table are noise.
+
+Both sides run in the same 3 rounds, pinned to one core, and each keeps its fastest. The GPU is kept
+busy for 0.5 s before each CUDA measurement: from idle it takes about 0.2 s to reach its full clocks,
+and a measurement that starts earlier reads over 10% slow, on either side. This table used
+`--warmup 20 --iterations 200 --rounds 3 --cpu 3`.
 
 <!-- bench:begin compare-python-overhead -->
 | Model | Precision | Algorithm | Python call | Robots | Python ns/robot | C++ ns/robot | Python - C++ |
 |---|---|---|---|---:|---:|---:|---:|
-| g1 | double | ABA | `python-batch` | 32 | 1764 | 1737 | 27.5 |
-| g1 | double | ABA | `python-batch` | 4096 | 2261 | 2292 | -30.1 |
-| g1 | double | RNEA | `python-batch` | 32 | 609 | 557 | 52.2 |
-| g1 | double | RNEA | `python-batch` | 4096 | 784 | 911 | -126.1 |
-| g1 | double | ABA | `python-cuda` | 32 | 11040 | 12509 | -1469.6 |
-| g1 | double | ABA | `python-cuda` | 4096 | 219 | 168 | 51.5 |
-| g1 | double | RNEA | `python-cuda` | 32 | 5140 | 4500 | 639 |
-| g1 | double | RNEA | `python-cuda` | 4096 | 67.4 | 67.4 | 0.0 |
-| g1 | double | ABA | `python-scalar` | 1 | 4078 | 3401 | 677 |
-| g1 | double | RNEA | `python-scalar` | 1 | 1893 | 1100 | 793 |
-| g1 | double | ABA | `python-torch` | 32 | 2688 | 1737 | 952 |
-| g1 | double | ABA | `python-torch` | 4096 | 2726 | 2292 | 434 |
-| g1 | double | RNEA | `python-torch` | 32 | 1469 | 557 | 912 |
-| g1 | double | RNEA | `python-torch` | 4096 | 962 | 911 | 50.9 |
-| g1 | double | ABA | `python-torch+grad` | 32 | 8643 | - | - |
-| g1 | double | ABA | `python-torch+grad` | 4096 | 7608 | - | - |
-| g1 | double | RNEA | `python-torch+grad` | 32 | 5677 | - | - |
-| g1 | double | RNEA | `python-torch+grad` | 4096 | 2945 | - | - |
-| go2 | double | ABA | `python-batch` | 32 | 981 | 974 | 6.9 |
-| go2 | double | ABA | `python-batch` | 4096 | 1223 | 1207 | 16.1 |
-| go2 | double | RNEA | `python-batch` | 32 | 330 | 277 | 52.9 |
-| go2 | double | RNEA | `python-batch` | 4096 | 372 | 396 | -24.1 |
-| go2 | double | ABA | `python-cuda` | 32 | 6050 | 8788 | -2737.8 |
-| go2 | double | ABA | `python-cuda` | 4096 | 101 | 98.6 | 2.8 |
-| go2 | double | RNEA | `python-cuda` | 32 | 3208 | 2836 | 372 |
-| go2 | double | RNEA | `python-cuda` | 4096 | 35.9 | 36.2 | -0.3 |
-| go2 | double | ABA | `python-scalar` | 1 | 2368 | 1695 | 672 |
-| go2 | double | RNEA | `python-scalar` | 1 | 1313 | 635 | 678 |
-| go2 | double | ABA | `python-torch` | 32 | 1769 | 974 | 794 |
-| go2 | double | ABA | `python-torch` | 4096 | 1383 | 1207 | 176 |
-| go2 | double | RNEA | `python-torch` | 32 | 1125 | 277 | 848 |
-| go2 | double | RNEA | `python-torch` | 4096 | 458 | 396 | 62.0 |
-| go2 | double | ABA | `python-torch+grad` | 32 | 6478 | - | - |
-| go2 | double | ABA | `python-torch+grad` | 4096 | 3835 | - | - |
-| go2 | double | RNEA | `python-torch+grad` | 32 | 4660 | - | - |
-| go2 | double | RNEA | `python-torch+grad` | 4096 | 1585 | - | - |
-| talos | double | ABA | `python-batch` | 32 | 3409 | 3295 | 114 |
-| talos | double | ABA | `python-batch` | 4096 | 5003 | 4907 | 96.1 |
-| talos | double | RNEA | `python-batch` | 32 | 1165 | 1095 | 69.6 |
-| talos | double | RNEA | `python-batch` | 4096 | 1880 | 1914 | -34.2 |
-| talos | double | ABA | `python-cuda` | 32 | 20957 | 23495 | -2538.8 |
-| talos | double | ABA | `python-cuda` | 4096 | 417 | 379 | 38.0 |
-| talos | double | RNEA | `python-cuda` | 32 | 11276 | 8602 | 2674 |
-| talos | double | RNEA | `python-cuda` | 4096 | 157 | 143 | 14.5 |
-| talos | double | ABA | `python-scalar` | 1 | 6530 | 5954 | 576 |
-| talos | double | RNEA | `python-scalar` | 1 | 2897 | 2114 | 783 |
-| talos | double | ABA | `python-torch` | 32 | 4474 | 3295 | 1179 |
-| talos | double | ABA | `python-torch` | 4096 | 5480 | 4907 | 573 |
-| talos | double | RNEA | `python-torch` | 32 | 2143 | 1095 | 1048 |
-| talos | double | RNEA | `python-torch` | 4096 | 2298 | 1914 | 384 |
-| talos | double | ABA | `python-torch+grad` | 32 | 13248 | - | - |
-| talos | double | ABA | `python-torch+grad` | 4096 | 16032 | - | - |
-| talos | double | RNEA | `python-torch+grad` | 32 | 7722 | - | - |
-| talos | double | RNEA | `python-torch+grad` | 4096 | 6511 | - | - |
+| g1 | double | ABA | `python-batch` | 32 | 1610 | 1539 | 70.6 |
+| g1 | double | ABA | `python-batch` | 4096 | 1602 | 1607 | -4.9 |
+| g1 | double | RNEA | `python-batch` | 32 | 563 | 491 | 71.3 |
+| g1 | double | RNEA | `python-batch` | 4096 | 572 | 570 | 2.4 |
+| g1 | double | ABA | `python-cuda` | 32 | 10945 | 10946 | -1.1 |
+| g1 | double | ABA | `python-cuda` | 4096 | 168 | 167 | 1.2 |
+| g1 | double | RNEA | `python-cuda` | 32 | 4519 | 4517 | 2.2 |
+| g1 | double | RNEA | `python-cuda` | 4096 | 61.1 | 60.8 | 0.3 |
+| g1 | double | ABA | `python-scalar` | 1 | 3611 | 2779 | 832 |
+| g1 | double | RNEA | `python-scalar` | 1 | 1723 | 1054 | 669 |
+| g1 | double | ABA | `python-torch` | 32 | 2475 | 1539 | 935 |
+| g1 | double | ABA | `python-torch` | 4096 | 1711 | 1607 | 104 |
+| g1 | double | RNEA | `python-torch` | 32 | 1399 | 491 | 907 |
+| g1 | double | RNEA | `python-torch` | 4096 | 657 | 570 | 86.5 |
+| g1 | double | ABA | `python-torch+grad` | 32 | 7839 | - | - |
+| g1 | double | ABA | `python-torch+grad` | 4096 | 4723 | - | - |
+| g1 | double | RNEA | `python-torch+grad` | 32 | 5224 | - | - |
+| g1 | double | RNEA | `python-torch+grad` | 4096 | 2085 | - | - |
+| go2 | double | ABA | `python-batch` | 32 | 861 | 802 | 58.8 |
+| go2 | double | ABA | `python-batch` | 4096 | 855 | 841 | 13.7 |
+| go2 | double | RNEA | `python-batch` | 32 | 313 | 266 | 46.7 |
+| go2 | double | RNEA | `python-batch` | 4096 | 298 | 296 | 2.1 |
+| go2 | double | ABA | `python-cuda` | 32 | 5856 | 5875 | -18.8 |
+| go2 | double | ABA | `python-cuda` | 4096 | 91.0 | 90.5 | 0.4 |
+| go2 | double | RNEA | `python-cuda` | 32 | 2390 | 2388 | 1.8 |
+| go2 | double | RNEA | `python-cuda` | 4096 | 32.7 | 32.8 | -0.1 |
+| go2 | double | ABA | `python-scalar` | 1 | 2199 | 1479 | 720 |
+| go2 | double | RNEA | `python-scalar` | 1 | 1236 | 572 | 664 |
+| go2 | double | ABA | `python-torch` | 32 | 1712 | 802 | 910 |
+| go2 | double | ABA | `python-torch` | 4096 | 885 | 841 | 44.3 |
+| go2 | double | RNEA | `python-torch` | 32 | 1082 | 266 | 816 |
+| go2 | double | RNEA | `python-torch` | 4096 | 341 | 296 | 44.7 |
+| go2 | double | ABA | `python-torch+grad` | 32 | 5816 | - | - |
+| go2 | double | ABA | `python-torch+grad` | 4096 | 2419 | - | - |
+| go2 | double | RNEA | `python-torch+grad` | 32 | 4316 | - | - |
+| go2 | double | RNEA | `python-torch+grad` | 4096 | 1083 | - | - |
+| talos | double | ABA | `python-batch` | 32 | 3137 | 3001 | 137 |
+| talos | double | ABA | `python-batch` | 4096 | 3085 | 3045 | 40.7 |
+| talos | double | RNEA | `python-batch` | 32 | 1027 | 983 | 43.7 |
+| talos | double | RNEA | `python-batch` | 4096 | 1097 | 1094 | 3.1 |
+| talos | double | ABA | `python-cuda` | 32 | 20941 | 20954 | -12.7 |
+| talos | double | ABA | `python-cuda` | 4096 | 318 | 317 | 1.3 |
+| talos | double | RNEA | `python-cuda` | 32 | 8718 | 8699 | 18.7 |
+| talos | double | RNEA | `python-cuda` | 4096 | 114 | 114 | -0.0 |
+| talos | double | ABA | `python-scalar` | 1 | 6463 | 5329 | 1134 |
+| talos | double | RNEA | `python-scalar` | 1 | 2696 | 1939 | 757 |
+| talos | double | ABA | `python-torch` | 32 | 4044 | 3001 | 1043 |
+| talos | double | ABA | `python-torch` | 4096 | 3384 | 3045 | 340 |
+| talos | double | RNEA | `python-torch` | 32 | 2012 | 983 | 1029 |
+| talos | double | RNEA | `python-torch` | 4096 | 1343 | 1094 | 249 |
+| talos | double | ABA | `python-torch+grad` | 32 | 12161 | - | - |
+| talos | double | ABA | `python-torch+grad` | 4096 | 9948 | - | - |
+| talos | double | RNEA | `python-torch+grad` | 32 | 7079 | - | - |
+| talos | double | RNEA | `python-torch+grad` | 4096 | 4673 | - | - |
 <!-- bench:end compare-python-overhead -->
 
 ## Running the benchmark executables directly
@@ -1910,7 +1915,7 @@ precision to print the matching C++ compute time and the difference:
 
 ```sh
 PYTHONPATH=build/python python3 scripts/benchmarks/python_overhead.py \
-  --build-dir build --models go2 g1 --robots 32 --precision both
+  --build-dir build --models go2 g1 --robots 32 --precision both --cpu 3
 ```
 
 ## Reproducing the reported comparison

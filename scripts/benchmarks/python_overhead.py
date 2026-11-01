@@ -16,8 +16,13 @@ conversion, output allocation, dispatch) and, for torch, of autograd bookkeeping
 Python inputs are random states, not the C++ benchmarks' fixed ones; timings do not
 depend on the values.
 
+Both sides run in the same --rounds, one after the other, and each keeps its fastest round, so a
+slow spell does not land on one side. An idle GPU drops to its lowest clocks and needs about 0.2 s
+of work to come back, which a short warmup does not cover and which costs over 10% of a row, so
+the GPU is kept busy right before each CUDA measurement. --cpu pins everything to one core.
+
     PYTHONPATH=build/python python3 scripts/benchmarks/python_overhead.py \\
-        --build-dir build --models go2 g1 --robots 32
+        --build-dir build --models go2 g1 --robots 32 --cpu 3
 """
 
 from __future__ import annotations
@@ -25,7 +30,9 @@ from __future__ import annotations
 import argparse
 import csv
 import io
+import os
 import subprocess
+import time
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +42,7 @@ from common import (Results, add_common_arguments, check_options, import_articul
 
 MODELS = ("a1", "g1", "go2", "panda", "talos")
 ALGORITHMS = ("RNEA", "ABA")
+GPU_WARM_SECONDS = 0.5
 
 
 def parse_args() -> argparse.Namespace:
@@ -44,6 +52,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--build-dir", help="directory holding the C++ benchmark executables")
     parser.add_argument("--threads", type=int, default=1, help="SIMD worker threads")
     parser.add_argument("--no-torch", action="store_true", help="skip the PyTorch rows")
+    parser.add_argument("--rounds", type=int, default=3,
+                        help="rounds of C++ and Python; each side keeps its fastest")
+    parser.add_argument("--cpu", type=int,
+                        help="pin this script and the C++ executables to this core (--threads 1)")
     return parser.parse_args()
 
 
@@ -63,6 +75,14 @@ def cpp_rows(build_dir: str | None, executable: str, model: str, robots: int, pr
             for row in csv.DictReader(io.StringIO(output)) if row["mode"] == "compute"}
 
 
+def warm_gpu(operation, synchronize) -> None:
+    """Keeps the GPU busy long enough to bring it up from its idle clocks."""
+    end = time.perf_counter() + GPU_WARM_SECONDS
+    while time.perf_counter() < end:
+        operation()
+        synchronize()
+
+
 def report(results: Results, summary: list, model, name: str, precision: str, robots: int,
            backend: str, algorithm: str, us: float, cpp: dict, cpp_key) -> None:
     """Records the Python row and, when available, the C++ row it is compared with (as
@@ -79,6 +99,12 @@ def report(results: Results, summary: list, model, name: str, precision: str, ro
 def main() -> None:
     args = parse_args()
     check_options(args, "threads")
+    if args.rounds <= 0:
+        raise SystemExit("--rounds must be positive")
+    if args.cpu is not None:
+        if args.threads != 1:
+            raise SystemExit("--cpu needs --threads 1")
+        os.sched_setaffinity(0, {args.cpu})
     articulus = import_articulus()
     torch = None
     if not args.no_torch:
@@ -97,11 +123,6 @@ def main() -> None:
             dtype = precision_dtype(precision)
             model = load_model(articulus, name, precision)
             for robots in args.robots:
-                cpp = cpp_rows(args.build_dir, "articulus_benchmarks", name, robots, precision,
-                               args)
-                if have_cuda:
-                    cpp.update(cpp_rows(args.build_dir, "articulus_cuda_benchmarks", name,
-                                        robots, precision, args))
                 q, v, a, tau = (x.astype(dtype) for x in
                                 random_states(articulus, model, robots, args.seed))
                 q_soa, v_soa, a_soa, tau_soa = (np.ascontiguousarray(x.T) for x in (q, v, a, tau))
@@ -122,47 +143,69 @@ def main() -> None:
                     "RNEA": lambda: articulus.batch.rnea(batch_workspace, q_soa, v_soa, a_soa),
                     "ABA": lambda: articulus.batch.aba(batch_workspace, q_soa, v_soa, tau_soa),
                 }
-                for algorithm in ALGORITHMS:
-                    us = time_operation(scalar[algorithm], args.warmup, args.iterations)
-                    report(results, summary, model, name, precision, 1, "python-scalar",
-                           algorithm, us, cpp, ("CPU", algorithm))
-                    us = time_operation(batched[algorithm], args.warmup, args.iterations)
-                    report(results, summary, model, name, precision, robots, "python-batch",
-                           algorithm, us, cpp, ("SIMD", algorithm))
-
-                if torch is not None:
-                    torch_dtype = torch.float32 if precision == "float" else torch.float64
-                    tq, tv, ta, ttau = (torch.from_numpy(np.ascontiguousarray(x)).to(torch_dtype)
-                                        for x in (q, v, a, tau))
-                    tv.requires_grad_(True)
-                    calls = {"RNEA": lambda: articulus.torch.rnea(model, tq, tv, ta,
-                                                                  threads=args.threads),
-                             "ABA": lambda: articulus.torch.aba(model, tq, tv, ttau,
-                                                                threads=args.threads)}
-                    for algorithm in ALGORITHMS:
-                        call = calls[algorithm]
-                        with torch.no_grad():
-                            us = time_operation(call, args.warmup, args.iterations)
-                        report(results, summary, model, name, precision, robots, "python-torch",
-                               algorithm, us, cpp, ("SIMD", algorithm))
-                        us = time_operation(lambda: call().sum().backward(), args.warmup,
-                                            args.iterations)
-                        report(results, summary, model, name, precision, robots,
-                               "python-torch+grad", algorithm, us, cpp, None)
-
                 if have_cuda:
                     device_model = (articulus.cuda.DeviceModel if precision == "double"
                                     else articulus.cuda.DeviceModel32)(model)
                     batch = (articulus.cuda.Batch if precision == "double"
                              else articulus.cuda.Batch32)(device_model, model, robots)
+                    batch.upload(q=q_soa, v=v_soa, a=a_soa, tau=tau_soa)
+                    articulus.cuda.synchronize()
+                    cuda_calls = {"RNEA": articulus.cuda.rnea, "ABA": articulus.cuda.aba}
+                if torch is not None:
+                    torch_dtype = torch.float32 if precision == "float" else torch.float64
+                    tq, tv, ta, ttau = (torch.from_numpy(np.ascontiguousarray(x)).to(torch_dtype)
+                                        for x in (q, v, a, tau))
+                    tv.requires_grad_(True)
+                    torch_calls = {"RNEA": lambda: articulus.torch.rnea(model, tq, tv, ta,
+                                                                        threads=args.threads),
+                                   "ABA": lambda: articulus.torch.aba(model, tq, tv, ttau,
+                                                                      threads=args.threads)}
+
+                cpp = {}
+                python = {}
+
+                def keep_fastest(best: dict, rows: dict) -> None:
+                    for key, value in rows.items():
+                        best[key] = min(value, best.get(key, value))
+
+                for _ in range(args.rounds):
+                    keep_fastest(cpp, cpp_rows(args.build_dir, "articulus_benchmarks", name,
+                                               robots, precision, args))
+                    if have_cuda:
+                        warm_gpu(lambda: articulus.cuda.rnea(batch, download=False),
+                                 articulus.cuda.synchronize)
+                        keep_fastest(cpp, cpp_rows(args.build_dir, "articulus_cuda_benchmarks",
+                                                   name, robots, precision, args))
+                    rows = {}
                     for algorithm in ALGORITHMS:
-                        batch.upload(q=q_soa, v=v_soa, a=a_soa, tau=tau_soa)
-                        articulus.cuda.synchronize()
-                        call = (articulus.cuda.rnea if algorithm == "RNEA" else articulus.cuda.aba)
-                        us = time_operation(lambda: call(batch, download=False), args.warmup,
-                                            args.iterations, articulus.cuda.synchronize)
-                        report(results, summary, model, name, precision, robots, "python-cuda",
-                               algorithm, us, cpp, (cuda_backend, algorithm))
+                        rows["python-scalar", algorithm] = time_operation(
+                            scalar[algorithm], args.warmup, args.iterations)
+                        rows["python-batch", algorithm] = time_operation(
+                            batched[algorithm], args.warmup, args.iterations)
+                    if torch is not None:
+                        for algorithm in ALGORITHMS:
+                            call = torch_calls[algorithm]
+                            with torch.no_grad():
+                                rows["python-torch", algorithm] = time_operation(
+                                    call, args.warmup, args.iterations)
+                            rows["python-torch+grad", algorithm] = time_operation(
+                                lambda: call().sum().backward(), args.warmup, args.iterations)
+                    if have_cuda:
+                        for algorithm in ALGORITHMS:
+                            call = cuda_calls[algorithm]
+                            launch = lambda: call(batch, download=False)  # noqa: E731
+                            warm_gpu(launch, articulus.cuda.synchronize)
+                            rows["python-cuda", algorithm] = time_operation(
+                                launch, args.warmup, args.iterations, articulus.cuda.synchronize)
+                    keep_fastest(python, rows)
+
+                cpp_keys = {"python-scalar": "CPU", "python-batch": "SIMD", "python-torch": "SIMD",
+                            "python-torch+grad": None, "python-cuda": cuda_backend}
+                for (backend, algorithm), us in python.items():
+                    cpp_backend = cpp_keys[backend]
+                    report(results, summary, model, name, precision,
+                           1 if backend == "python-scalar" else robots, backend, algorithm, us,
+                           cpp, (cpp_backend, algorithm) if cpp_backend else None)
 
     print()
     print("| Model | Precision | Algorithm | Python call | Robots | Python ns/robot "
