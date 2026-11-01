@@ -5,7 +5,7 @@
  * @file simd.hpp
  * @brief Umbrella header for CPU SIMD batch algorithms.
  *
- * Include the individual `algorithm/simd/*.hpp` headers for the operations
+ * Include the individual headers in `algorithm/simd/` for the operations
  * needed by an application, or include this header for the complete SIMD
  * algorithm surface.
  */
