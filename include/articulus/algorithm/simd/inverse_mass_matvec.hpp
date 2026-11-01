@@ -35,7 +35,7 @@ namespace articulus::simd
 
         template <bool HasMimic, class T, int Width>
         void inverse_mass_matvec_pass(
-            const Model<T>& model, Workspace<T, Width>& workspace, const T* x, T* z)
+            const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x, T* z)
         {
             auto& jvp_storage = workspace.jvp_storage();
             auto& storage = workspace.minv_storage();
@@ -51,13 +51,13 @@ namespace articulus::simd
 
             if constexpr (HasMimic) {
                 auto& clusters = workspace.mimic_storage();
-                workspace.parallel_for(
-                    workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-                        DynamicsContext<T, Width, true> context { model, workspace, nullptr,
+                for_each_dynamics_pack<HasMimic>(
+                    model, workspace, q, [&](int packed_robot, int worker) {
+                        DynamicsPassContext<T, Width, true> context { model, workspace, nullptr,
                             nullptr, packed_robot, nullptr, nullptr, nullptr, nullptr };
+                        context.slot = worker;
                         context.storage = &storage;
                         context.mimic_storage = &clusters;
-                        context.slot = worker;
                         articulus::detail::algorithm_core::initialize_aba_position_only(context);
                         articulus::detail::algorithm_core::initialize_mimic_clusters(context);
                         articulus::detail::algorithm_core::backward_aba_clustered<false>(context);
@@ -73,12 +73,12 @@ namespace articulus::simd
                         context.poison(z);
                     });
             } else {
-                workspace.parallel_for(
-                    workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-                        DynamicsContext<T, Width> context { model, workspace, nullptr, nullptr,
+                for_each_dynamics_pack<HasMimic>(
+                    model, workspace, q, [&](int packed_robot, int worker) {
+                        DynamicsPassContext<T, Width> context { model, workspace, nullptr, nullptr,
                             packed_robot, nullptr, nullptr, nullptr, nullptr };
-                        context.storage = &storage;
                         context.slot = worker;
+                        context.storage = &storage;
                         articulus::detail::algorithm_core::initialize_aba_position_only(context);
                         articulus::detail::algorithm_core::backward_aba_position_only(context);
 
@@ -110,11 +110,10 @@ namespace articulus::simd
             (void)Validate;
 #endif
             workspace.invalidate_body_state();
-            detail::compute_dynamics_kinematics(model, workspace, q);
             if (model.num_mimic_joints() > 0) {
-                inverse_mass_matvec_pass<true>(model, workspace, x, z);
+                inverse_mass_matvec_pass<true>(model, workspace, q, x, z);
             } else {
-                inverse_mass_matvec_pass<false>(model, workspace, x, z);
+                inverse_mass_matvec_pass<false>(model, workspace, q, x, z);
             }
         }
 

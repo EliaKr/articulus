@@ -263,6 +263,44 @@ namespace articulus::simd
             output = jacobian_;
         }
 
+        /** @copydoc Workspace::upload_inertias(const std::vector<SpatialInertia<T>>&) */
+        void upload_inertias(const std::vector<SpatialInertia<T>>& inertias)
+        {
+            workspace_.upload_inertias(inertias);
+            generalized_accelerations_valid_ = false;
+        }
+
+        /** @copydoc Workspace::upload_inertias(const std::vector<int>&, const
+         * std::vector<SpatialInertia<T>>&) */
+        void upload_inertias(
+            const std::vector<int>& robots, const std::vector<SpatialInertia<T>>& inertias)
+        {
+            workspace_.upload_inertias(robots, inertias);
+            generalized_accelerations_valid_ = false;
+        }
+
+        /** @copydoc Workspace::upload_gravity(const std::vector<Vec3<T>>&) */
+        void upload_gravity(const std::vector<Vec3<T>>& gravity)
+        {
+            workspace_.upload_gravity(gravity);
+            generalized_accelerations_valid_ = false;
+        }
+
+        /** @copydoc Workspace::upload_gravity(const std::vector<int>&, const std::vector<Vec3<T>>&)
+         */
+        void upload_gravity(const std::vector<int>& robots, const std::vector<Vec3<T>>& gravity)
+        {
+            workspace_.upload_gravity(robots, gravity);
+            generalized_accelerations_valid_ = false;
+        }
+
+        /** @copydoc Workspace::clear_parameter_overrides */
+        void clear_parameter_overrides()
+        {
+            workspace_.clear_parameter_overrides();
+            generalized_accelerations_valid_ = false;
+        }
+
         void upload_external_forces(const std::vector<T>& forces)
         {
             const std::size_t expected

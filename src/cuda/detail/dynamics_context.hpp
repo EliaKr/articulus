@@ -11,7 +11,10 @@ namespace articulus::cuda::detail
 {
 
     // HasMimic == false compiles the mimic branches away for kernels that never see a mimic model.
-    template <class T, bool HasMimic = false> struct DynamicsContext
+    // PrecomputedInertia reads the model's own inertias and 6x6 matrices, for the kernel that is
+    // only launched without per-robot inertias, instead of rebuilding them from the compact form.
+    template <class T, bool HasMimic = false, bool PrecomputedInertia = false>
+    struct DynamicsContext
     {
         static constexpr bool has_mimic = HasMimic;
         using value_type = T;
@@ -87,11 +90,22 @@ namespace articulus::cuda::detail
             return workspace.f[static_cast<std::size_t>(body) * workspace.batch_size + environment];
         }
 
-        __device__ SpatialInertia<T> inertia(int body) const { return model.inertia[body]; }
+        __device__ SpatialInertia<T> inertia(int body) const
+        {
+            if constexpr (PrecomputedInertia) {
+                return model.inertia[body];
+            } else {
+                return model.compact_inertia[model.inertia_index(body, environment)].expand();
+            }
+        }
 
         __device__ SpatialMatrix6<T> inertia_matrix(int body) const
         {
-            return model.inertia_matrix[body];
+            if constexpr (PrecomputedInertia) {
+                return model.inertia_matrix[body];
+            } else {
+                return SpatialMatrix6<T>::from_inertia(inertia(body));
+            }
         }
 
         __device__ SpatialMatrix6<T>& articulated_inertia(int body)
@@ -374,7 +388,7 @@ namespace articulus::cuda::detail
         __device__ bool valid_joint_inertia(int body, T value) const
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-            return value > model.joint_inertia_tolerance[body];
+            return value > model.joint_inertia_tolerance[model.inertia_index(body, environment)];
 #else
             (void)body;
             (void)value;
@@ -402,7 +416,7 @@ namespace articulus::cuda::detail
                 }
             }
             const T relative = math::constants<T>::epsilon * scale * T(128);
-            const T subtree = model.joint_inertia_tolerance[body];
+            const T subtree = model.joint_inertia_tolerance[model.inertia_index(body, environment)];
             const T tolerance = relative > subtree ? relative : subtree;
             return articulus::detail::cholesky_factor(
                 matrix, dimension, factor, [](T value) { return math::sqrt(value); },

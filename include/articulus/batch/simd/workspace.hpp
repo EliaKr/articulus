@@ -389,14 +389,19 @@ namespace articulus::simd
             packed_batch_size_(checked_packed_batch_size(batch_size)),
             joint_dof_offset_(joint_offsets(model, 1)),
             joint_matrix_offset_(joint_offsets(model, 2)),
+            scratch_slots_(checked_thread_count(threads, packed_batch_size_)),
             Xup_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             pose_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             frame_pose_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
             Xtree_(static_cast<std::size_t>(model.num_bodies())),
             Xtree_transform_(static_cast<std::size_t>(model.num_bodies())),
             frame_transform_(static_cast<std::size_t>(model.num_frames())),
-            spatial_inertia_(static_cast<std::size_t>(model.num_bodies())),
-            inertia_(static_cast<std::size_t>(model.num_bodies())),
+            compact_inertia_(static_cast<std::size_t>(model.num_bodies())),
+            joint_inertia_tolerance_(static_cast<std::size_t>(model.num_bodies())),
+            gravity_ { pack_type(model.gravity().x), pack_type(model.gravity().y),
+
+                pack_type(model.gravity().z) },
+
             joint_nv_(static_cast<std::size_t>(model.num_bodies())),
             joint_subspace_(static_cast<std::size_t>(model.num_bodies()) * 6),
             v_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
@@ -411,30 +416,30 @@ namespace articulus::simd
             com_subtree_moment_rate_(
                 static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             c_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-            f_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-            articulated_inertia_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-            crba_composite_inertia_(
-                static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-            world_transform_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-            world_subspace_(static_cast<std::size_t>(model.nv()) * packed_batch_size_),
-            articulated_U_(static_cast<std::size_t>(joint_dof_offset_.back()) * packed_batch_size_),
-            articulated_bias_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
+            f_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+            articulated_inertia_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+            crba_composite_inertia_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+            world_transform_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+            world_subspace_(static_cast<std::size_t>(model.nv()) * scratch_slots_),
+            articulated_U_(static_cast<std::size_t>(joint_dof_offset_.back()) * scratch_slots_),
+            articulated_bias_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
             articulated_D_factor_(
-                static_cast<std::size_t>(joint_matrix_offset_.back()) * packed_batch_size_),
+                static_cast<std::size_t>(joint_matrix_offset_.back()) * scratch_slots_),
             articulated_D_inverse_scalar_(
-                static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
-            articulated_u_(static_cast<std::size_t>(joint_dof_offset_.back()) * packed_batch_size_),
+                static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+            articulated_u_(static_cast<std::size_t>(joint_dof_offset_.back()) * scratch_slots_),
             thread_pool_(checked_thread_count(threads, packed_batch_size_))
         {
             const ModelView<T> model_view = model.view();
+            use_shared_parameters();
             for (int body = 0; body < model.num_bodies(); ++body) {
                 Xtree_[static_cast<std::size_t>(body)] = pack_pose(model.Xtree()[body].to_pose());
                 Xtree_transform_[static_cast<std::size_t>(body)]
                     = pack_transform(model.Xtree()[body]);
-                spatial_inertia_[static_cast<std::size_t>(body)]
-                    = pack_spatial_inertia(model.inertia()[body]);
-                inertia_[static_cast<std::size_t>(body)]
-                    = pack_spatial_matrix(model_view.inertia_matrix[body]);
+                compact_inertia_[static_cast<std::size_t>(body)]
+                    = pack_compact_inertia(CompactInertia<T>::from(model.inertia()[body]));
+                joint_inertia_tolerance_[static_cast<std::size_t>(body)]
+                    = pack_type(model_view.joint_inertia_tolerance[body]);
                 joint_nv_[static_cast<std::size_t>(body)] = model_view.joint_nv[body];
                 for (int column = 0; column < 6; ++column) {
                     joint_subspace_[static_cast<std::size_t>(body) * 6 + column]
@@ -551,8 +556,13 @@ namespace articulus::simd
             thread_pool_.parallel_for(count, std::forward<Function>(function));
         }
 
-        // Packed scratch is traversed pack-major: one SIMD pack walks the
-        // complete kinematic tree before the next pack is started.
+        // Packed state is traversed pack-major: one SIMD pack walks the complete
+        // kinematic tree before the next pack is started. The dynamics algorithms
+        // keep all of it in one block per worker instead of one per pack, which
+        // they pass here in place of the pack, so a pack's scratch is still in
+        // cache when it is read back and whole batches do not go through memory.
+        // f_, the articulated-body arrays, crba_composite_inertia_, world_transform_
+        // and world_subspace_ only exist per worker.
         std::size_t body_index(int body, int packed_robot) const
         {
             return static_cast<std::size_t>(packed_robot) * model_->num_bodies() + body;
@@ -598,11 +608,156 @@ namespace articulus::simd
         }
 
         const packed_pose_type* frame_transform_data() const { return frame_transform_.data(); }
-        const SpatialMatrix6<pack_type>* inertia_data() const { return inertia_.data(); }
 
-        const SpatialInertia<pack_type>* spatial_inertia_data() const
+        // One packed robot's parameters: the model's own, or its per-robot values once uploaded.
+        const CompactInertia<pack_type>& compact_inertia(int body, int packed_robot) const
         {
-            return spatial_inertia_.data();
+            return compact_inertia_view_[static_cast<std::size_t>(packed_robot) * inertia_stride_
+                + body];
+        }
+
+        SpatialInertia<pack_type> spatial_inertia(int body, int packed_robot) const
+        {
+            return compact_inertia(body, packed_robot).expand();
+        }
+
+        SpatialMatrix6<pack_type> inertia_matrix(int body, int packed_robot) const
+        {
+            return SpatialMatrix6<pack_type>::from_inertia(spatial_inertia(body, packed_robot));
+        }
+
+        const pack_type& joint_inertia_tolerance(int body, int packed_robot) const
+        {
+            return joint_inertia_tolerance_view_[static_cast<std::size_t>(packed_robot)
+                    * inertia_stride_
+                + body];
+        }
+
+        SpatialMotion<pack_type> root_acceleration(int packed_robot) const
+        {
+            const Vec3<pack_type>& gravity
+                = gravity_view_[static_cast<std::size_t>(packed_robot) * gravity_stride_];
+            return { { }, { -gravity.x, -gravity.y, -gravity.z } };
+        }
+
+        // clang-format off
+        /**
+         * @brief Give every robot its own body inertias, without changing the model.
+         *
+         * The first upload allocates the ten numbers of an inertia and one tolerance per body and
+         * robot; until then all robots share the model's values at no cost.
+         *
+         * @param inertias `inertias[body * batch_size + robot]`.
+         * @throws std::invalid_argument When the size is wrong, an inertia is not finite, or a
+         * mass is negative.
+         */
+        // clang-format on
+        void upload_inertias(const std::vector<SpatialInertia<T>>& inertias)
+        {
+            const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
+            if (inertias.size() != bodies * batch_size_) {
+                throw std::invalid_argument("SIMD inertias need one entry per body and robot");
+            }
+            for (const SpatialInertia<T>& inertia : inertias) {
+                articulus::detail::check_body_inertia(inertia);
+            }
+            ensure_inertia_overrides();
+            for (int robot = 0; robot < batch_size_; ++robot) {
+                set_robot_inertias(robot, inertias.data() + robot, batch_size_);
+            }
+        }
+
+        // clang-format off
+        /**
+         * @brief `upload_inertias` for some robots only; the others keep their values.
+         * @param robots The robots to change.
+         * @param inertias `inertias[body * robots.size() + i]` for `robots[i]`.
+         * @throws std::invalid_argument As above, or when a robot is not in the batch.
+         */
+        // clang-format on
+        void upload_inertias(
+            const std::vector<int>& robots, const std::vector<SpatialInertia<T>>& inertias)
+        {
+            const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
+            if (inertias.size() != bodies * robots.size()) {
+                throw std::invalid_argument("SIMD inertias need one entry per body and robot");
+            }
+            for (const SpatialInertia<T>& inertia : inertias) {
+                articulus::detail::check_body_inertia(inertia);
+            }
+            check_robots(robots);
+            ensure_inertia_overrides();
+            for (std::size_t i = 0; i < robots.size(); ++i) {
+                set_robot_inertias(robots[i], inertias.data() + i, robots.size());
+            }
+        }
+
+        // clang-format off
+        /**
+         * @brief Give every robot its own gravity, without changing the model.
+         * @param gravity One vector per robot.
+         * @throws std::invalid_argument When the size is wrong or a vector is not finite.
+         */
+        // clang-format on
+        void upload_gravity(const std::vector<Vec3<T>>& gravity)
+        {
+            if (gravity.size() != static_cast<std::size_t>(batch_size_)) {
+                throw std::invalid_argument("SIMD gravity needs one entry per robot");
+            }
+            std::vector<int> robots(gravity.size());
+            for (std::size_t robot = 0; robot < robots.size(); ++robot) {
+                robots[robot] = static_cast<int>(robot);
+            }
+            upload_gravity(robots, gravity);
+        }
+
+        // clang-format off
+        /**
+         * @brief `upload_gravity` for some robots only; the others keep their values.
+         * @throws std::invalid_argument As above, or when a robot is not in the batch.
+         */
+        // clang-format on
+        void upload_gravity(const std::vector<int>& robots, const std::vector<Vec3<T>>& gravity)
+        {
+            if (gravity.size() != robots.size()) {
+                throw std::invalid_argument("SIMD gravity needs one entry per robot");
+            }
+            for (const Vec3<T>& value : gravity) {
+                articulus::detail::check_finite_vector(value, "gravity");
+            }
+            check_robots(robots);
+            if (robot_gravity_.empty() && packed_batch_size_ > 0) {
+                robot_gravity_.assign(static_cast<std::size_t>(packed_batch_size_), gravity_);
+                gravity_view_ = robot_gravity_.data();
+                gravity_stride_ = 1;
+                share_parameters_with_tree_workspace();
+            }
+            for (std::size_t i = 0; i < robots.size(); ++i) {
+                Vec3<pack_type>& packed
+                    = robot_gravity_[static_cast<std::size_t>(robots[i] / Width)];
+                const int lane = robots[i] % Width;
+                set_lane(packed.x, lane, gravity[i].x);
+                set_lane(packed.y, lane, gravity[i].y);
+                set_lane(packed.z, lane, gravity[i].z);
+            }
+        }
+
+        /** @brief Back to the model's inertias and gravity for all robots; frees the uploads. */
+        void clear_parameter_overrides()
+        {
+            std::vector<CompactInertia<pack_type>>().swap(robot_compact_inertia_);
+            std::vector<pack_type>().swap(robot_joint_inertia_tolerance_);
+            std::vector<Vec3<pack_type>>().swap(robot_gravity_);
+            use_shared_parameters();
+            share_parameters_with_tree_workspace();
+        }
+
+        /** @brief Bytes held by the per-robot uploads (zero until the first upload). */
+        std::size_t parameter_override_bytes() const
+        {
+            return robot_compact_inertia_.size() * sizeof(CompactInertia<pack_type>)
+                + robot_joint_inertia_tolerance_.size() * sizeof(pack_type)
+                + robot_gravity_.size() * sizeof(Vec3<pack_type>);
         }
 
         const int* joint_nv_data() const { return joint_nv_.data(); }
@@ -978,25 +1133,101 @@ namespace articulus::simd
                     packed.translation.z.lane(lane) } };
         }
 
-        static SpatialInertia<pack_type> pack_spatial_inertia(const SpatialInertia<T>& inertia)
+        void use_shared_parameters()
         {
-            Mat3<pack_type> inertia_com;
-            for (int entry = 0; entry < 9; ++entry) {
-                inertia_com.v[entry] = pack_type(inertia.inertia_com.v[entry]);
+            compact_inertia_view_ = compact_inertia_.data();
+            joint_inertia_tolerance_view_ = joint_inertia_tolerance_.data();
+            inertia_stride_ = 0;
+            gravity_view_ = &gravity_;
+            gravity_stride_ = 0;
+        }
+
+        // The tree-layout workspace of a mimic model has the same bodies, so it reads these
+        // arrays instead of holding its own copies.
+        void share_parameters_with_tree_workspace()
+        {
+            if (tree_workspace_ != nullptr) {
+                tree_workspace_->compact_inertia_view_ = compact_inertia_view_;
+                tree_workspace_->joint_inertia_tolerance_view_ = joint_inertia_tolerance_view_;
+                tree_workspace_->inertia_stride_ = inertia_stride_;
+                tree_workspace_->gravity_view_ = gravity_view_;
+                tree_workspace_->gravity_stride_ = gravity_stride_;
             }
+        }
+
+        void check_robots(const std::vector<int>& robots) const
+        {
+            for (const int robot : robots) {
+                if (robot < 0 || robot >= batch_size_) {
+                    throw std::invalid_argument("SIMD robot index is out of range");
+                }
+            }
+        }
+
+        // Tail lanes of the last pack keep the model's values, so they never look singular.
+        void ensure_inertia_overrides()
+        {
+            if (!robot_compact_inertia_.empty() || packed_batch_size_ == 0) {
+                return;
+            }
+            const std::size_t bodies = static_cast<std::size_t>(model_->num_bodies());
+            const std::size_t count = bodies * packed_batch_size_;
+            robot_compact_inertia_.resize(count);
+            robot_joint_inertia_tolerance_.resize(count);
+            for (std::size_t packed = 0; packed < static_cast<std::size_t>(packed_batch_size_);
+                ++packed) {
+                std::copy(compact_inertia_.begin(), compact_inertia_.end(),
+                    robot_compact_inertia_.begin() + packed * bodies);
+                std::copy(joint_inertia_tolerance_.begin(), joint_inertia_tolerance_.end(),
+                    robot_joint_inertia_tolerance_.begin() + packed * bodies);
+            }
+            compact_inertia_view_ = robot_compact_inertia_.data();
+            joint_inertia_tolerance_view_ = robot_joint_inertia_tolerance_.data();
+            inertia_stride_ = bodies;
+            share_parameters_with_tree_workspace();
+        }
+
+        static void set_lane(pack_type& pack, int lane, T value)
+        {
+            std::array<T, Width> lanes;
+            pack.store(lanes.data());
+            lanes[static_cast<std::size_t>(lane)] = value;
+            pack = pack_type::load(lanes.data());
+        }
+
+        // One robot's inertias, read as inertias[body * stride], and what is derived from them.
+        void set_robot_inertias(int robot, const SpatialInertia<T>* inertias, std::size_t stride)
+        {
+            const int bodies = model_->num_bodies();
+            std::vector<T> tolerance(static_cast<std::size_t>(bodies));
+            model_->joint_inertia_tolerances(inertias, stride, tolerance.data(), 1);
+            const std::size_t base = static_cast<std::size_t>(robot / Width) * bodies;
+            const int lane = robot % Width;
+            for (int body = 0; body < bodies; ++body) {
+                const CompactInertia<T> inertia = CompactInertia<T>::from(inertias[body * stride]);
+                CompactInertia<pack_type>& packed = robot_compact_inertia_[base + body];
+                set_lane(packed.mass, lane, inertia.mass);
+                set_lane(packed.center.x, lane, inertia.center.x);
+                set_lane(packed.center.y, lane, inertia.center.y);
+                set_lane(packed.center.z, lane, inertia.center.z);
+                set_lane(packed.xx, lane, inertia.xx);
+                set_lane(packed.xy, lane, inertia.xy);
+                set_lane(packed.xz, lane, inertia.xz);
+                set_lane(packed.yy, lane, inertia.yy);
+                set_lane(packed.yz, lane, inertia.yz);
+                set_lane(packed.zz, lane, inertia.zz);
+                set_lane(robot_joint_inertia_tolerance_[base + body], lane,
+                    tolerance[static_cast<std::size_t>(body)]);
+            }
+        }
+
+        static CompactInertia<pack_type> pack_compact_inertia(const CompactInertia<T>& inertia)
+        {
             return { pack_type(inertia.mass),
                 { pack_type(inertia.center.x), pack_type(inertia.center.y),
                     pack_type(inertia.center.z) },
-                inertia_com };
-        }
-
-        static SpatialMatrix6<pack_type> pack_spatial_matrix(const SpatialMatrix6<T>& matrix)
-        {
-            SpatialMatrix6<pack_type> result;
-            for (int entry = 0; entry < 36; ++entry) {
-                result.v[entry] = pack_type(matrix.v[entry]);
-            }
-            return result;
+                pack_type(inertia.xx), pack_type(inertia.xy), pack_type(inertia.xz),
+                pack_type(inertia.yy), pack_type(inertia.yz), pack_type(inertia.zz) };
         }
 
         const Model<T>* model_ { };
@@ -1007,14 +1238,27 @@ namespace articulus::simd
         // of six degrees of freedom per body.
         std::vector<int> joint_dof_offset_;
         std::vector<int> joint_matrix_offset_;
+        // Worker threads, and so blocks of per-worker scratch. Declared before that scratch.
+        int scratch_slots_ { };
         std::vector<packed_transform_type> Xup_;
         std::vector<packed_pose_type> pose_;
         std::vector<packed_pose_type> frame_pose_;
         std::vector<packed_pose_type> Xtree_;
         std::vector<packed_transform_type> Xtree_transform_;
         std::vector<packed_pose_type> frame_transform_;
-        std::vector<SpatialInertia<pack_type>> spatial_inertia_;
-        std::vector<SpatialMatrix6<pack_type>> inertia_;
+        std::vector<CompactInertia<pack_type>> compact_inertia_;
+        std::vector<pack_type> joint_inertia_tolerance_;
+        Vec3<pack_type> gravity_ { };
+        // The parameters the algorithms read: the arrays above with a stride of zero, the per-robot
+        // uploads below, or, on a tree-layout workspace, the arrays of the workspace that owns it.
+        std::vector<CompactInertia<pack_type>> robot_compact_inertia_;
+        std::vector<pack_type> robot_joint_inertia_tolerance_;
+        std::vector<Vec3<pack_type>> robot_gravity_;
+        const CompactInertia<pack_type>* compact_inertia_view_ { };
+        const pack_type* joint_inertia_tolerance_view_ { };
+        std::size_t inertia_stride_ { };
+        const Vec3<pack_type>* gravity_view_ { };
+        std::size_t gravity_stride_ { };
         std::vector<int> joint_nv_;
         std::vector<SpatialMotion<pack_type>> joint_subspace_;
         std::vector<SpatialMotion<pack_type>> v_;

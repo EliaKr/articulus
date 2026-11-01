@@ -49,6 +49,9 @@ namespace articulus::benchmarks
         // Load URDF <mimic> joints as enforced constraints. Pinocchio has no mimic
         // constraints, so its rows are skipped in this mode.
         bool constrain_mimic { false };
+        // Run the inertias and gravity through the per-robot read path, with the model's own
+        // values so that every checksum stays the same (see apply_parameter_mode).
+        bool per_robot_parameters { false };
         // Host worker threads for the CPU-parallel rows and the SIMD backend
         // (0 = hardware concurrency). The CPU-parallel rows only run when this is not 1.
         int threads { 1 };
@@ -156,6 +159,8 @@ namespace articulus::benchmarks
                "  --merge-fixed on|off\n"
                "  --free-floating-base on|off    (simulation scenarios choose their own base)\n"
                "  --mimic independent|constrain  (constrain skips the Pinocchio rows)\n"
+               "  --parameters shared|per-robot  (the model's values through the shared or "
+               "per-robot read path)\n"
                "  --simulation-scenario all|fixed-gravity-comp|fixed-pid-sine|"
                "floating-gravity-comp\n"
                "  --simulation-steps N --simulation-warmup N --simulation-iterations N\n";
@@ -223,6 +228,9 @@ namespace articulus::benchmarks
                 options.merge_fixed_joints = detail::parse_switch(value, "--merge-fixed");
             } else if (argument == "--free-floating-base") {
                 options.free_floating_base = detail::parse_switch(value, "--free-floating-base");
+            } else if (argument == "--parameters") {
+                detail::require_one_of(value, { "shared", "per-robot" }, "--parameters");
+                options.per_robot_parameters = std::string_view(value) == "per-robot";
             } else if (argument == "--mimic") {
                 detail::require_one_of(value, { "independent", "constrain" }, "--mimic");
                 options.constrain_mimic = std::string_view(value) == "constrain";

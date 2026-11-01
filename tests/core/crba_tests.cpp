@@ -54,7 +54,7 @@ namespace articulus_test::scalar_crba
         model.add_body("free", ball, articulus::JointModel<T>::se3(),
             articulus::SE3<T> { articulus::SO3<T>::exp({ -0.15, 0.1, 0.2 }), { 0.2, -0.1, 0.3 } },
             inertia);
-        model.set_gravity({ 0.7, -1.1, -9.2 });
+        model = model.with_gravity({ 0.7, -1.1, -9.2 });
 
         const articulus::Quaternion<T> ball_rotation
             = articulus::Quaternion<T>::exp({ 0.2, -0.1, 0.3 });

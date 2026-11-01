@@ -80,7 +80,7 @@ namespace articulus_test::models
             { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(-0.25))),
                 { T(0.15), T(0.05), T(0.25) } },
             scaled_inertia<T>(T(1.5)));
-        model.set_gravity({ T(0.4), T(-0.2), T(-9.7) });
+        model = model.with_gravity({ T(0.4), T(-0.2), T(-9.7) });
         return model;
     }
 
@@ -95,7 +95,7 @@ namespace articulus_test::models
         model.add_body("hinge", base, articulus::JointModel<T>::revolute({ T(0), T(0), T(1) }),
             { articulus::SO3<T>::identity(), { T(0.35), T(0), T(0.15) } },
             scaled_inertia<T>(T(1.2)));
-        model.set_gravity({ T(0.4), T(-0.7), T(-9.6) });
+        model = model.with_gravity({ T(0.4), T(-0.7), T(-9.6) });
         return model;
     }
 
@@ -130,7 +130,7 @@ namespace articulus_test::models
             articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.1), T(0.2), T(0) } }, inertia);
         model.add_body("tip", fixed, articulus::JointModel<T>::revolute({ T(1), T(0), T(0) }),
             articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0), T(0.2), T(0.1) } }, inertia);
-        model.set_gravity({ T(0.7), T(-1.1), T(-9.2) });
+        model = model.with_gravity({ T(0.7), T(-1.1), T(-9.2) });
         return model;
     }
 
@@ -154,7 +154,7 @@ namespace articulus_test::models
             articulus::SE3<T> {
                 articulus::SO3<T>::exp({ T(-0.15), T(0.1), T(0.2) }), { T(0.2), T(-0.1), T(0.3) } },
             inertia);
-        model.set_gravity({ T(0.7), T(-1.1), T(-9.2) });
+        model = model.with_gravity({ T(0.7), T(-1.1), T(-9.2) });
         return model;
     }
 

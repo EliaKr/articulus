@@ -30,15 +30,15 @@ namespace articulus::simd
     {
 
         template <bool HasMimic, class T, int Width>
-        void rnea_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* v,
-            const T* a, const T* tau_bar, const T* external_forces, T* tau, T* q_bar, T* v_bar,
-            T* a_bar, const SpatialMotion<Pack<T, Width>>& root_acceleration)
+        void rnea_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+            const T* v, const T* a, const T* tau_bar, const T* external_forces, T* tau, T* q_bar,
+            T* v_bar, T* a_bar)
         {
             auto& vjp_storage = workspace.vjp_storage();
             const int bodies = model.num_bodies();
-            workspace.parallel_for(
-                workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-                    DynamicsContext<T, Width, HasMimic> context { model, workspace, v, a,
+            for_each_dynamics_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker) {
+                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, v, a,
                         packed_robot, external_forces, tau };
                     context.slot = worker;
                     context.vjp_storage = &vjp_storage;
@@ -51,7 +51,8 @@ namespace articulus::simd
                     context.q_bar_output = q_bar;
                     context.v_bar_output = v_bar;
                     context.a_bar_output = a_bar;
-                    articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration);
+                    articulus::detail::algorithm_core::rnea_vjp(
+                        context, workspace.root_acceleration(packed_robot));
                 });
         }
 
@@ -79,7 +80,6 @@ namespace articulus::simd
         (void)Validate;
 #endif
         workspace.invalidate_body_state();
-        detail::compute_dynamics_kinematics(model, workspace, q);
 
         const std::size_t n = static_cast<std::size_t>(workspace.batch_size()) * model.nv();
         std::fill(q_bar, q_bar + n, T(0));
@@ -87,16 +87,12 @@ namespace articulus::simd
         std::fill(a_bar, a_bar + n, T(0));
 
         using P = Pack<T, Width>;
-        const P gravity_x(model.gravity().x);
-        const P gravity_y(model.gravity().y);
-        const P gravity_z(model.gravity().z);
-        const SpatialMotion<P> root_acceleration { { }, { -gravity_x, -gravity_y, -gravity_z } };
         if (model.num_mimic_joints() > 0) {
-            detail::rnea_vjp_pass<true>(model, workspace, v, a, tau_bar, external_forces, tau,
-                q_bar, v_bar, a_bar, root_acceleration);
+            detail::rnea_vjp_pass<true>(
+                model, workspace, q, v, a, tau_bar, external_forces, tau, q_bar, v_bar, a_bar);
         } else {
-            detail::rnea_vjp_pass<false>(model, workspace, v, a, tau_bar, external_forces, tau,
-                q_bar, v_bar, a_bar, root_acceleration);
+            detail::rnea_vjp_pass<false>(
+                model, workspace, q, v, a, tau_bar, external_forces, tau, q_bar, v_bar, a_bar);
         }
     }
 

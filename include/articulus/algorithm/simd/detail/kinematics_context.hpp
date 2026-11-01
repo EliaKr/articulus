@@ -6,7 +6,9 @@
 namespace articulus::simd::detail
 {
 
-    template <class T, int Width, bool HasMimic> struct KinematicsContext
+    // WorkerScratch writes the transforms to the worker's block of the workspace (see
+    // DynamicsContext) instead of the pack's, for dynamics that reads them in the same job.
+    template <class T, int Width, bool HasMimic, bool WorkerScratch> struct KinematicsContext
     {
         static constexpr bool has_mimic = HasMimic;
         using value_type = Pack<T, Width>;
@@ -15,6 +17,7 @@ namespace articulus::simd::detail
         Workspace<T, Width>& workspace;
         const T* q;
         int packed_robot;
+        int slot { 0 };
 
         int body_count() const { return model.num_bodies(); }
         int frame_count() const { return model.num_frames(); }
@@ -82,7 +85,8 @@ namespace articulus::simd::detail
 
         SpatialTransform<Pack<T, Width>>& xup(int body)
         {
-            return workspace.Xup_data()[workspace.body_index(body, packed_robot)];
+            return workspace
+                .Xup_data()[workspace.body_index(body, WorkerScratch ? slot : packed_robot)];
         }
 
         SE3<Pack<T, Width>>& pose(int body)

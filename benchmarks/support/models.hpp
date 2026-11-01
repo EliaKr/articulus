@@ -39,7 +39,7 @@ namespace articulus::benchmarks
                 SE3<T> { SO3<T>::identity(), { T(0.3), T(0), T(0) } }, inertia,
                 std::move(joint_info));
         }
-        model.set_gravity({ T(0), T(0), T(-9.81) });
+        model = model.with_gravity({ T(0), T(0), T(-9.81) });
         return model;
     }
 
@@ -118,6 +118,26 @@ namespace articulus::benchmarks
     inline Model<double> load_model(const ModelSpec& spec, const Options& options)
     {
         return load_model(spec, options, options.free_floating_base);
+    }
+
+    // --parameters per-robot: `target` (a SIMD workspace or a CUDA batch) gets per-robot inertias
+    // and gravity holding the model's own values.
+    template <class T, class Target>
+    void apply_parameter_mode(
+        const Options& options, const Model<T>& model, int robots, Target& target)
+    {
+        if (!options.per_robot_parameters) {
+            return;
+        }
+        std::vector<SpatialInertia<T>> inertias;
+        inertias.reserve(static_cast<std::size_t>(model.num_bodies()) * robots);
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            inertias.insert(
+                inertias.end(), static_cast<std::size_t>(robots), model.inertia()[body]);
+        }
+        target.upload_inertias(inertias);
+        target.upload_gravity(
+            std::vector<Vec3<T>>(static_cast<std::size_t>(robots), model.gravity()));
     }
 
     // The body and tool frame every kinematics/Jacobian query targets: the last body with

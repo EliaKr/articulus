@@ -43,13 +43,13 @@ namespace articulus::simd
                 mimic_project_matrix(model, workspace, tree.dense_a.data(), M);
             } else {
                 workspace.invalidate_body_state();
-                detail::compute_dynamics_kinematics(model, workspace, q);
-
-                workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-                    detail::DynamicsContext<T, Width> context { model, workspace, nullptr, nullptr,
-                        packed_robot, nullptr, nullptr, nullptr, nullptr };
-                    articulus::detail::algorithm_core::crba_world(context, M);
-                });
+                for_each_dynamics_pack<false>(
+                    model, workspace, q, [&](int packed_robot, int worker) {
+                        detail::DynamicsPassContext<T, Width> context { model, workspace, nullptr,
+                            nullptr, packed_robot, nullptr, nullptr, nullptr, nullptr };
+                        context.slot = worker;
+                        articulus::detail::algorithm_core::crba_world(context, M);
+                    });
             }
         }
 

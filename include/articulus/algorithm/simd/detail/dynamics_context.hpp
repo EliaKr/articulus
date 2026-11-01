@@ -7,7 +7,12 @@
 namespace articulus::simd::detail
 {
 
-    template <class T, int Width, bool HasMimic = false> struct DynamicsContext
+    // WorkerScratch keeps the per-body scratch in the worker's block of the workspace: the dynamics
+    // algorithms, which run for_each_dynamics_pack and read nothing back after the job. Without it,
+    // transforms, velocities and accelerations stay in the pack's block, for the kinematics
+    // queries.
+    template <class T, int Width, bool HasMimic = false, bool WorkerScratch = false>
+    struct DynamicsContext
     {
         static constexpr bool has_mimic = HasMimic;
         using value_type = Pack<T, Width>;
@@ -60,6 +65,8 @@ namespace articulus::simd::detail
         T* a_bar_output { nullptr };
         typename Workspace<T, Width>::VjpStorage* vjp_storage { nullptr };
 
+        ARTICULUS_FORCEINLINE int scratch() const { return WorkerScratch ? slot : packed_robot; }
+
         int body_count() const { return model.num_bodies(); }
         int frame_count() const { return model.num_frames(); }
         int velocity_dimension() const { return model.nv(); }
@@ -68,42 +75,42 @@ namespace articulus::simd::detail
 
         transform_type& xup(int body)
         {
-            return workspace.Xup_data()[workspace.body_index(body, packed_robot)];
+            return workspace.Xup_data()[workspace.body_index(body, scratch())];
         }
 
         motion_type& velocity(int body)
         {
-            return workspace.v_data()[workspace.body_index(body, packed_robot)];
+            return workspace.v_data()[workspace.body_index(body, scratch())];
         }
 
         motion_type& acceleration(int body)
         {
-            return workspace.a_data()[workspace.body_index(body, packed_robot)];
+            return workspace.a_data()[workspace.body_index(body, scratch())];
         }
 
         motion_type& c(int body)
         {
-            return workspace.c_data()[workspace.body_index(body, packed_robot)];
+            return workspace.c_data()[workspace.body_index(body, scratch())];
         }
 
         SpatialForce<value_type>& force(int body)
         {
-            return workspace.f_data()[workspace.body_index(body, packed_robot)];
+            return workspace.f_data()[workspace.body_index(body, scratch())];
         }
 
         SpatialInertia<value_type> inertia(int body) const
         {
-            return workspace.spatial_inertia_data()[body];
+            return workspace.spatial_inertia(body, packed_robot);
         }
 
         SpatialMatrix6<value_type> inertia_matrix(int body) const
         {
-            return workspace.inertia_data()[body];
+            return workspace.inertia_matrix(body, packed_robot);
         }
 
         SpatialMatrix6<value_type>& articulated_inertia(int body)
         {
-            return workspace.articulated_inertia_data()[workspace.body_index(body, packed_robot)];
+            return workspace.articulated_inertia_data()[workspace.body_index(body, scratch())];
         }
 
         void set_articulated_inertia(int body, const SpatialMatrix6<value_type>& value)
@@ -113,7 +120,7 @@ namespace articulus::simd::detail
 
         SpatialInertia<value_type>& crba_composite_inertia(int body)
         {
-            return workspace.crba_composite_inertia(body, packed_robot);
+            return workspace.crba_composite_inertia(body, scratch());
         }
 
         void set_crba_composite_inertia(int body, const SpatialInertia<value_type>& value)
@@ -123,7 +130,7 @@ namespace articulus::simd::detail
 
         SpatialForce<value_type>& articulated_bias(int body)
         {
-            return workspace.articulated_bias_data()[workspace.body_index(body, packed_robot)];
+            return workspace.articulated_bias_data()[workspace.body_index(body, scratch())];
         }
 
         void set_articulated_bias(int body, const SpatialForce<value_type>& value)
@@ -134,7 +141,7 @@ namespace articulus::simd::detail
         SpatialForce<value_type>& articulated_U(int body, int column)
         {
             return workspace
-                .articulated_U_data()[workspace.articulated_U_index(body, column, packed_robot)];
+                .articulated_U_data()[workspace.articulated_U_index(body, column, scratch())];
         }
 
         void set_articulated_U(int body, int column, const SpatialForce<value_type>& value)
@@ -145,37 +152,36 @@ namespace articulus::simd::detail
         value_type articulated_u(int body, int column) const
         {
             return workspace
-                .articulated_u_data()[workspace.articulated_U_index(body, column, packed_robot)];
+                .articulated_u_data()[workspace.articulated_U_index(body, column, scratch())];
         }
 
         void set_articulated_u(int body, int column, value_type value)
         {
-            workspace
-                .articulated_u_data()[workspace.articulated_U_index(body, column, packed_robot)]
+            workspace.articulated_u_data()[workspace.articulated_U_index(body, column, scratch())]
                 = value;
         }
 
         value_type articulated_D_factor(int body, int row, int column) const
         {
             return workspace.articulated_D_factor_data()[workspace.articulated_D_index(
-                body, row, column, packed_robot)];
+                body, row, column, scratch())];
         }
 
         void set_articulated_D_factor(int body, int row, int column, value_type value)
         {
             workspace.articulated_D_factor_data()[workspace.articulated_D_index(
-                body, row, column, packed_robot)] = value;
+                body, row, column, scratch())] = value;
         }
 
         value_type articulated_D_inverse_scalar(int body) const
         {
             return workspace
-                .articulated_D_inverse_scalar_data()[workspace.body_index(body, packed_robot)];
+                .articulated_D_inverse_scalar_data()[workspace.body_index(body, scratch())];
         }
 
         void set_articulated_D_inverse_scalar(int body, value_type value)
         {
-            workspace.articulated_D_inverse_scalar_data()[workspace.body_index(body, packed_robot)]
+            workspace.articulated_D_inverse_scalar_data()[workspace.body_index(body, scratch())]
                 = value;
         }
 
@@ -193,12 +199,12 @@ namespace articulus::simd::detail
 
         transform_type& minv_world_transform(int body)
         {
-            return workspace.world_transform(body, packed_robot);
+            return workspace.world_transform(body, scratch());
         }
 
         motion_type& world_subspace(int velocity_index)
         {
-            return workspace.world_subspace(velocity_index, packed_robot);
+            return workspace.world_subspace(velocity_index, scratch());
         }
 
         // --- Minv / analytical-derivative scratch (all per packed robot) ---
@@ -431,7 +437,7 @@ namespace articulus::simd::detail
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             // Failures are rare, so the common case is one compare-and-test and
             // one predictable branch; the running mask is only built on failure.
-            const value_type tolerance(model.joint_inertia_tolerance()[body]);
+            const value_type& tolerance = workspace.joint_inertia_tolerance(body, packed_robot);
             if (any_not_greater(value, tolerance)) {
                 aba_failed = aba_failed || !(value > tolerance);
             }
@@ -447,7 +453,8 @@ namespace articulus::simd::detail
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             articulus::simd::detail::factor_joint_matrix<T, Width>(
-                model.joint_inertia_tolerance()[body], matrix, dimension, factor, aba_failed);
+                workspace.joint_inertia_tolerance(body, packed_robot), matrix, dimension, factor,
+                aba_failed);
 #else
             (void)body;
             articulus::detail::cholesky_factor(
@@ -871,5 +878,8 @@ namespace articulus::simd::detail
                 * (value_type(mimic.multiplier) * tau_bar(mimic.source_body, 0));
         }
     };
+
+    template <class T, int Width, bool HasMimic = false>
+    using DynamicsPassContext = DynamicsContext<T, Width, HasMimic, true>;
 
 } // namespace articulus::simd::detail

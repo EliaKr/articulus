@@ -34,7 +34,7 @@ namespace
         model.add_frame("tool", hinge,
             { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(T(-0.2))),
                 { T(0.12), T(-0.04), T(0.08) } });
-        model.set_gravity({ T(0.3), -T(0.4), -T(9.7) });
+        model = model.with_gravity({ T(0.3), -T(0.4), -T(9.7) });
         return model;
     }
 

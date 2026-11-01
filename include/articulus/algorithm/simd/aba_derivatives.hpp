@@ -46,7 +46,7 @@ namespace articulus::simd
         // scalar backend, which has a free axis across one robot's nv row dimension and uses it
         // with raw AVX2/FMA intrinsics instead.
         template <class T, int Width>
-        void negated_sparse_products(DynamicsContext<T, Width>& context, T* ddq_dq, T* ddq_dv)
+        void negated_sparse_products(DynamicsPassContext<T, Width>& context, T* ddq_dq, T* ddq_dv)
         {
             using P = Pack<T, Width>;
             const auto& model = context.model;
@@ -190,28 +190,25 @@ namespace articulus::simd
             return;
         }
         workspace.invalidate_body_state();
-        detail::compute_dynamics_kinematics(model, workspace, q);
         auto& storage = workspace.derivative_storage();
         if (a == nullptr) {
             a = storage.acceleration.data();
         }
 
         using P = Pack<T, Width>;
-        const P gravity_x(model.gravity().x);
-        const P gravity_y(model.gravity().y);
-        const P gravity_z(model.gravity().z);
-        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-            detail::DynamicsContext<T, Width> context { model, workspace, v, nullptr, packed_robot,
-                external_forces, nullptr, tau, a };
-            context.storage = &storage;
-            context.slot = worker;
-            articulus::detail::algorithm_core::aba_derivatives(context,
-                SpatialMotion<P> { { }, { -gravity_x, -gravity_y, -gravity_z } }, ddq_dtau);
-            detail::negated_sparse_products(context, ddq_dq, ddq_dv);
-            context.poison_matrix(ddq_dtau);
-            context.poison_matrix(ddq_dq);
-            context.poison_matrix(ddq_dv);
-        });
+        detail::for_each_dynamics_pack<false>(
+            model, workspace, q, [&](int packed_robot, int worker) {
+                detail::DynamicsPassContext<T, Width> context { model, workspace, v, nullptr,
+                    packed_robot, external_forces, nullptr, tau, a };
+                context.slot = worker;
+                context.storage = &storage;
+                articulus::detail::algorithm_core::aba_derivatives(
+                    context, workspace.root_acceleration(packed_robot), ddq_dtau);
+                detail::negated_sparse_products(context, ddq_dq, ddq_dv);
+                context.poison_matrix(ddq_dtau);
+                context.poison_matrix(ddq_dq);
+                context.poison_matrix(ddq_dv);
+            });
     }
 
     // clang-format off

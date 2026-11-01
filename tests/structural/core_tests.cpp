@@ -197,9 +197,11 @@ namespace articulus_test::structural_core
         articulus::Model<double> model = make_chain();
         const double nan = std::numeric_limits<double>::quiet_NaN();
         expect_throws_as<std::invalid_argument>(
-            [&] { model.set_gravity({ 0.0, nan, -9.81 }); }, "NaN gravity");
+            [&] { (void)model.with_gravity({ 0.0, nan, -9.81 }); }, "NaN gravity");
         expect_throws_as<std::invalid_argument>(
-            [&] { model.set_gravity({ std::numeric_limits<double>::infinity(), 0.0, 0.0 }); },
+            [&] {
+                (void)model.with_gravity({ std::numeric_limits<double>::infinity(), 0.0, 0.0 });
+            },
             "infinite gravity");
         expect(model.gravity().z == -9.81, "rejected gravity was applied");
     }

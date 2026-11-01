@@ -66,7 +66,7 @@ namespace articulus_test::pinocchio_mimic
         articulus::Model<T>& model = result.model;
         pinocchio::Model& pin_model = result.pin_model;
         model.add_root();
-        model.set_gravity({ 0.0, 0.0, -9.81 });
+        model = model.with_gravity({ 0.0, 0.0, -9.81 });
         pin_model.gravity.linear() = Eigen::Vector3d(0.0, 0.0, -9.81);
 
         auto add_joint = [&](const char* name, int parent, pinocchio::JointIndex pin_parent,

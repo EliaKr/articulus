@@ -70,7 +70,7 @@ namespace articulus_test::scalar_rnea
         }
 
         articulus::Workspace<T> workspace(chain);
-        chain.set_gravity({ 0.7, -3.2, -9.1 });
+        chain = chain.with_gravity({ 0.7, -3.2, -9.1 });
         std::vector<T> tau(chain.nv());
         std::fill(v.begin(), v.end(), 0.0);
         std::fill(a.begin(), a.end(), 0.0);
@@ -89,7 +89,7 @@ namespace articulus_test::scalar_rnea
             expect_near(tau[coordinate], derivative, 3e-6, "RNEA gravity gradient");
         }
 
-        chain.set_gravity({ 0.0, 0.0, 0.0 });
+        chain = chain.with_gravity({ 0.0, 0.0, 0.0 });
         std::vector<std::vector<T>> mass_matrix(
             chain.nv(), std::vector<T>(static_cast<std::size_t>(chain.nv())));
         for (int column = 0; column < chain.nv(); ++column) {

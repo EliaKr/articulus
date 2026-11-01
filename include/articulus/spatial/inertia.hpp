@@ -34,6 +34,8 @@ namespace articulus
      * (parallel-axis theorem) without a dense @f$6\times6@f$ per body.
      */
     // clang-format on
+    template <class T> struct CompactInertia;
+
     template <class T> struct SpatialInertia
     {
         T mass { };
@@ -214,6 +216,46 @@ namespace articulus
             }
             mass = total_mass;
             return *this;
+        }
+    };
+
+    // clang-format off
+    /**
+     * @brief The ten independent numbers of a `SpatialInertia`, stored where memory traffic matters.
+     *
+     * The batched backends keep one of these per body (and per robot, with per-robot parameters) and
+     * rebuild the inertia or its 6x6 matrix where it is used: reading 80 bytes instead of 392 per
+     * body is worth far more than the few multiplications of the rebuild.
+     */
+    // clang-format on
+    template <class T> struct CompactInertia
+    {
+        T mass { };
+        Vec3<T> center { };
+        T xx { }, xy { }, xz { }, yy { }, yz { }, zz { };
+
+        /** @brief The upper triangle of a symmetric `inertia.inertia_com`. */
+        ARTICULUS_HD static CompactInertia from(const SpatialInertia<T>& inertia)
+        {
+            const Mat3<T>& I = inertia.inertia_com;
+            return { inertia.mass, inertia.center, I.v[0], I.v[1], I.v[2], I.v[4], I.v[5], I.v[8] };
+        }
+
+        ARTICULUS_HD ARTICULUS_FORCEINLINE SpatialInertia<T> expand() const
+        {
+            SpatialInertia<T> result;
+            result.mass = mass;
+            result.center = center;
+            result.inertia_com.v[0] = xx;
+            result.inertia_com.v[1] = xy;
+            result.inertia_com.v[2] = xz;
+            result.inertia_com.v[3] = xy;
+            result.inertia_com.v[4] = yy;
+            result.inertia_com.v[5] = yz;
+            result.inertia_com.v[6] = xz;
+            result.inertia_com.v[7] = yz;
+            result.inertia_com.v[8] = zz;
+            return result;
         }
     };
 

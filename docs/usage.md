@@ -628,19 +628,20 @@ result does not depend on its position in the batch. `random_configuration`
 samples robots serially, in order, from the generator you pass, so a given seed
 reproduces the scalar sampler's configurations exactly.
 
-Scratch memory grows linearly with the batch size. For a 13-body robot such as
-Go2 in double precision on AVX2 it is about 14 KB per robot (56 KB per group of
-four robots, so 65,536 robots need roughly 0.9 GB), plus about 0.8 KB per group
-for each registered frame and, in a `Batch`, 48 B per body per robot for the
-external-force buffer. It scales with the number of bodies, and the per-body
-articulated-body storage is sized by each joint's degrees of freedom, so
-one-DoF joints do not pay for a six-DoF worst case.
+Most of a workspace grows linearly with the batch size: a 4,096-robot `Batch` of
+Go2 in double precision on AVX2 takes about 95 MB, or 23 KB per robot, with about
+0.8 KB per packed group for each registered frame. Scratch used only inside a
+dynamics pass (forces, articulated-body and composite inertias) is held once per
+worker instead, so it grows with the thread count and not with the batch. Memory
+scales with the number of bodies, and the articulated-body storage is sized by each
+joint's degrees of freedom, so one-DoF joints do not pay for a six-DoF worst case.
 
-The SIMD backend is meant for small batches: on the benchmark machine the time
-per robot is flat up to about 1,000 robots per workspace and then rises by
-roughly 10-50% between 4,096 and 65,536 robots. See
-[SIMD batch-size scaling](benchmarks.md#simd-batch-size-scaling-single-core).
-For thousands of robots, prefer CUDA.
+The SIMD backend targets batches of up to about 2,000 robots: on the benchmark machine
+the time per robot for ABA, RNEA and their JVPs and VJPs stays within about 15% from 64
+to 2,048 robots on one core, and falls with eight workers. Full analytical derivatives
+rise earlier, above about 1,000 robots. See
+[Per-robot parameters](benchmarks.md#per-robot-parameters). For thousands of robots,
+prefer CUDA.
 
 CUDA and SIMD use different external-force storage because CUDA retains the
 array-of-`SpatialForce` upload API while SIMD uses component-major storage for
@@ -846,6 +847,30 @@ The automatic choice is cached per kernel family. Model and batch allocations
 should happen outside the real-time loop; the runtime loop should generally
 only upload changed state, launch algorithms, and download required outputs.
 
+## Different parameters per robot
+
+A `Model` does not change once it is in use. For another gravity or other inertias for every robot,
+build a new model; for different values per robot of a batch, upload them to the batch:
+
+```cpp
+const articulus::Model<double> moon = model.with_gravity({ 0.0, 0.0, -1.62 });
+const articulus::Model<double> heavier = model.with_inertia(body, payload_inertia);
+
+// inertias[body * batch_size + robot] and one gravity vector per robot
+batch.upload_inertias(inertias);
+batch.upload_gravity(gravity);
+
+// A reset of some robots: inertias[body * robots.size() + i] for robots[i]
+batch.upload_inertias(robots, some_inertias);
+
+batch.clear_parameter_overrides(); // back to the model's values; frees the memory
+```
+
+`batch` is a `simd::Batch`, a `simd::Workspace`, or a `cuda::Batch`, and every dynamics, derivative and
+center-of-mass algorithm then uses each robot's own values. Link placements, joint axes and topology
+stay the same for all robots. Uploads compute derived values on the host, so use them for resets
+rather than every step; [benchmarks.md](benchmarks.md#per-robot-parameters) has the costs.
+
 ## Benchmarking
 
 Configure with `ARTICULUS_BUILD_BENCHMARKS=ON` to build two executables:
@@ -940,6 +965,9 @@ merged by default (`--merge-fixed on`), which matches Pinocchio's URDF loader;
 `--free-floating-base on` synthesizes an `SE(3)` root for URDFs that do not
 declare one (seven configuration values `w,x,y,z,tx,ty,tz` and six tangent
 values `angular[3],linear[3]`); the Pinocchio rows then use a free-flyer.
+`--parameters per-robot` runs the model's own inertias and gravity through the per-robot read path, so
+the checksums stay the same (see [Per-robot parameters](benchmarks.md#per-robot-parameters)).
+
 `--mimic constrain` loads URDF mimic joints as enforced constraints; Pinocchio
 has no mimic constraints, so its rows are skipped in that mode.
 

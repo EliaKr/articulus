@@ -70,6 +70,7 @@ namespace articulus::benchmarks
             const articulus::Model<T> host_model = host_model_double.template cast<T>();
             articulus::cuda::DeviceModel<T> device_model(host_model);
             articulus::cuda::Batch<T> batch(device_model, options.robots, launch_config(options));
+            apply_parameter_mode(options, host_model, options.robots, batch);
 
             const std::size_t nq = static_cast<std::size_t>(host_model.nq());
             const std::size_t nv = static_cast<std::size_t>(host_model.nv());

@@ -29,17 +29,17 @@ namespace articulus::simd
 
         template <bool HasMimic, class T, int Width>
         void mass_matvec_pass(
-            const Model<T>& model, Workspace<T, Width>& workspace, const T* x, T* Mx)
+            const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x, T* Mx)
         {
             auto& jvp_storage = workspace.jvp_storage();
-            workspace.parallel_for(
-                workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-                    DynamicsContext<T, Width, HasMimic> context { model, workspace, nullptr,
+            for_each_dynamics_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker) {
+                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
                         nullptr, packed_robot, nullptr, nullptr, nullptr, nullptr };
+                    context.slot = worker;
                     context.da_input = x;
                     context.dtau_output = Mx;
                     context.jvp_storage = &jvp_storage;
-                    context.slot = worker;
                     articulus::detail::algorithm_core::mass_matrix_vector_product(context);
                 });
         }
@@ -60,11 +60,10 @@ namespace articulus::simd
             (void)Validate;
 #endif
             workspace.invalidate_body_state();
-            detail::compute_dynamics_kinematics(model, workspace, q);
             if (model.num_mimic_joints() > 0) {
-                mass_matvec_pass<true>(model, workspace, x, Mx);
+                mass_matvec_pass<true>(model, workspace, q, x, Mx);
             } else {
-                mass_matvec_pass<false>(model, workspace, x, Mx);
+                mass_matvec_pass<false>(model, workspace, q, x, Mx);
             }
         }
 

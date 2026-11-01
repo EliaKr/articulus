@@ -96,13 +96,13 @@ namespace articulus::cuda
         const bool poses = !batch.has_body_poses();
         const bool velocities = level >= 1 && (poses || !batch.body_velocities_valid_);
         const bool accelerations = level >= 2 && (poses || !batch.body_accelerations_valid_);
-        const bool mimic = model.view().nmimic > 0;
+        const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel
             = mimic ? center_of_mass_kernel<T, true> : center_of_mass_kernel<T, false>;
         detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_threads_, stream,
-            "center_of_mass kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
-            batch.v_data(), batch.a_data(), level, poses, velocities, accelerations, batch.com_,
-            batch.com_velocity_, batch.com_acceleration_);
+            "center_of_mass kernel launch", batch.model_view(), batch.workspace_view(),
+            batch.q_data(), batch.v_data(), batch.a_data(), level, poses, velocities, accelerations,
+            batch.com_, batch.com_velocity_, batch.com_acceleration_);
         if (accelerations) {
             batch.mark_body_accelerations();
         } else if (velocities) {
@@ -131,10 +131,10 @@ namespace articulus::cuda
         batch.ensure_center_of_mass_storage();
         batch.ensure_jacobian_storage();
         const bool poses = !batch.has_body_poses();
-        const bool mimic = model.view().nmimic > 0;
+        const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel = mimic ? com_jacobian_kernel<T, true> : com_jacobian_kernel<T, false>;
         detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_threads_, stream,
-            "center_of_mass_jacobian kernel launch", model.view(), batch.workspace_view(),
+            "center_of_mass_jacobian kernel launch", batch.model_view(), batch.workspace_view(),
             batch.q_data(), batch.v_data(), poses, false, batch.has_jacobians(), false, false,
             batch.com_jacobian_);
         if (poses) {
@@ -157,10 +157,10 @@ namespace articulus::cuda
         batch.ensure_jacobian_storage();
         const bool poses = !batch.has_body_poses();
         const bool velocities = poses || !batch.body_velocities_valid_;
-        const bool mimic = model.view().nmimic > 0;
+        const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel = mimic ? com_jacobian_kernel<T, true> : com_jacobian_kernel<T, false>;
         detail::launch_kernel(batch, kernel, batch.automatic_center_of_mass_threads_, stream,
-            "center_of_mass_jacobian_time_derivative kernel launch", model.view(),
+            "center_of_mass_jacobian_time_derivative kernel launch", batch.model_view(),
             batch.workspace_view(), batch.q_data(), batch.v_data(), poses, velocities,
             batch.has_jacobians(), batch.has_jacobian_rates(), true,
             batch.com_jacobian_derivative_);

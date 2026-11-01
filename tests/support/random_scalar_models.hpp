@@ -150,7 +150,7 @@ namespace articulus_test
         model.add_mimic_body(
             "m1", j4, JointModel<T>::revolute(random.axis()), place(), j1, 0.6, -0.1, link(0.3));
         model.add_body("j5", j4, JointModel<T>::revolute(random.axis()), place(), link(0.5));
-        model.set_gravity({ 0.5, -1.0, -9.6 });
+        model = model.with_gravity({ 0.5, -1.0, -9.6 });
         return model;
     }
 
@@ -181,7 +181,7 @@ namespace articulus_test
         const int j3 = model.add_body("j3", j2, JointModel<T>::so3(), place(), link(0.8));
         const int j4 = model.add_body("j4", j3, JointModel<T>::se3(), place(), link(0.7));
         model.add_body("j5", j4, JointModel<T>::revolute(random.axis()), place(), link(0.5));
-        model.set_gravity({ 0.5, -1.0, -9.6 });
+        model = model.with_gravity({ 0.5, -1.0, -9.6 });
         return model;
     }
 

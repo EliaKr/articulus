@@ -22,8 +22,17 @@ namespace articulus::cuda::detail
 
         { }
 
-        __device__ T mass(int body) const { return this->model.inertia[body].mass; }
-        __device__ Vec3<T> center(int body) const { return this->model.inertia[body].center; }
+        __device__ T mass(int body) const
+        {
+            return this->model.compact_inertia[this->model.inertia_index(body, this->environment)]
+                .mass;
+        }
+
+        __device__ Vec3<T> center(int body) const
+        {
+            return this->model.compact_inertia[this->model.inertia_index(body, this->environment)]
+                .center;
+        }
 
         __device__ SpatialMotion<T> acceleration(int body) const
         {

@@ -22,12 +22,12 @@ namespace articulus::simd::detail
 
         value_type mass(int body) const
         {
-            return this->workspace.spatial_inertia_data()[body].mass;
+            return this->workspace.compact_inertia(body, this->packed_robot).mass;
         }
 
         Vec3<value_type> center(int body) const
         {
-            return this->workspace.spatial_inertia_data()[body].center;
+            return this->workspace.compact_inertia(body, this->packed_robot).center;
         }
 
         motion_type acceleration(int body) const

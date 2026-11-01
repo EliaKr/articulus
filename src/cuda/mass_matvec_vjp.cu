@@ -14,10 +14,11 @@ namespace articulus::cuda
     namespace
     {
 
-        template <class T> __device__ SpatialMotion<T> root_acceleration(const ModelView<T>& model)
+        template <class T>
+        __device__ SpatialMotion<T> root_acceleration(const ModelView<T>& model, int env)
         {
-            return SpatialMotion<T> { { },
-                { -model.gravity.x, -model.gravity.y, -model.gravity.z } };
+            const Vec3<T> gravity = model.gravity_of(env);
+            return SpatialMotion<T> { { }, { -gravity.x, -gravity.y, -gravity.z } };
         }
 
         // mass_matvec_vjp(): two rnea_vjp passes (at a = x and a = 0, both v = 0, both
@@ -56,7 +57,7 @@ namespace articulus::cuda
                 context.acceleration_cotangent(body) = SpatialForce<T> { };
                 context.force_cotangent(body) = SpatialMotion<T> { };
             }
-            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model));
+            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model, env));
 
             for (int dof = 0; dof < nv; ++dof) {
                 const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + env;
@@ -73,7 +74,7 @@ namespace articulus::cuda
                 context.acceleration_cotangent(body) = SpatialForce<T> { };
                 context.force_cotangent(body) = SpatialMotion<T> { };
             }
-            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model));
+            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model, env));
 
             for (int dof = 0; dof < nv; ++dof) {
                 const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + env;
@@ -107,7 +108,7 @@ namespace articulus::cuda
                 context.acceleration_cotangent(body) = SpatialForce<T> { };
                 context.force_cotangent(body) = SpatialMotion<T> { };
             }
-            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model));
+            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model, env));
 
             for (int dof = 0; dof < nv; ++dof) {
                 const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + env;
@@ -124,7 +125,7 @@ namespace articulus::cuda
                 context.acceleration_cotangent(body) = SpatialForce<T> { };
                 context.force_cotangent(body) = SpatialMotion<T> { };
             }
-            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model));
+            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model, env));
 
             for (int dof = 0; dof < nv; ++dof) {
                 const std::size_t idx = static_cast<std::size_t>(dof) * batch_size + env;
@@ -299,11 +300,11 @@ namespace articulus::cuda
         }
         batch.ensure_vjp_scratch_storage();
         batch.ensure_inverse_mass_matvec_vjp_scratch_storage();
-        const bool mimic = model.view().nmimic > 0;
+        const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel = mimic ? mass_matvec_vjp_mimic_kernel<T> : mass_matvec_vjp_kernel<T>;
         detail::launch_kernel(batch, kernel, batch.automatic_mass_matvec_vjp_threads_, stream,
-            "mass-matvec-VJP kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
-            batch.inverse_mass_matvec_vjp_zero_v_device(), batch.da_data(),
+            "mass-matvec-VJP kernel launch", batch.model_view(), batch.workspace_view(),
+            batch.q_data(), batch.inverse_mass_matvec_vjp_zero_v_device(), batch.da_data(),
             batch.inverse_mass_matvec_vjp_y_bar_data(), batch.mass_matvec_Mx_device(),
             batch.mass_matvec_vjp_q_bar_device(), batch.mass_matvec_vjp_x_bar_device(),
             batch.inverse_mass_matvec_vjp_tau0_device(),
@@ -322,17 +323,17 @@ namespace articulus::cuda
         batch.ensure_vjp_scratch_storage();
         batch.ensure_jvp_scratch_storage();
         batch.ensure_inverse_mass_matvec_vjp_scratch_storage();
-        const bool mimic = model.view().nmimic > 0;
+        const bool mimic = batch.model_view().nmimic > 0;
         if (mimic) {
             batch.ensure_mimic_cluster_storage();
         }
         const auto kernel
             = mimic ? inverse_mass_matvec_vjp_mimic_kernel<T> : inverse_mass_matvec_vjp_kernel<T>;
         detail::launch_kernel(batch, kernel, batch.automatic_inverse_mass_matvec_vjp_threads_,
-            stream, "inverse-mass-matvec-VJP kernel launch", model.view(), batch.workspace_view(),
-            batch.q_data(), batch.inverse_mass_matvec_vjp_zero_v_device(), batch.dtau_data(),
-            batch.inverse_mass_matvec_vjp_y_bar_data(), batch.inverse_mass_matvec_z_device(),
-            batch.inverse_mass_matvec_vjp_q_bar_device(),
+            stream, "inverse-mass-matvec-VJP kernel launch", batch.model_view(),
+            batch.workspace_view(), batch.q_data(), batch.inverse_mass_matvec_vjp_zero_v_device(),
+            batch.dtau_data(), batch.inverse_mass_matvec_vjp_y_bar_data(),
+            batch.inverse_mass_matvec_z_device(), batch.inverse_mass_matvec_vjp_q_bar_device(),
             batch.inverse_mass_matvec_vjp_x_bar_device(),
             batch.inverse_mass_matvec_vjp_q_bar0_device(),
             batch.inverse_mass_matvec_vjp_tau0_device(), batch.vjp_discard_device());

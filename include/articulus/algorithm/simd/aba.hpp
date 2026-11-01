@@ -36,30 +36,32 @@ namespace articulus::simd
         // constraint-embedding recursion of algorithm/detail/core/aba_mimic.hpp, HasMimic =
         // false the plain elimination.
         template <bool HasMimic, class T, int Width>
-        void aba_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* v,
-            const T* tau, const T* external_forces, T* a,
-            const SpatialMotion<Pack<T, Width>>& root_acceleration)
+        void aba_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+            const T* tau, const T* external_forces, T* a)
         {
             if constexpr (HasMimic) {
                 // Constraint-embedding ABA (algorithm/detail/core/aba_mimic.hpp).
                 auto& storage = workspace.mimic_storage();
-                workspace.parallel_for(
-                    workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-                        DynamicsContext<T, Width, true> context { model, workspace, v, nullptr,
+                for_each_dynamics_pack<HasMimic>(
+                    model, workspace, q, [&](int packed_robot, int worker) {
+                        DynamicsPassContext<T, Width, true> context { model, workspace, v, nullptr,
                             packed_robot, external_forces, nullptr, tau, a };
-                        context.mimic_storage = &storage;
                         context.slot = worker;
+                        context.mimic_storage = &storage;
                         articulus::detail::algorithm_core::forward_velocities(context);
                         articulus::detail::algorithm_core::aba_clustered(
-                            context, root_acceleration);
+                            context, workspace.root_acceleration(packed_robot));
                     });
             } else {
-                workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-                    DynamicsContext<T, Width> context { model, workspace, v, nullptr, packed_robot,
-                        external_forces, nullptr, tau, a };
-                    articulus::detail::algorithm_core::forward_velocities(context);
-                    articulus::detail::algorithm_core::aba(context, root_acceleration);
-                });
+                for_each_dynamics_pack<HasMimic>(
+                    model, workspace, q, [&](int packed_robot, int worker) {
+                        DynamicsPassContext<T, Width> context { model, workspace, v, nullptr,
+                            packed_robot, external_forces, nullptr, tau, a };
+                        context.slot = worker;
+                        articulus::detail::algorithm_core::forward_velocities(context);
+                        articulus::detail::algorithm_core::aba(
+                            context, workspace.root_acceleration(packed_robot));
+                    });
             }
         }
 
@@ -88,18 +90,10 @@ namespace articulus::simd
         (void)Validate;
 #endif
         workspace.invalidate_body_state();
-        detail::compute_dynamics_kinematics(model, workspace, q);
-
-        using P = Pack<T, Width>;
-        const P gravity_x(model.gravity().x);
-        const P gravity_y(model.gravity().y);
-        const P gravity_z(model.gravity().z);
-        const SpatialMotion<P> root_acceleration { { }, { -gravity_x, -gravity_y, -gravity_z } };
         if (model.num_mimic_joints() > 0) {
-            detail::aba_pass<true>(model, workspace, v, tau, external_forces, a, root_acceleration);
+            detail::aba_pass<true>(model, workspace, q, v, tau, external_forces, a);
         } else {
-            detail::aba_pass<false>(
-                model, workspace, v, tau, external_forces, a, root_acceleration);
+            detail::aba_pass<false>(model, workspace, q, v, tau, external_forces, a);
         }
     }
 

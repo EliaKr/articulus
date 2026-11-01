@@ -26,7 +26,7 @@ namespace articulus::cuda
             detail::DynamicsContext<T, false> motion_context { model, workspace, v, a, env,
                 external_forces, tau };
             articulus::detail::algorithm_core::rnea(
-                motion_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+                motion_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) });
         }
 
         // Same as rnea_kernel, but with mimic-joint resolution compiled in; separate so the
@@ -45,7 +45,7 @@ namespace articulus::cuda
             detail::DynamicsContext<T, true> motion_context { model, workspace, v, a, env,
                 external_forces, tau };
             articulus::detail::algorithm_core::rnea(
-                motion_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+                motion_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) });
         }
 
     } // namespace
@@ -58,10 +58,10 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        const bool mimic = model.view().nmimic > 0;
+        const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel = mimic ? rnea_mimic_kernel<T> : rnea_kernel<T>;
         detail::launch_kernel(batch, kernel, batch.automatic_rnea_threads_, stream,
-            "rnea kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
+            "rnea kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
             batch.v_data(), batch.a_data(), batch.external_forces_device(), batch.tau_data());
         batch.invalidate_computed_state();
     }

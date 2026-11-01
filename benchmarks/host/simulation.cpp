@@ -237,6 +237,7 @@ namespace articulus::benchmarks
             const std::size_t nv = static_cast<std::size_t>(model.nv());
             const std::size_t stride = static_cast<std::size_t>(batch_size);
             articulus::simd::Workspace<T, Width> workspace(model, batch_size, options.threads);
+            apply_parameter_mode(options, model, batch_size, workspace);
 
             std::vector<T> q(nq * stride);
             std::vector<T> v(nv * stride, T(0));

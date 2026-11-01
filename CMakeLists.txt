@@ -491,6 +491,31 @@ if(ARTICULUS_BUILD_BENCHMARKS)
             benchmarks/host/center_of_mass.cpp
             benchmarks/host/simulation.cpp)
 
+    # Memory and upload cost of per-robot parameters (docs/benchmarks.md); glibc's mallinfo2 and,
+    # on the device, cudaMemGetInfo measure the memory. Not smoke-tested: they are not rows.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_executable(articulus_parameter_cost benchmarks/host/parameter_cost.cpp)
+        target_link_libraries(articulus_parameter_cost PRIVATE articulus)
+        if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
+            target_compile_definitions(articulus_parameter_cost PRIVATE
+                ARTICULUS_BENCHMARK_HAS_URDF=1
+                ARTICULUS_BENCHMARK_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
+            target_link_libraries(articulus_parameter_cost PRIVATE articulus::urdf)
+        endif()
+    endif()
+    if(TARGET articulus_cuda)
+        add_executable(articulus_cuda_parameter_cost benchmarks/cuda/parameter_cost.cu)
+        target_link_libraries(articulus_cuda_parameter_cost PRIVATE articulus::cuda)
+        set_target_properties(articulus_cuda_parameter_cost PROPERTIES
+            CUDA_STANDARD 17 CUDA_STANDARD_REQUIRED ON)
+        if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")
+            target_compile_definitions(articulus_cuda_parameter_cost PRIVATE
+                ARTICULUS_BENCHMARK_HAS_URDF=1
+                ARTICULUS_BENCHMARK_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")
+            target_link_libraries(articulus_cuda_parameter_cost PRIVATE articulus::urdf)
+        endif()
+    endif()
+
     if(TARGET articulus_cuda)
         articulus_configure_benchmark(articulus_cuda_benchmarks CUDA
             SOURCES
@@ -655,6 +680,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/derivatives_tests.cpp
             tests/simd/jvp_tests.cpp
             tests/simd/vjp_tests.cpp
+            tests/simd/parameters_tests.cpp
             tests/simd/batch_tests.cpp
             tests/simd/allocation_tests.cpp
             tests/simd/error_tests.cpp)
@@ -712,6 +738,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/cuda/derivatives_tests.cu
             tests/cuda/jvp_tests.cu
             tests/cuda/vjp_tests.cu
+            tests/cuda/parameters_tests.cu
             tests/cuda/batch_tests.cu
             tests/cuda/error_tests.cu)
         set(_articulus_cuda_test_libs ${_articulus_cuda_test_target})

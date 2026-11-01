@@ -185,7 +185,7 @@ namespace articulus_test::scalar_errors
         expect_throws_as<std::invalid_argument>(
             [&] { model.add_frame("", 0); }, "empty frame names are accepted");
         expect_throws_as<std::invalid_argument>(
-            [&] { model.set_gravity({ 0.0, 0.0, std::numeric_limits<T>::infinity() }); },
+            [&] { (void)model.with_gravity({ 0.0, 0.0, std::numeric_limits<T>::infinity() }); },
             "non-finite gravity is accepted");
 
         articulus::JointInfo<T> invalid_limits;

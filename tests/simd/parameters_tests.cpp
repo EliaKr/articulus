@@ -1,0 +1,237 @@
+#include <articulus/algorithm/simd/aba_derivatives.hpp>
+#include <articulus/algorithm/simd/aba_jvp.hpp>
+#include <articulus/algorithm/simd/aba_vjp.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
+#include <articulus/algorithm/simd/inverse_mass_matvec.hpp>
+#include <articulus/algorithm/simd/mass_matvec.hpp>
+#include <articulus/algorithm/simd/mass_matvec_vjp.hpp>
+#include <articulus/algorithm/simd/rnea_derivatives.hpp>
+#include <articulus/algorithm/simd/rnea_jvp.hpp>
+#include <articulus/algorithm/simd/rnea_vjp.hpp>
+#include <articulus/simd.hpp>
+
+#include <limits>
+#include <stdexcept>
+#include <vector>
+
+#include "../support/models.hpp"
+#include "../support/per_robot_parameters.hpp"
+#include "../support/simd_mimic_model.hpp"
+#include "../support/test_runner.hpp"
+
+namespace articulus_test::simd_parameters
+{
+    using namespace articulus_test::per_robot;
+
+    template <class T, int Width>
+    Results<T> batch_results(const articulus::Model<T>& model,
+        articulus::simd::Workspace<T, Width>& workspace, const Inputs<T>& in)
+    {
+        namespace simd = articulus::simd;
+        const int batch = in.state.batch_size;
+        const T* q = in.state.q.data();
+        const T* v = in.state.v.data();
+        const T* a = in.state.a.data();
+        const T* tau = in.state.tau.data();
+        const T* none = nullptr;
+        Results<T> out(model.nv(), batch);
+        std::vector<T> scratch(out.tau.size());
+
+        simd::rnea(model, workspace, q, v, a, out.tau.data());
+        simd::aba(model, workspace, q, v, tau, out.a.data());
+        simd::crba(model, workspace, q, out.M.data());
+        simd::inverse_mass_matrix(model, workspace, q, out.Minv.data());
+        simd::rnea_derivatives(
+            model, workspace, q, v, a, none, out.dtau_dq.data(), out.dtau_dv.data());
+        simd::aba_derivatives(model, workspace, q, v, tau, none, out.ddq_dq.data(),
+            out.ddq_dv.data(), out.ddq_dtau.data());
+        simd::mass_matvec(model, workspace, q, in.da.data(), out.Mx.data());
+        simd::inverse_mass_matvec(model, workspace, q, in.dtau.data(), out.z.data());
+        simd::rnea_jvp(model, workspace, q, v, a, in.dq.data(), in.dv.data(), in.da.data(), none,
+            none, scratch.data(), out.jvp_dtau.data());
+        simd::aba_jvp(model, workspace, q, v, tau, in.dq.data(), in.dv.data(), in.dtau.data(), none,
+            none, scratch.data(), out.jvp_da.data());
+        simd::rnea_vjp(model, workspace, q, v, a, in.tau_bar.data(), none, scratch.data(),
+            out.rnea_q_bar.data(), out.rnea_v_bar.data(), out.rnea_a_bar.data());
+        simd::aba_vjp(model, workspace, q, v, tau, in.a_bar.data(), none, scratch.data(),
+            out.aba_tau_bar.data(), out.aba_q_bar.data(), out.aba_v_bar.data());
+        simd::mass_matvec_vjp(model, workspace, q, in.da.data(), in.a_bar.data(), scratch.data(),
+            out.mass_q_bar.data(), out.mass_x_bar.data());
+        simd::inverse_mass_matvec_vjp(model, workspace, q, in.dtau.data(), in.a_bar.data(),
+            scratch.data(), out.inverse_q_bar.data(), out.inverse_x_bar.data());
+        simd::center_of_mass(model, workspace, q, out.com.data());
+        return out;
+    }
+
+    // Every robot differs, including those in the partial last pack.
+    template <class T, int Width> void test_every_algorithm(const articulus::Model<T>& model)
+    {
+        const int batch = 2 * Width + 1;
+        const Parameters<T> parameters = make_parameters(model, batch);
+        const Inputs<T> in(model, batch);
+        articulus::simd::Workspace<T, Width> workspace(model, batch);
+        workspace.upload_inertias(parameters.inertias);
+        workspace.upload_gravity(parameters.gravity);
+        expect_results_near(
+            batch_results(model, workspace, in), scalar_results(parameters.models, in));
+    }
+
+    // Workers share nothing but their own block of scratch, whichever packs they happen to run.
+    template <class T, int Width> void test_workers(const articulus::Model<T>& model)
+    {
+        constexpr int threads = 4;
+        const int batch = 16 * Width + 1;
+        const Parameters<T> parameters = make_parameters(model, batch);
+        const Inputs<T> in(model, batch);
+        articulus::simd::Workspace<T, Width> workspace(model, batch, threads);
+        expect(workspace.thread_count() == threads, "the workspace runs several workers");
+        workspace.upload_inertias(parameters.inertias);
+        workspace.upload_gravity(parameters.gravity);
+        for (int repeat = 0; repeat < 5; ++repeat) {
+            expect_results_near(
+                batch_results(model, workspace, in), scalar_results(parameters.models, in));
+        }
+    }
+
+    // Dynamics keeps its scratch per worker, so queries after it must recompute per robot.
+    template <class T, int Width> void test_kinematics_after_dynamics()
+    {
+        namespace simd = articulus::simd;
+        const articulus::Model<T> model = models::branching_tree<T>();
+        constexpr int threads = 2;
+        const int batch = 8 * Width + 1;
+        const Inputs<T> in(model, batch);
+        simd::Workspace<T, Width> workspace(model, batch, threads);
+        const std::size_t count = static_cast<std::size_t>(model.num_bodies()) * batch;
+        const T* q = in.state.q.data();
+        const T* v = in.state.v.data();
+        const T* a = in.state.a.data();
+        std::vector<articulus::SpatialMotion<T>> before(count);
+        std::vector<articulus::SpatialMotion<T>> after(count);
+        simd::forward_velocities(model, workspace, q, v, before.data());
+        std::vector<T> tau(static_cast<std::size_t>(model.nv()) * batch);
+        simd::rnea(model, workspace, q, v, a, tau.data());
+        expect(!workspace.has_body_poses(), "dynamics leaves no body state to query");
+        simd::forward_velocities(model, workspace, q, v, after.data());
+        for (std::size_t i = 0; i < count; ++i) {
+            for (int axis = 0; axis < 3; ++axis) {
+                expect_near(after[i].angular[axis], before[i].angular[axis], T(0),
+                    "velocity after dynamics");
+                expect_near(
+                    after[i].linear[axis], before[i].linear[axis], T(0), "velocity after dynamics");
+            }
+        }
+    }
+
+    // Uploads for some robots change only those; clearing restores the model's values.
+    template <class T, int Width> void test_partial_upload_and_clear()
+    {
+        const articulus::Model<T> model = models::branching_tree<T>();
+        const int batch = 2 * Width + 1;
+        const Parameters<T> parameters = make_parameters(model, batch);
+        const Inputs<T> in(model, batch);
+        articulus::simd::Workspace<T, Width> workspace(model, batch);
+        expect(workspace.parameter_override_bytes() == 0, "no upload, no memory");
+
+        const std::vector<int> robots { 1, batch - 1 };
+        const int bodies = model.num_bodies();
+        std::vector<articulus::SpatialInertia<T>> some(static_cast<std::size_t>(bodies) * 2);
+        for (int body = 0; body < bodies; ++body) {
+            for (int i = 0; i < 2; ++i) {
+                some[static_cast<std::size_t>(body) * 2 + i]
+                    = parameters.inertias[static_cast<std::size_t>(body) * batch
+                        + robots[static_cast<std::size_t>(i)]];
+            }
+        }
+        workspace.upload_inertias(robots, some);
+        workspace.upload_gravity(robots,
+            { parameters.gravity[static_cast<std::size_t>(robots[0])],
+                parameters.gravity[static_cast<std::size_t>(robots[1])] });
+        expect(workspace.parameter_override_bytes() > 0, "uploads hold memory");
+
+        std::vector<articulus::Model<T>> expected(static_cast<std::size_t>(batch), model);
+        for (const int robot : robots) {
+            expected[static_cast<std::size_t>(robot)]
+                = parameters.models[static_cast<std::size_t>(robot)];
+        }
+        expect_results_near(batch_results(model, workspace, in), scalar_results(expected, in));
+
+        workspace.clear_parameter_overrides();
+        expect(workspace.parameter_override_bytes() == 0, "clearing frees the uploads");
+        const std::vector<articulus::Model<T>> nominal(static_cast<std::size_t>(batch), model);
+        expect_results_near(batch_results(model, workspace, in), scalar_results(nominal, in));
+    }
+
+    template <class T> void test_invalid_uploads()
+    {
+        const articulus::Model<T> model = models::branching_tree<T>();
+        articulus::simd::Workspace<T> workspace(model, 3);
+        std::vector<articulus::SpatialInertia<T>> inertias(
+            static_cast<std::size_t>(model.num_bodies()) * 3, model.inertia()[1]);
+        expect_throws_as<std::invalid_argument>(
+            [&] { workspace.upload_inertias(std::vector<articulus::SpatialInertia<T>>(1)); },
+            "wrong inertia count");
+        expect_throws_as<std::invalid_argument>(
+            [&] { workspace.upload_gravity(std::vector<articulus::Vec3<T>>(1)); },
+            "wrong gravity count");
+        expect_throws_as<std::invalid_argument>(
+            [&] { workspace.upload_gravity({ 3 }, { articulus::Vec3<T> { } }); },
+            "robot out of range");
+        expect_throws_as<std::invalid_argument>(
+            [&] {
+                workspace.upload_gravity(std::vector<articulus::Vec3<T>>(
+                    3, articulus::Vec3<T> { T(0), std::numeric_limits<T>::quiet_NaN(), T(0) }));
+            },
+            "non-finite gravity");
+        inertias[2].mass = T(-1);
+        expect_throws_as<std::invalid_argument>(
+            [&] { workspace.upload_inertias(inertias); }, "negative mass");
+        inertias[2].mass = std::numeric_limits<T>::infinity();
+        expect_throws_as<std::invalid_argument>(
+            [&] { workspace.upload_inertias(inertias); }, "non-finite mass");
+        expect(workspace.parameter_override_bytes() == 0, "a rejected upload holds no memory");
+    }
+
+    TestCases cases()
+    {
+        constexpr int float_width = articulus::simd::native_width_v<float>;
+        constexpr int double_width = articulus::simd::native_width_v<double>;
+        return {
+            { "every_algorithm<float, native>",
+                [] { test_every_algorithm<float, float_width>(models::branching_tree<float>()); } },
+            { "every_algorithm<double, native>",
+                [] {
+                    test_every_algorithm<double, double_width>(models::branching_tree<double>());
+                } },
+            { "every_algorithm<double, 1>",
+                [] { test_every_algorithm<double, 1>(models::branching_tree<double>()); } },
+            { "every_algorithm_mimic<float, native>",
+                [] { test_every_algorithm<float, float_width>(simd_mimic::make_model<float>()); } },
+            { "every_algorithm_mimic<double, native>",
+                [] {
+                    test_every_algorithm<double, double_width>(simd_mimic::make_model<double>());
+                } },
+            { "every_algorithm_mimic_floating<double, native>",
+                [] {
+                    test_every_algorithm<double, double_width>(
+                        simd_mimic::make_model<double>(true));
+                } },
+            { "workers<float, native>",
+                [] { test_workers<float, float_width>(models::branching_tree<float>()); } },
+            { "workers<double, native>",
+                [] { test_workers<double, double_width>(models::branching_tree<double>()); } },
+            { "workers_mimic<double, native>",
+                [] { test_workers<double, double_width>(simd_mimic::make_model<double>()); } },
+            { "kinematics_after_dynamics<float, native>",
+                [] { test_kinematics_after_dynamics<float, float_width>(); } },
+            { "kinematics_after_dynamics<double, native>",
+                [] { test_kinematics_after_dynamics<double, double_width>(); } },
+            { "partial_upload_and_clear<float, native>",
+                [] { test_partial_upload_and_clear<float, float_width>(); } },
+            { "partial_upload_and_clear<double, native>",
+                [] { test_partial_upload_and_clear<double, double_width>(); } },
+            { "invalid_uploads<double>", [] { test_invalid_uploads<double>(); } },
+        };
+    }
+
+} // namespace articulus_test::simd_parameters

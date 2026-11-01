@@ -12,7 +12,10 @@ namespace articulus::cuda
     namespace
     {
 
-        template <class T>
+        // The compact inertias cost nothing to read in any other kernel, but make this one about
+        // 10% slower in double precision at large batches, for no known reason; without per-robot
+        // inertias it keeps reading the model's own arrays.
+        template <class T, bool PrecomputedInertia>
         __global__ void aba_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace, const T* q,
             const T* v, const T* tau, const T* external_forces, T* a)
         {
@@ -24,11 +27,11 @@ namespace articulus::cuda
             detail::KinematicsContext<T, false> kinematics_context { model, workspace, q, env };
             articulus::detail::algorithm_core::compute_transforms(kinematics_context);
 
-            detail::DynamicsContext<T, false> dynamics_context { model, workspace, v, nullptr, env,
-                external_forces, nullptr, tau, a };
+            detail::DynamicsContext<T, false, PrecomputedInertia> dynamics_context { model,
+                workspace, v, nullptr, env, external_forces, nullptr, tau, a };
             articulus::detail::algorithm_core::forward_velocities(dynamics_context);
-            articulus::detail::algorithm_core::aba(dynamics_context,
-                SpatialMotion<T> { { }, { -model.gravity.x, -model.gravity.y, -model.gravity.z } });
+            articulus::detail::algorithm_core::aba(
+                dynamics_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) });
         }
 
         // Constraint-embedding ABA (algorithm/detail/core/aba_mimic.hpp); separate so the plain
@@ -48,8 +51,8 @@ namespace articulus::cuda
             detail::DynamicsContext<T, true> dynamics_context { model, workspace, v, nullptr, env,
                 external_forces, nullptr, tau, a };
             articulus::detail::algorithm_core::forward_velocities(dynamics_context);
-            articulus::detail::algorithm_core::aba_clustered(dynamics_context,
-                SpatialMotion<T> { { }, { -model.gravity.x, -model.gravity.y, -model.gravity.z } });
+            articulus::detail::algorithm_core::aba_clustered(
+                dynamics_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) });
         }
 
     } // namespace
@@ -62,13 +65,16 @@ namespace articulus::cuda
         if (batch.batch_size() == 0) {
             return;
         }
-        const bool mimic = model.view().nmimic > 0;
+        const bool mimic = batch.model_view().nmimic > 0;
         if (mimic) {
             batch.ensure_mimic_cluster_storage();
         }
-        const auto kernel = mimic ? aba_mimic_kernel<T> : aba_kernel<T>;
-        detail::launch_kernel(batch, kernel, batch.automatic_aba_threads_, stream,
-            "ABA kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
+        const bool shared = batch.model_view().inertia_stride == 0;
+        const auto kernel
+            = mimic ? aba_mimic_kernel<T> : (shared ? aba_kernel<T, true> : aba_kernel<T, false>);
+        detail::launch_kernel(batch, kernel,
+            !mimic && shared ? batch.automatic_aba_shared_threads_ : batch.automatic_aba_threads_,
+            stream, "ABA kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
             batch.v_data(), batch.tau_data(), batch.external_forces_device(), batch.a_data());
         batch.invalidate_computed_state();
         batch.mark_generalized_accelerations();

@@ -15,7 +15,8 @@
 namespace articulus::simd::detail
 {
 
-    template <class T, int Width, bool HasMimic = false> struct KinematicsContext;
+    template <class T, int Width, bool HasMimic = false, bool WorkerScratch = false>
+    struct KinematicsContext;
 
     template <class T, int Width> using SimdPack = Pack<T, Width>;
 

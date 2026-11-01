@@ -27,16 +27,16 @@ def test_building_and_metadata():
     assert model.inertia(1).mass == 2.0
     np.testing.assert_allclose(model.inertia(1).com, [1, 0, 0])
     np.testing.assert_allclose(model.gravity, [0, 0, -9.81])
-    model.gravity = np.array([0.0, 0.0, -1.0])
-    np.testing.assert_allclose(model.gravity, [0, 0, -1])
+    heavier = model.with_gravity(np.array([0.0, 0.0, -1.0]))
+    np.testing.assert_allclose(heavier.gravity, [0, 0, -1])
+    np.testing.assert_allclose(model.gravity, [0, 0, -9.81])
     assert "bodies=2" in repr(model)
 
 
 def test_gravity_torque_of_a_pendulum():
     # A 2 kg mass 1 m from a hinge about z with gravity along -y: gravity's torque is -20 N m, so the
     # joint must supply +20 N m to hold it (RNEA returns the joint torque).
-    model = one_link()
-    model.gravity = np.array([0.0, -10.0, 0.0])
+    model = one_link().with_gravity(np.array([0.0, -10.0, 0.0]))
     tau = arti.rnea(model, np.array([0.0]), np.array([0.0]), np.array([0.0]))
     np.testing.assert_allclose(tau, [20.0], atol=1e-12)
     # The joint inertia about the axis is I + m d^2 = 0.1 + 2.

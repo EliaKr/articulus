@@ -41,7 +41,7 @@ template <class T> void test_cuda_one_dof_aba()
         articulus::SE3<T> { articulus::SO3<T>(articulus::Mat3<T>::rotation_y(T(0.2))),
             { T(0.3), -T(0.1), T(0.2) } },
         inertia);
-    model.set_gravity({ T(0.3), -T(0.4), -T(9.6) });
+    model = model.with_gravity({ T(0.3), -T(0.4), -T(9.6) });
 
     constexpr int batch_size = 5;
     articulus::BatchState<T> host_state(model, batch_size);
@@ -92,7 +92,7 @@ template <class T> void test_cuda_free_floating_base()
         { articulus::SO3<T>::identity(), { T(0.35), T(0), T(0.15) } },
         articulus::SpatialInertia<T>::from_com(T(1.2), { T(0.2), T(0), T(0) },
             { T(0.2), T(0), T(0), T(0), T(0.25), T(0.01), T(0), T(0.01), T(0.3) }));
-    model.set_gravity({ T(0.4), -T(0.7), -T(9.6) });
+    model = model.with_gravity({ T(0.4), -T(0.7), -T(9.6) });
 
     constexpr int batch_size = 5;
     articulus::BatchState<T> state(model, batch_size);
@@ -217,7 +217,7 @@ template <class T> void test_cuda_two_dof_aba()
         articulus::SE3<T> { articulus::SO3<T>(articulus::Mat3<T>::rotation_x(-T(0.15))),
             { -T(0.2), T(0.25), T(0.1) } },
         inertia);
-    model.set_gravity({ -T(0.2), T(0.35), -T(9.65) });
+    model = model.with_gravity({ -T(0.2), T(0.35), -T(9.65) });
 
     constexpr int batch_size = 5;
     articulus::BatchState<T> host_state(model, batch_size);

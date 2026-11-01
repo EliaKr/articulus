@@ -43,7 +43,7 @@ namespace articulus_test::pinocchio_go2
         options.add_collision_frames = false;
         Models models { articulus::urdf::load_file(go2_urdf_path(), options), { } };
         pinocchio::urdf::buildModelFromXML(contents.str(), models.pin_model);
-        models.model.set_gravity({ 0.0, 0.0, -9.81 });
+        models.model = models.model.with_gravity({ 0.0, 0.0, -9.81 });
         models.pin_model.gravity.linear() = Eigen::Vector3d(0.0, 0.0, -9.81);
         return models;
     }

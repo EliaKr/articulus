@@ -675,6 +675,41 @@ caller-owned buffer sized `model.nv() * model.nv() * batch_size`, row-major
 per robot with an entry-major, batch-fastest dimension across robots
 (`M[(row * nv + column) * batch_size + robot]`).
 
+## Changing parameters
+
+A `Model` does not change once it is in use. It can be shared across workspaces and threads, and the
+SIMD workspace and `DeviceModel` keep their own copies, so a model that changed afterwards would
+silently disagree with them. Two things replace mutation:
+
+- `Model::with_gravity`, `with_inertia` and `with_inertias` return a new model, with everything derived
+  from the inertias recomputed (the 6x6 matrices and ABA's `joint_inertia_tolerance`). Build a new
+  `Workspace` or `DeviceModel` for it. This is also how scalar code gives each robot its own values.
+- `upload_inertias` and `upload_gravity`, on `simd::Workspace`, `simd::Batch` and `cuda::Batch`, give
+  each robot of a batch its own values; they are per-run state like `q` and `v`.
+  `clear_parameter_overrides` returns to the model's values and frees the memory.
+
+The batched algorithms read inertias through one stride, `robot * stride + body`: zero while all robots
+share the model's values, and the number of bodies after an upload. They read the ten numbers of a
+`CompactInertia` and rebuild the inertia or its 6x6 matrix where it is used, which costs far less than
+reading 392 bytes per body from memory. There is one exception: CUDA's plain ABA has a second kernel
+that reads the model's precomputed arrays while no inertias are uploaded, because the compact read makes
+it about 10% slower in `double` at large batches, for a reason we have not found.
+
+A batch without uploads allocates nothing. Storage is robot-major, one robot's bodies being contiguous,
+whatever the upload layout (`inertias[body * batch_size + robot]`). A tree-layout workspace or batch of a
+mimic model reads the arrays of its owner, since it has the same bodies. Tail lanes of the last SIMD pack
+keep the model's values, so they never look singular.
+
+The SIMD dynamics algorithms run a pack's transforms and its recursion in one job, on one block of scratch
+per worker thread. A pack's scratch is then still in cache when it is read back, batches do not go through
+memory, and the thread pool wakes once per call. The kinematics queries keep their per-robot state,
+and dynamics leaves none to query: it invalidates the workspace's body state, as it always has.
+
+Uploads compute the derived values on the host, so they belong in resets rather than every step. They
+are always validated, and an inertia must be symmetric, since only its upper triangle is kept. `articulus::total_mass(model)` still reports the model's own value; the
+center-of-mass algorithms use each robot's masses. See [benchmarks.md](benchmarks.md#per-robot-parameters)
+for the memory and time they cost.
+
 ## URDF boundary
 
 The private parser supports fixed, revolute, continuous, prismatic, planar,
@@ -710,8 +745,8 @@ to preserve one model body per URDF link.
 ## Current deliberate limits
 
 The initial core does not yet provide constraint/contact dynamics, limit
-enforcement of mimic relationships, user-defined joint types, or a static/AOT model
-specialization. The CPU `simd::Batch`/`simd::Workspace` and CUDA `Batch` APIs
+enforcement of mimic relationships, user-defined joint types, a static/AOT model
+specialization, or per-robot link placements, joint axes, or topology. The CPU `simd::Batch`/`simd::Workspace` and CUDA `Batch` APIs
 are the current production batched paths. They intentionally share
 `BatchState` layouts and state-transfer names while keeping their execution
 storage private to each backend.

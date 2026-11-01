@@ -32,7 +32,7 @@ template <class T> void test_cuda_rnea_external_forces()
     const int slider
         = model.add_body("slider", hinge, articulus::JointModel<T>::prismatic({ 1, 0, 0 }),
             articulus::SE3<T> { articulus::SO3<T>::identity(), { T(0.3), 0, T(0.1) } }, inertia);
-    model.set_gravity({ T(0.3), -T(0.4), -T(9.7) });
+    model = model.with_gravity({ T(0.3), -T(0.4), -T(9.7) });
 
     constexpr int batch_size = 5;
     articulus::BatchState<T> host_state(model, batch_size);

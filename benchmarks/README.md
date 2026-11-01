@@ -57,6 +57,13 @@ articulus_benchmarks --output csv > rows.csv       # machine-readable rows
   `ctest -L benchmark_<family>`), one tiny model at two iterations, so a broken benchmark fails
   the test suite.
 
+## Per-robot parameters
+
+`--parameters per-robot` sends every SIMD and CUDA row through the per-robot read path with the
+model's own values, so checksums do not change. `articulus_parameter_cost` and
+`articulus_cuda_parameter_cost` report what uploads cost in memory and time, and
+`scripts/benchmarks/parameter_overhead.py` compares a baseline build with both read paths.
+
 ## Python
 
 `scripts/benchmarks/` also holds the Python benchmarks, which share `common.py` (asset paths,

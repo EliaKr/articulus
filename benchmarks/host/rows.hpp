@@ -146,6 +146,7 @@ namespace articulus::benchmarks
         const std::size_t stride = static_cast<std::size_t>(robots);
         BatchState<T> work = state;
         articulus::simd::Workspace<T, Width> workspace(model, robots, options.threads);
+        apply_parameter_mode(options, model, robots, workspace);
         articulus::simd::BatchView<T, Width> view(model, workspace, work);
         const T* output = nullptr;
         host_row(
@@ -155,6 +156,7 @@ namespace articulus::benchmarks
 
         BatchState<T> destination(model, robots);
         articulus::simd::Batch<T, Width> batch(model, robots, options.threads);
+        apply_parameter_mode(options, model, robots, batch.workspace());
         host_row(
             options, "SIMD", robots, "end-to-end", algorithm,
             [&] {

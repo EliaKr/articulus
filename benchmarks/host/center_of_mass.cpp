@@ -97,7 +97,9 @@ namespace articulus::benchmarks
             const std::size_t count = static_cast<std::size_t>(robots);
             const std::size_t nv = static_cast<std::size_t>(model.nv());
             articulus::simd::Workspace<T, Width> workspace(model, robots, options.threads);
+            apply_parameter_mode(options, model, robots, workspace);
             articulus::simd::Batch<T, Width> batch(model, robots, options.threads);
+            apply_parameter_mode(options, model, robots, batch.workspace());
             std::vector<Vec3<T>> com(count), vcom(count), acom(count);
             std::vector<T> com_jacobian(3 * nv * count), com_derivative(3 * nv * count);
             const T* q = state.q.data();

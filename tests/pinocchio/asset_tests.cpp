@@ -90,7 +90,7 @@ namespace articulus_test::pinocchio_asset
 
         pinocchio::Model pin_model;
         pinocchio::urdf::buildModelFromXML(xml, pin_model);
-        model.set_gravity({ 0.0, 0.0, -9.81 });
+        model = model.with_gravity({ 0.0, 0.0, -9.81 });
         pin_model.gravity.linear() = Eigen::Vector3d(0.0, 0.0, -9.81);
         expect(model.nq() == pin_model.nq && model.nv() == pin_model.nv,
             std::string(asset.name) + " dimensions differ");
@@ -225,7 +225,7 @@ namespace articulus_test::pinocchio_asset
         pinocchio::Model pin_model;
         pinocchio::urdf::buildModelFromXML(
             xml, pinocchio::JointModelFreeFlyer(), pin_model, false, false);
-        model.set_gravity({ 0.0, 0.0, -9.81 });
+        model = model.with_gravity({ 0.0, 0.0, -9.81 });
         pin_model.gravity.linear() = Eigen::Vector3d(0.0, 0.0, -9.81);
         expect(model.nq() == pin_model.nq && model.nv() == pin_model.nv,
             std::string(asset.name) + " free-floating dimensions differ: Articulus ("
@@ -562,7 +562,7 @@ namespace articulus_test::pinocchio_asset
 
         pinocchio::Model pin_model;
         pinocchio::buildMimicModel(pin_indep, mimicked, mimicking, scaling, offset, pin_model);
-        model.set_gravity({ 0.0, 0.0, -9.81 });
+        model = model.with_gravity({ 0.0, 0.0, -9.81 });
         pin_model.gravity.linear() = Eigen::Vector3d(0.0, 0.0, -9.81);
         expect(model.nq() == pin_model.nq && model.nv() == pin_model.nv,
             std::string(asset.name) + " mimic dimensions differ");

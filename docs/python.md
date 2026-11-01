@@ -232,7 +232,10 @@ invalidated by an upload, raises `RuntimeError`. Body and frame indices are not 
 
 `DeviceModel` is a snapshot of the model at construction. `Batch(..., threads_per_block=0)` chooses the block size by
 occupancy (`0`) or uses the given one. `cu.device_count()` and `cu.is_available()` report the devices. Not exposed yet:
-the configuration operations (`integrate`, `random_configuration`, ...) and frame-level motion downloads.
+the configuration operations (`integrate`, `random_configuration`, ...), frame-level motion downloads, and the
+per-robot parameter uploads (`upload_inertias`, `upload_gravity`), which are C++ only on both batch backends
+for now. `Model` does not change once it is in use: `model.gravity` is read-only, and `model.with_gravity(g)`,
+`with_inertia(body, inertia)` and `with_inertias(inertias)` return a new model.
 
 `arti.manifold`'s pose algebra (below) also has a raw CUDA counterpart, independent of `Batch`/`DeviceModel` and of
 `articulus.torch` -- one free function per primal/JVP/VJP, same names as the CPU ones plus a `_cuda` suffix

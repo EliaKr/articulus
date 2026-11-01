@@ -155,8 +155,8 @@ namespace articulus
      *
      * @hint
      * Round trip test: `aba(q, v, rnea(q, v, a))` must return `a`. For a fixed base,
-     * gravity enters through the root acceleration `(0, -g)`; set
-     * `Model::set_gravity` to change it.
+     * gravity enters through the root acceleration `(0, -g)`; use
+     * `Model::with_gravity` to change it.
      *
      * @see rnea, inverse_mass_matrix, aba_derivatives
      */

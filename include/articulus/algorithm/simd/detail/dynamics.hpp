@@ -13,25 +13,19 @@
 namespace articulus::simd::detail
 {
 
-    template <bool HasMimic, class T, int Width>
-    void compute_dynamics_kinematics_impl(
-        const Model<T>& model, Workspace<T, Width>& workspace, const T* q)
+    // One job per pack: its transforms, then job(packed_robot, worker), which runs a
+    // DynamicsPassContext with slot = worker. Doing both in one job, on one block of scratch per
+    // worker, keeps everything between them in cache and wakes the thread pool once per call.
+    template <bool HasMimic, class T, int Width, class Job>
+    void for_each_dynamics_pack(
+        const Model<T>& model, Workspace<T, Width>& workspace, const T* q, Job&& job)
     {
-        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot) {
-            KinematicsContext<T, Width, HasMimic> context { model, workspace, q, packed_robot };
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+            KinematicsContext<T, Width, HasMimic, true> context { model, workspace, q, packed_robot,
+                worker };
             articulus::detail::algorithm_core::compute_transforms(context);
+            job(packed_robot, worker);
         });
-    }
-
-    template <class T, int Width>
-    void compute_dynamics_kinematics(
-        const Model<T>& model, Workspace<T, Width>& workspace, const T* q)
-    {
-        if (model.num_mimic_joints() > 0) {
-            compute_dynamics_kinematics_impl<true>(model, workspace, q);
-        } else {
-            compute_dynamics_kinematics_impl<false>(model, workspace, q);
-        }
     }
 
     template <class T, int Width, class Joint>
@@ -157,8 +151,8 @@ namespace articulus::simd::detail
     // the model's per-body subtree tolerance and 128 eps times the largest
     // entry of its own block.
     template <class T, int Width>
-    void factor_joint_matrix(T subtree_tolerance, const Pack<T, Width>* matrix, int dimension,
-        Pack<T, Width>* factor, Mask<T, Width>& failed)
+    void factor_joint_matrix(const Pack<T, Width>& subtree, const Pack<T, Width>* matrix,
+        int dimension, Pack<T, Width>* factor, Mask<T, Width>& failed)
     {
         using P = Pack<T, Width>;
         P scale(T(0));
@@ -170,7 +164,6 @@ namespace articulus::simd::detail
         }
 
         const P relative = P(math::constants<T>::epsilon * T(128)) * scale;
-        const P subtree(subtree_tolerance);
         const P tolerance = select(relative > subtree, relative, subtree);
         articulus::detail::cholesky_factor(
             matrix, dimension, factor, [](P value) { return math::sqrt(value); },

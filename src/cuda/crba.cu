@@ -51,18 +51,18 @@ namespace articulus::cuda
         if (model.has_mimic()) {
             // CRBA of the tree layout, projected onto the independent coordinates.
             Batch<T>& tree = batch.mimic_tree_batch();
-            detail::expand_mimic_state(model.view(), batch.batch_size(), batch.q_data(),
+            detail::expand_mimic_state(batch.model_view(), batch.batch_size(), batch.q_data(),
                 static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), tree.q_data(),
                 static_cast<T*>(nullptr), static_cast<T*>(nullptr), stream);
             crba(*model.tree_model(), tree, stream);
-            detail::project_mimic_matrix(model.view(), model.mimic_layout(), batch.batch_size(),
-                tree.mass_matrix_device(), batch.mass_matrix_device(), stream);
+            detail::project_mimic_matrix(batch.model_view(), model.mimic_layout(),
+                batch.batch_size(), tree.mass_matrix_device(), batch.mass_matrix_device(), stream);
             batch.invalidate_computed_state();
             batch.mark_mass_matrix();
             return;
         }
         detail::launch_kernel(batch, crba_kernel<T>, batch.automatic_crba_threads_, stream,
-            "CRBA kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
+            "CRBA kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
             batch.mass_matrix_device());
         batch.invalidate_computed_state();
         batch.mark_mass_matrix();

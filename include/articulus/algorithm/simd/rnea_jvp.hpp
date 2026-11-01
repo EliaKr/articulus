@@ -26,24 +26,24 @@ namespace articulus::simd
     {
 
         template <bool HasMimic, class T, int Width>
-        void rnea_jvp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* v,
-            const T* a, const T* dq, const T* dv, const T* da, const T* external_forces,
-            const T* external_force_tangents, T* tau, T* dtau,
-            const SpatialMotion<Pack<T, Width>>& root_acceleration)
+        void rnea_jvp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+            const T* v, const T* a, const T* dq, const T* dv, const T* da, const T* external_forces,
+            const T* external_force_tangents, T* tau, T* dtau)
         {
             auto& jvp_storage = workspace.jvp_storage();
-            workspace.parallel_for(
-                workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-                    DynamicsContext<T, Width, HasMimic> context { model, workspace, v, a,
+            for_each_dynamics_pack<HasMimic>(
+                model, workspace, q, [&](int packed_robot, int worker) {
+                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, v, a,
                         packed_robot, external_forces, tau };
+                    context.slot = worker;
                     context.dq_input = dq;
                     context.dv_input = dv;
                     context.da_input = da;
                     context.external_force_tangents = external_force_tangents;
                     context.dtau_output = dtau;
                     context.jvp_storage = &jvp_storage;
-                    context.slot = worker;
-                    articulus::detail::algorithm_core::rnea_jvp(context, root_acceleration);
+                    articulus::detail::algorithm_core::rnea_jvp(
+                        context, workspace.root_acceleration(packed_robot));
                 });
         }
 
@@ -71,19 +71,14 @@ namespace articulus::simd
         (void)Validate;
 #endif
         workspace.invalidate_body_state();
-        detail::compute_dynamics_kinematics(model, workspace, q);
 
         using P = Pack<T, Width>;
-        const P gravity_x(model.gravity().x);
-        const P gravity_y(model.gravity().y);
-        const P gravity_z(model.gravity().z);
-        const SpatialMotion<P> root_acceleration { { }, { -gravity_x, -gravity_y, -gravity_z } };
         if (model.num_mimic_joints() > 0) {
-            detail::rnea_jvp_pass<true>(model, workspace, v, a, dq, dv, da, external_forces,
-                external_force_tangents, tau, dtau, root_acceleration);
+            detail::rnea_jvp_pass<true>(model, workspace, q, v, a, dq, dv, da, external_forces,
+                external_force_tangents, tau, dtau);
         } else {
-            detail::rnea_jvp_pass<false>(model, workspace, v, a, dq, dv, da, external_forces,
-                external_force_tangents, tau, dtau, root_acceleration);
+            detail::rnea_jvp_pass<false>(model, workspace, q, v, a, dq, dv, da, external_forces,
+                external_force_tangents, tau, dtau);
         }
     }
 

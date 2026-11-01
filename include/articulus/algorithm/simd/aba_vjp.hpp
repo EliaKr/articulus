@@ -36,24 +36,24 @@ namespace articulus::simd
     {
 
         template <bool HasMimic, class T, int Width>
-        void aba_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* v,
-            const T* tau, const T* a_bar, const T* external_forces, T* a, T* tau_bar, T* q_bar,
-            T* v_bar, const SpatialMotion<Pack<T, Width>>& root_acceleration)
+        void aba_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+            const T* v, const T* tau, const T* a_bar, const T* external_forces, T* a, T* tau_bar,
+            T* q_bar, T* v_bar)
         {
             auto& jvp_storage = workspace.jvp_storage();
             auto& vjp_storage = workspace.vjp_storage();
             const int bodies = model.num_bodies();
             if constexpr (HasMimic) {
                 auto& clusters = workspace.mimic_storage();
-                workspace.parallel_for(
-                    workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-                        DynamicsContext<T, Width, true> context { model, workspace, v, nullptr,
+                for_each_dynamics_pack<HasMimic>(
+                    model, workspace, q, [&](int packed_robot, int worker) {
+                        DynamicsPassContext<T, Width, true> context { model, workspace, v, nullptr,
                             packed_robot, external_forces, nullptr, tau, a };
-                        context.mimic_storage = &clusters;
                         context.slot = worker;
+                        context.mimic_storage = &clusters;
                         articulus::detail::algorithm_core::forward_velocities(context);
                         articulus::detail::algorithm_core::aba_clustered(
-                            context, root_acceleration);
+                            context, workspace.root_acceleration(packed_robot));
 
                         context.a_input = a;
                         context.acceleration_bar_input = a_bar;
@@ -79,17 +79,18 @@ namespace articulus::simd
                         context.poison(v_bar);
                     });
             } else {
-                workspace.parallel_for(
-                    workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-                        DynamicsContext<T, Width> context { model, workspace, v, nullptr,
+                for_each_dynamics_pack<HasMimic>(
+                    model, workspace, q, [&](int packed_robot, int worker) {
+                        DynamicsPassContext<T, Width> context { model, workspace, v, nullptr,
                             packed_robot, external_forces, nullptr, tau, a };
+                        context.slot = worker;
                         articulus::detail::algorithm_core::forward_velocities(context);
-                        articulus::detail::algorithm_core::aba(context, root_acceleration);
+                        articulus::detail::algorithm_core::aba(
+                            context, workspace.root_acceleration(packed_robot));
 
                         context.a_input = a;
                         context.acceleration_bar_input = a_bar;
                         context.jvp_storage = &jvp_storage;
-                        context.slot = worker;
                         context.tau_output = tau_bar;
                         context.dtau_output = tau_bar;
                         context.ddq_output = tau_bar;
@@ -136,23 +137,18 @@ namespace articulus::simd
         (void)Validate;
 #endif
         workspace.invalidate_body_state();
-        detail::compute_dynamics_kinematics(model, workspace, q);
 
         const std::size_t n = static_cast<std::size_t>(workspace.batch_size()) * model.nv();
         std::fill(q_bar, q_bar + n, T(0));
         std::fill(v_bar, v_bar + n, T(0));
 
         using P = Pack<T, Width>;
-        const P gravity_x(model.gravity().x);
-        const P gravity_y(model.gravity().y);
-        const P gravity_z(model.gravity().z);
-        const SpatialMotion<P> root_acceleration { { }, { -gravity_x, -gravity_y, -gravity_z } };
         if (model.num_mimic_joints() > 0) {
-            detail::aba_vjp_pass<true>(model, workspace, v, tau, a_bar, external_forces, a, tau_bar,
-                q_bar, v_bar, root_acceleration);
+            detail::aba_vjp_pass<true>(
+                model, workspace, q, v, tau, a_bar, external_forces, a, tau_bar, q_bar, v_bar);
         } else {
-            detail::aba_vjp_pass<false>(model, workspace, v, tau, a_bar, external_forces, a,
-                tau_bar, q_bar, v_bar, root_acceleration);
+            detail::aba_vjp_pass<false>(
+                model, workspace, q, v, tau, a_bar, external_forces, a, tau_bar, q_bar, v_bar);
         }
     }
 

@@ -202,17 +202,37 @@ namespace articulus::cuda
      * model per scalar type/model needed by CUDA batches.
      */
     // clang-format on
+    namespace detail
+    {
+
+        template <class T>
+        std::vector<CompactInertia<T>> compact_inertias(
+            const SpatialInertia<T>* inertias, std::size_t count)
+        {
+            std::vector<CompactInertia<T>> compact(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                compact[i] = CompactInertia<T>::from(inertias[i]);
+            }
+            return compact;
+        }
+
+    } // namespace detail
+
     template <class T> class DeviceModel
     {
     public:
         explicit DeviceModel(const Model<T>& model) :
-            njoints_(model.num_bodies()), nframes_(model.num_frames()), host_frames_(model.frames())
+            njoints_(model.num_bodies()),
+            nframes_(model.num_frames()),
+            host_frames_(model.frames()),
+            host_model_(model)
         {
             const ModelView<T> host = model.view();
             d_parent_ = detail::allocate<std::int32_t>(njoints_);
             d_joint_models_ = detail::allocate<JointModelView<T>>(njoints_);
             d_Xtree_ = detail::allocate<SpatialTransform<T>>(njoints_);
             d_inertia_ = detail::allocate<SpatialInertia<T>>(njoints_);
+            d_compact_inertia_ = detail::allocate<CompactInertia<T>>(njoints_);
             d_q_index_ = detail::allocate<std::int32_t>(njoints_);
             d_v_index_ = detail::allocate<std::int32_t>(njoints_);
             d_joint_nq_ = detail::allocate<std::int32_t>(njoints_);
@@ -254,6 +274,10 @@ namespace articulus::cuda
             detail::copy_to_device(d_joint_models_, host.joint_models, njoints_);
             detail::copy_to_device(d_Xtree_, host.Xtree, njoints_);
             detail::copy_to_device(d_inertia_, host.inertia, njoints_);
+            const std::vector<CompactInertia<T>> compact_inertia
+                = detail::compact_inertias(host.inertia, static_cast<std::size_t>(njoints_));
+            detail::copy_to_device(
+                d_compact_inertia_, compact_inertia.data(), compact_inertia.size());
             detail::copy_to_device(d_q_index_, host.q_index, njoints_);
             detail::copy_to_device(d_v_index_, host.v_index, njoints_);
             detail::copy_to_device(d_joint_nq_, host.joint_nq, njoints_);
@@ -280,6 +304,7 @@ namespace articulus::cuda
                 d_joint_inertia_tolerance_, d_parent_v_index_, d_parent_dimension_,
                 d_joint_subspace_kind_, d_ancestor_column_offset_, d_ancestor_columns_,
                 d_subtree_column_offset_, d_subtree_columns_, d_subtree_child_offset_ };
+            view_.compact_inertia = d_compact_inertia_;
             if (model.num_mimic_joints() > 0) {
                 upload_mimic(model, host, subtree);
             }
@@ -294,6 +319,7 @@ namespace articulus::cuda
             cudaFree(d_joint_models_);
             cudaFree(d_Xtree_);
             cudaFree(d_inertia_);
+            cudaFree(d_compact_inertia_);
             cudaFree(d_q_index_);
             cudaFree(d_v_index_);
             cudaFree(d_joint_nq_);
@@ -333,8 +359,13 @@ namespace articulus::cuda
         // scratch allocation can read it directly instead of a device round trip.
         int subtree_column_total() const { return subtree_total_; }
         const std::vector<FrameModelView<T>>& host_frames() const { return host_frames_; }
+        // A copy of the model on the host: per-robot inertia uploads derive their tolerances from
+        // it.
+        const Model<T>& host_model() const { return host_model_; }
 
     private:
+        Model<T> host_model_;
+
         template <class Element> Element* upload_extra(const std::vector<Element>& host)
         {
             Element* device = detail::allocate<Element>(host.size());
@@ -428,6 +459,7 @@ namespace articulus::cuda
         JointModelView<T>* d_joint_models_ { };
         SpatialTransform<T>* d_Xtree_ { };
         SpatialInertia<T>* d_inertia_ { };
+        CompactInertia<T>* d_compact_inertia_ { };
         std::int32_t* d_q_index_ { };
         std::int32_t* d_v_index_ { };
         std::int32_t* d_joint_nq_ { };
@@ -510,6 +542,9 @@ namespace articulus::cuda
 
         ~Batch()
         {
+            cudaFree(robot_inertia_);
+            cudaFree(robot_joint_inertia_tolerance_);
+            cudaFree(robot_gravity_);
             cudaFree(q_);
             cudaFree(v_device_);
             cudaFree(a_device_);
@@ -651,6 +686,7 @@ namespace articulus::cuda
             automatic_forward_accelerations_threads_ = 0;
             automatic_update_frame_accelerations_threads_ = 0;
             automatic_aba_threads_ = 0;
+            automatic_aba_shared_threads_ = 0;
             automatic_crba_threads_ = 0;
             automatic_rnea_derivatives_threads_ = 0;
             automatic_inverse_mass_matrix_threads_ = 0;
@@ -680,6 +716,7 @@ namespace articulus::cuda
             if (tree_batch_ == nullptr) {
                 tree_batch_ = std::make_unique<Batch>(
                     *model_owner_->tree_model(), batch_size_, launch_config_);
+                share_parameters_with_tree_batch();
             }
             return *tree_batch_;
         }
@@ -721,6 +758,150 @@ namespace articulus::cuda
         const T* a_data() const { return a_device_; }
         T* tau_data() { return tau_; }
         const T* tau_data() const { return tau_; }
+
+        // clang-format off
+        /**
+         * @brief Give every robot its own body inertias, without changing the model.
+         *
+         * The first upload allocates the ten numbers of an inertia and one tolerance per body and
+         * robot on the device; until then all robots share the model's values at no cost. Meant
+         * for resets, not for every step: the derived values are computed on the host.
+         *
+         * @param inertias `inertias[body * batch_size + robot]`.
+         * @throws std::invalid_argument When the size is wrong, an inertia is not finite, or a
+         * mass is negative.
+         */
+        // clang-format on
+        void upload_inertias(const std::vector<SpatialInertia<T>>& inertias)
+        {
+            const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
+            if (inertias.size() != bodies * batch_size_) {
+                throw std::invalid_argument("CUDA inertias need one entry per body and robot");
+            }
+            for (const SpatialInertia<T>& inertia : inertias) {
+                articulus::detail::check_body_inertia(inertia);
+            }
+            ensure_inertia_overrides();
+            std::vector<CompactInertia<T>> robot_major(inertias.size());
+            std::vector<T> tolerances(inertias.size());
+            for (std::size_t robot = 0; robot < static_cast<std::size_t>(batch_size_); ++robot) {
+                model_owner_->host_model().joint_inertia_tolerances(
+                    inertias.data() + robot, batch_size_, tolerances.data() + robot * bodies, 1);
+                for (std::size_t body = 0; body < bodies; ++body) {
+                    robot_major[robot * bodies + body]
+                        = CompactInertia<T>::from(inertias[body * batch_size_ + robot]);
+                }
+            }
+            detail::copy_to_device(robot_inertia_, robot_major.data(), robot_major.size());
+            detail::copy_to_device(
+                robot_joint_inertia_tolerance_, tolerances.data(), tolerances.size());
+            invalidate_computed_state();
+        }
+
+        // clang-format off
+        /**
+         * @brief `upload_inertias` for some robots only; the others keep their values.
+         * @param robots The robots to change.
+         * @param inertias `inertias[body * robots.size() + i]` for `robots[i]`.
+         * @throws std::invalid_argument As above, or when a robot is not in the batch.
+         */
+        // clang-format on
+        void upload_inertias(
+            const std::vector<int>& robots, const std::vector<SpatialInertia<T>>& inertias)
+        {
+            const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
+            if (inertias.size() != bodies * robots.size()) {
+                throw std::invalid_argument("CUDA inertias need one entry per body and robot");
+            }
+            for (const SpatialInertia<T>& inertia : inertias) {
+                articulus::detail::check_body_inertia(inertia);
+            }
+            check_robots(robots);
+            ensure_inertia_overrides();
+            std::vector<CompactInertia<T>> robot_major(bodies);
+            std::vector<T> tolerances(bodies);
+            for (std::size_t i = 0; i < robots.size(); ++i) {
+                model_owner_->host_model().joint_inertia_tolerances(
+                    inertias.data() + i, robots.size(), tolerances.data(), 1);
+                for (std::size_t body = 0; body < bodies; ++body) {
+                    robot_major[body] = CompactInertia<T>::from(inertias[body * robots.size() + i]);
+                }
+                const std::size_t start = static_cast<std::size_t>(robots[i]) * bodies;
+                detail::copy_to_device(robot_inertia_ + start, robot_major.data(), bodies);
+                detail::copy_to_device(
+                    robot_joint_inertia_tolerance_ + start, tolerances.data(), bodies);
+            }
+            invalidate_computed_state();
+        }
+
+        // clang-format off
+        /**
+         * @brief Give every robot its own gravity, without changing the model.
+         * @param gravity One vector per robot.
+         * @throws std::invalid_argument When the size is wrong or a vector is not finite.
+         */
+        // clang-format on
+        void upload_gravity(const std::vector<Vec3<T>>& gravity)
+        {
+            if (gravity.size() != static_cast<std::size_t>(batch_size_)) {
+                throw std::invalid_argument("CUDA gravity needs one entry per robot");
+            }
+            for (const Vec3<T>& value : gravity) {
+                articulus::detail::check_finite_vector(value, "gravity");
+            }
+            ensure_gravity_override();
+            detail::copy_to_device(robot_gravity_, gravity.data(), gravity.size());
+            invalidate_computed_state();
+        }
+
+        // clang-format off
+        /**
+         * @brief `upload_gravity` for some robots only; the others keep their values.
+         * @throws std::invalid_argument As above, or when a robot is not in the batch.
+         */
+        // clang-format on
+        void upload_gravity(const std::vector<int>& robots, const std::vector<Vec3<T>>& gravity)
+        {
+            if (gravity.size() != robots.size()) {
+                throw std::invalid_argument("CUDA gravity needs one entry per robot");
+            }
+            for (const Vec3<T>& value : gravity) {
+                articulus::detail::check_finite_vector(value, "gravity");
+            }
+            check_robots(robots);
+            ensure_gravity_override();
+            for (std::size_t i = 0; i < robots.size(); ++i) {
+                detail::copy_to_device(robot_gravity_ + robots[i], gravity.data() + i, 1);
+            }
+            invalidate_computed_state();
+        }
+
+        /** @brief Back to the model's inertias and gravity for all robots; frees the uploads. */
+        void clear_parameter_overrides()
+        {
+            cudaFree(robot_inertia_);
+            cudaFree(robot_joint_inertia_tolerance_);
+            cudaFree(robot_gravity_);
+            robot_inertia_ = nullptr;
+            robot_joint_inertia_tolerance_ = nullptr;
+            robot_gravity_ = nullptr;
+            const ModelView<T> shared = model_owner_->view();
+            model_.compact_inertia = shared.compact_inertia;
+            model_.joint_inertia_tolerance = shared.joint_inertia_tolerance;
+            model_.inertia_stride = 0;
+            model_.robot_gravity = nullptr;
+            share_parameters_with_tree_batch();
+            invalidate_computed_state();
+        }
+
+        /** @brief Device bytes held by the per-robot uploads (zero until the first upload). */
+        std::size_t parameter_override_bytes() const
+        {
+            const std::size_t entries = static_cast<std::size_t>(model_.njoints) * batch_size_;
+            return (robot_inertia_ != nullptr ? entries * (sizeof(CompactInertia<T>) + sizeof(T))
+                                              : 0)
+                + (robot_gravity_ != nullptr ? batch_size_ * sizeof(Vec3<T>) : 0);
+        }
 
         // Forces use body/component/environment-fastest storage:
         // forces[(body * 6 + component) * batch_size + environment]. Components
@@ -1407,6 +1588,7 @@ namespace articulus::cuda
         int automatic_forward_accelerations_threads_ { };
         int automatic_update_frame_accelerations_threads_ { };
         int automatic_aba_threads_ { };
+        int automatic_aba_shared_threads_ { };
         int automatic_crba_threads_ { };
         int automatic_configuration_integrate_threads_ { };
         int automatic_configuration_interpolate_threads_ { };
@@ -1436,6 +1618,9 @@ namespace articulus::cuda
         T* articulated_u_ { };
         SpatialInertia<T>* crba_composite_inertia_ { };
         T* external_forces_ { };
+        CompactInertia<T>* robot_inertia_ { };
+        T* robot_joint_inertia_tolerance_ { };
+        Vec3<T>* robot_gravity_ { };
         bool has_external_forces_ { false };
         SE3<T>* frame_pose_ { };
         SpatialMotion<T>* joint_jacobian_ { };
@@ -1595,6 +1780,70 @@ namespace articulus::cuda
                 frame_pose_ = detail::allocate<SE3<T>>(
                     static_cast<std::size_t>(model_.nframes) * batch_size_);
             }
+        }
+
+        // The batch of the tree layout has the same bodies, so it reads these arrays instead of
+        // holding its own copies.
+        void share_parameters_with_tree_batch()
+        {
+            if (tree_batch_ != nullptr) {
+                tree_batch_->model_.compact_inertia = model_.compact_inertia;
+                tree_batch_->model_.joint_inertia_tolerance = model_.joint_inertia_tolerance;
+                tree_batch_->model_.inertia_stride = model_.inertia_stride;
+                tree_batch_->model_.robot_gravity = model_.robot_gravity;
+                tree_batch_->invalidate_computed_state();
+            }
+        }
+
+        void check_robots(const std::vector<int>& robots) const
+        {
+            for (const int robot : robots) {
+                if (robot < 0 || robot >= batch_size_) {
+                    throw std::invalid_argument("CUDA robot index is out of range");
+                }
+            }
+        }
+
+        // First per-robot upload: every robot starts from the model's values.
+        void ensure_inertia_overrides()
+        {
+            if (robot_inertia_ != nullptr) {
+                return;
+            }
+            const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
+            const std::size_t entries = bodies * batch_size_;
+            const Model<T>& host = model_owner_->host_model();
+            const ModelView<T> view = host.view();
+            const std::vector<CompactInertia<T>> compact
+                = detail::compact_inertias(view.inertia, bodies);
+            std::vector<CompactInertia<T>> inertias(entries);
+            std::vector<T> tolerances(entries);
+            for (std::size_t robot = 0; robot < static_cast<std::size_t>(batch_size_); ++robot) {
+                std::copy_n(compact.begin(), bodies, inertias.begin() + robot * bodies);
+                std::copy_n(
+                    view.joint_inertia_tolerance, bodies, tolerances.begin() + robot * bodies);
+            }
+            robot_inertia_ = detail::allocate<CompactInertia<T>>(entries);
+            robot_joint_inertia_tolerance_ = detail::allocate<T>(entries);
+            detail::copy_to_device(robot_inertia_, inertias.data(), entries);
+            detail::copy_to_device(robot_joint_inertia_tolerance_, tolerances.data(), entries);
+            model_.compact_inertia = robot_inertia_;
+            model_.joint_inertia_tolerance = robot_joint_inertia_tolerance_;
+            model_.inertia_stride = bodies;
+            share_parameters_with_tree_batch();
+        }
+
+        void ensure_gravity_override()
+        {
+            if (robot_gravity_ != nullptr) {
+                return;
+            }
+            const std::vector<Vec3<T>> nominal(
+                static_cast<std::size_t>(batch_size_), model_.gravity);
+            robot_gravity_ = detail::allocate<Vec3<T>>(nominal.size());
+            detail::copy_to_device(robot_gravity_, nominal.data(), nominal.size());
+            model_.robot_gravity = robot_gravity_;
+            share_parameters_with_tree_batch();
         }
 
         void ensure_external_force_storage()

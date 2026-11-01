@@ -125,6 +125,7 @@ namespace articulus::benchmarks
             robots(options.robots),
             nv(static_cast<std::size_t>(model.nv()))
         {
+            apply_parameter_mode(options, model, robots, batch);
             upload();
         }
 

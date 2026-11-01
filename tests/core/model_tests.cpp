@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/models.hpp"
 #include "../support/random_scalar_models.hpp"
 #include "../support/small_rotation_case.hpp"
 #include "../support/test_runner.hpp"
@@ -258,7 +259,7 @@ namespace articulus_test::scalar_model
         const int hinge = model.add_body("hinge", base,
             articulus::JointModel<T>::revolute({ 0.0, 0.0, 1.0 }),
             articulus::SE3<T> { articulus::SO3<T>::identity(), { 0.35, 0.0, 0.15 } }, link_inertia);
-        model.set_gravity({ 0.4, -0.7, -9.6 });
+        model = model.with_gravity({ 0.4, -0.7, -9.6 });
 
         expect(base == 1 && hinge == 2, "free-floating base body indices");
         expect(model.num_bodies() == 3 && model.nq() == 8 && model.nv() == 7,
@@ -523,9 +524,81 @@ namespace articulus_test::scalar_model
         expect(empty_state.q.empty() && empty_state.v.empty(), "zero-sized batch state");
     }
 
+    // A copy holds the new values and everything derived from them; the original is untouched.
+    template <class T> void test_with_parameters()
+    {
+        const articulus::Model<T> model = articulus_test::models::branching_tree<T>();
+        const articulus::Vec3<T> gravity { T(0.1), T(-0.2), T(-3.0) };
+        const articulus::Model<T> other_gravity = model.with_gravity(gravity);
+        expect_vec_near(other_gravity.gravity(), gravity, T(0), "with_gravity value");
+        expect(model.gravity().z != gravity.z, "with_gravity changed the original");
+
+        std::vector<articulus::SpatialInertia<T>> inertias = model.inertia();
+        for (articulus::SpatialInertia<T>& inertia : inertias) {
+            inertia.mass *= T(3);
+            inertia.center.x += T(0.05);
+        }
+        const articulus::Model<T> copy = model.with_inertias(inertias);
+
+        // Built from scratch with the same inertias: what with_inertias must reproduce.
+        articulus::Model<T> rebuilt;
+        rebuilt.add_root(model.body_name(0), inertias[0]);
+        for (int body = 1; body < model.num_bodies(); ++body) {
+            rebuilt.add_body(model.body_name(body), model.parent()[body],
+                model.joint_models()[body], model.Xtree()[body].to_pose(),
+                inertias[static_cast<std::size_t>(body)], model.joint_info(body));
+        }
+        const articulus::ModelView<T> copied = copy.view();
+        const articulus::ModelView<T> expected = rebuilt.view();
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            expect(copy.inertia()[body].mass == inertias[static_cast<std::size_t>(body)].mass,
+                "with_inertias value");
+            expect_near(copied.joint_inertia_tolerance[body],
+                expected.joint_inertia_tolerance[body], T(0), "with_inertias tolerance");
+            for (int entry = 0; entry < 36; ++entry) {
+                expect_near(copied.inertia_matrix[body].v[entry],
+                    expected.inertia_matrix[body].v[entry], T(0), "with_inertias matrix");
+            }
+            expect(model.inertia()[body].mass != inertias[static_cast<std::size_t>(body)].mass
+                    || inertias[static_cast<std::size_t>(body)].mass == T(0),
+                "with_inertias changed the original");
+        }
+
+        const articulus::Model<T> one = model.with_inertia(1, inertias[1]);
+        expect(one.inertia()[1].mass == inertias[1].mass, "with_inertia value");
+        expect(
+            one.inertia()[2].mass == model.inertia()[2].mass, "with_inertia touched another body");
+
+        std::vector<T> tolerance(static_cast<std::size_t>(model.num_bodies()));
+        model.joint_inertia_tolerances(inertias.data(), 1, tolerance.data(), 1);
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            expect_near(tolerance[static_cast<std::size_t>(body)],
+                expected.joint_inertia_tolerance[body], T(0), "joint_inertia_tolerances");
+        }
+
+        expect_throws_as<std::out_of_range>(
+            [&] { (void)model.with_inertia(model.num_bodies(), inertias[0]); },
+            "body out of range");
+        expect_throws_as<std::invalid_argument>(
+            [&] { (void)model.with_inertias({ }); }, "wrong inertia count");
+        articulus::SpatialInertia<T> asymmetric = inertias[1];
+        asymmetric.inertia_com.v[1] += asymmetric.inertia_com.v[0] + T(1);
+        expect_throws_as<std::invalid_argument>(
+            [&] { (void)model.with_inertia(1, asymmetric); }, "asymmetric inertia");
+        articulus::SpatialInertia<T> invalid = inertias[1];
+        invalid.mass = T(-1);
+        expect_throws_as<std::invalid_argument>(
+            [&] { (void)model.with_inertia(1, invalid); }, "negative mass");
+        invalid.mass = std::numeric_limits<T>::quiet_NaN();
+        expect_throws_as<std::invalid_argument>(
+            [&] { (void)model.with_inertia(1, invalid); }, "non-finite mass");
+    }
+
     TestCases cases()
     {
         return {
+            { "with_parameters<float>", [] { test_with_parameters<float>(); } },
+            { "with_parameters<double>", [] { test_with_parameters<double>(); } },
             { "batch_state_layout", [] { test_batch_state_layout(); } },
             { "static_joint_collection", [] { test_static_joint_collection(); } },
             { "float_and_batch_types", [] { test_float_and_batch_types(); } },

@@ -259,12 +259,27 @@ namespace articulus_py
                 },
                 "name"_a, "parent_body"_a, "placement"_a = nb::none(),
                 "Attach a named frame to a body (4x4 pose in the body frame); returns its index.")
-            .def_prop_rw(
-                "gravity", [](const Handle& self) { return vec3_to_array(self.model.gravity()); },
-                [](Handle& self, const In1<T>& value) {
-                    self.invalidate();
-                    self.model.set_gravity(to_vec3(value, "gravity"));
-                })
+            .def_prop_ro(
+                "gravity", [](const Handle& self) { return vec3_to_array(self.model.gravity()); })
+            .def(
+                "with_gravity",
+                [](const Handle& self, const In1<T>& value) {
+                    return new Handle(self.model.with_gravity(to_vec3(value, "gravity")));
+                },
+                "gravity"_a, "A copy of this model with another world gravity vector.")
+            .def(
+                "with_inertia",
+                [](const Handle& self, int body, const Inertia<T>& inertia) {
+                    return new Handle(self.model.with_inertia(body, inertia));
+                },
+                "body"_a, "inertia"_a, "A copy of this model with one body's inertia replaced.")
+            .def(
+                "with_inertias",
+                [](const Handle& self, const std::vector<Inertia<T>>& inertias) {
+                    return new Handle(self.model.with_inertias(inertias));
+                },
+                "inertias"_a,
+                "A copy of this model with every body's inertia replaced (one per body).")
             .def_prop_ro("nq", [](const Handle& self) { return self.model.nq(); })
             .def_prop_ro("nv", [](const Handle& self) { return self.model.nv(); })
             .def_prop_ro("num_bodies", [](const Handle& self) { return self.model.num_bodies(); })

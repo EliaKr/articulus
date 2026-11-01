@@ -14,10 +14,11 @@ namespace articulus::cuda
     namespace
     {
 
-        template <class T> __device__ SpatialMotion<T> root_acceleration(const ModelView<T>& model)
+        template <class T>
+        __device__ SpatialMotion<T> root_acceleration(const ModelView<T>& model, int env)
         {
-            return SpatialMotion<T> { { },
-                { -model.gravity.x, -model.gravity.y, -model.gravity.z } };
+            const Vec3<T> gravity = model.gravity_of(env);
+            return SpatialMotion<T> { { }, { -gravity.x, -gravity.y, -gravity.z } };
         }
 
         // rnea_vjp(): rnea() itself followed by one reverse pass over it (see
@@ -47,7 +48,7 @@ namespace articulus::cuda
                 context.acceleration_cotangent(body) = SpatialForce<T> { };
                 context.force_cotangent(body) = SpatialMotion<T> { };
             }
-            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model));
+            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model, env));
         }
 
         template <class T>
@@ -74,7 +75,7 @@ namespace articulus::cuda
                 context.acceleration_cotangent(body) = SpatialForce<T> { };
                 context.force_cotangent(body) = SpatialMotion<T> { };
             }
-            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model));
+            articulus::detail::algorithm_core::rnea_vjp(context, root_acceleration(model, env));
         }
 
         // aba_vjp(): a matrix-free M(q)^-1 . a_bar solve reusing aba()'s own cached
@@ -104,7 +105,8 @@ namespace articulus::cuda
             if (!ok) {
                 context.handle_aba_failure(0);
             } else {
-                articulus::detail::algorithm_core::forward_aba(context, root_acceleration(model));
+                articulus::detail::algorithm_core::forward_aba(
+                    context, root_acceleration(model, env));
             }
             context.finish_aba();
 
@@ -158,7 +160,7 @@ namespace articulus::cuda
                 context.handle_aba_failure(0);
             } else {
                 articulus::detail::algorithm_core::forward_aba_clustered(
-                    context, root_acceleration(model));
+                    context, root_acceleration(model, env));
             }
             context.finish_aba();
 
@@ -196,7 +198,7 @@ namespace articulus::cuda
             return;
         }
         batch.ensure_vjp_scratch_storage();
-        const std::size_t n = static_cast<std::size_t>(model.view().nv) * batch.batch_size();
+        const std::size_t n = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size();
         T* q_bar = batch.rnea_vjp_q_bar_device();
         T* v_bar = batch.rnea_vjp_v_bar_device();
         T* a_bar = batch.rnea_vjp_a_bar_device();
@@ -206,10 +208,10 @@ namespace articulus::cuda
             cudaMemsetAsync(v_bar, 0, n * sizeof(T), stream), "cudaMemsetAsync rnea_vjp v_bar");
         detail::check(
             cudaMemsetAsync(a_bar, 0, n * sizeof(T), stream), "cudaMemsetAsync rnea_vjp a_bar");
-        const bool mimic = model.view().nmimic > 0;
+        const bool mimic = batch.model_view().nmimic > 0;
         const auto kernel = mimic ? rnea_vjp_mimic_kernel<T> : rnea_vjp_kernel<T>;
         detail::launch_kernel(batch, kernel, batch.automatic_rnea_vjp_threads_, stream,
-            "RNEA-VJP kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
+            "RNEA-VJP kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
             batch.v_data(), batch.a_data(), batch.vjp_tau_bar_data(),
             batch.external_forces_device(), batch.tau_data(), q_bar, v_bar, a_bar);
         batch.invalidate_computed_state();
@@ -226,11 +228,11 @@ namespace articulus::cuda
         }
         batch.ensure_vjp_scratch_storage();
         batch.ensure_jvp_scratch_storage();
-        const bool mimic = model.view().nmimic > 0;
+        const bool mimic = batch.model_view().nmimic > 0;
         if (mimic) {
             batch.ensure_mimic_cluster_storage();
         }
-        const std::size_t n = static_cast<std::size_t>(model.view().nv) * batch.batch_size();
+        const std::size_t n = static_cast<std::size_t>(batch.model_view().nv) * batch.batch_size();
         T* q_bar = batch.aba_vjp_q_bar_device();
         T* v_bar = batch.aba_vjp_v_bar_device();
         detail::check(
@@ -239,7 +241,7 @@ namespace articulus::cuda
             cudaMemsetAsync(v_bar, 0, n * sizeof(T), stream), "cudaMemsetAsync aba_vjp v_bar");
         const auto kernel = mimic ? aba_vjp_mimic_kernel<T> : aba_vjp_kernel<T>;
         detail::launch_kernel(batch, kernel, batch.automatic_aba_vjp_threads_, stream,
-            "ABA-VJP kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
+            "ABA-VJP kernel launch", batch.model_view(), batch.workspace_view(), batch.q_data(),
             batch.v_data(), batch.tau_data(), batch.vjp_a_bar_data(),
             batch.external_forces_device(), batch.a_data(), batch.aba_vjp_tau_bar_device(), q_bar,
             v_bar, batch.vjp_discard_device());

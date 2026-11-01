@@ -50,7 +50,7 @@ namespace articulus_test::pinocchio_chain
         articulus::Model<T>& model = chain.model;
         pinocchio::Model& pin_model = chain.pin_model;
         model.add_root("root");
-        model.set_gravity({ 0.8, -1.7, -9.3 });
+        model = model.with_gravity({ 0.8, -1.7, -9.3 });
         pin_model.gravity.linear() = Eigen::Vector3d(0.8, -1.7, -9.3);
 
         const std::array<articulus::Vec3<T>, 3> axes = {

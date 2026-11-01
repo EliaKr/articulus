@@ -227,10 +227,56 @@ namespace articulus
         const std::int32_t* alive_offset { };
         const std::int32_t* alive_vars { };
         const std::int32_t* alive_parent_slot { };
+        // What device kernels read for inertias; set by DeviceModel (see CompactInertia).
+        const CompactInertia<T>* compact_inertia { };
+        // Per-robot parameters of a device batch (Batch::upload_inertias, upload_gravity). With
+        // inertia_stride = 0, the default, all robots read the same compact_inertia and
+        // joint_inertia_tolerance entries, one per body; otherwise those hold inertia_stride
+        // entries per robot, robot-major, and `inertia` and `inertia_matrix` stay the model's own.
+        // Without robot_gravity all robots use `gravity`.
+        std::size_t inertia_stride { };
+        const Vec3<T>* robot_gravity { };
+
+        ARTICULUS_HD std::size_t inertia_index(int body, int robot) const
+        {
+            return static_cast<std::size_t>(robot) * inertia_stride + body;
+        }
+
+        ARTICULUS_HD Vec3<T> gravity_of(int robot) const
+        {
+            return robot_gravity != nullptr ? robot_gravity[robot] : gravity;
+        }
     };
 
     namespace detail
     {
+
+        // The checks of Model::with_inertia and of the per-robot uploads.
+        template <class T> void check_body_inertia(const SpatialInertia<T>& inertia)
+        {
+            bool finite = std::isfinite(inertia.mass) && std::isfinite(inertia.center.x)
+                && std::isfinite(inertia.center.y) && std::isfinite(inertia.center.z);
+            for (int entry = 0; entry < 9; ++entry) {
+                finite = finite && std::isfinite(inertia.inertia_com.v[entry]);
+            }
+            if (!finite) {
+                throw std::invalid_argument("Articulus body inertia must be finite");
+            }
+            if (inertia.mass < T(0)) {
+                throw std::invalid_argument("Articulus body mass must not be negative");
+            }
+            // The batched backends store the upper triangle only (CompactInertia).
+            const Mat3<T>& I = inertia.inertia_com;
+            T scale = T(0);
+            for (int entry = 0; entry < 9; ++entry) {
+                scale = std::max(scale, std::abs(I.v[entry]));
+            }
+            const T tolerance = std::sqrt(std::numeric_limits<T>::epsilon()) * scale;
+            if (std::abs(I.v[1] - I.v[3]) > tolerance || std::abs(I.v[2] - I.v[6]) > tolerance
+                || std::abs(I.v[5] - I.v[7]) > tolerance) {
+                throw std::invalid_argument("Articulus body inertia must be symmetric");
+            }
+        }
 
         // The tree-layout view of `model` (mimic joints as ordinary joints,
         // nmimic == 0). Returns `model` itself when it has no mimic joints.
@@ -501,12 +547,88 @@ namespace articulus
         }
 
         // clang-format off
-        /** @brief Set the world gravity vector used by RNEA, ABA, and derivatives. */
+        /**
+         * @brief A copy of this model with another world gravity vector.
+         *
+         * A `Model` does not change once it is in use, so a different gravity, for every robot, is
+         * a new model. Different values per robot of a batch are `upload_gravity` on the batch.
+         *
+         * @throws std::invalid_argument When `gravity` is not finite.
+         */
         // clang-format on
-        void set_gravity(const Vec3<T>& gravity)
+        [[nodiscard]] Model<T> with_gravity(const Vec3<T>& gravity) const
         {
             detail::check_finite_vector(gravity, "gravity");
-            gravity_ = gravity;
+            Model<T> result(*this);
+            result.gravity_ = gravity;
+            return result;
+        }
+
+        // clang-format off
+        /**
+         * @brief A copy of this model with the inertia of one body replaced.
+         *
+         * Everything derived from the inertias is recomputed. Build a new `Workspace` or
+         * `DeviceModel` for the copy. Different values per robot of a batch are `upload_inertias`
+         * on the batch.
+         *
+         * @throws std::out_of_range When `body` is not a body of the model.
+         * @throws std::invalid_argument When the inertia is not finite or its mass is negative.
+         */
+        // clang-format on
+        [[nodiscard]] Model<T> with_inertia(int body, const SpatialInertia<T>& inertia) const
+        {
+            if (body < 0 || body >= num_bodies()) {
+                throw std::out_of_range("Articulus body index is out of range");
+            }
+            detail::check_body_inertia(inertia);
+            Model<T> result(*this);
+            result.inertia_[static_cast<std::size_t>(body)] = inertia;
+            result.rebuild_inertia_data();
+            return result;
+        }
+
+        // clang-format off
+        /**
+         * @brief A copy of this model with every body's inertia replaced (`num_bodies()` entries).
+         * @see with_inertia
+         * @throws std::invalid_argument When the size is wrong, an inertia is not finite, or a
+         * mass is negative.
+         */
+        // clang-format on
+        [[nodiscard]] Model<T> with_inertias(const std::vector<SpatialInertia<T>>& inertias) const
+        {
+            if (inertias.size() != inertia_.size()) {
+                throw std::invalid_argument("Articulus inertias need one entry per body");
+            }
+            for (const SpatialInertia<T>& inertia : inertias) {
+                detail::check_body_inertia(inertia);
+            }
+            Model<T> result(*this);
+            result.inertia_ = inertias;
+            result.rebuild_inertia_data();
+            return result;
+        }
+
+        // clang-format off
+        /**
+         * @brief The ABA positivity floor per body for another set of inertias (see `ModelView`).
+         *
+         * Reads `inertia[body * inertia_stride]` and writes `tolerance[body * tolerance_stride]`,
+         * so one robot of a body-major batch array can be used in place.
+         */
+        // clang-format on
+        void joint_inertia_tolerances(const SpatialInertia<T>* inertia, std::size_t inertia_stride,
+            T* tolerance, std::size_t tolerance_stride) const
+        {
+            const std::size_t count = parent_.size();
+            std::vector<T> angular(count, T(0));
+            std::vector<T> cross(count, T(0));
+            std::vector<T> linear(count, T(0));
+            for (int index = 0; index < num_bodies(); ++index) {
+                accumulate_joint_inertia_scale(index, inertia[index * inertia_stride],
+                    angular.data(), cross.data(), linear.data(), tolerance, tolerance_stride);
+            }
         }
 
         // clang-format off
@@ -574,7 +696,7 @@ namespace articulus
         Model<T> independent_copy() const
         {
             Model<T> result;
-            result.set_gravity(gravity_);
+            result.gravity_ = gravity_;
             for (int i = 0; i < num_bodies(); ++i) {
                 if (i == 0) {
                     result.add_root(names_[static_cast<std::size_t>(i)], inertia_[0]);
@@ -913,7 +1035,6 @@ namespace articulus
         template <class U> Model<U> cast() const
         {
             Model<U> result;
-            result.set_gravity(cast_vec<U>(gravity_));
             for (int i = 0; i < num_bodies(); ++i) {
                 const SpatialTransform<U> x
                     = { cast_mat<U>(Xtree_[i].E), cast_vec<U>(Xtree_[i].r) };
@@ -940,7 +1061,7 @@ namespace articulus
                     = { cast_mat<U>(frame.Xframe.E), cast_vec<U>(frame.Xframe.r) };
                 result.add_frame(frame_names_[i], frame.parent_body, xframe.to_pose());
             }
-            return result;
+            return result.with_gravity(cast_vec<U>(gravity_));
         }
 
     private:
@@ -1179,7 +1300,9 @@ namespace articulus
             subtree_cross_scale_.push_back(T(0));
             subtree_linear_scale_.push_back(T(0));
             joint_inertia_tolerance_.push_back(T(0));
-            accumulate_joint_inertia_scale(index);
+            accumulate_joint_inertia_scale(index, inertia, subtree_angular_scale_.data(),
+                subtree_cross_scale_.data(), subtree_linear_scale_.data(),
+                joint_inertia_tolerance_.data(), 1);
             names_.push_back(std::move(name));
             name_to_index_[names_.back()] = index;
             nq_ += nq;
@@ -1210,9 +1333,10 @@ namespace articulus
         // columns (w, v) is 128 eps max_col (|w|^2 A + 2 |w||v| G + |v|^2 L).
         // The bound is built incrementally because descendants are added after
         // their ancestors.
-        void accumulate_joint_inertia_scale(int index)
+        void accumulate_joint_inertia_scale(int index, const SpatialInertia<T>& own,
+            T* angular_scale, T* cross_scale, T* linear_scale, T* tolerance,
+            std::size_t tolerance_stride) const
         {
-            const SpatialInertia<T>& own = inertia_[static_cast<std::size_t>(index)];
             const T mass = std::abs(own.mass);
             const T center = own.center.norm();
             const T rotational = std::abs(own.inertia_com.trace());
@@ -1220,9 +1344,9 @@ namespace articulus
             for (int body = index; body >= 0; body = parent_[static_cast<std::size_t>(body)]) {
                 const std::size_t slot = static_cast<std::size_t>(body);
                 const T reach = distance + center;
-                subtree_angular_scale_[slot] += rotational + mass * reach * reach;
-                subtree_cross_scale_[slot] += mass * reach;
-                subtree_linear_scale_[slot] += mass;
+                angular_scale[slot] += rotational + mass * reach * reach;
+                cross_scale[slot] += mass * reach;
+                linear_scale[slot] += mass;
 
                 T scale = T(0);
                 for (int column = 0; column < tree_joint_nv_[slot]; ++column) {
@@ -1230,14 +1354,30 @@ namespace articulus
                         = joint_subspaces_[slot * 6 + static_cast<std::size_t>(column)];
                     const T angular = subspace.angular.norm();
                     const T linear = subspace.linear.norm();
-                    const T column_scale = angular * angular * subtree_angular_scale_[slot]
-                        + T(2) * angular * linear * subtree_cross_scale_[slot]
-                        + linear * linear * subtree_linear_scale_[slot];
+                    const T column_scale = angular * angular * angular_scale[slot]
+                        + T(2) * angular * linear * cross_scale[slot]
+                        + linear * linear * linear_scale[slot];
                     scale = std::max(scale, column_scale);
                 }
-                joint_inertia_tolerance_[slot]
+                tolerance[slot * tolerance_stride]
                     = joint_inertia_tolerance_factor * math::constants<T>::epsilon * scale;
                 distance += Xtree_[slot].r.norm();
+            }
+        }
+
+        // The cached 6x6 matrices and the ABA floors, after inertia_ was replaced by with_*.
+        void rebuild_inertia_data()
+        {
+            std::fill(subtree_angular_scale_.begin(), subtree_angular_scale_.end(), T(0));
+            std::fill(subtree_cross_scale_.begin(), subtree_cross_scale_.end(), T(0));
+            std::fill(subtree_linear_scale_.begin(), subtree_linear_scale_.end(), T(0));
+            for (int index = 0; index < num_bodies(); ++index) {
+                const SpatialInertia<T>& inertia = inertia_[static_cast<std::size_t>(index)];
+                inertia_matrix_[static_cast<std::size_t>(index)]
+                    = SpatialMatrix6<T>::from_inertia(inertia);
+                accumulate_joint_inertia_scale(index, inertia, subtree_angular_scale_.data(),
+                    subtree_cross_scale_.data(), subtree_linear_scale_.data(),
+                    joint_inertia_tolerance_.data(), 1);
             }
         }
 

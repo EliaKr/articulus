@@ -79,7 +79,7 @@ namespace articulus_test::simd_mimic
         model.add_body("j9", P(8), JointModel<T>::revolute({ 0, 1, 0 }), place(0, 0, T(0.2)),
             link(T(0.3), T(0.0), T(0.05)));
         model.add_frame("tool", 9 + o, place(T(0.1), 0, 0));
-        model.set_gravity({ T(0.4), T(-0.7), T(-9.6) });
+        model = model.with_gravity({ T(0.4), T(-0.7), T(-9.6) });
         return model;
     }
 

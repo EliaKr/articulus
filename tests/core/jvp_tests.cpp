@@ -106,7 +106,7 @@ namespace articulus_test::scalar_jvp
 
         {
             articulus::Model<T> chain = make_scalar_chain();
-            chain.set_gravity({ 0.7, -3.2, -9.1 });
+            chain = chain.with_gravity({ 0.7, -3.2, -9.1 });
             const int nv = chain.nv();
             std::vector<T> q(static_cast<std::size_t>(chain.nq()));
             std::vector<T> v(static_cast<std::size_t>(nv));

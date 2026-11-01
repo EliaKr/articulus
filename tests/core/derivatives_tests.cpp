@@ -55,7 +55,7 @@ namespace articulus_test::scalar_derivatives
         using T = double;
         DerivativeStates s;
         s.chain = make_scalar_chain();
-        s.chain.set_gravity({ 0.7, -3.2, -9.1 });
+        s.chain = s.chain.with_gravity({ 0.7, -3.2, -9.1 });
         const int nv = s.chain.nv();
         const int nq = s.chain.nq();
         Random random(0x8c1a5e93ULL);
@@ -99,7 +99,7 @@ namespace articulus_test::scalar_derivatives
             value = random.uniform(-1.5, 1.5);
         }
 
-        s.branch.set_gravity({ -1.1, 0.4, -8.9 });
+        s.branch = s.branch.with_gravity({ -1.1, 0.4, -8.9 });
         s.branch_v.resize(static_cast<std::size_t>(branch_nv));
         s.branch_a.resize(static_cast<std::size_t>(branch_nv));
         s.branch_tau.resize(static_cast<std::size_t>(branch_nv));
@@ -523,7 +523,7 @@ namespace articulus_test::scalar_derivatives
             parent = chain.add_body("link" + std::to_string(i), parent,
                 articulus::JointModel<T>::revolute(axis), placement, inertia);
         }
-        chain.set_gravity({ T(0.7), T(-3.2), T(-9.1) });
+        chain = chain.with_gravity({ T(0.7), T(-3.2), T(-9.1) });
 
         const int nv = chain.nv();
         std::vector<T> q(static_cast<std::size_t>(nv));

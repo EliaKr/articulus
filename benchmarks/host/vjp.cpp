@@ -197,6 +197,7 @@ namespace articulus::benchmarks
             const std::size_t count = static_cast<std::size_t>(nv);
             const Cotangents<T> c(nv, robots);
             articulus::simd::Workspace<T, Width> workspace(model, robots, options.threads);
+            apply_parameter_mode(options, model, robots, workspace);
             const T* q = state.q.data();
             const T* v = state.v.data();
             std::vector<T> A(n2), B(n2), C(n2), primal(n);

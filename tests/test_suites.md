@@ -78,6 +78,7 @@ threads, fixed and floating base).
 | `center_of_mass` | COM quantities, the COM Jacobian and its derivative (including the joint-rate cache) and the reduced-output overloads on random trees. |
 | `rnea` / `aba` / `crba` | RNEA and ABA on a mixed-joint chain; free-floating base batches; ABA numerical edges and per-robot failure; the mass matrix. |
 | `derivatives` / `jvp` / `vjp` | The analytical derivatives, JVPs and VJPs against the scalar ones. |
+| `parameters` | Every dynamics algorithm with different inertias and gravity per robot, on plain and mimic models and through a partial last pack, against scalar models built with the same values; partial uploads, clearing, and rejected uploads. |
 | `batch` | The owning `Batch` facade and non-owning views; zero, short, exact-width and tail batch sizes. |
 | `allocation` | No call allocates, across thread counts. |
 | `error` | Null buffers and invalid parameters, batch validation and the download lifecycle, center-of-mass and derivative argument checks. |
@@ -101,6 +102,7 @@ floating base). The kinematics, Jacobian, RNEA and ABA families share the spheri
 | `center_of_mass` | COM quantities, the COM Jacobian and its derivative on random trees. |
 | `rnea` / `aba` / `crba` | RNEA with external forces and independence from the launch configuration; ABA paths (one- and multi-DoF, free-floating base), positive-definite edges, scale-aware tolerances, per-robot failure, external forces; the mass matrix. |
 | `derivatives` / `jvp` / `vjp` | The analytical derivatives, JVPs and VJPs against the scalar ones. |
+| `parameters` | The same per-robot parameter checks as the SIMD family, on the device. |
 | `batch` | Zero, short and launch-boundary batch sizes. |
 | `error` | Buffers, parameters and the download lifecycle; center-of-mass argument checks. |
 | `asset` | Go2 and Panda: kinematics, RNEA/ABA with external forces, and Jacobians against the scalar backend. |

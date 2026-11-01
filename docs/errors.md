@@ -191,7 +191,11 @@ non-empty model or an invalid tolerance is a caller error and throws
 `std::invalid_argument`.
 
 Model construction rejects malformed finite limits, damping/friction values,
-and gravity. Invalid body/frame names and parent indices use the same
+and gravity. `Model::with_gravity`, `with_inertia` and `with_inertias`, and the
+per-robot `upload_inertias` and `upload_gravity`, reject a wrong size, a value
+that is not finite, a negative mass, an inertia that is not symmetric and an
+index out of range; these checks run
+in every build, and a rejected upload changes nothing. Invalid body/frame names and parent indices use the same
 `invalid_argument`/`out_of_range` distinction as algorithm calls.
 
 URDF content errors—malformed XML, unsupported joints, missing references,

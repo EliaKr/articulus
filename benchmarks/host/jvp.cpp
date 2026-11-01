@@ -151,6 +151,7 @@ namespace articulus::benchmarks
             const std::size_t n2 = n * static_cast<std::size_t>(nv);
             const Tangents<T> t(nv, robots);
             articulus::simd::Workspace<T, Width> workspace(model, robots, options.threads);
+            apply_parameter_mode(options, model, robots, workspace);
             const T* q = state.q.data();
             const T* v = state.v.data();
             std::vector<T> A(n2), B(n2), C(n2), primal(n), y1(n), y2(n), y3(n), fast(n), dense(n);

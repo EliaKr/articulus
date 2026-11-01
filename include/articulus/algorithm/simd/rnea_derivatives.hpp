@@ -50,28 +50,25 @@ namespace articulus::simd
             return;
         }
         workspace.invalidate_body_state();
-        detail::compute_dynamics_kinematics(model, workspace, q);
         auto& storage = workspace.derivative_storage();
 
         using P = Pack<T, Width>;
-        const P gravity_x(model.gravity().x);
-        const P gravity_y(model.gravity().y);
-        const P gravity_z(model.gravity().z);
-        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
-            detail::DynamicsContext<T, Width> context { model, workspace, v, a, packed_robot,
-                external_forces, nullptr };
-            context.storage = &storage;
-            context.slot = worker;
-            // The recursion only writes structurally nonzero entries; the
-            // outputs are dense.
-            const std::size_t count = static_cast<std::size_t>(model.nv()) * model.nv();
-            std::fill(context.dtau_dq_block(), context.dtau_dq_block() + count, P { });
-            std::fill(context.dtau_dv_block(), context.dtau_dv_block() + count, P { });
-            articulus::detail::algorithm_core::rnea_derivatives(
-                context, SpatialMotion<P> { { }, { -gravity_x, -gravity_y, -gravity_z } });
-            context.write_matrix(dtau_dq, context.dtau_dq_block());
-            context.write_matrix(dtau_dv, context.dtau_dv_block());
-        });
+        detail::for_each_dynamics_pack<false>(
+            model, workspace, q, [&](int packed_robot, int worker) {
+                detail::DynamicsPassContext<T, Width> context { model, workspace, v, a,
+                    packed_robot, external_forces, nullptr };
+                context.slot = worker;
+                context.storage = &storage;
+                // The recursion only writes structurally nonzero entries; the
+                // outputs are dense.
+                const std::size_t count = static_cast<std::size_t>(model.nv()) * model.nv();
+                std::fill(context.dtau_dq_block(), context.dtau_dq_block() + count, P { });
+                std::fill(context.dtau_dv_block(), context.dtau_dv_block() + count, P { });
+                articulus::detail::algorithm_core::rnea_derivatives(
+                    context, workspace.root_acceleration(packed_robot));
+                context.write_matrix(dtau_dq, context.dtau_dq_block());
+                context.write_matrix(dtau_dv, context.dtau_dv_block());
+            });
     }
 
     template <class T, int Width>
