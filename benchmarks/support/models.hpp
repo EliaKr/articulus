@@ -94,8 +94,25 @@ namespace articulus::benchmarks
     }
 #endif
 
-    // The double-precision model; families cast it to the precision they run.
-    inline Model<double> load_model(
+    // --joint-dynamics on: the same armature, damping and friction on every scalar joint, none on
+    // a floating base or a ball joint.
+    inline Model<double> with_benchmark_joint_dynamics(const Model<double>& model)
+    {
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        std::vector<double> armature(nv, 0.0), damping(nv, 0.0), friction(nv, 0.0);
+        for (int body = 0; body < model.num_bodies(); ++body) {
+            const ModelView<double> view = model.view();
+            if (view.joint_nv[body] == 1) {
+                const std::size_t coordinate = static_cast<std::size_t>(view.v_index[body]);
+                armature[coordinate] = 0.05;
+                damping[coordinate] = 0.1;
+                friction[coordinate] = 0.1;
+            }
+        }
+        return model.with_armature(armature).with_damping(damping).with_friction(friction, 0.1);
+    }
+
+    inline Model<double> load_model_without_joint_dynamics(
         const ModelSpec& spec, const Options& options, bool free_floating_base)
     {
         if (!is_urdf(spec)) {
@@ -115,13 +132,32 @@ namespace articulus::benchmarks
 #endif
     }
 
+    // The double-precision model; families cast it to the precision they run.
+    inline Model<double> load_model(
+        const ModelSpec& spec, const Options& options, bool free_floating_base)
+    {
+        Model<double> model = load_model_without_joint_dynamics(spec, options, free_floating_base);
+        return options.joint_dynamics ? with_benchmark_joint_dynamics(model) : model;
+    }
+
     inline Model<double> load_model(const ModelSpec& spec, const Options& options)
     {
         return load_model(spec, options, options.free_floating_base);
     }
 
+    // A model's nv values for every robot, in the layout of the uploads.
+    template <class T> std::vector<T> values_per_robot(const std::vector<T>& values, int robots)
+    {
+        std::vector<T> result;
+        result.reserve(values.size() * robots);
+        for (const T value : values) {
+            result.insert(result.end(), static_cast<std::size_t>(robots), value);
+        }
+        return result;
+    }
+
     // --parameters per-robot: `target` (a SIMD workspace or a CUDA batch) gets per-robot inertias
-    // and gravity holding the model's own values.
+    // and gravity, and any armature, damping and friction, holding the model's own values.
     template <class T, class Target>
     void apply_parameter_mode(
         const Options& options, const Model<T>& model, int robots, Target& target)
@@ -138,6 +174,16 @@ namespace articulus::benchmarks
         target.upload_inertias(inertias);
         target.upload_gravity(
             std::vector<Vec3<T>>(static_cast<std::size_t>(robots), model.gravity()));
+        if (!model.armature().empty()) {
+            target.upload_armature(values_per_robot(model.armature(), robots));
+        }
+        if (!model.damping().empty()) {
+            target.upload_damping(values_per_robot(model.damping(), robots));
+        }
+        if (!model.friction().empty()) {
+            target.upload_friction(values_per_robot(model.friction(), robots),
+                values_per_robot(model.friction_velocity(), robots));
+        }
     }
 
     // The body and tool frame every kinematics/Jacobian query targets: the last body with

@@ -476,6 +476,18 @@ if(ARTICULUS_BUILD_BENCHMARKS)
             if(ARG_CUDA)
                 set_tests_properties(${target}.${_family} PROPERTIES SKIP_RETURN_CODE 77)
             endif()
+            if(NOT _family STREQUAL "simulation")
+                add_test(NAME ${target}.${_family}_joint_dynamics
+                    COMMAND ${target} --family ${_family} --model ${_model} --precision both
+                        --robots 5 --warmup 1 --iterations 2 --joint-dynamics on
+                        --parameters per-robot)
+                set_tests_properties(${target}.${_family}_joint_dynamics PROPERTIES
+                    LABELS "benchmark;benchmark_${_family}")
+                if(ARG_CUDA)
+                    set_tests_properties(${target}.${_family}_joint_dynamics PROPERTIES
+                        SKIP_RETURN_CODE 77)
+                endif()
+            endif()
         endforeach()
     endfunction()
 

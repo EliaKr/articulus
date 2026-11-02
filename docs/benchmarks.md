@@ -1416,6 +1416,7 @@ three uploaded per robot:
 
 The CUDA rows keep the fastest of eight interleaved rounds. The SIMD rows come from one run of six rounds per column, so
 their differences of a few percent are near the noise. A model with none of them pays only for a pointer check.
+`--joint-dynamics on`, with or without `--parameters per-robot`, runs any benchmark with these values.
 
 ### Memory
 

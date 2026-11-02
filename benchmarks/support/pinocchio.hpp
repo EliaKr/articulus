@@ -298,6 +298,11 @@ namespace articulus::benchmarks
                 report().note("Pinocchio rows skipped: Pinocchio has no mimic constraints");
                 return false;
             }
+            if (options.joint_dynamics) {
+                report().note(
+                    "Pinocchio rows skipped: its algorithms do not apply damping and friction");
+                return false;
+            }
             return true;
         }
     }

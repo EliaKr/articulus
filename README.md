@@ -25,6 +25,9 @@ separate implementations. The public core API is header-only, with no mandatory 
   ABA has (its mimic-joint path is an unimplemented stub that silently no-ops in a release
   build; see [docs/core.md](docs/core.md#mimic-joints)).
 - **Analytical derivatives on every backend**, not only on the scalar reference path.
+- **Usable from PyTorch.** The optional `articulus.torch` module exposes batched dynamics as
+  differentiable operations on CPU and CUDA tensors, with gradients from the analytical VJPs rather
+  than from tracing the computation in PyTorch.
 - **A real browser viewer**, in C++ and Python, for visually debugging single- or multi-robot
   scenes.
 - **Checked against Pinocchio continuously**, through an extensive comparison test suite rather
@@ -39,7 +42,7 @@ separate implementations. The public core API is header-only, with no mandatory 
 | Requires per-robot kernel compilation | ❌ | ❌ | ❌ | ✅ (generates and `nvcc`-compiles a kernel per URDF) |
 | CPU batch | ✅ (SIMD lanes)* | ❌ | ✅ (Torch) | ❌ (GPU only) |
 | GPU batch | ✅ (CUDA; needs the CUDA toolkit, no per-robot compile step) | ❌ | ✅ (Torch; needs a CUDA-enabled PyTorch) | ✅ (CUDA; needs a per-robot generated/compiled kernel) |
-| PyTorch-native / autograd | ❌ | ❌ | ✅ | ❌ (analytical derivatives; NumPy/JAX/PyTorch wrappers) |
+| PyTorch autograd | ✅ (optional; custom ops with analytical VJPs, on CPU and CUDA tensors) | ❌ | ✅ (written in PyTorch) | ✅ (optional; custom ops that build the dense Jacobian in each backward; also JAX) |
 | Floating base | ✅ | ✅ | ✅ | ✅ |
 | RNEA · ABA · CRBA | ✅ | ✅ | ✅ | ✅ |
 | Closed-form analytical derivatives | ✅ | ✅ | ❌ (autograd instead) | ✅ |
@@ -100,6 +103,21 @@ a2 = arti.aba(model, q, v, tau)      # forward dynamics, the inverse of the abov
 ```
 
 Real robots load the same way: `arti.load_urdf("robot.urdf")`.
+
+With PyTorch installed, `articulus.torch` provides `aba`, `rnea`, `mass_matvec` and
+`inverse_mass_matvec` on `(batch, dims)` tensors, CPU or CUDA, plus differentiable SE(3), SO(3) and
+SE(2) poses:
+
+```python
+import torch
+import articulus.torch as at
+
+q = torch.zeros(256, 1, dtype=torch.float64, requires_grad=True)
+v = torch.zeros(256, 1, dtype=torch.float64)
+tau = torch.ones(256, 1, dtype=torch.float64)
+a = at.aba(model, q, v, tau)
+a.sum().backward()                   # q.grad comes from the analytical VJP
+```
 
 The same algorithms run batched on CPU SIMD lanes or on the GPU through the matching
 `articulus::simd`/CUDA entry points (C++) or `articulus.cuda` (Python) and a shared

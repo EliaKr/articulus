@@ -1025,6 +1025,10 @@ the checksums stay the same (see [Per-robot parameters](benchmarks.md#per-robot-
 `--mimic constrain` loads URDF mimic joints as enforced constraints; Pinocchio
 has no mimic constraints, so its rows are skipped in that mode.
 
+`--joint-dynamics on` adds armature, damping and friction to every scalar joint, on
+the model; with `--parameters per-robot` they also go through the per-robot read path.
+Pinocchio's algorithms do not apply them, so its rows are skipped in that mode.
+
 `--state fixed` (the default) gives every robot the selected pose and
 deterministic velocities, accelerations and torques; `--state random --seed N`
 gives every robot its own random valid configuration. `--precision

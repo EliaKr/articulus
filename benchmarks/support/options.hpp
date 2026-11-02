@@ -52,6 +52,9 @@ namespace articulus::benchmarks
         // Run the inertias and gravity through the per-robot read path, with the model's own
         // values so that every checksum stays the same (see apply_parameter_mode).
         bool per_robot_parameters { false };
+        // Armature, damping and friction on the scalar joints (see with_benchmark_joint_dynamics).
+        // Pinocchio's algorithms do not apply them, so its rows are skipped in this mode.
+        bool joint_dynamics { false };
         // Host worker threads for the CPU-parallel rows and the SIMD backend
         // (0 = hardware concurrency). The CPU-parallel rows only run when this is not 1.
         int threads { 1 };
@@ -161,6 +164,8 @@ namespace articulus::benchmarks
                "  --mimic independent|constrain  (constrain skips the Pinocchio rows)\n"
                "  --parameters shared|per-robot  (the model's values through the shared or "
                "per-robot read path)\n"
+               "  --joint-dynamics on|off        (armature, damping and friction on the scalar "
+               "joints; on skips the Pinocchio rows)\n"
                "  --simulation-scenario all|fixed-gravity-comp|fixed-pid-sine|"
                "floating-gravity-comp\n"
                "  --simulation-steps N --simulation-warmup N --simulation-iterations N\n";
@@ -231,6 +236,8 @@ namespace articulus::benchmarks
             } else if (argument == "--parameters") {
                 detail::require_one_of(value, { "shared", "per-robot" }, "--parameters");
                 options.per_robot_parameters = std::string_view(value) == "per-robot";
+            } else if (argument == "--joint-dynamics") {
+                options.joint_dynamics = detail::parse_switch(value, "--joint-dynamics");
             } else if (argument == "--mimic") {
                 detail::require_one_of(value, { "independent", "constrain" }, "--mimic");
                 options.constrain_mimic = std::string_view(value) == "constrain";

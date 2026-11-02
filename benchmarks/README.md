@@ -64,6 +64,10 @@ model's own values, so checksums do not change. `articulus_parameter_cost` and
 `articulus_cuda_parameter_cost` report what uploads cost in memory and time, and
 `scripts/benchmarks/parameter_overhead.py` compares a baseline build with both read paths.
 
+`--joint-dynamics on` adds armature, damping and friction to every scalar joint, on the model, and with
+`--parameters per-robot` also through the per-robot read path. The Pinocchio rows are skipped, because its
+algorithms do not apply them.
+
 ## Python
 
 `scripts/benchmarks/` also holds the Python benchmarks, which share `common.py` (asset paths,

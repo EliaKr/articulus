@@ -487,6 +487,132 @@ def test_torch_configuration_with_workspace():
     assert xi.grad is not None
 
 
+def floating_model():
+    model = arti.Model()
+    base = model.add_free_floating_base(
+        "base", arti.Inertia(2.0, np.array([0.05, 0, 0]), np.eye(3) * 0.02))
+    inertia = arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02)
+    placement = np.eye(4)
+    placement[:3, 3] = [0.1, 0.0, 0.1]
+    for i in range(2):
+        axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
+        model.add_body(f"leg{i}", base, arti.Joint.revolute(axis), placement, inertia)
+    return model
+
+
+def floating_config(model, xi, angles):
+    config = at.Configuration(model)
+    config[1] = at.SE3.exp(xi)
+    for i, angle in enumerate(angles):
+        config[2 + i] = angle
+    return config
+
+
+def floating_leaves(model, count, device, xi_device, seed=0):
+    rng = np.random.default_rng(seed)
+    make = lambda shape, where: torch.tensor(rng.uniform(-0.5, 0.5, shape), dtype=torch.float64,
+                                             device=where, requires_grad=True)
+    return (make((count, 6), xi_device), make((count, 1), xi_device), make((count, 1), xi_device),
+            make((count, model.nv), device), make((count, model.nv), device))
+
+
+# (device of v/tau/x, device of the Configuration's blocks): CPU; CUDA with a CPU-built
+# Configuration, which crosses the host boundary once; CUDA with a CUDA-built one, which never does.
+CONFIG_DEVICES = [("cpu", "cpu"),
+                  pytest.param("cuda:0", "cpu", marks=needs_torch_cuda),
+                  pytest.param("cuda:0", "cuda:0", marks=needs_torch_cuda)]
+
+
+def uploaded_workspace(model, count, device):
+    """A workspace with its own armature, damping and friction, and the (nv, count) values."""
+    values = joint_values(model, count, 7)
+    workspace = at.make_workspace(model, count, device=device)
+    at.upload_armature(workspace, torch.as_tensor(values[0].T))
+    at.upload_damping(workspace, torch.as_tensor(values[1].T))
+    at.upload_friction(workspace, torch.as_tensor(values[2].T), torch.as_tensor(values[3].T))
+    return workspace, values
+
+
+@pytest.mark.parametrize("device,xi_device", CONFIG_DEVICES)
+@pytest.mark.parametrize("per_robot", [False, True], ids=["model", "per_robot"])
+def test_torch_configuration_with_joint_dynamics_matches_scalar(device, xi_device, per_robot):
+    count = 3
+    plain = floating_model()
+    if per_robot:
+        model = plain
+        workspace, values = uploaded_workspace(plain, count, device)
+        models = [robot_joint_model(plain, *values, i) for i in range(count)]
+        call = {"workspace": workspace}
+    else:
+        model = robot_joint_model(plain, *joint_values(plain, 1, 7), 0)
+        models = [model] * count
+        call = {}
+    xi, a0, a1, v, x = floating_leaves(plain, count, device, xi_device)
+    q = floating_config(model, xi, [a0, a1])
+    results = {
+        "aba": at.aba(model, q, v, x, **call),
+        "rnea": at.rnea(model, floating_config(model, xi, [a0, a1]), v, x, **call),
+        "mass_matvec": at.mass_matvec(model, floating_config(model, xi, [a0, a1]), x, **call),
+        "inverse_mass_matvec": at.inverse_mass_matvec(
+            model, floating_config(model, xi, [a0, a1]), x, **call),
+    }
+    q_value = floating_config(model, xi, [a0, a1]).assemble()[0].detach().cpu().numpy()
+    v_n, x_n = v.detach().cpu().numpy(), x.detach().cpu().numpy()
+    for i, robot in enumerate(models):
+        M = arti.crba(robot, q_value[i])
+        expected = {
+            "aba": arti.aba(robot, q_value[i], v_n[i], x_n[i]),
+            "rnea": arti.rnea(robot, q_value[i], v_n[i], x_n[i]),
+            "mass_matvec": M @ x_n[i],
+            "inverse_mass_matvec": np.linalg.solve(M, x_n[i]),
+        }
+        for name, value in results.items():
+            assert value.is_cuda == device.startswith("cuda")
+            np.testing.assert_allclose(value[i].detach().cpu().numpy(), expected[name],
+                                       rtol=1e-8, atol=1e-8, err_msg=name)
+
+
+@pytest.mark.parametrize("device,xi_device", CONFIG_DEVICES)
+@pytest.mark.parametrize("per_robot", [False, True], ids=["model", "per_robot"])
+@pytest.mark.parametrize("op", ["aba", "rnea", "mass_matvec", "inverse_mass_matvec"])
+def test_torch_configuration_with_joint_dynamics_gradcheck(device, xi_device, per_robot, op):
+    count = 2
+    plain = floating_model()
+    if per_robot:
+        model = plain
+        workspace, _ = uploaded_workspace(plain, count, device)
+        call = {"workspace": workspace}
+    else:
+        model = robot_joint_model(plain, *joint_values(plain, 1, 7), 0)
+        call = {}
+    xi, a0, a1, v, x = floating_leaves(plain, count, device, xi_device, seed=3)
+
+    if op in ("aba", "rnea"):
+        function = getattr(at, op)
+
+        def evaluate(xi, a0, a1, v, x):
+            return function(model, floating_config(model, xi, [a0, a1]), v, x, **call)
+        inputs = (xi, a0, a1, v, x)
+    else:
+        function = getattr(at, op)
+
+        def evaluate(xi, a0, a1, x):
+            return function(model, floating_config(model, xi, [a0, a1]), x, **call)
+        inputs = (xi, a0, a1, x)
+    assert torch.autograd.gradcheck(evaluate, inputs, eps=1e-6, atol=1e-5, rtol=1e-4)
+
+
+def test_torch_configuration_backward_refuses_changed_joint_dynamics():
+    count = 2
+    model = floating_model()
+    workspace = at.make_workspace(model, count)
+    xi, a0, a1, v, x = floating_leaves(model, count, "cpu", "cpu")
+    result = at.aba(model, floating_config(model, xi, [a0, a1]), v, x, workspace=workspace)
+    at.upload_damping(workspace, torch.full((count, model.nv), 0.2, dtype=torch.float64))
+    with pytest.raises(RuntimeError, match="parameters changed"):
+        result.sum().backward()
+
+
 @pytest.mark.parametrize("device", DEVICES)
 def test_torch_workspace_must_fit_the_call(device):
     count = 3
