@@ -644,6 +644,54 @@ namespace articulus::cuda::detail
                 += value;
         }
 
+        // Frame arrays of frame_kinematics: coordinate-major,
+        // array[(index * entries + entry) * batch_size + environment], or with frame_major_count
+        // set to the number of frames, robot-major,
+        // array[environment * count * entries + index * entries + entry].
+        int frame_major_count { 0 };
+
+        __device__ std::size_t frame_array_index(int index, int entries, int entry) const
+        {
+            const std::size_t coordinate = static_cast<std::size_t>(index) * entries + entry;
+            return frame_major_count > 0
+                ? static_cast<std::size_t>(environment) * frame_major_count * entries + coordinate
+                : coordinate * workspace.batch_size + environment;
+        }
+
+        __device__ T load_vector_entry(const T* array, int entry) const
+        {
+            return array[frame_array_index(0, 3, entry)];
+        }
+
+        __device__ SpatialForce<T> load_frame_force(const T* array, int index) const
+        {
+            return { { array[frame_array_index(index, 6, 0)], array[frame_array_index(index, 6, 1)],
+                         array[frame_array_index(index, 6, 2)] },
+                { array[frame_array_index(index, 6, 3)], array[frame_array_index(index, 6, 4)],
+                    array[frame_array_index(index, 6, 5)] } };
+        }
+
+        __device__ void store_frame_motion(T* array, int index, const SpatialMotion<T>& motion)
+        {
+            array[frame_array_index(index, 6, 0)] = motion.angular.x;
+            array[frame_array_index(index, 6, 1)] = motion.angular.y;
+            array[frame_array_index(index, 6, 2)] = motion.angular.z;
+            array[frame_array_index(index, 6, 3)] = motion.linear.x;
+            array[frame_array_index(index, 6, 4)] = motion.linear.y;
+            array[frame_array_index(index, 6, 5)] = motion.linear.z;
+        }
+
+        __device__ void store_frame_pose(T* array, int index, const SE3<T>& pose)
+        {
+            const Mat3<T>& rotation = pose.rotation.matrix();
+            for (int entry = 0; entry < 9; ++entry) {
+                array[frame_array_index(index, 12, entry)] = rotation.v[entry];
+            }
+            array[frame_array_index(index, 12, 9)] = pose.translation.x;
+            array[frame_array_index(index, 12, 10)] = pose.translation.y;
+            array[frame_array_index(index, 12, 11)] = pose.translation.z;
+        }
+
         __device__ SpatialTransform<T> frame_transform(int frame) const
         {
             return model.frames[frame].Xframe;

@@ -639,6 +639,7 @@ namespace articulus::cuda
             cudaFree(vjp_force_cotangent_);
             cudaFree(vjp_tau_bar_);
             cudaFree(vjp_a_bar_);
+            cudaFree(frame_list_device_);
             cudaFree(rnea_vjp_q_bar_);
             cudaFree(rnea_vjp_v_bar_);
             cudaFree(rnea_vjp_a_bar_);
@@ -719,6 +720,9 @@ namespace articulus::cuda
             automatic_aba_jvp_threads_ = 0;
             automatic_inverse_mass_matvec_threads_ = 0;
             automatic_rnea_vjp_threads_ = 0;
+            automatic_frame_kinematics_threads_ = 0;
+            automatic_frame_kinematics_jvp_threads_ = 0;
+            automatic_frame_kinematics_vjp_threads_ = 0;
             automatic_aba_vjp_threads_ = 0;
             automatic_mass_matvec_vjp_threads_ = 0;
             automatic_inverse_mass_matvec_vjp_threads_ = 0;
@@ -1195,6 +1199,31 @@ namespace articulus::cuda
             ensure_vjp_input_storage();
             detail::copy_to_device(
                 vjp_a_bar_, values.data(), static_cast<std::size_t>(model_.nv) * batch_size_);
+        }
+
+        /** @brief The center of mass after `cuda::center_of_mass`: `(3, batch)`, on the device. */
+        const T* center_of_mass_device() const { return com_; }
+
+        /** @brief Its velocity after `cuda::center_of_mass` at level 1 or above. */
+        const T* center_of_mass_velocity_device() const { return com_velocity_; }
+
+        // The frames of frame_kinematics on the device. The last list is kept, since a training
+        // loop asks for the same frames every step.
+        const int* frame_list_device(const std::vector<int>& frames)
+        {
+            if (frames != frame_list_) {
+                for (const int frame : frames) {
+                    if (frame < 0 || frame >= model_.nframes) {
+                        throw std::out_of_range("CUDA frame index is out of range");
+                    }
+                }
+                detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+                cudaFree(frame_list_device_);
+                frame_list_device_ = detail::allocate<int>(frames.size());
+                detail::copy_to_device(frame_list_device_, frames.data(), frames.size());
+                frame_list_ = frames;
+            }
+            return frame_list_device_;
         }
 
         T* vjp_tau_bar_data()
@@ -1762,6 +1791,8 @@ namespace articulus::cuda
         CompactInertia<T>* robot_inertia_ { };
         T* robot_joint_inertia_tolerance_ { };
         Vec3<T>* robot_gravity_ { };
+        std::vector<int> frame_list_;
+        int* frame_list_device_ { };
         T* robot_armature_ { };
         T* robot_damping_ { };
         T* robot_friction_ { };
@@ -1873,6 +1904,9 @@ namespace articulus::cuda
         int automatic_aba_jvp_threads_ { };
         int automatic_inverse_mass_matvec_threads_ { };
         int automatic_rnea_vjp_threads_ { };
+        int automatic_frame_kinematics_threads_ { };
+        int automatic_frame_kinematics_jvp_threads_ { };
+        int automatic_frame_kinematics_vjp_threads_ { };
         int automatic_aba_vjp_threads_ { };
         bool mass_matrix_valid_ { false };
         bool body_poses_valid_ { false };
@@ -2687,6 +2721,18 @@ namespace articulus::cuda
             }
         }
 
+        template <class U>
+        friend void center_of_mass_vjp(
+            const DeviceModel<U>&, Batch<U>&, const U*, bool, cudaStream_t);
+        template <class U>
+        friend void frame_kinematics(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&, U*,
+            U*, U*, bool, cudaStream_t);
+        template <class U>
+        friend void frame_kinematics_jvp(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&,
+            U*, U*, U*, bool, cudaStream_t);
+        template <class U>
+        friend void frame_kinematics_vjp(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&,
+            const U*, const U*, const U*, bool, cudaStream_t);
         template <class U>
         friend void forward_kinematics(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>

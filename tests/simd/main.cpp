@@ -56,6 +56,10 @@ namespace articulus_test::simd_thread_team
 {
     TestCases cases();
 }
+namespace articulus_test::simd_frame_kinematics
+{
+    TestCases cases();
+}
 namespace articulus_test::simd_batch
 {
     TestCases cases();
@@ -94,6 +98,7 @@ int main(int argc, char** argv)
             { "parameters", &articulus_test::simd_parameters::cases },
             { "robot_major", &articulus_test::simd_robot_major::cases },
             { "thread_team", &articulus_test::simd_thread_team::cases },
+            { "frame_kinematics", &articulus_test::simd_frame_kinematics::cases },
             { "batch", &articulus_test::simd_batch::cases },
             { "allocation", &articulus_test::simd_allocations::cases },
             { "error", &articulus_test::simd_errors::cases },

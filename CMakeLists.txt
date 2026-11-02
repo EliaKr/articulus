@@ -353,6 +353,7 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/jvp.cu
         src/cuda/kinematics.cu
         src/cuda/layout.cu
+        src/cuda/frame_kinematics.cu
         src/cuda/manifold.cu
         src/cuda/rnea.cu
         src/cuda/vjp.cu
@@ -654,6 +655,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/core/lie_tests.cpp
             tests/core/model_tests.cpp
             tests/core/joint_dynamics_tests.cpp
+            tests/core/frame_kinematics_tests.cpp
             tests/core/configuration_tests.cpp
             tests/core/kinematics_tests.cpp
             tests/core/jacobian_tests.cpp
@@ -696,6 +698,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/parameters_tests.cpp
             tests/simd/robot_major_tests.cpp
             tests/simd/thread_team_tests.cpp
+            tests/simd/frame_kinematics_tests.cpp
             tests/simd/batch_tests.cpp
             tests/simd/allocation_tests.cpp
             tests/simd/error_tests.cpp)
@@ -754,6 +757,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/cuda/jvp_tests.cu
             tests/cuda/vjp_tests.cu
             tests/cuda/parameters_tests.cu
+            tests/cuda/frame_kinematics_tests.cu
             tests/cuda/batch_tests.cu
             tests/cuda/error_tests.cu)
         set(_articulus_cuda_test_libs ${_articulus_cuda_test_target})

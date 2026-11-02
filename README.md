@@ -104,9 +104,9 @@ a2 = arti.aba(model, q, v, tau)      # forward dynamics, the inverse of the abov
 
 Real robots load the same way: `arti.load_urdf("robot.urdf")`.
 
-With PyTorch installed, `articulus.torch` provides `aba`, `rnea`, `mass_matvec` and
-`inverse_mass_matvec` on `(batch, dims)` tensors, CPU or CUDA, plus differentiable SE(3), SO(3) and
-SE(2) poses:
+With PyTorch installed, `articulus.torch` provides `aba`, `rnea`, `mass_matvec`,
+`inverse_mass_matvec`, frame poses, velocities and accelerations, and the center of mass on
+`(batch, dims)` tensors, CPU or CUDA, plus differentiable SE(3), SO(3) and SE(2) poses:
 
 ```python
 import torch
@@ -118,6 +118,9 @@ tau = torch.ones(256, 1, dtype=torch.float64)
 a = at.aba(model, q, v, tau)
 a.sum().backward()                   # q.grad comes from the analytical VJP
 ```
+
+[Example 18](docs/examples/18_pytorch_randomized_reaching.md) puts these together: backpropagation
+through time on robots that each have their own masses, gravity, armature, damping and friction.
 
 The same algorithms run batched on CPU SIMD lanes or on the GPU through the matching
 `articulus::simd`/CUDA entry points (C++) or `articulus.cuda` (Python) and a shared

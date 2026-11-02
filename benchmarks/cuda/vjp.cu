@@ -2,6 +2,8 @@
 // M-matvec-vjp, Minv-matvec-vjp), with the same seeds as the host rows (see host/vjp.cpp; the CRBA
 // products take x = da and x = dtau). Every row checks q_bar.
 
+#include <articulus/algorithm/cuda/frame_kinematics.hpp>
+
 #include "common.cuh"
 #include "families.cuh"
 
@@ -12,7 +14,7 @@ namespace articulus::benchmarks
     {
         for_each_cuda_case(options,
             [&](auto tag, const ModelSpec&, const Model<double>& model_double,
-                const KinematicsTargets&, std::string_view pose) {
+                const KinematicsTargets& targets, std::string_view pose) {
                 using T = typename decltype(tag)::type;
                 DeviceSetup<T> setup(options, model_double, pose);
                 auto& device_model = setup.device_model;
@@ -47,6 +49,21 @@ namespace articulus::benchmarks
                     "Minv-matvec-vjp",
                     [&] { articulus::cuda::inverse_mass_matvec_vjp(device_model, batch); },
                     [&] { return batch.inverse_mass_matvec_vjp_q_bar_device(); });
+
+                const std::vector<int> frames { targets.frame };
+                const std::vector<T> frame_bar
+                    = make_direction<T>(direction_tau_bar, 6, setup.robots);
+                T* device_bar = articulus::cuda::detail::allocate<T>(frame_bar.size());
+                articulus::cuda::detail::copy_to_device(
+                    device_bar, frame_bar.data(), frame_bar.size());
+                row(
+                    "Frame-vjp",
+                    [&] {
+                        articulus::cuda::frame_kinematics_vjp(device_model, batch, frames,
+                            device_bar, device_bar, device_bar, false, nullptr);
+                    },
+                    [&] { return batch.rnea_vjp_q_bar_device(); });
+                cudaFree(device_bar);
             });
     }
 

@@ -1,0 +1,259 @@
+#include <articulus/algorithm/frame_kinematics.hpp>
+#include <articulus/articulus.hpp>
+#include <articulus/manifold/se3.hpp>
+
+#include <cmath>
+#include <random>
+#include <stdexcept>
+#include <vector>
+
+#include "../support/models.hpp"
+#include "../support/simd_mimic_model.hpp"
+#include "../support/test_runner.hpp"
+
+namespace articulus_test::frame_kinematics
+{
+
+    constexpr double tolerance = 1e-9;
+    constexpr double fd_tolerance = 2e-6;
+    constexpr double step = 1e-6;
+
+    articulus::Model<double> with_frames(articulus::Model<double> model)
+    {
+        const int last = model.num_bodies() - 1;
+        model.add_frame("near_tip", last,
+            { articulus::SO3<double>::exp({ 0.3, -0.2, 0.5 }), { 0.1, 0.05, -0.2 } });
+        model.add_frame("middle", last / 2,
+            { articulus::SO3<double>::exp({ -0.4, 0.1, 0.2 }), { -0.15, 0.02, 0.3 } });
+        return model;
+    }
+
+    struct Point
+    {
+        std::vector<double> q, v, a;
+    };
+
+    Point make_point(const articulus::Model<double>& model, unsigned seed)
+    {
+        std::mt19937_64 rng(seed);
+        std::uniform_real_distribution<double> uniform(-0.7, 0.7);
+        Point point { std::vector<double>(static_cast<std::size_t>(model.nq())),
+            std::vector<double>(static_cast<std::size_t>(model.nv())),
+            std::vector<double>(static_cast<std::size_t>(model.nv())) };
+        articulus::random_configuration(model, rng, point.q.data());
+        for (double& value : point.v) {
+            value = uniform(rng);
+        }
+        for (double& value : point.a) {
+            value = uniform(rng);
+        }
+        return point;
+    }
+
+    std::vector<double> random_vector(std::size_t size, unsigned seed)
+    {
+        std::mt19937_64 rng(seed);
+        std::uniform_real_distribution<double> uniform(-1.0, 1.0);
+        std::vector<double> values(size);
+        for (double& value : values) {
+            value = uniform(rng);
+        }
+        return values;
+    }
+
+    double dot(const std::vector<double>& a, const std::vector<double>& b)
+    {
+        double sum = 0.0;
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            sum += a[i] * b[i];
+        }
+        return sum;
+    }
+
+    articulus::SE3<double> pose_of(const std::vector<double>& poses, int index)
+    {
+        const double* values = poses.data() + index * 12;
+        articulus::Mat3<double> rotation;
+        for (int entry = 0; entry < 9; ++entry) {
+            rotation.v[entry] = values[entry];
+        }
+        return { articulus::SO3<double>(rotation), { values[9], values[10], values[11] } };
+    }
+
+    // The local twist that takes pose `minus` to pose `plus` over 2 * step.
+    std::vector<double> pose_difference(
+        const std::vector<double>& plus, const std::vector<double>& minus, int frame_count)
+    {
+        std::vector<double> result;
+        for (int index = 0; index < frame_count; ++index) {
+            const auto twist = (pose_of(minus, index).inverse() * pose_of(plus, index)).log();
+            for (const double value : { twist.angular.x, twist.angular.y, twist.angular.z,
+                     twist.linear.x, twist.linear.y, twist.linear.z }) {
+                result.push_back(value / (2 * step));
+            }
+        }
+        return result;
+    }
+
+    void test_against_differences(const articulus::Model<double>& original)
+    {
+        const articulus::Model<double> model = with_frames(original);
+        const int nv = model.nv();
+        const std::size_t n = static_cast<std::size_t>(nv);
+        const std::vector<int> frames { model.num_frames() - 2, model.num_frames() - 1 };
+        const int count = static_cast<int>(frames.size());
+        const std::size_t motions = frames.size() * 6;
+        articulus::Workspace<double> workspace(model);
+        articulus::JvpWorkspace<double> jvp(model);
+        articulus::VjpWorkspace<double> vjp(model);
+        const Point point = make_point(model, 7);
+        const std::vector<double> dq = random_vector(n, 1), dv = random_vector(n, 2),
+                                  da = random_vector(n, 3);
+
+        // Primal results agree with the existing kinematics.
+        std::vector<double> pose(frames.size() * 12), velocity(motions), acceleration(motions);
+        articulus::frame_kinematics(model, workspace, point.q.data(), point.v.data(),
+            point.a.data(), frames.data(), count, pose.data(), velocity.data(),
+            acceleration.data());
+        articulus::forward_frame_kinematics(model, workspace, point.q.data());
+        for (int index = 0; index < count; ++index) {
+            const auto expected = workspace.frame_pose[static_cast<std::size_t>(frames[index])];
+            const auto actual = pose_of(pose, index);
+            for (int entry = 0; entry < 9; ++entry) {
+                expect_near(actual.rotation.matrix().v[entry], expected.rotation.matrix().v[entry],
+                    tolerance, "pose rotation");
+            }
+            expect_near(actual.translation.x, expected.translation.x, tolerance, "translation");
+            expect_near(actual.translation.y, expected.translation.y, tolerance, "translation");
+            expect_near(actual.translation.z, expected.translation.z, tolerance, "translation");
+        }
+
+        // JVPs against central differences along (dq, dv, da).
+        std::vector<double> pose_tangent(motions), velocity_tangent(motions),
+            acceleration_tangent(motions);
+        articulus::frame_kinematics_jvp(model, workspace, jvp, point.q.data(), point.v.data(),
+            point.a.data(), dq.data(), dv.data(), da.data(), frames.data(), count,
+            pose_tangent.data(), velocity_tangent.data(), acceleration_tangent.data());
+
+        const auto evaluate
+            = [&](double h, std::vector<double>& out_pose, std::vector<double>& out_velocity,
+                  std::vector<double>& out_acceleration) {
+                  std::vector<double> direction(n), q(point.q.size()), v(n), a(n);
+                  for (std::size_t i = 0; i < n; ++i) {
+                      direction[i] = h * dq[i];
+                      v[i] = point.v[i] + h * dv[i];
+                      a[i] = point.a[i] + h * da[i];
+                  }
+                  articulus::integrate(model, point.q.data(), direction.data(), 1.0, q.data());
+                  articulus::frame_kinematics(model, workspace, q.data(), v.data(), a.data(),
+                      frames.data(), count, out_pose.data(), out_velocity.data(),
+                      out_acceleration.data());
+              };
+        std::vector<double> pose_plus(pose.size()), pose_minus(pose.size()), velocity_plus(motions),
+            velocity_minus(motions), acceleration_plus(motions), acceleration_minus(motions);
+        evaluate(step, pose_plus, velocity_plus, acceleration_plus);
+        evaluate(-step, pose_minus, velocity_minus, acceleration_minus);
+        const std::vector<double> pose_fd = pose_difference(pose_plus, pose_minus, count);
+        for (std::size_t i = 0; i < motions; ++i) {
+            expect_near(pose_tangent[i], pose_fd[i], fd_tolerance, "pose JVP");
+            expect_near(velocity_tangent[i], (velocity_plus[i] - velocity_minus[i]) / (2 * step),
+                fd_tolerance, "velocity JVP");
+            expect_near(acceleration_tangent[i],
+                (acceleration_plus[i] - acceleration_minus[i]) / (2 * step), fd_tolerance,
+                "acceleration JVP");
+        }
+
+        // A JVP of the pose is the velocity at v = dq.
+        std::vector<double> twist(motions);
+        articulus::frame_kinematics(model, workspace, point.q.data(), dq.data(),
+            static_cast<const double*>(nullptr), frames.data(), count,
+            static_cast<double*>(nullptr), twist.data(), static_cast<double*>(nullptr));
+        for (std::size_t i = 0; i < motions; ++i) {
+            expect_near(pose_tangent[i], twist[i], tolerance, "pose JVP is the velocity at dq");
+        }
+
+        // VJPs are the adjoints of the JVPs, one output at a time and all together.
+        const std::vector<double> pose_bar = random_vector(motions, 4),
+                                  velocity_bar = random_vector(motions, 5),
+                                  acceleration_bar = random_vector(motions, 6);
+        std::vector<double> q_bar(n), v_bar(n), a_bar(n);
+        articulus::frame_kinematics_vjp(model, workspace, vjp, point.q.data(), point.v.data(),
+            point.a.data(), frames.data(), count, pose_bar.data(), velocity_bar.data(),
+            acceleration_bar.data(), q_bar.data(), v_bar.data(), a_bar.data());
+        expect_near(dot(q_bar, dq) + dot(v_bar, dv) + dot(a_bar, da),
+            dot(pose_bar, pose_tangent) + dot(velocity_bar, velocity_tangent)
+                + dot(acceleration_bar, acceleration_tangent),
+            tolerance, "all cotangents are the adjoint of the JVP");
+
+        std::vector<double> only_q(n);
+        articulus::frame_kinematics_vjp(model, workspace, vjp, point.q.data(),
+            static_cast<const double*>(nullptr), static_cast<const double*>(nullptr), frames.data(),
+            count, pose_bar.data(), static_cast<const double*>(nullptr),
+            static_cast<const double*>(nullptr), only_q.data(), static_cast<double*>(nullptr),
+            static_cast<double*>(nullptr));
+        expect_near(dot(only_q, dq), dot(pose_bar, pose_tangent), tolerance, "pose VJP alone");
+
+        std::vector<double> velocity_q(n), velocity_v(n);
+        articulus::frame_kinematics_vjp(model, workspace, vjp, point.q.data(), point.v.data(),
+            static_cast<const double*>(nullptr), frames.data(), count,
+            static_cast<const double*>(nullptr), velocity_bar.data(),
+            static_cast<const double*>(nullptr), velocity_q.data(), velocity_v.data(),
+            static_cast<double*>(nullptr));
+        expect_near(dot(velocity_q, dq) + dot(velocity_v, dv), dot(velocity_bar, velocity_tangent),
+            tolerance, "velocity VJP alone");
+    }
+
+    // q_bar . dq = com_bar . J_com dq, with J_com dq the center-of-mass velocity at v = dq.
+    void test_center_of_mass_vjp(const articulus::Model<double>& model)
+    {
+        const std::size_t n = static_cast<std::size_t>(model.nv());
+        articulus::Workspace<double> workspace(model);
+        const Point point = make_point(model, 9);
+        const std::vector<double> dq = random_vector(n, 1);
+        const std::vector<double> com_bar { 0.7, -0.4, 0.2 };
+        std::vector<double> q_bar(n);
+        articulus::center_of_mass_vjp(
+            model, workspace, point.q.data(), com_bar.data(), q_bar.data());
+        articulus::Vec3<double> com, velocity;
+        articulus::center_of_mass(model, workspace, point.q.data(), dq.data(), &com, &velocity);
+        expect_near(dot(q_bar, dq),
+            com_bar[0] * velocity.x + com_bar[1] * velocity.y + com_bar[2] * velocity.z, tolerance,
+            "center of mass VJP");
+    }
+
+    void test_invalid_frame()
+    {
+        const articulus::Model<double> model = with_frames(models::branching_tree<double>());
+        articulus::Workspace<double> workspace(model);
+        const Point point = make_point(model, 7);
+        std::vector<double> pose(12);
+        const int bad = model.num_frames();
+        expect_throws_as<std::out_of_range>(
+            [&] {
+                articulus::frame_kinematics(model, workspace, point.q.data(),
+                    static_cast<const double*>(nullptr), static_cast<const double*>(nullptr), &bad,
+                    1, pose.data(), static_cast<double*>(nullptr), static_cast<double*>(nullptr));
+            },
+            "frame out of range");
+    }
+
+    TestCases cases()
+    {
+        return {
+            { "against_differences",
+                [] { test_against_differences(models::branching_tree<double>()); } },
+            { "against_differences_mimic",
+                [] { test_against_differences(simd_mimic::make_model<double>()); } },
+            { "against_differences_mimic_floating",
+                [] { test_against_differences(simd_mimic::make_model<double>(true)); } },
+            { "center_of_mass_vjp",
+                [] { test_center_of_mass_vjp(models::branching_tree<double>()); } },
+            { "center_of_mass_vjp_mimic",
+                [] { test_center_of_mass_vjp(simd_mimic::make_model<double>()); } },
+            { "center_of_mass_vjp_mimic_floating",
+                [] { test_center_of_mass_vjp(simd_mimic::make_model<double>(true)); } },
+            { "invalid_frame", test_invalid_frame },
+        };
+    }
+
+} // namespace articulus_test::frame_kinematics

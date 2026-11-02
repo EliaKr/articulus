@@ -718,6 +718,12 @@ block makes the layout of those arrays a detail of loading and storing a pack: `
 RNEA, ABA, the mass-matrix products and their JVPs and VJPs on robot-major arrays
 (`q[robot * nq + coordinate]`) with no whole-array copy. External forces keep their own layout.
 
+Frame kinematics (`frame_kinematics`, `_jvp`, `_vjp`) reuse the same recursions. Their velocity and acceleration parts are
+RNEA's JVP forward passes and VJP reverse passes, seeded at the frames instead of from the force recursion. A pose's
+tangent is the frame's local twist, which follows the velocity recursion with `v = dq` and no dependence on `q`, and its
+adjoint is one reduction from the frames to the root. `center_of_mass_vjp` is the torques of a uniform acceleration at
+the root, since each body's mass sees that through its own Jacobian. None of them needs a dense Jacobian.
+
 A workspace built with an `ExternalThreadTeam` runs these jobs on someone else's threads and starts none of its own.
 The team's `parallel` has the signature of OpenMP's `GOMP_parallel`, which is how `articulus.torch` shares PyTorch's
 threads instead of competing with them. The whole team is asked for even when the batch has fewer packs than threads,

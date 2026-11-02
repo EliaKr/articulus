@@ -22,6 +22,7 @@
 #include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/algorithm/configuration.hpp>
 #include <articulus/algorithm/crba.hpp>
+#include <articulus/algorithm/frame_kinematics.hpp>
 #include <articulus/algorithm/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/mass_matvec.hpp>
@@ -31,6 +32,7 @@
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/aba_vjp.hpp>
 #include <articulus/algorithm/simd/configuration.hpp>
+#include <articulus/algorithm/simd/frame_kinematics.hpp>
 #include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/simd/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/simd/mass_matvec.hpp>
@@ -329,14 +331,54 @@ namespace articulus::benchmarks
         }
 #endif
 
+        // The frame's pose, velocity and acceleration together: one reverse pass over the tree.
+        template <class T>
+        void frame_rows(
+            const Options& options, const Model<T>& model, const BatchState<T>& state, int frame)
+        {
+            constexpr int Width = articulus::simd::native_width_v<T>;
+            const std::size_t n = static_cast<std::size_t>(model.nv());
+            const int robots = options.robots;
+            const std::vector<T> bar = make_direction<T>(direction_tau_bar, 6, robots);
+            std::vector<T> one_bar(6);
+            for (std::size_t i = 0; i < 6; ++i) {
+                one_bar[i] = bar[i * robots];
+            }
+            const RobotInputs<T> in = first_robot(model, state);
+            Workspace<T> workspace(model);
+            VjpWorkspace<T> vjp(model);
+            std::vector<T> q_bar(n), v_bar(n), a_bar(n);
+            const auto compute = [&] {
+                articulus::frame_kinematics_vjp(model, workspace, vjp, in.q.data(), in.v.data(),
+                    in.a.data(), &frame, 1, one_bar.data(), one_bar.data(), one_bar.data(),
+                    q_bar.data(), v_bar.data(), a_bar.data());
+            };
+            host_rows(options, "CPU", 1, "Frame-vjp", compute, compute,
+                [&] { return checksum_entries(q_bar.data(), n, 1); });
+
+            articulus::simd::Workspace<T, Width> batch(model, robots, options.threads);
+            apply_parameter_mode(options, model, robots, batch);
+            std::vector<T> batch_q_bar(n * robots), batch_v_bar(n * robots),
+                batch_a_bar(n * robots);
+            const auto compute_batch = [&] {
+                articulus::simd::frame_kinematics_vjp(model, batch, state.q.data(), state.v.data(),
+                    state.a.data(), &frame, 1, bar.data(), bar.data(), bar.data(),
+                    batch_q_bar.data(), batch_v_bar.data(), batch_a_bar.data());
+            };
+            host_rows(options, "SIMD", robots, "Frame-vjp", compute_batch, compute_batch,
+                [&] { return checksum_entries(batch_q_bar.data(), n, robots); });
+        }
+
         template <class T>
         void run_model(const Options& options, const ModelSpec& spec,
-            const Model<double>& model_double, std::string_view pose)
+            const Model<double>& model_double, const KinematicsTargets& targets,
+            std::string_view pose)
         {
             const Model<T> model = model_double.template cast<T>();
             const BatchState<T> state = make_state(model, options.robots, pose);
             cpu_rows(options, model, state);
             simd_rows(options, model, state);
+            frame_rows(options, model, state, targets.frame);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
             if constexpr (std::is_same_v<T, double>) {
                 if (want_pinocchio_rows<T>(options)) {
@@ -355,8 +397,9 @@ namespace articulus::benchmarks
         for_each_precision(options, [&](auto tag) {
             using T = typename decltype(tag)::type;
             for_each_model_pose(options,
-                [&](const ModelSpec& spec, const Model<double>& model, const KinematicsTargets&,
-                    std::string_view pose) { run_model<T>(options, spec, model, pose); });
+                [&](const ModelSpec& spec, const Model<double>& model,
+                    const KinematicsTargets& targets,
+                    std::string_view pose) { run_model<T>(options, spec, model, targets, pose); });
         });
     }
 

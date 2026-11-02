@@ -18,6 +18,7 @@ articulus_test::TestCases cuda_derivatives_cases();
 articulus_test::TestCases cuda_jvp_cases();
 articulus_test::TestCases cuda_vjp_cases();
 articulus_test::TestCases cuda_parameters_cases();
+articulus_test::TestCases cuda_frame_kinematics_cases();
 articulus_test::TestCases cuda_batch_cases();
 articulus_test::TestCases cuda_error_cases();
 #if defined(ARTICULUS_CUDA_HAS_URDF_ASSETS)
@@ -50,6 +51,7 @@ int main(int argc, char** argv)
             { "jvp", &cuda_jvp_cases },
             { "vjp", &cuda_vjp_cases },
             { "parameters", &cuda_parameters_cases },
+            { "frame_kinematics", &cuda_frame_kinematics_cases },
             { "batch", &cuda_batch_cases },
             { "error", &cuda_error_cases },
 #if defined(ARTICULUS_CUDA_HAS_URDF_ASSETS)

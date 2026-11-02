@@ -42,6 +42,8 @@ CASES = [
     ["15_pytorch_se3.py"],
     ["16_pytorch_policy_training.py"],
     ["17_pytorch_cuda_dynamics.py"],
+    ["18_pytorch_randomized_reaching.py", "--epochs", "60", "--batch", "16"],
+    ["18_pytorch_randomized_reaching.py", "--epochs", "60", "--batch", "16", "--device", "cpu"],
 ]
 
 
@@ -61,7 +63,8 @@ def test_example_passes_its_own_checks(case):
     assert "all checks passed" in result.stdout or (
         case == ["09_cuda_batch.py"] and "no CUDA build or device available: skipping" in result.stdout
     ) or (
-        case[0] in ("15_pytorch_se3.py", "16_pytorch_policy_training.py", "17_pytorch_cuda_dynamics.py")
+        case[0] in ("15_pytorch_se3.py", "16_pytorch_policy_training.py", "17_pytorch_cuda_dynamics.py",
+                    "18_pytorch_randomized_reaching.py")
         and "PyTorch is not installed" in result.stdout
     ) or (
         case == ["17_pytorch_cuda_dynamics.py"]

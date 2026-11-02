@@ -2,6 +2,7 @@
 
 #include <articulus/algorithm/simd/detail/dynamics.hpp>
 
+#include <array>
 #include <limits>
 
 namespace articulus::simd::detail
@@ -731,6 +732,76 @@ namespace articulus::simd::detail
         {
             store_coordinate<T, Width>(
                 value, tau_output, model.v_index()[body] + column, io_batch_size, io_base);
+        }
+
+        // Frame arrays of frame_kinematics: coordinate-major,
+        // array[(index * entries + entry) * batch_size + robot], or with frame_major_count set to
+        // the number of frames, robot-major, array[robot * count * entries + index * entries +
+        // entry].
+        int frame_major_count { 0 };
+
+        std::size_t frame_array_index(int index, int entries, int entry, int robot) const
+        {
+            const std::size_t coordinate = static_cast<std::size_t>(index) * entries + entry;
+            return frame_major_count > 0
+                ? static_cast<std::size_t>(robot) * frame_major_count * entries + coordinate
+                : coordinate * workspace.batch_size() + robot;
+        }
+
+        value_type load_frame_entry(const T* array, int index, int entries, int entry) const
+        {
+            std::array<T, Width> values { };
+            const int base = packed_robot * Width;
+            for (int lane = 0; lane < Width && base + lane < workspace.batch_size(); ++lane) {
+                values[static_cast<std::size_t>(lane)]
+                    = array[frame_array_index(index, entries, entry, base + lane)];
+            }
+            return value_type::load(values.data());
+        }
+
+        value_type load_vector_entry(const T* array, int entry) const
+        {
+            return load_frame_entry(array, 0, 3, entry);
+        }
+
+        void store_frame_entry(T* array, int index, int entries, int entry, value_type value) const
+        {
+            std::array<T, Width> values { };
+            value.store(values.data());
+            const int base = packed_robot * Width;
+            for (int lane = 0; lane < Width && base + lane < workspace.batch_size(); ++lane) {
+                array[frame_array_index(index, entries, entry, base + lane)]
+                    = values[static_cast<std::size_t>(lane)];
+            }
+        }
+
+        SpatialForce<value_type> load_frame_force(const T* array, int index) const
+        {
+            return { { load_frame_entry(array, index, 6, 0), load_frame_entry(array, index, 6, 1),
+                         load_frame_entry(array, index, 6, 2) },
+                { load_frame_entry(array, index, 6, 3), load_frame_entry(array, index, 6, 4),
+                    load_frame_entry(array, index, 6, 5) } };
+        }
+
+        void store_frame_motion(T* array, int index, const motion_type& motion) const
+        {
+            store_frame_entry(array, index, 6, 0, motion.angular.x);
+            store_frame_entry(array, index, 6, 1, motion.angular.y);
+            store_frame_entry(array, index, 6, 2, motion.angular.z);
+            store_frame_entry(array, index, 6, 3, motion.linear.x);
+            store_frame_entry(array, index, 6, 4, motion.linear.y);
+            store_frame_entry(array, index, 6, 5, motion.linear.z);
+        }
+
+        template <class Pose> void store_frame_pose(T* array, int index, const Pose& pose) const
+        {
+            const auto& rotation = pose.rotation.matrix();
+            for (int entry = 0; entry < 9; ++entry) {
+                store_frame_entry(array, index, 12, entry, rotation.v[entry]);
+            }
+            store_frame_entry(array, index, 12, 9, pose.translation.x);
+            store_frame_entry(array, index, 12, 10, pose.translation.y);
+            store_frame_entry(array, index, 12, 11, pose.translation.z);
         }
 
         transform_type frame_transform(int frame) const

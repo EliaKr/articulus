@@ -627,6 +627,195 @@ namespace articulus_py
                 "acceleration).");
 
             // The robot-major (batch, dim) algorithms articulus.torch runs on tensor memory.
+            // ---- frame kinematics: (frames, entries, batch) -------------------------------
+            sub.def(
+                "frame_kinematics",
+                [](B& b, const In2<T>& q, const std::vector<int>& frames,
+                    const std::optional<In2<T>>& v, const std::optional<In2<T>>& a,
+                    bool release_gil) {
+                    require(!a || v, "frame_kinematics needs v when a is given");
+                    const std::size_t count = frames.size();
+                    Owned<T> pose(count * 12 * b.robots()), velocity(count * 6 * b.robots()),
+                        acceleration(count * 6 * b.robots());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::frame_kinematics(b.model(), b.workspace, q.data(),
+                            v ? v->data() : nullptr, a ? a->data() : nullptr, frames.data(),
+                            static_cast<int>(count), pose.data(), v ? velocity.data() : nullptr,
+                            a ? acceleration.data() : nullptr);
+                    });
+                    return nb::make_tuple(make_tensor(pose, count, 12, b.robots()),
+                        v ? make_tensor(velocity, count, 6, b.robots()) : nb::none(),
+                        a ? make_tensor(acceleration, count, 6, b.robots()) : nb::none());
+                },
+                "workspace"_a, "q"_a, "frames"_a, "v"_a = none, "a"_a = none, nb::kw_only(),
+                "release_gil"_a = true,
+                "World poses and local velocities and accelerations of some frames: (pose, "
+                "velocity, acceleration). pose is (frames, 12, batch), the rotation row-major and "
+                "then the translation; the others are (frames, 6, batch), angular first, or None "
+                "without v or a. Accelerations exclude gravity.");
+            sub.def(
+                "frame_kinematics_jvp",
+                [](B& b, const In2<T>& q, const std::vector<int>& frames, const In2<T>& dq,
+                    const std::optional<In2<T>>& v, const std::optional<In2<T>>& dv,
+                    const std::optional<In2<T>>& a, const std::optional<In2<T>>& da,
+                    bool release_gil) {
+                    require(!dv || v, "frame_kinematics_jvp needs v when dv is given");
+                    require(!a || (v && dv), "frame_kinematics_jvp needs v and dv when a is given");
+                    const std::size_t count = frames.size();
+                    Owned<T> pose(count * 6 * b.robots()), velocity(count * 6 * b.robots()),
+                        acceleration(count * 6 * b.robots());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::frame_kinematics_jvp(b.model(), b.workspace, q.data(),
+                            v ? v->data() : nullptr, a ? a->data() : nullptr, dq.data(),
+                            dv ? dv->data() : nullptr, da ? da->data() : nullptr, frames.data(),
+                            static_cast<int>(count), pose.data(), dv ? velocity.data() : nullptr,
+                            a ? acceleration.data() : nullptr);
+                    });
+                    return nb::make_tuple(make_tensor(pose, count, 6, b.robots()),
+                        dv ? make_tensor(velocity, count, 6, b.robots()) : nb::none(),
+                        a ? make_tensor(acceleration, count, 6, b.robots()) : nb::none());
+                },
+                "workspace"_a, "q"_a, "frames"_a, "dq"_a, "v"_a = none, "dv"_a = none, "a"_a = none,
+                "da"_a = none, nb::kw_only(), "release_gil"_a = true,
+                "Analytical tangents of frame_kinematics, each (frames, 6, batch) or None. A "
+                "pose's "
+                "tangent is the frame's local twist.");
+            sub.def(
+                "frame_kinematics_vjp",
+                [](B& b, const In2<T>& q, const std::vector<int>& frames,
+                    const std::optional<In3<T>>& pose_bar,
+                    const std::optional<In3<T>>& velocity_bar,
+                    const std::optional<In3<T>>& acceleration_bar, const std::optional<In2<T>>& v,
+                    const std::optional<In2<T>>& a, bool release_gil) {
+                    require(!velocity_bar || v, "frame_kinematics_vjp needs v with velocity_bar");
+                    require(!acceleration_bar || (v && a),
+                        "frame_kinematics_vjp needs v and a with acceleration_bar");
+                    VecOut<T> q_bar(b, b.nv()), v_bar(b, b.nv()), a_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::frame_kinematics_vjp(b.model(), b.workspace, q.data(),
+                            v ? v->data() : nullptr, a ? a->data() : nullptr, frames.data(),
+                            static_cast<int>(frames.size()), pose_bar ? pose_bar->data() : nullptr,
+                            velocity_bar ? velocity_bar->data() : nullptr,
+                            acceleration_bar ? acceleration_bar->data() : nullptr, q_bar.data(),
+                            v_bar.data(), a_bar.data());
+                    });
+                    return nb::make_tuple(q_bar.object, v_bar.object, a_bar.object);
+                },
+                "workspace"_a, "q"_a, "frames"_a, "pose_bar"_a = none, "velocity_bar"_a = none,
+                "acceleration_bar"_a = none, "v"_a = none, "a"_a = none, nb::kw_only(),
+                "release_gil"_a = true,
+                "Analytical cotangents of frame_kinematics, each given bar (frames, 6, batch): "
+                "(q_bar, v_bar, a_bar), each (nv, batch).");
+            sub.def(
+                "center_of_mass_vjp",
+                [](B& b, const In2<T>& q, const In2<T>& com_bar, bool release_gil) {
+                    VecOut<T> q_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::center_of_mass_vjp(
+                            b.model(), b.workspace, q.data(), com_bar.data(), q_bar.data());
+                    });
+                    return q_bar.object;
+                },
+                "workspace"_a, "q"_a, "com_bar"_a, nb::kw_only(), "release_gil"_a = true,
+                "J_com(q)^T com_bar for a (3, batch) cotangent, without assembling the Jacobian.");
+            sub.def(
+                "_frame_kinematics_robot_major",
+                [](B& b, const In2<T>& q, const std::vector<int>& frames,
+                    const std::optional<In2<T>>& v, const std::optional<In2<T>>& a,
+                    bool release_gil) {
+                    const std::size_t count = frames.size();
+                    RobotMajorOut<T> pose(b, count * 12), velocity(b, count * 6),
+                        acceleration(b, count * 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::frame_kinematics(b.model(), b.workspace, q.data(),
+                            v ? v->data() : nullptr, a ? a->data() : nullptr, frames.data(),
+                            static_cast<int>(count), pose.data(), v ? velocity.data() : nullptr,
+                            a ? acceleration.data() : nullptr);
+                    });
+                    return nb::make_tuple(pose.object, v ? velocity.object : nb::none(),
+                        a ? acceleration.object : nb::none());
+                },
+                "workspace"_a, "q"_a, "frames"_a, "v"_a = none, "a"_a = none, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "_frame_kinematics_jvp_robot_major",
+                [](B& b, const In2<T>& q, const std::vector<int>& frames, const In2<T>& dq,
+                    const std::optional<In2<T>>& v, const std::optional<In2<T>>& dv,
+                    const std::optional<In2<T>>& a, const std::optional<In2<T>>& da,
+                    bool release_gil) {
+                    const std::size_t count = frames.size();
+                    RobotMajorOut<T> pose(b, count * 6), velocity(b, count * 6),
+                        acceleration(b, count * 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::frame_kinematics_jvp(b.model(), b.workspace, q.data(),
+                            v ? v->data() : nullptr, a ? a->data() : nullptr, dq.data(),
+                            dv ? dv->data() : nullptr, da ? da->data() : nullptr, frames.data(),
+                            static_cast<int>(count), pose.data(), dv ? velocity.data() : nullptr,
+                            a ? acceleration.data() : nullptr);
+                    });
+                    return nb::make_tuple(pose.object, dv ? velocity.object : nb::none(),
+                        a ? acceleration.object : nb::none());
+                },
+                "workspace"_a, "q"_a, "frames"_a, "dq"_a, "v"_a = none, "dv"_a = none, "a"_a = none,
+                "da"_a = none, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_frame_kinematics_vjp_robot_major",
+                [](B& b, const In2<T>& q, const std::vector<int>& frames,
+                    const std::optional<In2<T>>& pose_bar,
+                    const std::optional<In2<T>>& velocity_bar,
+                    const std::optional<In2<T>>& acceleration_bar, const std::optional<In2<T>>& v,
+                    const std::optional<In2<T>>& a, bool release_gil) {
+                    RobotMajorOut<T> q_bar(b, b.nv()), v_bar(b, b.nv()), a_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::frame_kinematics_vjp(b.model(), b.workspace, q.data(),
+                            v ? v->data() : nullptr, a ? a->data() : nullptr, frames.data(),
+                            static_cast<int>(frames.size()), pose_bar ? pose_bar->data() : nullptr,
+                            velocity_bar ? velocity_bar->data() : nullptr,
+                            acceleration_bar ? acceleration_bar->data() : nullptr, q_bar.data(),
+                            v_bar.data(), a_bar.data());
+                    });
+                    return nb::make_tuple(q_bar.object, v_bar.object, a_bar.object);
+                },
+                "workspace"_a, "q"_a, "frames"_a, "pose_bar"_a = none, "velocity_bar"_a = none,
+                "acceleration_bar"_a = none, "v"_a = none, "a"_a = none, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "_center_of_mass_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& com_bar, bool release_gil) {
+                    RobotMajorOut<T> q_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::center_of_mass_vjp(
+                            b.model(), b.workspace, q.data(), com_bar.data(), q_bar.data());
+                    });
+                    return q_bar.object;
+                },
+                "workspace"_a, "q"_a, "com_bar"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_rnea_jvp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, const In2<T>& dq,
+                    const In2<T>& dv, const In2<T>& da, bool release_gil) {
+                    RobotMajorOut<T> tau(b, b.nv()), dtau(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::rnea_jvp(b.model(), b.workspace, q.data(), v.data(),
+                            a.data(), dq.data(), dv.data(), da.data(), tau.data(), dtau.data());
+                    });
+                    return nb::make_tuple(tau.object, dtau.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "_aba_jvp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, const In2<T>& dq,
+                    const In2<T>& dv, const In2<T>& dtau, bool release_gil) {
+                    RobotMajorOut<T> a(b, b.nv()), da(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::aba_jvp(b.model(), b.workspace, q.data(), v.data(),
+                            tau.data(), dq.data(), dv.data(), dtau.data(), a.data(), da.data());
+                    });
+                    return nb::make_tuple(a.object, da.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, nb::kw_only(),
+                "release_gil"_a = true);
             sub.def(
                 "_rnea_robot_major",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, bool release_gil) {

@@ -818,6 +818,39 @@ namespace articulus::detail
                 * (model.mimic_multiplier[body] * tau_bar_input[source_vi]);
         }
 
+        // Frame arrays of frame_kinematics: `array[index * 6 + component]`, angular first, and
+        // `array[index * 12 + entry]` for a pose, rotation row-major and then translation.
+        ARTICULUS_HD T load_vector_entry(const T* array, int entry) const { return array[entry]; }
+
+        ARTICULUS_HD SpatialForce<T> load_frame_force(const T* array, int index) const
+        {
+            const T* values = array + index * 6;
+            return { { values[0], values[1], values[2] }, { values[3], values[4], values[5] } };
+        }
+
+        ARTICULUS_HD void store_frame_motion(T* array, int index, const SpatialMotion<T>& motion)
+        {
+            T* values = array + index * 6;
+            values[0] = motion.angular.x;
+            values[1] = motion.angular.y;
+            values[2] = motion.angular.z;
+            values[3] = motion.linear.x;
+            values[4] = motion.linear.y;
+            values[5] = motion.linear.z;
+        }
+
+        ARTICULUS_HD void store_frame_pose(T* array, int index, const SE3<T>& pose)
+        {
+            T* values = array + index * 12;
+            const Mat3<T>& rotation = pose.rotation.matrix();
+            for (int entry = 0; entry < 9; ++entry) {
+                values[entry] = rotation.v[entry];
+            }
+            values[9] = pose.translation.x;
+            values[10] = pose.translation.y;
+            values[11] = pose.translation.z;
+        }
+
         ARTICULUS_HD SpatialTransform<T> frame_transform(int frame) const
         {
             return model.frames[frame].Xframe;

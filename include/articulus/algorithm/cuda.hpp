@@ -17,6 +17,7 @@
 #include <articulus/algorithm/cuda/center_of_mass.hpp>
 #include <articulus/algorithm/cuda/configuration.hpp>
 #include <articulus/algorithm/cuda/crba.hpp>
+#include <articulus/algorithm/cuda/frame_kinematics.hpp>
 #include <articulus/algorithm/cuda/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/cuda/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/cuda/jacobian.hpp>

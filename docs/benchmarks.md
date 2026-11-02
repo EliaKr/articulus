@@ -534,6 +534,8 @@ uniform in $[-1, 1]$; the `M` products multiply the `da` direction and the
 | `ABA-vjp` | $(\bar\tau, \bar q, \bar v)$ for a seed $\bar a$ | `ABA-deriv+matvec^T` |
 | `M-matvec-vjp` | cotangents of $y = M(q)\,x$ | `CRBA+FD(2nv)+matvec` |
 | `Minv-matvec-vjp` | cotangents of $z = M(q)^{-1}x$ | `Minv+FD(2nv)+matvec` |
+| `Frame-vjp` | $(\bar q, \bar v, \bar a)$ for seeds on one frame's pose, velocity and acceleration | none |
+| `Frame-jvp` | tangents of one frame's pose, velocity and acceleration | none |
 
 Articulus has no dense $\partial M/\partial q$, so the two mass-matrix reverse-mode
 baselines get $\bar q$ from central finite differences of `mass_matvec`/`inverse_mass_matvec`

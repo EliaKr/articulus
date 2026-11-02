@@ -479,6 +479,46 @@ and use a thread pool of their own. `threads=N` always uses a pool of `N` thread
 spinning for a while and compete with the pool, which can slow both down considerably. Setting `OMP_WAIT_POLICY=passive`
 before Python starts removes most of this, but it can slow a network in the same loop.
 
+### Frames and the center of mass
+
+`at.frame_pose`, `at.frame_placement`, `at.frame_velocity`, `at.frame_acceleration`, `at.frame_kinematics` and
+`at.center_of_mass` make kinematics differentiable, on CPU and CUDA tensors, for a plain tensor `q` or a `Configuration`:
+
+```python
+frames = [model.frame_index("FL_foot"), model.frame_index("FR_foot")]
+
+rotation, position = at.frame_placement(model, q, frames)     # (batch, 2, 3, 3), (batch, 2, 3)
+pose = at.frame_pose(model, q, frames)                        # an SE3, (batch, 2, 7)
+velocity = at.frame_velocity(model, q, v, frames, reference="local_world_aligned")  # (batch, 2, 6)
+acceleration = at.frame_acceleration(model, q, v, a, frames)  # (batch, 2, 6), without gravity
+pose, velocity, acceleration = at.frame_kinematics(model, q, v, a, frames)          # one pass
+com = at.center_of_mass(model, q)                             # (batch, 3)
+```
+
+One frame index instead of a list drops the frame axis. Several frames in one call share one pass over the tree, so ask
+for them together. Motions are angular first, in the frame's own axes unless `reference="local_world_aligned"`; the
+linear part of `frame_acceleration` is the spatial one, so the classical acceleration of the frame's origin adds
+`angular velocity x linear velocity`. `frame_placement` returns plain tensors, which is the simplest choice for a
+position or orientation loss and works on CUDA, where the `SE3` algebra (`compose`, `act`, `log6`) does not. `threads=`,
+`threads_per_block=` and `workspace=` are as for the dynamics.
+
+Gradients are analytical and never assemble a Jacobian. A pose's cotangent is a local twist, so `q_bar = J^T w` is one
+pass from the frames to the root.
+
+### Forward mode
+
+`aba`, `rnea`, `mass_matvec`, `inverse_mass_matvec`, the frame operations and `center_of_mass` also run through `torch.autograd.forward_ad`, which calls the same closed-form JVPs as C++, not automatic differentiation of the
+computation:
+
+```python
+import torch.autograd.forward_ad as fwad
+with fwad.dual_level():
+    a, da = fwad.unpack_dual(at.aba(model, fwad.make_dual(q, dq), v, tau))
+```
+
+The `SE3`, `SO3` and `SE2` operations have no forward mode yet, so a `Configuration` built from them does not either,
+and `torch.func` transformations such as `torch.func.jvp` are not supported.
+
 ### Different parameters per robot
 
 For domain randomization, make a workspace of your own, upload to it, and pass it to the dynamics ops. These uploads
@@ -567,7 +607,8 @@ and stay fully CUDA-resident throughout. A plain tensor `q` for a model that nee
 `Configuration` still raises `TypeError` regardless of device -- that is a model/`q` mismatch,
 not a CUDA limitation.
 
-See `examples/python/17_pytorch_cuda_dynamics.py` for a worked example (correctness against the
+See `examples/python/18_pytorch_randomized_reaching.py` for backpropagation through time on randomized robots, with
+frames, forward mode and a floating base, and `examples/python/17_pytorch_cuda_dynamics.py` for a worked example (correctness against the
 CPU path, `torch.autograd.gradcheck` on CUDA tensors, and a CPU-vs-CUDA timing comparison at a
 large batch size).
 

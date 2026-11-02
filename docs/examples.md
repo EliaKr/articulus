@@ -1,10 +1,10 @@
 # Guided examples
 
-`examples/cpp` and `examples/python` hold the same fourteen programs in both languages, plus three Python-only
-examples (15, 16, 17, PyTorch -- there is no C++ port, since PyTorch is a Python library). Each one runs **headless
+`examples/cpp` and `examples/python` hold the same fourteen programs in both languages, plus four Python-only
+examples (15, 16, 17, 18, PyTorch -- there is no C++ port, since PyTorch is a Python library). Each one runs **headless
 by default**, prints a short table, and **checks its own results** (the exit status is non-zero if a check fails),
 so they double as integration tests. Add `--viewer` to watch a run in a browser, in real time (the batch examples
-08 and 09, and the derivative examples 12-17, have nothing to show).
+08 and 09, and the derivative examples 12-18, have nothing to show).
 
 Each row below links to a detailed walkthrough in [examples/](examples/): what the example demonstrates and why,
 the key API calls in the order the code makes them, what the printed output and checks mean, and a variant or two
@@ -29,6 +29,7 @@ worth trying.
 | 15 | \subpage ex15 "pytorch_se3" (Python only) | n/a | `articulus.torch`: fit two unknown SE(3) poses by Adam on the `log6` residual between their composition and a target pose, with ordinary `loss.backward()` -- the quaternion storage never carries a gradient (see docs/python.md, "Differentiable SE(3) poses (PyTorch)", and the guide's SE(3)-derivative sections). Part 2 differentiates `aba`/`rnea` themselves through an `at.Configuration` with one joint of each manifold kind (SE3 base, SO3 ball, SE2 planar) plus a revolute hinge. Checked with `torch.autograd.gradcheck` throughout, and against the target's own point action. |
 | 16 | \subpage ex16 "pytorch_policy_training" (Python only) | panda | A small MLP policy learns a torque correction on top of `g(q) - K_d v`, applied through `aba` and a semi-implicit Euler step for a short rollout; `loss.backward()` reaches every `aba`/`rnea` call in the unrolled graph and trains the policy's weights with `torch.optim.Adam` toward a position target, checked against a finite difference of the rollout loss and against held-out starting states. |
 | 17 | \subpage ex17 "pytorch_cuda_dynamics" (Python only) | panda, a floating base | `at.aba`/`at.rnea` on CUDA tensors instead of CPU ones: identical call signature, entirely device-resident (no host round trip), enqueued on PyTorch's own current CUDA stream. Part 2 covers `at.Configuration` on CUDA for a floating-base model: a CPU-built manifold block with CUDA `v`/`tau` (the one place this layer still pays a bounded, `q`-sized host round trip), and an all-CUDA `Configuration` (every block CUDA-built, e.g. `at.SE3.exp(xi.cuda())`), which gets the same zero-copy treatment as a plain CUDA tensor. Checked against the CPU path, `torch.autograd.gradcheck`ed on CUDA tensors, and timed per robot against the CPU path at a large batch size. Needs a CUDA build and device for both articulus and PyTorch (reports and exits successfully without one, like example 09). |
+| 18 | \subpage ex18 "pytorch_randomized_reaching" (Python only) | panda, go2 | Backpropagation through time on robots that each have their own masses, gravity, armature, damping and friction, with a loss on an end effector through `at.frame_placement` and `at.frame_velocity`; also resets of some robots, values shared through the model, forward mode from the analytical JVPs, and a foot pose and the center of mass through `at.Configuration`. |
 
 The examples are line-for-line ports, and every quantity that comes from a shared C++ binding with the same
 seed (for example $q$ from `random_configuration`) agrees between the languages bit for bit, which makes those
@@ -64,6 +65,7 @@ python 14_cotangents_vjp.py
 python 15_pytorch_se3.py --steps 1000       # needs PyTorch: pip install torch
 python 16_pytorch_policy_training.py --epochs 300   # needs PyTorch: pip install torch
 python 17_pytorch_cuda_dynamics.py --robots 65536   # needs PyTorch + a CUDA build/device
+python 18_pytorch_randomized_reaching.py --device cpu   # needs PyTorch
 ```
 
 With `-DARTICULUS_BUILD_TESTS=ON` every C++ example is also a CTest test (`articulus_example_*`); the Python ones

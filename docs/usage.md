@@ -885,6 +885,21 @@ center-of-mass algorithm then uses each robot's own values. Link placements, joi
 stay the same for all robots. Uploads compute derived values on the host, so use them for resets
 rather than every step; [benchmarks.md](benchmarks.md#per-robot-parameters) has the costs.
 
+### Frame kinematics and their derivatives
+
+`frame_kinematics` computes the world poses, local velocities and local accelerations of a list of frames in one pass,
+and `frame_kinematics_jvp` and `frame_kinematics_vjp` their closed-form tangents and cotangents, without assembling a
+Jacobian. `center_of_mass_vjp` is `J_com(q)^T c`; its JVP is the center-of-mass velocity at `v = dq`.
+
+```cpp
+const int frames[] = { left_foot, right_foot };
+articulus::frame_kinematics_vjp(model, workspace, vjp, q, v, a, frames, 2,
+    pose_bar, velocity_bar, acceleration_bar, q_bar, v_bar, a_bar);   // any bar may be nullptr
+```
+
+A pose's tangent and cotangent live on the frame's local twist, angular first. `simd::` takes every array per robot,
+`simd::robot_major::` reads and writes `(batch, dims)` arrays, and `cuda::` takes device arrays.
+
 ## Armature, damping and friction
 
 These are off by default. A model can apply them to its joints, per velocity coordinate:

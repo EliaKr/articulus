@@ -648,6 +648,88 @@ namespace articulus_py
                 "model"_a, "q"_a, "x"_a, nb::kw_only(), "workspace"_a = none, "out"_a = none,
                 "M(q)^-1 @ x directly, without assembling the inverse mass matrix.");
             m.def(
+                "frame_kinematics",
+                [](Handle& h, const In1<T>& q, const std::vector<int>& frames,
+                    const std::optional<In1<T>>& v, const std::optional<In1<T>>& a, W* workspace) {
+                    require(!a || v, "frame_kinematics needs v when a is given");
+                    const std::size_t count = frames.size();
+                    Owned<T> pose(count * 12), velocity(count * 6), acceleration(count * 6);
+                    articulus::frame_kinematics(h.model, pick_workspace(h, workspace), q.data(),
+                        v ? v->data() : nullptr, a ? a->data() : nullptr, frames.data(),
+                        static_cast<int>(count), pose.data(), v ? velocity.data() : nullptr,
+                        a ? acceleration.data() : nullptr);
+                    return nb::make_tuple(make_matrix(pose, count, 12, false),
+                        v ? make_matrix(velocity, count, 6, false) : nb::none(),
+                        a ? make_matrix(acceleration, count, 6, false) : nb::none());
+                },
+                "model"_a, "q"_a, "frames"_a, "v"_a = none, "a"_a = none, nb::kw_only(),
+                "workspace"_a = none,
+                "World poses and local velocities and accelerations of some frames: (pose, "
+                "velocity, acceleration). pose is (frames, 12), the rotation row-major and then "
+                "the translation; the others are (frames, 6), angular first, or None without v "
+                "or a. Accelerations exclude gravity.");
+            m.def(
+                "frame_kinematics_jvp",
+                [](Handle& h, const In1<T>& q, const std::vector<int>& frames, const In1<T>& dq,
+                    const std::optional<In1<T>>& v, const std::optional<In1<T>>& dv,
+                    const std::optional<In1<T>>& a, const std::optional<In1<T>>& da, W* workspace) {
+                    require(!dv || v, "frame_kinematics_jvp needs v when dv is given");
+                    require(!a || (v && dv), "frame_kinematics_jvp needs v and dv when a is given");
+                    const std::size_t count = frames.size();
+                    Owned<T> pose(count * 6), velocity(count * 6), acceleration(count * 6);
+                    articulus::frame_kinematics_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), v ? v->data() : nullptr,
+                        a ? a->data() : nullptr, dq.data(), dv ? dv->data() : nullptr,
+                        da ? da->data() : nullptr, frames.data(), static_cast<int>(count),
+                        pose.data(), dv ? velocity.data() : nullptr,
+                        a ? acceleration.data() : nullptr);
+                    return nb::make_tuple(make_matrix(pose, count, 6, false),
+                        dv ? make_matrix(velocity, count, 6, false) : nb::none(),
+                        a ? make_matrix(acceleration, count, 6, false) : nb::none());
+                },
+                "model"_a, "q"_a, "frames"_a, "dq"_a, "v"_a = none, "dv"_a = none, "a"_a = none,
+                "da"_a = none, nb::kw_only(), "workspace"_a = none,
+                "Analytical tangents of frame_kinematics: (pose_tangent, velocity_tangent, "
+                "acceleration_tangent), each (frames, 6) or None. A pose's tangent is the frame's "
+                "local twist.");
+            m.def(
+                "frame_kinematics_vjp",
+                [](Handle& h, const In1<T>& q, const std::vector<int>& frames,
+                    const std::optional<In2<T>>& pose_bar,
+                    const std::optional<In2<T>>& velocity_bar,
+                    const std::optional<In2<T>>& acceleration_bar, const std::optional<In1<T>>& v,
+                    const std::optional<In1<T>>& a, W* workspace) {
+                    require(!velocity_bar || v, "frame_kinematics_vjp needs v with velocity_bar");
+                    require(!acceleration_bar || (v && a),
+                        "frame_kinematics_vjp needs v and a with acceleration_bar");
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    auto v_bar = vector_output<T>(nb::none(), nv(h));
+                    auto a_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::frame_kinematics_vjp(h.model, pick_workspace(h, workspace),
+                        pick_vjp(h, workspace), q.data(), v ? v->data() : nullptr,
+                        a ? a->data() : nullptr, frames.data(), static_cast<int>(frames.size()),
+                        pose_bar ? pose_bar->data() : nullptr,
+                        velocity_bar ? velocity_bar->data() : nullptr,
+                        acceleration_bar ? acceleration_bar->data() : nullptr, q_bar.data,
+                        v_bar.data, a_bar.data);
+                    return nb::make_tuple(q_bar.object, v_bar.object, a_bar.object);
+                },
+                "model"_a, "q"_a, "frames"_a, "pose_bar"_a = none, "velocity_bar"_a = none,
+                "acceleration_bar"_a = none, "v"_a = none, "a"_a = none, nb::kw_only(),
+                "workspace"_a = none,
+                "Analytical cotangents of frame_kinematics, each given bar (frames, 6): (q_bar, "
+                "v_bar, a_bar).");
+            m.def(
+                "center_of_mass_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& com_bar, W* workspace) {
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::center_of_mass_vjp(h.model, pick_workspace(h, workspace), q.data(),
+                        com_bar.data(), q_bar.data);
+                    return q_bar.object;
+                },
+                "model"_a, "q"_a, "com_bar"_a, nb::kw_only(), "workspace"_a = none,
+                "J_com(q)^T com_bar, without assembling the Jacobian.");
+            m.def(
                 "rnea_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
                     const In1<T>& tau_bar, const std::optional<In2<T>>& external_forces,

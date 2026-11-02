@@ -147,6 +147,19 @@ translates the motion to the world origin, which adds the lever-arm term
 ${}^{W}\!\mathbf{t}_T\times{}^{W}\!\boldsymbol{\omega}_T$ to the linear block.
 
 
+\subsubsection{Tangents and cotangents of frames}
+\label{sec:frame-kinematics-derivatives}
+
+A pose's tangent is the frame's local twist. It follows the velocity recursion with $\dot q=dq$ and no dependence on
+$q$, $t_i={}^{i}\!X_{p(i)}t_{p(i)}+S_i\,dq_i$, so its JVP is $J(q)\,dq$ without assembling $J$. The adjoint is one
+reduction from the frames to the root, $\bar q_i\mathrel{+}=S_i\transpose w_i$ and
+$w_{p(i)}\mathrel{+}={}^{i}\!X_{p(i)}\transpose w_i$. Velocities and accelerations reuse RNEA's JVP forward passes and
+VJP reverse passes, seeded at the frames instead of from the force recursion, so one reverse pass serves any number of
+frames and all three quantities (\code{core/frame\_kinematics.hpp}). The cotangent of the center of mass,
+$\bar q=J_{\mathrm{com}}\transpose c$, is the torque of a uniform root acceleration $c/m$ acting on each body's mass
+through its own Jacobian.
+
+
 \subsubsection{Cache-aware API}
 
 The separation into passes is mathematically important because it exposes

@@ -16,6 +16,7 @@
 #include <articulus/algorithm/center_of_mass.hpp>
 #include <articulus/algorithm/configuration.hpp>
 #include <articulus/algorithm/crba.hpp>
+#include <articulus/algorithm/frame_kinematics.hpp>
 #include <articulus/algorithm/jacobian.hpp>
 #include <articulus/algorithm/jacobian_time_derivative.hpp>
 #include <articulus/algorithm/kinematics.hpp>

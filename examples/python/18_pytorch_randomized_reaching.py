@@ -1,0 +1,189 @@
+"""Backpropagation through time with domain randomization: a batch of Pandas, each with its own
+masses, gravity, armature, damping and friction, learns open-loop torques that bring the end
+effector to a target at rest. Everything differentiable here is analytical: `at.aba`, `at.rnea`,
+`at.frame_placement` and `at.frame_velocity` run closed-form VJPs, not a trace of the computation.
+
+It then shows the rest of what `articulus.torch` offers for this kind of training: the same values
+for all robots, set on the model; a reset of some robots; forward-mode tangents from the analytical
+JVPs; and a floating-base robot's foot pose and center of mass through `at.Configuration`. Runs on
+the GPU when there is one and `--device` allows it. Python-only and optional, like example 15."""
+import gc
+import sys
+
+import numpy as np
+
+from common import Report, default_frame, load_robot, parse_args
+
+try:
+    import torch
+    import torch.autograd.forward_ad as fwad
+except ImportError:
+    print("PyTorch is not installed (pip install torch): skipping this example.")
+    sys.exit(0)
+
+import articulus as arti
+import articulus.torch as at
+
+
+def nominal_inertias(model):
+    bodies = range(model.num_bodies)
+    return (np.array([model.inertia(body).mass for body in bodies]),
+            np.array([model.inertia(body).com for body in bodies]),
+            np.array([model.inertia(body).inertia_com for body in bodies]))
+
+
+def randomize(workspace, model, count, rng, robots=None):
+    """Upload new parameters for `robots`, or for all of them. Arrays have the batch first."""
+    mass, com, inertia_com = nominal_inertias(model)
+    scale = rng.uniform(0.8, 1.2, (count, model.num_bodies))
+    at.upload_inertias(workspace, scale * mass, np.broadcast_to(com, (count, *com.shape)),
+                       scale[..., None, None] * inertia_com, robots=robots)
+    at.upload_gravity(workspace, np.column_stack(
+        [rng.uniform(-0.3, 0.3, count), rng.uniform(-0.3, 0.3, count), rng.uniform(-10.2, -9.4, count)]),
+        robots=robots)
+    at.upload_armature(workspace, rng.uniform(0.01, 0.1, (count, model.nv)), robots=robots)
+    at.upload_damping(workspace, rng.uniform(0.5, 2.0, (count, model.nv)), robots=robots)
+    at.upload_friction(workspace, rng.uniform(0.05, 0.2, (count, model.nv)),
+                       np.full((count, model.nv), 0.2), robots=robots)
+
+
+def rollout(model, workspace, frame, torques, q0, target, dt):
+    """Semi-implicit Euler under gravity compensation plus the learned torques, and a loss on the
+    final position and velocity of the frame."""
+    q, v = q0, torch.zeros_like(q0)
+    zero = torch.zeros_like(q0)
+    for step_torque in torques:
+        gravity = at.rnea(model, q, zero, zero, workspace=workspace)
+        v = v + dt * at.aba(model, q, v, gravity + step_torque, workspace=workspace)
+        q = q + dt * v
+    _, position = at.frame_placement(model, q, frame, workspace=workspace)
+    twist = at.frame_velocity(model, q, v, frame, reference="local_world_aligned",
+                              workspace=workspace)
+    distance = ((position - target) ** 2).sum(dim=-1)
+    return distance.mean() + 0.01 * (twist ** 2).sum(dim=-1).mean(), distance
+
+
+def main():
+    args = parse_args("Backpropagate through time on a batch of randomized robots.",
+                      robots=("panda",),
+                      options=[("seed", int, 3, "random seed"),
+                               ("batch", int, 64, "robots, each with its own parameters"),
+                               ("rollout-steps", int, 25, "dynamics steps per rollout"),
+                               ("dt", float, 0.01, "integration time step [s]"),
+                               ("epochs", int, 120, "Adam epochs"),
+                               ("lr", float, 1.0, "Adam learning rate on the torques [N m]"),
+                               ("device", str, "auto", "cpu, cuda, or auto")])
+    report = Report()
+    rng = np.random.default_rng(args.seed)
+    torch.manual_seed(args.seed)
+    device = args.device
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() and arti.cuda is not None and arti.cuda.is_available() else "cpu"
+    device = torch.device("cuda:0" if device == "cuda" else device)
+
+    model = load_robot(args.robot, False).model
+    nv, count = model.nv, args.batch
+    frame = model.frame_index(default_frame(args.robot))
+    print(f"{args.robot}: nv={nv}, {count} robots, {args.rollout_steps} steps, on {device}")
+
+    # ---- a workspace of its own, with parameters for every robot --------------------------------
+    workspace = at.make_workspace(model, count, device=device)
+    randomize(workspace, model, count, rng)
+    print(f"per-robot parameters hold {workspace.parameter_override_bytes / 1024:.0f} KiB")
+    if device.type == "cpu":
+        report.check(workspace.uses_external_team or at._find_openmp_parallel(torch)[0] is None,
+                     "the work runs on PyTorch's own threads, when PyTorch uses OpenMP")
+
+    q0 = torch.tensor(0.5 * (model.lower_q_limits + model.upper_q_limits), dtype=torch.float64,
+                      device=device).expand(count, nv).clone()
+    q0 += torch.tensor(rng.uniform(-0.1, 0.1, (count, nv)), dtype=torch.float64, device=device)
+    with torch.no_grad():
+        _, start = at.frame_placement(model, q0, frame, workspace=workspace)
+    target = start + torch.tensor([0.05, -0.05, 0.05], dtype=torch.float64, device=device)
+
+    # ---- the analytical gradient of the whole rollout, against a finite difference --------------
+    torques = torch.tensor(rng.uniform(-2, 2, (args.rollout_steps, count, nv)), dtype=torch.float64,
+                           device=device, requires_grad=True)
+    loss, _ = rollout(model, workspace, frame, torques, q0, target, args.dt)
+    loss.backward()
+    direction = torch.tensor(rng.uniform(-1, 1, torques.shape), dtype=torch.float64, device=device)
+    step = 1e-6
+    with torch.no_grad():
+        plus, _ = rollout(model, workspace, frame, torques + step * direction, q0, target, args.dt)
+        minus, _ = rollout(model, workspace, frame, torques - step * direction, q0, target, args.dt)
+    difference = float((plus - minus) / (2 * step))
+    analytical = float((torques.grad * direction).sum())
+    report.check(abs(difference) > 1e-6, f"the rollout's directional derivative is not trivial: {difference:.4g}")
+    report.small(abs(analytical - difference) / abs(difference), 1e-5,
+                 "the rollout's gradient matches a finite difference, relatively")
+
+    # ---- backpropagation through time -----------------------------------------------------------
+    torques = torch.zeros(args.rollout_steps, count, nv, dtype=torch.float64, device=device,
+                          requires_grad=True)
+    optimizer = torch.optim.Adam([torques], lr=args.lr)
+    losses = []
+    for _ in range(args.epochs):
+        optimizer.zero_grad()
+        loss, distance = rollout(model, workspace, frame, torques, q0, target, args.dt)
+        loss.backward()
+        optimizer.step()
+        losses.append(loss.item())
+    final = distance.detach().sqrt().max().item()
+    print(f"loss {losses[0]:.5g} -> {losses[-1]:.5g}; farthest robot ends {100 * final:.2f} cm away")
+    report.check(losses[-1] < 0.05 * losses[0], "training reduces the loss by over 20 times")
+
+    # ---- a reset of some robots: run backward first, since a graph needs its own parameters -----
+    stale, _ = rollout(model, workspace, frame, torques[:1], q0, target, args.dt)
+    finished = [0, count // 2]
+    randomize(workspace, model, len(finished), rng, robots=finished)
+    try:
+        stale.backward()
+        report.check(False, "backward after an upload raises an error")
+    except RuntimeError as error:
+        report.check("parameters changed" in str(error), "backward after an upload raises an error")
+
+    # ---- the same values for all robots belong on the model: no per-robot memory, no workspace --
+    shared = model.with_armature(np.full(nv, 0.05)).with_damping(np.full(nv, 1.0)).with_friction(np.full(nv, 0.1), 0.2)
+    q = q0.detach().clone().requires_grad_(True)
+    v = torch.zeros(count, nv, dtype=torch.float64, device=device, requires_grad=True)
+    tau = torch.ones(count, nv, dtype=torch.float64, device=device)
+    acceleration = at.aba(shared, q, v, tau)
+    inverse = at.rnea(shared, q, v, acceleration.detach())
+    report.small(float((inverse - tau).abs().max()), 1e-9, "RNEA inverts ABA with the model's values")
+
+    # ---- forward mode: tangents from the analytical JVP, equal to the VJP's adjoint -------------
+    dq = torch.tensor(rng.uniform(-1, 1, (count, nv)), dtype=torch.float64, device=device)
+    with fwad.dual_level():
+        _, tangent = fwad.unpack_dual(at.aba(shared, fwad.make_dual(q.detach(), dq), v.detach(), tau))
+    weight = torch.tensor(rng.uniform(-1, 1, (count, nv)), dtype=torch.float64, device=device)
+    q.grad = None
+    (at.aba(shared, q, v.detach(), tau) * weight).sum().backward()
+    report.small(abs(float((q.grad * dq).sum() - (tangent * weight).sum())), 1e-8,
+                 "the JVP and the VJP of ABA agree")
+
+    # ---- a floating base: foot poses and the center of mass through at.Configuration ------------
+    go2 = load_robot("go2", True).model
+    foot = go2.frame_index(default_frame("go2"))
+    xi = torch.tensor(rng.uniform(-0.2, 0.2, (count, 6)), dtype=torch.float64, requires_grad=True)
+    joints = torch.tensor(rng.uniform(-0.3, 0.3, (count, go2.nv - 6)), dtype=torch.float64,
+                          requires_grad=True)
+    configuration = at.Configuration(go2)
+    configuration[1] = at.SE3.exp(xi)
+    for index, body in enumerate(range(2, go2.num_bodies)):
+        configuration[body] = joints[:, index:index + 1]
+    pose = at.frame_pose(go2, configuration, foot)
+    target_pose = at.SE3.exp(torch.zeros(count, 6, dtype=torch.float64))
+    residual = at.log6(pose, target_pose)
+    com = at.center_of_mass(go2, configuration)
+    objective = (residual ** 2).sum() + (com[:, 2] ** 2).sum()
+    objective.backward()
+    report.check(float(xi.grad.abs().max()) > 0 and float(joints.grad.abs().max()) > 0,
+                 "a foot's pose and the center of mass differentiate through at.Configuration")
+
+    return report.finish()
+
+
+# See example 16 for why everything lives inside main().
+status = main()
+gc.collect()
+sys.exit(status)

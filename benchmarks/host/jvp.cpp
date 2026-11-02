@@ -11,6 +11,8 @@
 #include "families.hpp"
 #include "matvec.hpp"
 #include "products.hpp"
+#include <articulus/algorithm/frame_kinematics.hpp>
+#include <articulus/algorithm/simd/frame_kinematics.hpp>
 
 #include "../support/models.hpp"
 #include "../support/pinocchio.hpp"
@@ -279,14 +281,62 @@ namespace articulus::benchmarks
         }
 #endif
 
+        // The tangents of a frame's pose, velocity and acceleration together.
+        template <class T>
+        void frame_rows(
+            const Options& options, const Model<T>& model, const BatchState<T>& state, int frame)
+        {
+            constexpr int Width = articulus::simd::native_width_v<T>;
+            const std::size_t n = static_cast<std::size_t>(model.nv());
+            const int nv = model.nv();
+            const int robots = options.robots;
+            const std::vector<T> dq = make_direction<T>(direction_dq, nv, robots),
+                                 dv = make_direction<T>(direction_dv, nv, robots),
+                                 da = make_direction<T>(direction_da, nv, robots);
+            const auto first = [&](const std::vector<T>& values) {
+                std::vector<T> one(n);
+                for (std::size_t i = 0; i < n; ++i) {
+                    one[i] = values[i * robots];
+                }
+                return one;
+            };
+            const std::vector<T> one_dq = first(dq), one_dv = first(dv), one_da = first(da);
+            const RobotInputs<T> in = first_robot(model, state);
+            Workspace<T> workspace(model);
+            JvpWorkspace<T> jvp(model);
+            std::vector<T> pose(6), velocity(6), acceleration(6);
+            const auto compute = [&] {
+                articulus::frame_kinematics_jvp(model, workspace, jvp, in.q.data(), in.v.data(),
+                    in.a.data(), one_dq.data(), one_dv.data(), one_da.data(), &frame, 1,
+                    pose.data(), velocity.data(), acceleration.data());
+            };
+            host_rows(options, "CPU", 1, "Frame-jvp", compute, compute,
+                [&] { return checksum_entries(pose.data(), std::size_t { 6 }, 1); });
+
+            articulus::simd::Workspace<T, Width> batch(model, robots, options.threads);
+            apply_parameter_mode(options, model, robots, batch);
+            const std::size_t entries = static_cast<std::size_t>(6) * robots;
+            std::vector<T> batch_pose(entries), batch_velocity(entries),
+                batch_acceleration(entries);
+            const auto compute_batch = [&] {
+                articulus::simd::frame_kinematics_jvp(model, batch, state.q.data(), state.v.data(),
+                    state.a.data(), dq.data(), dv.data(), da.data(), &frame, 1, batch_pose.data(),
+                    batch_velocity.data(), batch_acceleration.data());
+            };
+            host_rows(options, "SIMD", robots, "Frame-jvp", compute_batch, compute_batch,
+                [&] { return checksum_entries(batch_pose.data(), std::size_t { 6 }, robots); });
+        }
+
         template <class T>
         void run_model(const Options& options, const ModelSpec& spec,
-            const Model<double>& model_double, std::string_view pose)
+            const Model<double>& model_double, const KinematicsTargets& targets,
+            std::string_view pose)
         {
             const Model<T> model = model_double.template cast<T>();
             const BatchState<T> state = make_state(model, options.robots, pose);
             cpu_rows(options, model, state);
             simd_rows(options, model, state);
+            frame_rows(options, model, state, targets.frame);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
             if constexpr (std::is_same_v<T, double>) {
                 if (want_pinocchio_rows<T>(options)) {
@@ -305,8 +355,9 @@ namespace articulus::benchmarks
         for_each_precision(options, [&](auto tag) {
             using T = typename decltype(tag)::type;
             for_each_model_pose(options,
-                [&](const ModelSpec& spec, const Model<double>& model, const KinematicsTargets&,
-                    std::string_view pose) { run_model<T>(options, spec, model, pose); });
+                [&](const ModelSpec& spec, const Model<double>& model,
+                    const KinematicsTargets& targets,
+                    std::string_view pose) { run_model<T>(options, spec, model, targets, pose); });
         });
     }
 
