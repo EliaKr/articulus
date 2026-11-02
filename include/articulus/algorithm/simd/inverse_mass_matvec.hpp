@@ -33,68 +33,57 @@ namespace articulus::simd
     namespace detail
     {
 
-        template <bool HasMimic, class T, int Width>
+        template <bool HasMimic, ArrayLayout Layout, class T, int Width>
         void inverse_mass_matvec_pass(
             const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x, T* z)
         {
             auto& jvp_storage = workspace.jvp_storage();
             auto& storage = workspace.minv_storage();
-
-            // The residual that aba_jvp's solve would eliminate, dtau - g, is exactly x
-            // here (dq = dv = 0 makes g identically zero): copy it into z once, up
-            // front over the whole batch, and alias dtau_output/ddq_output to the same
-            // buffer inside each lane's job below (every later write only follows reads
-            // already done with it, the same "answer buffer doubles as scratch" trick
-            // the scalar backend uses).
-            const std::size_t count = static_cast<std::size_t>(workspace.batch_size()) * model.nv();
-            std::copy(x, x + count, z);
-
-            if constexpr (HasMimic) {
-                auto& clusters = workspace.mimic_storage();
-                for_each_dynamics_pack<HasMimic>(
-                    model, workspace, q, [&](int packed_robot, int worker) {
-                        DynamicsPassContext<T, Width, true> context { model, workspace, nullptr,
-                            nullptr, packed_robot, nullptr, nullptr, nullptr, nullptr };
-                        context.slot = worker;
-                        context.storage = &storage;
-                        context.mimic_storage = &clusters;
-                        articulus::detail::algorithm_core::initialize_aba_position_only(context);
+            const int nv = model.nv();
+            auto* clusters = HasMimic ? &workspace.mimic_storage() : nullptr;
+            for_each_block_pack<HasMimic, Layout>(model, workspace, q,
+                [&](int packed_robot, int worker, PackBlock<T, Width, Layout>& block) {
+                    // The residual that aba_jvp's solve would eliminate, dtau - g, is exactly x
+                    // here (dq = dv = 0 makes g identically zero), so the pack's z starts as x and
+                    // dtau_output/ddq_output alias it: every later write only follows reads
+                    // already done with it, the same "answer buffer doubles as scratch" trick the
+                    // scalar backend uses.
+                    T* pack_z = const_cast<T*>(block.input(x, nv));
+                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, nullptr,
+                        nullptr, packed_robot, nullptr, nullptr, nullptr, nullptr };
+                    context.slot = worker;
+                    block.attach(context);
+                    if constexpr (HasMimic) {
+                        context.mimic_storage = clusters;
+                    }
+                    context.storage = &storage;
+                    articulus::detail::algorithm_core::initialize_aba_position_only(context);
+                    if constexpr (HasMimic) {
                         articulus::detail::algorithm_core::initialize_mimic_clusters(context);
                         articulus::detail::algorithm_core::backward_aba_clustered<false>(context);
+                    } else {
+                        articulus::detail::algorithm_core::backward_aba_position_only(context);
+                    }
 
-                        context.jvp_storage = &jvp_storage;
-                        context.dtau_output = z;
-                        context.ddq_output = z;
-                        for (int body = 0; body < context.body_count(); ++body) {
-                            context.tangent_force(body) = SpatialForce<Pack<T, Width>> { };
-                        }
+                    context.jvp_storage = &jvp_storage;
+                    context.dtau_output = pack_z;
+                    context.ddq_output = pack_z;
+                    for (int body = 0; body < context.body_count(); ++body) {
+                        context.tangent_force(body) = SpatialForce<Pack<T, Width>> { };
+                    }
+                    if constexpr (HasMimic) {
                         articulus::detail::algorithm_core::solve_mass_clustered_from_aba_factors(
                             context);
-                        context.poison(z);
-                    });
-            } else {
-                for_each_dynamics_pack<HasMimic>(
-                    model, workspace, q, [&](int packed_robot, int worker) {
-                        DynamicsPassContext<T, Width> context { model, workspace, nullptr, nullptr,
-                            packed_robot, nullptr, nullptr, nullptr, nullptr };
-                        context.slot = worker;
-                        context.storage = &storage;
-                        articulus::detail::algorithm_core::initialize_aba_position_only(context);
-                        articulus::detail::algorithm_core::backward_aba_position_only(context);
-
-                        context.jvp_storage = &jvp_storage;
-                        context.dtau_output = z;
-                        context.ddq_output = z;
-                        for (int body = 0; body < context.body_count(); ++body) {
-                            context.tangent_force(body) = SpatialForce<Pack<T, Width>> { };
-                        }
+                    } else {
                         articulus::detail::algorithm_core::solve_mass_from_aba_factors(context);
-                        context.poison(z);
-                    });
-            }
+                    }
+                    context.poison(pack_z);
+                    block.store(pack_z, z, nv);
+                });
         }
 
-        template <bool Validate, class T, int Width>
+        template <bool Validate, ArrayLayout Layout = ArrayLayout::coordinate_major, class T,
+            int Width>
         void inverse_mass_matvec_impl(
             const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x, T* z)
         {
@@ -111,9 +100,9 @@ namespace articulus::simd
 #endif
             workspace.invalidate_body_state();
             if (model.num_mimic_joints() > 0) {
-                inverse_mass_matvec_pass<true>(model, workspace, q, x, z);
+                inverse_mass_matvec_pass<true, Layout>(model, workspace, q, x, z);
             } else {
-                inverse_mass_matvec_pass<false>(model, workspace, q, x, z);
+                inverse_mass_matvec_pass<false, Layout>(model, workspace, q, x, z);
             }
         }
 
@@ -139,5 +128,21 @@ namespace articulus::simd
     {
         detail::inverse_mass_matvec_impl<true>(model, workspace, q, x, z);
     }
+
+    // `simd::robot_major` runs the same algorithm on robot-major arrays,
+    // `q[robot * nq + coordinate]` and `v[robot * nv + coordinate]`, inputs and outputs alike,
+    // without external forces.
+    namespace robot_major
+    {
+
+        template <class T, int Width>
+        void inverse_mass_matvec(
+            const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* x, T* z)
+        {
+            simd::detail::inverse_mass_matvec_impl<true, ArrayLayout::robot_major>(
+                model, workspace, q, x, z);
+        }
+
+    } // namespace robot_major
 
 } // namespace articulus::simd

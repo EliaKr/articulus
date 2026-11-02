@@ -160,6 +160,6 @@ occupied that memory -- caught, on both backends, by the same dense-oracle and a
 checks above showing a wrong answer with no crash, traced to the aliasing by inspecting which
 buffer was written last. The fix is a real, never-aliased scratch buffer for the discard sink on
 every backend (the scalar backend's \code{VjpWorkspace::discard\_a\_bar}, the SIMD backend's
-\code{VjpStorage::discard}, the CUDA backend's \code{Batch::vjp\_discard\_device}) -- one extra
+pack block (Section~\ref{sec:simd-pack-blocks}), the CUDA backend's \code{Batch::vjp\_discard\_device}) -- one extra
 $n_v$-length buffer is cheaper than re-deriving which aliasing pattern the JVP code's own
 sequencing happened to make safe.

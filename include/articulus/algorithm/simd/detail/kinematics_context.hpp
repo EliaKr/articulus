@@ -18,6 +18,8 @@ namespace articulus::simd::detail
         const T* q;
         int packed_robot;
         int slot { 0 };
+        int io_batch_size { workspace.batch_size() };
+        int io_base { packed_robot * Width };
 
         int body_count() const { return model.num_bodies(); }
         int frame_count() const { return model.num_frames(); }
@@ -27,8 +29,8 @@ namespace articulus::simd::detail
         ARTICULUS_FORCEINLINE SpatialTransform<Pack<T, Width>> compose_joint_transform(
             int body) const
         {
-            const int batch_size = workspace.batch_size();
-            const int base = packed_robot * Width;
+            const int batch_size = io_batch_size;
+            const int base = io_base;
             const int qi = model.q_index()[body];
             const auto& xtree = workspace.Xtree_transform_data()[body];
             if constexpr (HasMimic) {

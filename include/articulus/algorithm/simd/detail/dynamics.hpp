@@ -28,6 +28,23 @@ namespace articulus::simd::detail
         });
     }
 
+    // for_each_dynamics_pack on a PackBlock of the worker: the job reads and writes the pack
+    // through it, whichever layout the caller's arrays have.
+    template <bool HasMimic, ArrayLayout Layout, class T, int Width, class Job>
+    void for_each_block_pack(
+        const Model<T>& model, Workspace<T, Width>& workspace, const T* q, Job&& job)
+    {
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+            PackBlock<T, Width, Layout> block { workspace.pack_block(worker), packed_robot * Width,
+                workspace.batch_size() };
+            KinematicsContext<T, Width, HasMimic, true> context { model, workspace,
+                block.input(q, model.nq()), packed_robot, worker };
+            block.attach(context);
+            articulus::detail::algorithm_core::compute_transforms(context);
+            job(packed_robot, worker, block);
+        });
+    }
+
     template <class T, int Width, class Joint>
     SpatialMotion<Pack<T, Width>> packed_joint_motion(
         const Joint& joint, const Pack<T, Width>* velocity)

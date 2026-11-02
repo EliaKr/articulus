@@ -581,7 +581,7 @@ and returns NumPy arrays. The core bindings deliberately do not validate array s
 pairing on every call; callers must satisfy the same preconditions as C++ callers so the fast path stays fast. The
 viewer binding is separate and may validate its scene/update inputs at its API boundary. The Python `Model` is the C++ model plus lazily created default workspaces that are
 dropped when the model changes; batch functions use the SIMD workspace's own coordinate-major layout (the batch is the last numpy
-axis), reading inputs in place and returning views of the output buffers. Every algorithm exposed in C++ should get a Python binding and a pytest check (an identity or a finite
+axis), reading inputs in place and returning views of the output buffers. `articulus.torch` takes `(batch, dims)` tensors instead: on the CPU it reads them in place through `simd::robot_major`, and on CUDA it transposes them on the device. Every algorithm exposed in C++ should get a Python binding and a pytest check (an identity or a finite
 difference) in the same change; see `docs/python.md`. The CUDA extension (`articulus._cuda`) is separate so that a
 base install never needs CUDA; it shares the `Model` type with `_core` through nanobind's type registry and links a
 copy of the CUDA backend compiled with runtime validation (the production backend does not validate). Types that

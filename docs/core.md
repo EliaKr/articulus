@@ -705,6 +705,14 @@ per worker thread. A pack's scratch is then still in cache when it is read back,
 memory, and the thread pool wakes once per call. The kinematics queries keep their per-robot state,
 and dynamics leaves none to query: it invalidates the workspace's body state, as it always has.
 
+Those jobs also keep the pack's input and output coordinates in a small block per worker
+(`detail::PackBlock`), and the recursion reads and updates that block. Neighbouring packs share cache
+lines in the caller's coordinate-major arrays and other workers may be running them, and the reverse
+passes update their outputs many times, so only the finished outputs reach the caller's arrays. The same
+block makes the layout of those arrays a detail of loading and storing a pack: `simd::robot_major` runs
+RNEA, ABA, the mass-matrix products and their JVPs and VJPs on robot-major arrays
+(`q[robot * nq + coordinate]`) with no whole-array copy. External forces keep their own layout.
+
 Uploads compute the derived values on the host, so they belong in resets rather than every step. They
 are always validated, and an inertia must be symmetric, since only its upper triangle is kept. `articulus::total_mass(model)` still reports the model's own value; the
 center-of-mass algorithms use each robot's masses. See [benchmarks.md](benchmarks.md#per-robot-parameters)

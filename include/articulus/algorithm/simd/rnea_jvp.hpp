@@ -25,31 +25,42 @@ namespace articulus::simd
     namespace detail
     {
 
-        template <bool HasMimic, class T, int Width>
+        template <bool HasMimic, ArrayLayout Layout, class T, int Width>
         void rnea_jvp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, const T* a, const T* dq, const T* dv, const T* da, const T* external_forces,
             const T* external_force_tangents, T* tau, T* dtau)
         {
             auto& jvp_storage = workspace.jvp_storage();
-            for_each_dynamics_pack<HasMimic>(
-                model, workspace, q, [&](int packed_robot, int worker) {
-                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, v, a,
-                        packed_robot, external_forces, tau };
+            const int nv = model.nv();
+            for_each_block_pack<HasMimic, Layout>(model, workspace, q,
+                [&](int packed_robot, int worker, PackBlock<T, Width, Layout>& block) {
+                    const T* pack_v = block.input(v, nv);
+                    const T* pack_a = block.input(a, nv);
+                    const T* pack_dq = block.input(dq, nv);
+                    const T* pack_dv = block.input(dv, nv);
+                    const T* pack_da = block.input(da, nv);
+                    T* pack_tau = block.output(nv);
+                    T* pack_dtau = block.output(nv);
+                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, pack_v,
+                        pack_a, packed_robot, external_forces, pack_tau };
                     context.slot = worker;
-                    context.dq_input = dq;
-                    context.dv_input = dv;
-                    context.da_input = da;
+                    block.attach(context);
+                    context.dq_input = pack_dq;
+                    context.dv_input = pack_dv;
+                    context.da_input = pack_da;
                     context.external_force_tangents = external_force_tangents;
-                    context.dtau_output = dtau;
+                    context.dtau_output = pack_dtau;
                     context.jvp_storage = &jvp_storage;
                     articulus::detail::algorithm_core::rnea_jvp(
                         context, workspace.root_acceleration(packed_robot));
+                    block.store(pack_tau, tau, nv);
+                    block.store(pack_dtau, dtau, nv);
                 });
         }
 
     } // namespace detail
 
-    template <bool Validate, class T, int Width>
+    template <bool Validate, ArrayLayout Layout = ArrayLayout::coordinate_major, class T, int Width>
     void rnea_jvp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, const T* dq, const T* dv, const T* da, const T* external_forces,
         const T* external_force_tangents, T* tau, T* dtau)
@@ -74,11 +85,11 @@ namespace articulus::simd
 
         using P = Pack<T, Width>;
         if (model.num_mimic_joints() > 0) {
-            detail::rnea_jvp_pass<true>(model, workspace, q, v, a, dq, dv, da, external_forces,
-                external_force_tangents, tau, dtau);
+            detail::rnea_jvp_pass<true, Layout>(model, workspace, q, v, a, dq, dv, da,
+                external_forces, external_force_tangents, tau, dtau);
         } else {
-            detail::rnea_jvp_pass<false>(model, workspace, q, v, a, dq, dv, da, external_forces,
-                external_force_tangents, tau, dtau);
+            detail::rnea_jvp_pass<false, Layout>(model, workspace, q, v, a, dq, dv, da,
+                external_forces, external_force_tangents, tau, dtau);
         }
     }
 
@@ -127,5 +138,21 @@ namespace articulus::simd
         rnea_jvp(model, workspace, q, v, a, dq, dv, da, static_cast<const T*>(nullptr),
             static_cast<const T*>(nullptr), tau, dtau);
     }
+
+    // `simd::robot_major` runs the same algorithm on robot-major arrays,
+    // `q[robot * nq + coordinate]` and `v[robot * nv + coordinate]`, inputs and outputs alike,
+    // without external forces.
+    namespace robot_major
+    {
+
+        template <class T, int Width>
+        void rnea_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+            const T* a, const T* dq, const T* dv, const T* da, T* tau, T* dtau)
+        {
+            rnea_jvp_impl<true, ArrayLayout::robot_major>(model, workspace, q, v, a, dq, dv, da,
+                static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), tau, dtau);
+        }
+
+    } // namespace robot_major
 
 } // namespace articulus::simd

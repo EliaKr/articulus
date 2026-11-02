@@ -35,31 +35,39 @@ namespace articulus::simd
     namespace detail
     {
 
-        // Runs rnea_vjp (primal rnea() + its own reverse pass) twice in the
-        // same worker job, at (q, v=0, a=x) seeded with y_bar into
-        // (y, q_bar, discard, x_bar), then at (q, v=0, a=0) seeded with the
-        // same y_bar into (tau0, q_bar0, discard, discard); see
-        // articulus::mass_matvec_vjp for the identity. The caller combines
-        // y -= tau0 and q_bar -= q_bar0 afterwards (flat over the whole
-        // batch, outside the per-robot job below).
-        template <bool HasMimic, class T, int Width>
+        // Runs rnea_vjp (primal rnea() + its own reverse pass) twice in the same worker job, at
+        // (q, v=0, a=x) seeded with y_bar into (y, q_bar, discard, x_bar), then at (q, v=0, a=0)
+        // seeded with the same y_bar into (tau0, q_bar0, discard, discard), and combines
+        // y -= tau0 and q_bar -= q_bar0; see articulus::mass_matvec_vjp for the identity.
+        template <bool HasMimic, ArrayLayout Layout, class T, int Width>
         void mass_matvec_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-            const T* zero_v, const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar, T* tau0,
-            T* q_bar0, T* discard)
+            const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar)
         {
             auto& vjp_storage = workspace.vjp_storage();
+            const int nv = model.nv();
             const int bodies = model.num_bodies();
-            for_each_dynamics_pack<HasMimic>(
-                model, workspace, q, [&](int packed_robot, int worker) {
-                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, zero_v, x,
-                        packed_robot, nullptr, nullptr };
+            const std::size_t entries = static_cast<std::size_t>(nv) * Width;
+            for_each_block_pack<HasMimic, Layout>(model, workspace, q,
+                [&](int packed_robot, int worker, PackBlock<T, Width, Layout>& block) {
+                    const T* pack_x = block.input(x, nv);
+                    const T* pack_y_bar = block.input(y_bar, nv);
+                    const T* pack_zero = block.output(nv);
+                    T* pack_y = block.output(nv);
+                    T* pack_q_bar = block.output(nv);
+                    T* pack_x_bar = block.output(nv);
+                    T* pack_tau0 = block.output(nv);
+                    T* pack_q_bar0 = block.output(nv);
+                    T* pack_discard = block.output(nv);
+                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, pack_zero,
+                        pack_x, packed_robot, nullptr, nullptr };
                     context.slot = worker;
+                    block.attach(context);
                     context.vjp_storage = &vjp_storage;
-                    context.tau_bar_input = y_bar;
-                    context.tau_output = y;
-                    context.q_bar_output = q_bar;
-                    context.v_bar_output = discard;
-                    context.a_bar_output = x_bar;
+                    context.tau_bar_input = pack_y_bar;
+                    context.tau_output = pack_y;
+                    context.q_bar_output = pack_q_bar;
+                    context.v_bar_output = pack_discard;
+                    context.a_bar_output = pack_x_bar;
                     for (int body = 0; body < bodies; ++body) {
                         context.velocity_cotangent(body) = SpatialForce<Pack<T, Width>> { };
                         context.acceleration_cotangent(body) = SpatialForce<Pack<T, Width>> { };
@@ -68,11 +76,11 @@ namespace articulus::simd
                     articulus::detail::algorithm_core::rnea_vjp(
                         context, workspace.root_acceleration(packed_robot));
 
-                    context.a_input = zero_v;
-                    context.tau_output = tau0;
-                    context.q_bar_output = q_bar0;
-                    context.v_bar_output = discard;
-                    context.a_bar_output = discard;
+                    context.a_input = pack_zero;
+                    context.tau_output = pack_tau0;
+                    context.q_bar_output = pack_q_bar0;
+                    context.v_bar_output = pack_discard;
+                    context.a_bar_output = pack_discard;
                     for (int body = 0; body < bodies; ++body) {
                         context.velocity_cotangent(body) = SpatialForce<Pack<T, Width>> { };
                         context.acceleration_cotangent(body) = SpatialForce<Pack<T, Width>> { };
@@ -80,10 +88,19 @@ namespace articulus::simd
                     }
                     articulus::detail::algorithm_core::rnea_vjp(
                         context, workspace.root_acceleration(packed_robot));
+
+                    for (std::size_t entry = 0; entry < entries; ++entry) {
+                        pack_y[entry] -= pack_tau0[entry];
+                        pack_q_bar[entry] -= pack_q_bar0[entry];
+                    }
+                    block.store(pack_y, y, nv);
+                    block.store(pack_q_bar, q_bar, nv);
+                    block.store(pack_x_bar, x_bar, nv);
                 });
         }
 
-        template <bool Validate, class T, int Width>
+        template <bool Validate, ArrayLayout Layout = ArrayLayout::coordinate_major, class T,
+            int Width>
         void mass_matvec_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar)
         {
@@ -102,30 +119,10 @@ namespace articulus::simd
             (void)Validate;
 #endif
             workspace.invalidate_body_state();
-
-            const std::size_t n = static_cast<std::size_t>(workspace.batch_size()) * model.nv();
-            auto& storage = workspace.vjp_storage();
-            const T* zero_v = storage.mass_zero.data();
-            T* tau0 = storage.mass_tau_at_zero.data();
-            T* q_bar0 = storage.mass_q_bar_at_zero.data();
-            T* discard = storage.discard.data();
-            // The reverse passes accumulate with +=, and these buffers outlive the call.
-            std::fill(q_bar, q_bar + n, T(0));
-            std::fill(x_bar, x_bar + n, T(0));
-            std::fill(q_bar0, q_bar0 + n, T(0));
-            std::fill(discard, discard + n, T(0));
-
-            using P = Pack<T, Width>;
             if (model.num_mimic_joints() > 0) {
-                mass_matvec_vjp_pass<true>(
-                    model, workspace, q, zero_v, x, y_bar, y, q_bar, x_bar, tau0, q_bar0, discard);
+                mass_matvec_vjp_pass<true, Layout>(model, workspace, q, x, y_bar, y, q_bar, x_bar);
             } else {
-                mass_matvec_vjp_pass<false>(
-                    model, workspace, q, zero_v, x, y_bar, y, q_bar, x_bar, tau0, q_bar0, discard);
-            }
-            for (std::size_t i = 0; i < n; ++i) {
-                y[i] -= tau0[i];
-                q_bar[i] -= q_bar0[i];
+                mass_matvec_vjp_pass<false, Layout>(model, workspace, q, x, y_bar, y, q_bar, x_bar);
             }
         }
 
@@ -158,7 +155,8 @@ namespace articulus::simd
     namespace detail
     {
 
-        template <bool Validate, class T, int Width>
+        template <bool Validate, ArrayLayout Layout = ArrayLayout::coordinate_major, class T,
+            int Width>
         void inverse_mass_matvec_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace,
             const T* q, const T* x, const T* z_bar, T* z, T* q_bar, T* x_bar)
         {
@@ -177,11 +175,11 @@ namespace articulus::simd
             (void)Validate;
 #endif
             const std::size_t n = static_cast<std::size_t>(workspace.batch_size()) * model.nv();
-            inverse_mass_matvec(model, workspace, q, x, z);
-            inverse_mass_matvec(model, workspace, q, z_bar, x_bar);
+            inverse_mass_matvec_impl<false, Layout>(model, workspace, q, x, z);
+            inverse_mass_matvec_impl<false, Layout>(model, workspace, q, z_bar, x_bar);
             auto& storage = workspace.vjp_storage();
-            mass_matvec_vjp(model, workspace, q, z, x_bar, storage.mass_y.data(), q_bar,
-                storage.mass_x_bar.data());
+            mass_matvec_vjp_impl<false, Layout>(model, workspace, q, z, x_bar,
+                storage.mass_y.data(), q_bar, storage.mass_x_bar.data());
             for (std::size_t i = 0; i < n; ++i) {
                 q_bar[i] = -q_bar[i];
             }
@@ -212,5 +210,27 @@ namespace articulus::simd
     {
         detail::inverse_mass_matvec_vjp_impl<true>(model, workspace, q, x, z_bar, z, q_bar, x_bar);
     }
+
+    // `simd::robot_major` runs the same algorithms on robot-major arrays, as in `mass_matvec.hpp`.
+    namespace robot_major
+    {
+
+        template <class T, int Width>
+        void mass_matvec_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+            const T* x, const T* y_bar, T* y, T* q_bar, T* x_bar)
+        {
+            simd::detail::mass_matvec_vjp_impl<true, ArrayLayout::robot_major>(
+                model, workspace, q, x, y_bar, y, q_bar, x_bar);
+        }
+
+        template <class T, int Width>
+        void inverse_mass_matvec_vjp(const Model<T>& model, Workspace<T, Width>& workspace,
+            const T* q, const T* x, const T* z_bar, T* z, T* q_bar, T* x_bar)
+        {
+            simd::detail::inverse_mass_matvec_vjp_impl<true, ArrayLayout::robot_major>(
+                model, workspace, q, x, z_bar, z, q_bar, x_bar);
+        }
+
+    } // namespace robot_major
 
 } // namespace articulus::simd

@@ -35,34 +35,35 @@ namespace articulus::simd
         // pattern used by rnea_pass/kinematics/jacobian: HasMimic = true runs the
         // constraint-embedding recursion of algorithm/detail/core/aba_mimic.hpp, HasMimic =
         // false the plain elimination.
-        template <bool HasMimic, class T, int Width>
+        template <bool HasMimic, ArrayLayout Layout, class T, int Width>
         void aba_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
             const T* tau, const T* external_forces, T* a)
         {
-            if constexpr (HasMimic) {
-                // Constraint-embedding ABA (algorithm/detail/core/aba_mimic.hpp).
-                auto& storage = workspace.mimic_storage();
-                for_each_dynamics_pack<HasMimic>(
-                    model, workspace, q, [&](int packed_robot, int worker) {
-                        DynamicsPassContext<T, Width, true> context { model, workspace, v, nullptr,
-                            packed_robot, external_forces, nullptr, tau, a };
-                        context.slot = worker;
-                        context.mimic_storage = &storage;
-                        articulus::detail::algorithm_core::forward_velocities(context);
+            const int nv = model.nv();
+            auto* clusters = HasMimic ? &workspace.mimic_storage() : nullptr;
+            for_each_block_pack<HasMimic, Layout>(model, workspace, q,
+                [&](int packed_robot, int worker, PackBlock<T, Width, Layout>& block) {
+                    const T* pack_v = block.input(v, nv);
+                    const T* pack_tau = block.input(tau, nv);
+                    T* pack_a = block.output(nv);
+                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, pack_v,
+                        nullptr, packed_robot, external_forces, nullptr, pack_tau, pack_a };
+                    context.slot = worker;
+                    block.attach(context);
+                    if constexpr (HasMimic) {
+                        context.mimic_storage = clusters;
+                    }
+                    articulus::detail::algorithm_core::forward_velocities(context);
+                    if constexpr (HasMimic) {
+                        // Constraint-embedding ABA (algorithm/detail/core/aba_mimic.hpp).
                         articulus::detail::algorithm_core::aba_clustered(
                             context, workspace.root_acceleration(packed_robot));
-                    });
-            } else {
-                for_each_dynamics_pack<HasMimic>(
-                    model, workspace, q, [&](int packed_robot, int worker) {
-                        DynamicsPassContext<T, Width> context { model, workspace, v, nullptr,
-                            packed_robot, external_forces, nullptr, tau, a };
-                        context.slot = worker;
-                        articulus::detail::algorithm_core::forward_velocities(context);
+                    } else {
                         articulus::detail::algorithm_core::aba(
                             context, workspace.root_acceleration(packed_robot));
-                    });
-            }
+                    }
+                    block.store(pack_a, a, nv);
+                });
         }
 
     } // namespace detail
@@ -70,7 +71,7 @@ namespace articulus::simd
     // clang-format off
     /** @brief Compute forward dynamics for every independent batch environment. */
     // clang-format on
-    template <bool Validate, class T, int Width>
+    template <bool Validate, ArrayLayout Layout = ArrayLayout::coordinate_major, class T, int Width>
     void aba_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const T* external_forces, T* a)
     {
@@ -91,9 +92,9 @@ namespace articulus::simd
 #endif
         workspace.invalidate_body_state();
         if (model.num_mimic_joints() > 0) {
-            detail::aba_pass<true>(model, workspace, q, v, tau, external_forces, a);
+            detail::aba_pass<true, Layout>(model, workspace, q, v, tau, external_forces, a);
         } else {
-            detail::aba_pass<false>(model, workspace, q, v, tau, external_forces, a);
+            detail::aba_pass<false, Layout>(model, workspace, q, v, tau, external_forces, a);
         }
     }
 
@@ -166,5 +167,21 @@ namespace articulus::simd
         aba_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.tau_data(),
             batch.external_forces_data(), batch.a_data());
     }
+
+    // `simd::robot_major` runs the same algorithm on robot-major arrays,
+    // `q[robot * nq + coordinate]` and `v[robot * nv + coordinate]`, inputs and outputs alike,
+    // without external forces.
+    namespace robot_major
+    {
+
+        template <class T, int Width>
+        void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+            const T* tau, T* a)
+        {
+            aba_impl<true, ArrayLayout::robot_major>(
+                model, workspace, q, v, tau, static_cast<const T*>(nullptr), a);
+        }
+
+    } // namespace robot_major
 
 } // namespace articulus::simd

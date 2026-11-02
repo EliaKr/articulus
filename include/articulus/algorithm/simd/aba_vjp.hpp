@@ -35,87 +35,78 @@ namespace articulus::simd
     namespace detail
     {
 
-        template <bool HasMimic, class T, int Width>
+        template <bool HasMimic, ArrayLayout Layout, class T, int Width>
         void aba_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, const T* tau, const T* a_bar, const T* external_forces, T* a, T* tau_bar,
             T* q_bar, T* v_bar)
         {
             auto& jvp_storage = workspace.jvp_storage();
             auto& vjp_storage = workspace.vjp_storage();
+            const int nv = model.nv();
             const int bodies = model.num_bodies();
-            if constexpr (HasMimic) {
-                auto& clusters = workspace.mimic_storage();
-                for_each_dynamics_pack<HasMimic>(
-                    model, workspace, q, [&](int packed_robot, int worker) {
-                        DynamicsPassContext<T, Width, true> context { model, workspace, v, nullptr,
-                            packed_robot, external_forces, nullptr, tau, a };
-                        context.slot = worker;
-                        context.mimic_storage = &clusters;
-                        articulus::detail::algorithm_core::forward_velocities(context);
+            auto* clusters = HasMimic ? &workspace.mimic_storage() : nullptr;
+            for_each_block_pack<HasMimic, Layout>(model, workspace, q,
+                [&](int packed_robot, int worker, PackBlock<T, Width, Layout>& block) {
+                    const T* pack_v = block.input(v, nv);
+                    const T* pack_tau = block.input(tau, nv);
+                    const T* pack_a_bar = block.input(a_bar, nv);
+                    T* pack_a = block.output(nv);
+                    T* pack_tau_bar = block.output(nv);
+                    T* pack_q_bar = block.output(nv);
+                    T* pack_v_bar = block.output(nv);
+                    // rnea_vjp_reverse's a_bar has no meaning here (see detail/core/aba_vjp.hpp),
+                    // but must not alias tau_bar: it is read and updated.
+                    T* pack_discard = block.output(nv);
+                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, pack_v,
+                        nullptr, packed_robot, external_forces, nullptr, pack_tau, pack_a };
+                    context.slot = worker;
+                    block.attach(context);
+                    if constexpr (HasMimic) {
+                        context.mimic_storage = clusters;
+                    }
+                    articulus::detail::algorithm_core::forward_velocities(context);
+                    if constexpr (HasMimic) {
                         articulus::detail::algorithm_core::aba_clustered(
                             context, workspace.root_acceleration(packed_robot));
-
-                        context.a_input = a;
-                        context.acceleration_bar_input = a_bar;
-                        context.jvp_storage = &jvp_storage;
-                        context.tau_output = tau_bar;
-                        context.dtau_output = tau_bar;
-                        context.ddq_output = tau_bar;
-                        context.vjp_storage = &vjp_storage;
-                        for (int body = 0; body < bodies; ++body) {
-                            context.velocity_cotangent(body) = SpatialForce<Pack<T, Width>> { };
-                            context.acceleration_cotangent(body) = SpatialForce<Pack<T, Width>> { };
-                            context.force_cotangent(body) = SpatialMotion<Pack<T, Width>> { };
-                        }
-                        context.tau_bar_input = tau_bar;
-                        context.q_bar_output = q_bar;
-                        context.v_bar_output = v_bar;
-                        context.a_bar_output
-                            = vjp_storage.discard
-                                  .data(); // discarded; see aba_vjp_reverse_clustered.
-                        articulus::detail::algorithm_core::aba_vjp_reverse_clustered(context);
-                        context.poison(tau_bar);
-                        context.poison(q_bar);
-                        context.poison(v_bar);
-                    });
-            } else {
-                for_each_dynamics_pack<HasMimic>(
-                    model, workspace, q, [&](int packed_robot, int worker) {
-                        DynamicsPassContext<T, Width> context { model, workspace, v, nullptr,
-                            packed_robot, external_forces, nullptr, tau, a };
-                        context.slot = worker;
-                        articulus::detail::algorithm_core::forward_velocities(context);
+                    } else {
                         articulus::detail::algorithm_core::aba(
                             context, workspace.root_acceleration(packed_robot));
+                    }
 
-                        context.a_input = a;
-                        context.acceleration_bar_input = a_bar;
-                        context.jvp_storage = &jvp_storage;
-                        context.tau_output = tau_bar;
-                        context.dtau_output = tau_bar;
-                        context.ddq_output = tau_bar;
-                        context.vjp_storage = &vjp_storage;
-                        for (int body = 0; body < bodies; ++body) {
-                            context.velocity_cotangent(body) = SpatialForce<Pack<T, Width>> { };
-                            context.acceleration_cotangent(body) = SpatialForce<Pack<T, Width>> { };
-                            context.force_cotangent(body) = SpatialMotion<Pack<T, Width>> { };
-                        }
-                        context.tau_bar_input = tau_bar;
-                        context.q_bar_output = q_bar;
-                        context.v_bar_output = v_bar;
-                        context.a_bar_output
-                            = vjp_storage.discard.data(); // discarded; see aba_vjp_reverse.
+                    context.a_input = pack_a;
+                    context.acceleration_bar_input = pack_a_bar;
+                    context.jvp_storage = &jvp_storage;
+                    context.tau_output = pack_tau_bar;
+                    context.dtau_output = pack_tau_bar;
+                    context.ddq_output = pack_tau_bar;
+                    context.vjp_storage = &vjp_storage;
+                    for (int body = 0; body < bodies; ++body) {
+                        context.velocity_cotangent(body) = SpatialForce<Pack<T, Width>> { };
+                        context.acceleration_cotangent(body) = SpatialForce<Pack<T, Width>> { };
+                        context.force_cotangent(body) = SpatialMotion<Pack<T, Width>> { };
+                    }
+                    context.tau_bar_input = pack_tau_bar;
+                    context.q_bar_output = pack_q_bar;
+                    context.v_bar_output = pack_v_bar;
+                    context.a_bar_output = pack_discard;
+                    if constexpr (HasMimic) {
+                        articulus::detail::algorithm_core::aba_vjp_reverse_clustered(context);
+                    } else {
                         articulus::detail::algorithm_core::aba_vjp_reverse(context);
-                        context.poison(tau_bar);
-                        context.poison(q_bar);
-                        context.poison(v_bar);
-                    });
-            }
+                    }
+                    context.poison(pack_tau_bar);
+                    context.poison(pack_q_bar);
+                    context.poison(pack_v_bar);
+                    block.store(pack_a, a, nv);
+                    block.store(pack_tau_bar, tau_bar, nv);
+                    block.store(pack_q_bar, q_bar, nv);
+                    block.store(pack_v_bar, v_bar, nv);
+                });
         }
 
     } // namespace detail
 
-    template <bool Validate, class T, int Width>
+    template <bool Validate, ArrayLayout Layout = ArrayLayout::coordinate_major, class T, int Width>
     void aba_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const T* a_bar, const T* external_forces, T* a, T* tau_bar, T* q_bar,
         T* v_bar)
@@ -138,16 +129,12 @@ namespace articulus::simd
 #endif
         workspace.invalidate_body_state();
 
-        const std::size_t n = static_cast<std::size_t>(workspace.batch_size()) * model.nv();
-        std::fill(q_bar, q_bar + n, T(0));
-        std::fill(v_bar, v_bar + n, T(0));
-
         using P = Pack<T, Width>;
         if (model.num_mimic_joints() > 0) {
-            detail::aba_vjp_pass<true>(
+            detail::aba_vjp_pass<true, Layout>(
                 model, workspace, q, v, tau, a_bar, external_forces, a, tau_bar, q_bar, v_bar);
         } else {
-            detail::aba_vjp_pass<false>(
+            detail::aba_vjp_pass<false, Layout>(
                 model, workspace, q, v, tau, a_bar, external_forces, a, tau_bar, q_bar, v_bar);
         }
     }
@@ -195,5 +182,21 @@ namespace articulus::simd
         aba_vjp(model, workspace, q, v, tau, a_bar, static_cast<const T*>(nullptr), a, tau_bar,
             q_bar, v_bar);
     }
+
+    // `simd::robot_major` runs the same algorithm on robot-major arrays,
+    // `q[robot * nq + coordinate]` and `v[robot * nv + coordinate]`, inputs and outputs alike,
+    // without external forces.
+    namespace robot_major
+    {
+
+        template <class T, int Width>
+        void aba_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+            const T* tau, const T* a_bar, T* a, T* tau_bar, T* q_bar, T* v_bar)
+        {
+            aba_vjp_impl<true, ArrayLayout::robot_major>(model, workspace, q, v, tau, a_bar,
+                static_cast<const T*>(nullptr), a, tau_bar, q_bar, v_bar);
+        }
+
+    } // namespace robot_major
 
 } // namespace articulus::simd

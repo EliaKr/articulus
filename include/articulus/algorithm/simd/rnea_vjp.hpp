@@ -29,36 +29,49 @@ namespace articulus::simd
     namespace detail
     {
 
-        template <bool HasMimic, class T, int Width>
+        template <bool HasMimic, ArrayLayout Layout, class T, int Width>
         void rnea_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, const T* a, const T* tau_bar, const T* external_forces, T* tau, T* q_bar,
             T* v_bar, T* a_bar)
         {
             auto& vjp_storage = workspace.vjp_storage();
+            const int nv = model.nv();
             const int bodies = model.num_bodies();
-            for_each_dynamics_pack<HasMimic>(
-                model, workspace, q, [&](int packed_robot, int worker) {
-                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, v, a,
-                        packed_robot, external_forces, tau };
+            for_each_block_pack<HasMimic, Layout>(model, workspace, q,
+                [&](int packed_robot, int worker, PackBlock<T, Width, Layout>& block) {
+                    const T* pack_v = block.input(v, nv);
+                    const T* pack_a = block.input(a, nv);
+                    const T* pack_tau_bar = block.input(tau_bar, nv);
+                    T* pack_tau = block.output(nv);
+                    T* pack_q_bar = block.output(nv);
+                    T* pack_v_bar = block.output(nv);
+                    T* pack_a_bar = block.output(nv);
+                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, pack_v,
+                        pack_a, packed_robot, external_forces, pack_tau };
                     context.slot = worker;
+                    block.attach(context);
                     context.vjp_storage = &vjp_storage;
                     for (int body = 0; body < bodies; ++body) {
                         context.velocity_cotangent(body) = SpatialForce<Pack<T, Width>> { };
                         context.acceleration_cotangent(body) = SpatialForce<Pack<T, Width>> { };
                         context.force_cotangent(body) = SpatialMotion<Pack<T, Width>> { };
                     }
-                    context.tau_bar_input = tau_bar;
-                    context.q_bar_output = q_bar;
-                    context.v_bar_output = v_bar;
-                    context.a_bar_output = a_bar;
+                    context.tau_bar_input = pack_tau_bar;
+                    context.q_bar_output = pack_q_bar;
+                    context.v_bar_output = pack_v_bar;
+                    context.a_bar_output = pack_a_bar;
                     articulus::detail::algorithm_core::rnea_vjp(
                         context, workspace.root_acceleration(packed_robot));
+                    block.store(pack_tau, tau, nv);
+                    block.store(pack_q_bar, q_bar, nv);
+                    block.store(pack_v_bar, v_bar, nv);
+                    block.store(pack_a_bar, a_bar, nv);
                 });
         }
 
     } // namespace detail
 
-    template <bool Validate, class T, int Width>
+    template <bool Validate, ArrayLayout Layout = ArrayLayout::coordinate_major, class T, int Width>
     void rnea_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, const T* tau_bar, const T* external_forces, T* tau, T* q_bar,
         T* v_bar, T* a_bar)
@@ -81,17 +94,12 @@ namespace articulus::simd
 #endif
         workspace.invalidate_body_state();
 
-        const std::size_t n = static_cast<std::size_t>(workspace.batch_size()) * model.nv();
-        std::fill(q_bar, q_bar + n, T(0));
-        std::fill(v_bar, v_bar + n, T(0));
-        std::fill(a_bar, a_bar + n, T(0));
-
         using P = Pack<T, Width>;
         if (model.num_mimic_joints() > 0) {
-            detail::rnea_vjp_pass<true>(
+            detail::rnea_vjp_pass<true, Layout>(
                 model, workspace, q, v, a, tau_bar, external_forces, tau, q_bar, v_bar, a_bar);
         } else {
-            detail::rnea_vjp_pass<false>(
+            detail::rnea_vjp_pass<false, Layout>(
                 model, workspace, q, v, a, tau_bar, external_forces, tau, q_bar, v_bar, a_bar);
         }
     }
@@ -139,5 +147,21 @@ namespace articulus::simd
         rnea_vjp(model, workspace, q, v, a, tau_bar, static_cast<const T*>(nullptr), tau, q_bar,
             v_bar, a_bar);
     }
+
+    // `simd::robot_major` runs the same algorithm on robot-major arrays,
+    // `q[robot * nq + coordinate]` and `v[robot * nv + coordinate]`, inputs and outputs alike,
+    // without external forces.
+    namespace robot_major
+    {
+
+        template <class T, int Width>
+        void rnea_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+            const T* a, const T* tau_bar, T* tau, T* q_bar, T* v_bar, T* a_bar)
+        {
+            rnea_vjp_impl<true, ArrayLayout::robot_major>(model, workspace, q, v, a, tau_bar,
+                static_cast<const T*>(nullptr), tau, q_bar, v_bar, a_bar);
+        }
+
+    } // namespace robot_major
 
 } // namespace articulus::simd

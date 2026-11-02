@@ -294,24 +294,14 @@ namespace articulus::simd
         // quantity) -- see detail/core/rnea_vjp.hpp. aba_vjp()'s matrix-free mass
         // solve reuses JvpStorage::tangent_force/tangent_acceleration (the same
         // scratch role aba_jvp()'s identical solve already plays them), not a
-        // separate buffer here. discard is aba_vjp()-only: a real (not aliased)
-        // batch-layout nv-length sink for rnea_vjp_reverse()'s own a_bar output,
-        // which has no meaning for aba_vjp (see detail/core/aba_vjp.hpp) -- it must
-        // not alias tau_bar's own output buffer, since accumulate_a_bar() does a
-        // read-modify-write that would otherwise corrupt the mass solve's result
-        // still sitting in that buffer.
+        // separate buffer here.
         struct VjpStorage
         {
             std::vector<SpatialForce<pack_type>> velocity_cotangent;
             std::vector<SpatialForce<pack_type>> acceleration_cotangent;
             std::vector<SpatialMotion<pack_type>> force_cotangent;
-            std::vector<T> discard;
-            // mass_matvec_vjp and inverse_mass_matvec_vjp only, flat over the batch: the zero
-            // velocity and acceleration (stays zero), the second RNEA evaluation's outputs, and
-            // the outputs of the nested mass_matvec_vjp.
-            std::vector<T> mass_zero;
-            std::vector<T> mass_tau_at_zero;
-            std::vector<T> mass_q_bar_at_zero;
+            // inverse_mass_matvec_vjp only, flat over the batch: the outputs of the nested
+            // mass_matvec_vjp that it does not return.
             std::vector<T> mass_y;
             std::vector<T> mass_x_bar;
             bool ready { false };
@@ -328,10 +318,6 @@ namespace articulus::simd
                 vjp_storage_.force_cotangent.resize(bodies * packed);
                 const std::size_t flat = static_cast<std::size_t>(model_->nv())
                     * static_cast<std::size_t>(batch_size());
-                vjp_storage_.discard.resize(flat);
-                vjp_storage_.mass_zero.assign(flat, T(0));
-                vjp_storage_.mass_tau_at_zero.resize(flat);
-                vjp_storage_.mass_q_bar_at_zero.resize(flat);
                 vjp_storage_.mass_y.resize(flat);
                 vjp_storage_.mass_x_bar.resize(flat);
                 vjp_storage_.ready = true;
@@ -390,6 +376,8 @@ namespace articulus::simd
             joint_dof_offset_(joint_offsets(model, 1)),
             joint_matrix_offset_(joint_offsets(model, 2)),
             scratch_slots_(checked_thread_count(threads, packed_batch_size_)),
+            pack_block_stride_(pack_block_stride(model)),
+            pack_blocks_(pack_block_stride_ * scratch_slots_),
             Xup_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             pose_(static_cast<std::size_t>(model.num_bodies()) * packed_batch_size_),
             frame_pose_(static_cast<std::size_t>(model.num_frames()) * packed_batch_size_),
@@ -544,6 +532,12 @@ namespace articulus::simd
         {
             jacobians_valid_ = false;
             jacobian_rates_valid_ = false;
+        }
+
+        // A worker's block for one pack's coordinate arrays (detail::PackBlock).
+        T* pack_block(int worker)
+        {
+            return pack_blocks_.data() + pack_block_stride_ * static_cast<std::size_t>(worker);
         }
 
         template <class Function> void parallel_for(int count, Function&& function) const
@@ -1032,6 +1026,16 @@ namespace articulus::simd
             return selected < useful_threads ? selected : useful_threads;
         }
 
+        // Room for q and the most arrays an algorithm uses at once (mass_matvec_vjp's nine, and
+        // one to spare), with two cache lines between the workers' blocks.
+        static std::size_t pack_block_stride(const Model<T>& model)
+        {
+            constexpr std::size_t arrays = 10;
+            constexpr std::size_t separation = 128 / sizeof(T);
+            return (static_cast<std::size_t>(model.nq()) + arrays * model.nv()) * Width
+                + separation;
+        }
+
         static packed_pose_type pack_pose(const SE3<T>& pose)
         {
             Mat3<pack_type> rotation;
@@ -1240,6 +1244,8 @@ namespace articulus::simd
         std::vector<int> joint_matrix_offset_;
         // Worker threads, and so blocks of per-worker scratch. Declared before that scratch.
         int scratch_slots_ { };
+        std::size_t pack_block_stride_ { };
+        std::vector<T> pack_blocks_;
         std::vector<packed_transform_type> Xup_;
         std::vector<packed_pose_type> pose_;
         std::vector<packed_pose_type> frame_pose_;

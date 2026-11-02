@@ -706,6 +706,20 @@ packed arithmetic; it does not update unrelated frame entries. The output
 arrays contain one value per robot, unlike all-frame output, which is
 frame-major.
 
+### Robot-major arrays
+
+Arrays stored one robot after another (`q[robot * nq + coordinate]`, the
+default `(batch, dims)` layout of a framework tensor) do not need a transpose.
+`simd::robot_major` runs RNEA, ABA, the mass-matrix products and their JVPs and
+VJPs on them directly, for both inputs and outputs:
+
+```cpp
+articulus::simd::robot_major::aba(model, workspace, q.data(), v.data(), tau.data(), a.data());
+```
+
+These overloads take no external forces. Everything else uses the
+coordinate-major layout above.
+
 ## Many robots on CUDA
 
 CUDA separates the host model from its device copy. Construct the

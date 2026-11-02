@@ -34,70 +34,65 @@ namespace articulus::simd
     namespace detail
     {
 
-        template <bool HasMimic, class T, int Width>
+        template <bool HasMimic, ArrayLayout Layout, class T, int Width>
         void aba_jvp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
             const T* external_forces, const T* external_force_tangents, T* a, T* da)
         {
             auto& jvp_storage = workspace.jvp_storage();
-            if constexpr (HasMimic) {
-                auto& clusters = workspace.mimic_storage();
-                for_each_dynamics_pack<HasMimic>(
-                    model, workspace, q, [&](int packed_robot, int worker) {
-                        DynamicsPassContext<T, Width, true> context { model, workspace, v, nullptr,
-                            packed_robot, external_forces, nullptr, tau, a };
-                        context.slot = worker;
-                        context.mimic_storage = &clusters;
-                        articulus::detail::algorithm_core::forward_velocities(context);
+            const int nv = model.nv();
+            auto* clusters = HasMimic ? &workspace.mimic_storage() : nullptr;
+            for_each_block_pack<HasMimic, Layout>(model, workspace, q,
+                [&](int packed_robot, int worker, PackBlock<T, Width, Layout>& block) {
+                    const T* pack_v = block.input(v, nv);
+                    const T* pack_tau = block.input(tau, nv);
+                    const T* pack_dq = block.input(dq, nv);
+                    const T* pack_dv = block.input(dv, nv);
+                    const T* pack_dtau = block.input(dtau, nv);
+                    T* pack_a = block.output(nv);
+                    T* pack_da = block.output(nv);
+                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, pack_v,
+                        nullptr, packed_robot, external_forces, nullptr, pack_tau, pack_a };
+                    context.slot = worker;
+                    block.attach(context);
+                    if constexpr (HasMimic) {
+                        context.mimic_storage = clusters;
+                    }
+                    articulus::detail::algorithm_core::forward_velocities(context);
+                    if constexpr (HasMimic) {
                         articulus::detail::algorithm_core::aba_clustered(
                             context, workspace.root_acceleration(packed_robot));
-
-                        context.a_input = a;
-                        context.dq_input = dq;
-                        context.dv_input = dv;
-                        context.da_input = nullptr;
-                        context.external_force_tangents = external_force_tangents;
-                        context.jvp_storage = &jvp_storage;
-                        // Scratch for aba_jvp_tangent_clustered()'s own RNEA force
-                        // recompute (initialize_rnea_forces/propagate_rnea_forces):
-                        // its tau_output is discarded, only force(body) is read back.
-                        context.tau_output = da;
-                        context.dtau_output = da;
-                        context.ddq_output = da;
-                        context.tau_input = dtau;
-                        articulus::detail::algorithm_core::aba_jvp_tangent_clustered(context);
-                        context.poison(da);
-                    });
-            } else {
-                for_each_dynamics_pack<HasMimic>(
-                    model, workspace, q, [&](int packed_robot, int worker) {
-                        DynamicsPassContext<T, Width> context { model, workspace, v, nullptr,
-                            packed_robot, external_forces, nullptr, tau, a };
-                        context.slot = worker;
-                        articulus::detail::algorithm_core::forward_velocities(context);
+                    } else {
                         articulus::detail::algorithm_core::aba(
                             context, workspace.root_acceleration(packed_robot));
+                    }
 
-                        context.a_input = a;
-                        context.dq_input = dq;
-                        context.dv_input = dv;
-                        context.da_input = nullptr;
-                        context.external_force_tangents = external_force_tangents;
-                        context.jvp_storage = &jvp_storage;
-                        // Scratch for aba_jvp_tangent()'s own RNEA force recompute
-                        // (initialize_rnea_forces/propagate_rnea_forces): its
-                        // tau_output is discarded, only force(body) is read back.
-                        context.tau_output = da;
-                        context.dtau_output = da;
-                        context.ddq_output = da;
-                        context.tau_input = dtau;
+                    context.a_input = pack_a;
+                    context.dq_input = pack_dq;
+                    context.dv_input = pack_dv;
+                    context.da_input = nullptr;
+                    context.external_force_tangents = external_force_tangents;
+                    context.jvp_storage = &jvp_storage;
+                    // Scratch for the tangent pass's own RNEA force recompute
+                    // (initialize_rnea_forces/propagate_rnea_forces): its tau_output is
+                    // discarded, only force(body) is read back.
+                    context.tau_output = pack_da;
+                    context.dtau_output = pack_da;
+                    context.ddq_output = pack_da;
+                    context.tau_input = pack_dtau;
+                    if constexpr (HasMimic) {
+                        articulus::detail::algorithm_core::aba_jvp_tangent_clustered(context);
+                    } else {
                         articulus::detail::algorithm_core::aba_jvp_tangent(context);
-                        context.poison(da);
-                    });
-            }
+                    }
+                    context.poison(pack_da);
+                    block.store(pack_a, a, nv);
+                    block.store(pack_da, da, nv);
+                });
         }
 
-        template <bool Validate, class T, int Width>
+        template <bool Validate, ArrayLayout Layout = ArrayLayout::coordinate_major, class T,
+            int Width>
         void aba_jvp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
             const T* external_forces, const T* external_force_tangents, T* a, T* da)
@@ -122,11 +117,11 @@ namespace articulus::simd
 
             using P = Pack<T, Width>;
             if (model.num_mimic_joints() > 0) {
-                aba_jvp_pass<true>(model, workspace, q, v, tau, dq, dv, dtau, external_forces,
-                    external_force_tangents, a, da);
+                aba_jvp_pass<true, Layout>(model, workspace, q, v, tau, dq, dv, dtau,
+                    external_forces, external_force_tangents, a, da);
             } else {
-                aba_jvp_pass<false>(model, workspace, q, v, tau, dq, dv, dtau, external_forces,
-                    external_force_tangents, a, da);
+                aba_jvp_pass<false, Layout>(model, workspace, q, v, tau, dq, dv, dtau,
+                    external_forces, external_force_tangents, a, da);
             }
         }
 
@@ -177,5 +172,22 @@ namespace articulus::simd
         aba_jvp(model, workspace, q, v, tau, dq, dv, dtau, static_cast<const T*>(nullptr),
             static_cast<const T*>(nullptr), a, da);
     }
+
+    // `simd::robot_major` runs the same algorithm on robot-major arrays,
+    // `q[robot * nq + coordinate]` and `v[robot * nv + coordinate]`, inputs and outputs alike,
+    // without external forces.
+    namespace robot_major
+    {
+
+        template <class T, int Width>
+        void aba_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+            const T* tau, const T* dq, const T* dv, const T* dtau, T* a, T* da)
+        {
+            simd::detail::aba_jvp_impl<true, ArrayLayout::robot_major>(model, workspace, q, v, tau,
+                dq, dv, dtau, static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), a,
+                da);
+        }
+
+    } // namespace robot_major
 
 } // namespace articulus::simd

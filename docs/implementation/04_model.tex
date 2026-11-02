@@ -26,6 +26,9 @@ joint models, fixed zero-configuration placements, body inertias, gravity,
 frame descriptors, coordinate offsets, and numerical tolerances. The model is
 the right place for values that are independent of $q$, $v$, $a$, and $\tau$.
 The workspace is the right place for values that change during a call.
+Giving each robot of a batch its own inertias or gravity does not change the
+model; those values are per-run state of the batch
+(Section~\ref{sec:per-robot-parameters}).
 
 For a body $i$ with parent $p(i)$, the fixed placement is the pose
 $ {}^{p(i)}\!T_i^{\mathrm{tree}}$ of the body frame at zero configuration, which

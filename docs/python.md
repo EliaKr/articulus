@@ -166,9 +166,9 @@ J = batch.frame_jacobian(ws, Q, foot)                             # (6, nv, batc
 **The batch is the last axis.** State arrays are `(dim, batch)`: `q` is `(nq, batch)`, `v`, `a` and `tau` are
 `(nv, batch)`. That is the library's own layout (coordinate-major, robot-fastest, so that one SIMD pack holds one
 coordinate of several robots), which makes the arrays C-contiguous and lets the bindings read inputs in place and
-return outputs as zero-copy views of freshly allocated buffers (each call returns a new array), with no packing or unpacking. (A robot-major `(batch, dim)` layout
-would read more naturally, but every call would copy every input and output; for cheap algorithms that copy was
-as expensive as the algorithm itself. Use `Q = np.stack(qs, axis=1)` to build a batch, and `Q[:, i]` for robot `i`.)
+return outputs as zero-copy views of freshly allocated buffers (each call returns a new array), with no packing or unpacking.
+Use `Q = np.stack(qs, axis=1)` to build a batch, and `Q[:, i]` for robot `i`. (`articulus.torch` takes robot-major
+`(batch, dim)` tensors instead, and its dynamics ops read them in place.)
 An array in another layout, such as a transposed `(batch, nq)` one, is a strided view: it is converted with a copy,
 and the shape is not checked (the batch is the last axis).
 
@@ -415,8 +415,13 @@ since that name is reserved: see `docs/core.md`'s naming note). `SO3.from_gram_s
 `SE2.from_gram_schmidt(z)` takes `(..., 4)` raw coordinates `(a,t)` (no second direction vector or
 Q-correction is needed in 2D, since SO(2) is abelian).
 
-`threads=` (default `1`) is forwarded to the underlying `BatchWorkspace`, cached per
+`threads=` (default `0`, all hardware threads) is forwarded to the underlying `BatchWorkspace`, cached per
 `(model, batch size, threads)` the same way the C++/plain-batch API caches its own workspaces.
+
+On the CPU, the dynamics ops read `(batch, dim)` tensors in place through the robot-major SIMD algorithms
+(`simd::robot_major` in C++), with no transpose or whole-array copy. The backward pass reads the same
+tensors, so changing one in place between forward and backward raises PyTorch's usual
+"modified by an inplace operation" error.
 
 ### CUDA
 

@@ -28,6 +28,27 @@ all-frame operation retains the loop over $N_f$ when a complete frame cache is
 requested.
 
 
+\subsection{Per-worker storage and array layouts}
+\label{sec:simd-pack-blocks}
+
+The dynamics algorithms run a pack's transforms and its recursion in one job, on scratch held once per worker thread,
+so the scratch stays in that worker's cache whatever the batch size. Those jobs also keep the pack's input and output
+coordinates in a small block per worker (\code{detail::PackBlock}), and the recursion reads and updates that block.
+Neighbouring packs share cache lines in the caller's coordinate-major arrays, and other workers may be running them,
+while a reverse pass updates its outputs many times; only the finished outputs reach the caller's arrays. The block
+costs a copy per pack: forward RNEA is about 5\% slower below about 256 robots, and the gains from it are largest for
+the VJPs on several workers (about 20--35\% at 2,048 robots on eight workers). False sharing is the likely
+cause of those gains, though it was not isolated.
+
+The block also makes the layout of the caller's arrays a detail of loading and storing a pack.
+\code{simd::robot\_major} runs RNEA, ABA, the mass-matrix products and their JVPs and VJPs on robot-major arrays,
+$\code{value}[\text{robot}\cdot n+\text{coordinate}]$, the default layout of a framework tensor, with no whole-array
+copy. External forces keep their own layout, so these overloads do not take them.
+
+Two instantiations of one algorithm may fuse floating-point operations differently, so the two layouts agree to
+rounding rather than bit for bit (\code{tests/simd/robot\_major\_tests.cpp}).
+
+
 \subsection{SIMD lane behavior}
 
 SIMD uses masks for invalid lanes, small-angle branches, and ABA failures. A

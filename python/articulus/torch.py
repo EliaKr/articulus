@@ -68,8 +68,8 @@ to CPU once per `backward()`, so it can flow through `q_carrier`'s ordinary CPU-
 graph into the manifold op's own CPU backward. `v`/`tau`/`a`/`x` are never touched by either case
 and stay fully CUDA-resident throughout. A plain tensor `q` for a model that needs a
 `Configuration` still raises `TypeError` regardless of device -- that is a model/`q` mismatch,
-not a CUDA limitation. `threads` (CPU worker threads) and `threads_per_block` (CUDA, `0` =
-occupancy-based) each only affect their own backend.
+not a CUDA limitation. `threads` (CPU worker threads, `0` = all hardware threads) and
+`threads_per_block` (CUDA, `0` = occupancy-based) each only affect their own backend.
 
 Like the rest of Articulus's PyTorch support, `torch` is imported lazily: the rest of the
 package does not need it installed.
@@ -1103,18 +1103,19 @@ def _current_stream_handle(torch, device_index: int) -> int:
     return torch.cuda.current_stream(device_index).cuda_stream
 
 
-def _to_native_batch_last(tensor) -> np.ndarray:
-    """(batch, dims) torch -> (dims, batch) numpy, articulus.batch's own native layout."""
+def _host_array(tensor) -> np.ndarray:
+    """The memory of a (batch, dims) CPU tensor, which the robot-major algorithms read in place."""
     if tensor.ndim != 2:
         raise ValueError(
-            f"expected a (batch, dims) tensor for the dynamics (articulus.batch is 2D, "
-            f"batch-last natively); got shape {tuple(tensor.shape)}")
-    return np.ascontiguousarray(tensor.detach().numpy().T)
+            f"expected a (batch, dims) tensor for the dynamics; got shape {tuple(tensor.shape)}")
+    return tensor.detach().numpy()
 
 
-def _from_native_batch_last(torch, array: np.ndarray, dtype) -> "_torch_module.Tensor":
-    """(dims, batch) numpy -> (batch, dims) torch."""
-    return torch.from_numpy(np.ascontiguousarray(array.T)).to(dtype=dtype)
+def _gradient(torch, ctx: Any, index: int, array: np.ndarray) -> "_torch_module.Tensor | None":
+    """The gradient of input `index` of a CPU dynamics function, None when it is not needed."""
+    if not ctx.needs_input_grad[index]:
+        return None
+    return torch.from_numpy(array).to(dtype=ctx.dtype)
 
 
 # Joint kinds whose ambient (nq) and tangent (nv) coordinates coincide 1:1: a plain tensor is a
@@ -1296,23 +1297,22 @@ class _AbaImpl:
         ctx.model = model
         ctx.workspace = _workspace(model, v.shape[0], threads)
         ctx.dtype = v.dtype
-        ctx.q_native = _to_native_batch_last(q_value)
-        ctx.v_native = _to_native_batch_last(v)
-        ctx.tau_native = _to_native_batch_last(tau)
-        a_native = _batch.aba(ctx.workspace, ctx.q_native, ctx.v_native, ctx.tau_native)
-        return _from_native_batch_last(torch, np.asarray(a_native), v.dtype)
+        ctx.save_for_backward(q_value, v, tau)
+        a = _batch._aba_robot_major(
+            ctx.workspace, _host_array(q_value), _host_array(v), _host_array(tau))
+        return torch.from_numpy(a).to(dtype=v.dtype)
 
     @staticmethod
     def backward(ctx, grad_a):
         torch = _require_torch()
-        a_bar_native = _to_native_batch_last(grad_a)
-        _, tau_bar, q_bar, v_bar = _batch.aba_vjp(
-            ctx.workspace, ctx.q_native, ctx.v_native, ctx.tau_native, a_bar_native)
+        q_value, v, tau = ctx.saved_tensors
+        _, tau_bar, q_bar, v_bar = _batch._aba_vjp_robot_major(ctx.workspace, _host_array(q_value),
+            _host_array(v), _host_array(tau), _host_array(grad_a))
         return (
             None,
-            _from_native_batch_last(torch, np.asarray(q_bar), ctx.dtype),
-            _from_native_batch_last(torch, np.asarray(v_bar), ctx.dtype),
-            _from_native_batch_last(torch, np.asarray(tau_bar), ctx.dtype),
+            _gradient(torch, ctx, 1, q_bar),
+            _gradient(torch, ctx, 2, v_bar),
+            _gradient(torch, ctx, 3, tau_bar),
             None, None,
         )
 
@@ -1400,7 +1400,7 @@ class _CudaConfigurationAbaImpl:
         return None, q_bar, v_bar, tau_bar, None, None, None
 
 
-def aba(model: Any, q: Any, v: Any, tau: Any, *, threads: int = 1, threads_per_block: int = 0):
+def aba(model: Any, q: Any, v: Any, tau: Any, *, threads: int = 0, threads_per_block: int = 0):
     """Forward dynamics: (q, v, tau) -> a. `q` is a `Configuration`, or a plain `(batch, nv)`
     tensor if `model` has no `so3`/`se2`/`se3` joint. CUDA dispatch follows `v`/`tau`'s device
     for a `Configuration` (its own device cannot be inspected before assembling it -- see the
@@ -1436,23 +1436,22 @@ class _RneaImpl:
         ctx.model = model
         ctx.workspace = _workspace(model, v.shape[0], threads)
         ctx.dtype = v.dtype
-        ctx.q_native = _to_native_batch_last(q_value)
-        ctx.v_native = _to_native_batch_last(v)
-        ctx.a_native = _to_native_batch_last(a)
-        tau_native = _batch.rnea(ctx.workspace, ctx.q_native, ctx.v_native, ctx.a_native)
-        return _from_native_batch_last(torch, np.asarray(tau_native), v.dtype)
+        ctx.save_for_backward(q_value, v, a)
+        tau = _batch._rnea_robot_major(
+            ctx.workspace, _host_array(q_value), _host_array(v), _host_array(a))
+        return torch.from_numpy(tau).to(dtype=v.dtype)
 
     @staticmethod
     def backward(ctx, grad_tau):
         torch = _require_torch()
-        tau_bar_native = _to_native_batch_last(grad_tau)
-        _, q_bar, v_bar, a_bar = _batch.rnea_vjp(
-            ctx.workspace, ctx.q_native, ctx.v_native, ctx.a_native, tau_bar_native)
+        q_value, v, a = ctx.saved_tensors
+        _, q_bar, v_bar, a_bar = _batch._rnea_vjp_robot_major(ctx.workspace, _host_array(q_value),
+            _host_array(v), _host_array(a), _host_array(grad_tau))
         return (
             None,
-            _from_native_batch_last(torch, np.asarray(q_bar), ctx.dtype),
-            _from_native_batch_last(torch, np.asarray(v_bar), ctx.dtype),
-            _from_native_batch_last(torch, np.asarray(a_bar), ctx.dtype),
+            _gradient(torch, ctx, 1, q_bar),
+            _gradient(torch, ctx, 2, v_bar),
+            _gradient(torch, ctx, 3, a_bar),
             None, None,
         )
 
@@ -1521,7 +1520,7 @@ class _CudaConfigurationRneaImpl:
         return None, q_bar, v_bar, a_bar, None, None, None
 
 
-def rnea(model: Any, q: Any, v: Any, a: Any, *, threads: int = 1, threads_per_block: int = 0):
+def rnea(model: Any, q: Any, v: Any, a: Any, *, threads: int = 0, threads_per_block: int = 0):
     """Inverse dynamics: (q, v, a) -> tau. `q` is a `Configuration`, or a plain `(batch, nv)`
     tensor if `model` has no `so3`/`se2`/`se3` joint. CUDA dispatch, the host-round-trip
     exception for a `Configuration`, and `threads`/`threads_per_block`: see `aba`."""
@@ -1549,21 +1548,20 @@ class _MassMatvecImpl:
         ctx.model = model
         ctx.workspace = _workspace(model, x.shape[0], threads)
         ctx.dtype = x.dtype
-        ctx.q_native = _to_native_batch_last(q_value)
-        ctx.x_native = _to_native_batch_last(x)
-        y_native = _batch.mass_matvec(ctx.workspace, ctx.q_native, ctx.x_native)
-        return _from_native_batch_last(torch, np.asarray(y_native), x.dtype)
+        ctx.save_for_backward(q_value, x)
+        y = _batch._mass_matvec_robot_major(ctx.workspace, _host_array(q_value), _host_array(x))
+        return torch.from_numpy(y).to(dtype=x.dtype)
 
     @staticmethod
     def backward(ctx, grad_y):
         torch = _require_torch()
-        y_bar_native = _to_native_batch_last(grad_y)
-        _, q_bar, x_bar = _batch.mass_matvec_vjp(
-            ctx.workspace, ctx.q_native, ctx.x_native, y_bar_native)
+        q_value, x = ctx.saved_tensors
+        _, q_bar, x_bar = _batch._mass_matvec_vjp_robot_major(
+            ctx.workspace, _host_array(q_value), _host_array(x), _host_array(grad_y))
         return (
             None,
-            _from_native_batch_last(torch, np.asarray(q_bar), ctx.dtype),
-            _from_native_batch_last(torch, np.asarray(x_bar), ctx.dtype),
+            _gradient(torch, ctx, 1, q_bar),
+            _gradient(torch, ctx, 2, x_bar),
             None, None,
         )
 
@@ -1632,7 +1630,7 @@ class _CudaConfigurationMassMatvecImpl:
         return None, q_bar, x_bar, None, None, None
 
 
-def mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 1, threads_per_block: int = 0):
+def mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 0, threads_per_block: int = 0):
     """M(q) @ x, differentiable in both q and x. `q` is a `Configuration`, or a plain
     `(batch, nv)` tensor if `model` has no `so3`/`se2`/`se3` joint. CUDA dispatch, the
     host-round-trip exception for a `Configuration`, and `threads`/`threads_per_block`: see
@@ -1661,20 +1659,21 @@ class _InverseMassMatvecImpl:
         ctx.model = model
         ctx.workspace = _workspace(model, x.shape[0], threads)
         ctx.dtype = x.dtype
-        ctx.q_native = _to_native_batch_last(q_value)
-        ctx.x_native = _to_native_batch_last(x)
-        z_native = _batch.inverse_mass_matvec(ctx.workspace, ctx.q_native, ctx.x_native)
-        return _from_native_batch_last(torch, np.asarray(z_native), x.dtype)
+        ctx.save_for_backward(q_value, x)
+        z = _batch._inverse_mass_matvec_robot_major(
+            ctx.workspace, _host_array(q_value), _host_array(x))
+        return torch.from_numpy(z).to(dtype=x.dtype)
 
     @staticmethod
     def backward(ctx, grad_z):
         torch = _require_torch()
-        z_bar_native = _to_native_batch_last(grad_z)
-        _, q_bar, x_bar = _batch.inverse_mass_matvec_vjp(ctx.workspace, ctx.q_native, ctx.x_native, z_bar_native)
+        q_value, x = ctx.saved_tensors
+        _, q_bar, x_bar = _batch._inverse_mass_matvec_vjp_robot_major(
+            ctx.workspace, _host_array(q_value), _host_array(x), _host_array(grad_z))
         return (
             None,
-            _from_native_batch_last(torch, np.asarray(q_bar), ctx.dtype),
-            _from_native_batch_last(torch, np.asarray(x_bar), ctx.dtype),
+            _gradient(torch, ctx, 1, q_bar),
+            _gradient(torch, ctx, 2, x_bar),
             None, None,
         )
 
@@ -1743,7 +1742,7 @@ class _CudaConfigurationInverseMassMatvecImpl:
         return None, q_bar, x_bar, None, None, None
 
 
-def inverse_mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 1,
+def inverse_mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 0,
                         threads_per_block: int = 0):
     """M(q)^-1 @ x, differentiable in both q and x. `q` is a `Configuration`, or a plain
     `(batch, nv)` tensor if `model` has no `so3`/`se2`/`se3` joint. CUDA dispatch, the

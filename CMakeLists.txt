@@ -681,6 +681,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/jvp_tests.cpp
             tests/simd/vjp_tests.cpp
             tests/simd/parameters_tests.cpp
+            tests/simd/robot_major_tests.cpp
             tests/simd/batch_tests.cpp
             tests/simd/allocation_tests.cpp
             tests/simd/error_tests.cpp)

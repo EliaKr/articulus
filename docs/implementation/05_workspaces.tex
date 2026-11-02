@@ -145,6 +145,24 @@ $\code{external}[(\text{body}\cdot6+\text{component})\cdot B+\text{robot}]$,
 with torque $(x,y,z)$ followed by force $(x,y,z)$.
 
 
+\subsection{Per-robot parameters}
+\label{sec:per-robot-parameters}
+
+\code{upload\_inertias} and \code{upload\_gravity}, on \code{simd::Workspace}, \code{simd::Batch} and
+\code{cuda::Batch}, give each robot of a batch its own values, and \code{clear\_parameter\_overrides} returns to the
+model's. A batch without uploads allocates nothing for them.
+
+The algorithms read inertias through one stride, $\text{robot}\cdot\text{stride}+\text{body}$: zero while all robots
+share the model's values, and $N_b$ after an upload, so one robot's bodies are contiguous whatever the upload layout.
+They read the ten numbers of a \code{CompactInertia} (mass, center of mass, six inertia entries) and rebuild the
+spatial inertia where it is used, because reading a full precomputed inertia for each body of each robot costs more
+in memory traffic than rebuilding it. Shared parameters use the same storage and the same code. The one exception is
+CUDA's plain ABA, which keeps a second kernel for shared parameters, because the compact read makes it about 10\%
+slower in double precision at large batches, for a reason we have not found. Tail lanes of the last SIMD pack keep the
+model's values, so they never look singular. Uploads compute the derived values on the host, so they belong in resets
+rather than in every step.
+
+
 \subsection{What is intentionally not computed}
 
 Several savings are part of the algorithm design:

@@ -30,23 +30,29 @@ namespace articulus::simd
     namespace detail
     {
 
-        template <bool HasMimic, class T, int Width>
+        template <bool HasMimic, ArrayLayout Layout, class T, int Width>
         void rnea_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, const T* a, const T* external_forces, T* tau)
         {
-            for_each_dynamics_pack<HasMimic>(
-                model, workspace, q, [&](int packed_robot, int worker) {
-                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, v, a,
-                        packed_robot, external_forces, tau };
+            const int nv = model.nv();
+            for_each_block_pack<HasMimic, Layout>(model, workspace, q,
+                [&](int packed_robot, int worker, PackBlock<T, Width, Layout>& block) {
+                    const T* pack_v = block.input(v, nv);
+                    const T* pack_a = block.input(a, nv);
+                    T* pack_tau = block.output(nv);
+                    DynamicsPassContext<T, Width, HasMimic> context { model, workspace, pack_v,
+                        pack_a, packed_robot, external_forces, pack_tau };
                     context.slot = worker;
+                    block.attach(context);
                     articulus::detail::algorithm_core::rnea(
                         context, workspace.root_acceleration(packed_robot));
+                    block.store(pack_tau, tau, nv);
                 });
         }
 
     } // namespace detail
 
-    template <bool Validate, class T, int Width>
+    template <bool Validate, ArrayLayout Layout = ArrayLayout::coordinate_major, class T, int Width>
     void rnea_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* a, const T* external_forces, T* tau)
     {
@@ -70,9 +76,9 @@ namespace articulus::simd
         using P = Pack<T, Width>;
         const int packed_batch_size = workspace.packed_batch_size();
         if (model.num_mimic_joints() > 0) {
-            detail::rnea_pass<true>(model, workspace, q, v, a, external_forces, tau);
+            detail::rnea_pass<true, Layout>(model, workspace, q, v, a, external_forces, tau);
         } else {
-            detail::rnea_pass<false>(model, workspace, q, v, a, external_forces, tau);
+            detail::rnea_pass<false, Layout>(model, workspace, q, v, a, external_forces, tau);
         }
     }
 
@@ -123,5 +129,21 @@ namespace articulus::simd
         rnea_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(), batch.a_data(),
             batch.external_forces_data(), batch.tau_data());
     }
+
+    // `simd::robot_major` runs the same algorithm on robot-major arrays,
+    // `q[robot * nq + coordinate]` and `v[robot * nv + coordinate]`, inputs and outputs alike,
+    // without external forces.
+    namespace robot_major
+    {
+
+        template <class T, int Width>
+        void rnea(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+            const T* a, T* tau)
+        {
+            rnea_impl<true, ArrayLayout::robot_major>(
+                model, workspace, q, v, a, static_cast<const T*>(nullptr), tau);
+        }
+
+    } // namespace robot_major
 
 } // namespace articulus::simd

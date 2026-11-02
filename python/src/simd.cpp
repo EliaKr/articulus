@@ -86,6 +86,20 @@ namespace articulus_py
             T* data() { return buffer.data(); }
         };
 
+        // (batch, dim) output owning its buffer, for articulus.torch.
+        template <class T> struct RobotMajorOut
+        {
+            Owned<T> buffer;
+            nb::object object;
+
+            RobotMajorOut(const PyBatch<T>& b, std::size_t dim) : buffer(dim * b.robots())
+            {
+                object = make_matrix(buffer, b.robots(), dim, false);
+            }
+
+            T* data() { return buffer.data(); }
+        };
+
         // (rows, cols, batch) output where entry (r, c) of robot k is at (rows * c + r) * batch + k
         // (Jacobians), or (row * cols + c) * batch + k when `row_major` (dense matrices).
         template <class T> struct MatOut
@@ -470,6 +484,104 @@ namespace articulus_py
                 "Center of mass, shape (3, batch): com, (com, velocity) or (com, velocity, "
                 "classical "
                 "acceleration).");
+
+            // The robot-major (batch, dim) algorithms articulus.torch runs on tensor memory.
+            sub.def(
+                "_rnea_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, bool release_gil) {
+                    RobotMajorOut<T> tau(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::rnea(
+                            b.model(), b.workspace, q.data(), v.data(), a.data(), tau.data());
+                    });
+                    return tau.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_aba_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, bool release_gil) {
+                    RobotMajorOut<T> a(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::aba(
+                            b.model(), b.workspace, q.data(), v.data(), tau.data(), a.data());
+                    });
+                    return a.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_rnea_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, const In2<T>& tau_bar,
+                    bool release_gil) {
+                    RobotMajorOut<T> tau(b, b.nv()), q_bar(b, b.nv()), v_bar(b, b.nv()),
+                        a_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::rnea_vjp(b.model(), b.workspace, q.data(), v.data(),
+                            a.data(), tau_bar.data(), tau.data(), q_bar.data(), v_bar.data(),
+                            a_bar.data());
+                    });
+                    return nb::make_tuple(tau.object, q_bar.object, v_bar.object, a_bar.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "a"_a, "tau_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "_aba_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, const In2<T>& a_bar,
+                    bool release_gil) {
+                    RobotMajorOut<T> a(b, b.nv()), tau_bar(b, b.nv()), q_bar(b, b.nv()),
+                        v_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::aba_vjp(b.model(), b.workspace, q.data(), v.data(),
+                            tau.data(), a_bar.data(), a.data(), tau_bar.data(), q_bar.data(),
+                            v_bar.data());
+                    });
+                    return nb::make_tuple(a.object, tau_bar.object, q_bar.object, v_bar.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "_mass_matvec_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& x, bool release_gil) {
+                    RobotMajorOut<T> y(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::mass_matvec(
+                            b.model(), b.workspace, q.data(), x.data(), y.data());
+                    });
+                    return y.object;
+                },
+                "workspace"_a, "q"_a, "x"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_inverse_mass_matvec_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& x, bool release_gil) {
+                    RobotMajorOut<T> z(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::inverse_mass_matvec(
+                            b.model(), b.workspace, q.data(), x.data(), z.data());
+                    });
+                    return z.object;
+                },
+                "workspace"_a, "q"_a, "x"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_mass_matvec_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& x, const In2<T>& y_bar, bool release_gil) {
+                    RobotMajorOut<T> y(b, b.nv()), q_bar(b, b.nv()), x_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::mass_matvec_vjp(b.model(), b.workspace, q.data(),
+                            x.data(), y_bar.data(), y.data(), q_bar.data(), x_bar.data());
+                    });
+                    return nb::make_tuple(y.object, q_bar.object, x_bar.object);
+                },
+                "workspace"_a, "q"_a, "x"_a, "y_bar"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_inverse_mass_matvec_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& x, const In2<T>& z_bar, bool release_gil) {
+                    RobotMajorOut<T> z(b, b.nv()), q_bar(b, b.nv()), x_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::inverse_mass_matvec_vjp(b.model(), b.workspace, q.data(),
+                            x.data(), z_bar.data(), z.data(), q_bar.data(), x_bar.data());
+                    });
+                    return nb::make_tuple(z.object, q_bar.object, x_bar.object);
+                },
+                "workspace"_a, "q"_a, "x"_a, "z_bar"_a, nb::kw_only(), "release_gil"_a = true);
 
             // ---- dynamics ------------------------------------------------------------------
             sub.def(

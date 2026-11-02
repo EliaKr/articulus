@@ -31,11 +31,19 @@ $n_q\ne n_v$ for a joint, so \code{Configuration} is the carrier-aware $q$: it k
 \code{se3}, \code{so3}, or \code{se2} block as the matching manifold type, and every other block as a plain tensor.
 For a model without such joints, a plain tensor works directly.
 
+PyTorch's convention is $(\text{batch},\text{dims})$, the opposite of the library's own $(\text{dims},\text{batch})$. On
+the CPU these operations read such tensors in place through \code{simd::robot\_major}
+(Section~\ref{sec:simd-pack-blocks}), keep them for the backward pass with \code{save\_for\_backward}, so changing one in
+place between the two raises PyTorch's own error, and return only the gradients PyTorch asks for.
+
 \subsection{CUDA}
 
 Passing CUDA tensors enqueues the call on PyTorch's current CUDA stream, so it is only ordered against work on that
 stream; crossing streams without synchronizing is the caller's responsibility, as with any custom CUDA PyTorch
-operation. A plain-tensor $q$ stays on the device throughout. A \code{Configuration} decides from the device of the
+operation. The CUDA kernels read and write only the library's own layout, so here inputs and outputs are transposed on
+the device (\code{cuda::batch\_major\_to\_coordinate\_major}, \code{cuda::coordinate\_major\_to\_batch\_major}). A
+forward and backward pair of ABA makes twelve such transposes, which, with the rest of the PyTorch layer, cost about 3--5\% at
+4,096 robots and more. A plain-tensor $q$ stays on the device throughout. A \code{Configuration} decides from the device of the
 call's other tensors. If every block is CUDA-resident there is again no host round trip. Only a \code{Configuration}
 with a CPU-built block has one, bounded: the assembled $q$ is uploaded once per call and $\bar q$ is downloaded once per
 \code{backward()}, so it can flow through the CPU-side autograd graph.

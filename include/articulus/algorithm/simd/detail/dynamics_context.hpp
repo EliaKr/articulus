@@ -38,6 +38,9 @@ namespace articulus::simd::detail
         typename Workspace<T, Width>::DerivativeStorage* storage { nullptr };
         // Which of the storage's per-worker scratch slots this job uses.
         int slot { 0 };
+        // Where the coordinate arrays above are: the whole batch, or one pack (PackBlock).
+        int io_batch_size { workspace.batch_size() };
+        int io_base { packed_robot * Width };
         // Mimic-cluster ABA / Minv scratch (Workspace::mimic_storage()); same slot.
         typename Workspace<T, Width>::MimicStorage* mimic_storage { nullptr };
 
@@ -398,17 +401,17 @@ namespace articulus::simd::detail
         value_type tau(int body, int column) const
         {
             const int vi = model.v_index()[body];
-            return vi >= 0 ? load_coordinate<T, Width>(tau_input, vi + column,
-                                 workspace.batch_size(), packed_robot * Width)
-                           : value_type { };
+            return vi >= 0
+                ? load_coordinate<T, Width>(tau_input, vi + column, io_batch_size, io_base)
+                : value_type { };
         }
 
         void store_acceleration(int body, int column, value_type value)
         {
             const int vi = model.v_index()[body];
             if (vi >= 0) {
-                store_coordinate<T, Width>(value, acceleration_output, vi + column,
-                    workspace.batch_size(), packed_robot * Width);
+                store_coordinate<T, Width>(
+                    value, acceleration_output, vi + column, io_batch_size, io_base);
             }
         }
 
@@ -476,12 +479,12 @@ namespace articulus::simd::detail
                 return;
             }
             const value_type nan(std::numeric_limits<T>::quiet_NaN());
-            const int base = packed_robot * Width;
+            const int base = io_base;
             for (int dof = 0; dof < model.nv(); ++dof) {
-                const value_type value = load_coordinate<T, Width>(
-                    acceleration_output, dof, workspace.batch_size(), base);
-                store_coordinate<T, Width>(select(aba_failed, nan, value), acceleration_output, dof,
-                    workspace.batch_size(), base);
+                const value_type value
+                    = load_coordinate<T, Width>(acceleration_output, dof, io_batch_size, base);
+                store_coordinate<T, Width>(
+                    select(aba_failed, nan, value), acceleration_output, dof, io_batch_size, base);
             }
         }
 
@@ -501,8 +504,8 @@ namespace articulus::simd::detail
                 const int source = model.mimic_source()[body];
                 if (source >= 0) {
                     Pack<T, Width> coordinate = Pack<T, Width>(model.mimic_multiplier()[body])
-                        * load_coordinate<T, Width>(input, model.v_index()[source],
-                            workspace.batch_size(), packed_robot * Width);
+                        * load_coordinate<T, Width>(
+                            input, model.v_index()[source], io_batch_size, io_base);
                     return packed_joint_motion<T, Width>(
                         workspace.joint_subspace_data(body), &coordinate, 1);
                 }
@@ -511,8 +514,8 @@ namespace articulus::simd::detail
             Pack<T, Width> coordinates[6] { };
             if (vi >= 0) {
                 for (int column = 0; column < workspace.joint_nv_data()[body]; ++column) {
-                    coordinates[column] = load_coordinate<T, Width>(
-                        input, vi + column, workspace.batch_size(), packed_robot * Width);
+                    coordinates[column]
+                        = load_coordinate<T, Width>(input, vi + column, io_batch_size, io_base);
                 }
             }
             return packed_joint_motion<T, Width>(
@@ -537,8 +540,8 @@ namespace articulus::simd::detail
         {
             const auto& mimic = model.mimic_joints()[index];
             const int vi = model.v_index()[mimic.source_body];
-            const int batch_size = workspace.batch_size();
-            const int base = packed_robot * Width;
+            const int batch_size = io_batch_size;
+            const int base = io_base;
             const value_type contribution = value_type(mimic.multiplier)
                 * articulus::detail::algorithm_core::motion_force_dot(
                     workspace.joint_subspace_data(mimic.body)[0], force(mimic.body));
@@ -625,8 +628,8 @@ namespace articulus::simd::detail
 
         void store_torque(int body, int column, value_type value)
         {
-            store_coordinate<T, Width>(value, tau_output, model.v_index()[body] + column,
-                workspace.batch_size(), packed_robot * Width);
+            store_coordinate<T, Width>(
+                value, tau_output, model.v_index()[body] + column, io_batch_size, io_base);
         }
 
         transform_type frame_transform(int frame) const
@@ -690,8 +693,8 @@ namespace articulus::simd::detail
 
         void store_torque_tangent(int body, int column, value_type value)
         {
-            store_coordinate<T, Width>(value, dtau_output, model.v_index()[body] + column,
-                workspace.batch_size(), packed_robot * Width);
+            store_coordinate<T, Width>(
+                value, dtau_output, model.v_index()[body] + column, io_batch_size, io_base);
         }
 
         // Mimic hook, mirroring accumulate_mimic_torque() above: the tangent of the
@@ -702,8 +705,8 @@ namespace articulus::simd::detail
         {
             const auto& mimic = model.mimic_joints()[index];
             const int vi = model.v_index()[mimic.source_body];
-            const int batch_size = workspace.batch_size();
-            const int base = packed_robot * Width;
+            const int batch_size = io_batch_size;
+            const int base = io_base;
             const value_type contribution = value_type(mimic.multiplier)
                 * articulus::detail::algorithm_core::motion_force_dot(
                     workspace.joint_subspace_data(mimic.body)[0], tangent_force(mimic.body));
@@ -718,16 +721,15 @@ namespace articulus::simd::detail
         // context).
         value_type residual_component(int body, int column) const
         {
-            return load_coordinate<T, Width>(dtau_output, model.v_index()[body] + column,
-                workspace.batch_size(), packed_robot * Width);
+            return load_coordinate<T, Width>(
+                dtau_output, model.v_index()[body] + column, io_batch_size, io_base);
         }
 
         void store_ddq(int body, int column, value_type value)
         {
             const int vi = model.v_index()[body];
             if (vi >= 0) {
-                store_coordinate<T, Width>(
-                    value, ddq_output, vi + column, workspace.batch_size(), packed_robot * Width);
+                store_coordinate<T, Width>(value, ddq_output, vi + column, io_batch_size, io_base);
             }
         }
 
@@ -742,12 +744,12 @@ namespace articulus::simd::detail
                 return;
             }
             const value_type nan(std::numeric_limits<T>::quiet_NaN());
-            const int base = packed_robot * Width;
+            const int base = io_base;
             for (int dof = 0; dof < model.nv(); ++dof) {
                 const value_type value
-                    = load_coordinate<T, Width>(buffer, dof, workspace.batch_size(), base);
+                    = load_coordinate<T, Width>(buffer, dof, io_batch_size, base);
                 store_coordinate<T, Width>(
-                    select(aba_failed, nan, value), buffer, dof, workspace.batch_size(), base);
+                    select(aba_failed, nan, value), buffer, dof, io_batch_size, base);
             }
         }
 
@@ -780,15 +782,15 @@ namespace articulus::simd::detail
 
         value_type tau_bar(int body, int column) const
         {
-            return load_coordinate<T, Width>(tau_bar_input, model.v_index()[body] + column,
-                workspace.batch_size(), packed_robot * Width);
+            return load_coordinate<T, Width>(
+                tau_bar_input, model.v_index()[body] + column, io_batch_size, io_base);
         }
 
         // aba_vjp() only: the cotangent on aba()'s own output a.
         value_type acceleration_bar(int body, int column) const
         {
-            return load_coordinate<T, Width>(acceleration_bar_input, model.v_index()[body] + column,
-                workspace.batch_size(), packed_robot * Width);
+            return load_coordinate<T, Width>(
+                acceleration_bar_input, model.v_index()[body] + column, io_batch_size, io_base);
         }
 
         // The number of columns the reverse traversal's cross-product
@@ -808,8 +810,8 @@ namespace articulus::simd::detail
         void accumulate_coordinate_cotangent(
             T* output, int body, int column, value_type value) const
         {
-            const int batch_size = workspace.batch_size();
-            const int base = packed_robot * Width;
+            const int batch_size = io_batch_size;
+            const int base = io_base;
             if constexpr (HasMimic) {
                 const int source = model.mimic_source()[body];
                 if (source >= 0) {
@@ -850,8 +852,8 @@ namespace articulus::simd::detail
         void negate_q_bar(int body, int column) const
         {
             const int vi = model.v_index()[body] + column;
-            const int batch_size = workspace.batch_size();
-            const int base = packed_robot * Width;
+            const int batch_size = io_batch_size;
+            const int base = io_base;
             store_coordinate<T, Width>(
                 -load_coordinate<T, Width>(q_bar_output, vi, batch_size, base), q_bar_output, vi,
                 batch_size, base);
@@ -860,8 +862,8 @@ namespace articulus::simd::detail
         void negate_v_bar(int body, int column) const
         {
             const int vi = model.v_index()[body] + column;
-            const int batch_size = workspace.batch_size();
-            const int base = packed_robot * Width;
+            const int batch_size = io_batch_size;
+            const int base = io_base;
             store_coordinate<T, Width>(
                 -load_coordinate<T, Width>(v_bar_output, vi, batch_size, base), v_bar_output, vi,
                 batch_size, base);
