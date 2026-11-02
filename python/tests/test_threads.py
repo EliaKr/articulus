@@ -1,5 +1,7 @@
+import os
 import threading
 import time
+import warnings
 
 import numpy as np
 import pytest
@@ -93,3 +95,109 @@ def test_release_gil_is_keyword_only():
     ws = batch.BatchWorkspace(model, 8)
     with pytest.raises(TypeError):
         batch.rnea(ws, q, v, a, None, False, False, False, False)
+
+
+# ---- articulus.torch on PyTorch's own threads ---------------------------------------------------
+
+
+def _thread_count():
+    return len(os.listdir("/proc/self/task"))
+
+
+def _chain(count=6):
+    model = arti.Model()
+    model.add_root()
+    inertia = arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02)
+    placement = np.eye(4)
+    placement[:3, 3] = [0.1, 0.0, 0.1]
+    for i in range(count):
+        axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
+        model.add_body(f"link{i}", model.num_bodies - 1, arti.Joint.revolute(axis), placement, inertia)
+    return model
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/task"), reason="needs /proc")
+def test_torch_default_runs_on_pytorchs_threads():
+    torch = pytest.importorskip("torch")
+    at = pytest.importorskip("articulus.torch")
+    previous = torch.get_num_threads()
+    torch.set_num_threads(4)
+    try:
+        if at._find_openmp_parallel(torch)[0] is None:
+            pytest.skip("this PyTorch cannot share its threads")
+        count = 64
+        model = _chain()
+        q = torch.rand(count, model.nv, dtype=torch.float64)
+        v = torch.rand(count, model.nv, dtype=torch.float64)
+        tau = torch.rand(count, model.nv, dtype=torch.float64)
+        expected = at.aba(model, q, v, tau, threads=1)
+
+        torch.ones(1 << 22).sum()  # PyTorch's team now exists
+        before = _thread_count()
+        workspace = at.make_workspace(model, count)
+        assert workspace.uses_external_team
+        torch.testing.assert_close(at.aba(model, q, v, tau, workspace=workspace), expected)
+        torch.testing.assert_close(at.aba(model, q, v, tau), expected)
+        torch.ones(1 << 22).sum()
+        assert _thread_count() == before
+
+        # A pool of our own is the way out: it starts threads, which also shows the count works.
+        own = at.make_workspace(model, count, threads=3)
+        assert not own.uses_external_team
+        torch.testing.assert_close(at.aba(model, q, v, tau, workspace=own), expected)
+        assert _thread_count() > before
+    finally:
+        torch.set_num_threads(previous)
+
+
+def test_torch_thread_count_follows_pytorch():
+    torch = pytest.importorskip("torch")
+    at = pytest.importorskip("articulus.torch")
+    previous = torch.get_num_threads()
+    try:
+        if at._find_openmp_parallel(torch)[0] is None:
+            pytest.skip("this PyTorch cannot share its threads")
+        model = _chain()
+        count = 64
+        q, v, tau = (torch.rand(count, model.nv, dtype=torch.float64) for _ in range(3))
+        torch.set_num_threads(2)
+        two = at._workspace(model, count, 0)
+        torch.set_num_threads(3)
+        three = at._workspace(model, count, 0)
+        assert two is not three and two.uses_external_team and three.uses_external_team
+        torch.testing.assert_close(at.aba(model, q, v, tau), at.aba(model, q, v, tau, threads=1))
+    finally:
+        torch.set_num_threads(previous)
+
+
+def test_torch_warns_once_and_falls_back_when_it_cannot_share_threads(monkeypatch):
+    torch = pytest.importorskip("torch")
+    at = pytest.importorskip("articulus.torch")
+    monkeypatch.setattr(at, "_OPENMP_PARALLEL", None)
+    monkeypatch.setattr(at, "_find_openmp_parallel", lambda _: (None, "a test reason"))
+    monkeypatch.setattr(at, "_WORKSPACE_CACHE", {})
+    model = _chain()
+    count = 16
+    q, v, tau = (torch.rand(count, model.nv, dtype=torch.float64) for _ in range(3))
+    with pytest.warns(RuntimeWarning, match="a test reason"):
+        result = at.aba(model, q, v, tau)
+    torch.testing.assert_close(result, at.aba(model, q, v, tau, threads=1))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        at.aba(model, q, v, tau)
+        workspace = at.make_workspace(model, count)
+    assert not workspace.uses_external_team
+
+
+def test_torch_explicit_threads_never_warn(monkeypatch):
+    torch = pytest.importorskip("torch")
+    at = pytest.importorskip("articulus.torch")
+    monkeypatch.setattr(at, "_OPENMP_PARALLEL", None)
+    monkeypatch.setattr(at, "_find_openmp_parallel", lambda _: (None, "a test reason"))
+    monkeypatch.setattr(at, "_WORKSPACE_CACHE", {})
+    model = _chain()
+    q, v, tau = (torch.rand(16, model.nv, dtype=torch.float64) for _ in range(3))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        at.aba(model, q, v, tau, threads=2)
+        at.make_workspace(model, 16, threads=2)

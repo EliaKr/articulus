@@ -36,6 +36,12 @@ the CPU these operations read such tensors in place through \code{simd::robot\_m
 (Section~\ref{sec:simd-pack-blocks}), keep them for the backward pass with \code{save\_for\_backward}, so changing one in
 place between the two raises PyTorch's own error, and return only the gradients PyTorch asks for.
 
+With \code{threads=0}, the default, the CPU path runs on PyTorch's own OpenMP threads, because a pool of ours competes
+with those threads while they spin after a parallel PyTorch operation. There is no Python API for them and linking
+libtorch would make it a dependency, so \code{torch.py} looks \code{GOMP\_parallel} up through libtorch at run time, which
+finds the runtime PyTorch itself uses even if another package loaded a second one, and hands its address to an
+\code{ExternalThreadTeam}. When that fails it warns once and falls back to its own pool.
+
 The ops normally use a workspace cached per model, batch size, and thread count, which stays free of per-robot
 parameters. For domain randomization the caller passes a workspace of its own as \code{workspace=}, in the argument slot
 of the thread count, since every argument of a custom \code{torch.autograd.Function} needs a slot in the tuple its

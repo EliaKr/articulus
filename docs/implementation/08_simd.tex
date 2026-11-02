@@ -48,6 +48,10 @@ copy. External forces keep their own layout, so these overloads do not take them
 Two instantiations of one algorithm may fuse floating-point operations differently, so the two layouts agree to
 rounding rather than bit for bit (\code{tests/simd/robot\_major\_tests.cpp}).
 
+A workspace normally owns a pool of threads, but one built with an \code{ExternalThreadTeam} runs its jobs on another
+runtime's threads, such as PyTorch's OpenMP team (Section~\ref{sec:bindings}). Worker indices then come from the order
+in which the team's threads arrive, and any beyond the workspace's scratch slots return without taking a job.
+
 
 \subsection{SIMD lane behavior}
 

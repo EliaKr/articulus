@@ -440,25 +440,26 @@ since that name is reserved: see `docs/core.md`'s naming note). `SO3.from_gram_s
 `SE2.from_gram_schmidt(z)` takes `(..., 4)` raw coordinates `(a,t)` (no second direction vector or
 Q-correction is needed in 2D, since SO(2) is abelian).
 
-`threads=` (default `0`, all hardware threads) is forwarded to the underlying `BatchWorkspace`, cached per
-`(model, batch size, threads)` the same way the C++/plain-batch API caches its own workspaces.
+`threads=` (default `0`, PyTorch's own threads; see "PyTorch's threads" below) selects the underlying `BatchWorkspace`,
+cached per `(model, batch size, threads)` the same way the C++/plain-batch API caches its own workspaces.
 
 On the CPU, the dynamics ops read `(batch, dim)` tensors in place through the robot-major SIMD algorithms
 (`simd::robot_major` in C++), with no transpose or whole-array copy. The backward pass reads the same
 tensors, so changing one in place between forward and backward raises PyTorch's usual
 "modified by an inplace operation" error.
 
-**PyTorch's own threads slow the CPU path.** After any parallel PyTorch operation, such as summing a loss, its OpenMP
-threads keep spinning and compete with the dynamics' worker threads. On Talos with 2,048 robots and `threads=0`, ABA
-plus its backward pass takes about 1,750-2,020 ns per robot by default and about 1,275-1,310 ns with any of these, so
-set one of them for a CPU dynamics pipeline:
+### PyTorch's threads
 
-```python
-torch.set_num_threads(1)                 # or, before starting Python:
-                                         # OMP_WAIT_POLICY=passive or GOMP_SPINCOUNT=0
-```
+By default (`threads=0`), the CPU dynamics ops attach to PyTorch's own OpenMP threads, at the count
+`torch.get_num_threads()` gives when the call is made, and start no threads of their own. `torch.set_num_threads(1)`
+therefore makes them serial as well.
 
-`torch.set_num_threads(1)` also makes PyTorch's own operations serial. The environment variables keep them parallel.
+If they cannot attach, for example because PyTorch was built without OpenMP, they raise one `RuntimeWarning` per process
+and use a thread pool of their own. `threads=N` always uses a pool of `N` threads of their own.
+
+**Beware of clashes with a pool of our own.** After a parallel operation, such as summing a loss, PyTorch's threads keep
+spinning for a while and compete with the pool, which can slow both down considerably. Setting `OMP_WAIT_POLICY=passive`
+before Python starts removes most of this, but it can slow a network in the same loop.
 
 ### Different parameters per robot
 
@@ -467,6 +468,7 @@ take the batch first, like the rest of this module:
 
 ```python
 ws = at.make_workspace(model, batch_size, device=device)   # threads=, threads_per_block= as for the ops
+                                                           # (threads=0 fixes today's PyTorch thread count)
 
 at.upload_inertias(ws, mass, com, inertia_com)             # (batch, num_bodies), (batch, num_bodies, 3),
                                                            # (batch, num_bodies, 3, 3)

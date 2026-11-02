@@ -48,6 +48,10 @@ namespace articulus_py
                 handle(model), batch_size(batch), workspace(model.model, batch, threads)
             { }
 
+            PyBatch(PyModel<T>& model, int batch, articulus::simd::ExternalThreadTeam team) :
+                handle(model), batch_size(batch), workspace(model.model, batch, team)
+            { }
+
             PyBatch(const PyBatch&) = delete;
             PyBatch& operator=(const PyBatch&) = delete;
             std::mutex mutex; // serializes concurrent use of this workspace (see run_native)
@@ -182,11 +186,27 @@ namespace articulus_py
                 "functions.")
                 .def(
                     "__init__",
-                    [](B* self, PyModel<T>& model, int batch_size, int threads) {
-                        new (self) B(model, batch_size, threads);
+                    [](B* self, PyModel<T>& model, int batch_size, int threads,
+                        std::uintptr_t openmp_parallel) {
+                        if (openmp_parallel == 0) {
+                            new (self) B(model, batch_size, threads);
+                        } else {
+                            new (self) B(model, batch_size,
+                                articulus::simd::ExternalThreadTeam {
+                                    reinterpret_cast<articulus::simd::ExternalThreadTeam::Parallel>(
+                                        openmp_parallel),
+                                    threads });
+                        }
                     },
-                    "model"_a, "batch_size"_a, "threads"_a = 1, nb::keep_alive<1, 2>(),
-                    "threads: 1 = serial, N = that many threads, 0 = hardware concurrency.")
+                    "model"_a, "batch_size"_a, "threads"_a = 1, nb::kw_only(),
+                    "openmp_parallel"_a = 0, nb::keep_alive<1, 2>(),
+                    "threads: 1 = serial, N = that many threads, 0 = hardware concurrency. "
+                    "openmp_parallel: the address of a GOMP_parallel to run on a team of `threads` "
+                    "threads instead of starting any; articulus.torch uses it for PyTorch's.")
+                .def_prop_ro(
+                    "uses_external_team",
+                    [](const B& self) { return self.workspace.uses_external_team(); },
+                    "Whether the work runs on another runtime's threads.")
                 .def_prop_ro("batch_size", [](const B& self) { return self.batch_size; })
                 .def_prop_ro(
                     "simd_width", [](const B&) { return B::width; },

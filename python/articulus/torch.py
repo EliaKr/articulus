@@ -68,8 +68,9 @@ to CPU once per `backward()`, so it can flow through `q_carrier`'s ordinary CPU-
 graph into the manifold op's own CPU backward. `v`/`tau`/`a`/`x` are never touched by either case
 and stay fully CUDA-resident throughout. A plain tensor `q` for a model that needs a
 `Configuration` still raises `TypeError` regardless of device -- that is a model/`q` mismatch,
-not a CUDA limitation. `threads` (CPU worker threads, `0` = all hardware threads) and
-`threads_per_block` (CUDA, `0` = occupancy-based) each only affect their own backend.
+not a CUDA limitation. `threads` (CPU, `0` = PyTorch's own threads, `N` = a pool of `N` threads
+of our own) and `threads_per_block` (CUDA, `0` = occupancy-based) each only affect their own
+backend.
 
 Like the rest of Articulus's PyTorch support, `torch` is imported lazily: the rest of the
 package does not need it installed.
@@ -77,7 +78,10 @@ package does not need it installed.
 from __future__ import annotations
 
 import atexit
+import ctypes
+import warnings
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -1059,14 +1063,60 @@ def _workspace(model: Any, batch_size: int, threads: Any):
         _check_workspace(threads, (_batch.BatchWorkspace, _batch.BatchWorkspace32), model,
                          batch_size, "a CPU call needs a make_workspace(device='cpu') workspace")
         return threads
-    key = (id(model), batch_size, threads)
+    team = _thread_team(_require_torch()) if threads == 0 else None
+    # A team of N and a pool of N are different workspaces, so a team's key is negative.
+    key = (id(model), batch_size, threads if team is None else -team[1])
     cached = _WORKSPACE_CACHE.get(key)
     if cached is not None and cached[0] is model:
         return cached[1]
-    workspace_type = _batch.BatchWorkspace32 if _is_float32(model) else _batch.BatchWorkspace
-    workspace = workspace_type(model, batch_size, threads=threads)
+    workspace = _new_workspace(model, batch_size, threads, team)
     _WORKSPACE_CACHE[key] = (model, workspace)
     return workspace
+
+
+def _new_workspace(model: Any, batch_size: int, threads: int, team: "tuple[int, int] | None"):
+    workspace_type = _batch.BatchWorkspace32 if _is_float32(model) else _batch.BatchWorkspace
+    if team is None:
+        return workspace_type(model, batch_size, threads=threads)
+    return workspace_type(model, batch_size, threads=team[1], openmp_parallel=team[0])
+
+
+_OPENMP_PARALLEL: "tuple[int | None, str] | None" = None
+
+
+def _find_openmp_parallel(torch) -> "tuple[int | None, str]":
+    """The `GOMP_parallel` PyTorch itself runs on, or None and why not. Looking the symbol up
+    through libtorch searches libtorch's own dependencies, so another OpenMP runtime loaded into
+    this process by some other package cannot be picked by mistake."""
+    if "parallel backend: OpenMP" not in torch.__config__.parallel_info():
+        return None, "this PyTorch does not use OpenMP"
+    directory = Path(torch.__file__).parent / "lib"
+    libraries = sorted(directory.glob("libtorch_cpu.*")) + sorted(directory.glob("libtorch.*"))
+    if not libraries:
+        return None, f"no libtorch found in {directory}"
+    for library in libraries:
+        try:
+            parallel = ctypes.CDLL(str(library)).GOMP_parallel
+        except (OSError, AttributeError):
+            continue
+        return ctypes.cast(parallel, ctypes.c_void_p).value, ""
+    return None, f"{libraries[0].name} does not reach a GOMP_parallel"
+
+
+def _thread_team(torch) -> "tuple[int, int] | None":
+    """What `threads=0` runs on: (the GOMP_parallel of PyTorch, its thread count). None, after
+    one warning per process, when PyTorch's threads cannot be used."""
+    global _OPENMP_PARALLEL
+    if _OPENMP_PARALLEL is None:
+        _OPENMP_PARALLEL = _find_openmp_parallel(torch)
+        if _OPENMP_PARALLEL[0] is None:
+            warnings.warn(
+                f"articulus.torch cannot run on PyTorch's threads ({_OPENMP_PARALLEL[1]}), so "
+                "threads=0 uses a thread pool of its own, which can compete with PyTorch's "
+                "threads and slow both down; see 'PyTorch's threads' in docs/python.md",
+                RuntimeWarning, stacklevel=2)
+    parallel = _OPENMP_PARALLEL[0]
+    return None if parallel is None else (parallel, torch.get_num_threads())
 
 
 # The CUDA counterpart of _WORKSPACE_CACHE/_workspace: same shape (a plain dict, cleared eagerly
@@ -1459,12 +1509,13 @@ def make_workspace(model: Any, batch_size: int, *, device: Any = "cpu", threads:
                    threads_per_block: int = 0):
     """A workspace of its own for per-robot parameters, to pass as `workspace=` to `aba`, `rnea`,
     `mass_matvec` and `inverse_mass_matvec`: a `BatchWorkspace` for a CPU `device`, a `cu.Batch` for
-    a CUDA one. Those calls then ignore their `threads` and `threads_per_block`."""
+    a CUDA one. Those calls then ignore their `threads` and `threads_per_block`. `threads=0` is
+    PyTorch's own threads at their current count, as for the dynamics ops."""
     torch = _require_torch()
     device = torch.device(device)
     if device.type == "cpu":
-        workspace_type = _batch.BatchWorkspace32 if _is_float32(model) else _batch.BatchWorkspace
-        return workspace_type(model, batch_size, threads=threads)
+        return _new_workspace(model, batch_size, threads,
+                              _thread_team(torch) if threads == 0 else None)
     if device.type != "cuda":
         raise ValueError(f"unsupported device {device}")
     device_index = torch.cuda.current_device() if device.index is None else device.index
@@ -1516,9 +1567,9 @@ def aba(model: Any, q: Any, v: Any, tau: Any, *, threads: int = 0, threads_per_b
     all CUDA-built gets the same zero-copy treatment as a plain CUDA tensor; one built from
     CPU-only manifold blocks (mixed with CUDA `v`/`tau`) uploads the assembled `q` once (forward)
     and downloads the resulting `q_bar` once (backward) instead -- bounded by `q`'s own size, not
-    by the per-robot dynamics cost. `v`/`tau`/`a` never leave the GPU either way. `threads` (CPU
-    worker threads) and `threads_per_block` (CUDA, 0 = occupancy-based) each only affect their
-    own backend."""
+    by the per-robot dynamics cost. `v`/`tau`/`a` never leave the GPU either way. `threads` (CPU,
+    0 = PyTorch's own threads, N = a pool of N threads of our own) and `threads_per_block` (CUDA,
+    0 = occupancy-based) each only affect their own backend."""
     torch = _require_torch()
     if workspace is not None:
         threads = threads_per_block = workspace

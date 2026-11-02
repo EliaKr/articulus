@@ -27,6 +27,29 @@
 #include <utility>
 #include <vector>
 
+namespace articulus::simd
+{
+
+    // clang-format off
+    /**
+     * @brief A team of threads owned by someone else, for a workspace to run its jobs on instead of
+     * starting its own, for example the OpenMP threads of a framework in the same process.
+     *
+     * `parallel` has the signature of OpenMP's `GOMP_parallel`: it runs `job(data)` once on each
+     * of up to `threads` threads, including the calling one, and returns when all have finished.
+     * It is always called with `flags == 0`.
+     */
+    // clang-format on
+    struct ExternalThreadTeam
+    {
+        using Parallel = void (*)(void (*job)(void*), void* data, unsigned threads, unsigned flags);
+
+        Parallel parallel { nullptr };
+        int threads { 0 };
+    };
+
+} // namespace articulus::simd
+
 namespace articulus::simd::detail
 {
 
@@ -36,8 +59,12 @@ namespace articulus::simd::detail
     class ThreadPool
     {
     public:
-        explicit ThreadPool(int thread_count) : thread_count_(thread_count)
+        explicit ThreadPool(int thread_count, ExternalThreadTeam team = { }) :
+            thread_count_(thread_count), team_(team)
         {
+            if (team_.parallel != nullptr) {
+                return;
+            }
             try {
                 workers_.reserve(static_cast<std::size_t>(thread_count_ - 1));
                 for (int worker = 1; worker < thread_count_; ++worker) {
@@ -70,6 +97,10 @@ namespace articulus::simd::detail
                 for (int job = 0; job < count; ++job) {
                     call(function, job, 0);
                 }
+                return;
+            }
+            if (team_.parallel != nullptr) {
+                run_on_team(count, function);
                 return;
             }
 
@@ -111,7 +142,56 @@ namespace articulus::simd::detail
             }
         }
 
+        bool uses_external_team() const { return team_.parallel != nullptr; }
+
     private:
+        // The whole team is asked for even when fewer threads have work: OpenMP destroys the
+        // threads of a team that shrinks, and the framework's next parallel region would have to
+        // start them again. Threads beyond thread_count_ have no scratch, so they return at once.
+        template <class Callable> void run_on_team(int count, Callable& function)
+        {
+            struct Shared
+            {
+                Callable* function;
+                int job_count;
+                int worker_limit;
+                std::atomic<int> next_job { 0 };
+                std::atomic<int> next_worker { 0 };
+                std::atomic<bool> cancelled { false };
+                std::mutex mutex { };
+                std::exception_ptr failure { };
+            } shared { std::addressof(function), count, thread_count_ };
+
+            team_.parallel(
+                [](void* data) {
+                    Shared& state = *static_cast<Shared*>(data);
+                    const int worker = state.next_worker.fetch_add(1, std::memory_order_relaxed);
+                    if (worker >= state.worker_limit) {
+                        return;
+                    }
+                    // An exception must not leave the team's thread.
+                    while (!state.cancelled.load(std::memory_order_relaxed)) {
+                        const int job = state.next_job.fetch_add(1, std::memory_order_relaxed);
+                        if (job >= state.job_count) {
+                            return;
+                        }
+                        try {
+                            call(*state.function, job, worker);
+                        } catch (...) {
+                            std::lock_guard<std::mutex> lock(state.mutex);
+                            if (!state.failure) {
+                                state.failure = std::current_exception();
+                            }
+                            state.cancelled.store(true, std::memory_order_relaxed);
+                        }
+                    }
+                },
+                &shared, static_cast<unsigned>(team_.threads), 0);
+            if (shared.failure) {
+                std::rethrow_exception(shared.failure);
+            }
+        }
+
         template <class Callable> static void call(Callable& function, int job, int worker)
         {
             if constexpr (std::is_invocable_v<Callable&, int, int>) {
@@ -184,6 +264,7 @@ namespace articulus::simd::detail
         }
 
         int thread_count_ { 1 };
+        ExternalThreadTeam team_;
         std::vector<std::thread> workers_;
         std::mutex mutex_;
         std::condition_variable start_condition_;
@@ -370,6 +451,21 @@ namespace articulus::simd
         // available hardware concurrency, capped by the number of packed
         // robot groups in this workspace.
         Workspace(const Model<T>& model, int batch_size, int threads = 1) :
+            Workspace(model, batch_size, threads, ExternalThreadTeam { })
+        { }
+
+        // clang-format off
+        /**
+         * @brief A workspace that runs its jobs on `team` and starts no threads of its own.
+         * @throws std::invalid_argument When `team` has no `parallel` or no threads.
+         */
+        // clang-format on
+        Workspace(const Model<T>& model, int batch_size, ExternalThreadTeam team) :
+            Workspace(model, batch_size, checked_team(team).threads, team)
+        { }
+
+    private:
+        Workspace(const Model<T>& model, int batch_size, int threads, ExternalThreadTeam team) :
             model_(&model),
             batch_size_(batch_size),
             packed_batch_size_(checked_packed_batch_size(batch_size)),
@@ -416,7 +512,7 @@ namespace articulus::simd
             articulated_D_inverse_scalar_(
                 static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
             articulated_u_(static_cast<std::size_t>(joint_dof_offset_.back()) * scratch_slots_),
-            thread_pool_(checked_thread_count(threads, packed_batch_size_))
+            thread_pool_(checked_thread_count(threads, packed_batch_size_), team)
         {
             const ModelView<T> model_view = model.view();
             use_shared_parameters();
@@ -441,7 +537,9 @@ namespace articulus::simd
             if (model.num_mimic_joints() > 0) {
                 mimic_view_ = model_view;
                 tree_model_ = std::make_unique<Model<T>>(model.independent_copy());
-                tree_workspace_ = std::make_unique<Workspace>(*tree_model_, batch_size, threads);
+                tree_workspace_ = team.parallel != nullptr
+                    ? std::make_unique<Workspace>(*tree_model_, batch_size, team)
+                    : std::make_unique<Workspace>(*tree_model_, batch_size, threads);
                 const std::size_t batch = static_cast<std::size_t>(batch_size);
                 tree_state_.nt = model.tree_nv();
                 tree_state_.ntq = model.tree_nq();
@@ -460,10 +558,14 @@ namespace articulus::simd
             }
         }
 
+    public:
         const Model<T>& model() const { return *model_; }
         int batch_size() const { return batch_size_; }
         int packed_batch_size() const { return packed_batch_size_; }
         int thread_count() const { return thread_pool_.thread_count(); }
+
+        /** @brief Whether the jobs run on an `ExternalThreadTeam`. */
+        bool uses_external_team() const { return thread_pool_.uses_external_team(); }
 
         bool has_body_poses() const { return body_poses_valid_; }
         bool has_frame_poses() const { return frame_poses_valid_; }
@@ -1012,6 +1114,15 @@ namespace articulus::simd
                     = offsets[static_cast<std::size_t>(body)] + (power == 1 ? nv : nv * nv);
             }
             return offsets;
+        }
+
+        static ExternalThreadTeam checked_team(ExternalThreadTeam team)
+        {
+            if (team.parallel == nullptr || team.threads < 1) {
+                throw std::invalid_argument(
+                    "SIMD external thread team needs a function and threads");
+            }
+            return team;
         }
 
         static int checked_thread_count(int requested, int packed_batch_size)

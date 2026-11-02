@@ -715,6 +715,12 @@ block makes the layout of those arrays a detail of loading and storing a pack: `
 RNEA, ABA, the mass-matrix products and their JVPs and VJPs on robot-major arrays
 (`q[robot * nq + coordinate]`) with no whole-array copy. External forces keep their own layout.
 
+A workspace built with an `ExternalThreadTeam` runs these jobs on someone else's threads and starts none of its own.
+The team's `parallel` has the signature of OpenMP's `GOMP_parallel`, which is how `articulus.torch` shares PyTorch's
+threads instead of competing with them. The whole team is asked for even when the batch has fewer packs than threads,
+because OpenMP destroys the threads of a team that shrinks and the framework's next parallel region would have to
+start them again; threads beyond the workspace's count take no job, since they have no scratch.
+
 Uploads compute the derived values on the host, so they belong in resets rather than every step. They
 are always validated, and an inertia must be symmetric, since only its upper triangle is kept. `articulus::total_mass(model)` still reports the model's own value; the
 center-of-mass algorithms use each robot's masses. See [benchmarks.md](benchmarks.md#per-robot-parameters)
