@@ -162,7 +162,10 @@ find_package(Threads REQUIRED)
 if(ARTICULUS_ENABLE_WARNINGS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
     add_compile_options(-Wall -Wextra)
     if(ARTICULUS_WARNINGS_AS_ERRORS)
-        add_compile_options(-Werror)
+        # nvcc's own --Werror takes a value; -Xcompiler reaches the host compiler behind it.
+        add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-Werror>"
+            "$<$<COMPILE_LANGUAGE:CUDA>:SHELL:--Werror all-warnings>"
+            "$<$<COMPILE_LANGUAGE:CUDA>:SHELL:-Xcompiler -Werror>")
     endif()
 endif()
 
@@ -772,6 +775,10 @@ if(ARTICULUS_BUILD_TESTS)
             tests/cuda/frame_kinematics_tests.cu
             tests/cuda/batch_tests.cu
             tests/cuda/error_tests.cu)
+        # Its reference is long double on the host; the HD templates instantiated with it never run
+        # on the device.
+        set_source_files_properties(tests/cuda/configuration_tests.cu PROPERTIES
+            COMPILE_OPTIONS "--diag-suppress=20208")
         set(_articulus_cuda_test_libs ${_articulus_cuda_test_target})
         set(_articulus_cuda_test_defs)
         if(TARGET articulus_urdf AND EXISTS "${ARTICULUS_URDF_ASSET_DIR}")

@@ -236,10 +236,10 @@ namespace articulus::cuda
     {
     public:
         explicit DeviceModel(const Model<T>& model) :
+            host_model_(model),
             njoints_(model.num_bodies()),
             nframes_(model.num_frames()),
-            host_frames_(model.frames()),
-            host_model_(model)
+            host_frames_(model.frames())
         {
             const ModelView<T> host = model.view();
             d_parent_ = detail::allocate<std::int32_t>(njoints_);

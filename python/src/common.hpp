@@ -366,10 +366,6 @@ namespace articulus_py
         Output(const nb::object& out, std::vector<std::size_t> shape, const char* name,
             bool column_major = false)
         {
-            std::size_t count = 1;
-            for (const std::size_t extent : shape) {
-                count *= extent;
-            }
             if (out.is_none()) {
                 // A new numpy array made by numpy.empty: cheaper than wrapping a C++ buffer (no
                 // capsule, no DLPack round trip). Its data pointer stays valid as long as `object`

@@ -64,7 +64,9 @@ namespace articulus::benchmarks
     {
         constexpr int width = articulus::simd::native_width_v<T>;
         using Pack = articulus::simd::Pack<T, width>;
-        std::fill(y, y + nv, T(0));
+        for (int column = 0; column < nv; ++column) {
+            y[column] = T(0);
+        }
         for (int row = 0; row < nv; ++row) {
             const T* row_values = M + static_cast<std::size_t>(row) * static_cast<std::size_t>(nv);
             const Pack scale(x[row]);

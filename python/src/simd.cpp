@@ -407,7 +407,10 @@ namespace articulus_py
                 "workspace.");
             sub.def(
                 "compute_jacobians",
-                [](B& b, bool release_gil) { simd::compute_jacobians(b.model(), b.workspace); },
+                [](B& b, bool release_gil) {
+                    run_native(b.mutex, release_gil,
+                        [&] { simd::compute_jacobians(b.model(), b.workspace); });
+                },
                 "workspace"_a, nb::kw_only(), "release_gil"_a = true,
                 "Cache the joint columns from the poses already in the workspace "
                 "(forward_kinematics).");
@@ -502,7 +505,8 @@ namespace articulus_py
             sub.def(
                 "compute_jacobians_time_derivative",
                 [](B& b, bool release_gil) {
-                    simd::compute_jacobians_time_derivative(b.model(), b.workspace);
+                    run_native(b.mutex, release_gil,
+                        [&] { simd::compute_jacobians_time_derivative(b.model(), b.workspace); });
                 },
                 "workspace"_a, nb::kw_only(), "release_gil"_a = true,
                 "The same from the poses and velocities already in the workspace.");

@@ -196,7 +196,6 @@ private:
 template <class T> void test_cuda_integrate_and_interpolate()
 {
     ConfigurationBatch<T> f;
-    constexpr int batch_size = ConfigurationBatch<T>::batch_size;
     const T tolerance = ConfigurationBatch<T>::tolerance;
     const auto& expected = f.expected;
     const auto& expected_interpolation = f.expected_interpolation;
