@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/algorithm/detail/mimic_tree.hpp>
+#include <articulus/algorithm/simd/detail/packed_io.hpp>
 #include <articulus/batch/simd/workspace.hpp>
 
 // SIMD counterparts of algorithm/detail/mimic_tree.hpp: CRBA and the derivatives of a model with
@@ -37,6 +38,49 @@ namespace articulus::simd::detail
         for (int body = 0; body < model.num_bodies(); ++body) {
             for (std::size_t env = 0; env < batch; ++env) {
                 articulus::detail::mimic_expand_body_rate(view, body, x, tree_x, batch, env);
+            }
+        }
+    }
+
+    // The tree layout's model has no armature, damping or friction: they belong to the public
+    // coordinates, so the mimic paths add them to the projected matrices.
+    template <class T, int Width>
+    void mimic_add_armature(const Model<T>& model, const Workspace<T, Width>& workspace, T* M)
+    {
+        if (!workspace.has_armature()) {
+            return;
+        }
+        const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        for (std::size_t coordinate = 0; coordinate < nv; ++coordinate) {
+            T* diagonal = M + (coordinate * nv + coordinate) * batch;
+            for (std::size_t robot = 0; robot < batch; ++robot) {
+                diagonal[robot]
+                    += workspace
+                           .armature(static_cast<int>(coordinate), static_cast<int>(robot / Width))
+                           .lane(static_cast<int>(robot % Width));
+            }
+        }
+    }
+
+    template <class T, int Width>
+    void mimic_add_passive_slope(
+        const Model<T>& model, const Workspace<T, Width>& workspace, const T* v, T* dtau_dv)
+    {
+        if (!workspace.has_passive_joint_torque()) {
+            return;
+        }
+        const int batch = workspace.batch_size();
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        for (int coordinate = 0; coordinate < model.nv(); ++coordinate) {
+            T* diagonal
+                = dtau_dv + (static_cast<std::size_t>(coordinate) * nv + coordinate) * batch;
+            for (int packed = 0; packed * Width < batch; ++packed) {
+                const auto slope = workspace.passive_joint_slope(coordinate, packed,
+                    load_coordinate<T, Width>(v, coordinate, batch, packed * Width));
+                for (int lane = 0; lane < Width && packed * Width + lane < batch; ++lane) {
+                    diagonal[packed * Width + lane] += slope.lane(lane);
+                }
             }
         }
     }

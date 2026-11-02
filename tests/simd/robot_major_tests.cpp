@@ -159,6 +159,12 @@ namespace articulus_test::simd_robot_major
                 [] {
                     test_matches<double, double_width>(simd_mimic::make_model<double>(), 1);
                     test_matches<double, double_width>(simd_mimic::make_model<double>(), 3);
+                    test_matches<double, double_width>(
+                        per_robot::with_robot_joint_dynamics(models::branching_tree<double>(), 2),
+                        3);
+                    test_matches<double, double_width>(
+                        per_robot::with_robot_joint_dynamics(simd_mimic::make_model<double>(), 2),
+                        3);
                 } },
             { "matches_mimic_floating<float, native>",
                 [] { test_matches<float, float_width>(simd_mimic::make_model<float>(true), 3); } },

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/core/joint_dynamics.hpp>
 #include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/mimic.hpp>
 
@@ -59,6 +60,7 @@ namespace articulus::detail::algorithm_core
         initialize_rnea_forces(context);
         propagate_rnea_forces(context);
         project_mimic_torques(context);
+        add_joint_dynamics_torque(context);
     }
 
 } // namespace articulus::detail::algorithm_core

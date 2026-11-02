@@ -641,6 +641,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/core/math_tests.cpp
             tests/core/lie_tests.cpp
             tests/core/model_tests.cpp
+            tests/core/joint_dynamics_tests.cpp
             tests/core/configuration_tests.cpp
             tests/core/kinematics_tests.cpp
             tests/core/jacobian_tests.cpp

@@ -57,6 +57,8 @@ namespace articulus::cuda
             crba(*model.tree_model(), tree, stream);
             detail::project_mimic_matrix(batch.model_view(), model.mimic_layout(),
                 batch.batch_size(), tree.mass_matrix_device(), batch.mass_matrix_device(), stream);
+            detail::add_mimic_armature(
+                batch.model_view(), batch.batch_size(), batch.mass_matrix_device(), stream);
             batch.invalidate_computed_state();
             batch.mark_mass_matrix();
             return;

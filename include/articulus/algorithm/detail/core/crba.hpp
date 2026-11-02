@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/core/joint_dynamics.hpp>
 #include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/core/world_frame.hpp>
 #include <articulus/algorithm/detail/mimic.hpp>
@@ -290,6 +291,7 @@ namespace articulus::detail::algorithm_core
                 }
             }
         }
+        add_armature_to_mass_matrix(context, M);
     }
 
     template <class Context>
@@ -298,6 +300,7 @@ namespace articulus::detail::algorithm_core
         context.clear_mass_matrix(M);
         accumulate_composite_rigid_body_inertia(context);
         fill_mass_matrix_rigid(context, M);
+        add_armature_to_mass_matrix(context, M);
     }
 
     template <class Context>
@@ -306,6 +309,7 @@ namespace articulus::detail::algorithm_core
         context.clear_mass_matrix(M);
         accumulate_composite_inertia(context);
         fill_mass_matrix(context, M);
+        add_armature_to_mass_matrix(context, M);
     }
 
 } // namespace articulus::detail::algorithm_core

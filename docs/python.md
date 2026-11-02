@@ -236,6 +236,24 @@ the configuration operations (`integrate`, `random_configuration`, ...) and fram
 not change once it is in use: `model.gravity` is read-only, and `model.with_gravity(g)`, `with_inertia(body, inertia)`
 and `with_inertias(inertias)` return a new model.
 
+### Armature, damping and friction
+
+These are off by default. `model.with_armature(armature)`, `model.with_damping(damping)` and
+`model.with_friction(friction, velocity_scale)` return a model that applies them to every robot, with no per-robot
+memory; each takes `nv` values, and `velocity_scale` is one number or `nv`. Inverse dynamics is then
+
+```text
+tau = M(q) a + C(q, v) + g(q) + armature a + damping v + friction v / sqrt(v^2 + velocity_scale^2)
+```
+
+and everything else follows from it, including every derivative. A smaller `velocity_scale` is closer to true Coulomb
+friction but stiffer: the largest slope is `friction / velocity_scale`. `model.with_joint_info_dynamics(velocity_scale)`
+applies the damping and friction of a URDF's `<dynamics>` tags, which are otherwise only descriptive.
+
+For values per robot, `BatchWorkspace` and `cu.Batch` have `upload_armature(armature)`, `upload_damping(damping)` and
+`upload_friction(friction, velocity_scale)`, each array `(nv, batch)`, with the same `robots=` and
+`clear_parameter_overrides()` as the uploads below.
+
 ### Different parameters per robot
 
 `BatchWorkspace` and `cu.Batch` can give each robot its own inertias and gravity, without changing the model. The
@@ -473,6 +491,9 @@ ws = at.make_workspace(model, batch_size, device=device)   # threads=, threads_p
 at.upload_inertias(ws, mass, com, inertia_com)             # (batch, num_bodies), (batch, num_bodies, 3),
                                                            # (batch, num_bodies, 3, 3)
 at.upload_gravity(ws, gravity)                             # (batch, 3)
+at.upload_armature(ws, armature)                           # (batch, nv)
+at.upload_damping(ws, damping)                             # (batch, nv)
+at.upload_friction(ws, friction, velocity_scale)           # (batch, nv), (batch, nv)
 
 a = at.aba(model, q, v, tau, workspace=ws)                 # rnea, mass_matvec, inverse_mass_matvec too
 a.sum().backward()
@@ -490,6 +511,9 @@ workspace serves one model, batch size and backend, and any other use raises an 
 can no longer be differentiated with the values it used. Its `backward` raises `RuntimeError` instead of returning
 wrong gradients. In backpropagation through time, that means keeping a rollout's parameters fixed until its `backward`:
 a robot that finishes early gets its new parameters with the next rollout.
+
+Values that are the same for all robots belong on the model (`model.with_damping(...)` and so on), which needs no
+workspace of your own and has no per-robot cost.
 
 ### CUDA
 

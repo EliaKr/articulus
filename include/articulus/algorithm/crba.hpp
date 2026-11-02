@@ -49,6 +49,11 @@ namespace articulus
                 context.crba_weight_data = tree.weight.data();
                 context.crba_public_nv = model.nv;
                 algorithm_core::crba_world(context, M);
+                if (model.armature != nullptr) {
+                    for (int i = 0; i < model.nv; ++i) {
+                        M[i * model.nv + i] += model.joint_armature(i, 0);
+                    }
+                }
             } else {
                 workspace.invalidate_body_state();
                 detail::compute_dynamics_kinematics(model, q, workspace);

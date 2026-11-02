@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/aba.hpp>
+#include <articulus/algorithm/detail/core/joint_dynamics.hpp>
 #include <articulus/algorithm/detail/core/rnea_jvp.hpp>
 
 namespace articulus::detail::algorithm_core
@@ -164,6 +165,7 @@ namespace articulus::detail::algorithm_core
         initialize_rnea_forces_jvp(context);
         propagate_rnea_forces_jvp(context);
         project_mimic_torques_jvp(context);
+        add_joint_dynamics_torque_tangent(context);
 
         // residual r = dtau - g, reusing dtau_output (which propagate_rnea_
         // forces_jvp() just filled with g) and the caller's dtau as tau_input

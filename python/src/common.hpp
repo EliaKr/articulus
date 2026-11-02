@@ -228,6 +228,16 @@ namespace articulus_py
         return inertias;
     }
 
+    // A (nv, batch) array of joint values as the uploads take them.
+    template <class T>
+    std::vector<T> joint_values_from_array(
+        const In2<T>& values, std::size_t nv, std::size_t batch, const char* name)
+    {
+        require(values.shape(0) == nv && values.shape(1) == batch,
+            std::string(name) + " must have shape (nv, batch)");
+        return std::vector<T>(values.data(), values.data() + values.size());
+    }
+
     // gravity (3, batch) into one vector per robot.
     template <class T>
     std::vector<articulus::Vec3<T>> gravity_from_array(const In2<T>& gravity, std::size_t batch)

@@ -268,6 +268,61 @@ namespace articulus_py
                 },
                 "gravity"_a, "A copy of this model with another world gravity vector.")
             .def(
+                "with_armature",
+                [](const Handle& self, const In1<T>& armature) {
+                    return new Handle(self.model.with_armature(
+                        std::vector<T>(armature.data(), armature.data() + armature.size())));
+                },
+                "armature"_a,
+                "A copy of this model with rotor inertia: armature[i] is added to entry (i, i) of "
+                "the mass matrix.")
+            .def(
+                "with_damping",
+                [](const Handle& self, const In1<T>& damping) {
+                    return new Handle(self.model.with_damping(
+                        std::vector<T>(damping.data(), damping.data() + damping.size())));
+                },
+                "damping"_a,
+                "A copy of this model with viscous joint friction: the torque of a motion grows by "
+                "damping[i] * v[i].")
+            .def(
+                "with_friction",
+                [](const Handle& self, const In1<T>& friction, const In1<T>& velocity_scale) {
+                    return new Handle(self.model.with_friction(
+                        std::vector<T>(friction.data(), friction.data() + friction.size()),
+                        std::vector<T>(
+                            velocity_scale.data(), velocity_scale.data() + velocity_scale.size())));
+                },
+                "friction"_a, "velocity_scale"_a,
+                "A copy of this model with smooth Coulomb joint friction: the torque of a motion "
+                "grows by friction[i] * v / sqrt(v * v + velocity_scale[i] ** 2). A smaller scale "
+                "is closer to true Coulomb friction but stiffer.")
+            .def(
+                "with_friction",
+                [](const Handle& self, const In1<T>& friction, T velocity_scale) {
+                    return new Handle(self.model.with_friction(
+                        std::vector<T>(friction.data(), friction.data() + friction.size()),
+                        velocity_scale));
+                },
+                "friction"_a, "velocity_scale"_a,
+                "with_friction with one velocity scale for every coordinate.")
+            .def(
+                "with_joint_info_dynamics",
+                [](const Handle& self, T friction_velocity_scale) {
+                    return new Handle(self.model.with_joint_info_dynamics(friction_velocity_scale));
+                },
+                "friction_velocity_scale"_a,
+                "A copy of this model that applies the damping and friction of its joint metadata "
+                "(for example a URDF <dynamics> tag), which are otherwise only descriptive.")
+            .def_prop_ro(
+                "armature", [](const Handle& self) { return real_array<T>(self.model.armature()); })
+            .def_prop_ro(
+                "damping", [](const Handle& self) { return real_array<T>(self.model.damping()); })
+            .def_prop_ro(
+                "friction", [](const Handle& self) { return real_array<T>(self.model.friction()); })
+            .def_prop_ro("friction_velocity",
+                [](const Handle& self) { return real_array<T>(self.model.friction_velocity()); })
+            .def(
                 "with_inertia",
                 [](const Handle& self, int body, const Inertia<T>& inertia) {
                     return new Handle(self.model.with_inertia(body, inertia));

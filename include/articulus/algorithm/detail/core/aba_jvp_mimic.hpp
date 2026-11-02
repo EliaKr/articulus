@@ -2,6 +2,7 @@
 
 #include <articulus/algorithm/detail/core/aba_jvp.hpp>
 #include <articulus/algorithm/detail/core/aba_mimic.hpp>
+#include <articulus/algorithm/detail/core/joint_dynamics.hpp>
 
 // Constraint-embedding companion to aba_jvp_mimic.hpp's matrix-free M(q)^-1 solve,
 // for a model with mimic joints. The identity is unchanged (see aba_jvp.hpp):
@@ -266,6 +267,7 @@ namespace articulus::detail::algorithm_core
         initialize_rnea_forces_jvp(context);
         propagate_rnea_forces_jvp(context);
         project_mimic_torques_jvp(context);
+        add_joint_dynamics_torque_tangent(context);
 
         // See aba_jvp.hpp's aba_jvp_tangent(): goes through store_torque_tangent()/
         // residual_component() rather than indexing dtau_output directly, so a

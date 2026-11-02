@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/core/joint_dynamics.hpp>
 #include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/mimic.hpp>
 
@@ -75,6 +76,7 @@ namespace articulus::detail::algorithm_core
         forward_mass_matrix_vector_product(context);
         backward_mass_matrix_vector_product(context);
         project_mimic_mass_matrix_vector_product(context);
+        add_joint_dynamics_torque_tangent(context);
     }
 
 } // namespace articulus::detail::algorithm_core

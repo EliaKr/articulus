@@ -42,7 +42,8 @@ namespace articulus::detail::algorithm_core
                 const SubspaceKind kind = context.subspace_kind(body, 0);
                 const auto U = inertia_mul_typed(kind, context.articulated_inertia(body), subspace);
                 context.set_articulated_U(body, 0, U);
-                const value_type joint_inertia_scalar = motion_force_dot_typed(kind, subspace, U);
+                const value_type joint_inertia_scalar
+                    = motion_force_dot_typed(kind, subspace, U) + context.joint_armature(body, 0);
                 if (!context.valid_joint_inertia(body, joint_inertia_scalar)) {
                     context.handle_aba_failure(body);
                     return false;
@@ -60,6 +61,9 @@ namespace articulus::detail::algorithm_core
                         joint_inertia[row * 6 + column]
                             = motion_force_dot(context.joint_subspace(body, row), U);
                     }
+                }
+                for (int column = 0; column < dimension; ++column) {
+                    joint_inertia[column * 6 + column] += context.joint_armature(body, column);
                 }
 
                 value_type factor[36] { };

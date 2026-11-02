@@ -13,6 +13,8 @@
 
 #include <cuda_runtime_api.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -316,6 +318,16 @@ namespace articulus::cuda
                 d_joint_subspace_kind_, d_ancestor_column_offset_, d_ancestor_columns_,
                 d_subtree_column_offset_, d_subtree_columns_, d_subtree_child_offset_ };
             view_.compact_inertia = d_compact_inertia_;
+            if (!model.armature().empty()) {
+                view_.armature = upload_extra(model.armature());
+            }
+            if (!model.damping().empty()) {
+                view_.damping = upload_extra(model.damping());
+            }
+            if (!model.friction().empty()) {
+                view_.friction = upload_extra(model.friction());
+                view_.friction_velocity = upload_extra(model.friction_velocity());
+            }
             if (model.num_mimic_joints() > 0) {
                 upload_mimic(model, host, subtree);
             }
@@ -901,16 +913,118 @@ namespace articulus::cuda
             invalidate_computed_state();
         }
 
-        /** @brief Back to the model's inertias and gravity for all robots; frees the uploads. */
+        // clang-format off
+        /**
+         * @brief Give every robot its own armature, without changing the model.
+         * @param armature `armature[coordinate * batch_size + robot]`.
+         * @throws std::invalid_argument When the size is wrong or a value is negative or not finite.
+         */
+        // clang-format on
+        void upload_armature(const std::vector<T>& armature)
+        {
+            upload_joint_values(all_robots(),
+                { { &armature, false, "armature", T(0), &robot_armature_, &model_.armature,
+                    model_owner_->view().armature } },
+                model_.armature_stride);
+        }
+
+        // clang-format off
+        /**
+         * @brief `upload_armature` for some robots only; the others keep their values.
+         *
+         * Makes one transfer of the changed values, however many robots change, and returns once
+         * they are in place on every stream.
+         *
+         * @param robots The robots to change, each at most once.
+         * @param armature `armature[coordinate * robots.size() + i]` for `robots[i]`.
+         * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
+         */
+        // clang-format on
+        void upload_armature(const std::vector<int>& robots, const std::vector<T>& armature)
+        {
+            upload_joint_values(robots,
+                { { &armature, false, "armature", T(0), &robot_armature_, &model_.armature,
+                    model_owner_->view().armature } },
+                model_.armature_stride);
+        }
+
+        /** @copydoc upload_armature(const std::vector<T>&) */
+        void upload_damping(const std::vector<T>& damping)
+        {
+            upload_joint_values(all_robots(),
+                { { &damping, false, "damping", T(0), &robot_damping_, &model_.damping,
+                    model_owner_->view().damping } },
+                model_.damping_stride);
+        }
+
+        /** @copydoc upload_armature(const std::vector<int>&, const std::vector<T>&) */
+        void upload_damping(const std::vector<int>& robots, const std::vector<T>& damping)
+        {
+            upload_joint_values(robots,
+                { { &damping, false, "damping", T(0), &robot_damping_, &model_.damping,
+                    model_owner_->view().damping } },
+                model_.damping_stride);
+        }
+
+        // clang-format off
+        /**
+         * @brief Give every robot its own joint friction, without changing the model.
+         * @param friction `friction[coordinate * batch_size + robot]`.
+         * @param velocity_scale The same layout; see `Model::with_friction`.
+         * @throws std::invalid_argument When a size is wrong, a friction is negative or not finite,
+         * or a scale is not positive and finite.
+         */
+        // clang-format on
+        void upload_friction(const std::vector<T>& friction, const std::vector<T>& velocity_scale)
+        {
+            upload_friction(all_robots(), friction, velocity_scale);
+        }
+
+        // clang-format off
+        /**
+         * @brief `upload_friction` for some robots only; the others keep their values. One transfer,
+         * as for `upload_armature`.
+         * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
+         */
+        // clang-format on
+        void upload_friction(const std::vector<int>& robots, const std::vector<T>& friction,
+            const std::vector<T>& velocity_scale)
+        {
+            const ModelView<T> shared = model_owner_->view();
+            upload_joint_values(robots,
+                { { &friction, false, "friction", T(0), &robot_friction_, &model_.friction,
+                      shared.friction },
+                    { &velocity_scale, true, "friction velocity scale", T(1),
+                        &robot_friction_velocity_, &model_.friction_velocity,
+                        shared.friction_velocity } },
+                model_.friction_stride);
+        }
+
+        /** @brief Back to the model's values for all robots; frees the uploads. */
         void clear_parameter_overrides()
         {
             cudaFree(robot_inertia_);
             cudaFree(robot_joint_inertia_tolerance_);
             cudaFree(robot_gravity_);
+            cudaFree(robot_armature_);
+            cudaFree(robot_damping_);
+            cudaFree(robot_friction_);
+            cudaFree(robot_friction_velocity_);
             robot_inertia_ = nullptr;
             robot_joint_inertia_tolerance_ = nullptr;
             robot_gravity_ = nullptr;
+            robot_armature_ = nullptr;
+            robot_damping_ = nullptr;
+            robot_friction_ = nullptr;
+            robot_friction_velocity_ = nullptr;
             const ModelView<T> shared = model_owner_->view();
+            model_.armature = shared.armature;
+            model_.damping = shared.damping;
+            model_.friction = shared.friction;
+            model_.friction_velocity = shared.friction_velocity;
+            model_.armature_stride = 0;
+            model_.damping_stride = 0;
+            model_.friction_stride = 0;
             model_.compact_inertia = shared.compact_inertia;
             model_.joint_inertia_tolerance = shared.joint_inertia_tolerance;
             model_.inertia_stride = 0;
@@ -925,7 +1039,9 @@ namespace articulus::cuda
             const std::size_t entries = static_cast<std::size_t>(model_.njoints) * batch_size_;
             return (robot_inertia_ != nullptr ? entries * (sizeof(CompactInertia<T>) + sizeof(T))
                                               : 0)
-                + (robot_gravity_ != nullptr ? batch_size_ * sizeof(Vec3<T>) : 0);
+                + (robot_gravity_ != nullptr ? batch_size_ * sizeof(Vec3<T>) : 0)
+                + joint_value_arrays() * static_cast<std::size_t>(model_.nv) * batch_size_
+                * sizeof(T);
         }
 
         // Forces use body/component/environment-fastest storage:
@@ -1646,6 +1762,10 @@ namespace articulus::cuda
         CompactInertia<T>* robot_inertia_ { };
         T* robot_joint_inertia_tolerance_ { };
         Vec3<T>* robot_gravity_ { };
+        T* robot_armature_ { };
+        T* robot_damping_ { };
+        T* robot_friction_ { };
+        T* robot_friction_velocity_ { };
         bool has_external_forces_ { false };
         SE3<T>* frame_pose_ { };
         SpatialMotion<T>* joint_jacobian_ { };
@@ -1911,6 +2031,108 @@ namespace articulus::cuda
             model_.joint_inertia_tolerance = robot_joint_inertia_tolerance_;
             model_.inertia_stride = bodies;
             share_parameters_with_tree_batch();
+        }
+
+        std::size_t joint_value_arrays() const
+        {
+            return static_cast<std::size_t>(robot_armature_ != nullptr)
+                + static_cast<std::size_t>(robot_damping_ != nullptr)
+                + static_cast<std::size_t>(robot_friction_ != nullptr)
+                + static_cast<std::size_t>(robot_friction_velocity_ != nullptr);
+        }
+
+        std::vector<int> all_robots() const
+        {
+            std::vector<int> robots(static_cast<std::size_t>(batch_size_));
+            for (int robot = 0; robot < batch_size_; ++robot) {
+                robots[static_cast<std::size_t>(robot)] = robot;
+            }
+            return robots;
+        }
+
+        struct JointValues
+        {
+            const std::vector<T>* values;
+            bool positive;
+            const char* name;
+            T unset;
+            T** robot_array;
+            const T** view;
+            const T* shared;
+        };
+
+        // The first upload starts every robot from the model's values, or from `unset` when the
+        // model has none. The new values of all `arrays` then go to the device in one transfer.
+        void upload_joint_values(const std::vector<int>& robots,
+            std::initializer_list<JointValues> arrays, std::size_t& stride)
+        {
+            const std::size_t nv = static_cast<std::size_t>(model_.nv);
+            for (const JointValues& array : arrays) {
+                if (array.values->size() != nv * robots.size()) {
+                    throw std::invalid_argument(std::string("CUDA joint ") + array.name
+                        + " needs one entry per velocity coordinate and robot");
+                }
+                for (std::size_t i = 0; i < nv * robots.size(); ++i) {
+                    const T value = (*array.values)[i];
+                    if (!std::isfinite(value) || value < T(0)
+                        || (array.positive && value == T(0))) {
+                        throw std::invalid_argument(
+                            std::string("CUDA joint ") + array.name + " has an invalid value");
+                    }
+                }
+            }
+            check_robots(robots);
+            if (nv == 0 || robots.empty()) {
+                return;
+            }
+            for (const JointValues& array : arrays) {
+                if (*array.robot_array != nullptr) {
+                    continue;
+                }
+                const std::size_t entries = nv * batch_size_;
+                *array.robot_array = detail::allocate<T>(entries);
+                std::vector<T> initial(entries, array.unset);
+                if (array.shared != nullptr) {
+                    const std::vector<T>& model_values = joint_values_of(array.shared);
+                    for (std::size_t robot = 0; robot < static_cast<std::size_t>(batch_size_);
+                        ++robot) {
+                        std::copy(
+                            model_values.begin(), model_values.end(), initial.begin() + robot * nv);
+                    }
+                }
+                detail::copy_to_device(*array.robot_array, initial.data(), entries);
+                *array.view = *array.robot_array;
+            }
+            stride = nv;
+            RobotStaging staging(robots, nv * arrays.size());
+            T* staged = staging.values();
+            for (const JointValues& array : arrays) {
+                for (std::size_t i = 0; i < robots.size(); ++i) {
+                    for (std::size_t coordinate = 0; coordinate < nv; ++coordinate) {
+                        staged[i * nv + coordinate]
+                            = (*array.values)[coordinate * robots.size() + i];
+                    }
+                }
+                staged += robots.size() * nv;
+            }
+            if (arrays.size() == 1) {
+                staging.scatter({ { *arrays.begin()->robot_array, nv } });
+            } else {
+                staging.scatter({ { *arrays.begin()->robot_array, nv },
+                    { *(arrays.begin() + 1)->robot_array, nv } });
+            }
+            invalidate_computed_state();
+        }
+
+        // The host copy of a device array of the model's.
+        const std::vector<T>& joint_values_of(const T* shared) const
+        {
+            const Model<T>& host = model_owner_->host_model();
+            const ModelView<T> view = model_owner_->view();
+            return shared == view.armature ? host.armature()
+                : shared == view.damping   ? host.damping()
+                : shared == view.friction  ? host.friction()
+                                           : host.friction_velocity();
         }
 
         void ensure_gravity_override()

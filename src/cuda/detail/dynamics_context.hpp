@@ -565,6 +565,85 @@ namespace articulus::cuda::detail
             tau_output[(model.v_index[body] + column) * workspace.batch_size + environment] = value;
         }
 
+        // See core/joint_dynamics.hpp.
+        __device__ T coordinate_value(const T* input, int coordinate) const
+        {
+            return input[static_cast<std::size_t>(coordinate) * workspace.batch_size + environment];
+        }
+
+        __device__ T aba_torque(int body, int column) const
+        {
+            T value = tau(body, column);
+            if (model.damping != nullptr || model.friction != nullptr) {
+                const int vi = model.v_index[body] + column;
+                value -= model.joint_passive_torque(vi, environment, coordinate_value(v_input, vi));
+            }
+            return value;
+        }
+
+        __device__ bool has_joint_dynamics() const { return model.has_joint_dynamics(); }
+        __device__ bool has_armature() const { return model.armature != nullptr; }
+
+        __device__ T joint_armature(int body, int column) const
+        {
+            return model.joint_armature(model.v_index[body] + column, environment);
+        }
+
+        __device__ T joint_passive_slope(int body, int column) const
+        {
+            const int vi = model.v_index[body] + column;
+            return v_input != nullptr
+                ? model.joint_passive_slope(vi, environment, coordinate_value(v_input, vi))
+                : T(0);
+        }
+
+        __device__ T joint_dynamics_torque(int body, int column) const
+        {
+            const int vi = model.v_index[body] + column;
+            return (a_input != nullptr
+                           ? model.joint_armature(vi, environment) * coordinate_value(a_input, vi)
+                           : T(0))
+                + (v_input != nullptr
+                        ? model.joint_passive_torque(vi, environment, coordinate_value(v_input, vi))
+                        : T(0));
+        }
+
+        __device__ T joint_dynamics_torque_tangent(int body, int column) const
+        {
+            const int vi = model.v_index[body] + column;
+            return (da_input != nullptr
+                           ? model.joint_armature(vi, environment) * coordinate_value(da_input, vi)
+                           : T(0))
+                + (dv_input != nullptr
+                        ? joint_passive_slope(body, column) * coordinate_value(dv_input, vi)
+                        : T(0));
+        }
+
+        __device__ void add_torque(int body, int column, T value)
+        {
+            tau_output[(model.v_index[body] + column) * workspace.batch_size + environment]
+                += value;
+        }
+
+        __device__ void add_torque_tangent(int body, int column, T value)
+        {
+            dtau_output[(model.v_index[body] + column) * workspace.batch_size + environment]
+                += value;
+        }
+
+        __device__ void add_mass_matrix_diagonal(T* M, int coordinate, T value) const
+        {
+            const int nv = model.nv;
+            M[(static_cast<std::size_t>(coordinate) * nv + coordinate) * workspace.batch_size
+                + environment] += value;
+        }
+
+        __device__ void add_dtau_dv_diagonal(int coordinate, T value)
+        {
+            element(dtau_dv_output, static_cast<std::size_t>(coordinate) * model.nv + coordinate)
+                += value;
+        }
+
         __device__ SpatialTransform<T> frame_transform(int frame) const
         {
             return model.frames[frame].Xframe;

@@ -165,6 +165,29 @@ sends them in one transfer, and a small kernel copies them into place, because a
 copy on the device.
 
 
+\subsection{Armature, damping and friction}
+\label{sec:joint-dynamics}
+
+These are off unless a model or a batch sets them, and belong to the independent velocity coordinates. They extend
+inverse dynamics to
+\begin{equation}
+  \tau = M(q)\ddot q + C(q,\dot q) + g(q) + A\ddot q + D\dot q
+    + F\,\dot q\big/\sqrt{\dot q^2+s^2},
+\end{equation}
+with $A$, $D$, $F$ and $s$ diagonal, the last two terms applying per coordinate. The friction term is smooth because a
+true sign function has no useful gradient and would stop forward dynamics from being a function of the state.
+
+$A$ belongs to the mass matrix, so the ABA and $M^{-1}$ recursions add it to the joint-space inertia they factor,
+including the eliminated variables of a mimic cluster, and every product with $M$ adds it to its result. The velocity
+terms are a torque that depends only on $\dot q$: forward dynamics subtracts it from its input, and its only derivative
+is a diagonal in $\partial\tau/\partial\dot q$. Since ABA's derivatives, JVP and VJP are built from RNEA's and from
+$M^{-1}$, they need nothing further. The tree layout of a mimic model has none of these values, so its paths add them to
+the projected public matrices.
+
+A model's values are shared by all robots at no per-robot cost: an unset array is a null pointer, and a set one has one
+entry per coordinate. Uploads to a batch use the stride of Section~\ref{sec:per-robot-parameters}, one array per kind.
+
+
 \subsection{What is intentionally not computed}
 
 Several savings are part of the algorithm design:

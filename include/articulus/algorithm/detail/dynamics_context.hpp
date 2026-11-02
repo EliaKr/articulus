@@ -601,6 +601,65 @@ namespace articulus::detail
             tau_output[model.v_index[body] + column] = value;
         }
 
+        // See core/joint_dynamics.hpp.
+        ARTICULUS_HD T aba_torque(int body, int column) const
+        {
+            T value = tau(body, column);
+            if (model.damping != nullptr || model.friction != nullptr) {
+                const int vi = model.v_index[body] + column;
+                value -= model.joint_passive_torque(vi, 0, v_input[vi]);
+            }
+            return value;
+        }
+
+        ARTICULUS_HD bool has_joint_dynamics() const { return model.has_joint_dynamics(); }
+        ARTICULUS_HD bool has_armature() const { return model.armature != nullptr; }
+
+        ARTICULUS_HD T joint_armature(int body, int column) const
+        {
+            return model.joint_armature(model.v_index[body] + column, 0);
+        }
+
+        ARTICULUS_HD T joint_passive_slope(int body, int column) const
+        {
+            const int vi = model.v_index[body] + column;
+            return v_input != nullptr ? model.joint_passive_slope(vi, 0, v_input[vi]) : T(0);
+        }
+
+        ARTICULUS_HD T joint_dynamics_torque(int body, int column) const
+        {
+            const int vi = model.v_index[body] + column;
+            return (a_input != nullptr ? model.joint_armature(vi, 0) * a_input[vi] : T(0))
+                + (v_input != nullptr ? model.joint_passive_torque(vi, 0, v_input[vi]) : T(0));
+        }
+
+        ARTICULUS_HD T joint_dynamics_torque_tangent(int body, int column) const
+        {
+            const int vi = model.v_index[body] + column;
+            return (da_input != nullptr ? model.joint_armature(vi, 0) * da_input[vi] : T(0))
+                + (dv_input != nullptr ? joint_passive_slope(body, column) * dv_input[vi] : T(0));
+        }
+
+        ARTICULUS_HD void add_torque(int body, int column, T value)
+        {
+            tau_output[model.v_index[body] + column] += value;
+        }
+
+        ARTICULUS_HD void add_torque_tangent(int body, int column, T value)
+        {
+            dtau_output[model.v_index[body] + column] += value;
+        }
+
+        ARTICULUS_HD void add_mass_matrix_diagonal(T* M, int coordinate, T value) const
+        {
+            M[coordinate * model.nv + coordinate] += value;
+        }
+
+        ARTICULUS_HD void add_dtau_dv_diagonal(int coordinate, T value)
+        {
+            dtau_dv_output[coordinate * model.nv + coordinate] += value;
+        }
+
         // rnea_jvp() tangent counterparts. joint_motion_tangent is S_i . dq_i
         // (the perturbation direction itself, used as a cross-product
         // generator); joint_velocity_tangent/joint_acceleration_tangent are

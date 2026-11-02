@@ -277,6 +277,64 @@ namespace articulus_py
                     "Give each robot its own gravity: gravity is (3, batch). With `robots`, batch "
                     "is len(robots) and the other robots keep their values.")
                 .def(
+                    "upload_armature",
+                    [](B& b, const In2<T>& armature, const std::optional<std::vector<int>>& robots,
+                        bool release_gil) {
+                        const std::vector<T> values = joint_values_from_array(
+                            armature, b.nv(), robots ? robots->size() : b.robots(), "armature");
+                        run_native(b.mutex, release_gil, [&] {
+                            if (robots) {
+                                b.workspace.upload_armature(*robots, values);
+                            } else {
+                                b.workspace.upload_armature(values);
+                            }
+                            ++b.parameter_version;
+                        });
+                    },
+                    "armature"_a, nb::kw_only(), "robots"_a = none, "release_gil"_a = true,
+                    "Give each robot its own armature, (nv, batch). With `robots`, batch is "
+                    "len(robots) and the other robots keep their values.")
+                .def(
+                    "upload_damping",
+                    [](B& b, const In2<T>& damping, const std::optional<std::vector<int>>& robots,
+                        bool release_gil) {
+                        const std::vector<T> values = joint_values_from_array(
+                            damping, b.nv(), robots ? robots->size() : b.robots(), "damping");
+                        run_native(b.mutex, release_gil, [&] {
+                            if (robots) {
+                                b.workspace.upload_damping(*robots, values);
+                            } else {
+                                b.workspace.upload_damping(values);
+                            }
+                            ++b.parameter_version;
+                        });
+                    },
+                    "damping"_a, nb::kw_only(), "robots"_a = none, "release_gil"_a = true,
+                    "Give each robot its own damping, (nv, batch). With `robots`, batch is "
+                    "len(robots) and the other robots keep their values.")
+                .def(
+                    "upload_friction",
+                    [](B& b, const In2<T>& friction, const In2<T>& velocity_scale,
+                        const std::optional<std::vector<int>>& robots, bool release_gil) {
+                        const std::size_t count = robots ? robots->size() : b.robots();
+                        const std::vector<T> values
+                            = joint_values_from_array(friction, b.nv(), count, "friction");
+                        const std::vector<T> scales = joint_values_from_array(
+                            velocity_scale, b.nv(), count, "velocity_scale");
+                        run_native(b.mutex, release_gil, [&] {
+                            if (robots) {
+                                b.workspace.upload_friction(*robots, values, scales);
+                            } else {
+                                b.workspace.upload_friction(values, scales);
+                            }
+                            ++b.parameter_version;
+                        });
+                    },
+                    "friction"_a, "velocity_scale"_a, nb::kw_only(), "robots"_a = none,
+                    "release_gil"_a = true,
+                    "Give each robot its own joint friction and velocity scale, both (nv, batch). "
+                    "With `robots`, batch is len(robots) and the other robots keep their values.")
+                .def(
                     "clear_parameter_overrides",
                     [](B& b, bool release_gil) {
                         run_native(b.mutex, release_gil, [&] {

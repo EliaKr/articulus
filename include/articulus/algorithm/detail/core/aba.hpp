@@ -49,14 +49,15 @@ namespace articulus::detail::algorithm_core
                 const auto subspace = context.joint_subspace(body, 0);
                 const auto U = context.articulated_inertia(body).mul(subspace);
                 context.set_articulated_U(body, 0, U);
-                const value_type joint_inertia_scalar = motion_force_dot(subspace, U);
+                const value_type joint_inertia_scalar
+                    = motion_force_dot(subspace, U) + context.joint_armature(body, 0);
                 if (!context.valid_joint_inertia(body, joint_inertia_scalar)) {
                     context.handle_aba_failure(body);
                     return false;
                 }
                 const value_type inverse = value_type(1) / joint_inertia_scalar;
                 context.set_articulated_D_inverse_scalar(body, inverse);
-                const value_type bias = context.tau(body, 0)
+                const value_type bias = context.aba_torque(body, 0)
                     - motion_force_dot(subspace, context.articulated_bias(body));
                 context.set_articulated_u(body, 0, bias);
                 reduced_inertia.subtract_rank_one(U, inverse);
@@ -73,6 +74,9 @@ namespace articulus::detail::algorithm_core
                             = motion_force_dot(context.joint_subspace(body, row), U);
                     }
                 }
+                for (int column = 0; column < dimension; ++column) {
+                    joint_inertia[column * 6 + column] += context.joint_armature(body, column);
+                }
 
                 value_type factor[36] { };
                 if (!context.factor_joint_matrix(body, joint_inertia, dimension, factor)) {
@@ -88,7 +92,7 @@ namespace articulus::detail::algorithm_core
 
                 for (int column = 0; column < dimension; ++column) {
                     const auto subspace = context.joint_subspace(body, column);
-                    joint_bias[column] = context.tau(body, column)
+                    joint_bias[column] = context.aba_torque(body, column)
                         - motion_force_dot(subspace, context.articulated_bias(body));
                     context.set_articulated_u(body, column, joint_bias[column]);
                 }

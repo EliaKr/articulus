@@ -138,6 +138,120 @@ def test_invalid_uploads(make, dynamics):
     assert workspace.parameter_override_bytes == 0
 
 
+def joint_values(model, count, seed=0):
+    """armature, damping, friction, velocity_scale, each (nv, count), different for every robot."""
+    rng = np.random.default_rng(seed)
+    return (rng.uniform(0.02, 0.3, (model.nv, count)), rng.uniform(0.05, 0.5, (model.nv, count)),
+            rng.uniform(0.02, 0.2, (model.nv, count)), rng.uniform(0.1, 0.4, (model.nv, count)))
+
+
+def robot_joint_model(model, armature, damping, friction, scale, robot):
+    return model.with_armature(armature[:, robot]).with_damping(damping[:, robot]).with_friction(
+        friction[:, robot], scale[:, robot])
+
+
+def test_model_joint_dynamics_definition():
+    model = make_tree(2, True, False)
+    q, v, a = states(model, 1)
+    q, v, a = q[:, 0], v[:, 0], a[:, 0]
+    values = joint_values(model, 1)
+    armature, damping, friction, scale = (x[:, 0] for x in values)
+    with_values = robot_joint_model(model, *values, 0)
+    assert model.armature.size == 0 and with_values.armature.size == model.nv
+    np.testing.assert_allclose(with_values.friction_velocity, scale)
+    expected = arti.rnea(model, q, v, a) + armature * a + damping * v \
+        + friction * v / np.sqrt(v * v + scale * scale)
+    tau = arti.rnea(with_values, q, v, a)
+    np.testing.assert_allclose(tau, expected, rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(arti.aba(with_values, q, v, tau), a, rtol=1e-9, atol=1e-9)
+    np.testing.assert_allclose(arti.crba(with_values, q),
+                               arti.crba(model, q) + np.diag(armature), rtol=1e-12, atol=1e-12)
+    single_scale = model.with_friction(friction, 0.2)
+    np.testing.assert_allclose(single_scale.friction_velocity, np.full(model.nv, 0.2))
+    with pytest.raises(ValueError):
+        model.with_armature(np.ones(model.nv + 1))
+    with pytest.raises(ValueError):
+        model.with_damping(-np.ones(model.nv))
+    with pytest.raises(ValueError):
+        model.with_friction(np.ones(model.nv), 0.0)
+
+
+@pytest.mark.parametrize("make,dynamics", BACKENDS)
+@pytest.mark.parametrize("seed,floating,mimic", TREES)
+def test_every_robot_has_its_own_joint_dynamics(make, dynamics, seed, floating, mimic):
+    count = 5
+    model = make_tree(seed, floating, mimic)
+    workspace = make(model, count)
+    q, v, a = states(model, count, seed)
+    tau = np.random.default_rng(seed + 1).uniform(-1, 1, (model.nv, count))
+    values = joint_values(model, count, seed)
+    version = workspace.parameter_version
+    workspace.upload_armature(values[0])
+    workspace.upload_damping(values[1])
+    workspace.upload_friction(values[2], values[3])
+    assert workspace.parameter_version != version
+    models = [robot_joint_model(model, *values, i) for i in range(count)]
+    for result, expected in zip(dynamics(workspace, q, v, a, tau), expected_dynamics(models, q, v, a, tau)):
+        np.testing.assert_allclose(result, expected, rtol=1e-9, atol=1e-9)
+
+
+@pytest.mark.parametrize("make,dynamics", BACKENDS)
+def test_shared_joint_dynamics_have_no_per_robot_cost(make, dynamics):
+    count = 5
+    plain = make_tree(2, True, False)
+    values = joint_values(plain, 1)
+    model = robot_joint_model(plain, *values, 0)
+    workspace = make(model, count)
+    assert workspace.parameter_override_bytes == 0
+    q, v, a = states(model, count)
+    tau = np.random.default_rng(1).uniform(-1, 1, (model.nv, count))
+    for result, expected in zip(dynamics(workspace, q, v, a, tau),
+                                expected_dynamics([model] * count, q, v, a, tau)):
+        np.testing.assert_allclose(result, expected, rtol=1e-9, atol=1e-9)
+
+
+@pytest.mark.parametrize("make,dynamics", BACKENDS)
+def test_partial_joint_dynamics_upload_and_clear(make, dynamics):
+    count = 9
+    plain = make_tree(2, True, False)
+    model = robot_joint_model(plain, *joint_values(plain, 1, 5), 0)
+    workspace = make(model, count)
+    q, v, a = states(model, count)
+    tau = np.random.default_rng(1).uniform(-1, 1, (model.nv, count))
+    values = joint_values(plain, count)
+    robots = [7, 0, 4]
+    workspace.upload_armature(values[0][:, robots], robots=robots)
+    workspace.upload_damping(values[1][:, robots], robots=robots)
+    workspace.upload_friction(values[2][:, robots], values[3][:, robots], robots=robots)
+    models = [robot_joint_model(plain, *values, i) if i in robots else model for i in range(count)]
+    for result, expected in zip(dynamics(workspace, q, v, a, tau), expected_dynamics(models, q, v, a, tau)):
+        np.testing.assert_allclose(result, expected, rtol=1e-9, atol=1e-9)
+    workspace.clear_parameter_overrides()
+    assert workspace.parameter_override_bytes == 0
+    for result, expected in zip(dynamics(workspace, q, v, a, tau),
+                                expected_dynamics([model] * count, q, v, a, tau)):
+        np.testing.assert_allclose(result, expected, rtol=1e-9, atol=1e-9)
+
+
+@pytest.mark.parametrize("make,dynamics", BACKENDS)
+def test_invalid_joint_dynamics_uploads(make, dynamics):
+    count = 4
+    model = make_tree(2, True, False)
+    workspace = make(model, count)
+    armature, damping, friction, scale = joint_values(model, count)
+    with pytest.raises(ValueError, match="armature must have shape"):
+        workspace.upload_armature(armature[:, :2])
+    with pytest.raises(ValueError, match="velocity_scale must have shape"):
+        workspace.upload_friction(friction, scale[:, :2])
+    with pytest.raises(ValueError, match="invalid value"):
+        workspace.upload_damping(-damping)
+    with pytest.raises(ValueError, match="invalid value"):
+        workspace.upload_friction(friction, scale * 0.0)
+    with pytest.raises(ValueError, match="repeated"):
+        workspace.upload_armature(armature[:, :2], robots=[1, 1])
+    assert workspace.parameter_override_bytes == 0
+
+
 def test_float32():
     count = 5
     model = make_tree(2, True, False)
@@ -267,6 +381,61 @@ def test_torch_partial_upload_takes_batch_first_values(device):
     models = [robot_model(model, *params, i) if i in (3, 1) else model for i in range(count)]
     expected, _ = expected_dynamics(models, cpu_columns(q), cpu_columns(v), cpu_columns(a), cpu_columns(a))
     np.testing.assert_allclose(cpu_columns(tau), expected, rtol=1e-9, atol=1e-9)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_torch_joint_dynamics_gradient(device):
+    count = 3
+    plain = fixed_base_model()
+    model = plain.with_armature(np.full(plain.nv, 0.1)).with_damping(np.full(plain.nv, 0.2))
+    workspace = at.make_workspace(model, count, device=device)
+    values = joint_values(plain, count)
+    first = (lambda x: torch.as_tensor(x.T))
+    at.upload_armature(workspace, first(values[0]).to(device))
+    at.upload_damping(workspace, first(values[1]))
+    at.upload_friction(workspace, first(values[2]), first(values[3]))
+    q, v, tau = tensors(plain, count, device)
+    cotangent = torch.tensor(np.random.default_rng(5).uniform(-1, 1, (count, plain.nv)),
+                             dtype=torch.float64, device=device)
+    acceleration = at.aba(model, q, v, tau, workspace=workspace)
+    (acceleration * cotangent).sum().backward()
+    step = 1e-6
+    for i in range(count):
+        robot = robot_joint_model(plain, *values, i)
+        q_i, v_i, tau_i = (t.detach().cpu().numpy()[i] for t in (q, v, tau))
+        np.testing.assert_allclose(acceleration[i].detach().cpu().numpy(),
+                                   arti.aba(robot, q_i, v_i, tau_i), rtol=1e-9, atol=1e-9)
+        c = cotangent[i].cpu().numpy()
+        direction = np.random.default_rng(i).uniform(-1, 1, plain.nv)
+        dq = (arti.aba(robot, q_i + step * direction, v_i, tau_i)
+              - arti.aba(robot, q_i - step * direction, v_i, tau_i)) / (2 * step)
+        dv = (arti.aba(robot, q_i, v_i + step * direction, tau_i)
+              - arti.aba(robot, q_i, v_i - step * direction, tau_i)) / (2 * step)
+        dtau = (arti.aba(robot, q_i, v_i, tau_i + step * direction)
+                - arti.aba(robot, q_i, v_i, tau_i - step * direction)) / (2 * step)
+        np.testing.assert_allclose(q.grad[i].cpu().numpy() @ direction, dq @ c, rtol=1e-6, atol=1e-6)
+        np.testing.assert_allclose(v.grad[i].cpu().numpy() @ direction, dv @ c, rtol=1e-6, atol=1e-6)
+        np.testing.assert_allclose(tau.grad[i].cpu().numpy() @ direction, dtau @ c, rtol=1e-6, atol=1e-6)
+
+    # A model's own values reach a call without a workspace, at no per-robot cost.
+    shared = at.aba(model, q, v, tau)
+    robot = plain.with_armature(np.full(plain.nv, 0.1)).with_damping(np.full(plain.nv, 0.2))
+    q_n, v_n, tau_n = (t.detach().cpu().numpy() for t in (q, v, tau))
+    for i in range(count):
+        np.testing.assert_allclose(shared[i].detach().cpu().numpy(),
+                                   arti.aba(robot, q_n[i], v_n[i], tau_n[i]), rtol=1e-9, atol=1e-9)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_torch_backward_refuses_changed_joint_dynamics(device):
+    count = 3
+    model = fixed_base_model()
+    workspace = at.make_workspace(model, count, device=device)
+    q, v, a = tensors(model, count, device)
+    tau = at.rnea(model, q, v, a, workspace=workspace)
+    at.upload_damping(workspace, torch.full((count, model.nv), 0.2, dtype=torch.float64))
+    with pytest.raises(RuntimeError, match="parameters changed"):
+        tau.sum().backward()
 
 
 @pytest.mark.parametrize("device", DEVICES)

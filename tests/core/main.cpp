@@ -1,5 +1,9 @@
 #include "../support/test_runner.hpp"
 
+namespace articulus_test::joint_dynamics
+{
+    TestCases cases();
+}
 namespace articulus_test::scalar_math
 {
     TestCases cases();
@@ -70,6 +74,7 @@ int main(int argc, char** argv)
 {
     return articulus_test::run_tests("articulus core tests",
         {
+            { "joint_dynamics", &articulus_test::joint_dynamics::cases },
             { "math", &articulus_test::scalar_math::cases },
             { "lie", &articulus_test::scalar_lie::cases },
             { "model", &articulus_test::scalar_model::cases },

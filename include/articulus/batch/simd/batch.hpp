@@ -294,6 +294,52 @@ namespace articulus::simd
             generalized_accelerations_valid_ = false;
         }
 
+        /** @copydoc Workspace::upload_armature(const std::vector<T>&) */
+        void upload_armature(const std::vector<T>& armature)
+        {
+            workspace_.upload_armature(armature);
+            generalized_accelerations_valid_ = false;
+        }
+
+        /** @copydoc Workspace::upload_armature(const std::vector<int>&, const std::vector<T>&) */
+        void upload_armature(const std::vector<int>& robots, const std::vector<T>& armature)
+        {
+            workspace_.upload_armature(robots, armature);
+            generalized_accelerations_valid_ = false;
+        }
+
+        /** @copydoc Workspace::upload_damping(const std::vector<T>&) */
+        void upload_damping(const std::vector<T>& damping)
+        {
+            workspace_.upload_damping(damping);
+            generalized_accelerations_valid_ = false;
+        }
+
+        /** @copydoc Workspace::upload_damping(const std::vector<int>&, const std::vector<T>&) */
+        void upload_damping(const std::vector<int>& robots, const std::vector<T>& damping)
+        {
+            workspace_.upload_damping(robots, damping);
+            generalized_accelerations_valid_ = false;
+        }
+
+        /** @copydoc Workspace::upload_friction(const std::vector<T>&, const std::vector<T>&) */
+        void upload_friction(const std::vector<T>& friction, const std::vector<T>& velocity_scale)
+        {
+            workspace_.upload_friction(friction, velocity_scale);
+            generalized_accelerations_valid_ = false;
+        }
+
+        /**
+         * @copydoc Workspace::upload_friction(const std::vector<int>&, const std::vector<T>&, const
+         * std::vector<T>&)
+         */
+        void upload_friction(const std::vector<int>& robots, const std::vector<T>& friction,
+            const std::vector<T>& velocity_scale)
+        {
+            workspace_.upload_friction(robots, friction, velocity_scale);
+            generalized_accelerations_valid_ = false;
+        }
+
         /** @copydoc Workspace::clear_parameter_overrides */
         void clear_parameter_overrides()
         {

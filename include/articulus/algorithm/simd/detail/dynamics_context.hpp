@@ -406,6 +406,107 @@ namespace articulus::simd::detail
                 : value_type { };
         }
 
+        // See core/joint_dynamics.hpp.
+        value_type joint_velocity_coordinate(int coordinate) const
+        {
+            return load_coordinate<T, Width>(v_input, coordinate, io_batch_size, io_base);
+        }
+
+        value_type aba_torque(int body, int column) const
+        {
+            value_type value = tau(body, column);
+            if (workspace.has_passive_joint_torque()) {
+                const int vi = model.v_index()[body] + column;
+                value -= workspace.passive_joint_torque(
+                    vi, packed_robot, joint_velocity_coordinate(vi));
+            }
+            return value;
+        }
+
+        bool has_joint_dynamics() const
+        {
+            return workspace.has_armature() || workspace.has_passive_joint_torque();
+        }
+
+        bool has_armature() const { return workspace.has_armature(); }
+
+        value_type joint_armature(int body, int column) const
+        {
+            return workspace.armature(model.v_index()[body] + column, packed_robot);
+        }
+
+        value_type joint_passive_slope(int body, int column) const
+        {
+            const int vi = model.v_index()[body] + column;
+            return v_input != nullptr && workspace.has_passive_joint_torque()
+                ? workspace.passive_joint_slope(vi, packed_robot, joint_velocity_coordinate(vi))
+                : value_type { };
+        }
+
+        value_type joint_dynamics_torque(int body, int column) const
+        {
+            const int vi = model.v_index()[body] + column;
+            value_type result { };
+            if (a_input != nullptr && workspace.has_armature()) {
+                result += workspace.armature(vi, packed_robot)
+                    * load_coordinate<T, Width>(a_input, vi, io_batch_size, io_base);
+            }
+            if (v_input != nullptr && workspace.has_passive_joint_torque()) {
+                result += workspace.passive_joint_torque(
+                    vi, packed_robot, joint_velocity_coordinate(vi));
+            }
+            return result;
+        }
+
+        value_type joint_dynamics_torque_tangent(int body, int column) const
+        {
+            const int vi = model.v_index()[body] + column;
+            value_type result { };
+            if (da_input != nullptr && workspace.has_armature()) {
+                result += workspace.armature(vi, packed_robot)
+                    * load_coordinate<T, Width>(da_input, vi, io_batch_size, io_base);
+            }
+            if (dv_input != nullptr) {
+                result += joint_passive_slope(body, column)
+                    * load_coordinate<T, Width>(dv_input, vi, io_batch_size, io_base);
+            }
+            return result;
+        }
+
+        void add_torque(int body, int column, value_type value)
+        {
+            const int vi = model.v_index()[body] + column;
+            store_coordinate<T, Width>(
+                load_coordinate<T, Width>(tau_output, vi, io_batch_size, io_base) + value,
+                tau_output, vi, io_batch_size, io_base);
+        }
+
+        void add_torque_tangent(int body, int column, value_type value)
+        {
+            const int vi = model.v_index()[body] + column;
+            store_coordinate<T, Width>(
+                load_coordinate<T, Width>(dtau_output, vi, io_batch_size, io_base) + value,
+                dtau_output, vi, io_batch_size, io_base);
+        }
+
+        void add_mass_matrix_diagonal(T* M, int coordinate, value_type value) const
+        {
+            const int batch_size = workspace.batch_size();
+            const int base = packed_robot * Width;
+            const std::size_t index
+                = static_cast<std::size_t>(coordinate * model.nv() + coordinate) * batch_size
+                + base;
+            for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                M[index + lane] += value.lane(lane);
+            }
+        }
+
+        void add_dtau_dv_diagonal(int coordinate, value_type value)
+        {
+            dtau_dv_block()[static_cast<std::size_t>(coordinate) * model.nv() + coordinate]
+                += value;
+        }
+
         void store_acceleration(int body, int column, value_type value)
         {
             const int vi = model.v_index()[body];

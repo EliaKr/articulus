@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/core/joint_dynamics.hpp>
 #include <articulus/algorithm/detail/core/rnea.hpp>
 
 namespace articulus::detail::algorithm_core
@@ -144,6 +145,7 @@ namespace articulus::detail::algorithm_core
         initialize_rnea_forces_jvp(context);
         propagate_rnea_forces_jvp(context);
         project_mimic_torques_jvp(context);
+        add_joint_dynamics_torque_tangent(context);
     }
 
     template <class Context>

@@ -73,6 +73,73 @@ namespace articulus_test::per_robot
         return parameters;
     }
 
+    template <class T> T varied_armature(int coordinate, int robot)
+    {
+        return T(0.05) + T(0.03) * T((robot * 2 + coordinate) % 7);
+    }
+
+    template <class T> T varied_damping(int coordinate, int robot)
+    {
+        return T(0.1) + T(0.04) * T((robot + 3 * coordinate) % 5);
+    }
+
+    template <class T> T varied_friction(int coordinate, int robot)
+    {
+        return T(0.05) + T(0.02) * T((robot * 3 + coordinate) % 6);
+    }
+
+    template <class T> T varied_friction_velocity(int coordinate, int robot)
+    {
+        return T(0.2) + T(0.05) * T((robot + coordinate) % 4);
+    }
+
+    // Armature, damping and friction: the same for all robots through the model, or different per
+    // robot, in the layout of the uploads: values[coordinate * batch + robot].
+    template <class T> struct JointParameters
+    {
+        std::vector<T> armature, damping, friction, friction_velocity;
+        std::vector<articulus::Model<T>> models;
+    };
+
+    // The values of robot `robot` on a copy of the model.
+    template <class T>
+    articulus::Model<T> with_robot_joint_dynamics(const articulus::Model<T>& model, int robot)
+    {
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        std::vector<T> armature(nv), damping(nv), friction(nv), velocity(nv);
+        for (int i = 0; i < model.nv(); ++i) {
+            const std::size_t k = static_cast<std::size_t>(i);
+            armature[k] = varied_armature<T>(i, robot);
+            damping[k] = varied_damping<T>(i, robot);
+            friction[k] = varied_friction<T>(i, robot);
+            velocity[k] = varied_friction_velocity<T>(i, robot);
+        }
+        return model.with_armature(armature).with_damping(damping).with_friction(
+            friction, velocity);
+    }
+
+    template <class T>
+    JointParameters<T> make_joint_parameters(const articulus::Model<T>& model, int batch)
+    {
+        JointParameters<T> parameters;
+        const std::size_t count = static_cast<std::size_t>(model.nv()) * batch;
+        parameters.armature.resize(count);
+        parameters.damping.resize(count);
+        parameters.friction.resize(count);
+        parameters.friction_velocity.resize(count);
+        for (int robot = 0; robot < batch; ++robot) {
+            for (int i = 0; i < model.nv(); ++i) {
+                const std::size_t index = static_cast<std::size_t>(i) * batch + robot;
+                parameters.armature[index] = varied_armature<T>(i, robot);
+                parameters.damping[index] = varied_damping<T>(i, robot);
+                parameters.friction[index] = varied_friction<T>(i, robot);
+                parameters.friction_velocity[index] = varied_friction_velocity<T>(i, robot);
+            }
+            parameters.models.push_back(with_robot_joint_dynamics(model, robot));
+        }
+        return parameters;
+    }
+
     // Inputs in the batch layout: x[coordinate * batch + robot].
     template <class T> struct Inputs
     {

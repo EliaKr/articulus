@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/core/joint_dynamics.hpp>
 #include <articulus/algorithm/detail/core/rnea.hpp>
 #include <articulus/algorithm/detail/core/world_frame.hpp>
 
@@ -207,6 +208,7 @@ namespace articulus::detail::algorithm_core
     {
         rnea_derivatives_forward(context);
         rnea_derivatives_backward(context);
+        add_passive_slope_to_dtau_dv(context);
     }
 
     template <class Context>

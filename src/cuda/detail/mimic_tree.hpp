@@ -90,6 +90,33 @@ namespace articulus::cuda::detail
         }
     }
 
+    template <class T>
+    __global__ void mimic_armature_kernel(const ModelView<T> model, int batch, T* M)
+    {
+        const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+        if (env >= batch) {
+            return;
+        }
+        for (int i = 0; i < model.nv; ++i) {
+            M[(static_cast<std::size_t>(i) * model.nv + i) * batch + env]
+                += model.joint_armature(i, env);
+        }
+    }
+
+    template <class T>
+    __global__ void mimic_passive_slope_kernel(
+        const ModelView<T> model, int batch, const T* v, T* dtau_dv)
+    {
+        const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+        if (env >= batch) {
+            return;
+        }
+        for (int i = 0; i < model.nv; ++i) {
+            dtau_dv[(static_cast<std::size_t>(i) * model.nv + i) * batch + env]
+                += model.joint_passive_slope(i, env, v[static_cast<std::size_t>(i) * batch + env]);
+        }
+    }
+
     inline constexpr int mimic_block_size = 128;
 
     template <class T>
@@ -98,6 +125,29 @@ namespace articulus::cuda::detail
     {
         launch_kernel(batch, mimic_block_size, mimic_expand_kernel<T>, stream,
             "mimic expand kernel launch", model, batch, q, v, a, tree_q, tree_v, tree_a);
+    }
+
+    // The tree layout's model has no armature, damping or friction: they belong to the public
+    // coordinates, so the mimic paths add them to the projected matrices.
+    template <class T>
+    void add_mimic_armature(const ModelView<T>& model, int batch, T* M, cudaStream_t stream)
+    {
+        if (model.armature == nullptr) {
+            return;
+        }
+        launch_kernel(batch, mimic_block_size, mimic_armature_kernel<T>, stream,
+            "mimic armature kernel launch", model, batch, M);
+    }
+
+    template <class T>
+    void add_mimic_passive_slope(
+        const ModelView<T>& model, int batch, const T* v, T* dtau_dv, cudaStream_t stream)
+    {
+        if (model.damping == nullptr && model.friction == nullptr) {
+            return;
+        }
+        launch_kernel(batch, mimic_block_size, mimic_passive_slope_kernel<T>, stream,
+            "mimic passive slope kernel launch", model, batch, v, dtau_dv);
     }
 
     template <class T>

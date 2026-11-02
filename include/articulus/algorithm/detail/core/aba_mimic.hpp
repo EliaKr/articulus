@@ -141,10 +141,14 @@ namespace articulus::detail::algorithm_core
                     dacc[u * k + own] += coupling;
                 }
                 dacc[own * k + own] += motion_force_dot(column, w);
+                if (model.cluster_leader[cluster] == body) {
+                    dacc[own * k + own] += context.joint_armature(body, 0);
+                }
                 ub[own] += w;
                 if constexpr (WithBias) {
                     eacc[own]
-                        += (model.cluster_leader[cluster] == body ? context.tau(body, 0) : V(0))
+                        += (model.cluster_leader[cluster] == body ? context.aba_torque(body, 0)
+                                                                  : V(0))
                         - motion_force_dot(column, bias);
                 }
             }
@@ -171,7 +175,8 @@ namespace articulus::detail::algorithm_core
                     const SubspaceKind kind = context.subspace_kind(body, 0);
                     const auto U = inertia_mul_typed(kind, inertia, subspace);
                     context.set_articulated_U(body, 0, U);
-                    joint_inertia[0] = motion_force_dot_typed(kind, subspace, U);
+                    joint_inertia[0] = motion_force_dot_typed(kind, subspace, U)
+                        + context.joint_armature(body, 0);
                 } else {
                     for (int column = 0; column < dimension; ++column) {
                         const auto U = inertia.mul(context.joint_subspace(body, column));
@@ -183,6 +188,9 @@ namespace articulus::detail::algorithm_core
                                 = motion_force_dot(context.joint_subspace(body, row),
                                     context.articulated_U(body, column));
                         }
+                    }
+                    for (int column = 0; column < dimension; ++column) {
+                        joint_inertia[column * 6 + column] += context.joint_armature(body, column);
                     }
                 }
                 V factor[36];
@@ -206,7 +214,7 @@ namespace articulus::detail::algorithm_core
                 }
                 if constexpr (WithBias) {
                     for (int column = 0; column < dimension; ++column) {
-                        joint_bias[column] = context.tau(body, column)
+                        joint_bias[column] = context.aba_torque(body, column)
                             - motion_force_dot(context.joint_subspace(body, column), bias);
                         context.set_articulated_u(body, column, joint_bias[column]);
                     }

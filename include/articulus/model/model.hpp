@@ -66,8 +66,8 @@ namespace articulus
     /**
      * @brief Named metadata associated with one body-aligned joint entry.
      *
-     * Damping, friction, and effort values are descriptive until an application
-     * explicitly uses them in a controller or simulation layer.
+     * Damping, friction, and effort values are descriptive: the algorithms use damping and
+     * friction only after `Model::with_joint_info_dynamics`.
      */
     // clang-format on
     template <class T> struct JointInfo
@@ -236,6 +236,66 @@ namespace articulus
         // Without robot_gravity all robots use `gravity`.
         std::size_t inertia_stride { };
         const Vec3<T>* robot_gravity { };
+        // Armature, damping and friction per independent joint coordinate (see
+        // algorithm/detail/core/joint_dynamics.hpp); null when unset, which costs only the check.
+        // With a stride of 0, the default, all robots read the same nv entries; otherwise the
+        // array holds `stride` entries per robot, robot-major. friction_velocity shares
+        // friction_stride.
+        const T* armature { };
+        const T* damping { };
+        const T* friction { };
+        const T* friction_velocity { };
+        std::size_t armature_stride { };
+        std::size_t damping_stride { };
+        std::size_t friction_stride { };
+
+        ARTICULUS_HD bool has_joint_dynamics() const
+        {
+            return armature != nullptr || damping != nullptr || friction != nullptr;
+        }
+
+        ARTICULUS_HD T joint_armature(int coordinate, int robot) const
+        {
+            return armature != nullptr
+                ? armature[static_cast<std::size_t>(robot) * armature_stride + coordinate]
+                : T(0);
+        }
+
+        // D v + F v / sqrt(v^2 + s^2).
+        ARTICULUS_HD T joint_passive_torque(int coordinate, int robot, T velocity) const
+        {
+            T result = T(0);
+            if (damping != nullptr) {
+                result += damping[static_cast<std::size_t>(robot) * damping_stride + coordinate]
+                    * velocity;
+            }
+            if (friction != nullptr) {
+                const std::size_t index
+                    = static_cast<std::size_t>(robot) * friction_stride + coordinate;
+                const T scale = friction_velocity[index];
+                result += friction[index] * velocity
+                    / articulus::math::sqrt(velocity * velocity + scale * scale);
+            }
+            return result;
+        }
+
+        // D + F s^2 / (v^2 + s^2)^(3/2), the derivative of joint_passive_torque.
+        ARTICULUS_HD T joint_passive_slope(int coordinate, int robot, T velocity) const
+        {
+            T result = T(0);
+            if (damping != nullptr) {
+                result += damping[static_cast<std::size_t>(robot) * damping_stride + coordinate];
+            }
+            if (friction != nullptr) {
+                const std::size_t index
+                    = static_cast<std::size_t>(robot) * friction_stride + coordinate;
+                const T scale = friction_velocity[index];
+                const T squared = velocity * velocity + scale * scale;
+                result
+                    += friction[index] * scale * scale / (squared * articulus::math::sqrt(squared));
+            }
+            return result;
+        }
 
         ARTICULUS_HD std::size_t inertia_index(int body, int robot) const
         {
@@ -285,6 +345,11 @@ namespace articulus
             if (model.nmimic > 0) {
                 model.nq = model.tree_nq;
                 model.nv = model.tree_nv;
+                // These are per public coordinate: the mimic paths add them to the public result.
+                model.armature = nullptr;
+                model.damping = nullptr;
+                model.friction = nullptr;
+                model.friction_velocity = nullptr;
                 model.q_index = model.tree_q_index;
                 model.v_index = model.tree_v_index;
                 model.joint_nq = model.tree_joint_nq;
@@ -612,6 +677,126 @@ namespace articulus
 
         // clang-format off
         /**
+         * @brief A copy of this model with rotor inertia on its joints: `armature[i]` is added to
+         * entry `(i, i)` of the mass matrix.
+         *
+         * All robots of a batch share these values at no per-robot cost. Different values per robot
+         * are `upload_armature` on the batch.
+         *
+         * @param armature `nv()` values.
+         * @throws std::invalid_argument When the size is wrong or a value is negative or not finite.
+         */
+        // clang-format on
+        [[nodiscard]] Model<T> with_armature(std::vector<T> armature) const
+        {
+            check_joint_dynamics(armature, "armature");
+            Model<T> result(*this);
+            result.armature_ = std::move(armature);
+            return result;
+        }
+
+        // clang-format off
+        /**
+         * @brief A copy of this model with viscous joint friction: the torque needed for a motion
+         * grows by `damping[i] * v[i]`, and ABA subtracts the same from its input.
+         *
+         * @param damping `nv()` values.
+         * @throws std::invalid_argument When the size is wrong or a value is negative or not finite.
+         */
+        // clang-format on
+        [[nodiscard]] Model<T> with_damping(std::vector<T> damping) const
+        {
+            check_joint_dynamics(damping, "damping");
+            Model<T> result(*this);
+            result.damping_ = std::move(damping);
+            return result;
+        }
+
+        // clang-format off
+        /**
+         * @brief A copy of this model with smooth Coulomb joint friction: the torque needed for a
+         * motion grows by `friction[i] * v / sqrt(v * v + velocity_scale[i] * velocity_scale[i])`.
+         *
+         * A true sign function has no useful gradient, and it would stop forward dynamics from being
+         * a function of the state. A smaller scale is closer to Coulomb friction but stiffer: the
+         * largest slope is `friction / velocity_scale`.
+         *
+         * @param friction `nv()` values.
+         * @param velocity_scale `nv()` positive values, in the units of the velocity.
+         * @throws std::invalid_argument When a size is wrong, a friction is negative or not finite,
+         * or a scale is not positive and finite.
+         */
+        // clang-format on
+        [[nodiscard]] Model<T> with_friction(
+            std::vector<T> friction, std::vector<T> velocity_scale) const
+        {
+            check_joint_dynamics(friction, "friction");
+            check_joint_dynamics(velocity_scale, "friction velocity scale", true);
+            Model<T> result(*this);
+            result.friction_ = std::move(friction);
+            result.friction_velocity_ = std::move(velocity_scale);
+            return result;
+        }
+
+        /** @brief `with_friction` with one velocity scale for every coordinate. */
+        [[nodiscard]] Model<T> with_friction(std::vector<T> friction, T velocity_scale) const
+        {
+            return with_friction(
+                std::move(friction), std::vector<T>(static_cast<std::size_t>(nv_), velocity_scale));
+        }
+
+        // clang-format off
+        /**
+         * @brief A copy of this model that applies the damping and friction of its joint metadata
+         * (`joint_info()`, for example from a URDF `<dynamics>` tag), which are otherwise only
+         * descriptive. Joints without a value get zero.
+         *
+         * @param friction_velocity_scale See `with_friction`; used only if a joint has friction.
+         */
+        // clang-format on
+        [[nodiscard]] Model<T> with_joint_info_dynamics(T friction_velocity_scale) const
+        {
+            const std::size_t count = static_cast<std::size_t>(nv_);
+            std::vector<T> damping(count, T(0));
+            std::vector<T> friction(count, T(0));
+            bool any_damping = false;
+            bool any_friction = false;
+            for (int body = 0; body < num_bodies(); ++body) {
+                const JointInfo<T>& info = joint_info_[static_cast<std::size_t>(body)];
+                const int first = v_index_[static_cast<std::size_t>(body)];
+                for (int column = 0;
+                    first >= 0 && column < joint_nv_[static_cast<std::size_t>(body)]; ++column) {
+                    if (info.has_damping) {
+                        damping[static_cast<std::size_t>(first + column)] = info.damping;
+                        any_damping = true;
+                    }
+                    if (info.has_friction) {
+                        friction[static_cast<std::size_t>(first + column)] = info.friction;
+                        any_friction = true;
+                    }
+                }
+            }
+            Model<T> result(*this);
+            if (any_damping) {
+                result = result.with_damping(std::move(damping));
+            }
+            if (any_friction) {
+                result = result.with_friction(std::move(friction), friction_velocity_scale);
+            }
+            return result;
+        }
+
+        /** @brief The model's armature, `nv()` values, or empty when unset. */
+        const std::vector<T>& armature() const { return armature_; }
+        /** @brief The model's damping, `nv()` values, or empty when unset. */
+        const std::vector<T>& damping() const { return damping_; }
+        /** @brief The model's friction, `nv()` values, or empty when unset. */
+        const std::vector<T>& friction() const { return friction_; }
+        /** @brief The model's friction velocity scales, `nv()` values, or empty when unset. */
+        const std::vector<T>& friction_velocity() const { return friction_velocity_; }
+
+        // clang-format off
+        /**
          * @brief The ABA positivity floor per body for another set of inertias (see `ModelView`).
          *
          * Reads `inertia[body * inertia_stride]` and writes `tolerance[body * tolerance_stride]`,
@@ -902,7 +1087,7 @@ namespace articulus
         // clang-format on
         ModelView<T> view() const
         {
-            return {
+            ModelView<T> result {
                 num_bodies(),
                 nq_,
                 nv_,
@@ -960,6 +1145,11 @@ namespace articulus
                 alive_vars_.data(),
                 alive_parent_slot_.data(),
             };
+            result.armature = armature_.empty() ? nullptr : armature_.data();
+            result.damping = damping_.empty() ? nullptr : damping_.data();
+            result.friction = friction_.empty() ? nullptr : friction_.data();
+            result.friction_velocity = friction_.empty() ? nullptr : friction_velocity_.data();
+            return result;
         }
 
         // clang-format off
@@ -1061,10 +1251,54 @@ namespace articulus
                     = { cast_mat<U>(frame.Xframe.E), cast_vec<U>(frame.Xframe.r) };
                 result.add_frame(frame_names_[i], frame.parent_body, xframe.to_pose());
             }
-            return result.with_gravity(cast_vec<U>(gravity_));
+            const auto cast_values = [](const std::vector<T>& values) {
+                return std::vector<U>(values.begin(), values.end());
+            };
+            Model<U> copy = result.with_gravity(cast_vec<U>(gravity_));
+            if (!armature_.empty()) {
+                copy = copy.with_armature(cast_values(armature_));
+            }
+            if (!damping_.empty()) {
+                copy = copy.with_damping(cast_values(damping_));
+            }
+            if (!friction_.empty()) {
+                copy = copy.with_friction(cast_values(friction_), cast_values(friction_velocity_));
+            }
+            return copy;
         }
 
     private:
+        void check_joint_dynamics(
+            const std::vector<T>& values, const char* name, bool positive = false) const
+        {
+            if (values.size() != static_cast<std::size_t>(nv_)) {
+                throw std::invalid_argument(std::string("Articulus joint ") + name
+                    + " needs one entry per velocity coordinate");
+            }
+            for (const T value : values) {
+                if (!std::isfinite(value) || value < T(0) || (positive && value == T(0))) {
+                    throw std::invalid_argument(
+                        std::string("Articulus joint ") + name + " has an invalid value");
+                }
+            }
+        }
+
+        // A body added after with_armature() and friends has no values yet: zero, scale one.
+        void resize_joint_dynamics()
+        {
+            const std::size_t count = static_cast<std::size_t>(nv_);
+            if (!armature_.empty()) {
+                armature_.resize(count, T(0));
+            }
+            if (!damping_.empty()) {
+                damping_.resize(count, T(0));
+            }
+            if (!friction_.empty()) {
+                friction_.resize(count, T(0));
+                friction_velocity_.resize(count, T(1));
+            }
+        }
+
         template <class U> static Vec3<U> cast_vec(const Vec3<T>& value)
         {
             return { static_cast<U>(value.x), static_cast<U>(value.y), static_cast<U>(value.z) };
@@ -1307,6 +1541,7 @@ namespace articulus
             name_to_index_[names_.back()] = index;
             nq_ += nq;
             nv_ += nv;
+            resize_joint_dynamics();
             return index;
         }
 
@@ -1462,6 +1697,10 @@ namespace articulus
         std::vector<T> upper_q_limits_;
         std::vector<T> velocity_limits_;
         std::vector<T> effort_limits_;
+        std::vector<T> armature_;
+        std::vector<T> damping_;
+        std::vector<T> friction_;
+        std::vector<T> friction_velocity_;
         std::vector<FrameModelView<T>> frames_;
         std::vector<std::string> names_;
         std::unordered_map<std::string, int> name_to_index_;

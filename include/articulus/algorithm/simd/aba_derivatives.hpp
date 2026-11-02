@@ -141,6 +141,7 @@ namespace articulus::simd
             tree.dense_b.data());
         detail::mimic_project_matrix(model, workspace, tree.dense_a.data(), tree.reduced_a.data());
         detail::mimic_project_matrix(model, workspace, tree.dense_b.data(), tree.reduced_b.data());
+        detail::mimic_add_passive_slope(model, workspace, v, tree.reduced_b.data());
         std::fill_n(ddq_dq, n * n * batch, T(0));
         std::fill_n(ddq_dv, n * n * batch, T(0));
         // Column c of da/dx is -sum_k Minv[.][k] D[k][c]; Minv is symmetric, so Minv[.][k] is row

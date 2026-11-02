@@ -689,6 +689,9 @@ silently disagree with them. Two things replace mutation:
   `clear_parameter_overrides` returns to the model's values and frees the memory. An upload for some
   robots of a `cuda::Batch` sends the changed values in one transfer and copies them into place on the
   device, and it returns once they are there on every stream.
+- `with_armature`, `with_damping` and `with_friction` work the same way, per velocity coordinate, with
+  `upload_armature`, `upload_damping` and `upload_friction` for values per robot. Unset values are null, so a
+  model without them pays only for a pointer check, and values on a model are shared by all robots.
 
 The batched algorithms read inertias through one stride, `robot * stride + body`: zero while all robots
 share the model's values, and the number of bodies after an upload. They read the ten numbers of a

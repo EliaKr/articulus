@@ -96,7 +96,8 @@ if TYPE_CHECKING:
 __all__ = [
     "SE3", "log6", "SO3", "log3", "SE2", "se2_log",
     "Configuration", "aba", "rnea", "mass_matvec", "inverse_mass_matvec",
-    "make_workspace", "upload_inertias", "upload_gravity",
+    "make_workspace", "upload_inertias", "upload_gravity", "upload_armature", "upload_damping",
+    "upload_friction",
 ]
 
 
@@ -1556,6 +1557,34 @@ def upload_gravity(workspace: Any, gravity: Any, *, robots: Any = None):
     torch = _require_torch()
     workspace.upload_gravity(_upload_array(torch, workspace, gravity),
                              robots=_upload_robots(robots))
+
+
+def upload_armature(workspace: Any, armature: Any, *, robots: Any = None):
+    """Give each robot of a `make_workspace` workspace its own armature, `(batch, nv)`. `robots` and
+    `backward`: see `upload_inertias`. For the same values on all robots, use
+    `model.with_armature`, which has no per-robot cost."""
+    torch = _require_torch()
+    workspace.upload_armature(_upload_array(torch, workspace, armature),
+                              robots=_upload_robots(robots))
+
+
+def upload_damping(workspace: Any, damping: Any, *, robots: Any = None):
+    """Give each robot of a `make_workspace` workspace its own damping, `(batch, nv)`. `robots` and
+    `backward`: see `upload_inertias`. For the same values on all robots, use
+    `model.with_damping`, which has no per-robot cost."""
+    torch = _require_torch()
+    workspace.upload_damping(_upload_array(torch, workspace, damping),
+                             robots=_upload_robots(robots))
+
+
+def upload_friction(workspace: Any, friction: Any, velocity_scale: Any, *, robots: Any = None):
+    """Give each robot of a `make_workspace` workspace its own joint friction and velocity scale,
+    both `(batch, nv)`. `robots` and `backward`: see `upload_inertias`. For the same values on all
+    robots, use `model.with_friction`, which has no per-robot cost."""
+    torch = _require_torch()
+    workspace.upload_friction(_upload_array(torch, workspace, friction),
+                              _upload_array(torch, workspace, velocity_scale),
+                              robots=_upload_robots(robots))
 
 
 def aba(model: Any, q: Any, v: Any, tau: Any, *, threads: int = 0, threads_per_block: int = 0,

@@ -76,6 +76,101 @@ namespace articulus_test::simd_parameters
             batch_results(model, workspace, in), scalar_results(parameters.models, in));
     }
 
+    // The same armature, damping and friction for all robots come from the model, at no
+    // per-robot cost.
+    template <class T, int Width> void test_shared_joint_dynamics(const articulus::Model<T>& model)
+    {
+        const int batch = 2 * Width + 1;
+        const articulus::Model<T> shared = with_robot_joint_dynamics(model, 3);
+        const Inputs<T> in(model, batch);
+        articulus::simd::Workspace<T, Width> workspace(shared, batch);
+        expect(workspace.parameter_override_bytes() == 0, "shared values hold no per-robot memory");
+        const std::vector<articulus::Model<T>> models(static_cast<std::size_t>(batch), shared);
+        expect_results_near(batch_results(shared, workspace, in), scalar_results(models, in));
+    }
+
+    template <class T, int Width>
+    void test_per_robot_joint_dynamics(const articulus::Model<T>& model)
+    {
+        const int batch = 2 * Width + 1;
+        const JointParameters<T> parameters = make_joint_parameters(model, batch);
+        const Inputs<T> in(model, batch);
+        articulus::simd::Workspace<T, Width> workspace(model, batch, 2);
+        workspace.upload_armature(parameters.armature);
+        workspace.upload_damping(parameters.damping);
+        workspace.upload_friction(parameters.friction, parameters.friction_velocity);
+        expect_results_near(
+            batch_results(model, workspace, in), scalar_results(parameters.models, in));
+    }
+
+    // Uploads for some robots of a model with its own values leave the others on those values;
+    // clearing returns all of them; a kind that was not uploaded keeps the model's.
+    template <class T, int Width> void test_partial_joint_dynamics(const articulus::Model<T>& model)
+    {
+        const int batch = 2 * Width + 1;
+        const int nv = model.nv();
+        const articulus::Model<T> shared = with_robot_joint_dynamics(model, 1);
+        const Inputs<T> in(model, batch);
+        articulus::simd::Workspace<T, Width> workspace(shared, batch);
+        const std::vector<int> robots { 0, batch - 1 };
+        std::vector<T> armature, damping, friction, velocity;
+        for (int i = 0; i < nv; ++i) {
+            for (const int robot : robots) {
+                armature.push_back(varied_armature<T>(i, robot + 10));
+                damping.push_back(varied_damping<T>(i, robot + 10));
+                friction.push_back(varied_friction<T>(i, robot + 10));
+                velocity.push_back(varied_friction_velocity<T>(i, robot + 10));
+            }
+        }
+        workspace.upload_armature(robots, armature);
+        workspace.upload_damping(robots, damping);
+        workspace.upload_friction(robots, friction, velocity);
+        std::vector<articulus::Model<T>> models(static_cast<std::size_t>(batch), shared);
+        for (const int robot : robots) {
+            models[static_cast<std::size_t>(robot)] = with_robot_joint_dynamics(model, robot + 10);
+        }
+        expect_results_near(batch_results(shared, workspace, in), scalar_results(models, in));
+
+        workspace.clear_parameter_overrides();
+        expect(workspace.parameter_override_bytes() == 0, "clearing frees the uploads");
+        const std::vector<articulus::Model<T>> nominal(static_cast<std::size_t>(batch), shared);
+        expect_results_near(batch_results(shared, workspace, in), scalar_results(nominal, in));
+
+        workspace.upload_damping(robots, damping);
+        std::vector<articulus::Model<T>> only_damping(static_cast<std::size_t>(batch), shared);
+        for (std::size_t r = 0; r < robots.size(); ++r) {
+            std::vector<T> own(static_cast<std::size_t>(nv));
+            for (int i = 0; i < nv; ++i) {
+                own[static_cast<std::size_t>(i)]
+                    = damping[static_cast<std::size_t>(i) * robots.size() + r];
+            }
+            only_damping[static_cast<std::size_t>(robots[r])] = shared.with_damping(own);
+        }
+        expect_results_near(batch_results(shared, workspace, in), scalar_results(only_damping, in));
+    }
+
+    template <class T, int Width> void test_invalid_joint_dynamics()
+    {
+        const articulus::Model<T> model = models::branching_tree<T>();
+        articulus::simd::Workspace<T, Width> workspace(model, 3);
+        const std::size_t count = static_cast<std::size_t>(model.nv()) * 3;
+        std::vector<T> good(count, T(0.1));
+        std::vector<T> negative = good;
+        negative[1] = T(-1);
+        std::vector<T> zero = good;
+        zero[1] = T(0);
+        expect_throws_as<std::invalid_argument>(
+            [&] { workspace.upload_armature(std::vector<T>(1)); }, "wrong count");
+        expect_throws_as<std::invalid_argument>(
+            [&] { workspace.upload_damping(negative); }, "negative damping");
+        expect_throws_as<std::invalid_argument>(
+            [&] { workspace.upload_friction(good, zero); }, "zero scale");
+        expect_throws_as<std::invalid_argument>(
+            [&] { workspace.upload_armature({ 0, 0 }, std::vector<T>(count * 2 / 3)); },
+            "repeated robot");
+        expect(workspace.parameter_override_bytes() == 0, "a rejected upload holds no memory");
+    }
+
     // Workers share nothing but their own block of scratch, whichever packs they happen to run.
     template <class T, int Width> void test_workers(const articulus::Model<T>& model)
     {
@@ -219,6 +314,51 @@ namespace articulus_test::simd_parameters
                     test_every_algorithm<double, double_width>(
                         simd_mimic::make_model<double>(true));
                 } },
+            { "joint_dynamics_shared<double, native>",
+                [] {
+                    test_shared_joint_dynamics<double, double_width>(
+                        models::branching_tree<double>());
+                } },
+            { "joint_dynamics_shared<float, native>",
+                [] {
+                    test_shared_joint_dynamics<float, float_width>(models::branching_tree<float>());
+                } },
+            { "joint_dynamics_shared_mimic<double, native>",
+                [] {
+                    test_shared_joint_dynamics<double, double_width>(
+                        simd_mimic::make_model<double>());
+                } },
+            { "joint_dynamics_per_robot<double, native>",
+                [] {
+                    test_per_robot_joint_dynamics<double, double_width>(
+                        models::branching_tree<double>());
+                } },
+            { "joint_dynamics_per_robot<double, 1>",
+                [] {
+                    test_per_robot_joint_dynamics<double, 1>(models::branching_tree<double>());
+                } },
+            { "joint_dynamics_per_robot_mimic<double, native>",
+                [] {
+                    test_per_robot_joint_dynamics<double, double_width>(
+                        simd_mimic::make_model<double>());
+                } },
+            { "joint_dynamics_per_robot_mimic_floating<double, native>",
+                [] {
+                    test_per_robot_joint_dynamics<double, double_width>(
+                        simd_mimic::make_model<double>(true));
+                } },
+            { "joint_dynamics_partial<double, native>",
+                [] {
+                    test_partial_joint_dynamics<double, double_width>(
+                        models::branching_tree<double>());
+                } },
+            { "joint_dynamics_partial_mimic<double, native>",
+                [] {
+                    test_partial_joint_dynamics<double, double_width>(
+                        simd_mimic::make_model<double>());
+                } },
+            { "joint_dynamics_invalid<double, native>",
+                [] { test_invalid_joint_dynamics<double, double_width>(); } },
             { "workers<float, native>",
                 [] { test_workers<float, float_width>(models::branching_tree<float>()); } },
             { "workers<double, native>",

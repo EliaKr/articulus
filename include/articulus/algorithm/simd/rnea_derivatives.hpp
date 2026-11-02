@@ -84,6 +84,7 @@ namespace articulus::simd
             tree.dense_b.data());
         detail::mimic_project_matrix(model, workspace, tree.dense_a.data(), dtau_dq);
         detail::mimic_project_matrix(model, workspace, tree.dense_b.data(), dtau_dv);
+        detail::mimic_add_passive_slope(model, workspace, v, dtau_dv);
     }
 
     // clang-format off

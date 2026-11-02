@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/core/joint_dynamics.hpp>
 #include <articulus/algorithm/detail/core/rnea.hpp>
 
 namespace articulus::detail::algorithm_core
@@ -189,6 +190,7 @@ namespace articulus::detail::algorithm_core
         reverse_initialize_rnea_forces(context);
         reverse_forward_accelerations(context);
         reverse_forward_velocities(context);
+        add_joint_dynamics_cotangents(context);
     }
 
     template <class Context>

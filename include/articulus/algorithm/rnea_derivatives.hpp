@@ -107,6 +107,11 @@ namespace articulus
             rnea_derivatives_run<true>(tree_view(model), workspace, derivatives, tree.q.data(),
                 tree.v.data(), tree.a.data(), external_forces, dtau_dq, dtau_dv, model.nv,
                 kinematics_ready);
+            if (model.damping != nullptr || model.friction != nullptr) {
+                for (int i = 0; i < model.nv; ++i) {
+                    dtau_dv[i * model.nv + i] += model.joint_passive_slope(i, 0, v[i]);
+                }
+            }
         }
 
         template <class T>

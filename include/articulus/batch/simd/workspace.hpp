@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -515,7 +516,6 @@ namespace articulus::simd
             thread_pool_(checked_thread_count(threads, packed_batch_size_), team)
         {
             const ModelView<T> model_view = model.view();
-            use_shared_parameters();
             for (int body = 0; body < model.num_bodies(); ++body) {
                 Xtree_[static_cast<std::size_t>(body)] = pack_pose(model.Xtree()[body].to_pose());
                 Xtree_transform_[static_cast<std::size_t>(body)]
@@ -534,6 +534,11 @@ namespace articulus::simd
                 frame_transform_[static_cast<std::size_t>(frame)]
                     = pack_pose(model.frames()[frame].Xframe.to_pose());
             }
+            pack_shared_joint_values(model.armature(), armature_);
+            pack_shared_joint_values(model.damping(), damping_);
+            pack_shared_joint_values(model.friction(), friction_);
+            pack_shared_joint_values(model.friction_velocity(), friction_velocity_);
+            use_shared_parameters();
             if (model.num_mimic_joints() > 0) {
                 mimic_view_ = model_view;
                 tree_model_ = std::make_unique<Model<T>>(model.independent_copy());
@@ -838,12 +843,141 @@ namespace articulus::simd
             }
         }
 
-        /** @brief Back to the model's inertias and gravity for all robots; frees the uploads. */
+        // clang-format off
+        /**
+         * @brief Give every robot its own armature, without changing the model.
+         * @param armature `armature[coordinate * batch_size + robot]`.
+         * @throws std::invalid_argument When the size is wrong or a value is negative or not finite.
+         */
+        // clang-format on
+        void upload_armature(const std::vector<T>& armature)
+        {
+            upload_joint_values(all_robots(), armature, "armature", false, robot_armature_,
+                armature_, T(0), armature_view_, armature_stride_);
+        }
+
+        // clang-format off
+        /**
+         * @brief `upload_armature` for some robots only; the others keep their values.
+         * @param robots The robots to change, each at most once.
+         * @param armature `armature[coordinate * robots.size() + i]` for `robots[i]`.
+         * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
+         */
+        // clang-format on
+        void upload_armature(const std::vector<int>& robots, const std::vector<T>& armature)
+        {
+            upload_joint_values(robots, armature, "armature", false, robot_armature_, armature_,
+                T(0), armature_view_, armature_stride_);
+        }
+
+        /** @copydoc upload_armature(const std::vector<T>&) */
+        void upload_damping(const std::vector<T>& damping)
+        {
+            upload_joint_values(all_robots(), damping, "damping", false, robot_damping_, damping_,
+                T(0), damping_view_, damping_stride_);
+        }
+
+        /** @copydoc upload_armature(const std::vector<int>&, const std::vector<T>&) */
+        void upload_damping(const std::vector<int>& robots, const std::vector<T>& damping)
+        {
+            upload_joint_values(robots, damping, "damping", false, robot_damping_, damping_, T(0),
+                damping_view_, damping_stride_);
+        }
+
+        // clang-format off
+        /**
+         * @brief Give every robot its own joint friction, without changing the model.
+         * @param friction `friction[coordinate * batch_size + robot]`.
+         * @param velocity_scale The same layout; see `Model::with_friction`.
+         * @throws std::invalid_argument When a size is wrong, a friction is negative or not finite,
+         * or a scale is not positive and finite.
+         */
+        // clang-format on
+        void upload_friction(const std::vector<T>& friction, const std::vector<T>& velocity_scale)
+        {
+            upload_friction(all_robots(), friction, velocity_scale);
+        }
+
+        // clang-format off
+        /**
+         * @brief `upload_friction` for some robots only; the others keep their values.
+         * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
+         */
+        // clang-format on
+        void upload_friction(const std::vector<int>& robots, const std::vector<T>& friction,
+            const std::vector<T>& velocity_scale)
+        {
+            check_joint_values(robots, velocity_scale, "friction velocity scale", true);
+            upload_joint_values(robots, friction, "friction", false, robot_friction_, friction_,
+                T(0), friction_view_, friction_stride_);
+            std::size_t velocity_stride = 0;
+            upload_joint_values(robots, velocity_scale, "friction velocity scale", true,
+                robot_friction_velocity_, friction_velocity_, T(1), friction_velocity_view_,
+                velocity_stride);
+        }
+
+        bool has_armature() const { return armature_view_ != nullptr; }
+
+        bool has_passive_joint_torque() const
+        {
+            return damping_view_ != nullptr || friction_view_ != nullptr;
+        }
+
+        pack_type armature(int coordinate, int packed_robot) const
+        {
+            return armature_view_ != nullptr
+                ? armature_view_[static_cast<std::size_t>(packed_robot) * armature_stride_
+                      + coordinate]
+                : pack_type(T(0));
+        }
+
+        // D v + F v / sqrt(v^2 + s^2), see ModelView::joint_passive_torque.
+        pack_type passive_joint_torque(int coordinate, int packed_robot, pack_type velocity) const
+        {
+            pack_type result(T(0));
+            if (damping_view_ != nullptr) {
+                result += damping_view_[static_cast<std::size_t>(packed_robot) * damping_stride_
+                              + coordinate]
+                    * velocity;
+            }
+            if (friction_view_ != nullptr) {
+                const std::size_t index
+                    = static_cast<std::size_t>(packed_robot) * friction_stride_ + coordinate;
+                const pack_type scale = friction_velocity_view_[index];
+                result += friction_view_[index] * velocity
+                    / math::sqrt(velocity * velocity + scale * scale);
+            }
+            return result;
+        }
+
+        // D + F s^2 / (v^2 + s^2)^(3/2), see ModelView::joint_passive_slope.
+        pack_type passive_joint_slope(int coordinate, int packed_robot, pack_type velocity) const
+        {
+            pack_type result(T(0));
+            if (damping_view_ != nullptr) {
+                result += damping_view_[static_cast<std::size_t>(packed_robot) * damping_stride_
+                    + coordinate];
+            }
+            if (friction_view_ != nullptr) {
+                const std::size_t index
+                    = static_cast<std::size_t>(packed_robot) * friction_stride_ + coordinate;
+                const pack_type scale = friction_velocity_view_[index];
+                const pack_type squared = velocity * velocity + scale * scale;
+                result += friction_view_[index] * scale * scale / (squared * math::sqrt(squared));
+            }
+            return result;
+        }
+
+        /** @brief Back to the model's values for all robots; frees the uploads. */
         void clear_parameter_overrides()
         {
             std::vector<CompactInertia<pack_type>>().swap(robot_compact_inertia_);
             std::vector<pack_type>().swap(robot_joint_inertia_tolerance_);
             std::vector<Vec3<pack_type>>().swap(robot_gravity_);
+            std::vector<pack_type>().swap(robot_armature_);
+            std::vector<pack_type>().swap(robot_damping_);
+            std::vector<pack_type>().swap(robot_friction_);
+            std::vector<pack_type>().swap(robot_friction_velocity_);
             use_shared_parameters();
             share_parameters_with_tree_workspace();
         }
@@ -853,7 +987,10 @@ namespace articulus::simd
         {
             return robot_compact_inertia_.size() * sizeof(CompactInertia<pack_type>)
                 + robot_joint_inertia_tolerance_.size() * sizeof(pack_type)
-                + robot_gravity_.size() * sizeof(Vec3<pack_type>);
+                + robot_gravity_.size() * sizeof(Vec3<pack_type>)
+                + (robot_armature_.size() + robot_damping_.size() + robot_friction_.size()
+                      + robot_friction_velocity_.size())
+                * sizeof(pack_type);
         }
 
         const int* joint_nv_data() const { return joint_nv_.data(); }
@@ -1255,6 +1392,78 @@ namespace articulus::simd
             inertia_stride_ = 0;
             gravity_view_ = &gravity_;
             gravity_stride_ = 0;
+            armature_view_ = armature_.empty() ? nullptr : armature_.data();
+            armature_stride_ = 0;
+            damping_view_ = damping_.empty() ? nullptr : damping_.data();
+            damping_stride_ = 0;
+            friction_view_ = friction_.empty() ? nullptr : friction_.data();
+            friction_velocity_view_ = friction_.empty() ? nullptr : friction_velocity_.data();
+            friction_stride_ = 0;
+        }
+
+        static void pack_shared_joint_values(
+            const std::vector<T>& values, std::vector<pack_type>& packed)
+        {
+            packed.reserve(values.size());
+            for (const T value : values) {
+                packed.push_back(pack_type(value));
+            }
+        }
+
+        std::vector<int> all_robots() const
+        {
+            std::vector<int> robots(static_cast<std::size_t>(batch_size_));
+            for (int robot = 0; robot < batch_size_; ++robot) {
+                robots[static_cast<std::size_t>(robot)] = robot;
+            }
+            return robots;
+        }
+
+        void check_joint_values(const std::vector<int>& robots, const std::vector<T>& values,
+            const char* name, bool positive) const
+        {
+            if (values.size() != static_cast<std::size_t>(model_->nv()) * robots.size()) {
+                throw std::invalid_argument(std::string("SIMD joint ") + name
+                    + " needs one entry per velocity coordinate and robot");
+            }
+            for (const T value : values) {
+                if (!std::isfinite(value) || value < T(0) || (positive && value == T(0))) {
+                    throw std::invalid_argument(
+                        std::string("SIMD joint ") + name + " has an invalid value");
+                }
+            }
+            check_robots(robots);
+        }
+
+        // The first upload starts every robot from the model's values, or from `unset` when the
+        // model has none.
+        void upload_joint_values(const std::vector<int>& robots, const std::vector<T>& values,
+            const char* name, bool positive, std::vector<pack_type>& robot_values,
+            const std::vector<pack_type>& shared, T unset, const pack_type*& view,
+            std::size_t& stride)
+        {
+            check_joint_values(robots, values, name, positive);
+            const std::size_t nv = static_cast<std::size_t>(model_->nv());
+            if (robot_values.empty() && packed_batch_size_ > 0 && nv > 0) {
+                robot_values.assign(
+                    static_cast<std::size_t>(packed_batch_size_) * nv, pack_type(unset));
+                if (!shared.empty()) {
+                    for (std::size_t packed = 0;
+                        packed < static_cast<std::size_t>(packed_batch_size_); ++packed) {
+                        std::copy(shared.begin(), shared.end(), robot_values.begin() + packed * nv);
+                    }
+                }
+                view = robot_values.data();
+                stride = nv;
+            }
+            for (std::size_t i = 0; i < robots.size(); ++i) {
+                const std::size_t packed = static_cast<std::size_t>(robots[i] / Width);
+                const int lane = robots[i] % Width;
+                for (std::size_t coordinate = 0; coordinate < nv; ++coordinate) {
+                    set_lane(robot_values[packed * nv + coordinate], lane,
+                        values[coordinate * robots.size() + i]);
+                }
+            }
         }
 
         // The tree-layout workspace of a mimic model has the same bodies, so it reads these
@@ -1376,6 +1585,23 @@ namespace articulus::simd
         std::vector<CompactInertia<pack_type>> robot_compact_inertia_;
         std::vector<pack_type> robot_joint_inertia_tolerance_;
         std::vector<Vec3<pack_type>> robot_gravity_;
+        // Armature, damping and friction: the model's, one pack per coordinate and empty when the
+        // model has none, and the per-robot uploads. See ModelView for the stride.
+        std::vector<pack_type> armature_;
+        std::vector<pack_type> damping_;
+        std::vector<pack_type> friction_;
+        std::vector<pack_type> friction_velocity_;
+        std::vector<pack_type> robot_armature_;
+        std::vector<pack_type> robot_damping_;
+        std::vector<pack_type> robot_friction_;
+        std::vector<pack_type> robot_friction_velocity_;
+        const pack_type* armature_view_ { };
+        const pack_type* damping_view_ { };
+        const pack_type* friction_view_ { };
+        const pack_type* friction_velocity_view_ { };
+        std::size_t armature_stride_ { };
+        std::size_t damping_stride_ { };
+        std::size_t friction_stride_ { };
         const CompactInertia<pack_type>* compact_inertia_view_ { };
         const pack_type* joint_inertia_tolerance_view_ { };
         std::size_t inertia_stride_ { };

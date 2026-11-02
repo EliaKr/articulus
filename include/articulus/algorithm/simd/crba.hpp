@@ -41,6 +41,7 @@ namespace articulus::simd
                 crba_pass<false>(workspace.tree_model(), workspace.tree_workspace(), tree.q.data(),
                     tree.dense_a.data());
                 mimic_project_matrix(model, workspace, tree.dense_a.data(), M);
+                mimic_add_armature(model, workspace, M);
             } else {
                 workspace.invalidate_body_state();
                 for_each_dynamics_pack<false>(

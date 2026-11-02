@@ -160,6 +160,90 @@ namespace
         expect_results_near(batch_results(device_model, batch, in), scalar_results(nominal, in));
     }
 
+    template <class T> void test_shared_joint_dynamics(const articulus::Model<T>& model)
+    {
+        constexpr int batch_size = 37;
+        const articulus::Model<T> shared = with_robot_joint_dynamics(model, 3);
+        const Inputs<T> in(model, batch_size);
+        articulus::cuda::DeviceModel<T> device_model(shared);
+        articulus::cuda::Batch<T> batch(device_model, batch_size);
+        expect(batch.parameter_override_bytes() == 0, "shared values hold no per-robot memory");
+        const std::vector<articulus::Model<T>> models(static_cast<std::size_t>(batch_size), shared);
+        expect_results_near(batch_results(device_model, batch, in), scalar_results(models, in));
+    }
+
+    template <class T> void test_per_robot_joint_dynamics(const articulus::Model<T>& model)
+    {
+        constexpr int batch_size = 37;
+        const JointParameters<T> parameters = make_joint_parameters(model, batch_size);
+        const Inputs<T> in(model, batch_size);
+        articulus::cuda::DeviceModel<T> device_model(model);
+        articulus::cuda::Batch<T> batch(device_model, batch_size);
+        batch.upload_armature(parameters.armature);
+        batch.upload_damping(parameters.damping);
+        batch.upload_friction(parameters.friction, parameters.friction_velocity);
+        expect(batch.parameter_override_bytes() > 0, "uploads hold memory");
+        expect_results_near(
+            batch_results(device_model, batch, in), scalar_results(parameters.models, in));
+    }
+
+    template <class T> void test_partial_joint_dynamics(const articulus::Model<T>& model)
+    {
+        constexpr int batch_size = 37;
+        const int nv = model.nv();
+        const articulus::Model<T> shared = with_robot_joint_dynamics(model, 1);
+        const Inputs<T> in(model, batch_size);
+        articulus::cuda::DeviceModel<T> device_model(shared);
+        articulus::cuda::Batch<T> batch(device_model, batch_size);
+        const std::vector<int> robots { 0, 20, batch_size - 1 };
+        std::vector<T> armature, damping, friction, velocity;
+        for (int i = 0; i < nv; ++i) {
+            for (const int robot : robots) {
+                armature.push_back(varied_armature<T>(i, robot + 10));
+                damping.push_back(varied_damping<T>(i, robot + 10));
+                friction.push_back(varied_friction<T>(i, robot + 10));
+                velocity.push_back(varied_friction_velocity<T>(i, robot + 10));
+            }
+        }
+        batch.upload_armature(robots, armature);
+        batch.upload_damping(robots, damping);
+        batch.upload_friction(robots, friction, velocity);
+        std::vector<articulus::Model<T>> models(static_cast<std::size_t>(batch_size), shared);
+        for (const int robot : robots) {
+            models[static_cast<std::size_t>(robot)] = with_robot_joint_dynamics(model, robot + 10);
+        }
+        expect_results_near(batch_results(device_model, batch, in), scalar_results(models, in));
+
+        batch.clear_parameter_overrides();
+        expect(batch.parameter_override_bytes() == 0, "clearing frees the uploads");
+        const std::vector<articulus::Model<T>> nominal(
+            static_cast<std::size_t>(batch_size), shared);
+        expect_results_near(batch_results(device_model, batch, in), scalar_results(nominal, in));
+    }
+
+    template <class T> void test_invalid_joint_dynamics()
+    {
+        const articulus::Model<T> model = models::branching_tree<T>();
+        articulus::cuda::DeviceModel<T> device_model(model);
+        articulus::cuda::Batch<T> batch(device_model, 3);
+        const std::size_t count = static_cast<std::size_t>(model.nv()) * 3;
+        std::vector<T> good(count, T(0.1));
+        std::vector<T> negative = good;
+        negative[1] = T(-1);
+        std::vector<T> zero = good;
+        zero[1] = T(0);
+        expect_throws_as<std::invalid_argument>(
+            [&] { batch.upload_armature(std::vector<T>(1)); }, "wrong count");
+        expect_throws_as<std::invalid_argument>(
+            [&] { batch.upload_damping(negative); }, "negative damping");
+        expect_throws_as<std::invalid_argument>(
+            [&] { batch.upload_friction(good, zero); }, "zero scale");
+        expect_throws_as<std::invalid_argument>(
+            [&] { batch.upload_armature({ 0, 0 }, std::vector<T>(count * 2 / 3)); },
+            "repeated robot");
+        expect(batch.parameter_override_bytes() == 0, "a rejected upload holds no memory");
+    }
+
     template <class T> void test_invalid_uploads()
     {
         const articulus::Model<T> model = models::branching_tree<T>();
@@ -205,5 +289,30 @@ articulus_test::TestCases cuda_parameters_cases()
         { "partial_upload_and_clear<float>", [] { test_partial_upload_and_clear<float>(); } },
         { "partial_upload_and_clear<double>", [] { test_partial_upload_and_clear<double>(); } },
         { "invalid_uploads<double>", [] { test_invalid_uploads<double>(); } },
+        { "joint_dynamics_shared<double>",
+            [] { test_shared_joint_dynamics<double>(models::branching_tree<double>()); } },
+        { "joint_dynamics_shared<float>",
+            [] { test_shared_joint_dynamics<float>(models::branching_tree<float>()); } },
+        { "joint_dynamics_shared_mimic<double>",
+            [] {
+                test_shared_joint_dynamics<double>(cuda_mimic::make_mimic_model<double>(false));
+            } },
+        { "joint_dynamics_per_robot<double>",
+            [] { test_per_robot_joint_dynamics<double>(models::branching_tree<double>()); } },
+        { "joint_dynamics_per_robot_mimic<double>",
+            [] {
+                test_per_robot_joint_dynamics<double>(cuda_mimic::make_mimic_model<double>(false));
+            } },
+        { "joint_dynamics_per_robot_mimic_floating<double>",
+            [] {
+                test_per_robot_joint_dynamics<double>(cuda_mimic::make_mimic_model<double>(true));
+            } },
+        { "joint_dynamics_partial<double>",
+            [] { test_partial_joint_dynamics<double>(models::branching_tree<double>()); } },
+        { "joint_dynamics_partial_mimic<double>",
+            [] {
+                test_partial_joint_dynamics<double>(cuda_mimic::make_mimic_model<double>(false));
+            } },
+        { "joint_dynamics_invalid<double>", [] { test_invalid_joint_dynamics<double>(); } },
     };
 }

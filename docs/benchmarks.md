@@ -1395,6 +1395,28 @@ Two more limits apply to both variants:
 - **Full derivatives still slow with batch size.** ABA derivatives on Talos go from 3,561 ns per robot at
   64 robots to 12,545 ns at 2,048 with eight workers. ABA VJP goes from 1,231 to 982 ns over the same range.
 
+### Armature, damping and friction
+
+Values on a model are shared by all robots, with one number per velocity coordinate and no per-robot memory. Uploads
+hold one number per coordinate and robot for each kind: armature, damping, and two for friction. ABA, RNEA and ABA VJP
+in `double`, in nanoseconds per robot, for a model with none of them, armature only, all three on the model, and all
+three uploaded per robot:
+
+| Case | Algorithm | None | Armature | All, on the model | All, per robot |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Talos, SIMD, 8 workers, 2,048 | RNEA | 175 | 182 | 184 | 210 |
+| | ABA | 480 | 501 | 506 | 493 |
+| | ABA VJP | 883 | 842 | 917 | 868 |
+| Talos, CUDA, 8,192 | RNEA | 87 | 92 | 96 | 97 |
+| | ABA | 304 | 304 | 307 | 323 |
+| | ABA VJP | 477 | 481 | 487 | 512 |
+| G1, CUDA, 8,192 | RNEA | 47 | 49 | 51 | 53 |
+| | ABA | 159 | 159 | 160 | 168 |
+| | ABA VJP | 249 | 251 | 257 | 267 |
+
+The CUDA rows keep the fastest of eight interleaved rounds. The SIMD rows come from one run of six rounds per column, so
+their differences of a few percent are near the noise. A model with none of them pays only for a pointer check.
+
 ### Memory
 
 Nothing is allocated until the first upload, and `clear_parameter_overrides()` frees it again.

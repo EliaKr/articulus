@@ -199,6 +199,8 @@ namespace articulus::cuda
                 batch.batch_size(), tree.dtau_dq_device(), batch.dtau_dq_device(), stream);
             detail::project_mimic_matrix(batch.model_view(), model.mimic_layout(),
                 batch.batch_size(), tree.dtau_dv_device(), batch.dtau_dv_device(), stream);
+            detail::add_mimic_passive_slope(batch.model_view(), batch.batch_size(), batch.v_data(),
+                batch.dtau_dv_device(), stream);
         }
 
     } // namespace
