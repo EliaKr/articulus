@@ -723,6 +723,8 @@ RNEA's JVP forward passes and VJP reverse passes, seeded at the frames instead o
 tangent is the frame's local twist, which follows the velocity recursion with `v = dq` and no dependence on `q`, and its
 adjoint is one reduction from the frames to the root. `center_of_mass_vjp` is the torques of a uniform acceleration at
 the root, since each body's mass sees that through its own Jacobian. None of them needs a dense Jacobian.
+`frame_jacobian_jvp`, `body_jacobian_jvp`, `center_of_mass_jacobian_jvp` and their `_vjp` counterparts differentiate the Jacobians themselves without a second-order
+tensor: a frame's or a body's in one walk along its chain, and `J_com(q)` in one pass from the root and one back.
 
 A workspace built with an `ExternalThreadTeam` runs these jobs on someone else's threads and starts none of its own.
 The team's `parallel` has the signature of OpenMP's `GOMP_parallel`, which is how `articulus.torch` shares PyTorch's

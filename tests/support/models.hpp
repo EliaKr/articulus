@@ -85,6 +85,15 @@ namespace articulus_test::models
     }
 
     // A free-floating base carrying one revolute hinge, with a tilted gravity vector.
+    // Mass welded to the universe, as a merged fixed base link leaves it. It is not part of the
+    // moving robot, so the center of mass must ignore it.
+    template <class T> articulus::Model<T> with_massive_root(const articulus::Model<T>& model)
+    {
+        return model.with_inertia(0,
+            articulus::SpatialInertia<T>::from_com(T(5.0), { T(0.3), T(0.1), T(0.2) },
+                { T(0.1), T(0), T(0), T(0), T(0.1), T(0), T(0), T(0), T(0.1) }));
+    }
+
     template <class T> articulus::Model<T> floating_hinge()
     {
         articulus::Model<T> model;

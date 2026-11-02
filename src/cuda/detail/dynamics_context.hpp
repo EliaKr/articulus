@@ -658,6 +658,50 @@ namespace articulus::cuda::detail
                 : coordinate * workspace.batch_size + environment;
         }
 
+        __device__ int jacobian_coordinate(int body, int column) const
+        {
+            if constexpr (HasMimic) {
+                if (model.mimic_source[body] >= 0) {
+                    return model.v_index[model.mimic_source[body]];
+                }
+            }
+            return model.v_index[body] + column;
+        }
+
+        __device__ T jacobian_weight(int body) const
+        {
+            if constexpr (HasMimic) {
+                if (model.mimic_source[body] >= 0) {
+                    return model.mimic_multiplier[body];
+                }
+            }
+            (void)body;
+            return T(1);
+        }
+
+        __device__ void add_frame_motion(T* array, int index, const SpatialMotion<T>& motion)
+        {
+            array[frame_array_index(index, 6, 0)] += motion.angular.x;
+            array[frame_array_index(index, 6, 1)] += motion.angular.y;
+            array[frame_array_index(index, 6, 2)] += motion.angular.z;
+            array[frame_array_index(index, 6, 3)] += motion.linear.x;
+            array[frame_array_index(index, 6, 4)] += motion.linear.y;
+            array[frame_array_index(index, 6, 5)] += motion.linear.z;
+        }
+
+        __device__ void add_frame_vector(T* array, int index, const Vec3<T>& value)
+        {
+            array[frame_array_index(index, 3, 0)] += value.x;
+            array[frame_array_index(index, 3, 1)] += value.y;
+            array[frame_array_index(index, 3, 2)] += value.z;
+        }
+
+        __device__ Vec3<T> load_frame_vector(const T* array, int index) const
+        {
+            return { array[frame_array_index(index, 3, 0)], array[frame_array_index(index, 3, 1)],
+                array[frame_array_index(index, 3, 2)] };
+        }
+
         __device__ T load_vector_entry(const T* array, int entry) const
         {
             return array[frame_array_index(0, 3, entry)];

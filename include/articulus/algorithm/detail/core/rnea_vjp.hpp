@@ -117,64 +117,76 @@ namespace articulus::detail::algorithm_core
     // "c_i" sub-step's contribution to velocity_cotangent since it needs the
     // same already-accumulated acceleration_cotangent(body) this pass
     // produces.
-    template <class Context> ARTICULUS_HD void reverse_forward_accelerations(Context& context)
+    template <class Context>
+    ARTICULUS_HD void reverse_forward_acceleration_of_body(Context& context, int body)
     {
         using T = typename Context::value_type;
+        const auto acceleration_bar = context.acceleration_cotangent(body);
+        const int vjp_dimension = context.vjp_dimension(body);
+        for (int column = 0; column < vjp_dimension; ++column) {
+            context.accumulate_a_bar(body, column,
+                motion_force_dot(context.joint_subspace(body, column), acceleration_bar));
+        }
+
+        const int parent = context.parent(body);
+        const auto parent_acceleration
+            = parent >= 0 ? context.acceleration(parent) : SpatialMotion<T> { };
+        const auto transported = context.xup(body).apply_motion(parent_acceleration);
+        if (parent >= 0) {
+            context.acceleration_cotangent(parent)
+                += context.xup(body).apply_force_to_parent(acceleration_bar);
+            const auto defect = cross_force(transported, acceleration_bar);
+            for (int column = 0; column < vjp_dimension; ++column) {
+                context.accumulate_q_bar(
+                    body, column, -motion_force_dot(context.joint_subspace(body, column), defect));
+            }
+        }
+
+        const auto joint_velocity = context.joint_velocity(body);
+        context.velocity_cotangent(body) += cross_force(joint_velocity, acceleration_bar);
+        const auto velocity_defect = cross_force(context.velocity(body), acceleration_bar);
+        for (int column = 0; column < vjp_dimension; ++column) {
+            context.accumulate_v_bar(body, column,
+                -motion_force_dot(context.joint_subspace(body, column), velocity_defect));
+        }
+    }
+
+    template <class Context> ARTICULUS_HD void reverse_forward_accelerations(Context& context)
+    {
         for (int body = context.body_count() - 1; body >= 0; --body) {
-            const auto acceleration_bar = context.acceleration_cotangent(body);
-            const int vjp_dimension = context.vjp_dimension(body);
-            for (int column = 0; column < vjp_dimension; ++column) {
-                context.accumulate_a_bar(body, column,
-                    motion_force_dot(context.joint_subspace(body, column), acceleration_bar));
-            }
-
-            const int parent = context.parent(body);
-            const auto parent_acceleration
-                = parent >= 0 ? context.acceleration(parent) : SpatialMotion<T> { };
-            const auto transported = context.xup(body).apply_motion(parent_acceleration);
-            if (parent >= 0) {
-                context.acceleration_cotangent(parent)
-                    += context.xup(body).apply_force_to_parent(acceleration_bar);
-                const auto defect = cross_force(transported, acceleration_bar);
-                for (int column = 0; column < vjp_dimension; ++column) {
-                    context.accumulate_q_bar(body, column,
-                        -motion_force_dot(context.joint_subspace(body, column), defect));
-                }
-            }
-
-            const auto joint_velocity = context.joint_velocity(body);
-            context.velocity_cotangent(body) += cross_force(joint_velocity, acceleration_bar);
-            const auto velocity_defect = cross_force(context.velocity(body), acceleration_bar);
-            for (int column = 0; column < vjp_dimension; ++column) {
-                context.accumulate_v_bar(body, column,
-                    -motion_force_dot(context.joint_subspace(body, column), velocity_defect));
-            }
+            reverse_forward_acceleration_of_body(context, body);
         }
     }
 
     // Reverse of forward_velocities() (v_i = X_i.v_parent + jv_i): a
     // reduction (leaves -> root), same shape as reverse_forward_accelerations.
+    template <class Context>
+    ARTICULUS_HD void reverse_forward_velocity_of_body(Context& context, int body)
+    {
+        const auto velocity_bar = context.velocity_cotangent(body);
+        const int vjp_dimension = context.vjp_dimension(body);
+        for (int column = 0; column < vjp_dimension; ++column) {
+            context.accumulate_v_bar(
+                body, column, motion_force_dot(context.joint_subspace(body, column), velocity_bar));
+        }
+
+        const int parent = context.parent(body);
+        if (parent >= 0) {
+            context.velocity_cotangent(parent)
+                += context.xup(body).apply_force_to_parent(velocity_bar);
+            const auto transported = context.xup(body).apply_motion(context.velocity(parent));
+            const auto defect = cross_force(transported, velocity_bar);
+            for (int column = 0; column < vjp_dimension; ++column) {
+                context.accumulate_q_bar(
+                    body, column, -motion_force_dot(context.joint_subspace(body, column), defect));
+            }
+        }
+    }
+
     template <class Context> ARTICULUS_HD void reverse_forward_velocities(Context& context)
     {
         for (int body = context.body_count() - 1; body >= 0; --body) {
-            const auto velocity_bar = context.velocity_cotangent(body);
-            const int vjp_dimension = context.vjp_dimension(body);
-            for (int column = 0; column < vjp_dimension; ++column) {
-                context.accumulate_v_bar(body, column,
-                    motion_force_dot(context.joint_subspace(body, column), velocity_bar));
-            }
-
-            const int parent = context.parent(body);
-            if (parent >= 0) {
-                context.velocity_cotangent(parent)
-                    += context.xup(body).apply_force_to_parent(velocity_bar);
-                const auto transported = context.xup(body).apply_motion(context.velocity(parent));
-                const auto defect = cross_force(transported, velocity_bar);
-                for (int column = 0; column < vjp_dimension; ++column) {
-                    context.accumulate_q_bar(body, column,
-                        -motion_force_dot(context.joint_subspace(body, column), defect));
-                }
-            }
+            reverse_forward_velocity_of_body(context, body);
         }
     }
 

@@ -155,9 +155,20 @@ $q$, $t_i={}^{i}\!X_{p(i)}t_{p(i)}+S_i\,dq_i$, so its JVP is $J(q)\,dq$ without 
 reduction from the frames to the root, $\bar q_i\mathrel{+}=S_i\transpose w_i$ and
 $w_{p(i)}\mathrel{+}={}^{i}\!X_{p(i)}\transpose w_i$. Velocities and accelerations reuse RNEA's JVP forward passes and
 VJP reverse passes, seeded at the frames instead of from the force recursion, so one reverse pass serves any number of
-frames and all three quantities (\code{core/frame\_kinematics.hpp}). The cotangent of the center of mass,
-$\bar q=J_{\mathrm{com}}\transpose c$, is the torque of a uniform root acceleration $c/m$ acting on each body's mass
-through its own Jacobian.
+frames and all three quantities (\code{core/frame\_kinematics.hpp}).
+
+
+Only the frames' support is visited, so the cost follows the depth of the frames, not the size of the tree.
+
+A frame's local Jacobian column $J_k={}^{f}\!X_{b}S_k$ is constant in its joint's own body $b$, so it depends only on the
+joints strictly below $b$, through the frame's twist relative to $b$, $\xi=\sum_j J_j\,dq_j$:
+\begin{equation}
+  dJ_k=-[\xi,J_k].
+\end{equation}
+One walk from the frame to the root gives the JVP, and its adjoint gathers $-(J_k\times^{*}W_k)$ going down the chain,
+with $\bar q_j$ the inner product of $J_j$ with what is gathered above it. Neither forms a second-order tensor. A body's
+Jacobian is the same walk with ${}^{f}\!X_{b}$ starting from the identity.
+
 
 
 \subsubsection{Cache-aware API}

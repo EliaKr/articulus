@@ -35,18 +35,33 @@ namespace articulus::detail::algorithm_core
     // The motion context supplies joint motion values and references to the
     // backend's body/frame motion storage. The recursion is identical for
     // scalar, packed, and device execution.
+    template <class Context> ARTICULUS_HD void forward_velocity_of_body(Context& context, int body)
+    {
+        const auto joint_velocity = context.joint_velocity(body);
+        const int parent = context.parent(body);
+        const auto parent_velocity = parent >= 0 ? context.velocity(parent)
+                                                 : SpatialMotion<typename Context::value_type> { };
+        context.velocity(body) = context.xup(body).apply_motion(parent_velocity) + joint_velocity;
+        context.c(body) = cross_motion(context.velocity(body), joint_velocity);
+    }
+
     template <class Context> ARTICULUS_HD void forward_velocities(Context& context)
     {
         for (int body = 0; body < context.body_count(); ++body) {
-            const auto joint_velocity = context.joint_velocity(body);
-            const int parent = context.parent(body);
-            const auto parent_velocity = parent >= 0
-                ? context.velocity(parent)
-                : SpatialMotion<typename Context::value_type> { };
-            context.velocity(body)
-                = context.xup(body).apply_motion(parent_velocity) + joint_velocity;
-            context.c(body) = cross_motion(context.velocity(body), joint_velocity);
+            forward_velocity_of_body(context, body);
         }
+    }
+
+    template <class Context>
+    ARTICULUS_HD void forward_acceleration_of_body(Context& context, int body,
+        const SpatialMotion<typename Context::value_type>& root_acceleration)
+    {
+        const auto joint_acceleration = context.joint_acceleration(body);
+        const int parent = context.parent(body);
+        const auto parent_acceleration
+            = parent >= 0 ? context.acceleration(parent) : root_acceleration;
+        context.acceleration(body) = context.xup(body).apply_motion(parent_acceleration)
+            + joint_acceleration + context.c(body);
     }
 
     template <class Context>
@@ -55,12 +70,7 @@ namespace articulus::detail::algorithm_core
         = SpatialMotion<typename Context::value_type> { })
     {
         for (int body = 0; body < context.body_count(); ++body) {
-            const auto joint_acceleration = context.joint_acceleration(body);
-            const int parent = context.parent(body);
-            const auto parent_acceleration
-                = parent >= 0 ? context.acceleration(parent) : root_acceleration;
-            context.acceleration(body) = context.xup(body).apply_motion(parent_acceleration)
-                + joint_acceleration + context.c(body);
+            forward_acceleration_of_body(context, body, root_acceleration);
         }
     }
 

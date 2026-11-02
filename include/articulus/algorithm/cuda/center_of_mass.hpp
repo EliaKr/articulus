@@ -76,4 +76,41 @@ namespace articulus::cuda
     extern template void center_of_mass_jacobian_time_derivative<double>(
         const DeviceModel<double>&, Batch<double>&, cudaStream_t);
 
+    /**
+     * @brief The `q` cotangent of the center of mass of the uploaded `q`, written to
+     * `Batch::rnea_vjp_q_bar_device`, from a device array `com_bar`, 3 entries per robot.
+     */
+    template <class T>
+    void center_of_mass_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* com_bar,
+        bool robot_major, cudaStream_t stream);
+
+    /**
+     * @brief The center-of-mass Jacobian and its tangent along the uploaded `dq`, on device arrays
+     * of `array[(column * 3 + component) * batch_size + robot]`, or with `robot_major`,
+     * `array[robot * nv * 3 + column * 3 + component]`. Must be zero-initialized; either may be
+     * null.
+     */
+    template <class T>
+    void center_of_mass_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch, T* jacobian,
+        T* jacobian_tangent, bool robot_major, cudaStream_t stream);
+
+    /** @brief Its `q` cotangent, written to `Batch::rnea_vjp_q_bar_device`. */
+    template <class T>
+    void center_of_mass_jacobian_vjp(const DeviceModel<T>& model, Batch<T>& batch,
+        const T* jacobian_bar, bool robot_major, cudaStream_t stream);
+
+    extern template void center_of_mass_jacobian_jvp<float>(
+        const DeviceModel<float>&, Batch<float>&, float*, float*, bool, cudaStream_t);
+    extern template void center_of_mass_jacobian_jvp<double>(
+        const DeviceModel<double>&, Batch<double>&, double*, double*, bool, cudaStream_t);
+    extern template void center_of_mass_jacobian_vjp<float>(
+        const DeviceModel<float>&, Batch<float>&, const float*, bool, cudaStream_t);
+    extern template void center_of_mass_jacobian_vjp<double>(
+        const DeviceModel<double>&, Batch<double>&, const double*, bool, cudaStream_t);
+
+    extern template void center_of_mass_vjp<float>(
+        const DeviceModel<float>&, Batch<float>&, const float*, bool, cudaStream_t);
+    extern template void center_of_mass_vjp<double>(
+        const DeviceModel<double>&, Batch<double>&, const double*, bool, cudaStream_t);
+
 } // namespace articulus::cuda

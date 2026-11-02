@@ -2,6 +2,7 @@
 // M-matvec-vjp, Minv-matvec-vjp), with the same seeds as the host rows (see host/vjp.cpp; the CRBA
 // products take x = da and x = dtau). Every row checks q_bar.
 
+#include <articulus/algorithm/cuda/center_of_mass.hpp>
 #include <articulus/algorithm/cuda/frame_kinematics.hpp>
 
 #include "common.cuh"
@@ -64,6 +65,41 @@ namespace articulus::benchmarks
                     },
                     [&] { return batch.rnea_vjp_q_bar_device(); });
                 cudaFree(device_bar);
+
+                const std::vector<T> jacobian_bar
+                    = make_direction<T>(direction_tau_bar, 6 * nv, setup.robots);
+                T* device_jacobian_bar = articulus::cuda::detail::allocate<T>(jacobian_bar.size());
+                articulus::cuda::detail::copy_to_device(
+                    device_jacobian_bar, jacobian_bar.data(), jacobian_bar.size());
+                row(
+                    "Frame-J-vjp",
+                    [&] {
+                        articulus::cuda::frame_jacobian_vjp(device_model, batch, targets.frame,
+                            device_jacobian_bar, false, nullptr);
+                    },
+                    [&] { return batch.rnea_vjp_q_bar_device(); });
+                row(
+                    "Body-J-vjp",
+                    [&] {
+                        articulus::cuda::body_jacobian_vjp(
+                            device_model, batch, targets.body, device_jacobian_bar, false, nullptr);
+                    },
+                    [&] { return batch.rnea_vjp_q_bar_device(); });
+                cudaFree(device_jacobian_bar);
+
+                const std::vector<T> com_bar
+                    = make_direction<T>(direction_tau_bar, 3 * nv, setup.robots);
+                T* device_com_bar = articulus::cuda::detail::allocate<T>(com_bar.size());
+                articulus::cuda::detail::copy_to_device(
+                    device_com_bar, com_bar.data(), com_bar.size());
+                row(
+                    "COM-J-vjp",
+                    [&] {
+                        articulus::cuda::center_of_mass_jacobian_vjp(
+                            device_model, batch, device_com_bar, false, nullptr);
+                    },
+                    [&] { return batch.rnea_vjp_q_bar_device(); });
+                cudaFree(device_com_bar);
             });
     }
 

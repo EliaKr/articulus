@@ -155,4 +155,57 @@ namespace articulus::cuda
     extern template void se2_gram_schmidt_vjp<double>(
         double*, const double*, const double*, int, cudaStream_t);
 
+    /// The Lie groups of `manifold_apply`.
+    enum class ManifoldGroup
+    {
+        se3,
+        so3,
+        se2
+    };
+
+    /// The operations of `manifold_apply`. With `V`, `D` and `P` the dimensions of a group's value,
+    /// tangent and point, and each buffer `(batch, dims)`:
+    /// - `compose`: `(out V; a V, b V)`, `compose_jvp`: `(out D; b V, da D, db D)`,
+    ///   `compose_vjp`: `(a_bar D, b_bar D; b V, cotangent D)`;
+    /// - `inverse`: `(out V; pose V)`, `inverse_jvp`: `(out D; pose V, dtau D)`,
+    ///   `inverse_vjp`: `(out D; pose V, y_bar D)`;
+    /// - `act`: `(out P; pose V, point P)`, `act_jvp`: `(out P; pose V, point P, dtau D, dpoint
+    /// P)`,
+    ///   `act_vjp`: `(tau_bar D, point_bar P; pose V, point P, y_bar P)`;
+    /// - `log`: `(out D; p V, q V)`, the logarithm of `q^-1 p`,
+    ///   `log_jvp`: `(out D; p V, q V, dp D, dq D)`, `log_vjp`: `(p_bar D, q_bar D; p V, q V, r_bar
+    ///   D)`;
+    /// - `adjoint` and `adjoint_transpose`: `(out D; pose V, twist D)`.
+    enum class ManifoldOperation
+    {
+        compose,
+        compose_jvp,
+        compose_vjp,
+        inverse,
+        inverse_jvp,
+        inverse_vjp,
+        act,
+        act_jvp,
+        act_vjp,
+        log,
+        log_jvp,
+        log_vjp,
+        adjoint,
+        adjoint_transpose
+    };
+
+    /**
+     * @brief One manifold operation per thread, one thread per element, asynchronous on `stream`.
+     *
+     * `out1` and the inputs an operation does not take are ignored. See `ManifoldOperation`.
+     */
+    template <class T>
+    void manifold_apply(ManifoldGroup group, ManifoldOperation operation, T* out0, T* out1,
+        const T* in0, const T* in1, const T* in2, const T* in3, int batch, cudaStream_t stream);
+
+    extern template void manifold_apply<float>(ManifoldGroup, ManifoldOperation, float*, float*,
+        const float*, const float*, const float*, const float*, int, cudaStream_t);
+    extern template void manifold_apply<double>(ManifoldGroup, ManifoldOperation, double*, double*,
+        const double*, const double*, const double*, const double*, int, cudaStream_t);
+
 } // namespace articulus::cuda

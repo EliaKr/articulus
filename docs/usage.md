@@ -897,6 +897,12 @@ articulus::frame_kinematics_vjp(model, workspace, vjp, q, v, a, frames, 2,
     pose_bar, velocity_bar, acceleration_bar, q_bar, v_bar, a_bar);   // any bar may be nullptr
 ```
 
+`frame_jacobian_jvp` and `frame_jacobian_vjp` give the tangent and cotangent of a frame's local Jacobian with no
+second-order tensor, and `body_jacobian_jvp` and `body_jacobian_vjp` those of a body's. Only the target's ancestors are
+visited. `center_of_mass_jacobian_jvp` and
+`center_of_mass_jacobian_vjp` do the same for `J_com(q)`, over the whole tree: the tangent is
+`center_of_mass_jacobian_time_derivative` at `v = dq`, and the cotangent is one pass from the root and one back.
+
 A pose's tangent and cotangent live on the frame's local twist, angular first. `simd::` takes every array per robot,
 `simd::robot_major::` reads and writes `(batch, dims)` arrays, and `cuda::` takes device arrays.
 

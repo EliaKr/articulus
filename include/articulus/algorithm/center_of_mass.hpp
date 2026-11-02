@@ -38,9 +38,12 @@
 // clang-format on
 
 #include <articulus/algorithm/detail/center_of_mass_context.hpp>
+#include <articulus/algorithm/detail/dynamics_context.hpp>
 #include <articulus/algorithm/kinematics.hpp>
 
+#include <algorithm>
 #include <cstddef>
+#include <type_traits>
 
 namespace articulus
 {
@@ -412,6 +415,146 @@ namespace articulus
         detail::validate_workspace(model, workspace);
 #endif
         center_of_mass_jacobian_time_derivative(model.view(), workspace, q, v, output);
+    }
+
+    namespace detail
+    {
+
+        // The context of the COM derivatives, which share the dynamics recursions' per-body arrays.
+        template <bool HasMimic, class T>
+        DynamicsContext<T, HasMimic> center_of_mass_dynamics_context(
+            const ModelView<T>& model, Workspace<T>& workspace, const T* v, const T* a)
+        {
+            return DynamicsContext<T, HasMimic> { model, v, a, workspace.Xup.data(),
+                workspace.v.data(), workspace.a.data(), workspace.c.data(),
+                workspace.frame_v.data(), workspace.frame_a.data(), workspace.f.data() };
+        }
+
+    } // namespace detail
+
+    // clang-format off
+    /**
+     * @brief The `q` cotangent of the center of mass: `q_bar = J_com(q)^T com_bar`, without
+     * assembling the Jacobian.
+     *
+     * The JVP needs no function of its own: `J_com(q) dq` is the center-of-mass velocity at
+     * `v = dq`, which `center_of_mass` computes.
+     *
+     * @param com_bar World-frame cotangent, 3 values.
+     * @param q_bar Output, `nv` values.
+     */
+    // clang-format on
+    template <class T>
+    void center_of_mass_vjp(
+        const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* com_bar, T* q_bar)
+    {
+        workspace.invalidate_body_state();
+        detail::compute_dynamics_kinematics(model, q, workspace);
+        std::fill(q_bar, q_bar + model.nv, T(0));
+        if (model.nmimic > 0) {
+            auto context = detail::center_of_mass_dynamics_context<true>(
+                model, workspace, static_cast<const T*>(nullptr), static_cast<const T*>(nullptr));
+            context.q_bar_output = q_bar;
+            detail::algorithm_core::center_of_mass_vjp(context, com_bar);
+        } else {
+            auto context = detail::center_of_mass_dynamics_context<false>(
+                model, workspace, static_cast<const T*>(nullptr), static_cast<const T*>(nullptr));
+            context.q_bar_output = q_bar;
+            detail::algorithm_core::center_of_mass_vjp(context, com_bar);
+        }
+    }
+
+    /** @brief Overload taking an owning `Model`. */
+    template <class T>
+    void center_of_mass_vjp(
+        const Model<T>& model, Workspace<T>& workspace, const T* q, const T* com_bar, T* q_bar)
+    {
+        center_of_mass_vjp(model.view(), workspace, q, com_bar, q_bar);
+    }
+
+    // clang-format off
+    /**
+     * @brief The center-of-mass Jacobian and, optionally, its analytical tangent along `dq`.
+     *
+     * Both are `array[column * 3 + component]`, in the world frame; pass `nullptr` for what is not
+     * needed. The tangent is `center_of_mass_jacobian_time_derivative` at `v = dq`.
+     *
+     * @param dq Tangent of `q`, `nv` values; needed for `jacobian_tangent`.
+     */
+    // clang-format on
+    template <class T>
+    void center_of_mass_jacobian_jvp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+        const T* dq, T* jacobian, T* jacobian_tangent)
+    {
+        workspace.invalidate_body_state();
+        detail::compute_dynamics_kinematics(model, q, workspace);
+        const std::size_t entries = static_cast<std::size_t>(model.nv) * 3;
+        if (jacobian != nullptr) {
+            std::fill(jacobian, jacobian + entries, T(0));
+        }
+        if (jacobian_tangent != nullptr) {
+            std::fill(jacobian_tangent, jacobian_tangent + entries, T(0));
+        }
+        const auto run = [&](auto mimic) {
+            constexpr bool HasMimic = decltype(mimic)::value;
+            auto context = detail::center_of_mass_dynamics_context<HasMimic>(
+                model, workspace, static_cast<const T*>(nullptr), static_cast<const T*>(nullptr));
+            context.minv_world_transform_data = workspace.minv_world_transform_data();
+            context.dq_input = dq;
+            detail::algorithm_core::center_of_mass_jacobian_columns(
+                context, jacobian, jacobian_tangent);
+        };
+        if (model.nmimic > 0) {
+            run(std::true_type { });
+        } else {
+            run(std::false_type { });
+        }
+    }
+
+    /** @brief Overload taking an owning `Model`. */
+    template <class T>
+    void center_of_mass_jacobian_jvp(const Model<T>& model, Workspace<T>& workspace, const T* q,
+        const T* dq, T* jacobian, T* jacobian_tangent)
+    {
+        center_of_mass_jacobian_jvp(model.view(), workspace, q, dq, jacobian, jacobian_tangent);
+    }
+
+    // clang-format off
+    /**
+     * @brief The `q` cotangent of the center-of-mass Jacobian, without any second-order tensor.
+     *
+     * @param jacobian_bar `jacobian_bar[column * 3 + component]`.
+     * @param q_bar Output, `nv` values.
+     */
+    // clang-format on
+    template <class T>
+    void center_of_mass_jacobian_vjp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+        const T* jacobian_bar, T* q_bar)
+    {
+        workspace.invalidate_body_state();
+        detail::compute_dynamics_kinematics(model, q, workspace);
+        std::fill(q_bar, q_bar + model.nv, T(0));
+        const auto run = [&](auto mimic) {
+            constexpr bool HasMimic = decltype(mimic)::value;
+            auto context = detail::center_of_mass_dynamics_context<HasMimic>(
+                model, workspace, static_cast<const T*>(nullptr), static_cast<const T*>(nullptr));
+            context.minv_world_transform_data = workspace.minv_world_transform_data();
+            context.q_bar_output = q_bar;
+            detail::algorithm_core::center_of_mass_jacobian_vjp(context, jacobian_bar);
+        };
+        if (model.nmimic > 0) {
+            run(std::true_type { });
+        } else {
+            run(std::false_type { });
+        }
+    }
+
+    /** @brief Overload taking an owning `Model`. */
+    template <class T>
+    void center_of_mass_jacobian_vjp(
+        const Model<T>& model, Workspace<T>& workspace, const T* q, const T* jacobian_bar, T* q_bar)
+    {
+        center_of_mass_jacobian_vjp(model.view(), workspace, q, jacobian_bar, q_bar);
     }
 
 } // namespace articulus

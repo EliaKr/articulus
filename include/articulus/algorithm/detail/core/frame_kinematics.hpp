@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/core/frame_support.hpp>
 #include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/core/rnea_jvp.hpp>
 #include <articulus/algorithm/detail/core/rnea_vjp.hpp>
@@ -9,7 +10,9 @@ namespace articulus::detail::algorithm_core
 
     // The poses, velocities and accelerations of some frames, with their JVPs and VJPs, all in the
     // local frame and without gravity (like forward_accelerations). A null array skips that
-    // quantity. Requires context.xup() already populated (compute_dynamics_kinematics()).
+    // quantity. Only the frames' support matters: `support` lists the frames' parents and their
+    // ancestors in ascending order (frame_support, below), and every pass walks only those bodies,
+    // whose transforms compute_support_transforms must have populated.
     //
     // A pose's tangent is the frame's local twist, so it follows the recursion of a velocity with
     // v = dq and no dependence on q: t_i = X_i . t_parent + S_i . dq_i. Its adjoint is a reduction
@@ -29,14 +32,18 @@ namespace articulus::detail::algorithm_core
 
     template <class Context>
     ARTICULUS_HD void frame_kinematics(Context& context, const int* frames, int frame_count,
-        typename Context::scalar_type* pose, typename Context::scalar_type* velocity,
-        typename Context::scalar_type* acceleration)
+        const int* support, int support_count, typename Context::scalar_type* pose,
+        typename Context::scalar_type* velocity, typename Context::scalar_type* acceleration)
     {
-        if (velocity != nullptr || acceleration != nullptr) {
-            forward_velocities(context);
-        }
-        if (acceleration != nullptr) {
-            forward_accelerations(context);
+        using value_type = typename Context::value_type;
+        for (int index = 0; index < support_count; ++index) {
+            if (velocity != nullptr || acceleration != nullptr) {
+                forward_velocity_of_body(context, support[index]);
+            }
+            if (acceleration != nullptr) {
+                forward_acceleration_of_body(
+                    context, support[index], SpatialMotion<value_type> { });
+            }
         }
         for (int index = 0; index < frame_count; ++index) {
             const int frame = frames[index];
@@ -60,21 +67,22 @@ namespace articulus::detail::algorithm_core
     // storage.
     template <class Context>
     ARTICULUS_HD void frame_kinematics_jvp(Context& context, const int* frames, int frame_count,
-        typename Context::scalar_type* pose_tangent,
+        const int* support, int support_count, typename Context::scalar_type* pose_tangent,
         typename Context::scalar_type* velocity_tangent,
         typename Context::scalar_type* acceleration_tangent)
     {
         using value_type = typename Context::value_type;
-        if (velocity_tangent != nullptr || acceleration_tangent != nullptr) {
-            forward_velocities(context);
-            forward_velocities_jvp(context);
-        }
-        if (acceleration_tangent != nullptr) {
-            forward_accelerations(context);
-            forward_accelerations_jvp(context);
-        }
-        if (pose_tangent != nullptr) {
-            for (int body = 0; body < context.body_count(); ++body) {
+        for (int index = 0; index < support_count; ++index) {
+            const int body = support[index];
+            if (velocity_tangent != nullptr || acceleration_tangent != nullptr) {
+                forward_velocity_of_body(context, body);
+                forward_velocity_jvp_of_body(context, body);
+            }
+            if (acceleration_tangent != nullptr) {
+                forward_acceleration_of_body(context, body, SpatialMotion<value_type> { });
+                forward_acceleration_jvp_of_body(context, body);
+            }
+            if (pose_tangent != nullptr) {
                 const int parent = context.parent(body);
                 SpatialMotion<value_type> twist = context.joint_motion_tangent(body);
                 if (parent >= 0) {
@@ -107,21 +115,26 @@ namespace articulus::detail::algorithm_core
         }
     }
 
-    // The cotangents are (angular, linear) on each frame's local tangent. velocity_cotangent,
-    // acceleration_cotangent and force_cotangent must be zero at every body, and q_bar, v_bar and
-    // a_bar outputs zero-initialized. The pose cotangents use force_cotangent as storage.
+    // The cotangents are (angular, linear) on each frame's local tangent. The q_bar, v_bar and
+    // a_bar outputs must be zero-initialized. The pose cotangents use force_cotangent as storage.
     template <class Context>
     ARTICULUS_HD void frame_kinematics_vjp(Context& context, const int* frames, int frame_count,
-        const typename Context::scalar_type* pose_bar,
+        const int* support, int support_count, const typename Context::scalar_type* pose_bar,
         const typename Context::scalar_type* velocity_bar,
         const typename Context::scalar_type* acceleration_bar)
     {
         using value_type = typename Context::value_type;
-        if (velocity_bar != nullptr || acceleration_bar != nullptr) {
-            forward_velocities(context);
-        }
-        if (acceleration_bar != nullptr) {
-            forward_accelerations(context);
+        for (int index = 0; index < support_count; ++index) {
+            const int body = support[index];
+            context.velocity_cotangent(body) = SpatialForce<value_type> { };
+            context.acceleration_cotangent(body) = SpatialForce<value_type> { };
+            context.force_cotangent(body) = SpatialMotion<value_type> { };
+            if (velocity_bar != nullptr || acceleration_bar != nullptr) {
+                forward_velocity_of_body(context, body);
+            }
+            if (acceleration_bar != nullptr) {
+                forward_acceleration_of_body(context, body, SpatialMotion<value_type> { });
+            }
         }
         for (int index = 0; index < frame_count; ++index) {
             const int frame = frames[index];
@@ -142,14 +155,15 @@ namespace articulus::detail::algorithm_core
                     context.load_frame_force(acceleration_bar, index));
             }
         }
-        if (acceleration_bar != nullptr) {
-            reverse_forward_accelerations(context);
-        }
-        if (velocity_bar != nullptr || acceleration_bar != nullptr) {
-            reverse_forward_velocities(context);
-        }
-        if (pose_bar != nullptr) {
-            for (int body = context.body_count() - 1; body >= 0; --body) {
+        for (int index = support_count - 1; index >= 0; --index) {
+            const int body = support[index];
+            if (acceleration_bar != nullptr) {
+                reverse_forward_acceleration_of_body(context, body);
+            }
+            if (velocity_bar != nullptr || acceleration_bar != nullptr) {
+                reverse_forward_velocity_of_body(context, body);
+            }
+            if (pose_bar != nullptr) {
                 const auto& stored = context.force_cotangent(body);
                 const SpatialForce<value_type> cotangent { stored.angular, stored.linear };
                 const int vjp_dimension = context.vjp_dimension(body);
@@ -167,41 +181,108 @@ namespace articulus::detail::algorithm_core
         }
     }
 
-    // q_bar = J_com(q)^T com_bar for a world-frame cotangent on the center of mass: the torques of
-    // a uniform acceleration com_bar / total_mass applied at the root, which is what the mass of
-    // each body feels through its own Jacobian. Velocities and accelerations do not enter. The
-    // q_bar output must be zero-initialized.
-    template <class Context>
-    ARTICULUS_HD void center_of_mass_vjp(
-        Context& context, const typename Context::scalar_type* com_bar)
+    // The local Jacobian of a frame or a body with its tangent and cotangent, one chain from the
+    // target to the root. Column k is J_k = X_f<-b S_k, with b the joint's body and X_f<-t the
+    // target's transform from its parent body t, the identity for a body. S_k is constant in b, so
+    // J_k depends only on the joints strictly below b, through the twist xi of the frame relative
+    // to b:
+    //
+    //   dJ_k = -[xi, J_k],  xi = sum over joints j strictly below b of J_j dq_j
+    //
+    // The adjoint of that gathers, going down the chain, each column's own contribution
+    // -(J_k x* W_k), and q_bar_j is the inner product of J_j with what is gathered above it. A
+    // mimic joint's column adds to its source's with the multiplier. Arrays are written through
+    // add_frame_motion and load_frame_force with the coordinate as the index.
+
+    struct JacobianFrameTarget
+    {
+        int frame;
+
+        template <class View> int parent_body(const View& model) const
+        {
+            return model.frames[frame].parent_body;
+        }
+
+        template <class Context> ARTICULUS_HD auto transform(Context& context) const
+        {
+            return SpatialTransform<typename Context::value_type>(context.frame_transform(frame));
+        }
+    };
+
+    struct JacobianBodyTarget
+    {
+        int body;
+
+        template <class View> int parent_body(const View&) const { return body; }
+
+        template <class Context> ARTICULUS_HD auto transform(Context&) const
+        {
+            return SpatialTransform<typename Context::value_type>::identity();
+        }
+    };
+
+    template <class Context, class Target>
+    ARTICULUS_HD void target_jacobian_columns(Context& context, const Target& target,
+        const int* support, int support_count, typename Context::scalar_type* jacobian,
+        typename Context::scalar_type* jacobian_tangent)
     {
         using value_type = typename Context::value_type;
-        value_type total_mass { };
-        for (int body = 0; body < context.body_count(); ++body) {
-            total_mass += context.inertia(body).mass;
-        }
-        const value_type inverse = value_type(1) / total_mass;
-        const SpatialMotion<value_type> root { { },
-            { context.load_vector_entry(com_bar, 0) * inverse,
-                context.load_vector_entry(com_bar, 1) * inverse,
-                context.load_vector_entry(com_bar, 2) * inverse } };
-        for (int body = 0; body < context.body_count(); ++body) {
-            const int parent = context.parent(body);
-            context.acceleration(body)
-                = context.xup(body).apply_motion(parent >= 0 ? context.acceleration(parent) : root);
-            context.force(body) = context.inertia(body).mul(context.acceleration(body));
-        }
-        for (int body = context.body_count() - 1; body >= 0; --body) {
-            const int vjp_dimension = context.vjp_dimension(body);
-            for (int column = 0; column < vjp_dimension; ++column) {
-                context.accumulate_q_bar(body, column,
-                    motion_force_dot(context.joint_subspace(body, column), context.force(body)));
+        auto transform = target.transform(context);
+        SpatialMotion<value_type> xi { };
+        for (int index = support_count - 1; index >= 0; --index) {
+            const int body = support[index];
+            const int dimension = context.vjp_dimension(body);
+            for (int column = 0; column < dimension; ++column) {
+                const int coordinate = context.jacobian_coordinate(body, column);
+                const value_type weight = context.jacobian_weight(body);
+                const auto J = transform.apply_motion(context.joint_subspace(body, column));
+                if (jacobian != nullptr) {
+                    context.add_frame_motion(jacobian, coordinate, J * weight);
+                }
+                if (jacobian_tangent != nullptr) {
+                    context.add_frame_motion(
+                        jacobian_tangent, coordinate, cross_motion(J, xi) * weight);
+                }
             }
-            const int parent = context.parent(body);
-            if (parent >= 0) {
-                context.force(parent)
-                    += context.xup(body).apply_force_to_parent(context.force(body));
+            if (jacobian_tangent != nullptr) {
+                xi += transform.apply_motion(context.joint_motion_tangent(body));
             }
+            transform = decltype(transform)::compose(transform, context.xup(body));
+        }
+    }
+
+    // The per-chain scratch: minv_world_transform(body) holds X_f<-body while going up. q_bar must
+    // be zero-initialized.
+    template <class Context, class Target>
+    ARTICULUS_HD void target_jacobian_vjp(Context& context, const Target& target,
+        const int* support, int support_count, const typename Context::scalar_type* jacobian_bar)
+    {
+        using value_type = typename Context::value_type;
+        auto transform = target.transform(context);
+        for (int index = support_count - 1; index >= 0; --index) {
+            const int body = support[index];
+            context.minv_world_transform(body) = transform;
+            transform = decltype(transform)::compose(transform, context.xup(body));
+        }
+        SpatialForce<value_type> above { };
+        for (int index = 0; index < support_count; ++index) {
+            const int body = support[index];
+            const auto& to_frame = context.minv_world_transform(body);
+            const int dimension = context.vjp_dimension(body);
+            SpatialForce<value_type> own { };
+            for (int column = 0; column < dimension; ++column) {
+                const auto J = to_frame.apply_motion(context.joint_subspace(body, column));
+                context.accumulate_q_bar(body, column, motion_force_dot(J, above));
+                const value_type weight = context.jacobian_weight(body);
+                auto cotangent = context.load_frame_force(
+                    jacobian_bar, context.jacobian_coordinate(body, column));
+                cotangent.torque = cotangent.torque * weight;
+                cotangent.force = cotangent.force * weight;
+                const auto contribution = cross_force(J, cotangent);
+                own.torque -= contribution.torque;
+                own.force -= contribution.force;
+            }
+            above += own;
         }
     }
 

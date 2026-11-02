@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <type_traits>
 
 namespace articulus
 {
@@ -44,6 +45,24 @@ namespace articulus
 #endif
         }
 
+        // The transforms of the frames' support, whose size this returns; the list is in
+        // workspace.frame_support.
+        template <bool HasMimic, class T>
+        int compute_frame_support(const ModelView<T>& model, const T* q, Workspace<T>& workspace,
+            const int* frames, int frame_count)
+        {
+            workspace.invalidate_body_state();
+            const int count = algorithm_core::frame_support(
+                frames, frame_count, model.njoints, [&](int body) { return model.parent[body]; },
+                [&](int frame) { return model.frames[frame].parent_body; },
+                workspace.frame_support.data());
+            KinematicsContext<T, HasMimic> context { model, q, workspace.Xup.data(),
+                workspace.pose.data(), workspace.frame_pose.data() };
+            algorithm_core::compute_support_transforms(
+                context, workspace.frame_support.data(), count);
+            return count;
+        }
+
         template <bool HasMimic, class T>
         DynamicsContext<T, HasMimic> frame_kinematics_context(
             const ModelView<T>& model, Workspace<T>& workspace, const T* v, const T* a)
@@ -54,20 +73,25 @@ namespace articulus
         }
 
         template <bool HasMimic, class T>
-        void frame_kinematics_impl(const ModelView<T>& model, Workspace<T>& workspace, const T* v,
-            const T* a, const int* frames, int frame_count, T* pose, T* velocity, T* acceleration)
+        void frame_kinematics_impl(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+            const T* v, const T* a, const int* frames, int frame_count, T* pose, T* velocity,
+            T* acceleration)
         {
+            const int support
+                = compute_frame_support<HasMimic>(model, q, workspace, frames, frame_count);
             auto context = frame_kinematics_context<HasMimic>(model, workspace, v, a);
-            algorithm_core::frame_kinematics(
-                context, frames, frame_count, pose, velocity, acceleration);
+            algorithm_core::frame_kinematics(context, frames, frame_count,
+                workspace.frame_support.data(), support, pose, velocity, acceleration);
         }
 
         template <bool HasMimic, class T>
         void frame_kinematics_jvp_impl(const ModelView<T>& model, Workspace<T>& workspace,
-            JvpWorkspace<T>& jvp, const T* v, const T* a, const T* dq, const T* dv, const T* da,
-            const int* frames, int frame_count, T* pose_tangent, T* velocity_tangent,
+            JvpWorkspace<T>& jvp, const T* q, const T* v, const T* a, const T* dq, const T* dv,
+            const T* da, const int* frames, int frame_count, T* pose_tangent, T* velocity_tangent,
             T* acceleration_tangent)
         {
+            const int support
+                = compute_frame_support<HasMimic>(model, q, workspace, frames, frame_count);
             auto context = frame_kinematics_context<HasMimic>(model, workspace, v, a);
             context.dq_input = dq;
             context.dv_input = dv;
@@ -75,18 +99,20 @@ namespace articulus
             context.tangent_velocity_data = jvp.tangent_velocity_data();
             context.tangent_acceleration_data = jvp.tangent_acceleration_data();
             context.tangent_force_data = jvp.tangent_force_data();
-            algorithm_core::frame_kinematics_jvp(
-                context, frames, frame_count, pose_tangent, velocity_tangent, acceleration_tangent);
+            algorithm_core::frame_kinematics_jvp(context, frames, frame_count,
+                workspace.frame_support.data(), support, pose_tangent, velocity_tangent,
+                acceleration_tangent);
         }
 
         template <bool HasMimic, class T>
         void frame_kinematics_vjp_impl(const ModelView<T>& model, Workspace<T>& workspace,
-            VjpWorkspace<T>& vjp, const T* v, const T* a, const int* frames, int frame_count,
-            const T* pose_bar, const T* velocity_bar, const T* acceleration_bar, T* q_bar, T* v_bar,
-            T* a_bar)
+            VjpWorkspace<T>& vjp, const T* q, const T* v, const T* a, const int* frames,
+            int frame_count, const T* pose_bar, const T* velocity_bar, const T* acceleration_bar,
+            T* q_bar, T* v_bar, T* a_bar)
         {
+            const int support
+                = compute_frame_support<HasMimic>(model, q, workspace, frames, frame_count);
             auto context = frame_kinematics_context<HasMimic>(model, workspace, v, a);
-            vjp.zero();
             std::fill(q_bar, q_bar + model.nv, T(0));
             if (v_bar != nullptr) {
                 std::fill(v_bar, v_bar + model.nv, T(0));
@@ -100,50 +126,181 @@ namespace articulus
             context.q_bar_output = q_bar;
             context.v_bar_output = v_bar;
             context.a_bar_output = a_bar;
-            algorithm_core::frame_kinematics_vjp(
-                context, frames, frame_count, pose_bar, velocity_bar, acceleration_bar);
+            algorithm_core::frame_kinematics_vjp(context, frames, frame_count,
+                workspace.frame_support.data(), support, pose_bar, velocity_bar, acceleration_bar);
+        }
+
+        template <class T> void check_body_target(const ModelView<T>& model, int body)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (body < 0 || body >= model.njoints) {
+                throw std::out_of_range("Articulus body index is out of range");
+            }
+#else
+            (void)model;
+            (void)body;
+#endif
+        }
+
+        // The transforms of a Jacobian target's support, whose size this returns.
+        template <bool HasMimic, class T, class Target>
+        int compute_target_support(
+            const ModelView<T>& model, const T* q, Workspace<T>& workspace, const Target& target)
+        {
+            workspace.invalidate_body_state();
+            const int first = target.parent_body(model);
+            const int count = algorithm_core::frame_support(
+                &first, 1, model.njoints, [&](int body) { return model.parent[body]; },
+                [](int body) { return body; }, workspace.frame_support.data());
+            KinematicsContext<T, HasMimic> context { model, q, workspace.Xup.data(),
+                workspace.pose.data(), workspace.frame_pose.data() };
+            algorithm_core::compute_support_transforms(
+                context, workspace.frame_support.data(), count);
+            return count;
+        }
+
+        template <class T, class Target>
+        void target_jacobian_jvp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+            const T* dq, const Target& target, T* jacobian, T* jacobian_tangent)
+        {
+            const std::size_t entries = static_cast<std::size_t>(model.nv) * 6;
+            if (jacobian != nullptr) {
+                std::fill(jacobian, jacobian + entries, T(0));
+            }
+            if (jacobian_tangent != nullptr) {
+                std::fill(jacobian_tangent, jacobian_tangent + entries, T(0));
+            }
+            const auto run = [&](auto mimic) {
+                constexpr bool HasMimic = decltype(mimic)::value;
+                const int support = compute_target_support<HasMimic>(model, q, workspace, target);
+                auto context = frame_kinematics_context<HasMimic>(model, workspace,
+                    static_cast<const T*>(nullptr), static_cast<const T*>(nullptr));
+                context.dq_input = dq;
+                algorithm_core::target_jacobian_columns(context, target,
+                    workspace.frame_support.data(), support, jacobian, jacobian_tangent);
+            };
+            if (model.nmimic > 0) {
+                run(std::true_type { });
+            } else {
+                run(std::false_type { });
+            }
+        }
+
+        template <class T, class Target>
+        void target_jacobian_vjp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+            const Target& target, const T* jacobian_bar, T* q_bar)
+        {
+            std::fill(q_bar, q_bar + model.nv, T(0));
+            const auto run = [&](auto mimic) {
+                constexpr bool HasMimic = decltype(mimic)::value;
+                const int support = compute_target_support<HasMimic>(model, q, workspace, target);
+                auto context = frame_kinematics_context<HasMimic>(model, workspace,
+                    static_cast<const T*>(nullptr), static_cast<const T*>(nullptr));
+                context.minv_world_transform_data = workspace.minv_world_transform_data();
+                context.q_bar_output = q_bar;
+                algorithm_core::target_jacobian_vjp(
+                    context, target, workspace.frame_support.data(), support, jacobian_bar);
+            };
+            if (model.nmimic > 0) {
+                run(std::true_type { });
+            } else {
+                run(std::false_type { });
+            }
         }
 
     } // namespace detail
 
     // clang-format off
     /**
-     * @brief The `q` cotangent of the center of mass: `q_bar = J_com(q)^T com_bar`, without
-     * assembling the Jacobian.
+     * @brief A frame's local Jacobian and, optionally, its analytical tangent along `dq`.
      *
-     * The JVP needs no function of its own: `J_com(q) dq` is the center-of-mass velocity at
-     * `v = dq`, which `center_of_mass` computes.
+     * Both are `array[column * 6 + component]`, angular first, a layout chosen so that the columns
+     * are contiguous; pass `nullptr` for what is not needed.
      *
-     * @param com_bar World-frame cotangent, 3 values.
-     * @param q_bar Output, `nv` values.
+     * @param dq Tangent of `q`, `nv` values; needed for `jacobian_tangent`.
      */
     // clang-format on
     template <class T>
-    void center_of_mass_vjp(
-        const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* com_bar, T* q_bar)
+    void frame_jacobian_jvp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+        const T* dq, int frame, T* jacobian, T* jacobian_tangent)
     {
-        workspace.invalidate_body_state();
-        detail::compute_dynamics_kinematics(model, q, workspace);
-        std::fill(q_bar, q_bar + model.nv, T(0));
-        if (model.nmimic > 0) {
-            auto context = detail::frame_kinematics_context<true>(
-                model, workspace, static_cast<const T*>(nullptr), static_cast<const T*>(nullptr));
-            context.q_bar_output = q_bar;
-            detail::algorithm_core::center_of_mass_vjp(context, com_bar);
-        } else {
-            auto context = detail::frame_kinematics_context<false>(
-                model, workspace, static_cast<const T*>(nullptr), static_cast<const T*>(nullptr));
-            context.q_bar_output = q_bar;
-            detail::algorithm_core::center_of_mass_vjp(context, com_bar);
-        }
+        detail::check_frame_list(model, &frame, 1);
+        detail::target_jacobian_jvp(model, workspace, q, dq,
+            detail::algorithm_core::JacobianFrameTarget { frame }, jacobian, jacobian_tangent);
     }
 
     /** @brief Overload taking an owning `Model`. */
     template <class T>
-    void center_of_mass_vjp(
-        const Model<T>& model, Workspace<T>& workspace, const T* q, const T* com_bar, T* q_bar)
+    void frame_jacobian_jvp(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* dq,
+        int frame, T* jacobian, T* jacobian_tangent)
     {
-        center_of_mass_vjp(model.view(), workspace, q, com_bar, q_bar);
+        frame_jacobian_jvp(model.view(), workspace, q, dq, frame, jacobian, jacobian_tangent);
+    }
+
+    // clang-format off
+    /**
+     * @brief The `q` cotangent of a frame's local Jacobian, without any second-order tensor.
+     *
+     * @param jacobian_bar `jacobian_bar[column * 6 + component]`.
+     * @param q_bar Output, `nv` values.
+     */
+    // clang-format on
+    template <class T>
+    void frame_jacobian_vjp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+        int frame, const T* jacobian_bar, T* q_bar)
+    {
+        detail::check_frame_list(model, &frame, 1);
+        detail::target_jacobian_vjp(model, workspace, q,
+            detail::algorithm_core::JacobianFrameTarget { frame }, jacobian_bar, q_bar);
+    }
+
+    /** @brief Overload taking an owning `Model`. */
+    template <class T>
+    void frame_jacobian_vjp(const Model<T>& model, Workspace<T>& workspace, const T* q, int frame,
+        const T* jacobian_bar, T* q_bar)
+    {
+        frame_jacobian_vjp(model.view(), workspace, q, frame, jacobian_bar, q_bar);
+    }
+
+    // clang-format off
+    /**
+     * @brief A body's local Jacobian and, optionally, its analytical tangent along `dq`, with the
+     * layout of `frame_jacobian_jvp`. Only the body's ancestors are visited.
+     */
+    // clang-format on
+    template <class T>
+    void body_jacobian_jvp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
+        const T* dq, int body, T* jacobian, T* jacobian_tangent)
+    {
+        detail::check_body_target(model, body);
+        detail::target_jacobian_jvp(model, workspace, q, dq,
+            detail::algorithm_core::JacobianBodyTarget { body }, jacobian, jacobian_tangent);
+    }
+
+    /** @brief Overload taking an owning `Model`. */
+    template <class T>
+    void body_jacobian_jvp(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* dq,
+        int body, T* jacobian, T* jacobian_tangent)
+    {
+        body_jacobian_jvp(model.view(), workspace, q, dq, body, jacobian, jacobian_tangent);
+    }
+
+    /** @brief The `q` cotangent of a body's local Jacobian; see `frame_jacobian_vjp`. */
+    template <class T>
+    void body_jacobian_vjp(const ModelView<T>& model, Workspace<T>& workspace, const T* q, int body,
+        const T* jacobian_bar, T* q_bar)
+    {
+        detail::check_body_target(model, body);
+        detail::target_jacobian_vjp(model, workspace, q,
+            detail::algorithm_core::JacobianBodyTarget { body }, jacobian_bar, q_bar);
+    }
+
+    /** @brief Overload taking an owning `Model`. */
+    template <class T>
+    void body_jacobian_vjp(const Model<T>& model, Workspace<T>& workspace, const T* q, int body,
+        const T* jacobian_bar, T* q_bar)
+    {
+        body_jacobian_vjp(model.view(), workspace, q, body, jacobian_bar, q_bar);
     }
 
     // clang-format off
@@ -169,14 +326,12 @@ namespace articulus
         T* acceleration)
     {
         detail::check_frame_list(model, frames, frame_count);
-        workspace.invalidate_body_state();
-        detail::compute_dynamics_kinematics(model, q, workspace);
         if (model.nmimic > 0) {
             detail::frame_kinematics_impl<true>(
-                model, workspace, v, a, frames, frame_count, pose, velocity, acceleration);
+                model, workspace, q, v, a, frames, frame_count, pose, velocity, acceleration);
         } else {
             detail::frame_kinematics_impl<false>(
-                model, workspace, v, a, frames, frame_count, pose, velocity, acceleration);
+                model, workspace, q, v, a, frames, frame_count, pose, velocity, acceleration);
         }
     }
 
@@ -208,13 +363,11 @@ namespace articulus
         T* acceleration_tangent)
     {
         detail::check_frame_list(model, frames, frame_count);
-        workspace.invalidate_body_state();
-        detail::compute_dynamics_kinematics(model, q, workspace);
         if (model.nmimic > 0) {
-            detail::frame_kinematics_jvp_impl<true>(model, workspace, jvp, v, a, dq, dv, da, frames,
-                frame_count, pose_tangent, velocity_tangent, acceleration_tangent);
+            detail::frame_kinematics_jvp_impl<true>(model, workspace, jvp, q, v, a, dq, dv, da,
+                frames, frame_count, pose_tangent, velocity_tangent, acceleration_tangent);
         } else {
-            detail::frame_kinematics_jvp_impl<false>(model, workspace, jvp, v, a, dq, dv, da,
+            detail::frame_kinematics_jvp_impl<false>(model, workspace, jvp, q, v, a, dq, dv, da,
                 frames, frame_count, pose_tangent, velocity_tangent, acceleration_tangent);
         }
     }
@@ -253,13 +406,11 @@ namespace articulus
         T* q_bar, T* v_bar, T* a_bar)
     {
         detail::check_frame_list(model, frames, frame_count);
-        workspace.invalidate_body_state();
-        detail::compute_dynamics_kinematics(model, q, workspace);
         if (model.nmimic > 0) {
-            detail::frame_kinematics_vjp_impl<true>(model, workspace, vjp, v, a, frames,
+            detail::frame_kinematics_vjp_impl<true>(model, workspace, vjp, q, v, a, frames,
                 frame_count, pose_bar, velocity_bar, acceleration_bar, q_bar, v_bar, a_bar);
         } else {
-            detail::frame_kinematics_vjp_impl<false>(model, workspace, vjp, v, a, frames,
+            detail::frame_kinematics_vjp_impl<false>(model, workspace, vjp, q, v, a, frames,
                 frame_count, pose_bar, velocity_bar, acceleration_bar, q_bar, v_bar, a_bar);
         }
     }

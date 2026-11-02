@@ -641,6 +641,9 @@ namespace articulus::simd
             jacobian_rates_valid_ = false;
         }
 
+        // Room for the bodies a frame kinematics call visits (algorithm_core::frame_support).
+        int* frame_support() { return frame_support_.data(); }
+
         // A worker's block for one pack's coordinate arrays (detail::PackBlock).
         T* pack_block(int worker)
         {
@@ -1584,6 +1587,8 @@ namespace articulus::simd
         // uploads below, or, on a tree-layout workspace, the arrays of the workspace that owns it.
         std::vector<CompactInertia<pack_type>> robot_compact_inertia_;
         std::vector<pack_type> robot_joint_inertia_tolerance_;
+        std::vector<int> frame_support_ = std::vector<int>(
+            static_cast<std::size_t>(model_ != nullptr ? model_->num_bodies() : 0));
         std::vector<Vec3<pack_type>> robot_gravity_;
         // Armature, damping and friction: the model's, one pack per coordinate and empty when the
         // model has none, and the per-robot uploads. See ModelView for the stride.

@@ -118,7 +118,7 @@ namespace articulus::cuda
         batch.ensure_jacobian_storage();
         const bool mimic = model.view().nmimic > 0;
         const auto kernel = mimic ? target_jacobian_mimic_kernel<T> : target_jacobian_kernel<T>;
-        detail::launch_kernel(batch, kernel, batch.automatic_jacobian_threads_, stream,
+        detail::launch_kernel(batch, kernel, batch.automatic_target_jacobian_threads_, stream,
             "body Jacobian kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
             body, -1, reference, !batch.has_body_poses(), batch.has_jacobians(),
             batch.jacobian_device());
@@ -142,7 +142,7 @@ namespace articulus::cuda
         batch.ensure_jacobian_storage();
         const bool mimic = model.view().nmimic > 0;
         const auto kernel = mimic ? target_jacobian_mimic_kernel<T> : target_jacobian_kernel<T>;
-        detail::launch_kernel(batch, kernel, batch.automatic_jacobian_threads_, stream,
+        detail::launch_kernel(batch, kernel, batch.automatic_target_jacobian_threads_, stream,
             "frame Jacobian kernel launch", model.view(), batch.workspace_view(), batch.q_data(),
             -1, frame, reference, !batch.has_body_poses(), batch.has_jacobians(),
             batch.jacobian_device());

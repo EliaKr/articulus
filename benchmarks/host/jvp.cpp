@@ -11,7 +11,9 @@
 #include "families.hpp"
 #include "matvec.hpp"
 #include "products.hpp"
+#include <articulus/algorithm/center_of_mass.hpp>
 #include <articulus/algorithm/frame_kinematics.hpp>
+#include <articulus/algorithm/simd/center_of_mass.hpp>
 #include <articulus/algorithm/simd/frame_kinematics.hpp>
 
 #include "../support/models.hpp"
@@ -283,8 +285,8 @@ namespace articulus::benchmarks
 
         // The tangents of a frame's pose, velocity and acceleration together.
         template <class T>
-        void frame_rows(
-            const Options& options, const Model<T>& model, const BatchState<T>& state, int frame)
+        void frame_rows(const Options& options, const Model<T>& model, const BatchState<T>& state,
+            int frame, int body)
         {
             constexpr int Width = articulus::simd::native_width_v<T>;
             const std::size_t n = static_cast<std::size_t>(model.nv());
@@ -325,6 +327,48 @@ namespace articulus::benchmarks
             };
             host_rows(options, "SIMD", robots, "Frame-jvp", compute_batch, compute_batch,
                 [&] { return checksum_entries(batch_pose.data(), std::size_t { 6 }, robots); });
+
+            std::vector<T> tangent(n * 6), batch_tangent(n * 6 * robots);
+            const auto compute_jacobian = [&] {
+                articulus::frame_jacobian_jvp(model, workspace, in.q.data(), one_dq.data(), frame,
+                    static_cast<T*>(nullptr), tangent.data());
+            };
+            host_rows(options, "CPU", 1, "Frame-J-jvp", compute_jacobian, compute_jacobian,
+                [&] { return checksum_entries(tangent.data(), n * 6, 1); });
+            const auto compute_jacobian_batch = [&] {
+                articulus::simd::frame_jacobian_jvp(model, batch, state.q.data(), dq.data(), frame,
+                    static_cast<T*>(nullptr), batch_tangent.data());
+            };
+            host_rows(options, "SIMD", robots, "Frame-J-jvp", compute_jacobian_batch,
+                compute_jacobian_batch,
+                [&] { return checksum_entries(batch_tangent.data(), n * 6, robots); });
+
+            const auto compute_body = [&] {
+                articulus::body_jacobian_jvp(model, workspace, in.q.data(), one_dq.data(), body,
+                    static_cast<T*>(nullptr), tangent.data());
+            };
+            host_rows(options, "CPU", 1, "Body-J-jvp", compute_body, compute_body,
+                [&] { return checksum_entries(tangent.data(), n * 6, 1); });
+            const auto compute_body_batch = [&] {
+                articulus::simd::body_jacobian_jvp(model, batch, state.q.data(), dq.data(), body,
+                    static_cast<T*>(nullptr), batch_tangent.data());
+            };
+            host_rows(options, "SIMD", robots, "Body-J-jvp", compute_body_batch, compute_body_batch,
+                [&] { return checksum_entries(batch_tangent.data(), n * 6, robots); });
+
+            std::vector<T> com_tangent(n * 3), batch_com_tangent(n * 3 * robots);
+            const auto compute_com = [&] {
+                articulus::center_of_mass_jacobian_jvp(model, workspace, in.q.data(), one_dq.data(),
+                    static_cast<T*>(nullptr), com_tangent.data());
+            };
+            host_rows(options, "CPU", 1, "COM-J-jvp", compute_com, compute_com,
+                [&] { return checksum_entries(com_tangent.data(), n * 3, 1); });
+            const auto compute_com_batch = [&] {
+                articulus::simd::center_of_mass_jacobian_jvp(model, batch, state.q.data(),
+                    dq.data(), static_cast<T*>(nullptr), batch_com_tangent.data());
+            };
+            host_rows(options, "SIMD", robots, "COM-J-jvp", compute_com_batch, compute_com_batch,
+                [&] { return checksum_entries(batch_com_tangent.data(), n * 3, robots); });
         }
 
         template <class T>
@@ -336,7 +380,7 @@ namespace articulus::benchmarks
             const BatchState<T> state = make_state(model, options.robots, pose);
             cpu_rows(options, model, state);
             simd_rows(options, model, state);
-            frame_rows(options, model, state, targets.frame);
+            frame_rows(options, model, state, targets.frame, targets.body);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
             if constexpr (std::is_same_v<T, double>) {
                 if (want_pinocchio_rows<T>(options)) {

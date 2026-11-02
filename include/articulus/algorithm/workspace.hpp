@@ -36,6 +36,8 @@ namespace articulus
         int njoints { };
         int nv { };
         std::vector<SpatialTransform<T>> Xup;
+        // The bodies a frame kinematics call visits (algorithm_core::frame_support).
+        std::vector<int> frame_support;
         std::vector<SpatialMotion<T>> v;
         std::vector<SpatialMotion<T>> a;
         std::vector<SpatialMotion<T>> c;
@@ -181,6 +183,7 @@ namespace articulus
             njoints(model.num_bodies()),
             nv(model.nv()),
             Xup(static_cast<std::size_t>(njoints)),
+            frame_support(static_cast<std::size_t>(njoints)),
             v(static_cast<std::size_t>(njoints)),
             a(static_cast<std::size_t>(njoints)),
             c(static_cast<std::size_t>(njoints)),

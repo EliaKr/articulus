@@ -822,6 +822,59 @@ namespace articulus::detail
         // `array[index * 12 + entry]` for a pose, rotation row-major and then translation.
         ARTICULUS_HD T load_vector_entry(const T* array, int entry) const { return array[entry]; }
 
+        ARTICULUS_HD int jacobian_coordinate(int body, int column) const
+        {
+            if constexpr (HasMimic) {
+                if (is_mimic(model, body)) {
+                    return model.v_index[model.mimic_source[body]];
+                }
+            }
+            return model.v_index[body] + column;
+        }
+
+        ARTICULUS_HD T jacobian_weight(int body) const
+        {
+            if constexpr (HasMimic) {
+                if (is_mimic(model, body)) {
+                    return model.mimic_multiplier[body];
+                }
+            }
+            (void)body;
+            return T(1);
+        }
+
+        ARTICULUS_HD void add_frame_motion(T* array, int index, const SpatialMotion<T>& motion)
+        {
+            T* values = array + index * 6;
+            values[0] += motion.angular.x;
+            values[1] += motion.angular.y;
+            values[2] += motion.angular.z;
+            values[3] += motion.linear.x;
+            values[4] += motion.linear.y;
+            values[5] += motion.linear.z;
+        }
+
+        ARTICULUS_HD void add_frame_vector(T* array, int index, const Vec3<T>& value) const
+        {
+            T* values = array + index * 3;
+            values[0] += value.x;
+            values[1] += value.y;
+            values[2] += value.z;
+        }
+
+        ARTICULUS_HD Vec3<T> load_frame_vector(const T* array, int index) const
+        {
+            const T* values = array + index * 3;
+            return { values[0], values[1], values[2] };
+        }
+
+        ARTICULUS_HD void store_vector(T* array, const Vec3<T>& value) const
+        {
+            array[0] = value.x;
+            array[1] = value.y;
+            array[2] = value.z;
+        }
+
         ARTICULUS_HD SpatialForce<T> load_frame_force(const T* array, int index) const
         {
             const T* values = array + index * 6;

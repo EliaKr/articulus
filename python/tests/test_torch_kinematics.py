@@ -125,9 +125,9 @@ def test_gradcheck_plain_tensor(device):
     check = lambda f, *args: torch.autograd.gradcheck(f, args, eps=1e-6, atol=1e-5, rtol=1e-4)
     assert check(lambda q: at.frame_placement(model, q, frames), q)
     assert check(lambda q, v: at.frame_velocity(model, q, v, frames), q, v)
-    assert check(lambda q, v: at.frame_velocity(model, q, v, frames, reference="local_world_aligned"), q, v)
+    assert check(lambda q, v: at.frame_velocity(model, q, v, frames, reference=arti.ReferenceFrame.LOCAL_WORLD_ALIGNED), q, v)
     assert check(lambda q, v, a: at.frame_acceleration(model, q, v, a, frames), q, v, a)
-    assert check(lambda q, v, a: at.frame_acceleration(model, q, v, a, frames, reference="local_world_aligned"), q, v, a)
+    assert check(lambda q, v, a: at.frame_acceleration(model, q, v, a, frames, reference=arti.ReferenceFrame.LOCAL_WORLD_ALIGNED), q, v, a)
     assert check(lambda q: at.center_of_mass(model, q), q)
 
 
@@ -145,6 +145,21 @@ def test_gradcheck_configuration(device, xi_device):
     if xi_device == device:
         assert check(lambda xi, a0, a1: at.frame_placement(model, config(model, xi, a0, a1), frames), xi, a0, a1)
         assert check(lambda xi, a0, a1: at.center_of_mass(model, config(model, xi, a0, a1)), xi, a0, a1)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("reference", [arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, arti.ReferenceFrame.WORLD])
+def test_reference_matches_the_scalar_library(device, reference):
+    model = fixed_base_model()
+    frame = frames_of(model)[0]
+    count = 2
+    q, v = leaf((count, model.nv), device, 1), leaf((count, model.nv), device, 2)
+    velocity = at.frame_velocity(model, q, v, frame, reference=reference)
+    for i in range(count):
+        J = arti.frame_jacobian(model, to_numpy(q)[i], frame, reference)
+        np.testing.assert_allclose(to_numpy(velocity)[i], J @ to_numpy(v)[i], atol=1e-10)
+    assert torch.autograd.gradcheck(lambda q, v: at.frame_velocity(model, q, v, frame, reference=reference),
+                                    (q, v), eps=1e-6, atol=1e-5, rtol=1e-4)
 
 
 def test_pose_carrier_composes_with_se3():
@@ -322,3 +337,62 @@ def test_dynamics_jvp_with_some_tangents_and_per_robot_values(device):
     weight = leaf((count, model.nv), device, 21).detach()
     (at.aba(model, q, v, tau, workspace=workspace) * weight).sum().backward()
     assert abs(float((v.grad * dv).sum() - (tangent * weight).sum())) < 1e-8
+
+
+# ---- J(q) is differentiable ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("reference", [arti.ReferenceFrame.LOCAL, arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, arti.ReferenceFrame.WORLD])
+def test_frame_jacobian_values_and_gradcheck(device, reference):
+    model = fixed_base_model()
+    frame = frames_of(model)[0]
+    count = 2
+    q = leaf((count, model.nv), device, 1)
+    jacobian = at.frame_jacobian(model, q, frame, reference=reference)
+    assert jacobian.shape == (count, 6, model.nv)
+    for i in range(count):
+        np.testing.assert_allclose(to_numpy(jacobian)[i], arti.frame_jacobian(model, to_numpy(q)[i], frame, reference), atol=1e-10)
+    assert torch.autograd.gradcheck(lambda q: at.frame_jacobian(model, q, frame, reference=reference), (q,), eps=1e-6, atol=1e-5, rtol=1e-4)
+
+
+@pytest.mark.parametrize("device,xi_device", CONFIG_DEVICES)
+def test_frame_jacobian_through_configuration(device, xi_device):
+    model = floating_model()
+    frame = frames_of(model)[0]
+    count = 2
+    xi = leaf((count, 6), xi_device, 1)
+    a0, a1 = leaf((count, 1), xi_device, 2), leaf((count, 1), xi_device, 3)
+    if xi_device == device:
+        assert torch.autograd.gradcheck(lambda xi, a0, a1: at.frame_jacobian(model, config(model, xi, a0, a1), frame), (xi, a0, a1), eps=1e-6, atol=1e-5, rtol=1e-4)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_frame_jacobian_forward_mode_is_the_adjoint_of_reverse(device):
+    model = fixed_base_model()
+    frame = frames_of(model)[0]
+    count = 3
+    q = leaf((count, model.nv), device, 1)
+    dq = leaf((count, model.nv), device, 2).detach()
+    with fwad.dual_level():
+        out, tangent = fwad.unpack_dual(at.frame_jacobian(model, fwad.make_dual(q.detach(), dq), frame))
+    weight = leaf(out.shape, device, 3).detach()
+    (at.frame_jacobian(model, q, frame) * weight).sum().backward()
+    assert abs(float((q.grad * dq).sum() - (tangent * weight).sum())) < 1e-9
+
+
+def test_frame_jacobian_scalar_bindings_against_differences():
+    model = floating_model()
+    frame = frames_of(model)[0]
+    rng = np.random.default_rng(4)
+    q = arti.random_configuration(model, seed=4)
+    dq = rng.uniform(-1, 1, model.nv)
+    jacobian, tangent = arti.frame_jacobian_jvp(model, q, dq, frame)
+    np.testing.assert_allclose(jacobian, arti.frame_jacobian(model, q, frame), atol=1e-12)
+    step = 1e-6
+    plus = arti.frame_jacobian(model, arti.integrate(model, q, dq, step), frame)
+    minus = arti.frame_jacobian(model, arti.integrate(model, q, dq, -step), frame)
+    np.testing.assert_allclose(tangent, (plus - minus) / (2 * step), atol=1e-6)
+    W = rng.uniform(-1, 1, (model.nv, 6))
+    q_bar = arti.frame_jacobian_vjp(model, q, frame, W)
+    assert abs(q_bar @ dq - np.sum(W.T * tangent)) < 1e-10

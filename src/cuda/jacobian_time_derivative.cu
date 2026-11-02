@@ -93,10 +93,9 @@ namespace articulus::cuda
         const bool mimic = model.view().nmimic > 0;
         const auto kernel
             = mimic ? joint_jacobian_rates_kernel<T, true> : joint_jacobian_rates_kernel<T, false>;
-        detail::launch_kernel(batch, kernel, batch.automatic_jacobian_time_derivative_threads_,
-            stream, "compute_jacobians_time_derivative kernel launch", model.view(),
-            batch.workspace_view(), batch.q_data(), batch.v_data(), poses, velocities,
-            batch.has_jacobians());
+        detail::launch_kernel(batch, kernel, batch.automatic_joint_jacobian_rates_threads_, stream,
+            "compute_jacobians_time_derivative kernel launch", model.view(), batch.workspace_view(),
+            batch.q_data(), batch.v_data(), poses, velocities, batch.has_jacobians());
         if (velocities) {
             batch.mark_body_velocities();
         }

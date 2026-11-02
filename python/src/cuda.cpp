@@ -1003,6 +1003,125 @@ namespace articulus_py
                 "Analytical cotangents of frame_kinematics_cuda: (q_bar, v_bar, a_bar), each a "
                 "fresh CUDA (batch, nv) tensor.");
             m.def(
+                "frame_jacobian_cuda",
+                [](B& b, int frame, bool jacobian, bool tangent, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const int device_id = b.model.device_id;
+                    const std::size_t dims = b.nv() * 6;
+                    nb::object J_out
+                        = jacobian ? new_cuda_tensor<T>(b.robots(), dims, device_id) : nb::none();
+                    nb::object dJ_out
+                        = tangent ? new_cuda_tensor<T>(b.robots(), dims, device_id) : nb::none();
+                    if (jacobian) {
+                        J_out.attr("zero_")();
+                    }
+                    if (tangent) {
+                        dJ_out.attr("zero_")();
+                    }
+                    cu::frame_jacobian_jvp(b.model.device, b.batch, frame,
+                        jacobian ? cuda_tensor_data<T>(J_out) : nullptr,
+                        tangent ? cuda_tensor_data<T>(dJ_out) : nullptr, true, cuda_stream);
+                    return nb::make_tuple(J_out, dJ_out);
+                },
+                "batch"_a, "frame"_a, nb::kw_only(), "jacobian"_a = true, "tangent"_a = false,
+                "stream"_a = 0,
+                "A frame's local Jacobian, and its tangent along dq, each (batch, nv * 6) with "
+                "columns contiguous.");
+            m.def(
+                "frame_jacobian_vjp_cuda",
+                [](B& b, int frame, const CudaIn2<T>& jacobian_bar, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::frame_jacobian_vjp(
+                        b.model.device, b.batch, frame, jacobian_bar.data(), true, cuda_stream);
+                    return cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(), b.nv(),
+                        b.robots(), b.model.device_id, cuda_stream);
+                },
+                "batch"_a, "frame"_a, "jacobian_bar"_a, nb::kw_only(), "stream"_a = 0,
+                "The q cotangent of a frame's local Jacobian, a fresh CUDA (batch, nv) tensor.");
+            m.def(
+                "body_jacobian_cuda",
+                [](B& b, int body, bool jacobian, bool tangent, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const int device_id = b.model.device_id;
+                    const std::size_t dims = b.nv() * 6;
+                    nb::object J_out
+                        = jacobian ? new_cuda_tensor<T>(b.robots(), dims, device_id) : nb::none();
+                    nb::object dJ_out
+                        = tangent ? new_cuda_tensor<T>(b.robots(), dims, device_id) : nb::none();
+                    if (jacobian) {
+                        J_out.attr("zero_")();
+                    }
+                    if (tangent) {
+                        dJ_out.attr("zero_")();
+                    }
+                    cu::body_jacobian_jvp(b.model.device, b.batch, body,
+                        jacobian ? cuda_tensor_data<T>(J_out) : nullptr,
+                        tangent ? cuda_tensor_data<T>(dJ_out) : nullptr, true, cuda_stream);
+                    return nb::make_tuple(J_out, dJ_out);
+                },
+                "batch"_a, "body"_a, nb::kw_only(), "jacobian"_a = true, "tangent"_a = false,
+                "stream"_a = 0,
+                "A body's local Jacobian, and its tangent along dq, each (batch, nv * 6) with "
+                "columns contiguous.");
+            m.def(
+                "body_jacobian_vjp_cuda",
+                [](B& b, int body, const CudaIn2<T>& jacobian_bar, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::body_jacobian_vjp(
+                        b.model.device, b.batch, body, jacobian_bar.data(), true, cuda_stream);
+                    return cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(), b.nv(),
+                        b.robots(), b.model.device_id, cuda_stream);
+                },
+                "batch"_a, "body"_a, "jacobian_bar"_a, nb::kw_only(), "stream"_a = 0,
+                "The q cotangent of a body's local Jacobian, a fresh CUDA (batch, nv) tensor.");
+            m.def(
+                "center_of_mass_jacobian_cuda",
+                [](B& b, bool jacobian, bool tangent, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const int device_id = b.model.device_id;
+                    const std::size_t dims = b.nv() * 3;
+                    nb::object J_out
+                        = jacobian ? new_cuda_tensor<T>(b.robots(), dims, device_id) : nb::none();
+                    nb::object dJ_out
+                        = tangent ? new_cuda_tensor<T>(b.robots(), dims, device_id) : nb::none();
+                    if (jacobian) {
+                        J_out.attr("zero_")();
+                    }
+                    if (tangent) {
+                        dJ_out.attr("zero_")();
+                    }
+                    cu::center_of_mass_jacobian_jvp(b.model.device, b.batch,
+                        jacobian ? cuda_tensor_data<T>(J_out) : nullptr,
+                        tangent ? cuda_tensor_data<T>(dJ_out) : nullptr, true, cuda_stream);
+                    return nb::make_tuple(J_out, dJ_out);
+                },
+                "batch"_a, nb::kw_only(), "jacobian"_a = true, "tangent"_a = false, "stream"_a = 0,
+                "The center-of-mass Jacobian, and its tangent along dq, each (batch, nv * 3) with "
+                "columns contiguous.");
+            m.def(
+                "center_of_mass_jacobian_vjp_cuda",
+                [](B& b, const CudaIn2<T>& jacobian_bar, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::center_of_mass_jacobian_vjp(
+                        b.model.device, b.batch, jacobian_bar.data(), true, cuda_stream);
+                    return cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(), b.nv(),
+                        b.robots(), b.model.device_id, cuda_stream);
+                },
+                "batch"_a, "jacobian_bar"_a, nb::kw_only(), "stream"_a = 0,
+                "The q cotangent of the center-of-mass Jacobian, a fresh CUDA (batch, nv) tensor.");
+            m.def(
                 "center_of_mass_cuda",
                 [](B& b, std::uintptr_t stream) {
                     const cudaStream_t cuda_stream = to_stream(stream);
@@ -1463,6 +1582,75 @@ namespace articulus_py
         // distinguish Batch/DeviceModel *class* names, which don't exist here).
         template <class T> void bind_cuda_manifold_precision(nb::module_& m)
         {
+            // ---- the rest of each group's operations, from one table of dimensions -------------
+            struct GroupDims
+            {
+                const char* name;
+                cu::ManifoldGroup group;
+                std::size_t value, tangent, point;
+                const char* log;
+            };
+            for (const GroupDims dims :
+                { GroupDims { "se3", cu::ManifoldGroup::se3, 7, 6, 3, "log6" },
+                    GroupDims { "so3", cu::ManifoldGroup::so3, 4, 3, 3, "log3" },
+                    GroupDims { "se2", cu::ManifoldGroup::se2, 3, 3, 2, "log" } }) {
+                const auto def_op = [&](const std::string& op, cu::ManifoldOperation operation,
+                                        std::vector<std::size_t> inputs,
+                                        std::vector<std::size_t> outputs) {
+                    const std::string name = std::string(dims.name) + "_" + op + "_cuda";
+                    const cu::ManifoldGroup group = dims.group;
+                    m.def(
+                        name.c_str(),
+                        [=](nb::args args, std::uintptr_t stream) -> nb::object {
+                            require(args.size() == inputs.size(),
+                                name + " takes " + std::to_string(inputs.size()) + " tensors");
+                            std::vector<CudaIn2<T>> arrays;
+                            for (std::size_t k = 0; k < inputs.size(); ++k) {
+                                arrays.push_back(nb::cast<CudaIn2<T>>(args[k]));
+                                require(arrays[k].shape(0) == arrays[0].shape(0)
+                                        && arrays[k].shape(1) == inputs[k],
+                                    name + ": argument " + std::to_string(k) + " must have shape "
+                                        + "(batch, " + std::to_string(inputs[k]) + ")");
+                            }
+                            const std::size_t n = arrays[0].shape(0);
+                            const int device_id = arrays[0].device_id();
+                            select_device(device_id);
+                            nb::object first = new_cuda_tensor<T>(n, outputs[0], device_id);
+                            nb::object second = outputs.size() > 1
+                                ? new_cuda_tensor<T>(n, outputs[1], device_id)
+                                : nb::none();
+                            const auto input = [&](std::size_t k) -> const T* {
+                                return k < arrays.size() ? arrays[k].data() : nullptr;
+                            };
+                            cu::manifold_apply<T>(group, operation, cuda_tensor_data<T>(first),
+                                outputs.size() > 1 ? cuda_tensor_data<T>(second) : nullptr,
+                                input(0), input(1), input(2), input(3), static_cast<int>(n),
+                                to_stream(stream));
+                            return outputs.size() > 1 ? nb::object(nb::make_tuple(first, second))
+                                                      : first;
+                        },
+                        nb::arg("args"), nb::kw_only(), "stream"_a = 0,
+                        "See articulus.manifold; on (batch, dims) CUDA tensors, no host round "
+                        "trip.");
+                };
+                using Op = cu::ManifoldOperation;
+                const std::size_t V = dims.value, D = dims.tangent, P = dims.point;
+                def_op("compose", Op::compose, { V, V }, { V });
+                def_op("compose_jvp", Op::compose_jvp, { V, D, D }, { D });
+                def_op("compose_vjp", Op::compose_vjp, { V, D }, { D, D });
+                def_op("inverse", Op::inverse, { V }, { V });
+                def_op("inverse_jvp", Op::inverse_jvp, { V, D }, { D });
+                def_op("inverse_vjp", Op::inverse_vjp, { V, D }, { D });
+                def_op("act", Op::act, { V, P }, { P });
+                def_op("act_jvp", Op::act_jvp, { V, P, D, P }, { P });
+                def_op("act_vjp", Op::act_vjp, { V, P, P }, { D, P });
+                def_op(dims.log, Op::log, { V, V }, { D });
+                def_op(std::string(dims.log) + "_jvp", Op::log_jvp, { V, V, D, D }, { D });
+                def_op(std::string(dims.log) + "_vjp", Op::log_vjp, { V, V, D }, { D, D });
+                def_op("adjoint", Op::adjoint, { V, D }, { D });
+                def_op("adjoint_transpose", Op::adjoint_transpose, { V, D }, { D });
+            }
+
             m.def(
                 "se3_exp_cuda",
                 [](const CudaIn2<T>& xi, std::uintptr_t stream) {

@@ -48,7 +48,7 @@ of the thread count, since every argument of a custom \code{torch.autograd.Funct
 \code{backward} returns. Such a workspace holds only the current parameters, so forward records its parameter version
 and backward raises an error if that changed, rather than differentiating through the new values.
 
-Frame poses, velocities, accelerations and the center of mass are custom functions in the same way, seeded from the
+Frame poses, velocities, accelerations, Jacobians and the center of mass are custom functions in the same way, seeded from the
 frames' cotangents. Each of these operations also defines a \code{jvp} hook, so \code{torch.autograd.forward\_ad} reaches
 the closed-form JVPs rather than differentiating anything automatically. The mass-matrix products have no dedicated JVP:
 theirs is that of RNEA or ABA at $\dot q=0$, minus the same at $x=0$, which cancels gravity.

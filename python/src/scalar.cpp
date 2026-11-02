@@ -720,6 +720,79 @@ namespace articulus_py
                 "Analytical cotangents of frame_kinematics, each given bar (frames, 6): (q_bar, "
                 "v_bar, a_bar).");
             m.def(
+                "frame_jacobian_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& dq, int frame, W* workspace) {
+                    Owned<T> J(nv(h) * 6), dJ(nv(h) * 6);
+                    articulus::frame_jacobian_jvp(h.model, pick_workspace(h, workspace), q.data(),
+                        dq.data(), frame, J.data(), dJ.data());
+                    return nb::make_tuple(
+                        make_matrix(J, 6, nv(h), true), make_matrix(dJ, 6, nv(h), true));
+                },
+                "model"_a, "q"_a, "dq"_a, "frame"_a, nb::kw_only(), "workspace"_a = none,
+                "A frame's local (6, nv) Jacobian and its analytical tangent along dq.");
+            m.def(
+                "frame_jacobian_vjp",
+                [](Handle& h, const In1<T>& q, int frame, const In2<T>& jacobian_bar,
+                    W* workspace) {
+                    require(jacobian_bar.shape(0) == nv(h) && jacobian_bar.shape(1) == 6,
+                        "jacobian_bar must have shape (nv, 6)");
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::frame_jacobian_vjp(h.model, pick_workspace(h, workspace), q.data(),
+                        frame, jacobian_bar.data(), q_bar.data);
+                    return q_bar.object;
+                },
+                "model"_a, "q"_a, "frame"_a, "jacobian_bar"_a, nb::kw_only(), "workspace"_a = none,
+                "The q cotangent of a frame's local Jacobian, for a cotangent (nv, 6) on its "
+                "columns, without any second-order tensor.");
+            m.def(
+                "body_jacobian_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& dq, int body, W* workspace) {
+                    Owned<T> J(nv(h) * 6), dJ(nv(h) * 6);
+                    articulus::body_jacobian_jvp(h.model, pick_workspace(h, workspace), q.data(),
+                        dq.data(), body, J.data(), dJ.data());
+                    return nb::make_tuple(
+                        make_matrix(J, 6, nv(h), true), make_matrix(dJ, 6, nv(h), true));
+                },
+                "model"_a, "q"_a, "dq"_a, "body"_a, nb::kw_only(), "workspace"_a = none,
+                "A body's local (6, nv) Jacobian and its analytical tangent along dq.");
+            m.def(
+                "body_jacobian_vjp",
+                [](Handle& h, const In1<T>& q, int body, const In2<T>& jacobian_bar, W* workspace) {
+                    require(jacobian_bar.shape(0) == nv(h) && jacobian_bar.shape(1) == 6,
+                        "jacobian_bar must have shape (nv, 6)");
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::body_jacobian_vjp(h.model, pick_workspace(h, workspace), q.data(),
+                        body, jacobian_bar.data(), q_bar.data);
+                    return q_bar.object;
+                },
+                "model"_a, "q"_a, "body"_a, "jacobian_bar"_a, nb::kw_only(), "workspace"_a = none,
+                "The q cotangent of a body's local Jacobian, for a cotangent (nv, 6) on its "
+                "columns, without any second-order tensor.");
+            m.def(
+                "center_of_mass_jacobian_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& dq, W* workspace) {
+                    Owned<T> J(nv(h) * 3), dJ(nv(h) * 3);
+                    articulus::center_of_mass_jacobian_jvp(h.model, pick_workspace(h, workspace),
+                        q.data(), dq.data(), J.data(), dJ.data());
+                    return nb::make_tuple(
+                        make_matrix(J, 3, nv(h), true), make_matrix(dJ, 3, nv(h), true));
+                },
+                "model"_a, "q"_a, "dq"_a, nb::kw_only(), "workspace"_a = none,
+                "The (3, nv) center-of-mass Jacobian and its analytical tangent along dq.");
+            m.def(
+                "center_of_mass_jacobian_vjp",
+                [](Handle& h, const In1<T>& q, const In2<T>& jacobian_bar, W* workspace) {
+                    require(jacobian_bar.shape(0) == nv(h) && jacobian_bar.shape(1) == 3,
+                        "jacobian_bar must have shape (nv, 3)");
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::center_of_mass_jacobian_vjp(h.model, pick_workspace(h, workspace),
+                        q.data(), jacobian_bar.data(), q_bar.data);
+                    return q_bar.object;
+                },
+                "model"_a, "q"_a, "jacobian_bar"_a, nb::kw_only(), "workspace"_a = none,
+                "The q cotangent of the center-of-mass Jacobian, for a cotangent (nv, 3) on its "
+                "columns, without any second-order tensor.");
+            m.def(
                 "center_of_mass_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& com_bar, W* workspace) {
                     auto q_bar = vector_output<T>(nb::none(), nv(h));

@@ -49,17 +49,47 @@ namespace articulus::cuda
         const T* acceleration_bar, bool robot_major, cudaStream_t stream);
 
     /**
-     * @brief The `q` cotangent of the center of mass of the uploaded `q`, written to
-     * `Batch::rnea_vjp_q_bar_device`, from a device array `com_bar`, 3 entries per robot.
+     * @brief A frame's local Jacobian and its tangent along the uploaded `dq`, on device arrays of
+     * `array[(column * 6 + component) * batch_size + robot]`, or with `robot_major`,
+     * `array[robot * nv * 6 + column * 6 + component]`. Must be zero-initialized; either may be
+     * null.
      */
     template <class T>
-    void center_of_mass_vjp(const DeviceModel<T>& model, Batch<T>& batch, const T* com_bar,
-        bool robot_major, cudaStream_t stream);
+    void frame_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch, int frame, T* jacobian,
+        T* jacobian_tangent, bool robot_major, cudaStream_t stream);
 
-    extern template void center_of_mass_vjp<float>(
-        const DeviceModel<float>&, Batch<float>&, const float*, bool, cudaStream_t);
-    extern template void center_of_mass_vjp<double>(
-        const DeviceModel<double>&, Batch<double>&, const double*, bool, cudaStream_t);
+    /** @brief Its `q` cotangent, written to `Batch::rnea_vjp_q_bar_device`. */
+    template <class T>
+    void frame_jacobian_vjp(const DeviceModel<T>& model, Batch<T>& batch, int frame,
+        const T* jacobian_bar, bool robot_major, cudaStream_t stream);
+
+    /** @brief A body's local Jacobian and its tangent, with the layout of `frame_jacobian_jvp`. */
+    template <class T>
+    void body_jacobian_jvp(const DeviceModel<T>& model, Batch<T>& batch, int body, T* jacobian,
+        T* jacobian_tangent, bool robot_major, cudaStream_t stream);
+
+    /** @brief Its `q` cotangent, written to `Batch::rnea_vjp_q_bar_device`. */
+    template <class T>
+    void body_jacobian_vjp(const DeviceModel<T>& model, Batch<T>& batch, int body,
+        const T* jacobian_bar, bool robot_major, cudaStream_t stream);
+
+    extern template void body_jacobian_jvp<float>(
+        const DeviceModel<float>&, Batch<float>&, int, float*, float*, bool, cudaStream_t);
+    extern template void body_jacobian_jvp<double>(
+        const DeviceModel<double>&, Batch<double>&, int, double*, double*, bool, cudaStream_t);
+    extern template void body_jacobian_vjp<float>(
+        const DeviceModel<float>&, Batch<float>&, int, const float*, bool, cudaStream_t);
+    extern template void body_jacobian_vjp<double>(
+        const DeviceModel<double>&, Batch<double>&, int, const double*, bool, cudaStream_t);
+
+    extern template void frame_jacobian_jvp<float>(
+        const DeviceModel<float>&, Batch<float>&, int, float*, float*, bool, cudaStream_t);
+    extern template void frame_jacobian_jvp<double>(
+        const DeviceModel<double>&, Batch<double>&, int, double*, double*, bool, cudaStream_t);
+    extern template void frame_jacobian_vjp<float>(
+        const DeviceModel<float>&, Batch<float>&, int, const float*, bool, cudaStream_t);
+    extern template void frame_jacobian_vjp<double>(
+        const DeviceModel<double>&, Batch<double>&, int, const double*, bool, cudaStream_t);
 
     extern template void frame_kinematics<float>(const DeviceModel<float>&, Batch<float>&,
         const std::vector<int>&, float*, float*, float*, bool, cudaStream_t);

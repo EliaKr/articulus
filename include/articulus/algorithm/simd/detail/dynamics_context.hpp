@@ -759,6 +759,60 @@ namespace articulus::simd::detail
             return value_type::load(values.data());
         }
 
+        int jacobian_coordinate(int body, int column) const
+        {
+            if constexpr (HasMimic) {
+                const int source = model.mimic_source()[body];
+                if (source >= 0) {
+                    return model.v_index()[source];
+                }
+            }
+            return model.v_index()[body] + column;
+        }
+
+        value_type jacobian_weight(int body) const
+        {
+            if constexpr (HasMimic) {
+                if (model.mimic_source()[body] >= 0) {
+                    return value_type(model.mimic_multiplier()[body]);
+                }
+            }
+            (void)body;
+            return value_type(T(1));
+        }
+
+        void add_frame_motion(T* array, int index, const motion_type& motion) const
+        {
+            const auto current = load_frame_force(array, index);
+            store_frame_entry(array, index, 6, 0, current.torque.x + motion.angular.x);
+            store_frame_entry(array, index, 6, 1, current.torque.y + motion.angular.y);
+            store_frame_entry(array, index, 6, 2, current.torque.z + motion.angular.z);
+            store_frame_entry(array, index, 6, 3, current.force.x + motion.linear.x);
+            store_frame_entry(array, index, 6, 4, current.force.y + motion.linear.y);
+            store_frame_entry(array, index, 6, 5, current.force.z + motion.linear.z);
+        }
+
+        Vec3<value_type> load_frame_vector(const T* array, int index) const
+        {
+            return { load_frame_entry(array, index, 3, 0), load_frame_entry(array, index, 3, 1),
+                load_frame_entry(array, index, 3, 2) };
+        }
+
+        void add_frame_vector(T* array, int index, const Vec3<value_type>& value) const
+        {
+            const auto current = load_frame_vector(array, index);
+            store_frame_entry(array, index, 3, 0, current.x + value.x);
+            store_frame_entry(array, index, 3, 1, current.y + value.y);
+            store_frame_entry(array, index, 3, 2, current.z + value.z);
+        }
+
+        void store_vector(T* array, const Vec3<value_type>& value) const
+        {
+            store_frame_entry(array, 0, 3, 0, value.x);
+            store_frame_entry(array, 0, 3, 1, value.y);
+            store_frame_entry(array, 0, 3, 2, value.z);
+        }
+
         value_type load_vector_entry(const T* array, int entry) const
         {
             return load_frame_entry(array, 0, 3, entry);

@@ -51,38 +51,50 @@ namespace articulus::detail::algorithm_core
     // d(X.m).f = -(s x (X.m)).f = (X.m).(s x* f) = m.(X^T(s x* f)) for every
     // m, hence d(X^T.f) = X^T(s x* f).)
 
+    template <class Context>
+    ARTICULUS_HD void forward_velocity_jvp_of_body(Context& context, int body)
+    {
+        const int parent = context.parent(body);
+        const auto parent_tangent_velocity = parent >= 0
+            ? context.tangent_velocity(parent)
+            : SpatialMotion<typename Context::value_type> { };
+        const auto generator = context.joint_motion_tangent(body);
+        const auto base = context.velocity(body) - context.joint_velocity(body);
+        context.tangent_velocity(body) = context.xup(body).apply_motion(parent_tangent_velocity)
+            - cross_motion(generator, base) + context.joint_velocity_tangent(body);
+    }
+
     template <class Context> ARTICULUS_HD void forward_velocities_jvp(Context& context)
     {
         for (int body = 0; body < context.body_count(); ++body) {
-            const int parent = context.parent(body);
-            const auto parent_tangent_velocity = parent >= 0
-                ? context.tangent_velocity(parent)
-                : SpatialMotion<typename Context::value_type> { };
-            const auto generator = context.joint_motion_tangent(body);
-            const auto base = context.velocity(body) - context.joint_velocity(body);
-            context.tangent_velocity(body) = context.xup(body).apply_motion(parent_tangent_velocity)
-                - cross_motion(generator, base) + context.joint_velocity_tangent(body);
+            forward_velocity_jvp_of_body(context, body);
         }
+    }
+
+    template <class Context>
+    ARTICULUS_HD void forward_acceleration_jvp_of_body(Context& context, int body)
+    {
+        const int parent = context.parent(body);
+        const auto parent_tangent_acceleration = parent >= 0
+            ? context.tangent_acceleration(parent)
+            : SpatialMotion<typename Context::value_type> { };
+        const auto generator = context.joint_motion_tangent(body);
+        const auto base
+            = context.acceleration(body) - context.joint_acceleration(body) - context.c(body);
+        const auto& joint_velocity = context.joint_velocity(body);
+        const auto joint_velocity_tangent = context.joint_velocity_tangent(body);
+        const auto& dv = context.tangent_velocity(body);
+        context.tangent_acceleration(body)
+            = context.xup(body).apply_motion(parent_tangent_acceleration)
+            - cross_motion(generator, base) + context.joint_acceleration_tangent(body)
+            + cross_motion(dv, joint_velocity)
+            + cross_motion(context.velocity(body), joint_velocity_tangent);
     }
 
     template <class Context> ARTICULUS_HD void forward_accelerations_jvp(Context& context)
     {
         for (int body = 0; body < context.body_count(); ++body) {
-            const int parent = context.parent(body);
-            const auto parent_tangent_acceleration = parent >= 0
-                ? context.tangent_acceleration(parent)
-                : SpatialMotion<typename Context::value_type> { };
-            const auto generator = context.joint_motion_tangent(body);
-            const auto base
-                = context.acceleration(body) - context.joint_acceleration(body) - context.c(body);
-            const auto& joint_velocity = context.joint_velocity(body);
-            const auto joint_velocity_tangent = context.joint_velocity_tangent(body);
-            const auto& dv = context.tangent_velocity(body);
-            context.tangent_acceleration(body)
-                = context.xup(body).apply_motion(parent_tangent_acceleration)
-                - cross_motion(generator, base) + context.joint_acceleration_tangent(body)
-                + cross_motion(dv, joint_velocity)
-                + cross_motion(context.velocity(body), joint_velocity_tangent);
+            forward_acceleration_jvp_of_body(context, body);
         }
     }
 

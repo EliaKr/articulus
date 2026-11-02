@@ -780,6 +780,97 @@ namespace articulus_py
                 "acceleration_bar"_a = none, "v"_a = none, "a"_a = none, nb::kw_only(),
                 "release_gil"_a = true);
             sub.def(
+                "_frame_jacobian_robot_major",
+                [](B& b, const In2<T>& q, int frame, const std::optional<In2<T>>& dq, bool jacobian,
+                    bool release_gil) {
+                    RobotMajorOut<T> J(b, b.nv() * 6), dJ(b, b.nv() * 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::frame_jacobian_jvp(b.model(), b.workspace, q.data(),
+                            dq ? dq->data() : nullptr, frame, jacobian ? J.data() : nullptr,
+                            dq ? dJ.data() : nullptr);
+                    });
+                    return nb::make_tuple(
+                        jacobian ? J.object : nb::none(), dq ? dJ.object : nb::none());
+                },
+                "workspace"_a, "q"_a, "frame"_a, "dq"_a = none, nb::kw_only(), "jacobian"_a = true,
+                "release_gil"_a = true);
+            sub.def(
+                "_frame_jacobian_vjp_robot_major",
+                [](B& b, const In2<T>& q, int frame, const In2<T>& jacobian_bar, bool release_gil) {
+                    RobotMajorOut<T> q_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::frame_jacobian_vjp(b.model(), b.workspace, q.data(),
+                            frame, jacobian_bar.data(), q_bar.data());
+                    });
+                    return q_bar.object;
+                },
+                "workspace"_a, "q"_a, "frame"_a, "jacobian_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "_body_jacobian_robot_major",
+                [](B& b, const In2<T>& q, int body, const std::optional<In2<T>>& dq, bool jacobian,
+                    bool release_gil) {
+                    RobotMajorOut<T> J(b, b.nv() * 6), dJ(b, b.nv() * 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::body_jacobian_jvp(b.model(), b.workspace, q.data(),
+                            dq ? dq->data() : nullptr, body, jacobian ? J.data() : nullptr,
+                            dq ? dJ.data() : nullptr);
+                    });
+                    return nb::make_tuple(
+                        jacobian ? J.object : nb::none(), dq ? dJ.object : nb::none());
+                },
+                "workspace"_a, "q"_a, "body"_a, "dq"_a = none, nb::kw_only(), "jacobian"_a = true,
+                "release_gil"_a = true);
+            sub.def(
+                "_body_jacobian_vjp_robot_major",
+                [](B& b, const In2<T>& q, int body, const In2<T>& jacobian_bar, bool release_gil) {
+                    RobotMajorOut<T> q_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::body_jacobian_vjp(b.model(), b.workspace, q.data(), body,
+                            jacobian_bar.data(), q_bar.data());
+                    });
+                    return q_bar.object;
+                },
+                "workspace"_a, "q"_a, "body"_a, "jacobian_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "_center_of_mass_jacobian_robot_major",
+                [](B& b, const In2<T>& q, const std::optional<In2<T>>& dq, bool jacobian,
+                    bool release_gil) {
+                    RobotMajorOut<T> J(b, b.nv() * 3), dJ(b, b.nv() * 3);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::center_of_mass_jacobian_jvp(b.model(), b.workspace,
+                            q.data(), dq ? dq->data() : nullptr, jacobian ? J.data() : nullptr,
+                            dq ? dJ.data() : nullptr);
+                    });
+                    return nb::make_tuple(
+                        jacobian ? J.object : nb::none(), dq ? dJ.object : nb::none());
+                },
+                "workspace"_a, "q"_a, "dq"_a = none, nb::kw_only(), "jacobian"_a = true,
+                "release_gil"_a = true);
+            sub.def(
+                "_center_of_mass_jacobian_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& jacobian_bar, bool release_gil) {
+                    RobotMajorOut<T> q_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::center_of_mass_jacobian_vjp(
+                            b.model(), b.workspace, q.data(), jacobian_bar.data(), q_bar.data());
+                    });
+                    return q_bar.object;
+                },
+                "workspace"_a, "q"_a, "jacobian_bar"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_center_of_mass_robot_major",
+                [](B& b, const In2<T>& q, const std::optional<In2<T>>& dq, bool release_gil) {
+                    RobotMajorOut<T> com(b, 3), tangent(b, 3);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::center_of_mass(b.model(), b.workspace, q.data(),
+                            dq ? dq->data() : nullptr, com.data(), dq ? tangent.data() : nullptr);
+                    });
+                    return nb::make_tuple(com.object, dq ? tangent.object : nb::none());
+                },
+                "workspace"_a, "q"_a, "dq"_a = none, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
                 "_center_of_mass_vjp_robot_major",
                 [](B& b, const In2<T>& q, const In2<T>& com_bar, bool release_gil) {
                     RobotMajorOut<T> q_bar(b, b.nv());

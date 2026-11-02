@@ -1,7 +1,7 @@
 """articulus.torch -- differentiable SE(3) poses for PyTorch.
 
-The `SE3`/`SO3`/`SE2` manifold types are CPU-only, built on `articulus.manifold`'s batched
-primal operations and their analytic, matrix-free JVPs/VJPs (see
+The `SE3`/`SO3`/`SE2` manifold types run on CPU and CUDA tensors, built on `articulus.manifold`'s
+and `articulus.cuda`'s batched primal operations and their analytic, matrix-free JVPs/VJPs (see
 `include/articulus/manifold/se3.hpp` and the "Derivation of the SE(3) exponential and its
 Jacobians" and "Differentiating geometric operations" sections of `docs/articulus_math.pdf`). `aba`/`rnea`/`mass_matvec`/`inverse_mass_matvec` are not: each also has a CUDA path
 (see their own paragraph below and `docs/python.md`'s "Differentiable dynamics (PyTorch)").
@@ -87,6 +87,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from . import ReferenceFrame
 from . import batch as _batch
 from . import cuda as _cuda
 from . import manifold as _manifold
@@ -99,7 +100,7 @@ __all__ = [
     "Configuration", "aba", "rnea", "mass_matvec", "inverse_mass_matvec",
     "make_workspace", "upload_inertias", "upload_gravity", "upload_armature", "upload_damping",
     "upload_friction", "frame_pose", "frame_placement", "frame_velocity", "frame_acceleration",
-    "frame_kinematics", "center_of_mass",
+    "frame_kinematics", "frame_jacobian", "body_jacobian", "center_of_mass", "center_of_mass_jacobian",
 ]
 
 
@@ -126,8 +127,8 @@ def _check_tensor(torch, tensor: Any, name: str, last_dim: int) -> None:
     if not isinstance(tensor, torch.Tensor):
         raise TypeError(f"{name} must be a torch.Tensor; got {type(tensor).__name__}")
     if tensor.device.type != "cpu":
-        raise ValueError(f"{name} must be a CPU tensor here (the SE3/SO3/SE2 manifold ops are "
-                         f"CPU-only; for aba/rnea/mass_matvec/inverse_mass_matvec, either pass "
+        raise ValueError(f"{name} must be a CPU tensor here (the other arguments of this call are "
+                         f"on the CPU; for aba/rnea/mass_matvec/inverse_mass_matvec, either pass "
                          f"CUDA tensors for every argument to use the CUDA path, or CPU tensors "
                          f"for all of them)")
     _native_dtype(torch, tensor.dtype)
@@ -188,6 +189,11 @@ def _flatten(tensor) -> tuple[np.ndarray, tuple[int, ...]]:
 def _unflatten(torch, array: np.ndarray, batch_shape: tuple[int, ...], dtype) -> "_torch_module.Tensor":
     last_dim = array.shape[-1]
     return torch.from_numpy(np.ascontiguousarray(array)).to(dtype=dtype).reshape(*batch_shape, last_dim)
+
+
+def _check_manifold_value(torch, tensor: Any, name: str, last_dim: int) -> None:
+    check = _check_cuda_manifold_tensor if getattr(tensor, "is_cuda", False) else _check_tensor
+    check(torch, tensor, name, last_dim)
 
 
 class _ExpImpl:
@@ -852,6 +858,179 @@ def _get_function(torch, impl):
     return cls
 
 
+# Forward mode for the manifold operations: `torch.autograd.forward_ad` calls these closed-form JVPs.
+def _attach_manifold_jvps():
+    def native_dtype_of(ctx):
+        return np.float32 if ctx.dtype == _require_torch().float32 else np.float64
+
+    def decoder(jvp_name, input_attr, dims, tangent_dims):
+        def hook(ctx, dz):
+            torch = _require_torch()
+            result = getattr(_manifold, jvp_name)(getattr(ctx, input_attr), _flatten(dz)[0])
+            return None, _unflatten(torch, result, ctx.batch_shape, ctx.dtype)
+        return staticmethod(hook)
+
+    def cuda_decoder(jvp_name, input_attr, dims):
+        def hook(ctx, dz):
+            result = getattr(_cuda, jvp_name)(getattr(ctx, input_attr), dz.contiguous().reshape(-1, dims),
+                                              stream=ctx.stream)
+            tangent_dims = result.shape[-1]
+            return None, result.reshape(*ctx.batch_shape, tangent_dims)
+        return staticmethod(hook)
+
+    def zeros(dims, ctx, tangent):
+        if tangent is not None:
+            return _flatten(tangent)[0]
+        return np.zeros((int(np.prod(ctx.batch_shape)), dims), dtype=native_dtype_of(ctx))
+
+    def compose(name, dims):
+        def hook(ctx, _av, dac, _bv, dbc):
+            torch = _require_torch()
+            result = getattr(_manifold, f"{name}_compose_jvp")(ctx.bv_native, zeros(dims, ctx, dac),
+                                                               zeros(dims, ctx, dbc))
+            return None, _unflatten(torch, result, ctx.batch_shape, ctx.dtype)
+        return staticmethod(hook)
+
+    def inverse(name, dims):
+        def hook(ctx, _value, dc):
+            torch = _require_torch()
+            result = getattr(_manifold, f"{name}_inverse_jvp")(ctx.value_native, zeros(dims, ctx, dc))
+            return None, _unflatten(torch, result, ctx.batch_shape, ctx.dtype)
+        return staticmethod(hook)
+
+    def act(name, dims, point_dims):
+        def hook(ctx, _value, dc, dp):
+            torch = _require_torch()
+            result = getattr(_manifold, f"{name}_act_jvp")(ctx.value_native, ctx.point_native,
+                                                           zeros(dims, ctx, dc), zeros(point_dims, ctx, dp))
+            return _unflatten(torch, result, ctx.batch_shape, ctx.dtype)
+        return staticmethod(hook)
+
+    def log(native, dims):
+        def hook(ctx, _pv, dpc, _qv, dqc):
+            torch = _require_torch()
+            result = getattr(_manifold, f"{native}_jvp")(ctx.pv_native, ctx.qv_native, zeros(dims, ctx, dpc),
+                                                         zeros(dims, ctx, dqc))
+            return _unflatten(torch, result, ctx.batch_shape, ctx.dtype)
+        return staticmethod(hook)
+
+    for prefix, name, dims, point_dims, log_impl, log_native, z_dims in (
+            ("", "se3", 6, 3, _Log6Impl, "se3_log6", 9),
+            ("SO3", "so3", 3, 3, _SO3Log3Impl, "so3_log3", 6),
+            ("SE2", "se2", 3, 2, _SE2LogImpl, "se2_log", 4)):
+        table = globals()
+        table[f"_{prefix}ExpImpl"].jvp = decoder(f"{name}_exp_jvp", "xi_native", dims, dims)
+        table[f"_{prefix}GramSchmidtImpl"].jvp = decoder(f"{name}_gram_schmidt_jvp", "z_native", z_dims, dims)
+        table[f"_Cuda{prefix}ExpImpl"].jvp = cuda_decoder(f"{name}_exp_jvp_cuda", "xi_flat", dims)
+        table[f"_Cuda{prefix}GramSchmidtImpl"].jvp = cuda_decoder(f"{name}_gram_schmidt_jvp_cuda", "z_flat", z_dims)
+        table[f"_{prefix}ComposeImpl"].jvp = compose(name, dims)
+        table[f"_{prefix}InverseImpl"].jvp = inverse(name, dims)
+        table[f"_{prefix}ActImpl"].jvp = act(name, dims, point_dims)
+        log_impl.jvp = log(log_native, dims)
+
+
+_attach_manifold_jvps()
+
+# The CUDA manifold operations, one class per (group, operation) with no host round trip.
+_MANIFOLD_DIMS = {"se3": (7, 6, 3, "log6"), "so3": (4, 3, 3, "log3"), "se2": (3, 3, 2, "log")}
+_CUDA_MANIFOLD_IMPLS: dict[tuple[str, str], Any] = {}
+
+
+def _cuda_or(cpu_impl, group: str, operation: str, value):
+    """`cpu_impl`, or the CUDA implementation of the operation when `value` is a CUDA tensor."""
+    if not getattr(value, "is_cuda", False):
+        return cpu_impl
+    key = (group, operation)
+    if key not in _CUDA_MANIFOLD_IMPLS:
+        _CUDA_MANIFOLD_IMPLS[key] = _make_cuda_manifold_impl(group, operation)
+    return _CUDA_MANIFOLD_IMPLS[key]
+
+
+def _make_cuda_manifold_impl(group: str, operation: str):
+    V, D, P, log_name = _MANIFOLD_DIMS[group]
+    native = log_name if operation == "log" else operation
+    primal = getattr(_cuda, f"{group}_{native}_cuda")
+    jvp_native = getattr(_cuda, f"{group}_{native}_jvp_cuda", None)
+    vjp_native = getattr(_cuda, f"{group}_{native}_vjp_cuda", None)
+
+    def flat(tensor, dims):
+        return tensor.contiguous().reshape(-1, dims)
+
+    def begin(ctx, tensor):
+        torch = _require_torch()
+        ctx.batch_shape = tuple(tensor.shape[:-1])
+        ctx.stream = _current_stream_handle(torch, tensor.device.index)
+
+    def zeros_or(tangent, like, dims):
+        return flat(tangent, dims) if tangent is not None else like.new_zeros(like.shape[0], dims)
+
+    def unflat(ctx, tensor):
+        return tensor.reshape(*ctx.batch_shape, tensor.shape[-1])
+
+    class Impl:
+        pass
+
+    if operation == "compose":
+        def forward(ctx, av, ac, bv, bc):
+            begin(ctx, av)
+            ctx.b_flat = flat(bv, V)
+            value = unflat(ctx, primal(flat(av, V), ctx.b_flat, stream=ctx.stream))
+            ctx.mark_non_differentiable(value)
+            return value, _require_torch().empty_like(ac)
+
+        def backward(ctx, _grad_value, grad_carrier):
+            da, db = vjp_native(ctx.b_flat, flat(grad_carrier, D), stream=ctx.stream)
+            return None, unflat(ctx, da), None, unflat(ctx, db)
+
+        def jvp(ctx, _av, dac, _bv, dbc):
+            return None, unflat(ctx, jvp_native(ctx.b_flat, zeros_or(dac, ctx.b_flat, D),
+                                                zeros_or(dbc, ctx.b_flat, D), stream=ctx.stream))
+    elif operation == "inverse":
+        def forward(ctx, value_in, carrier):
+            begin(ctx, value_in)
+            ctx.value_flat = flat(value_in, V)
+            value = unflat(ctx, primal(ctx.value_flat, stream=ctx.stream))
+            ctx.mark_non_differentiable(value)
+            return value, _require_torch().empty_like(carrier)
+
+        def backward(ctx, _grad_value, grad_carrier):
+            return None, unflat(ctx, vjp_native(ctx.value_flat, flat(grad_carrier, D), stream=ctx.stream))
+
+        def jvp(ctx, _value, dc):
+            return None, unflat(ctx, jvp_native(ctx.value_flat, zeros_or(dc, ctx.value_flat, D),
+                                                stream=ctx.stream))
+    elif operation == "act":
+        def forward(ctx, value_in, carrier, point):
+            begin(ctx, value_in)
+            ctx.value_flat, ctx.point_flat = flat(value_in, V), flat(point, P)
+            return unflat(ctx, primal(ctx.value_flat, ctx.point_flat, stream=ctx.stream))
+
+        def backward(ctx, grad_out):
+            tau_bar, point_bar = vjp_native(ctx.value_flat, ctx.point_flat, flat(grad_out, P),
+                                            stream=ctx.stream)
+            return None, unflat(ctx, tau_bar), unflat(ctx, point_bar)
+
+        def jvp(ctx, _value, dc, dp):
+            return unflat(ctx, jvp_native(ctx.value_flat, ctx.point_flat, zeros_or(dc, ctx.value_flat, D),
+                                          zeros_or(dp, ctx.value_flat, P), stream=ctx.stream))
+    else:
+        def forward(ctx, pv, pc, qv, qc):
+            begin(ctx, pv)
+            ctx.p_flat, ctx.q_flat = flat(pv, V), flat(qv, V)
+            return unflat(ctx, primal(ctx.p_flat, ctx.q_flat, stream=ctx.stream))
+
+        def backward(ctx, grad_r):
+            dp, dq = vjp_native(ctx.p_flat, ctx.q_flat, flat(grad_r, D), stream=ctx.stream)
+            return None, unflat(ctx, dp), None, unflat(ctx, dq)
+
+        def jvp(ctx, _pv, dpc, _qv, dqc):
+            return unflat(ctx, jvp_native(ctx.p_flat, ctx.q_flat, zeros_or(dpc, ctx.p_flat, D),
+                                          zeros_or(dqc, ctx.p_flat, D), stream=ctx.stream))
+    Impl.forward, Impl.backward, Impl.jvp = staticmethod(forward), staticmethod(backward), staticmethod(jvp)
+    Impl.__name__ = f"_Cuda_{group}_{operation}_Impl"
+    return Impl
+
+
 @dataclass(frozen=True, slots=True)
 class SE3:
     """A differentiable SE(3) pose: a `(..., 7)` quaternion-translation value plus a `(..., 6)`
@@ -883,12 +1062,12 @@ class SE3:
         """A constant pose: no gradient flows through it (its carrier is an all-zero, non-leaf
         tensor, not connected to anything upstream)."""
         torch = _require_torch()
-        _check_tensor(torch, value, "value", 7)
-        return SE3(value, torch.zeros(*value.shape[:-1], 6, dtype=value.dtype))
+        _check_manifold_value(torch, value, "value", 7)
+        return SE3(value, torch.zeros(*value.shape[:-1], 6, dtype=value.dtype, device=value.device))
 
     def compose(self, other: "SE3") -> "SE3":
         torch = _require_torch()
-        value, carrier = _get_function(torch, _ComposeImpl).apply(
+        value, carrier = _get_function(torch, _cuda_or(_ComposeImpl, "se3", "compose", self.value)).apply(
             self.value, self.carrier, other.value, other.carrier)
         return SE3(value, carrier)
 
@@ -896,12 +1075,12 @@ class SE3:
 
     def inverse(self) -> "SE3":
         torch = _require_torch()
-        value, carrier = _get_function(torch, _InverseImpl).apply(self.value, self.carrier)
+        value, carrier = _get_function(torch, _cuda_or(_InverseImpl, "se3", "inverse", self.value)).apply(self.value, self.carrier)
         return SE3(value, carrier)
 
     def act(self, point):
         torch = _require_torch()
-        return _get_function(torch, _ActImpl).apply(self.value, self.carrier, point)
+        return _get_function(torch, _cuda_or(_ActImpl, "se3", "act", self.value)).apply(self.value, self.carrier, point)
 
 
 def log6(p: SE3, other: "SE3 | None" = None):
@@ -912,7 +1091,7 @@ def log6(p: SE3, other: "SE3 | None" = None):
         identity_value = torch.zeros_like(p.value)
         identity_value[..., 0] = 1.0
         other = SE3.from_value(identity_value)
-    return _get_function(torch, _Log6Impl).apply(p.value, p.carrier, other.value, other.carrier)
+    return _get_function(torch, _cuda_or(_Log6Impl, "se3", "log", p.value)).apply(p.value, p.carrier, other.value, other.carrier)
 
 
 @dataclass(frozen=True, slots=True)
@@ -947,12 +1126,12 @@ class SO3:
     def from_value(value) -> "SO3":
         """A constant rotation: no gradient flows through it."""
         torch = _require_torch()
-        _check_tensor(torch, value, "value", 4)
-        return SO3(value, torch.zeros(*value.shape[:-1], 3, dtype=value.dtype))
+        _check_manifold_value(torch, value, "value", 4)
+        return SO3(value, torch.zeros(*value.shape[:-1], 3, dtype=value.dtype, device=value.device))
 
     def compose(self, other: "SO3") -> "SO3":
         torch = _require_torch()
-        value, carrier = _get_function(torch, _SO3ComposeImpl).apply(
+        value, carrier = _get_function(torch, _cuda_or(_SO3ComposeImpl, "so3", "compose", self.value)).apply(
             self.value, self.carrier, other.value, other.carrier)
         return SO3(value, carrier)
 
@@ -960,12 +1139,12 @@ class SO3:
 
     def inverse(self) -> "SO3":
         torch = _require_torch()
-        value, carrier = _get_function(torch, _SO3InverseImpl).apply(self.value, self.carrier)
+        value, carrier = _get_function(torch, _cuda_or(_SO3InverseImpl, "so3", "inverse", self.value)).apply(self.value, self.carrier)
         return SO3(value, carrier)
 
     def act(self, point):
         torch = _require_torch()
-        return _get_function(torch, _SO3ActImpl).apply(self.value, self.carrier, point)
+        return _get_function(torch, _cuda_or(_SO3ActImpl, "so3", "act", self.value)).apply(self.value, self.carrier, point)
 
 
 def log3(p: SO3, other: "SO3 | None" = None):
@@ -976,7 +1155,7 @@ def log3(p: SO3, other: "SO3 | None" = None):
         identity_value = torch.zeros_like(p.value)
         identity_value[..., 0] = 1.0
         other = SO3.from_value(identity_value)
-    return _get_function(torch, _SO3Log3Impl).apply(p.value, p.carrier, other.value, other.carrier)
+    return _get_function(torch, _cuda_or(_SO3Log3Impl, "so3", "log", p.value)).apply(p.value, p.carrier, other.value, other.carrier)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1010,12 +1189,12 @@ class SE2:
     def from_value(value) -> "SE2":
         """A constant pose: no gradient flows through it."""
         torch = _require_torch()
-        _check_tensor(torch, value, "value", 3)
+        _check_manifold_value(torch, value, "value", 3)
         return SE2(value, torch.zeros_like(value))
 
     def compose(self, other: "SE2") -> "SE2":
         torch = _require_torch()
-        value, carrier = _get_function(torch, _SE2ComposeImpl).apply(
+        value, carrier = _get_function(torch, _cuda_or(_SE2ComposeImpl, "se2", "compose", self.value)).apply(
             self.value, self.carrier, other.value, other.carrier)
         return SE2(value, carrier)
 
@@ -1023,12 +1202,12 @@ class SE2:
 
     def inverse(self) -> "SE2":
         torch = _require_torch()
-        value, carrier = _get_function(torch, _SE2InverseImpl).apply(self.value, self.carrier)
+        value, carrier = _get_function(torch, _cuda_or(_SE2InverseImpl, "se2", "inverse", self.value)).apply(self.value, self.carrier)
         return SE2(value, carrier)
 
     def act(self, point):
         torch = _require_torch()
-        return _get_function(torch, _SE2ActImpl).apply(self.value, self.carrier, point)
+        return _get_function(torch, _cuda_or(_SE2ActImpl, "se2", "act", self.value)).apply(self.value, self.carrier, point)
 
 
 def se2_log(p: SE2, other: "SE2 | None" = None):
@@ -1037,7 +1216,7 @@ def se2_log(p: SE2, other: "SE2 | None" = None):
     torch = _require_torch()
     if other is None:
         other = SE2.from_value(torch.zeros_like(p.value))
-    return _get_function(torch, _SE2LogImpl).apply(p.value, p.carrier, other.value, other.carrier)
+    return _get_function(torch, _cuda_or(_SE2LogImpl, "se2", "log", p.value)).apply(p.value, p.carrier, other.value, other.carrier)
 
 
 # ============================================================================================
@@ -1439,8 +1618,7 @@ class _AbaImpl:
 
 @_tracks_parameters
 class _CudaAbaImpl:
-    """The CUDA counterpart of _AbaImpl: q/v/tau are plain CUDA (batch, nv) tensors (no
-    Configuration -- the manifold ops have no CUDA implementation). Nothing here keeps the
+    """The CUDA counterpart of _AbaImpl: q/v/tau are plain CUDA (batch, nv) tensors. Nothing here keeps the
     cached cu.Batch's own device buffers alive across forward/backward by relying on them still
     holding forward's values: q/v/tau are saved and re-uploaded in backward, because the cached
     batch is shared scratch another forward() call may have overwritten by the time backward()
@@ -1476,8 +1654,8 @@ class _CudaAbaImpl:
 @_tracks_parameters
 class _CudaConfigurationAbaImpl:
     """The Configuration-on-CUDA counterpart of _AbaImpl/_CudaAbaImpl: q_value/q_carrier are the
-    Configuration's own assembled blocks -- CPU if any block was built from CPU-only manifold
-    math (SE3.exp etc. given a CPU xi), but already CUDA if every block happened to be CUDA (SE3
+    Configuration's own assembled blocks -- CPU if any block was built on the CPU
+    (SE3.exp etc. given a CPU xi), but already CUDA if every block happened to be CUDA (SE3
     .exp given a CUDA xi, or a plain CUDA tensor for a trivial joint) -- `torch.cat` of CUDA
     tensors stays CUDA, so `Configuration.assemble()` needs no special-casing for this; v/tau are
     CUDA either way. At most one copy each way across the CPU/GPU boundary per call, never two:
@@ -1777,11 +1955,13 @@ def _frame_call(model, q, v, a, frames, outputs, threads, threads_per_block, wor
     return result
 
 
-def _to_world_aligned(torch, rotation, motion):
-    """(..., 6) local motion, angular first, with its parts in world axes: differentiable, since
-    both the rotation and the motion are."""
+def _in_reference(torch, reference, rotation, translation, motion):
+    """(..., 6) local motion, angular first, expressed in `reference`: differentiable, since the
+    placement and the motion are."""
     angular = (rotation @ motion[..., :3, None])[..., 0]
     linear = (rotation @ motion[..., 3:, None])[..., 0]
+    if reference == ReferenceFrame.WORLD:
+        linear = linear + torch.cross(translation, angular, dim=-1)
     return torch.cat([angular, linear], dim=-1)
 
 
@@ -1789,8 +1969,7 @@ def frame_pose(model: Any, q: Any, frames: Any, *, threads: int = 0, threads_per
                workspace: Any = None) -> SE3:
     """World pose of one frame index, `(batch, ...)`, or of a list of them, `(batch, frames, ...)`,
     as a differentiable `SE3`. `q` is as for `aba`. Ask for several frames in one call: they share
-    one pass over the tree. See `frame_placement` for plain tensors, which also work on CUDA for
-    losses that the CPU-only `SE3` algebra cannot compute there."""
+    one pass over their ancestors. See `frame_placement` for plain tensors."""
     value, carrier = _frame_call(model, q, None, None, frames, ("se3",), threads, threads_per_block,
                                  workspace)
     return SE3(value, carrier)
@@ -1804,38 +1983,33 @@ def frame_placement(model: Any, q: Any, frames: Any, *, threads: int = 0,
                        workspace)
 
 
-def _reference_name(reference: str) -> str:
-    if reference not in ("local", "local_world_aligned"):
-        raise ValueError(
-            f"reference must be 'local' or 'local_world_aligned'; got {reference!r}")
-    return reference
-
-
-def frame_velocity(model: Any, q: Any, v: Any, frames: Any, *, reference: str = "local",
-                   threads: int = 0, threads_per_block: int = 0, workspace: Any = None):
-    """Spatial velocity of frames, `(batch, [frames,] 6)`, angular first, in the frame's own axes
-    (`reference="local"`) or in world axes at the frame's origin (`"local_world_aligned"`)."""
+def _frame_motion(model, q, v, a, frames, name, reference, threads, threads_per_block, workspace):
     torch = _require_torch()
-    if _reference_name(reference) == "local":
-        return _frame_call(model, q, v, None, frames, ("velocity",), threads, threads_per_block,
-                           workspace)[0]
-    rotation, _, velocity = _frame_call(model, q, v, None, frames, ("placement", "velocity"),
-                                        threads, threads_per_block, workspace)
-    return _to_world_aligned(torch, rotation, velocity)
+    if reference == ReferenceFrame.LOCAL:
+        return _frame_call(model, q, v, a, frames, (name,), threads, threads_per_block, workspace)[0]
+    rotation, translation, motion = _frame_call(model, q, v, a, frames, ("placement", name), threads,
+                                                threads_per_block, workspace)
+    return _in_reference(torch, reference, rotation, translation, motion)
 
 
-def frame_acceleration(model: Any, q: Any, v: Any, a: Any, frames: Any, *, reference: str = "local",
-                       threads: int = 0, threads_per_block: int = 0, workspace: Any = None):
+def frame_velocity(model: Any, q: Any, v: Any, frames: Any, *,
+                   reference: ReferenceFrame = ReferenceFrame.LOCAL, threads: int = 0,
+                   threads_per_block: int = 0, workspace: Any = None):
+    """Spatial velocity of frames, `(batch, [frames,] 6)`, angular first. `reference` is an
+    `articulus.ReferenceFrame`: `LOCAL`, the frame's own axes; `LOCAL_WORLD_ALIGNED`, world axes at
+    the frame's origin; `WORLD`, world axes at the world's origin."""
+    return _frame_motion(model, q, v, None, frames, "velocity", reference, threads,
+                         threads_per_block, workspace)
+
+
+def frame_acceleration(model: Any, q: Any, v: Any, a: Any, frames: Any, *,
+                       reference: ReferenceFrame = ReferenceFrame.LOCAL, threads: int = 0,
+                       threads_per_block: int = 0, workspace: Any = None):
     """Spatial acceleration of frames, `(batch, [frames,] 6)`, angular first and without gravity;
     `reference` as for `frame_velocity`. The linear part is the spatial one: the classical
     acceleration of the frame's origin adds `angular velocity x linear velocity`."""
-    torch = _require_torch()
-    if _reference_name(reference) == "local":
-        return _frame_call(model, q, v, a, frames, ("acceleration",), threads, threads_per_block,
-                           workspace)[0]
-    rotation, _, acceleration = _frame_call(model, q, v, a, frames, ("placement", "acceleration"),
-                                            threads, threads_per_block, workspace)
-    return _to_world_aligned(torch, rotation, acceleration)
+    return _frame_motion(model, q, v, a, frames, "acceleration", reference, threads,
+                         threads_per_block, workspace)
 
 
 def frame_kinematics(model: Any, q: Any, v: Any, a: Any, frames: Any, *, threads: int = 0,
@@ -1849,6 +2023,206 @@ def frame_kinematics(model: Any, q: Any, v: Any, a: Any, frames: Any, *, threads
 
 
 @_tracks_parameters
+class _FrameJacobianImpl:
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, model, threads, frame):
+        torch = _require_torch()
+        batch = q_value.shape[0]
+        ctx.workspace = _workspace(model, batch, threads)
+        ctx.dtype, ctx.frame, ctx.nv, ctx.batch = q_value.dtype, frame, model.nv, batch
+        ctx.save_for_backward(q_value)
+        ctx.save_for_forward(q_value)
+        jacobian, _ = _batch._frame_jacobian_robot_major(ctx.workspace, _host_array(q_value), frame)
+        return torch.from_numpy(jacobian).to(dtype=ctx.dtype).reshape(batch, model.nv, 6).transpose(1, 2)
+
+    @staticmethod
+    def backward(ctx, grad):
+        torch = _require_torch()
+        q_value, = ctx.saved_tensors
+        q_bar = _batch._frame_jacobian_vjp_robot_major(
+            ctx.workspace, _host_array(q_value), ctx.frame,
+            np.ascontiguousarray(grad.detach().transpose(1, 2).reshape(ctx.batch, ctx.nv * 6).numpy()))
+        return None, _gradient(torch, ctx, 1, q_bar), None, None, None
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, _model, _threads, _frame):
+        torch = _require_torch()
+        q_value, = ctx.saved_tensors
+        _, tangent = _batch._frame_jacobian_robot_major(
+            ctx.workspace, _host_array(q_value), ctx.frame, _host_array(dq), jacobian=False)
+        return torch.from_numpy(tangent).to(dtype=ctx.dtype).reshape(ctx.batch, ctx.nv, 6).transpose(1, 2)
+
+
+@_tracks_parameters
+class _CudaFrameJacobianImpl:
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, model, threads_per_block, device_index, frame):
+        torch = _require_torch()
+        batch = q_value.shape[0]
+        ctx.device_index, ctx.frame, ctx.nv, ctx.batch = device_index, frame, model.nv, batch
+        ctx.q_value_was_cuda = q_value.is_cuda
+        ctx.device_model, ctx.cuda_batch = _cuda_workspace(model, batch, threads_per_block, device_index)
+        ctx.q_cuda = q_value.detach().contiguous().to(device=torch.device("cuda", device_index),
+                                                      non_blocking=True)
+        stream = _current_stream_handle(torch, device_index)
+        ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
+        jacobian, _ = _cuda.frame_jacobian_cuda(ctx.cuda_batch, frame, stream=stream)
+        return jacobian.reshape(batch, model.nv, 6).transpose(1, 2)
+
+    @staticmethod
+    def backward(ctx, grad):
+        torch = _require_torch()
+        stream = _current_stream_handle(torch, ctx.device_index)
+        ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
+        q_bar = _cuda.frame_jacobian_vjp_cuda(
+            ctx.cuda_batch, ctx.frame, grad.transpose(1, 2).reshape(ctx.batch, ctx.nv * 6).contiguous(),
+            stream=stream)
+        return None, q_bar if ctx.q_value_was_cuda else q_bar.cpu(), None, None, None, None
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, _model, _threads_per_block, _device_index, _frame):
+        torch = _require_torch()
+        stream = _current_stream_handle(torch, ctx.device_index)
+        ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
+        ctx.cuda_batch.upload_tangents_cuda(dq=dq.contiguous().to(device=ctx.q_cuda.device), stream=stream)
+        _, tangent = _cuda.frame_jacobian_cuda(ctx.cuda_batch, ctx.frame, jacobian=False, tangent=True,
+                                               stream=stream)
+        return tangent.reshape(ctx.batch, ctx.nv, 6).transpose(1, 2)
+
+
+def frame_jacobian(model: Any, q: Any, frame: int, *, reference: ReferenceFrame = ReferenceFrame.LOCAL,
+                   threads: int = 0, threads_per_block: int = 0, workspace: Any = None):
+    """A frame's Jacobian, `(batch, 6, nv)`, angular first, itself differentiable in `q`, with
+    closed-form JVPs and VJPs and no second-order tensor. `reference` as for `frame_velocity`."""
+    torch = _require_torch()
+    frame = int(frame)
+    if frame < 0 or frame >= model.num_frames:
+        raise IndexError(f"frame index out of range for a model with {model.num_frames} frames")
+    if workspace is not None:
+        threads = threads_per_block = workspace
+    device_index = _use_cuda_dynamics(model, q)
+    if isinstance(q, Configuration):
+        q_value, q_carrier = _assemble_configuration(model, q)
+        if q_value.is_cuda:
+            device_index = q_value.device.index
+    else:
+        q_value, q_carrier = q, q
+    if device_index is None:
+        if not isinstance(q, Configuration):
+            q_value, q_carrier = _resolve_q(model, q)
+        jacobian = _get_function(torch, _FrameJacobianImpl).apply(q_value, q_carrier, model, threads, frame)
+    else:
+        if not isinstance(q, Configuration):
+            _check_cuda_tensor(torch, q, "q", model.nv)
+        jacobian = _get_function(torch, _CudaFrameJacobianImpl).apply(
+            q_value, q_carrier, model, threads_per_block, device_index, frame)
+    if reference == ReferenceFrame.LOCAL:
+        return jacobian
+    rotation, translation = frame_placement(model, q, frame, threads=threads if workspace is None else 0,
+                                            threads_per_block=threads_per_block if workspace is None else 0,
+                                            workspace=workspace)
+    expressed = _in_reference(torch, reference, rotation[:, None], translation[:, None],
+                              jacobian.transpose(1, 2))
+    return expressed.transpose(1, 2)
+
+
+@_tracks_parameters
+class _BodyJacobianImpl:
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, model, threads, body):
+        torch = _require_torch()
+        batch = q_value.shape[0]
+        ctx.workspace = _workspace(model, batch, threads)
+        ctx.dtype, ctx.body, ctx.nv, ctx.batch = q_value.dtype, body, model.nv, batch
+        ctx.save_for_backward(q_value)
+        ctx.save_for_forward(q_value)
+        jacobian, _ = _batch._body_jacobian_robot_major(ctx.workspace, _host_array(q_value), body)
+        return torch.from_numpy(jacobian).to(dtype=ctx.dtype).reshape(batch, model.nv, 6).transpose(1, 2)
+
+    @staticmethod
+    def backward(ctx, grad):
+        torch = _require_torch()
+        q_value, = ctx.saved_tensors
+        q_bar = _batch._body_jacobian_vjp_robot_major(
+            ctx.workspace, _host_array(q_value), ctx.body,
+            np.ascontiguousarray(grad.detach().transpose(1, 2).reshape(ctx.batch, ctx.nv * 6).numpy()))
+        return None, _gradient(torch, ctx, 1, q_bar), None, None, None
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, _model, _threads, _body):
+        torch = _require_torch()
+        q_value, = ctx.saved_tensors
+        _, tangent = _batch._body_jacobian_robot_major(
+            ctx.workspace, _host_array(q_value), ctx.body, _host_array(dq), jacobian=False)
+        return torch.from_numpy(tangent).to(dtype=ctx.dtype).reshape(ctx.batch, ctx.nv, 6).transpose(1, 2)
+
+
+@_tracks_parameters
+class _CudaBodyJacobianImpl:
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, model, threads_per_block, device_index, body):
+        torch = _require_torch()
+        batch = q_value.shape[0]
+        ctx.device_index, ctx.body, ctx.nv, ctx.batch = device_index, body, model.nv, batch
+        ctx.q_value_was_cuda = q_value.is_cuda
+        ctx.device_model, ctx.cuda_batch = _cuda_workspace(model, batch, threads_per_block, device_index)
+        ctx.q_cuda = q_value.detach().contiguous().to(device=torch.device("cuda", device_index),
+                                                      non_blocking=True)
+        stream = _current_stream_handle(torch, device_index)
+        ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
+        jacobian, _ = _cuda.body_jacobian_cuda(ctx.cuda_batch, body, stream=stream)
+        return jacobian.reshape(batch, model.nv, 6).transpose(1, 2)
+
+    @staticmethod
+    def backward(ctx, grad):
+        torch = _require_torch()
+        stream = _current_stream_handle(torch, ctx.device_index)
+        ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
+        q_bar = _cuda.body_jacobian_vjp_cuda(
+            ctx.cuda_batch, ctx.body, grad.transpose(1, 2).reshape(ctx.batch, ctx.nv * 6).contiguous(),
+            stream=stream)
+        return None, q_bar if ctx.q_value_was_cuda else q_bar.cpu(), None, None, None, None
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, _model, _threads_per_block, _device_index, _body):
+        torch = _require_torch()
+        stream = _current_stream_handle(torch, ctx.device_index)
+        ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
+        ctx.cuda_batch.upload_tangents_cuda(dq=dq.contiguous().to(device=ctx.q_cuda.device), stream=stream)
+        _, tangent = _cuda.body_jacobian_cuda(ctx.cuda_batch, ctx.body, jacobian=False, tangent=True,
+                                              stream=stream)
+        return tangent.reshape(ctx.batch, ctx.nv, 6).transpose(1, 2)
+
+
+def body_jacobian(model: Any, q: Any, body: int, *, threads: int = 0, threads_per_block: int = 0,
+                  workspace: Any = None):
+    """A body's Jacobian in its own axes, `(batch, 6, nv)`, angular first, itself differentiable in
+    `q`, with closed-form JVPs and VJPs and no second-order tensor. For other references, add a
+    frame on the body and use `frame_jacobian`, which also has its differentiable placement."""
+    torch = _require_torch()
+    body = int(body)
+    if body < 0 or body >= model.num_bodies:
+        raise IndexError(f"body index out of range for a model with {model.num_bodies} bodies")
+    if workspace is not None:
+        threads = threads_per_block = workspace
+    device_index = _use_cuda_dynamics(model, q)
+    if isinstance(q, Configuration):
+        q_value, q_carrier = _assemble_configuration(model, q)
+        if q_value.is_cuda:
+            device_index = q_value.device.index
+    else:
+        q_value, q_carrier = q, q
+    if device_index is None:
+        if not isinstance(q, Configuration):
+            q_value, q_carrier = _resolve_q(model, q)
+        return _get_function(torch, _BodyJacobianImpl).apply(q_value, q_carrier, model, threads, body)
+    if not isinstance(q, Configuration):
+        _check_cuda_tensor(torch, q, "q", model.nv)
+    return _get_function(torch, _CudaBodyJacobianImpl).apply(
+        q_value, q_carrier, model, threads_per_block, device_index, body)
+
+
+@_tracks_parameters
 class _CenterOfMassImpl:
     @staticmethod
     def forward(ctx, q_value, q_carrier, model, threads):
@@ -1857,8 +2231,8 @@ class _CenterOfMassImpl:
         ctx.dtype = q_value.dtype
         ctx.save_for_backward(q_value)
         ctx.save_for_forward(q_value)
-        com = _batch.center_of_mass(ctx.workspace, np.ascontiguousarray(_host_array(q_value).T))
-        return torch.from_numpy(np.ascontiguousarray(com.T)).to(dtype=ctx.dtype)
+        com, _ = _batch._center_of_mass_robot_major(ctx.workspace, _host_array(q_value))
+        return torch.from_numpy(com).to(dtype=ctx.dtype)
 
     @staticmethod
     def backward(ctx, grad_com):
@@ -1873,9 +2247,9 @@ class _CenterOfMassImpl:
         # J_com dq is the center-of-mass velocity at v = dq.
         torch = _require_torch()
         q_value, = ctx.saved_tensors
-        _, velocity = _batch.center_of_mass(ctx.workspace, np.ascontiguousarray(_host_array(q_value).T),
-                                            np.ascontiguousarray(_host_array(dq).T))
-        return torch.from_numpy(np.ascontiguousarray(velocity.T)).to(dtype=ctx.dtype)
+        _, tangent = _batch._center_of_mass_robot_major(ctx.workspace, _host_array(q_value),
+                                                        _host_array(dq))
+        return torch.from_numpy(tangent).to(dtype=ctx.dtype)
 
 
 @_tracks_parameters
@@ -1932,6 +2306,98 @@ def center_of_mass(model: Any, q: Any, *, threads: int = 0, threads_per_block: i
     if not isinstance(q, Configuration):
         _check_cuda_tensor(torch, q, "q", model.nv)
     return _get_function(torch, _CudaCenterOfMassImpl).apply(
+        q_value, q_carrier, model, threads_per_block, device_index)
+
+
+@_tracks_parameters
+class _CenterOfMassJacobianImpl:
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, model, threads):
+        torch = _require_torch()
+        batch = q_value.shape[0]
+        ctx.workspace = _workspace(model, batch, threads)
+        ctx.dtype, ctx.nv, ctx.batch = q_value.dtype, model.nv, batch
+        ctx.save_for_backward(q_value)
+        ctx.save_for_forward(q_value)
+        jacobian, _ = _batch._center_of_mass_jacobian_robot_major(ctx.workspace, _host_array(q_value))
+        return torch.from_numpy(jacobian).to(dtype=ctx.dtype).reshape(batch, model.nv, 3).transpose(1, 2)
+
+    @staticmethod
+    def backward(ctx, grad):
+        torch = _require_torch()
+        q_value, = ctx.saved_tensors
+        q_bar = _batch._center_of_mass_jacobian_vjp_robot_major(
+            ctx.workspace, _host_array(q_value),
+            np.ascontiguousarray(grad.detach().transpose(1, 2).reshape(ctx.batch, ctx.nv * 3).numpy()))
+        return None, _gradient(torch, ctx, 1, q_bar), None, None
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, _model, _threads):
+        torch = _require_torch()
+        q_value, = ctx.saved_tensors
+        _, tangent = _batch._center_of_mass_jacobian_robot_major(
+            ctx.workspace, _host_array(q_value), _host_array(dq), jacobian=False)
+        return torch.from_numpy(tangent).to(dtype=ctx.dtype).reshape(ctx.batch, ctx.nv, 3).transpose(1, 2)
+
+
+@_tracks_parameters
+class _CudaCenterOfMassJacobianImpl:
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, model, threads_per_block, device_index):
+        torch = _require_torch()
+        batch = q_value.shape[0]
+        ctx.device_index, ctx.nv, ctx.batch = device_index, model.nv, batch
+        ctx.q_value_was_cuda = q_value.is_cuda
+        ctx.device_model, ctx.cuda_batch = _cuda_workspace(model, batch, threads_per_block, device_index)
+        ctx.q_cuda = q_value.detach().contiguous().to(device=torch.device("cuda", device_index),
+                                                      non_blocking=True)
+        stream = _current_stream_handle(torch, device_index)
+        ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
+        jacobian, _ = _cuda.center_of_mass_jacobian_cuda(ctx.cuda_batch, stream=stream)
+        return jacobian.reshape(batch, model.nv, 3).transpose(1, 2)
+
+    @staticmethod
+    def backward(ctx, grad):
+        torch = _require_torch()
+        stream = _current_stream_handle(torch, ctx.device_index)
+        ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
+        q_bar = _cuda.center_of_mass_jacobian_vjp_cuda(
+            ctx.cuda_batch, grad.transpose(1, 2).reshape(ctx.batch, ctx.nv * 3).contiguous(), stream=stream)
+        return None, q_bar if ctx.q_value_was_cuda else q_bar.cpu(), None, None, None
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, _model, _threads_per_block, _device_index):
+        torch = _require_torch()
+        stream = _current_stream_handle(torch, ctx.device_index)
+        ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
+        ctx.cuda_batch.upload_tangents_cuda(dq=dq.contiguous().to(device=ctx.q_cuda.device), stream=stream)
+        _, tangent = _cuda.center_of_mass_jacobian_cuda(ctx.cuda_batch, jacobian=False, tangent=True,
+                                                        stream=stream)
+        return tangent.reshape(ctx.batch, ctx.nv, 3).transpose(1, 2)
+
+
+def center_of_mass_jacobian(model: Any, q: Any, *, threads: int = 0, threads_per_block: int = 0,
+                            workspace: Any = None):
+    """The world center-of-mass Jacobian, `(batch, 3, nv)`, itself differentiable in `q`, with
+    closed-form JVPs and VJPs and no second-order tensor, using each robot's own masses with a
+    `workspace` that has them."""
+    torch = _require_torch()
+    if workspace is not None:
+        threads = threads_per_block = workspace
+    device_index = _use_cuda_dynamics(model, q)
+    if isinstance(q, Configuration):
+        q_value, q_carrier = _assemble_configuration(model, q)
+        if q_value.is_cuda:
+            device_index = q_value.device.index
+    else:
+        q_value, q_carrier = q, q
+    if device_index is None:
+        if not isinstance(q, Configuration):
+            q_value, q_carrier = _resolve_q(model, q)
+        return _get_function(torch, _CenterOfMassJacobianImpl).apply(q_value, q_carrier, model, threads)
+    if not isinstance(q, Configuration):
+        _check_cuda_tensor(torch, q, "q", model.nv)
+    return _get_function(torch, _CudaCenterOfMassJacobianImpl).apply(
         q_value, q_carrier, model, threads_per_block, device_index)
 
 
@@ -2071,7 +2537,7 @@ def aba(model: Any, q: Any, v: Any, tau: Any, *, threads: int = 0, threads_per_b
     for a `Configuration` (its own device cannot be inspected before assembling it -- see the
     module docstring) or `q`'s own device for a plain tensor. A `Configuration` whose blocks are
     all CUDA-built gets the same zero-copy treatment as a plain CUDA tensor; one built from
-    CPU-only manifold blocks (mixed with CUDA `v`/`tau`) uploads the assembled `q` once (forward)
+    CPU blocks (mixed with CUDA `v`/`tau`) uploads the assembled `q` once (forward)
     and downloads the resulting `q_bar` once (backward) instead -- bounded by `q`'s own size, not
     by the per-robot dynamics cost. `v`/`tau`/`a` never leave the GPU either way. `threads` (CPU,
     0 = PyTorch's own threads, N = a pool of N threads of our own) and `threads_per_block` (CUDA,

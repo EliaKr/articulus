@@ -7,6 +7,7 @@
  */
 // clang-format on
 
+#include <articulus/algorithm/detail/core/frame_support.hpp>
 #include <articulus/algorithm/detail/subtree_columns.hpp>
 #include <articulus/batch/batch.hpp>
 #include <articulus/spatial/reference.hpp>
@@ -640,6 +641,7 @@ namespace articulus::cuda
             cudaFree(vjp_tau_bar_);
             cudaFree(vjp_a_bar_);
             cudaFree(frame_list_device_);
+            cudaFree(body_support_device_);
             cudaFree(rnea_vjp_q_bar_);
             cudaFree(rnea_vjp_v_bar_);
             cudaFree(rnea_vjp_a_bar_);
@@ -702,7 +704,17 @@ namespace articulus::cuda
             automatic_forward_kinematics_threads_ = 0;
             automatic_update_frames_threads_ = 0;
             automatic_jacobian_threads_ = 0;
+            automatic_target_jacobian_threads_ = 0;
+            automatic_joint_jacobian_rates_threads_ = 0;
+            automatic_frame_velocity_threads_ = 0;
+            automatic_frame_acceleration_threads_ = 0;
+            automatic_body_jacobian_jvp_threads_ = 0;
+            automatic_body_jacobian_vjp_threads_ = 0;
             automatic_center_of_mass_threads_ = 0;
+            automatic_center_of_mass_jacobian_threads_ = 0;
+            automatic_center_of_mass_vjp_threads_ = 0;
+            automatic_center_of_mass_jacobian_jvp_threads_ = 0;
+            automatic_center_of_mass_jacobian_vjp_threads_ = 0;
             automatic_jacobian_time_derivative_threads_ = 0;
             automatic_rnea_threads_ = 0;
             automatic_forward_velocities_threads_ = 0;
@@ -723,6 +735,8 @@ namespace articulus::cuda
             automatic_frame_kinematics_threads_ = 0;
             automatic_frame_kinematics_jvp_threads_ = 0;
             automatic_frame_kinematics_vjp_threads_ = 0;
+            automatic_frame_jacobian_jvp_threads_ = 0;
+            automatic_frame_jacobian_vjp_threads_ = 0;
             automatic_aba_vjp_threads_ = 0;
             automatic_mass_matvec_vjp_threads_ = 0;
             automatic_inverse_mass_matvec_vjp_threads_ = 0;
@@ -1217,14 +1231,50 @@ namespace articulus::cuda
                         throw std::out_of_range("CUDA frame index is out of range");
                     }
                 }
+                // The frames, then the bodies they depend on.
+                std::vector<int> list(frames);
+                list.resize(frames.size() + static_cast<std::size_t>(model_.njoints));
+                const Model<T>& host = model_owner_->host_model();
+                const ModelView<T> view = host.view();
+                frame_support_count_ = articulus::detail::algorithm_core::frame_support(
+                    frames.data(), static_cast<int>(frames.size()), model_.njoints,
+                    [&](int body) { return view.parent[body]; },
+                    [&](int frame) { return view.frames[frame].parent_body; },
+                    list.data() + frames.size());
                 detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
                 cudaFree(frame_list_device_);
-                frame_list_device_ = detail::allocate<int>(frames.size());
-                detail::copy_to_device(frame_list_device_, frames.data(), frames.size());
+                frame_list_device_ = detail::allocate<int>(list.size());
+                detail::copy_to_device(frame_list_device_, list.data(), list.size());
                 frame_list_ = frames;
             }
             return frame_list_device_;
         }
+
+        int frame_support_count() const { return frame_support_count_; }
+
+        // A body and its ancestors on the device, the last list kept as frame_list_device does.
+        const int* body_support_device(int body)
+        {
+            if (body != body_support_body_) {
+                if (body < 0 || body >= model_.njoints) {
+                    throw std::out_of_range("CUDA body index is out of range");
+                }
+                std::vector<int> list(static_cast<std::size_t>(model_.njoints));
+                const Model<T>& host = model_owner_->host_model();
+                const ModelView<T> view = host.view();
+                body_support_count_ = articulus::detail::algorithm_core::frame_support(
+                    &body, 1, model_.njoints, [&](int index) { return view.parent[index]; },
+                    [](int index) { return index; }, list.data());
+                detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+                cudaFree(body_support_device_);
+                body_support_device_ = detail::allocate<int>(list.size());
+                detail::copy_to_device(body_support_device_, list.data(), list.size());
+                body_support_body_ = body;
+            }
+            return body_support_device_;
+        }
+
+        int body_support_count() const { return body_support_count_; }
 
         T* vjp_tau_bar_data()
         {
@@ -1750,7 +1800,17 @@ namespace articulus::cuda
         int automatic_forward_kinematics_threads_ { };
         int automatic_update_frames_threads_ { };
         int automatic_jacobian_threads_ { };
+        int automatic_target_jacobian_threads_ { };
+        int automatic_joint_jacobian_rates_threads_ { };
+        int automatic_frame_velocity_threads_ { };
+        int automatic_frame_acceleration_threads_ { };
+        int automatic_body_jacobian_jvp_threads_ { };
+        int automatic_body_jacobian_vjp_threads_ { };
         int automatic_center_of_mass_threads_ { };
+        int automatic_center_of_mass_jacobian_threads_ { };
+        int automatic_center_of_mass_vjp_threads_ { };
+        int automatic_center_of_mass_jacobian_jvp_threads_ { };
+        int automatic_center_of_mass_jacobian_vjp_threads_ { };
         int automatic_jacobian_time_derivative_threads_ { };
         int automatic_rnea_threads_ { };
         int automatic_forward_velocities_threads_ { };
@@ -1793,6 +1853,10 @@ namespace articulus::cuda
         Vec3<T>* robot_gravity_ { };
         std::vector<int> frame_list_;
         int* frame_list_device_ { };
+        int frame_support_count_ { };
+        int* body_support_device_ { };
+        int body_support_body_ { -1 };
+        int body_support_count_ { };
         T* robot_armature_ { };
         T* robot_damping_ { };
         T* robot_friction_ { };
@@ -1907,6 +1971,8 @@ namespace articulus::cuda
         int automatic_frame_kinematics_threads_ { };
         int automatic_frame_kinematics_jvp_threads_ { };
         int automatic_frame_kinematics_vjp_threads_ { };
+        int automatic_frame_jacobian_jvp_threads_ { };
+        int automatic_frame_jacobian_vjp_threads_ { };
         int automatic_aba_vjp_threads_ { };
         bool mass_matrix_valid_ { false };
         bool body_poses_valid_ { false };
@@ -2456,19 +2522,27 @@ namespace articulus::cuda
             mimic_scalar_ = detail::allocate_zeroed<T>(scalars * batch);
         }
 
+        void ensure_world_transform_storage()
+        {
+            if (world_transform_ == nullptr) {
+                world_transform_ = detail::allocate_zeroed<SpatialTransform<T>>(
+                    static_cast<std::size_t>(model_.njoints) * batch_size_);
+            }
+        }
+
         // World frame, Minv passes and the Minv output.
         void ensure_minv_storage()
         {
             if (minv_ != nullptr || model_.nv == 0) {
                 return;
             }
+            ensure_world_transform_storage();
             const std::size_t batch = static_cast<std::size_t>(batch_size_);
             const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
             const std::size_t nv = static_cast<std::size_t>(model_.nv);
             // Host-derived: DeviceModel already computed this building the CSR table it uploaded
             // as subtree_column_offset, so this avoids a synchronous device round trip here.
             const int subtree_total = model_owner_->subtree_column_total();
-            world_transform_ = detail::allocate_zeroed<SpatialTransform<T>>(bodies * batch);
             world_subspace_ = detail::allocate_zeroed<SpatialMotion<T>>(nv * batch);
             subtree_force_ = detail::allocate_zeroed<SpatialForce<T>>(
                 static_cast<std::size_t>(subtree_total) * batch);
@@ -2721,6 +2795,24 @@ namespace articulus::cuda
             }
         }
 
+        template <class U>
+        friend void body_jacobian_jvp(
+            const DeviceModel<U>&, Batch<U>&, int, U*, U*, bool, cudaStream_t);
+        template <class U>
+        friend void body_jacobian_vjp(
+            const DeviceModel<U>&, Batch<U>&, int, const U*, bool, cudaStream_t);
+        template <class U>
+        friend void frame_jacobian_jvp(
+            const DeviceModel<U>&, Batch<U>&, int, U*, U*, bool, cudaStream_t);
+        template <class U>
+        friend void frame_jacobian_vjp(
+            const DeviceModel<U>&, Batch<U>&, int, const U*, bool, cudaStream_t);
+        template <class U>
+        friend void center_of_mass_jacobian_jvp(
+            const DeviceModel<U>&, Batch<U>&, U*, U*, bool, cudaStream_t);
+        template <class U>
+        friend void center_of_mass_jacobian_vjp(
+            const DeviceModel<U>&, Batch<U>&, const U*, bool, cudaStream_t);
         template <class U>
         friend void center_of_mass_vjp(
             const DeviceModel<U>&, Batch<U>&, const U*, bool, cudaStream_t);

@@ -20,6 +20,7 @@
 
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/center_of_mass.hpp>
 #include <articulus/algorithm/configuration.hpp>
 #include <articulus/algorithm/crba.hpp>
 #include <articulus/algorithm/frame_kinematics.hpp>
@@ -31,6 +32,7 @@
 #include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/aba_vjp.hpp>
+#include <articulus/algorithm/simd/center_of_mass.hpp>
 #include <articulus/algorithm/simd/configuration.hpp>
 #include <articulus/algorithm/simd/frame_kinematics.hpp>
 #include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
@@ -333,11 +335,12 @@ namespace articulus::benchmarks
 
         // The frame's pose, velocity and acceleration together: one reverse pass over the tree.
         template <class T>
-        void frame_rows(
-            const Options& options, const Model<T>& model, const BatchState<T>& state, int frame)
+        void frame_rows(const Options& options, const Model<T>& model, const BatchState<T>& state,
+            int frame, int body)
         {
             constexpr int Width = articulus::simd::native_width_v<T>;
             const std::size_t n = static_cast<std::size_t>(model.nv());
+            const int nv = model.nv();
             const int robots = options.robots;
             const std::vector<T> bar = make_direction<T>(direction_tau_bar, 6, robots);
             std::vector<T> one_bar(6);
@@ -367,6 +370,57 @@ namespace articulus::benchmarks
             };
             host_rows(options, "SIMD", robots, "Frame-vjp", compute_batch, compute_batch,
                 [&] { return checksum_entries(batch_q_bar.data(), n, robots); });
+
+            const std::vector<T> jacobian_bar
+                = make_direction<T>(direction_tau_bar, 6 * nv, robots);
+            std::vector<T> one_jacobian_bar(n * 6);
+            for (std::size_t i = 0; i < n * 6; ++i) {
+                one_jacobian_bar[i] = jacobian_bar[i * robots];
+            }
+            const auto compute_jacobian = [&] {
+                articulus::frame_jacobian_vjp(
+                    model, workspace, in.q.data(), frame, one_jacobian_bar.data(), q_bar.data());
+            };
+            host_rows(options, "CPU", 1, "Frame-J-vjp", compute_jacobian, compute_jacobian,
+                [&] { return checksum_entries(q_bar.data(), n, 1); });
+            const auto compute_jacobian_batch = [&] {
+                articulus::simd::frame_jacobian_vjp(
+                    model, batch, state.q.data(), frame, jacobian_bar.data(), batch_q_bar.data());
+            };
+            host_rows(options, "SIMD", robots, "Frame-J-vjp", compute_jacobian_batch,
+                compute_jacobian_batch,
+                [&] { return checksum_entries(batch_q_bar.data(), n, robots); });
+
+            const auto compute_body = [&] {
+                articulus::body_jacobian_vjp(
+                    model, workspace, in.q.data(), body, one_jacobian_bar.data(), q_bar.data());
+            };
+            host_rows(options, "CPU", 1, "Body-J-vjp", compute_body, compute_body,
+                [&] { return checksum_entries(q_bar.data(), n, 1); });
+            const auto compute_body_batch = [&] {
+                articulus::simd::body_jacobian_vjp(
+                    model, batch, state.q.data(), body, jacobian_bar.data(), batch_q_bar.data());
+            };
+            host_rows(options, "SIMD", robots, "Body-J-vjp", compute_body_batch, compute_body_batch,
+                [&] { return checksum_entries(batch_q_bar.data(), n, robots); });
+
+            const std::vector<T> com_bar = make_direction<T>(direction_tau_bar, 3 * nv, robots);
+            std::vector<T> one_com_bar(n * 3);
+            for (std::size_t i = 0; i < n * 3; ++i) {
+                one_com_bar[i] = com_bar[i * robots];
+            }
+            const auto compute_com = [&] {
+                articulus::center_of_mass_jacobian_vjp(
+                    model, workspace, in.q.data(), one_com_bar.data(), q_bar.data());
+            };
+            host_rows(options, "CPU", 1, "COM-J-vjp", compute_com, compute_com,
+                [&] { return checksum_entries(q_bar.data(), n, 1); });
+            const auto compute_com_batch = [&] {
+                articulus::simd::center_of_mass_jacobian_vjp(
+                    model, batch, state.q.data(), com_bar.data(), batch_q_bar.data());
+            };
+            host_rows(options, "SIMD", robots, "COM-J-vjp", compute_com_batch, compute_com_batch,
+                [&] { return checksum_entries(batch_q_bar.data(), n, robots); });
         }
 
         template <class T>
@@ -378,7 +432,7 @@ namespace articulus::benchmarks
             const BatchState<T> state = make_state(model, options.robots, pose);
             cpu_rows(options, model, state);
             simd_rows(options, model, state);
-            frame_rows(options, model, state, targets.frame);
+            frame_rows(options, model, state, targets.frame, targets.body);
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
             if constexpr (std::is_same_v<T, double>) {
                 if (want_pinocchio_rows<T>(options)) {

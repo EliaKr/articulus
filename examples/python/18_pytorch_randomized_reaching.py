@@ -57,7 +57,7 @@ def rollout(model, workspace, frame, torques, q0, target, dt):
         v = v + dt * at.aba(model, q, v, gravity + step_torque, workspace=workspace)
         q = q + dt * v
     _, position = at.frame_placement(model, q, frame, workspace=workspace)
-    twist = at.frame_velocity(model, q, v, frame, reference="local_world_aligned",
+    twist = at.frame_velocity(model, q, v, frame, reference=arti.ReferenceFrame.LOCAL_WORLD_ALIGNED,
                               workspace=workspace)
     distance = ((position - target) ** 2).sum(dim=-1)
     return distance.mean() + 0.01 * (twist ** 2).sum(dim=-1).mean(), distance
@@ -164,21 +164,45 @@ def main():
     # ---- a floating base: foot poses and the center of mass through at.Configuration ------------
     go2 = load_robot("go2", True).model
     foot = go2.frame_index(default_frame("go2"))
-    xi = torch.tensor(rng.uniform(-0.2, 0.2, (count, 6)), dtype=torch.float64, requires_grad=True)
+    xi = torch.tensor(rng.uniform(-0.2, 0.2, (count, 6)), dtype=torch.float64, device=device,
+                      requires_grad=True)
     joints = torch.tensor(rng.uniform(-0.3, 0.3, (count, go2.nv - 6)), dtype=torch.float64,
-                          requires_grad=True)
+                          device=device, requires_grad=True)
     configuration = at.Configuration(go2)
     configuration[1] = at.SE3.exp(xi)
     for index, body in enumerate(range(2, go2.num_bodies)):
         configuration[body] = joints[:, index:index + 1]
     pose = at.frame_pose(go2, configuration, foot)
-    target_pose = at.SE3.exp(torch.zeros(count, 6, dtype=torch.float64))
+    target_pose = at.SE3.exp(torch.zeros(count, 6, dtype=torch.float64, device=device))
     residual = at.log6(pose, target_pose)
     com = at.center_of_mass(go2, configuration)
     objective = (residual ** 2).sum() + (com[:, 2] ** 2).sum()
     objective.backward()
     report.check(float(xi.grad.abs().max()) > 0 and float(joints.grad.abs().max()) > 0,
                  "a foot's pose and the center of mass differentiate through at.Configuration")
+
+    # ---- forward mode through the same Configuration, and the Jacobian's own derivative ----------
+    dxi = torch.tensor(rng.uniform(-1, 1, (count, 6)), dtype=torch.float64, device=device)
+    with fwad.dual_level():
+        dual = at.Configuration(go2)
+        dual[1] = at.SE3.exp(fwad.make_dual(xi.detach(), dxi))
+        for index, body in enumerate(range(2, go2.num_bodies)):
+            dual[body] = joints[:, index:index + 1].detach()
+        _, com_tangent = fwad.unpack_dual(at.center_of_mass(go2, dual))
+    weight = torch.tensor(rng.uniform(-1, 1, (count, 3)), dtype=torch.float64, device=device)
+    xi.grad = None
+    repeated = at.Configuration(go2)
+    repeated[1] = at.SE3.exp(xi)
+    for index, body in enumerate(range(2, go2.num_bodies)):
+        repeated[body] = joints[:, index:index + 1].detach()
+    (at.center_of_mass(go2, repeated) * weight).sum().backward()
+    report.small(abs(float((xi.grad * dxi).sum() - (com_tangent * weight).sum())), 1e-8,
+                 "forward and reverse mode agree through at.Configuration")
+
+    jacobian_q = q0.detach().clone().requires_grad_(True)
+    jacobian = at.frame_jacobian(model, jacobian_q, frame)
+    (jacobian ** 2).sum().backward()
+    report.check(float(jacobian_q.grad.abs().max()) > 0, "the end effector's Jacobian is differentiable")
 
     return report.finish()
 

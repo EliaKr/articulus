@@ -2,6 +2,7 @@
 // Minv-matvec), with the same directions as the host rows (see host/jvp.cpp). The dense
 // baselines are the derivatives family's rows.
 
+#include <articulus/algorithm/cuda/center_of_mass.hpp>
 #include <articulus/algorithm/cuda/frame_kinematics.hpp>
 
 #include "common.cuh"
@@ -72,6 +73,69 @@ namespace articulus::benchmarks
                 cudaFree(pose_tangent);
                 cudaFree(velocity_tangent);
                 cudaFree(acceleration_tangent);
+
+                const std::size_t jacobian_entries = setup.nv * 6 * setup.robots;
+                T* jacobian_tangent = articulus::cuda::detail::allocate<T>(jacobian_entries);
+                std::vector<T> jacobian_output(jacobian_entries);
+                setup.upload();
+                // The kernel adds into a zeroed array; the host function zeroes its own.
+                cuda_compute_row<T>(
+                    options, "Frame-J-jvp",
+                    [&] {
+                        articulus::cuda::detail::check(cudaMemsetAsync(jacobian_tangent, 0,
+                                                           jacobian_entries * sizeof(T), nullptr),
+                            "cudaMemsetAsync Jacobian tangent");
+                        articulus::cuda::frame_jacobian_jvp(device_model, batch, targets.frame,
+                            static_cast<T*>(nullptr), jacobian_tangent, false, nullptr);
+                    },
+                    [&] {
+                        articulus::cuda::detail::check(
+                            cudaMemcpy(jacobian_output.data(), jacobian_tangent,
+                                jacobian_entries * sizeof(T), cudaMemcpyDeviceToHost),
+                            "Jacobian tangent download");
+                        return setup.robot0(jacobian_output, setup.nv * 6);
+                    });
+
+                setup.upload();
+                cuda_compute_row<T>(
+                    options, "Body-J-jvp",
+                    [&] {
+                        articulus::cuda::detail::check(cudaMemsetAsync(jacobian_tangent, 0,
+                                                           jacobian_entries * sizeof(T), nullptr),
+                            "cudaMemsetAsync body Jacobian tangent");
+                        articulus::cuda::body_jacobian_jvp(device_model, batch, targets.body,
+                            static_cast<T*>(nullptr), jacobian_tangent, false, nullptr);
+                    },
+                    [&] {
+                        articulus::cuda::detail::check(
+                            cudaMemcpy(jacobian_output.data(), jacobian_tangent,
+                                jacobian_entries * sizeof(T), cudaMemcpyDeviceToHost),
+                            "body Jacobian tangent download");
+                        return setup.robot0(jacobian_output, setup.nv * 6);
+                    });
+                cudaFree(jacobian_tangent);
+
+                const std::size_t com_entries = setup.nv * 3 * setup.robots;
+                T* com_tangent = articulus::cuda::detail::allocate<T>(com_entries);
+                std::vector<T> com_output(com_entries);
+                setup.upload();
+                cuda_compute_row<T>(
+                    options, "COM-J-jvp",
+                    [&] {
+                        articulus::cuda::detail::check(
+                            cudaMemsetAsync(com_tangent, 0, com_entries * sizeof(T), nullptr),
+                            "cudaMemsetAsync COM Jacobian tangent");
+                        articulus::cuda::center_of_mass_jacobian_jvp(device_model, batch,
+                            static_cast<T*>(nullptr), com_tangent, false, nullptr);
+                    },
+                    [&] {
+                        articulus::cuda::detail::check(
+                            cudaMemcpy(com_output.data(), com_tangent, com_entries * sizeof(T),
+                                cudaMemcpyDeviceToHost),
+                            "COM Jacobian tangent download");
+                        return setup.robot0(com_output, setup.nv * 3);
+                    });
+                cudaFree(com_tangent);
             });
     }
 

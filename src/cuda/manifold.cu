@@ -343,6 +343,149 @@ namespace articulus::cuda
                 z_bar + 4 * i);
         }
 
+        template <class T> ARTICULUS_HD SE3<T> unpack_pose(const T* p)
+        {
+            return { unpack_so3(p), { p[4], p[5], p[6] } };
+        }
+
+        // What the generic kernels below need from a group: its type, the sizes of a value, a
+        // tangent and a point, and how to read and write them.
+        template <class T> struct Se3Layout
+        {
+            using Group = SE3<T>;
+            static constexpr int value = 7;
+            static constexpr int tangent = 6;
+            static constexpr int point = 3;
+            static ARTICULUS_HD Group read(const T* p) { return unpack_pose(p); }
+            static ARTICULUS_HD void write(const Group& g, T* out) { pack_pose(g, out); }
+            static ARTICULUS_HD auto read_tangent(const T* p) { return unpack_twist(p); }
+
+            static ARTICULUS_HD void write_tangent(const Twist6<T>& t, T* out)
+            {
+                pack_twist(t, out);
+            }
+
+            static ARTICULUS_HD auto read_point(const T* p) { return unpack_vec3(p); }
+            static ARTICULUS_HD void write_point(const Vec3<T>& v, T* out) { pack_vec3(v, out); }
+        };
+
+        template <class T> struct So3Layout
+        {
+            using Group = SO3<T>;
+            static constexpr int value = 4;
+            static constexpr int tangent = 3;
+            static constexpr int point = 3;
+            static ARTICULUS_HD Group read(const T* p) { return unpack_so3(p); }
+            static ARTICULUS_HD void write(const Group& g, T* out) { pack_so3(g, out); }
+            static ARTICULUS_HD auto read_tangent(const T* p) { return unpack_vec3(p); }
+            static ARTICULUS_HD void write_tangent(const Vec3<T>& t, T* out) { pack_vec3(t, out); }
+            static ARTICULUS_HD auto read_point(const T* p) { return unpack_vec3(p); }
+            static ARTICULUS_HD void write_point(const Vec3<T>& v, T* out) { pack_vec3(v, out); }
+        };
+
+        template <class T> struct Se2Layout
+        {
+            using Group = SE2<T>;
+            static constexpr int value = 3;
+            static constexpr int tangent = 3;
+            static constexpr int point = 2;
+            static ARTICULUS_HD Group read(const T* p) { return unpack_se2(p); }
+            static ARTICULUS_HD void write(const Group& g, T* out) { pack_se2(g, out); }
+            static ARTICULUS_HD auto read_tangent(const T* p) { return unpack_twist3(p); }
+
+            static ARTICULUS_HD void write_tangent(const Twist3<T>& t, T* out)
+            {
+                pack_twist3(t, out);
+            }
+
+            static ARTICULUS_HD auto read_point(const T* p) { return unpack_vec2(p); }
+            static ARTICULUS_HD void write_point(const Vec2<T>& v, T* out) { pack_vec2(v, out); }
+        };
+
+        template <class L, class T>
+        __global__ void manifold_kernel(ManifoldOperation operation, T* out0, T* out1, const T* in0,
+            const T* in1, const T* in2, const T* in3, int batch)
+        {
+            const int i = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (i >= batch) {
+                return;
+            }
+            using Group = typename L::Group;
+            constexpr int V = L::value;
+            constexpr int D = L::tangent;
+            constexpr int P = L::point;
+            switch (operation) {
+            case ManifoldOperation::compose:
+                L::write(L::read(in0 + V * i) * L::read(in1 + V * i), out0 + V * i);
+                break;
+            case ManifoldOperation::compose_jvp:
+                L::write_tangent(Group::compose_jvp(L::read(in0 + V * i),
+                                     L::read_tangent(in1 + D * i), L::read_tangent(in2 + D * i)),
+                    out0 + D * i);
+                break;
+            case ManifoldOperation::compose_vjp: {
+                const auto result
+                    = Group::compose_vjp(L::read(in0 + V * i), L::read_tangent(in1 + D * i));
+                L::write_tangent(result.first, out0 + D * i);
+                L::write_tangent(result.second, out1 + D * i);
+                break;
+            }
+            case ManifoldOperation::inverse:
+                L::write(L::read(in0 + V * i).inverse(), out0 + V * i);
+                break;
+            case ManifoldOperation::inverse_jvp:
+                L::write_tangent(
+                    L::read(in0 + V * i).inverse_jvp(L::read_tangent(in1 + D * i)), out0 + D * i);
+                break;
+            case ManifoldOperation::inverse_vjp:
+                L::write_tangent(
+                    L::read(in0 + V * i).inverse_vjp(L::read_tangent(in1 + D * i)), out0 + D * i);
+                break;
+            case ManifoldOperation::act:
+                L::write_point(L::read(in0 + V * i).act(L::read_point(in1 + P * i)), out0 + P * i);
+                break;
+            case ManifoldOperation::act_jvp:
+                L::write_point(L::read(in0 + V * i)
+                                   .act_jvp(L::read_point(in1 + P * i),
+                                       L::read_tangent(in2 + D * i), L::read_point(in3 + P * i)),
+                    out0 + P * i);
+                break;
+            case ManifoldOperation::act_vjp: {
+                const auto result
+                    = L::read(in0 + V * i)
+                          .act_vjp(L::read_point(in1 + P * i), L::read_point(in2 + P * i));
+                L::write_tangent(result.first, out0 + D * i);
+                L::write_point(result.second, out1 + P * i);
+                break;
+            }
+            case ManifoldOperation::log:
+                L::write_tangent(
+                    Group::log(L::read(in0 + V * i), L::read(in1 + V * i)), out0 + D * i);
+                break;
+            case ManifoldOperation::log_jvp:
+                L::write_tangent(Group::log_jvp(L::read(in0 + V * i), L::read(in1 + V * i),
+                                     L::read_tangent(in2 + D * i), L::read_tangent(in3 + D * i)),
+                    out0 + D * i);
+                break;
+            case ManifoldOperation::log_vjp: {
+                const auto result = Group::log_vjp(
+                    L::read(in0 + V * i), L::read(in1 + V * i), L::read_tangent(in2 + D * i));
+                L::write_tangent(result.first, out0 + D * i);
+                L::write_tangent(result.second, out1 + D * i);
+                break;
+            }
+            case ManifoldOperation::adjoint:
+                L::write_tangent(
+                    L::read(in0 + V * i).adjoint(L::read_tangent(in1 + D * i)), out0 + D * i);
+                break;
+            case ManifoldOperation::adjoint_transpose:
+                L::write_tangent(
+                    L::read(in0 + V * i).adjoint_transpose(L::read_tangent(in1 + D * i)),
+                    out0 + D * i);
+                break;
+            }
+        }
+
     } // namespace
 
     template <class T> void se3_exp(T* pose, const T* xi, int batch, cudaStream_t stream)
@@ -515,5 +658,30 @@ namespace articulus::cuda
         float*, const float*, const float*, int, cudaStream_t);
     template void se2_gram_schmidt_vjp<double>(
         double*, const double*, const double*, int, cudaStream_t);
+
+    template <class T>
+    void manifold_apply(ManifoldGroup group, ManifoldOperation operation, T* out0, T* out1,
+        const T* in0, const T* in1, const T* in2, const T* in3, int batch, cudaStream_t stream)
+    {
+        switch (group) {
+        case ManifoldGroup::se3:
+            detail::launch_kernel(batch, 256, manifold_kernel<Se3Layout<T>, T>, stream,
+                "manifold kernel launch", operation, out0, out1, in0, in1, in2, in3, batch);
+            break;
+        case ManifoldGroup::so3:
+            detail::launch_kernel(batch, 256, manifold_kernel<So3Layout<T>, T>, stream,
+                "manifold kernel launch", operation, out0, out1, in0, in1, in2, in3, batch);
+            break;
+        case ManifoldGroup::se2:
+            detail::launch_kernel(batch, 256, manifold_kernel<Se2Layout<T>, T>, stream,
+                "manifold kernel launch", operation, out0, out1, in0, in1, in2, in3, batch);
+            break;
+        }
+    }
+
+    template void manifold_apply<float>(ManifoldGroup, ManifoldOperation, float*, float*,
+        const float*, const float*, const float*, const float*, int, cudaStream_t);
+    template void manifold_apply<double>(ManifoldGroup, ManifoldOperation, double*, double*,
+        const double*, const double*, const double*, const double*, int, cudaStream_t);
 
 } // namespace articulus::cuda

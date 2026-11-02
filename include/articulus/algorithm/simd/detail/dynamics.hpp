@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/core/frame_support.hpp>
 #include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/joint_space.hpp>
 #include <articulus/algorithm/simd/detail/kinematics.hpp>
@@ -41,6 +42,23 @@ namespace articulus::simd::detail
                 block.input(q, model.nq()), packed_robot, worker };
             block.attach(context);
             articulus::detail::algorithm_core::compute_transforms(context);
+            job(packed_robot, worker, block);
+        });
+    }
+
+    // for_each_block_pack with the transforms of `support` only (algorithm_core::frame_support).
+    template <bool HasMimic, ArrayLayout Layout, class T, int Width, class Job>
+    void for_each_support_pack(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const int* support, int support_count, Job&& job)
+    {
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int packed_robot, int worker) {
+            PackBlock<T, Width, Layout> block { workspace.pack_block(worker), packed_robot * Width,
+                workspace.batch_size() };
+            KinematicsContext<T, Width, HasMimic, true> context { model, workspace,
+                block.input(q, model.nq()), packed_robot, worker };
+            block.attach(context);
+            articulus::detail::algorithm_core::compute_support_transforms(
+                context, support, support_count);
             job(packed_robot, worker, block);
         });
     }

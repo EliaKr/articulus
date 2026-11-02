@@ -360,9 +360,8 @@ correctness/gradient/speed checks (`docs/examples.md` has the full index).
 (the same set, prefixed `so3_`, with `so3_log3` in place of `se3_log6`) and `SE2` (prefixed
 `se2_`, with `se2_log`) -- each the primal operation plus its analytic, matrix-free JVP/VJP
 (`*_jvp`/`*_vjp`, and `*_adjoint_transpose`), over a `(batch, dims)` array per the table below
-(float32 and float64, CPU only; no `Model` is involved). `exp`/`gram_schmidt` and their JVP/VJP
-also have a raw CUDA counterpart on `arti.cuda` (see "CUDA batches" above) -- `compose`/`inverse`/
-`act`/`log*`/`adjoint*` do not, on either `arti.manifold` or `arti.cuda`:
+(float32 and float64; no `Model` is involved). All of them also have a raw CUDA counterpart on `arti.cuda`, with the
+same names plus `_cuda`, on `(batch, dims)` CUDA tensors:
 
 | | pose | tangent/cotangent | point |
 | --- | --- | --- | --- |
@@ -418,10 +417,9 @@ pose = at.SE3.exp(xi.cuda())    # value, carrier: both CUDA, computed by cu.se3_
 
 This is `arti.cuda`'s raw `se3_exp_cuda`/`se3_gram_schmidt_cuda` (and `so3_`/`se2_`) functions
 underneath (see "CUDA batches" above) -- `.backward()` likewise calls the matching `*_vjp_cuda`.
-`.compose()`/`@`, `.inverse()`, `.act()` and `log6()`/`log3()`/`se2_log()` have no CUDA
-implementation on either `SE3`/`SO3`/`SE2` or the raw `arti.manifold`/`arti.cuda` functions
-behind them; calling one with a CUDA pose raises `ValueError` rather than silently paying a
-hidden round trip through `.cpu()`.
+`.compose()`/`@`, `.inverse()`, `.act()` and `log6()`/`log3()`/`se2_log()` run the same way on CUDA poses, with no host
+round trip, and forward mode (`torch.autograd.forward_ad`) reaches the closed-form JVPs on both devices. All of a call's
+poses and points must be on one device.
 
 ## Differentiable dynamics (PyTorch)
 
@@ -481,33 +479,40 @@ before Python starts removes most of this, but it can slow a network in the same
 
 ### Frames and the center of mass
 
-`at.frame_pose`, `at.frame_placement`, `at.frame_velocity`, `at.frame_acceleration`, `at.frame_kinematics` and
-`at.center_of_mass` make kinematics differentiable, on CPU and CUDA tensors, for a plain tensor `q` or a `Configuration`:
+`at.frame_pose`, `at.frame_placement`, `at.frame_velocity`, `at.frame_acceleration`, `at.frame_kinematics`,
+`at.frame_jacobian`, `at.body_jacobian`, `at.center_of_mass` and `at.center_of_mass_jacobian` make kinematics differentiable, on CPU and CUDA tensors, for a plain tensor `q` or a `Configuration`:
 
 ```python
 frames = [model.frame_index("FL_foot"), model.frame_index("FR_foot")]
 
 rotation, position = at.frame_placement(model, q, frames)     # (batch, 2, 3, 3), (batch, 2, 3)
 pose = at.frame_pose(model, q, frames)                        # an SE3, (batch, 2, 7)
-velocity = at.frame_velocity(model, q, v, frames, reference="local_world_aligned")  # (batch, 2, 6)
+velocity = at.frame_velocity(model, q, v, frames, reference=arti.ReferenceFrame.LOCAL_WORLD_ALIGNED)  # (batch, 2, 6)
 acceleration = at.frame_acceleration(model, q, v, a, frames)  # (batch, 2, 6), without gravity
 pose, velocity, acceleration = at.frame_kinematics(model, q, v, a, frames)          # one pass
+jacobian = at.frame_jacobian(model, q, frame)                 # (batch, 6, nv), one frame
 com = at.center_of_mass(model, q)                             # (batch, 3)
+body = at.body_jacobian(model, q, body_index)                 # (batch, 6, nv), in the body's axes
+jacobian_com = at.center_of_mass_jacobian(model, q)           # (batch, 3, nv)
 ```
 
 One frame index instead of a list drops the frame axis. Several frames in one call share one pass over the tree, so ask
-for them together. Motions are angular first, in the frame's own axes unless `reference="local_world_aligned"`; the
+for them together. Motions are angular first, in the frame's own axes unless `reference` says otherwise (`arti.ReferenceFrame`); the
 linear part of `frame_acceleration` is the spatial one, so the classical acceleration of the frame's origin adds
 `angular velocity x linear velocity`. `frame_placement` returns plain tensors, which is the simplest choice for a
-position or orientation loss and works on CUDA, where the `SE3` algebra (`compose`, `act`, `log6`) does not. `threads=`,
+position or orientation loss. `threads=`,
 `threads_per_block=` and `workspace=` are as for the dynamics.
 
-Gradients are analytical and never assemble a Jacobian. A pose's cotangent is a local twist, so `q_bar = J^T w` is one
-pass from the frames to the root.
+Gradients are analytical and never assemble a Jacobian, and only the frames' ancestors are visited. A pose's cotangent is
+a local twist, so `q_bar = J^T w` is one pass from the frames to the root. `frame_jacobian` itself differentiates through
+the closed form `dJ_k = -[xi, J_k]`, with `xi` the twist of the frame relative to the joint of column `k`, which needs no
+second-order tensor. `body_jacobian` is the same with the body as the target; it is in the body's own axes, so for another
+`reference` add a frame on the body and use `frame_jacobian`. `center_of_mass_jacobian` also needs no such tensor: its tangent is the Jacobian's time derivative at `v = dq`, and
+its gradient is one pass from the root and one back.
 
 ### Forward mode
 
-`aba`, `rnea`, `mass_matvec`, `inverse_mass_matvec`, the frame operations and `center_of_mass` also run through `torch.autograd.forward_ad`, which calls the same closed-form JVPs as C++, not automatic differentiation of the
+`aba`, `rnea`, `mass_matvec`, `inverse_mass_matvec`, the frame operations, `body_jacobian`, `center_of_mass` and `center_of_mass_jacobian` also run through `torch.autograd.forward_ad`, which calls the same closed-form JVPs as C++, not automatic differentiation of the
 computation:
 
 ```python
@@ -516,8 +521,8 @@ with fwad.dual_level():
     a, da = fwad.unpack_dual(at.aba(model, fwad.make_dual(q, dq), v, tau))
 ```
 
-The `SE3`, `SO3` and `SE2` operations have no forward mode yet, so a `Configuration` built from them does not either,
-and `torch.func` transformations such as `torch.func.jvp` are not supported.
+The `SE3`, `SO3` and `SE2` operations and `Configuration` work too. `torch.func` transformations such as
+`torch.func.jvp` are not supported.
 
 ### Different parameters per robot
 

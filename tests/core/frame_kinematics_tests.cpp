@@ -1,3 +1,4 @@
+#include <articulus/algorithm/center_of_mass.hpp>
 #include <articulus/algorithm/frame_kinematics.hpp>
 #include <articulus/articulus.hpp>
 #include <articulus/manifold/se3.hpp>
@@ -203,6 +204,52 @@ namespace articulus_test::frame_kinematics
             tolerance, "velocity VJP alone");
     }
 
+    // The tangent of J against differences, and the VJP as its adjoint, with the primal matching
+    // the existing frame_jacobian.
+    void test_frame_jacobian(const articulus::Model<double>& original)
+    {
+        const articulus::Model<double> model = with_frames(original);
+        const std::size_t n = static_cast<std::size_t>(model.nv());
+        articulus::Workspace<double> workspace(model);
+        const Point point = make_point(model, 13);
+        const std::vector<double> dq = random_vector(n, 1);
+        for (const int frame : { model.num_frames() - 1, model.num_frames() - 2 }) {
+            std::vector<double> J(n * 6), dJ(n * 6), expected(n * 6);
+            articulus::frame_jacobian_jvp(
+                model, workspace, point.q.data(), dq.data(), frame, J.data(), dJ.data());
+            articulus::frame_jacobian(model, workspace, point.q.data(), frame, expected.data());
+            for (std::size_t column = 0; column < n; ++column) {
+                for (std::size_t row = 0; row < 6; ++row) {
+                    expect_near(J[column * 6 + row], expected[column * 6 + row], tolerance,
+                        "the columns match frame_jacobian");
+                }
+            }
+            std::vector<double> direction(n), q(point.q.size()), plus(n * 6), minus(n * 6);
+            for (std::size_t i = 0; i < n; ++i) {
+                direction[i] = step * dq[i];
+            }
+            articulus::integrate(model, point.q.data(), direction.data(), 1.0, q.data());
+            articulus::frame_jacobian_jvp(model, workspace, q.data(),
+                static_cast<const double*>(nullptr), frame, plus.data(),
+                static_cast<double*>(nullptr));
+            for (std::size_t i = 0; i < n; ++i) {
+                direction[i] = -step * dq[i];
+            }
+            articulus::integrate(model, point.q.data(), direction.data(), 1.0, q.data());
+            articulus::frame_jacobian_jvp(model, workspace, q.data(),
+                static_cast<const double*>(nullptr), frame, minus.data(),
+                static_cast<double*>(nullptr));
+            for (std::size_t i = 0; i < n * 6; ++i) {
+                expect_near(dJ[i], (plus[i] - minus[i]) / (2 * step), fd_tolerance, "J tangent");
+            }
+            const std::vector<double> bar = random_vector(n * 6, 2);
+            std::vector<double> q_bar(n);
+            articulus::frame_jacobian_vjp(
+                model, workspace, point.q.data(), frame, bar.data(), q_bar.data());
+            expect_near(dot(q_bar, dq), dot(bar, dJ), tolerance, "J VJP is the adjoint");
+        }
+    }
+
     // q_bar . dq = com_bar . J_com dq, with J_com dq the center-of-mass velocity at v = dq.
     void test_center_of_mass_vjp(const articulus::Model<double>& model)
     {
@@ -219,6 +266,103 @@ namespace articulus_test::frame_kinematics
         expect_near(dot(q_bar, dq),
             com_bar[0] * velocity.x + com_bar[1] * velocity.y + com_bar[2] * velocity.z, tolerance,
             "center of mass VJP");
+    }
+
+    // The primal against body_jacobian, the tangent against differences and against the time
+    // derivative at v = dq, and the VJP as its adjoint.
+    void test_body_jacobian(const articulus::Model<double>& model)
+    {
+        const std::size_t n = static_cast<std::size_t>(model.nv());
+        articulus::Workspace<double> workspace(model);
+        const Point point = make_point(model, 19);
+        const std::vector<double> dq = random_vector(n, 1);
+        for (const int body : { model.num_bodies() - 1, model.num_bodies() / 2, 0 }) {
+            std::vector<double> J(n * 6), dJ(n * 6), expected(n * 6), rate(n * 6);
+            articulus::body_jacobian_jvp(
+                model, workspace, point.q.data(), dq.data(), body, J.data(), dJ.data());
+            articulus::body_jacobian(model, workspace, point.q.data(), body, expected.data());
+            articulus::body_jacobian_time_derivative(
+                model, workspace, point.q.data(), dq.data(), body, rate.data());
+            std::vector<double> direction(n), q(point.q.size()), plus(n * 6), minus(n * 6);
+            for (std::size_t i = 0; i < n; ++i) {
+                direction[i] = step * dq[i];
+            }
+            articulus::integrate(model, point.q.data(), direction.data(), 1.0, q.data());
+            articulus::body_jacobian_jvp(model, workspace, q.data(),
+                static_cast<const double*>(nullptr), body, plus.data(),
+                static_cast<double*>(nullptr));
+            for (std::size_t i = 0; i < n; ++i) {
+                direction[i] = -step * dq[i];
+            }
+            articulus::integrate(model, point.q.data(), direction.data(), 1.0, q.data());
+            articulus::body_jacobian_jvp(model, workspace, q.data(),
+                static_cast<const double*>(nullptr), body, minus.data(),
+                static_cast<double*>(nullptr));
+            for (std::size_t i = 0; i < n * 6; ++i) {
+                expect_near(J[i], expected[i], tolerance, "the columns match body_jacobian");
+                expect_near(dJ[i], rate[i], tolerance, "J tangent is the rate at v = dq");
+                expect_near(dJ[i], (plus[i] - minus[i]) / (2 * step), fd_tolerance, "J tangent");
+            }
+            const std::vector<double> bar = random_vector(n * 6, 2);
+            std::vector<double> q_bar(n);
+            articulus::body_jacobian_vjp(
+                model, workspace, point.q.data(), body, bar.data(), q_bar.data());
+            expect_near(dot(q_bar, dq), dot(bar, dJ), tolerance, "J VJP is the adjoint");
+        }
+    }
+
+    // The primal against center_of_mass_jacobian, the tangent against differences and against the
+    // time derivative at v = dq, and the VJP as its adjoint.
+    void test_center_of_mass_jacobian(const articulus::Model<double>& model)
+    {
+        const std::size_t n = static_cast<std::size_t>(model.nv());
+        articulus::Workspace<double> workspace(model);
+        const Point point = make_point(model, 17);
+        const std::vector<double> dq = random_vector(n, 1);
+        std::vector<double> J(n * 3), dJ(n * 3), expected(n * 3), rate(n * 3);
+        articulus::center_of_mass_jacobian_jvp(
+            model, workspace, point.q.data(), dq.data(), J.data(), dJ.data());
+        articulus::center_of_mass_jacobian(model, workspace, point.q.data(), expected.data());
+        articulus::center_of_mass_jacobian_time_derivative(
+            model, workspace, point.q.data(), dq.data(), rate.data());
+        std::vector<double> direction(n), q(point.q.size()), plus(n * 3), minus(n * 3);
+        for (std::size_t i = 0; i < n; ++i) {
+            direction[i] = step * dq[i];
+        }
+        articulus::integrate(model, point.q.data(), direction.data(), 1.0, q.data());
+        articulus::center_of_mass_jacobian_jvp(model, workspace, q.data(),
+            static_cast<const double*>(nullptr), plus.data(), static_cast<double*>(nullptr));
+        for (std::size_t i = 0; i < n; ++i) {
+            direction[i] = -step * dq[i];
+        }
+        articulus::integrate(model, point.q.data(), direction.data(), 1.0, q.data());
+        articulus::center_of_mass_jacobian_jvp(model, workspace, q.data(),
+            static_cast<const double*>(nullptr), minus.data(), static_cast<double*>(nullptr));
+        for (std::size_t i = 0; i < n * 3; ++i) {
+            expect_near(J[i], expected[i], tolerance, "the columns match center_of_mass_jacobian");
+            expect_near(dJ[i], rate[i], tolerance, "J_com tangent is the rate at v = dq");
+            expect_near(dJ[i], (plus[i] - minus[i]) / (2 * step), fd_tolerance, "J_com tangent");
+        }
+        const std::vector<double> bar = random_vector(n * 3, 2);
+        std::vector<double> q_bar(n);
+        articulus::center_of_mass_jacobian_vjp(
+            model, workspace, point.q.data(), bar.data(), q_bar.data());
+        expect_near(dot(q_bar, dq), dot(bar, dJ), tolerance, "J_com VJP is the adjoint");
+    }
+
+    void test_invalid_body()
+    {
+        const articulus::Model<double> model = models::branching_tree<double>();
+        articulus::Workspace<double> workspace(model);
+        const Point point = make_point(model, 7);
+        std::vector<double> J(static_cast<std::size_t>(model.nv()) * 6);
+        expect_throws_as<std::out_of_range>(
+            [&] {
+                articulus::body_jacobian_jvp(model, workspace, point.q.data(),
+                    static_cast<const double*>(nullptr), model.num_bodies(), J.data(),
+                    static_cast<double*>(nullptr));
+            },
+            "body out of range");
     }
 
     void test_invalid_frame()
@@ -246,13 +390,39 @@ namespace articulus_test::frame_kinematics
                 [] { test_against_differences(simd_mimic::make_model<double>()); } },
             { "against_differences_mimic_floating",
                 [] { test_against_differences(simd_mimic::make_model<double>(true)); } },
+            { "frame_jacobian", [] { test_frame_jacobian(models::branching_tree<double>()); } },
+            { "frame_jacobian_mimic",
+                [] { test_frame_jacobian(simd_mimic::make_model<double>()); } },
+            { "frame_jacobian_mimic_floating",
+                [] { test_frame_jacobian(simd_mimic::make_model<double>(true)); } },
+            { "body_jacobian", [] { test_body_jacobian(models::branching_tree<double>()); } },
+            { "body_jacobian_mimic", [] { test_body_jacobian(simd_mimic::make_model<double>()); } },
+            { "body_jacobian_mimic_floating",
+                [] { test_body_jacobian(simd_mimic::make_model<double>(true)); } },
             { "center_of_mass_vjp",
                 [] { test_center_of_mass_vjp(models::branching_tree<double>()); } },
             { "center_of_mass_vjp_mimic",
                 [] { test_center_of_mass_vjp(simd_mimic::make_model<double>()); } },
             { "center_of_mass_vjp_mimic_floating",
                 [] { test_center_of_mass_vjp(simd_mimic::make_model<double>(true)); } },
+            { "center_of_mass_jacobian",
+                [] { test_center_of_mass_jacobian(models::branching_tree<double>()); } },
+            { "center_of_mass_jacobian_massive_root",
+                [] {
+                    test_center_of_mass_jacobian(
+                        models::with_massive_root(models::branching_tree<double>()));
+                } },
+            { "center_of_mass_vjp_massive_root",
+                [] {
+                    test_center_of_mass_vjp(
+                        models::with_massive_root(models::branching_tree<double>()));
+                } },
+            { "center_of_mass_jacobian_mimic",
+                [] { test_center_of_mass_jacobian(simd_mimic::make_model<double>()); } },
+            { "center_of_mass_jacobian_mimic_floating",
+                [] { test_center_of_mass_jacobian(simd_mimic::make_model<double>(true)); } },
             { "invalid_frame", test_invalid_frame },
+            { "invalid_body", test_invalid_body },
         };
     }
 

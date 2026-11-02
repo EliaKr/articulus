@@ -255,8 +255,8 @@ namespace articulus::cuda
             return;
         }
         detail::launch_kernel(batch, frame_velocity_kernel<T>,
-            batch.automatic_update_frame_velocities_threads_, stream,
-            "frame_velocity kernel launch", model.view(), batch.workspace_view(), frame);
+            batch.automatic_frame_velocity_threads_, stream, "frame_velocity kernel launch",
+            model.view(), batch.workspace_view(), frame);
         batch.mark_frame_velocity_target(frame);
     }
 
@@ -322,8 +322,8 @@ namespace articulus::cuda
             return;
         }
         detail::launch_kernel(batch, frame_acceleration_kernel<T>,
-            batch.automatic_update_frame_accelerations_threads_, stream,
-            "frame_acceleration kernel launch", model.view(), batch.workspace_view(), frame);
+            batch.automatic_frame_acceleration_threads_, stream, "frame_acceleration kernel launch",
+            model.view(), batch.workspace_view(), frame);
         batch.mark_frame_acceleration_target(frame);
     }
 

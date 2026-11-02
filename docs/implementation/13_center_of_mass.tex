@@ -28,7 +28,7 @@ File & Contents\\
 \midrule
 \code{core/jacobian\_time\_derivative.hpp} & world column, world body velocity, and the
 body/frame $\dot J$ in the three conventions\\
-\code{core/center\_of\_mass.hpp} & COM state, subtree moments, COM Jacobian and its derivative\\
+\code{core/center\_of\_mass.hpp} & COM state, subtree moments, COM Jacobian and its derivative, and their tangents and cotangents in $q$\\
 \bottomrule
 \end{tabular}
 \end{center}
@@ -120,6 +120,24 @@ accelerations only when the batch does not already hold them.
   \item \textbf{Validation.} The \code{Model} overloads must check the workspace, the \code{ModelView} ones cannot;
   a null optional output is an error at the level requested, not a request to skip it.
 \end{itemize}
+
+\subsection{Derivatives in the configuration}
+
+The cotangent of the center of mass, $\bar q=J_{\mathrm{com}}\transpose c$, is the torque of a uniform root acceleration
+$c/m$ acting on each body's mass through its own Jacobian. Its tangent is the center-of-mass velocity at $v=dq$.
+
+A column of the center-of-mass Jacobian is $J_k=R_b a_k/M$, with $a_k=m_b\nu_k+\omega_k\times h_b$ for the mass $m_b$ and
+first moment $h_b$ of the subtree of $b$ in $b$'s axes and $S_k=(\omega_k,\nu_k)$. Only the joints strictly below $b$ change
+$h_b$, and every joint from the root to $b$ turns its axes, so with $w$ the angular tangent of $b$ in its axes,
+\begin{equation}
+  dJ_k=R_b\,(w\times a_k+\omega_k\times dh_b)/M,
+\end{equation}
+which is $\dot J_{\mathrm{com}}$ at $v=dq$. For world cotangents $W_k$ and world axes $e_k=R_b\omega_k$, its adjoint is
+\begin{equation}
+  \bar q_j=e_j\cdot\sum_{k\succeq j}J_k\times W_k+J_j\cdot\sum_{k\prec j}W_k\times e_k,
+\end{equation}
+over the joints from $j$'s body down its subtree and those strictly above it: one pass from the root and one back, in
+$O(N_b+n_v)$. The universe never contributes mass.
 
 \subsection{Tests}
 

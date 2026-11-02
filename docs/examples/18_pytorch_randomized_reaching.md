@@ -31,7 +31,7 @@ v = v + dt * at.aba(model, q, v, gravity + step_torque, workspace=workspace)
 q = q + dt * v
 ...
 _, position = at.frame_placement(model, q, frame, workspace=workspace)
-twist = at.frame_velocity(model, q, v, frame, reference="local_world_aligned", workspace=workspace)
+twist = at.frame_velocity(model, q, v, frame, reference=arti.ReferenceFrame.LOCAL_WORLD_ALIGNED, workspace=workspace)
 ```
 
 `loss.backward()` then runs the analytical VJP of every step. The example first compares that gradient with a finite
@@ -54,7 +54,7 @@ shared = model.with_armature(armature).with_damping(damping).with_friction(frict
 **Forward mode.** `torch.autograd.forward_ad` reaches the closed-form JVPs, and the example checks them against the VJP.
 
 **A floating base.** A Go2's foot pose and center of mass go through `at.Configuration`, with a loss built from
-`at.log6`. The `SE3` algebra used for that loss runs on the CPU, so this part stays there.
+`at.log6`, on the same device as the rest of the example.
 
 ## What the checks mean
 
