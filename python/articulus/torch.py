@@ -92,6 +92,7 @@ if TYPE_CHECKING:
 __all__ = [
     "SE3", "log6", "SO3", "log3", "SE2", "se2_log",
     "Configuration", "aba", "rnea", "mass_matvec", "inverse_mass_matvec",
+    "make_workspace", "upload_inertias", "upload_gravity",
 ]
 
 
@@ -1050,7 +1051,14 @@ def _is_float32(model: Any) -> bool:
     return type(model).__name__ == "Model32"
 
 
-def _workspace(model: Any, batch_size: int, threads: int):
+def _workspace(model: Any, batch_size: int, threads: Any):
+    """The cached workspace for `threads`, or the caller's own when `threads` is one (the
+    `workspace=` of the dynamics ops, passed in its place: every argument of a custom Function
+    needs a gradient slot in backward, so this adds none)."""
+    if not isinstance(threads, int):
+        _check_workspace(threads, (_batch.BatchWorkspace, _batch.BatchWorkspace32), model,
+                         batch_size, "a CPU call needs a make_workspace(device='cpu') workspace")
+        return threads
     key = (id(model), batch_size, threads)
     cached = _WORKSPACE_CACHE.get(key)
     if cached is not None and cached[0] is model:
@@ -1080,7 +1088,26 @@ def _clear_cuda_workspace_cache() -> None:
 atexit.register(_clear_cuda_workspace_cache)
 
 
-def _cuda_workspace(model: Any, batch_size: int, threads_per_block: int, device_index: int):
+def _check_workspace(workspace: Any, types: tuple, model: Any, batch_size: int,
+                     wrong_type: str) -> None:
+    if not isinstance(workspace, types):
+        raise TypeError(f"{wrong_type}; got {type(workspace).__name__}")
+    if not workspace.uses_model(model):
+        raise ValueError("workspace was built for another model")
+    if workspace.batch_size != batch_size:
+        raise ValueError(
+            f"workspace has {workspace.batch_size} robots, but the tensors have {batch_size}")
+
+
+def _cuda_workspace(model: Any, batch_size: int, threads_per_block: Any, device_index: int):
+    """See `_workspace`: `threads_per_block` may be the caller's own `cu.Batch`."""
+    if not isinstance(threads_per_block, int):
+        _check_workspace(threads_per_block, (_cuda.Batch, _cuda.Batch32), model, batch_size,
+                         "a CUDA call needs a make_workspace(device='cuda') workspace")
+        if threads_per_block.device_index != device_index:
+            raise ValueError(f"workspace is on CUDA device {threads_per_block.device_index}, "
+                             f"but the tensors are on {device_index}")
+        return None, threads_per_block
     key = (id(model), batch_size, threads_per_block, device_index)
     cached = _CUDA_WORKSPACE_CACHE.get(key)
     if cached is not None and cached[0] is model:
@@ -1284,6 +1311,32 @@ def _check_cuda_companions(
             raise ValueError(f"{name} must be on CUDA device {device}, like the rest of this call")
 
 
+def _tracks_parameters(impl):
+    """Makes `backward` refuse to run once the workspace's per-robot parameters changed since
+    `forward`: it would otherwise silently differentiate through the new values."""
+    forward, backward = impl.forward, impl.backward
+
+    def workspace_of(ctx):
+        return ctx.workspace if hasattr(ctx, "workspace") else ctx.cuda_batch
+
+    def tracked_forward(ctx, *args):
+        result = forward(ctx, *args)
+        ctx.parameter_version = workspace_of(ctx).parameter_version
+        return result
+
+    def tracked_backward(ctx, *grads):
+        if workspace_of(ctx).parameter_version != ctx.parameter_version:
+            raise RuntimeError(
+                "the workspace's per-robot parameters changed between forward and backward; "
+                "run backward before uploading new ones")
+        return backward(ctx, *grads)
+
+    impl.forward = staticmethod(tracked_forward)
+    impl.backward = staticmethod(tracked_backward)
+    return impl
+
+
+@_tracks_parameters
 class _AbaImpl:
     """q is (value, carrier): value is this model's full ambient q (plain data, used for the
     native call); carrier is the full tangent-shaped q whose gradient -- aba_vjp's own q_bar,
@@ -1317,6 +1370,7 @@ class _AbaImpl:
         )
 
 
+@_tracks_parameters
 class _CudaAbaImpl:
     """The CUDA counterpart of _AbaImpl: q/v/tau are plain CUDA (batch, nv) tensors (no
     Configuration -- the manifold ops have no CUDA implementation). Nothing here keeps the
@@ -1351,6 +1405,7 @@ class _CudaAbaImpl:
         return q_bar, v_bar, tau_bar, None, None
 
 
+@_tracks_parameters
 class _CudaConfigurationAbaImpl:
     """The Configuration-on-CUDA counterpart of _AbaImpl/_CudaAbaImpl: q_value/q_carrier are the
     Configuration's own assembled blocks -- CPU if any block was built from CPU-only manifold
@@ -1400,7 +1455,60 @@ class _CudaConfigurationAbaImpl:
         return None, q_bar, v_bar, tau_bar, None, None, None
 
 
-def aba(model: Any, q: Any, v: Any, tau: Any, *, threads: int = 0, threads_per_block: int = 0):
+def make_workspace(model: Any, batch_size: int, *, device: Any = "cpu", threads: int = 0,
+                   threads_per_block: int = 0):
+    """A workspace of its own for per-robot parameters, to pass as `workspace=` to `aba`, `rnea`,
+    `mass_matvec` and `inverse_mass_matvec`: a `BatchWorkspace` for a CPU `device`, a `cu.Batch` for
+    a CUDA one. Those calls then ignore their `threads` and `threads_per_block`."""
+    torch = _require_torch()
+    device = torch.device(device)
+    if device.type == "cpu":
+        workspace_type = _batch.BatchWorkspace32 if _is_float32(model) else _batch.BatchWorkspace
+        return workspace_type(model, batch_size, threads=threads)
+    if device.type != "cuda":
+        raise ValueError(f"unsupported device {device}")
+    device_index = torch.cuda.current_device() if device.index is None else device.index
+    device_model_type = _cuda.DeviceModel32 if _is_float32(model) else _cuda.DeviceModel
+    batch_type = _cuda.Batch32 if _is_float32(model) else _cuda.Batch
+    with torch.cuda.device(device_index):
+        return batch_type(device_model_type(model), model, batch_size, threads_per_block)
+
+
+def _upload_array(torch, workspace: Any, array: Any) -> np.ndarray:
+    """A `(batch, ...)` tensor or array as the `(..., batch)` host array the uploads read."""
+    dtype = np.float32 if type(workspace).__name__.endswith("32") else np.float64
+    tensor = torch.as_tensor(array).detach().cpu().movedim(0, -1)
+    return np.ascontiguousarray(tensor.numpy(), dtype=dtype)
+
+
+def _upload_robots(robots: Any) -> "list[int] | None":
+    return None if robots is None else np.asarray(robots.cpu() if hasattr(robots, "cpu") else robots
+                                                  ).ravel().tolist()
+
+
+def upload_inertias(workspace: Any, mass: Any, com: Any, inertia_com: Any, *, robots: Any = None):
+    """Give each robot of a `make_workspace` workspace its own body inertias, with the batch first:
+    `mass` is `(batch, num_bodies)`, `com` `(batch, num_bodies, 3)`, and `inertia_com`, about the
+    center of mass, `(batch, num_bodies, 3, 3)`. With `robots`, batch is `len(robots)` and the
+    other robots keep their values. Values on a CUDA device are copied to the host, where the
+    derived values are computed. Run `backward` first for any graph that used this workspace."""
+    torch = _require_torch()
+    workspace.upload_inertias(_upload_array(torch, workspace, mass),
+                              _upload_array(torch, workspace, com),
+                              _upload_array(torch, workspace, inertia_com),
+                              robots=_upload_robots(robots))
+
+
+def upload_gravity(workspace: Any, gravity: Any, *, robots: Any = None):
+    """Give each robot of a `make_workspace` workspace its own gravity, `(batch, 3)`. `robots` and
+    `backward`: see `upload_inertias`."""
+    torch = _require_torch()
+    workspace.upload_gravity(_upload_array(torch, workspace, gravity),
+                             robots=_upload_robots(robots))
+
+
+def aba(model: Any, q: Any, v: Any, tau: Any, *, threads: int = 0, threads_per_block: int = 0,
+        workspace: Any = None):
     """Forward dynamics: (q, v, tau) -> a. `q` is a `Configuration`, or a plain `(batch, nv)`
     tensor if `model` has no `so3`/`se2`/`se3` joint. CUDA dispatch follows `v`/`tau`'s device
     for a `Configuration` (its own device cannot be inspected before assembling it -- see the
@@ -1412,6 +1520,8 @@ def aba(model: Any, q: Any, v: Any, tau: Any, *, threads: int = 0, threads_per_b
     worker threads) and `threads_per_block` (CUDA, 0 = occupancy-based) each only affect their
     own backend."""
     torch = _require_torch()
+    if workspace is not None:
+        threads = threads_per_block = workspace
     device_index = _use_cuda_dynamics(model, q, v, tau)
     if device_index is None:
         q_value, q_carrier = _resolve_q(model, q)
@@ -1427,6 +1537,7 @@ def aba(model: Any, q: Any, v: Any, tau: Any, *, threads: int = 0, threads_per_b
     return _get_function(torch, _CudaAbaImpl).apply(q, v, tau, model, threads_per_block)
 
 
+@_tracks_parameters
 class _RneaImpl:
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, a, model, threads):
@@ -1456,6 +1567,7 @@ class _RneaImpl:
         )
 
 
+@_tracks_parameters
 class _CudaRneaImpl:
     """The CUDA counterpart of _RneaImpl; see _CudaAbaImpl for why q/v/a are saved and
     re-uploaded in backward rather than trusting the cached batch's own buffers."""
@@ -1486,6 +1598,7 @@ class _CudaRneaImpl:
         return q_bar, v_bar, a_bar, None, None
 
 
+@_tracks_parameters
 class _CudaConfigurationRneaImpl:
     """The Configuration-on-CUDA counterpart of _RneaImpl/_CudaRneaImpl; see
     _CudaConfigurationAbaImpl for the exactly-one-copy-each-way discipline (q_value uploaded at
@@ -1520,11 +1633,14 @@ class _CudaConfigurationRneaImpl:
         return None, q_bar, v_bar, a_bar, None, None, None
 
 
-def rnea(model: Any, q: Any, v: Any, a: Any, *, threads: int = 0, threads_per_block: int = 0):
+def rnea(model: Any, q: Any, v: Any, a: Any, *, threads: int = 0, threads_per_block: int = 0,
+        workspace: Any = None):
     """Inverse dynamics: (q, v, a) -> tau. `q` is a `Configuration`, or a plain `(batch, nv)`
     tensor if `model` has no `so3`/`se2`/`se3` joint. CUDA dispatch, the host-round-trip
     exception for a `Configuration`, and `threads`/`threads_per_block`: see `aba`."""
     torch = _require_torch()
+    if workspace is not None:
+        threads = threads_per_block = workspace
     device_index = _use_cuda_dynamics(model, q, v, a)
     if device_index is None:
         q_value, q_carrier = _resolve_q(model, q)
@@ -1540,6 +1656,7 @@ def rnea(model: Any, q: Any, v: Any, a: Any, *, threads: int = 0, threads_per_bl
     return _get_function(torch, _CudaRneaImpl).apply(q, v, a, model, threads_per_block)
 
 
+@_tracks_parameters
 class _MassMatvecImpl:
     @staticmethod
     def forward(ctx, q_value, q_carrier, x, model, threads):
@@ -1566,6 +1683,7 @@ class _MassMatvecImpl:
         )
 
 
+@_tracks_parameters
 class _CudaMassMatvecImpl:
     """The CUDA counterpart of _MassMatvecImpl; see _CudaAbaImpl for why q/x are saved and
     re-uploaded in backward."""
@@ -1597,6 +1715,7 @@ class _CudaMassMatvecImpl:
         return q_bar, x_bar, None, None
 
 
+@_tracks_parameters
 class _CudaConfigurationMassMatvecImpl:
     """The Configuration-on-CUDA counterpart of _MassMatvecImpl/_CudaMassMatvecImpl; see
     _CudaConfigurationAbaImpl for the exactly-one-copy-each-way discipline."""
@@ -1630,12 +1749,15 @@ class _CudaConfigurationMassMatvecImpl:
         return None, q_bar, x_bar, None, None, None
 
 
-def mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 0, threads_per_block: int = 0):
+def mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 0, threads_per_block: int = 0,
+        workspace: Any = None):
     """M(q) @ x, differentiable in both q and x. `q` is a `Configuration`, or a plain
     `(batch, nv)` tensor if `model` has no `so3`/`se2`/`se3` joint. CUDA dispatch, the
     host-round-trip exception for a `Configuration`, and `threads`/`threads_per_block`: see
     `aba`."""
     torch = _require_torch()
+    if workspace is not None:
+        threads = threads_per_block = workspace
     device_index = _use_cuda_dynamics(model, q, x)
     if device_index is None:
         q_value, q_carrier = _resolve_q(model, q)
@@ -1651,6 +1773,7 @@ def mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 0, threads_per_blo
     return _get_function(torch, _CudaMassMatvecImpl).apply(q, x, model, threads_per_block)
 
 
+@_tracks_parameters
 class _InverseMassMatvecImpl:
     @staticmethod
     def forward(ctx, q_value, q_carrier, x, model, threads):
@@ -1678,6 +1801,7 @@ class _InverseMassMatvecImpl:
         )
 
 
+@_tracks_parameters
 class _CudaInverseMassMatvecImpl:
     """The CUDA counterpart of _InverseMassMatvecImpl; see _CudaAbaImpl for why q/x are saved and
     re-uploaded in backward."""
@@ -1709,6 +1833,7 @@ class _CudaInverseMassMatvecImpl:
         return q_bar, x_bar, None, None
 
 
+@_tracks_parameters
 class _CudaConfigurationInverseMassMatvecImpl:
     """The Configuration-on-CUDA counterpart of _InverseMassMatvecImpl/_CudaInverseMassMatvecImpl;
     see _CudaConfigurationAbaImpl for the exactly-one-copy-each-way discipline."""
@@ -1743,12 +1868,15 @@ class _CudaConfigurationInverseMassMatvecImpl:
 
 
 def inverse_mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 0,
-                        threads_per_block: int = 0):
+                        threads_per_block: int = 0,
+        workspace: Any = None):
     """M(q)^-1 @ x, differentiable in both q and x. `q` is a `Configuration`, or a plain
     `(batch, nv)` tensor if `model` has no `so3`/`se2`/`se3` joint. CUDA dispatch, the
     host-round-trip exception for a `Configuration`, and `threads`/`threads_per_block`: see
     `aba`."""
     torch = _require_torch()
+    if workspace is not None:
+        threads = threads_per_block = workspace
     device_index = _use_cuda_dynamics(model, q, x)
     if device_index is None:
         q_value, q_carrier = _resolve_q(model, q)

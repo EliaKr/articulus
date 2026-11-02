@@ -15,6 +15,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -165,6 +167,15 @@ namespace articulus::cuda
             check(cudaMemcpy(destination, source, count * sizeof(T), cudaMemcpyHostToDevice),
                 "cudaMemcpy H2D");
         }
+
+        // dst[robots[i] * words + word] = src[i * words + word] for `count` robots of `words`
+        // numbers each, asynchronous on the default stream. `robots` must not repeat.
+        template <class T>
+        void scatter_robot_words(T* dst, const T* src, const int* robots, int count, int words);
+
+        extern template void scatter_robot_words<float>(float*, const float*, const int*, int, int);
+        extern template void scatter_robot_words<double>(
+            double*, const double*, const int*, int, int);
 
         // Checked once, when a Batch is constructed, and always on: a negative
         // or oversized block size would produce an invalid grid and a failed
@@ -802,8 +813,13 @@ namespace articulus::cuda
         /**
          * @brief `upload_inertias` for some robots only; the others keep their values.
          * @param robots The robots to change.
+         *
+         * Makes one transfer of the changed values, however many robots change, and returns once
+         * they are in place on every stream.
+         *
+         * @param robots The robots to change, each at most once.
          * @param inertias `inertias[body * robots.size() + i]` for `robots[i]`.
-         * @throws std::invalid_argument As above, or when a robot is not in the batch.
+         * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
          */
         // clang-format on
         void upload_inertias(
@@ -818,19 +834,23 @@ namespace articulus::cuda
             }
             check_robots(robots);
             ensure_inertia_overrides();
-            std::vector<CompactInertia<T>> robot_major(bodies);
-            std::vector<T> tolerances(bodies);
+            static_assert(sizeof(CompactInertia<T>) == 10 * sizeof(T), "CompactInertia layout");
+            const std::size_t inertia_words = bodies * 10;
+            RobotStaging staging(robots, inertia_words + bodies);
+            T* staged_inertias = staging.values();
+            T* staged_tolerances = staged_inertias + robots.size() * inertia_words;
             for (std::size_t i = 0; i < robots.size(); ++i) {
                 model_owner_->host_model().joint_inertia_tolerances(
-                    inertias.data() + i, robots.size(), tolerances.data(), 1);
+                    inertias.data() + i, robots.size(), staged_tolerances + i * bodies, 1);
                 for (std::size_t body = 0; body < bodies; ++body) {
-                    robot_major[body] = CompactInertia<T>::from(inertias[body * robots.size() + i]);
+                    const CompactInertia<T> compact
+                        = CompactInertia<T>::from(inertias[body * robots.size() + i]);
+                    std::memcpy(
+                        staged_inertias + i * inertia_words + body * 10, &compact, sizeof(compact));
                 }
-                const std::size_t start = static_cast<std::size_t>(robots[i]) * bodies;
-                detail::copy_to_device(robot_inertia_ + start, robot_major.data(), bodies);
-                detail::copy_to_device(
-                    robot_joint_inertia_tolerance_ + start, tolerances.data(), bodies);
             }
+            staging.scatter({ { reinterpret_cast<T*>(robot_inertia_), inertia_words },
+                { robot_joint_inertia_tolerance_, bodies } });
             invalidate_computed_state();
         }
 
@@ -857,7 +877,11 @@ namespace articulus::cuda
         // clang-format off
         /**
          * @brief `upload_gravity` for some robots only; the others keep their values.
-         * @throws std::invalid_argument As above, or when a robot is not in the batch.
+         *
+         * Makes one transfer of the changed values, however many robots change, and returns once
+         * they are in place on every stream.
+         *
+         * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
          */
         // clang-format on
         void upload_gravity(const std::vector<int>& robots, const std::vector<Vec3<T>>& gravity)
@@ -870,9 +894,10 @@ namespace articulus::cuda
             }
             check_robots(robots);
             ensure_gravity_override();
-            for (std::size_t i = 0; i < robots.size(); ++i) {
-                detail::copy_to_device(robot_gravity_ + robots[i], gravity.data() + i, 1);
-            }
+            static_assert(sizeof(Vec3<T>) == 3 * sizeof(T), "Vec3 layout");
+            RobotStaging staging(robots, 3);
+            std::memcpy(staging.values(), gravity.data(), gravity.size() * sizeof(Vec3<T>));
+            staging.scatter({ { reinterpret_cast<T*>(robot_gravity_), std::size_t { 3 } } });
             invalidate_computed_state();
         }
 
@@ -1797,12 +1822,67 @@ namespace articulus::cuda
 
         void check_robots(const std::vector<int>& robots) const
         {
+            std::vector<bool> seen(static_cast<std::size_t>(batch_size_));
             for (const int robot : robots) {
                 if (robot < 0 || robot >= batch_size_) {
                     throw std::invalid_argument("CUDA robot index is out of range");
                 }
+                if (seen[static_cast<std::size_t>(robot)]) {
+                    throw std::invalid_argument("CUDA robot index is repeated");
+                }
+                seen[static_cast<std::size_t>(robot)] = true;
             }
         }
+
+        // The values and robot indices of a partial upload, sent to the device in one transfer
+        // and then copied into place on the device.
+        class RobotStaging
+        {
+        public:
+            struct Target
+            {
+                T* destination;
+                std::size_t words;
+            };
+
+            // `words` numbers per robot, over all the targets of `scatter`.
+            RobotStaging(const std::vector<int>& robots, std::size_t words) :
+                robots_(robots),
+                value_count_(robots.size() * words),
+                host_(value_count_ + (robots.size() * sizeof(int) + sizeof(T) - 1) / sizeof(T))
+            {
+                if (!robots.empty()) {
+                    std::memcpy(
+                        host_.data() + value_count_, robots.data(), robots.size() * sizeof(int));
+                }
+            }
+
+            T* values() { return host_.data(); }
+
+            void scatter(std::initializer_list<Target> targets)
+            {
+                if (robots_.empty()) {
+                    return;
+                }
+                detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+                T* device = detail::allocate<T>(host_.size());
+                detail::copy_to_device(device, host_.data(), host_.size());
+                const int* device_robots = reinterpret_cast<const int*>(device + value_count_);
+                const T* source = device;
+                for (const Target& target : targets) {
+                    detail::scatter_robot_words(target.destination, source, device_robots,
+                        static_cast<int>(robots_.size()), static_cast<int>(target.words));
+                    source += robots_.size() * target.words;
+                }
+                detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
+                cudaFree(device);
+            }
+
+        private:
+            const std::vector<int>& robots_;
+            std::size_t value_count_;
+            std::vector<T> host_;
+        };
 
         // First per-robot upload: every robot starts from the model's values.
         void ensure_inertia_overrides()

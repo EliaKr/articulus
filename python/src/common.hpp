@@ -57,6 +57,7 @@ namespace articulus_py
     template <class T> using In1 = FastIn<T, 1>;
     template <class T> using In2 = FastIn<T, 2>;
     template <class T> using In3 = FastIn<T, 3>;
+    template <class T> using In4 = FastIn<T, 4>;
 
     // Whether a buffer-protocol format string ("d", "<d", "=f", ...) names the scalar type T.
     template <class T> bool buffer_format_is(const char* format)
@@ -195,6 +196,50 @@ namespace articulus_py
         if (!condition) {
             throw nb::value_error(message.c_str());
         }
+    }
+
+    // Per-robot parameters of a batch, with the batch as the last axis: mass (bodies, batch), com
+    // (bodies, 3, batch), inertia_com (bodies, 3, 3, batch) into
+    // inertias[body * batch + robot]. `batch` is the number of robots being uploaded.
+    template <class T>
+    std::vector<articulus::SpatialInertia<T>> inertias_from_arrays(const In2<T>& mass,
+        const In3<T>& com, const In4<T>& inertia_com, std::size_t bodies, std::size_t batch)
+    {
+        require(mass.shape(0) == bodies && mass.shape(1) == batch,
+            "mass must have shape (num_bodies, batch)");
+        require(com.shape(0) == bodies && com.shape(1) == 3 && com.shape(2) == batch,
+            "com must have shape (num_bodies, 3, batch)");
+        require(inertia_com.shape(0) == bodies && inertia_com.shape(1) == 3
+                && inertia_com.shape(2) == 3 && inertia_com.shape(3) == batch,
+            "inertia_com must have shape (num_bodies, 3, 3, batch)");
+        std::vector<articulus::SpatialInertia<T>> inertias(bodies * batch);
+        for (std::size_t body = 0; body < bodies; ++body) {
+            for (std::size_t robot = 0; robot < batch; ++robot) {
+                articulus::SpatialInertia<T>& inertia = inertias[body * batch + robot];
+                inertia.mass = mass.data()[body * batch + robot];
+                const T* center = com.data() + (body * 3) * batch + robot;
+                inertia.center = { center[0], center[batch], center[2 * batch] };
+                const T* entries = inertia_com.data() + (body * 9) * batch + robot;
+                for (std::size_t entry = 0; entry < 9; ++entry) {
+                    inertia.inertia_com.v[entry] = entries[entry * batch];
+                }
+            }
+        }
+        return inertias;
+    }
+
+    // gravity (3, batch) into one vector per robot.
+    template <class T>
+    std::vector<articulus::Vec3<T>> gravity_from_array(const In2<T>& gravity, std::size_t batch)
+    {
+        require(gravity.shape(0) == 3 && gravity.shape(1) == batch,
+            "gravity must have shape (3, batch)");
+        std::vector<articulus::Vec3<T>> vectors(batch);
+        for (std::size_t robot = 0; robot < batch; ++robot) {
+            vectors[robot] = { gravity.data()[robot], gravity.data()[batch + robot],
+                gravity.data()[2 * batch + robot] };
+        }
+        return vectors;
     }
 
     template <class Array>

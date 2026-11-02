@@ -664,9 +664,9 @@ namespace articulus::simd
         // clang-format off
         /**
          * @brief `upload_inertias` for some robots only; the others keep their values.
-         * @param robots The robots to change.
+         * @param robots The robots to change, each at most once.
          * @param inertias `inertias[body * robots.size() + i]` for `robots[i]`.
-         * @throws std::invalid_argument As above, or when a robot is not in the batch.
+         * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
          */
         // clang-format on
         void upload_inertias(
@@ -708,7 +708,7 @@ namespace articulus::simd
         // clang-format off
         /**
          * @brief `upload_gravity` for some robots only; the others keep their values.
-         * @throws std::invalid_argument As above, or when a robot is not in the batch.
+         * @throws std::invalid_argument As above, or when a robot is not in the batch or repeats.
          */
         // clang-format on
         void upload_gravity(const std::vector<int>& robots, const std::vector<Vec3<T>>& gravity)
@@ -1161,10 +1161,15 @@ namespace articulus::simd
 
         void check_robots(const std::vector<int>& robots) const
         {
+            std::vector<bool> seen(static_cast<std::size_t>(batch_size_));
             for (const int robot : robots) {
                 if (robot < 0 || robot >= batch_size_) {
                     throw std::invalid_argument("SIMD robot index is out of range");
                 }
+                if (seen[static_cast<std::size_t>(robot)]) {
+                    throw std::invalid_argument("SIMD robot index is repeated");
+                }
+                seen[static_cast<std::size_t>(robot)] = true;
             }
         }
 

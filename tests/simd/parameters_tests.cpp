@@ -178,6 +178,9 @@ namespace articulus_test::simd_parameters
             [&] { workspace.upload_gravity({ 3 }, { articulus::Vec3<T> { } }); },
             "robot out of range");
         expect_throws_as<std::invalid_argument>(
+            [&] { workspace.upload_gravity({ 1, 1 }, std::vector<articulus::Vec3<T>>(2)); },
+            "repeated robot");
+        expect_throws_as<std::invalid_argument>(
             [&] {
                 workspace.upload_gravity(std::vector<articulus::Vec3<T>>(
                     3, articulus::Vec3<T> { T(0), std::numeric_limits<T>::quiet_NaN(), T(0) }));

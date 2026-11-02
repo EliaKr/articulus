@@ -160,7 +160,9 @@ in memory traffic than rebuilding it. Shared parameters use the same storage and
 CUDA's plain ABA, which keeps a second kernel for shared parameters, because the compact read makes it about 10\%
 slower in double precision at large batches, for a reason we have not found. Tail lanes of the last SIMD pack keep the
 model's values, so they never look singular. Uploads compute the derived values on the host, so they belong in resets
-rather than in every step.
+rather than in every step. An upload for some robots of a CUDA batch stages its values and robot indices together,
+sends them in one transfer, and a small kernel copies them into place, because a transfer per robot costs more than the
+copy on the device.
 
 
 \subsection{What is intentionally not computed}

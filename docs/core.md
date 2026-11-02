@@ -686,7 +686,9 @@ silently disagree with them. Two things replace mutation:
   `Workspace` or `DeviceModel` for it. This is also how scalar code gives each robot its own values.
 - `upload_inertias` and `upload_gravity`, on `simd::Workspace`, `simd::Batch` and `cuda::Batch`, give
   each robot of a batch its own values; they are per-run state like `q` and `v`.
-  `clear_parameter_overrides` returns to the model's values and frees the memory.
+  `clear_parameter_overrides` returns to the model's values and frees the memory. An upload for some
+  robots of a `cuda::Batch` sends the changed values in one transfer and copies them into place on the
+  device, and it returns once they are there on every stream.
 
 The batched algorithms read inertias through one stride, `robot * stride + body`: zero while all robots
 share the model's values, and the number of bodies after an upload. They read the ten numbers of a

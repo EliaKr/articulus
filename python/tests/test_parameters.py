@@ -1,0 +1,341 @@
+"""Per-robot inertias and gravity through articulus.batch, articulus.cuda and articulus.torch: every
+batch result must match a scalar evaluation of a model that has that robot's values."""
+import numpy as np
+import pytest
+
+import articulus as arti
+import articulus.batch as batch
+from conftest import TREES, make_tree
+
+cu = arti.cuda
+needs_cuda = pytest.mark.skipif(cu is None or not cu.is_available(), reason="no CUDA build or device")
+
+
+def parameters(model, count, seed=0):
+    """mass (bodies, count), com (bodies, 3, count), inertia_com (bodies, 3, 3, count), gravity
+    (3, count): the model's values, different for every robot."""
+    rng = np.random.default_rng(seed)
+    inertias = [model.inertia(body) for body in range(model.num_bodies)]
+    scale = rng.uniform(0.5, 2.0, (model.num_bodies, count))
+    mass = np.stack([i.mass * s for i, s in zip(inertias, scale)])
+    com = np.stack([i.com[:, None] + rng.uniform(-0.01, 0.01, (3, count)) for i in inertias])
+    inertia_com = np.stack([i.inertia_com[:, :, None] * s for i, s in zip(inertias, scale)])
+    gravity = np.asarray(model.gravity)[:, None] + rng.uniform(-1.0, 1.0, (3, count))
+    return mass, com, inertia_com, gravity
+
+
+def robot_model(model, mass, com, inertia_com, gravity, robot):
+    inertia = arti.Inertia32 if isinstance(model, arti.Model32) else arti.Inertia
+    inertias = [inertia(mass[body, robot], com[body, :, robot], inertia_com[body, :, :, robot])
+                for body in range(model.num_bodies)]
+    return model.with_inertias(inertias).with_gravity(gravity[:, robot])
+
+
+def states(model, count, seed=0):
+    rng = np.random.default_rng(seed)
+    q = np.stack([arti.random_configuration(model, seed=seed * 1000 + i) for i in range(count)], axis=1)
+    return q, rng.uniform(-1, 1, (model.nv, count)), rng.uniform(-1, 1, (model.nv, count))
+
+
+def expected_dynamics(models, q, v, a, tau):
+    return (np.stack([arti.rnea(m, q[:, i], v[:, i], a[:, i]) for i, m in enumerate(models)], axis=1),
+            np.stack([arti.aba(m, q[:, i], v[:, i], tau[:, i]) for i, m in enumerate(models)], axis=1))
+
+
+def cuda_batch(model, count):
+    return cu.Batch(cu.DeviceModel(model), model, count)
+
+
+def simd_dynamics(ws, q, v, a, tau):
+    return batch.rnea(ws, q, v, a), batch.aba(ws, q, v, tau)
+
+
+def cuda_dynamics(b, q, v, a, tau):
+    b.upload(q=q, v=v, a=a)
+    result = np.array(cu.rnea(b))
+    b.upload(tau=tau)  # rnea wrote the batch's tau
+    return result, np.array(cu.aba(b))
+
+
+BACKENDS = [
+    pytest.param(lambda model, count: batch.BatchWorkspace(model, count), simd_dynamics, id="simd"),
+    pytest.param(cuda_batch, cuda_dynamics, id="cuda", marks=needs_cuda),
+]
+
+
+@pytest.mark.parametrize("make,dynamics", BACKENDS)
+@pytest.mark.parametrize("seed,floating,mimic", TREES)
+def test_every_robot_has_its_own_parameters(make, dynamics, seed, floating, mimic):
+    count = 5
+    model = make_tree(seed, floating, mimic)
+    workspace = make(model, count)
+    q, v, a = states(model, count, seed)
+    tau = np.random.default_rng(seed + 1).uniform(-1, 1, (model.nv, count))
+    mass, com, inertia_com, gravity = parameters(model, count, seed)
+    assert workspace.parameter_override_bytes == 0
+    version = workspace.parameter_version
+    workspace.upload_inertias(mass, com, inertia_com)
+    workspace.upload_gravity(gravity)
+    assert workspace.parameter_override_bytes > 0
+    assert workspace.parameter_version != version
+
+    models = [robot_model(model, mass, com, inertia_com, gravity, i) for i in range(count)]
+    for result, expected in zip(dynamics(workspace, q, v, a, tau), expected_dynamics(models, q, v, a, tau)):
+        np.testing.assert_allclose(result, expected, rtol=1e-9, atol=1e-9)
+
+
+@pytest.mark.parametrize("make,dynamics", BACKENDS)
+def test_partial_upload_and_clear(make, dynamics):
+    count = 9
+    model = make_tree(2, True, False)
+    workspace = make(model, count)
+    q, v, a = states(model, count)
+    tau = np.random.default_rng(1).uniform(-1, 1, (model.nv, count))
+    mass, com, inertia_com, gravity = parameters(model, count)
+    robots = [7, 0, 4]
+
+    workspace.upload_inertias(mass[:, robots], com[:, :, robots], inertia_com[:, :, :, robots],
+                              robots=robots)
+    workspace.upload_gravity(gravity[:, robots], robots=np.array(robots))
+    models = [robot_model(model, mass, com, inertia_com, gravity, i) if i in robots else model
+              for i in range(count)]
+    for result, expected in zip(dynamics(workspace, q, v, a, tau), expected_dynamics(models, q, v, a, tau)):
+        np.testing.assert_allclose(result, expected, rtol=1e-9, atol=1e-9)
+
+    workspace.clear_parameter_overrides()
+    assert workspace.parameter_override_bytes == 0
+    nominal = [model] * count
+    for result, expected in zip(dynamics(workspace, q, v, a, tau), expected_dynamics(nominal, q, v, a, tau)):
+        np.testing.assert_allclose(result, expected, rtol=1e-9, atol=1e-9)
+
+
+@pytest.mark.parametrize("make,dynamics", BACKENDS)
+def test_invalid_uploads(make, dynamics):
+    count = 4
+    model = make_tree(2, True, False)
+    workspace = make(model, count)
+    mass, com, inertia_com, gravity = parameters(model, count)
+    with pytest.raises(ValueError, match="mass must have shape"):
+        workspace.upload_inertias(mass[:, :2], com, inertia_com)
+    with pytest.raises(ValueError, match="com must have shape"):
+        workspace.upload_inertias(mass, com[:, :, :2], inertia_com)
+    with pytest.raises(ValueError, match="inertia_com must have shape"):
+        workspace.upload_inertias(mass, com, inertia_com[:, :, :, :2])
+    with pytest.raises(ValueError, match="gravity must have shape"):
+        workspace.upload_gravity(gravity[:2])
+    negative = mass.copy()
+    negative[1, 1] = -1.0
+    with pytest.raises(ValueError, match="negative"):
+        workspace.upload_inertias(negative, com, inertia_com)
+    asymmetric = inertia_com.copy()
+    asymmetric[1, 0, 1, 1] += 1.0
+    with pytest.raises(ValueError, match="symmetric"):
+        workspace.upload_inertias(mass, com, asymmetric)
+    with pytest.raises(ValueError, match="out of range"):
+        workspace.upload_gravity(gravity[:, :1], robots=[count])
+    with pytest.raises(ValueError, match="repeated"):
+        workspace.upload_gravity(gravity[:, :2], robots=[1, 1])
+    assert workspace.parameter_override_bytes == 0
+
+
+def test_float32():
+    count = 5
+    model = make_tree(2, True, False)
+    model32 = model.to_float32()
+    workspace = batch.BatchWorkspace32(model32, count)
+    mass, com, inertia_com, gravity = (x.astype(np.float32) for x in parameters(model32, count))
+    workspace.upload_inertias(mass, com, inertia_com)
+    workspace.upload_gravity(gravity)
+    q, v, acceleration = (x.astype(np.float32) for x in states(model32, count))
+    result = batch.rnea(workspace, q, v, acceleration)
+    assert result.dtype == np.float32
+    for i in range(count):
+        np.testing.assert_allclose(
+            result[:, i],
+            arti.rnea(robot_model(model32, mass, com, inertia_com, gravity, i), q[:, i], v[:, i],
+                      acceleration[:, i]),
+            rtol=2e-3, atol=2e-3)
+
+
+# ---- articulus.torch ---------------------------------------------------------------------------
+
+torch = pytest.importorskip("torch")
+import articulus.torch as at  # noqa: E402
+
+needs_torch_cuda = pytest.mark.skipif(
+    cu is None or not cu.is_available() or not torch.cuda.is_available(),
+    reason="no CUDA build or device available (for articulus, or for PyTorch)")
+DEVICES = ["cpu", pytest.param("cuda:0", marks=needs_torch_cuda)]
+
+
+def fixed_base_model(count=3):
+    model = arti.Model()
+    model.add_root()
+    inertia = arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02)
+    placement = np.eye(4)
+    placement[:3, 3] = [0.1, 0.0, 0.1]
+    for i in range(count):
+        axis = np.array([0.0, 0.0, 1.0]) if i % 2 == 0 else np.array([1.0, 0.0, 0.0])
+        parent = 0 if i == 0 else model.num_bodies - 1
+        model.add_body(f"link{i}", parent, arti.Joint.revolute(axis), placement, inertia)
+    return model
+
+
+def tensors(model, count, device, seed=0):
+    rng = np.random.default_rng(seed)
+    return [torch.tensor(rng.uniform(-1, 1, (count, model.nv)), dtype=torch.float64, device=device,
+                         requires_grad=True) for _ in range(3)]
+
+
+def batch_first(mass, com, inertia_com, gravity):
+    return (torch.as_tensor(np.moveaxis(mass, -1, 0)), torch.as_tensor(np.moveaxis(com, -1, 0)),
+            torch.as_tensor(np.moveaxis(inertia_com, -1, 0)), torch.as_tensor(np.moveaxis(gravity, -1, 0)))
+
+
+def cpu_columns(tensor):
+    return tensor.detach().cpu().numpy().T
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_torch_dynamics_use_the_workspace(device):
+    count = 6
+    model = fixed_base_model()
+    workspace = at.make_workspace(model, count, device=device)
+    params = parameters(model, count)
+    mass, com, inertia_com, gravity = batch_first(*params)
+    at.upload_inertias(workspace, mass.to(device), com.to(device), inertia_com.to(device))
+    at.upload_gravity(workspace, gravity.to(device))
+    q, v, a = tensors(model, count, device)
+    models = [robot_model(model, *params, i) for i in range(count)]
+
+    tau = at.rnea(model, q, v, a, workspace=workspace)
+    acceleration = at.aba(model, q, v, tau.detach(), workspace=workspace)
+    expected_tau, _ = expected_dynamics(models, cpu_columns(q), cpu_columns(v), cpu_columns(a), cpu_columns(a))
+    np.testing.assert_allclose(cpu_columns(tau), expected_tau, rtol=1e-9, atol=1e-9)
+    np.testing.assert_allclose(cpu_columns(acceleration), cpu_columns(a), rtol=1e-7, atol=1e-7)
+
+    product = at.mass_matvec(model, q, a, workspace=workspace)
+    back = at.inverse_mass_matvec(model, q, product.detach(), workspace=workspace)
+    np.testing.assert_allclose(cpu_columns(back), cpu_columns(a), rtol=1e-7, atol=1e-7)
+
+    # The same call without the workspace still uses the model's own values.
+    nominal = at.rnea(model, q, v, a)
+    expected_nominal, _ = expected_dynamics([model] * count, cpu_columns(q), cpu_columns(v),
+                                            cpu_columns(a), cpu_columns(a))
+    np.testing.assert_allclose(cpu_columns(nominal), expected_nominal, rtol=1e-9, atol=1e-9)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_torch_gradient_uses_each_robots_parameters(device):
+    count = 3
+    model = fixed_base_model()
+    workspace = at.make_workspace(model, count, device=device)
+    params = parameters(model, count)
+    mass, com, inertia_com, gravity = batch_first(*params)
+    at.upload_inertias(workspace, mass, com, inertia_com)
+    at.upload_gravity(workspace, gravity)
+    q, v, tau = tensors(model, count, device)
+    cotangent = torch.tensor(np.random.default_rng(5).uniform(-1, 1, (count, model.nv)),
+                             dtype=torch.float64, device=device)
+    (at.aba(model, q, v, tau, workspace=workspace) * cotangent).sum().backward()
+
+    # Central differences of the scalar ABA of each robot's own model.
+    step = 1e-6
+    for i in range(count):
+        robot = robot_model(model, *params, i)
+        q_i, v_i, tau_i = (t.detach().cpu().numpy()[i] for t in (q, v, tau))
+        direction = np.random.default_rng(i).uniform(-1, 1, model.nv)
+        difference = (arti.aba(robot, q_i + step * direction, v_i, tau_i)
+                      - arti.aba(robot, q_i - step * direction, v_i, tau_i)) / (2 * step)
+        np.testing.assert_allclose(q.grad[i].cpu().numpy() @ direction,
+                                   difference @ cotangent[i].cpu().numpy(), rtol=1e-6, atol=1e-6)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_torch_partial_upload_takes_batch_first_values(device):
+    count = 5
+    model = fixed_base_model()
+    workspace = at.make_workspace(model, count, device=device)
+    params = parameters(model, count)
+    mass, com, inertia_com, gravity = batch_first(*params)
+    robots = torch.tensor([3, 1], device=device)
+    at.upload_inertias(workspace, mass[robots.cpu()], com[robots.cpu()], inertia_com[robots.cpu()],
+                       robots=robots)
+    at.upload_gravity(workspace, gravity[robots.cpu()], robots=robots)
+    q, v, a = tensors(model, count, device)
+    tau = at.rnea(model, q, v, a, workspace=workspace)
+    models = [robot_model(model, *params, i) if i in (3, 1) else model for i in range(count)]
+    expected, _ = expected_dynamics(models, cpu_columns(q), cpu_columns(v), cpu_columns(a), cpu_columns(a))
+    np.testing.assert_allclose(cpu_columns(tau), expected, rtol=1e-9, atol=1e-9)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_torch_backward_refuses_changed_parameters(device):
+    count = 3
+    model = fixed_base_model()
+    workspace = at.make_workspace(model, count, device=device)
+    q, v, a = tensors(model, count, device)
+    tau = at.rnea(model, q, v, a, workspace=workspace)
+    _, _, _, gravity = batch_first(*parameters(model, count))
+    at.upload_gravity(workspace, gravity)
+    with pytest.raises(RuntimeError, match="parameters changed"):
+        tau.sum().backward()
+    tau = at.rnea(model, q, v, a, workspace=workspace)
+    tau.sum().backward()
+    assert q.grad is not None
+
+
+def test_torch_configuration_with_workspace():
+    count = 2
+    model = arti.Model()
+    base = model.add_free_floating_base(
+        "base", arti.Inertia(2.0, np.array([0.05, 0, 0]), np.eye(3) * 0.02))
+    placement = np.eye(4)
+    placement[:3, 3] = [0.1, 0.0, 0.1]
+    model.add_body("leg", base, arti.Joint.revolute(np.array([0.0, 0.0, 1.0])), placement,
+                   arti.Inertia(0.7, np.array([0.05, 0, 0]), np.eye(3) * 0.02))
+    workspace = at.make_workspace(model, count)
+    params = parameters(model, count)
+    mass, com, inertia_com, gravity = batch_first(*params)
+    at.upload_inertias(workspace, mass, com, inertia_com)
+    at.upload_gravity(workspace, gravity)
+    rng = np.random.default_rng(3)
+    xi = torch.tensor(rng.uniform(-1, 1, (count, 6)), dtype=torch.float64, requires_grad=True)
+    angle = torch.tensor(rng.uniform(-1, 1, (count, 1)), dtype=torch.float64, requires_grad=True)
+    config = at.Configuration(model)
+    config[1] = at.SE3.exp(xi)
+    config[2] = angle
+    v = torch.tensor(rng.uniform(-1, 1, (count, model.nv)), dtype=torch.float64, requires_grad=True)
+    tau = torch.tensor(rng.uniform(-1, 1, (count, model.nv)), dtype=torch.float64)
+    acceleration = at.aba(model, config, v, tau, workspace=workspace)
+    q = config.assemble()[0].detach().numpy()
+    for i in range(count):
+        np.testing.assert_allclose(
+            acceleration[i].detach().numpy(),
+            arti.aba(robot_model(model, *params, i), q[i], v[i].detach().numpy(), tau[i].numpy()),
+            rtol=1e-9, atol=1e-9)
+    acceleration.sum().backward()
+    assert xi.grad is not None
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_torch_workspace_must_fit_the_call(device):
+    count = 3
+    model = fixed_base_model()
+    q, v, a = tensors(model, count, device)
+    with pytest.raises(ValueError, match="robots"):
+        at.rnea(model, q, v, a, workspace=at.make_workspace(model, count + 1, device=device))
+    with pytest.raises(ValueError, match="another model"):
+        at.rnea(model, q, v, a, workspace=at.make_workspace(fixed_base_model(), count, device=device))
+
+
+@needs_torch_cuda
+def test_torch_workspace_must_be_on_the_tensors_backend():
+    count = 3
+    model = fixed_base_model()
+    q, v, a = tensors(model, count, "cpu")
+    with pytest.raises(TypeError, match="CPU call"):
+        at.rnea(model, q, v, a, workspace=at.make_workspace(model, count, device="cuda:0"))
+    q, v, a = tensors(model, count, "cuda:0")
+    with pytest.raises(TypeError, match="CUDA call"):
+        at.rnea(model, q, v, a, workspace=at.make_workspace(model, count))

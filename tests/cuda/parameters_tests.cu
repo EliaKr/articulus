@@ -175,6 +175,9 @@ namespace
             "wrong gravity count");
         expect_throws_as<std::invalid_argument>(
             [&] { batch.upload_gravity({ 3 }, { articulus::Vec3<T> { } }); }, "robot out of range");
+        expect_throws_as<std::invalid_argument>(
+            [&] { batch.upload_gravity({ 1, 1 }, std::vector<articulus::Vec3<T>>(2)); },
+            "repeated robot");
         inertias[2].mass = T(-1);
         expect_throws_as<std::invalid_argument>(
             [&] { batch.upload_inertias(inertias); }, "negative mass");

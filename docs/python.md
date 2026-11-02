@@ -232,10 +232,35 @@ invalidated by an upload, raises `RuntimeError`. Body and frame indices are not 
 
 `DeviceModel` is a snapshot of the model at construction. `Batch(..., threads_per_block=0)` chooses the block size by
 occupancy (`0`) or uses the given one. `cu.device_count()` and `cu.is_available()` report the devices. Not exposed yet:
-the configuration operations (`integrate`, `random_configuration`, ...), frame-level motion downloads, and the
-per-robot parameter uploads (`upload_inertias`, `upload_gravity`), which are C++ only on both batch backends
-for now. `Model` does not change once it is in use: `model.gravity` is read-only, and `model.with_gravity(g)`,
-`with_inertia(body, inertia)` and `with_inertias(inertias)` return a new model.
+the configuration operations (`integrate`, `random_configuration`, ...) and frame-level motion downloads. `Model` does
+not change once it is in use: `model.gravity` is read-only, and `model.with_gravity(g)`, `with_inertia(body, inertia)`
+and `with_inertias(inertias)` return a new model.
+
+### Different parameters per robot
+
+`BatchWorkspace` and `cu.Batch` can give each robot its own inertias and gravity, without changing the model. The
+arrays have the batch as their last axis:
+
+```python
+masses = np.array([model.inertia(body).mass for body in range(model.num_bodies)])
+mass = masses[:, None] * rng.uniform(0.8, 1.2, (model.num_bodies, batch_size))       # (num_bodies, batch)
+com = ...                                                                            # (num_bodies, 3, batch)
+inertia_com = ...                                                                    # (num_bodies, 3, 3, batch)
+
+ws.upload_inertias(mass, com, inertia_com)
+ws.upload_gravity(gravity)                                                           # (3, batch)
+
+# Reset some robots: the batch axis is then len(robots), and the others keep their values.
+ws.upload_gravity(gravity[:, robots], robots=robots)
+
+ws.clear_parameter_overrides()                                                       # back to the model's values
+```
+
+Uploads check their shapes and values: masses must not be negative, inertias must be symmetric, everything must be
+finite, and `robots` must be in the batch and must not repeat. `inertia_com` is about the center of mass. The first
+upload allocates (`ws.parameter_override_bytes` reports how much), and the derived values are computed on the host,
+so uploads belong in resets rather than every step. On CUDA they wait for the device on every stream, and a partial
+upload sends its changed values in one transfer.
 
 `arti.manifold`'s pose algebra (below) also has a raw CUDA counterpart, independent of `Batch`/`DeviceModel` and of
 `articulus.torch` -- one free function per primal/JVP/VJP, same names as the CPU ones plus a `_cuda` suffix
@@ -422,6 +447,47 @@ On the CPU, the dynamics ops read `(batch, dim)` tensors in place through the ro
 (`simd::robot_major` in C++), with no transpose or whole-array copy. The backward pass reads the same
 tensors, so changing one in place between forward and backward raises PyTorch's usual
 "modified by an inplace operation" error.
+
+**PyTorch's own threads slow the CPU path.** After any parallel PyTorch operation, such as summing a loss, its OpenMP
+threads keep spinning and compete with the dynamics' worker threads. On Talos with 2,048 robots and `threads=0`, ABA
+plus its backward pass takes about 1,750-2,020 ns per robot by default and about 1,275-1,310 ns with any of these, so
+set one of them for a CPU dynamics pipeline:
+
+```python
+torch.set_num_threads(1)                 # or, before starting Python:
+                                         # OMP_WAIT_POLICY=passive or GOMP_SPINCOUNT=0
+```
+
+`torch.set_num_threads(1)` also makes PyTorch's own operations serial. The environment variables keep them parallel.
+
+### Different parameters per robot
+
+For domain randomization, make a workspace of your own, upload to it, and pass it to the dynamics ops. These uploads
+take the batch first, like the rest of this module:
+
+```python
+ws = at.make_workspace(model, batch_size, device=device)   # threads=, threads_per_block= as for the ops
+
+at.upload_inertias(ws, mass, com, inertia_com)             # (batch, num_bodies), (batch, num_bodies, 3),
+                                                           # (batch, num_bodies, 3, 3)
+at.upload_gravity(ws, gravity)                             # (batch, 3)
+
+a = at.aba(model, q, v, tau, workspace=ws)                 # rnea, mass_matvec, inverse_mass_matvec too
+a.sum().backward()
+
+at.upload_gravity(ws, gravity[robots], robots=robots)      # reset some robots; the others keep their values
+ws.clear_parameter_overrides()
+```
+
+The parameters may be tensors on any device or NumPy arrays, and they are constants: no gradient flows to them. They
+are copied to the host, where the derived values are computed, so uploads belong in resets rather than every step. A
+workspace serves one model, batch size and backend, and any other use raises an error; with `workspace=`, the call's
+`threads` and `threads_per_block` are ignored. Calls without `workspace=` keep using the model's own values.
+
+**Run `backward` before uploading.** A workspace holds only the current parameters, so a graph built before an upload
+can no longer be differentiated with the values it used. Its `backward` raises `RuntimeError` instead of returning
+wrong gradients. In backpropagation through time, that means keeping a rollout's parameters fixed until its `backward`:
+a robot that finishes early gets its new parameters with the next rollout.
 
 ### CUDA
 

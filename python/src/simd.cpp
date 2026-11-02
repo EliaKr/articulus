@@ -51,6 +51,7 @@ namespace articulus_py
             PyBatch(const PyBatch&) = delete;
             PyBatch& operator=(const PyBatch&) = delete;
             std::mutex mutex; // serializes concurrent use of this workspace (see run_native)
+            std::uint64_t parameter_version { }; // counts the per-robot parameter changes
             std::size_t robots() const { return static_cast<std::size_t>(batch_size); }
             const articulus::Model<T>& model() const { return handle.model; }
             std::size_t nq() const { return static_cast<std::size_t>(handle.model.nq()); }
@@ -202,7 +203,69 @@ namespace articulus_py
                 .def_prop_ro(
                     "has_jacobian_rates",
                     [](const B& self) { return self.workspace.has_jacobian_rates(); },
-                    "Whether the cache of joint-column time derivatives is valid.");
+                    "Whether the cache of joint-column time derivatives is valid.")
+                .def_prop_ro(
+                    "parameter_version", [](const B& self) { return self.parameter_version; },
+                    "Changes whenever the per-robot parameters change.")
+                .def_prop_ro(
+                    "parameter_override_bytes",
+                    [](const B& self) { return self.workspace.parameter_override_bytes(); },
+                    "Bytes held by the per-robot parameters (zero until the first upload).")
+                .def(
+                    "uses_model",
+                    [](const B& self, const PyModel<T>& model) { return &self.handle == &model; },
+                    "model"_a, "Whether this workspace was built for this model object.")
+                .def(
+                    "upload_inertias",
+                    [](B& b, const In2<T>& mass, const In3<T>& com, const In4<T>& inertia_com,
+                        const std::optional<std::vector<int>>& robots, bool release_gil) {
+                        const std::size_t count = robots ? robots->size() : b.robots();
+                        const std::vector<articulus::SpatialInertia<T>> inertias
+                            = inertias_from_arrays(mass, com, inertia_com, b.bodies(), count);
+                        run_native(b.mutex, release_gil, [&] {
+                            if (robots) {
+                                b.workspace.upload_inertias(*robots, inertias);
+                            } else {
+                                b.workspace.upload_inertias(inertias);
+                            }
+                            ++b.parameter_version;
+                        });
+                    },
+                    "mass"_a, "com"_a, "inertia_com"_a, nb::kw_only(), "robots"_a = none,
+                    "release_gil"_a = true,
+                    "Give each robot its own body inertias: mass is (num_bodies, batch), com "
+                    "(num_bodies, 3, batch) and inertia_com, about the center of mass, "
+                    "(num_bodies, "
+                    "3, 3, batch). With `robots`, batch is len(robots) and the other robots keep "
+                    "their values. The model does not change.")
+                .def(
+                    "upload_gravity",
+                    [](B& b, const In2<T>& gravity, const std::optional<std::vector<int>>& robots,
+                        bool release_gil) {
+                        const std::vector<articulus::Vec3<T>> vectors
+                            = gravity_from_array(gravity, robots ? robots->size() : b.robots());
+                        run_native(b.mutex, release_gil, [&] {
+                            if (robots) {
+                                b.workspace.upload_gravity(*robots, vectors);
+                            } else {
+                                b.workspace.upload_gravity(vectors);
+                            }
+                            ++b.parameter_version;
+                        });
+                    },
+                    "gravity"_a, nb::kw_only(), "robots"_a = none, "release_gil"_a = true,
+                    "Give each robot its own gravity: gravity is (3, batch). With `robots`, batch "
+                    "is len(robots) and the other robots keep their values.")
+                .def(
+                    "clear_parameter_overrides",
+                    [](B& b, bool release_gil) {
+                        run_native(b.mutex, release_gil, [&] {
+                            b.workspace.clear_parameter_overrides();
+                            ++b.parameter_version;
+                        });
+                    },
+                    nb::kw_only(), "release_gil"_a = true,
+                    "Back to the model's inertias and gravity for all robots; frees the uploads.");
 
             // ---- kinematics ----------------------------------------------------------------
             sub.def(

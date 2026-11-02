@@ -73,6 +73,8 @@ namespace articulus_py
             cu::Batch<T> batch;
             articulus::BatchState<T> state;
             std::mutex mutex; // serializes concurrent use of this batch (see run_native)
+            const PyModel<T>& host_handle;
+            std::uint64_t parameter_version { }; // counts the per-robot parameter changes
 
             // select_device() first: cu::Batch's own constructor cudaMalloc's its scratch
             // buffers, which must land on the same device as the DeviceModel it is paired with.
@@ -82,12 +84,13 @@ namespace articulus_py
                 return m.device;
             }
 
-            PyCudaBatch(PyDeviceModel<T>& device_model, int size, int threads_per_block,
-                articulus::Model<T>& host_model) :
+            PyCudaBatch(
+                PyDeviceModel<T>& device_model, int size, int threads_per_block, PyModel<T>& host) :
                 model(device_model),
                 batch_size(size),
                 batch(selected(device_model), size, cu::LaunchConfig { threads_per_block }),
-                state(host_model, size)
+                state(host.model, size),
+                host_handle(host)
             { }
 
             PyCudaBatch(const PyCudaBatch&) = delete;
@@ -233,14 +236,91 @@ namespace articulus_py
             cls.def(
                    "__init__",
                    [](B* self, DM& model, PyModel<T>& host, int batch_size, int threads_per_block) {
-                       new (self) B(model, batch_size, threads_per_block, host.model);
+                       new (self) B(model, batch_size, threads_per_block, host);
                    },
                    "device_model"_a, "model"_a, "batch_size"_a, "threads_per_block"_a = 0,
-                   nb::keep_alive<1, 2>(),
+                   nb::keep_alive<1, 2>(), nb::keep_alive<1, 3>(),
                    "`model` is the host Model the DeviceModel was made from (for the state "
                    "dimensions). "
                    "threads_per_block: 0 = choose by occupancy.")
                 .def_prop_ro("batch_size", [](const B& self) { return self.batch_size; })
+                .def_prop_ro("device_index", [](const B& self) { return self.model.device_id; })
+                .def_prop_ro(
+                    "parameter_version", [](const B& self) { return self.parameter_version; },
+                    "Changes whenever the per-robot parameters change.")
+                .def_prop_ro(
+                    "parameter_override_bytes",
+                    [](const B& self) { return self.batch.parameter_override_bytes(); },
+                    "Device bytes held by the per-robot parameters (zero until the first upload).")
+                .def(
+                    "uses_model",
+                    [](const B& self, const PyModel<T>& model) {
+                        return &self.host_handle == &model;
+                    },
+                    "model"_a, "Whether this batch was built for this host model object.")
+                .def(
+                    "upload_inertias",
+                    [](B& b, const In2<T>& mass, const In3<T>& com, const In4<T>& inertia_com,
+                        const std::optional<std::vector<int>>& robots, bool release_gil) {
+                        const std::size_t count = robots ? robots->size() : b.robots();
+                        const std::vector<articulus::SpatialInertia<T>> inertias
+                            = inertias_from_arrays(mass, com, inertia_com, b.bodies(), count);
+                        run_native(b.mutex, release_gil, [&] {
+                            select_device(b.model.device_id);
+                            synchronize();
+                            if (robots) {
+                                b.batch.upload_inertias(*robots, inertias);
+                            } else {
+                                b.batch.upload_inertias(inertias);
+                            }
+                            synchronize();
+                            ++b.parameter_version;
+                        });
+                    },
+                    "mass"_a, "com"_a, "inertia_com"_a, nb::kw_only(), "robots"_a = none,
+                    "release_gil"_a = true,
+                    "Give each robot its own body inertias: mass is (num_bodies, batch), com "
+                    "(num_bodies, 3, batch) and inertia_com, about the center of mass, "
+                    "(num_bodies, "
+                    "3, 3, batch). With `robots`, batch is len(robots), the other robots keep "
+                    "their "
+                    "values, and the changed values reach the device in one transfer. Waits for "
+                    "the "
+                    "device on every stream. The model does not change.")
+                .def(
+                    "upload_gravity",
+                    [](B& b, const In2<T>& gravity, const std::optional<std::vector<int>>& robots,
+                        bool release_gil) {
+                        const std::vector<articulus::Vec3<T>> vectors
+                            = gravity_from_array(gravity, robots ? robots->size() : b.robots());
+                        run_native(b.mutex, release_gil, [&] {
+                            select_device(b.model.device_id);
+                            synchronize();
+                            if (robots) {
+                                b.batch.upload_gravity(*robots, vectors);
+                            } else {
+                                b.batch.upload_gravity(vectors);
+                            }
+                            synchronize();
+                            ++b.parameter_version;
+                        });
+                    },
+                    "gravity"_a, nb::kw_only(), "robots"_a = none, "release_gil"_a = true,
+                    "Give each robot its own gravity: gravity is (3, batch). With `robots`, batch "
+                    "is len(robots) and the other robots keep their values. Waits for the device "
+                    "on every stream.")
+                .def(
+                    "clear_parameter_overrides",
+                    [](B& b, bool release_gil) {
+                        run_native(b.mutex, release_gil, [&] {
+                            select_device(b.model.device_id);
+                            synchronize();
+                            b.batch.clear_parameter_overrides();
+                            ++b.parameter_version;
+                        });
+                    },
+                    nb::kw_only(), "release_gil"_a = true,
+                    "Back to the model's inertias and gravity for all robots; frees the uploads.")
                 .def(
                     "upload",
                     [](B& b, const std::optional<In2<T>>& q, const std::optional<In2<T>>& v,

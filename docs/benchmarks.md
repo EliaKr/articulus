@@ -1783,7 +1783,11 @@ in place through `simd::robot_major`.
 The Python CUDA rows match C++ to within about 1%, because they launch the same kernels, so
 the small negative values in the table are noise.
 
-ABA followed by its VJP on 8 workers at 2,048 robots, in nanoseconds per robot, with `threads=8` from Python:
+ABA followed by its VJP on 8 workers at 2,048 robots, in nanoseconds per robot, with `threads=8` from Python and
+`torch.set_num_threads(1)`. PyTorch's default thread settings make the `articulus.torch` column slower: its OpenMP
+threads spin after a parallel operation and compete with the workers, which takes Talos in `double` from 1,440 to
+4,533 ns when pinned to 8 cores, and from 1,274 to about 1,750-2,020 ns on all cores with `threads=0`. See
+[python.md](python.md) for the settings that avoid it.
 
 | Model, precision | C++ | Python batch | `articulus.torch` |
 | --- | ---: | ---: | ---: |
