@@ -1,4 +1,3 @@
-#include <articulus/algorithm/simd/center_of_mass.hpp>
 #include <articulus/algorithm/simd/frame_kinematics.hpp>
 #include <articulus/simd.hpp>
 
@@ -35,32 +34,6 @@ namespace articulus_test::simd_frame_kinematics
             frames.data(), count, in.pose_bar.data(), in.velocity_bar.data(),
             in.acceleration_bar.data(), out.q_bar.data(), out.v_bar.data(), out.a_bar.data());
         return out;
-    }
-
-    template <class T>
-    std::vector<T> to_robot_major(const std::vector<T>& values, int dimension, int batch)
-    {
-        std::vector<T> result(values.size());
-        for (int robot = 0; robot < batch; ++robot) {
-            for (int coordinate = 0; coordinate < dimension; ++coordinate) {
-                result[static_cast<std::size_t>(robot) * dimension + coordinate]
-                    = values[static_cast<std::size_t>(coordinate) * batch + robot];
-            }
-        }
-        return result;
-    }
-
-    template <class T>
-    std::vector<T> to_coordinate_major(const std::vector<T>& values, int dimension, int batch)
-    {
-        std::vector<T> result(values.size());
-        for (int robot = 0; robot < batch; ++robot) {
-            for (int coordinate = 0; coordinate < dimension; ++coordinate) {
-                result[static_cast<std::size_t>(coordinate) * batch + robot]
-                    = values[static_cast<std::size_t>(robot) * dimension + coordinate];
-            }
-        }
-        return result;
     }
 
     template <class T, int Width>
@@ -130,8 +103,7 @@ namespace articulus_test::simd_frame_kinematics
             scalar_results(models, in, frames, batch), tolerance_of<T>());
     }
 
-    template <class T, int Width>
-    void test_frame_jacobian_and_center_of_mass(const articulus::Model<T>& original)
+    template <class T, int Width> void test_frame_jacobian(const articulus::Model<T>& original)
     {
         const articulus::Model<T> model = with_frames(original);
         const int batch = 2 * Width + 1;
@@ -143,8 +115,6 @@ namespace articulus_test::simd_frame_kinematics
             bar[i] = T(0.1) * T(i % 11) - T(0.4);
         }
         std::vector<T> expected_J(bar.size()), expected_dJ(bar.size()), expected_q_bar(nv * batch);
-        std::vector<T> expected_com(3 * static_cast<std::size_t>(batch)),
-            expected_tangent(3 * static_cast<std::size_t>(batch));
         articulus::Workspace<T> scalar(model);
         for (int robot = 0; robot < batch; ++robot) {
             std::vector<T> q(static_cast<std::size_t>(model.nq())), dq(nv), one_bar(nv * 6),
@@ -169,15 +139,6 @@ namespace articulus_test::simd_frame_kinematics
             for (std::size_t i = 0; i < nv; ++i) {
                 expected_q_bar[i * batch + robot] = q_bar[i];
             }
-            articulus::Vec3<T> com, velocity;
-            articulus::center_of_mass(model, scalar, q.data(), dq.data(), &com, &velocity);
-            const std::size_t r = static_cast<std::size_t>(robot) * 3;
-            expected_com[r] = com.x;
-            expected_com[r + 1] = com.y;
-            expected_com[r + 2] = com.z;
-            expected_tangent[r] = velocity.x;
-            expected_tangent[r + 1] = velocity.y;
-            expected_tangent[r + 2] = velocity.z;
         }
         const auto near = [](const std::vector<T>& x, const std::vector<T>& y, const char* name) {
             for (std::size_t i = 0; i < y.size(); ++i) {
@@ -207,12 +168,6 @@ namespace articulus_test::simd_frame_kinematics
         near(to_coordinate_major(dJ_major, dims, batch), expected_dJ, "robot-major tangent");
         near(
             to_coordinate_major(q_bar_major, model.nv(), batch), expected_q_bar, "robot-major VJP");
-
-        std::vector<T> com(expected_com.size()), tangent(expected_com.size());
-        articulus::simd::robot_major::center_of_mass(
-            model, workspace, q_major.data(), dq_major.data(), com.data(), tangent.data());
-        near(com, expected_com, "center of mass");
-        near(tangent, expected_tangent, "center of mass tangent");
     }
 
     template <class T, int Width> void test_body_jacobian(const articulus::Model<T>& model)
@@ -284,114 +239,6 @@ namespace articulus_test::simd_frame_kinematics
         }
     }
 
-    template <class T, int Width>
-    void test_center_of_mass_jacobian(const articulus::Model<T>& model)
-    {
-        const int batch = 2 * Width + 1;
-        const std::size_t nv = static_cast<std::size_t>(model.nv());
-        const Inputs<T> in(model, batch, 1);
-        std::vector<T> bar(nv * 3 * batch);
-        for (std::size_t i = 0; i < bar.size(); ++i) {
-            bar[i] = T(0.1) * T(i % 11) - T(0.4);
-        }
-        std::vector<T> expected_J(bar.size()), expected_dJ(bar.size()), expected_q_bar(nv * batch);
-        articulus::Workspace<T> scalar(model);
-        for (int robot = 0; robot < batch; ++robot) {
-            std::vector<T> q(static_cast<std::size_t>(model.nq())), dq(nv), one_bar(nv * 3),
-                J(nv * 3), dJ(nv * 3), q_bar(nv);
-            for (int i = 0; i < model.nq(); ++i) {
-                q[static_cast<std::size_t>(i)] = in.q[static_cast<std::size_t>(i) * batch + robot];
-            }
-            for (std::size_t i = 0; i < nv; ++i) {
-                dq[i] = in.dq[i * batch + robot];
-            }
-            for (std::size_t i = 0; i < nv * 3; ++i) {
-                one_bar[i] = bar[i * batch + robot];
-            }
-            articulus::center_of_mass_jacobian_jvp(
-                model, scalar, q.data(), dq.data(), J.data(), dJ.data());
-            articulus::center_of_mass_jacobian_vjp(
-                model, scalar, q.data(), one_bar.data(), q_bar.data());
-            for (std::size_t i = 0; i < nv * 3; ++i) {
-                expected_J[i * batch + robot] = J[i];
-                expected_dJ[i * batch + robot] = dJ[i];
-            }
-            for (std::size_t i = 0; i < nv; ++i) {
-                expected_q_bar[i * batch + robot] = q_bar[i];
-            }
-        }
-        const auto near = [](const std::vector<T>& x, const std::vector<T>& y, const char* name) {
-            for (std::size_t i = 0; i < y.size(); ++i) {
-                expect_near(x[i], y[i], tolerance_of<T>(), name);
-            }
-        };
-        articulus::simd::Workspace<T, Width> workspace(model, batch, 2);
-        std::vector<T> J(bar.size()), dJ(bar.size()), q_bar(nv * batch);
-        articulus::simd::center_of_mass_jacobian_jvp(
-            model, workspace, in.q.data(), in.dq.data(), J.data(), dJ.data());
-        articulus::simd::center_of_mass_jacobian_vjp(
-            model, workspace, in.q.data(), bar.data(), q_bar.data());
-        near(J, expected_J, "batched COM Jacobian");
-        near(dJ, expected_dJ, "batched COM Jacobian tangent");
-        near(q_bar, expected_q_bar, "batched COM Jacobian cotangent");
-
-        const int dims = model.nv() * 3;
-        const auto q_major = to_robot_major(in.q, model.nq(), batch);
-        const auto dq_major = to_robot_major(in.dq, model.nv(), batch);
-        const auto bar_major = to_robot_major(bar, dims, batch);
-        std::vector<T> J_major(bar.size()), dJ_major(bar.size()), q_bar_major(nv * batch);
-        articulus::simd::robot_major::center_of_mass_jacobian_jvp(
-            model, workspace, q_major.data(), dq_major.data(), J_major.data(), dJ_major.data());
-        articulus::simd::robot_major::center_of_mass_jacobian_vjp(
-            model, workspace, q_major.data(), bar_major.data(), q_bar_major.data());
-        near(to_coordinate_major(J_major, dims, batch), expected_J, "robot-major COM Jacobian");
-        near(to_coordinate_major(dJ_major, dims, batch), expected_dJ, "robot-major COM tangent");
-        near(to_coordinate_major(q_bar_major, model.nv(), batch), expected_q_bar,
-            "robot-major COM VJP");
-    }
-
-    template <class T, int Width> void test_center_of_mass_vjp(const articulus::Model<T>& model)
-    {
-        const int batch = 2 * Width + 1;
-        const Inputs<T> in(model, batch, 1);
-        const std::size_t nv = static_cast<std::size_t>(model.nv());
-        std::vector<T> com_bar(3 * static_cast<std::size_t>(batch)), q_bar(nv * batch),
-            expected(nv * batch);
-        for (std::size_t i = 0; i < com_bar.size(); ++i) {
-            com_bar[i] = T(0.2) + T(0.1) * T(i % 7);
-        }
-        articulus::Workspace<T> scalar(model);
-        for (int robot = 0; robot < batch; ++robot) {
-            std::vector<T> q(static_cast<std::size_t>(model.nq())), bar(3), out(nv);
-            for (int i = 0; i < model.nq(); ++i) {
-                q[static_cast<std::size_t>(i)] = in.q[static_cast<std::size_t>(i) * batch + robot];
-            }
-            for (int i = 0; i < 3; ++i) {
-                bar[static_cast<std::size_t>(i)]
-                    = com_bar[static_cast<std::size_t>(i) * batch + robot];
-            }
-            articulus::center_of_mass_vjp(model, scalar, q.data(), bar.data(), out.data());
-            for (std::size_t i = 0; i < nv; ++i) {
-                expected[i * batch + robot] = out[i];
-            }
-        }
-        articulus::simd::Workspace<T, Width> workspace(model, batch, 2);
-        articulus::simd::center_of_mass_vjp(
-            model, workspace, in.q.data(), com_bar.data(), q_bar.data());
-        for (std::size_t i = 0; i < expected.size(); ++i) {
-            expect_near(q_bar[i], expected[i], tolerance_of<T>(), "center of mass VJP");
-        }
-        const auto q_major = to_robot_major(in.q, model.nq(), batch);
-        const auto bar_major = to_robot_major(com_bar, 3, batch);
-        std::vector<T> major(expected.size());
-        articulus::simd::robot_major::center_of_mass_vjp(
-            model, workspace, q_major.data(), bar_major.data(), major.data());
-        const auto back = to_coordinate_major(major, model.nv(), batch);
-        for (std::size_t i = 0; i < expected.size(); ++i) {
-            expect_near(back[i], expected[i], tolerance_of<T>(), "robot-major center of mass VJP");
-        }
-    }
-
     template <class T, int Width> void test_invalid_frame()
     {
         const articulus::Model<T> model = with_frames(models::branching_tree<T>());
@@ -435,20 +282,17 @@ namespace articulus_test::simd_frame_kinematics
                 } },
             { "joint_dynamics_do_not_matter<double, native>",
                 [] { test_joint_dynamics_do_not_matter<double, double_width>(); } },
-            { "frame_jacobian_and_com<double, native>",
+            { "frame_jacobian<double, native>",
                 [] {
-                    test_frame_jacobian_and_center_of_mass<double, double_width>(
-                        models::branching_tree<double>());
+                    test_frame_jacobian<double, double_width>(models::branching_tree<double>());
                 } },
-            { "frame_jacobian_and_com_mimic<double, native>",
+            { "frame_jacobian_mimic<double, native>",
                 [] {
-                    test_frame_jacobian_and_center_of_mass<double, double_width>(
-                        simd_mimic::make_model<double>());
+                    test_frame_jacobian<double, double_width>(simd_mimic::make_model<double>());
                 } },
-            { "frame_jacobian_and_com_mimic_floating<double, native>",
+            { "frame_jacobian_mimic_floating<double, native>",
                 [] {
-                    test_frame_jacobian_and_center_of_mass<double, double_width>(
-                        simd_mimic::make_model<double>(true));
+                    test_frame_jacobian<double, double_width>(simd_mimic::make_model<double>(true));
                 } },
             { "body_jacobian<double, native>",
                 [] {
@@ -461,36 +305,6 @@ namespace articulus_test::simd_frame_kinematics
             { "body_jacobian_mimic_floating<double, native>",
                 [] {
                     test_body_jacobian<double, double_width>(simd_mimic::make_model<double>(true));
-                } },
-            { "center_of_mass_jacobian<double, native>",
-                [] {
-                    test_center_of_mass_jacobian<double, double_width>(
-                        models::branching_tree<double>());
-                } },
-            { "center_of_mass_massive_root<double, native>",
-                [] {
-                    const auto model = models::with_massive_root(models::branching_tree<double>());
-                    test_center_of_mass_jacobian<double, double_width>(model);
-                    test_center_of_mass_vjp<double, double_width>(model);
-                    test_frame_jacobian_and_center_of_mass<double, double_width>(model);
-                } },
-            { "center_of_mass_jacobian_mimic<double, native>",
-                [] {
-                    test_center_of_mass_jacobian<double, double_width>(
-                        simd_mimic::make_model<double>());
-                } },
-            { "center_of_mass_jacobian_mimic_floating<double, native>",
-                [] {
-                    test_center_of_mass_jacobian<double, double_width>(
-                        simd_mimic::make_model<double>(true));
-                } },
-            { "center_of_mass_vjp<double, native>",
-                [] {
-                    test_center_of_mass_vjp<double, double_width>(models::branching_tree<double>());
-                } },
-            { "center_of_mass_vjp_mimic<double, native>",
-                [] {
-                    test_center_of_mass_vjp<double, double_width>(simd_mimic::make_model<double>());
                 } },
             { "invalid_frame<double, native>", [] { test_invalid_frame<double, double_width>(); } },
         };

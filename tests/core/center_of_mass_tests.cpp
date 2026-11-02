@@ -6,7 +6,9 @@
 #include <vector>
 
 #include "../support/assertions.hpp"
+#include "../support/models.hpp"
 #include "../support/random_tree_model.hpp"
+#include "../support/simd_mimic_model.hpp"
 #include "../support/test_runner.hpp"
 
 namespace articulus_test::scalar_center_of_mass
@@ -221,11 +223,125 @@ namespace articulus_test::scalar_center_of_mass
 
     } // namespace
 
+    constexpr double derivative_tolerance = 1e-9;
+    constexpr double difference_tolerance = 2e-6;
+    constexpr double step = 1e-6;
+
+    std::vector<double> random_configuration_of(
+        const articulus::Model<double>& model, unsigned seed)
+    {
+        std::mt19937_64 rng(seed);
+        std::vector<double> q(static_cast<std::size_t>(model.nq()));
+        articulus::random_configuration(model, rng, q.data());
+        return q;
+    }
+
+    std::vector<double> random_vector(std::size_t size, unsigned seed)
+    {
+        std::mt19937_64 rng(seed);
+        std::uniform_real_distribution<double> uniform(-1.0, 1.0);
+        std::vector<double> values(size);
+        for (double& value : values) {
+            value = uniform(rng);
+        }
+        return values;
+    }
+
+    double dot(const std::vector<double>& a, const std::vector<double>& b)
+    {
+        double sum = 0.0;
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            sum += a[i] * b[i];
+        }
+        return sum;
+    }
+
+    // q_bar . dq = com_bar . J_com dq, with J_com dq the center-of-mass velocity at v = dq.
+    void test_center_of_mass_vjp(const articulus::Model<double>& model)
+    {
+        const std::size_t n = static_cast<std::size_t>(model.nv());
+        articulus::Workspace<double> workspace(model);
+        const std::vector<double> q0 = random_configuration_of(model, 9);
+        const std::vector<double> dq = random_vector(n, 1);
+        const std::vector<double> com_bar { 0.7, -0.4, 0.2 };
+        std::vector<double> q_bar(n);
+        articulus::center_of_mass_vjp(model, workspace, q0.data(), com_bar.data(), q_bar.data());
+        articulus::Vec3<double> com, velocity;
+        articulus::center_of_mass(model, workspace, q0.data(), dq.data(), &com, &velocity);
+        expect_near(dot(q_bar, dq),
+            com_bar[0] * velocity.x + com_bar[1] * velocity.y + com_bar[2] * velocity.z,
+            derivative_tolerance, "center of mass VJP");
+    }
+
+    // The primal against center_of_mass_jacobian, the tangent against differences and against the
+    // time derivative at v = dq, and the VJP as its adjoint.
+    void test_center_of_mass_jacobian(const articulus::Model<double>& model)
+    {
+        const std::size_t n = static_cast<std::size_t>(model.nv());
+        articulus::Workspace<double> workspace(model);
+        const std::vector<double> q0 = random_configuration_of(model, 17);
+        const std::vector<double> dq = random_vector(n, 1);
+        std::vector<double> J(n * 3), dJ(n * 3), expected(n * 3), rate(n * 3);
+        articulus::center_of_mass_jacobian_jvp(
+            model, workspace, q0.data(), dq.data(), J.data(), dJ.data());
+        articulus::center_of_mass_jacobian(model, workspace, q0.data(), expected.data());
+        articulus::center_of_mass_jacobian_time_derivative(
+            model, workspace, q0.data(), dq.data(), rate.data());
+        std::vector<double> direction(n), q(q0.size()), plus(n * 3), minus(n * 3);
+        for (std::size_t i = 0; i < n; ++i) {
+            direction[i] = step * dq[i];
+        }
+        articulus::integrate(model, q0.data(), direction.data(), 1.0, q.data());
+        articulus::center_of_mass_jacobian_jvp(model, workspace, q.data(),
+            static_cast<const double*>(nullptr), plus.data(), static_cast<double*>(nullptr));
+        for (std::size_t i = 0; i < n; ++i) {
+            direction[i] = -step * dq[i];
+        }
+        articulus::integrate(model, q0.data(), direction.data(), 1.0, q.data());
+        articulus::center_of_mass_jacobian_jvp(model, workspace, q.data(),
+            static_cast<const double*>(nullptr), minus.data(), static_cast<double*>(nullptr));
+        for (std::size_t i = 0; i < n * 3; ++i) {
+            expect_near(J[i], expected[i], derivative_tolerance,
+                "the columns match center_of_mass_jacobian");
+            expect_near(
+                dJ[i], rate[i], derivative_tolerance, "J_com tangent is the rate at v = dq");
+            expect_near(
+                dJ[i], (plus[i] - minus[i]) / (2 * step), difference_tolerance, "J_com tangent");
+        }
+        const std::vector<double> bar = random_vector(n * 3, 2);
+        std::vector<double> q_bar(n);
+        articulus::center_of_mass_jacobian_vjp(
+            model, workspace, q0.data(), bar.data(), q_bar.data());
+        expect_near(dot(q_bar, dq), dot(bar, dJ), derivative_tolerance, "J_com VJP is the adjoint");
+    }
+
     TestCases cases()
     {
         return {
             { "hand_checked_chain", [] { test_hand_checked_chain(); } },
             { "random_trees", [] { test_random_trees(); } },
+            { "center_of_mass_vjp",
+                [] { test_center_of_mass_vjp(models::branching_tree<double>()); } },
+            { "center_of_mass_vjp_mimic",
+                [] { test_center_of_mass_vjp(simd_mimic::make_model<double>()); } },
+            { "center_of_mass_vjp_mimic_floating",
+                [] { test_center_of_mass_vjp(simd_mimic::make_model<double>(true)); } },
+            { "center_of_mass_jacobian",
+                [] { test_center_of_mass_jacobian(models::branching_tree<double>()); } },
+            { "center_of_mass_jacobian_massive_root",
+                [] {
+                    test_center_of_mass_jacobian(
+                        models::with_massive_root(models::branching_tree<double>()));
+                } },
+            { "center_of_mass_vjp_massive_root",
+                [] {
+                    test_center_of_mass_vjp(
+                        models::with_massive_root(models::branching_tree<double>()));
+                } },
+            { "center_of_mass_jacobian_mimic",
+                [] { test_center_of_mass_jacobian(simd_mimic::make_model<double>()); } },
+            { "center_of_mass_jacobian_mimic_floating",
+                [] { test_center_of_mass_jacobian(simd_mimic::make_model<double>(true)); } },
         };
     }
 

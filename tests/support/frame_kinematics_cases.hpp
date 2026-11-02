@@ -23,6 +23,32 @@ namespace articulus_test::frame_kinematics_cases
         return model;
     }
 
+    template <class T>
+    std::vector<T> to_robot_major(const std::vector<T>& values, int dimension, int batch)
+    {
+        std::vector<T> result(values.size());
+        for (int robot = 0; robot < batch; ++robot) {
+            for (int coordinate = 0; coordinate < dimension; ++coordinate) {
+                result[static_cast<std::size_t>(robot) * dimension + coordinate]
+                    = values[static_cast<std::size_t>(coordinate) * batch + robot];
+            }
+        }
+        return result;
+    }
+
+    template <class T>
+    std::vector<T> to_coordinate_major(const std::vector<T>& values, int dimension, int batch)
+    {
+        std::vector<T> result(values.size());
+        for (int robot = 0; robot < batch; ++robot) {
+            for (int coordinate = 0; coordinate < dimension; ++coordinate) {
+                result[static_cast<std::size_t>(coordinate) * batch + robot]
+                    = values[static_cast<std::size_t>(robot) * dimension + coordinate];
+            }
+        }
+        return result;
+    }
+
     // Inputs in the batch layout: x[coordinate * batch + robot], frame arrays
     // array[(index * 6 + component) * batch + robot].
     template <class T> struct Inputs
