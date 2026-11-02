@@ -34,6 +34,7 @@ jobs:
             cxx: g++
             options: >-
               -DARTICULUS_NATIVE_ARCHITECTURE=x86-64-v3
+              -DARTICULUS_WARNINGS_AS_ERRORS=ON
               -DARTICULUS_BUILD_VIEWER=ON
               -DARTICULUS_BUILD_EXAMPLES=ON
               -DARTICULUS_BUILD_BENCHMARKS=ON
@@ -41,6 +42,7 @@ jobs:
             cxx: clang++
             options: >-
               -DARTICULUS_NATIVE_ARCHITECTURE=x86-64-v3
+              -DARTICULUS_WARNINGS_AS_ERRORS=ON
               -DARTICULUS_BUILD_VIEWER=ON
               -DARTICULUS_BUILD_EXAMPLES=ON
               -DARTICULUS_BUILD_BENCHMARKS=ON
@@ -50,6 +52,7 @@ jobs:
             options: >-
               -DARTICULUS_ENABLE_NATIVE_ARCHITECTURE=OFF
               -DARTICULUS_ENABLE_SLEEF=OFF
+              -DARTICULUS_WARNINGS_AS_ERRORS=ON
     steps:
       - uses: actions/checkout@v4
       - name: Install Ninja

@@ -258,8 +258,8 @@ namespace articulus::examples
         }; // --collision: show the collision geometry instead of the visual meshes
         int port_ { 8765 };
         double wait_ { 20.0 };
-        double last_shown_ { -1.0 };
 #if defined(ARTICULUS_EXAMPLE_HAS_VIEWER)
+        double last_shown_ { -1.0 };
         std::unique_ptr<viz::Viewer> viewer_;
         std::chrono::steady_clock::time_point start_;
 #endif

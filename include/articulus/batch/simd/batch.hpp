@@ -251,8 +251,8 @@ namespace articulus::simd
         // output[(6 * column + row) * batch_size + environment].
         void download_jacobian(std::vector<T>& output) const
         {
-            const std::size_t expected = static_cast<std::size_t>(6) * model_->nv() * batch_size();
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            const std::size_t expected = static_cast<std::size_t>(6) * model_->nv() * batch_size();
             if (output.size() != expected) {
                 throw std::invalid_argument("SIMD Jacobian output has an incorrect size");
             }
@@ -376,9 +376,9 @@ namespace articulus::simd
 
         void download_body_poses(std::vector<SE3<T>>& output) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             const std::size_t expected
                 = static_cast<std::size_t>(model_->num_bodies()) * batch_size();
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (output.size() != expected) {
                 throw std::invalid_argument("SIMD body-pose output has an incorrect size");
             }
@@ -396,9 +396,9 @@ namespace articulus::simd
 
         void download_frame_poses(std::vector<SE3<T>>& output) const
         {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             const std::size_t expected
                 = static_cast<std::size_t>(model_->num_frames()) * batch_size();
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (output.size() != expected) {
                 throw std::invalid_argument("SIMD frame-pose output has an incorrect size");
             }
@@ -480,9 +480,9 @@ namespace articulus::simd
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             articulus::detail::require_valid_reference_frame(reference);
 #endif
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             const std::size_t expected
                 = static_cast<std::size_t>(model_->num_bodies()) * batch_size();
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (output.size() != expected) {
                 throw std::invalid_argument("SIMD body-motion output has an incorrect size");
             }
@@ -513,9 +513,9 @@ namespace articulus::simd
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             articulus::detail::require_valid_reference_frame(reference);
 #endif
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             const std::size_t expected
                 = static_cast<std::size_t>(model_->num_frames()) * batch_size();
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (output.size() != expected) {
                 throw std::invalid_argument("SIMD frame-motion output has an incorrect size");
             }

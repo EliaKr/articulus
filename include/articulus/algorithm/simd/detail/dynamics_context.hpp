@@ -28,10 +28,10 @@ namespace articulus::simd::detail
         int packed_robot;
         // Optional body/component/robot SoA forces:
         // external_forces[(body * 6 + component) * batch_size + robot].
-        const T* external_forces;
-        T* tau_output;
-        const T* tau_input;
-        T* acceleration_output;
+        const T* external_forces { nullptr };
+        T* tau_output { nullptr };
+        const T* tau_input { nullptr };
+        T* acceleration_output { nullptr };
         // Lanes whose joint-space inertia was not clearly positive (ABA only).
         Mask<T, Width> aba_failed { };
         // Minv / derivative scratch (Workspace::minv_storage() or

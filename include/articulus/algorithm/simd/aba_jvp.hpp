@@ -115,7 +115,6 @@ namespace articulus::simd
 #endif
             workspace.invalidate_body_state();
 
-            using P = Pack<T, Width>;
             if (model.num_mimic_joints() > 0) {
                 aba_jvp_pass<true, Layout>(model, workspace, q, v, tau, dq, dv, dtau,
                     external_forces, external_force_tangents, a, da);

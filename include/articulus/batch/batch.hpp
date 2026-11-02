@@ -102,6 +102,7 @@ namespace articulus
                     std::string("BatchState ") + name + " size does not match its dimensions");
             }
 #else
+            (void)dimension;
             (void)name;
 #endif
             return values.data() + static_cast<std::size_t>(dof) * batch_size;
@@ -120,6 +121,7 @@ namespace articulus
                     std::string("BatchState ") + name + " size does not match its dimensions");
             }
 #else
+            (void)dimension;
             (void)name;
 #endif
             return values.data() + static_cast<std::size_t>(dof) * batch_size;

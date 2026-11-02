@@ -94,7 +94,6 @@ namespace articulus::simd
 #endif
         workspace.invalidate_body_state();
 
-        using P = Pack<T, Width>;
         if (model.num_mimic_joints() > 0) {
             detail::rnea_vjp_pass<true, Layout>(
                 model, workspace, q, v, a, tau_bar, external_forces, tau, q_bar, v_bar, a_bar);

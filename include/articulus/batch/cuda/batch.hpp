@@ -2657,6 +2657,8 @@ namespace articulus::cuda
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             articulus::detail::require_valid_reference_frame(reference);
+#else
+            (void)label;
 #endif
             const std::size_t count = static_cast<std::size_t>(model_.njoints) * batch_size_;
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -2707,6 +2709,8 @@ namespace articulus::cuda
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             articulus::detail::require_valid_reference_frame(reference);
+#else
+            (void)label;
 #endif
             const std::size_t count = static_cast<std::size_t>(model_.nframes) * batch_size_;
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
@@ -2756,6 +2760,9 @@ namespace articulus::cuda
             if (frame < 0 || frame >= model_.nframes) {
                 throw std::out_of_range(std::string(label) + " index is out of range");
             }
+#else
+            (void)label;
+            (void)acceleration;
 #endif
             const std::size_t count = static_cast<std::size_t>(batch_size_);
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION

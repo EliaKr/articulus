@@ -298,6 +298,8 @@ namespace articulus::cuda
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#else
+        (void)model;
 #endif
         if (batch.batch_size() == 0) {
             return;
@@ -318,6 +320,8 @@ namespace articulus::cuda
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#else
+        (void)model;
 #endif
         if (batch.batch_size() == 0) {
             return;
@@ -335,6 +339,8 @@ namespace articulus::cuda
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#else
+        (void)model;
 #endif
         if (batch.batch_size() == 0) {
             return;
@@ -359,6 +365,8 @@ namespace articulus::cuda
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#else
+        (void)model;
 #endif
         if (batch.batch_size() == 0) {
             return;

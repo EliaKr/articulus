@@ -1333,6 +1333,8 @@ namespace articulus::simd
             if (body < 0 || body >= model_->num_bodies() || robot < 0 || robot >= batch_size_) {
                 throw std::out_of_range(std::string("Invalid SIMD body ") + label + " index");
             }
+#else
+            (void)label;
 #endif
             const int packed_robot = robot / Width;
             const int lane = robot % Width;
@@ -1350,6 +1352,8 @@ namespace articulus::simd
             if (frame < 0 || frame >= model_->num_frames() || robot < 0 || robot >= batch_size_) {
                 throw std::out_of_range(std::string("Invalid SIMD frame ") + label + " index");
             }
+#else
+            (void)label;
 #endif
             const int packed_robot = robot / Width;
             const int lane = robot % Width;
@@ -1376,6 +1380,8 @@ namespace articulus::simd
             if (robot >= batch_size_ || packed_robot >= packed_batch_size_) {
                 throw std::out_of_range(std::string("Invalid SIMD ") + label + " pose index");
             }
+#else
+            (void)label;
 #endif
             const auto& packed = poses[static_cast<std::size_t>(packed_robot) * count + index];
             Mat3<T> rotation;

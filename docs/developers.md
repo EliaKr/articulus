@@ -929,6 +929,9 @@ rules visible in constructors and comments.
 
 ## 12. Error handling and validation
 
+A top-level build compiles Articulus's own targets with `-Wall -Wextra` (`ARTICULUS_ENABLE_WARNINGS`, not passed on to
+projects that include the headers). They must stay clean on GCC and Clang; CI sets `ARTICULUS_WARNINGS_AS_ERRORS=ON`.
+
 The normal build favors speed. `ARTICULUS_ENABLE_RUNTIME_VALIDATION=ON` adds
 buffer, dimension, model/workspace pairing, enum, and finite-value checks to
 public operations. Tests enable it so invalid-input behavior remains covered.

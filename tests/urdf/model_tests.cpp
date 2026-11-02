@@ -282,7 +282,7 @@ namespace articulus_test::urdf_model
                 && metadata_model.effort_limits()[3] == unbounded,
             "URDF multidof limits");
 
-        const double planar_velocity[] = { 1.0, 2.0, 3.0 };
+        const double planar_velocity[6] = { 1.0, 2.0, 3.0 };
         const auto planar_motion = metadata_model.joint_models()[planar].motion(planar_velocity);
         expect_near(planar_motion.angular.x, 0.0, 1e-12, "URDF planar angular x");
         expect_near(planar_motion.angular.y, 1.0, 1e-12, "URDF planar angular axis");

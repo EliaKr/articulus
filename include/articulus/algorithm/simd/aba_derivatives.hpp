@@ -196,7 +196,6 @@ namespace articulus::simd
             a = storage.acceleration.data();
         }
 
-        using P = Pack<T, Width>;
         detail::for_each_dynamics_pack<false>(
             model, workspace, q, [&](int packed_robot, int worker) {
                 detail::DynamicsPassContext<T, Width> context { model, workspace, v, nullptr,

@@ -16,9 +16,9 @@ int main(int argc, char** argv)
         const std::string moving_name = args.robot({ "go2", "a1" });
         const double seconds = args.number("seconds", 10.0);
         const bool viewer_enabled = args.flag("viewer");
-        const bool collision = args.flag("collision");
-        const int port = args.integer("port", 8765);
-        const double wait = args.number("wait", 20.0);
+        [[maybe_unused]] const bool collision = args.flag("collision");
+        [[maybe_unused]] const int port = args.integer("port", 8765);
+        [[maybe_unused]] const double wait = args.number("wait", 20.0);
 
         Robot moving = load_robot(moving_name, true);
         Robot arm = load_robot("panda", false);
@@ -97,7 +97,7 @@ int main(int argc, char** argv)
         const double dt = 1.0 / 60.0;
         double worst_moving_violation = 0.0;
         double worst_arm_violation = 0.0;
-        double last_viewer_time = -1.0;
+        [[maybe_unused]] double last_viewer_time = -1.0;
         const int steps = static_cast<int>(seconds / dt);
         for (int step = 0; step <= steps; ++step) {
             const double t = step * dt;

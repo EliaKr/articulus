@@ -12,6 +12,9 @@ option(ARTICULUS_BUILD_CUDA "Build the native CUDA backend" OFF)
 option(ARTICULUS_BUILD_SIMD_TESTS "Build CPU SIMD batch tests" ON)
 option(ARTICULUS_ENABLE_SLEEF
     "Use the privately linked SLEEF backend for CPU SIMD transcendental math" ON)
+option(ARTICULUS_ENABLE_WARNINGS
+    "Compile Articulus's own targets with -Wall -Wextra" ${PROJECT_IS_TOP_LEVEL})
+option(ARTICULUS_WARNINGS_AS_ERRORS "Treat the warnings of Articulus's own targets as errors" OFF)
 option(ARTICULUS_ENABLE_RUNTIME_VALIDATION
     "Validate public API inputs and workspace state at runtime (enable for development/debugging)"
     OFF)
@@ -153,6 +156,15 @@ endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/ArticulusDependencies.cmake")
 articulus_setup_dependencies()
 find_package(Threads REQUIRED)
+
+# After the dependencies, so that only Articulus's own targets get these. Not on the INTERFACE
+# library: they are not for the projects that include the headers.
+if(ARTICULUS_ENABLE_WARNINGS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+    add_compile_options(-Wall -Wextra)
+    if(ARTICULUS_WARNINGS_AS_ERRORS)
+        add_compile_options(-Werror)
+    endif()
+endif()
 
 add_library(articulus INTERFACE)
 add_library(articulus::articulus ALIAS articulus)
