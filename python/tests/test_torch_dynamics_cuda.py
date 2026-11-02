@@ -1,3 +1,6 @@
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 
@@ -380,3 +383,21 @@ def test_gradcheck_inverse_mass_matvec_all_cuda_configuration():
     args = (leaf_cuda((n, 6), 100), leaf_cuda((n, 1), 101), leaf_cuda((n, 1), 102),
             leaf_cuda((n, model.nv), 103))
     assert torch.autograd.gradcheck(f, args, eps=1e-6, atol=1e-4)
+
+
+def test_a_cuda_result_alive_at_exit_reports_no_leaks():
+    source = """
+import numpy as np, torch, articulus as arti, articulus.torch as at
+model = arti.Model()
+model.add_root()
+inertia = arti.Inertia(1.0, np.zeros(3), np.eye(3))
+model.add_body("link", 0, arti.Joint.revolute(np.array([0.0, 0.0, 1.0])), np.eye(4), inertia)
+q = torch.zeros(4, 1, dtype=torch.float64, device="cuda", requires_grad=True)
+v = torch.zeros(4, 1, dtype=torch.float64, device="cuda")
+tau = torch.ones(4, 1, dtype=torch.float64, device="cuda")
+a = at.aba(model, q, v, tau)
+a.sum().backward()
+"""
+    result = subprocess.run([sys.executable, "-c", source], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "leaked" not in result.stderr

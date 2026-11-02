@@ -1,3 +1,6 @@
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 
@@ -305,3 +308,27 @@ def test_gradcheck_mass_matvec_and_inverse_with_se3_so3_se2_and_revolute_joints(
             leaf((n, model.nv), 114))
     assert torch.autograd.gradcheck(mass, args, eps=1e-6, atol=1e-4)
     assert torch.autograd.gradcheck(inverse_mass, args, eps=1e-6, atol=1e-4)
+
+
+@pytest.mark.parametrize("snippet", [
+    "a = at.aba(model, q, v, tau)",
+    "a = at.aba(model, q, v, tau); a.sum().backward()",
+    "ws = at.make_workspace(model, 4); a = at.aba(model, q, v, tau, workspace=ws)",
+    "ws = at.make_workspace(model, 4); a = at.aba(model, q, v, tau, workspace=ws); del ws",
+    "a = at.rnea(model, q, v, tau); b = at.mass_matvec(model, q, a)",
+], ids=["forward", "backward", "workspace", "dropped_workspace", "chained"])
+def test_a_result_alive_at_exit_reports_no_leaks(snippet):
+    source = f"""
+import numpy as np, torch, articulus as arti, articulus.torch as at
+model = arti.Model()
+model.add_root()
+inertia = arti.Inertia(1.0, np.zeros(3), np.eye(3))
+model.add_body("link", 0, arti.Joint.revolute(np.array([0.0, 0.0, 1.0])), np.eye(4), inertia)
+q = torch.zeros(4, 1, dtype=torch.float64, requires_grad=True)
+v = torch.zeros(4, 1, dtype=torch.float64)
+tau = torch.ones(4, 1, dtype=torch.float64)
+{snippet}
+"""
+    result = subprocess.run([sys.executable, "-c", source], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert "leaked" not in result.stderr

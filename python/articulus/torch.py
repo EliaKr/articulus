@@ -80,6 +80,7 @@ from __future__ import annotations
 import atexit
 import ctypes
 import warnings
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -1043,8 +1044,17 @@ def se2_log(p: SE2, other: "SE2 | None" = None):
 _WORKSPACE_CACHE: dict[tuple[int, int, int], tuple[Any, Any]] = {}
 
 
+# The context of every dynamics call whose graph is alive. A result tensor still alive at exit, such
+# as a module-level one, keeps its graph: PyTorch never frees it, so the context's references to the
+# native objects would outlive the interpreter, and nanobind would report them as leaks.
+_LIVE_CONTEXTS: "weakref.WeakSet[Any]" = weakref.WeakSet()
+
+
 def _clear_workspace_cache() -> None:
     import gc
+    for context in list(_LIVE_CONTEXTS):
+        for name in ("model", "workspace", "device_model", "cuda_batch"):
+            context.__dict__.pop(name, None)
     _WORKSPACE_CACHE.clear()
     gc.collect()
 
@@ -1373,6 +1383,7 @@ def _tracks_parameters(impl):
     def tracked_forward(ctx, *args):
         result = forward(ctx, *args)
         ctx.parameter_version = workspace_of(ctx).parameter_version
+        _LIVE_CONTEXTS.add(ctx)
         return result
 
     def tracked_backward(ctx, *grads):
