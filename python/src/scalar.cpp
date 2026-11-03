@@ -1195,6 +1195,69 @@ namespace articulus_py
                 "model"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "workspace"_a = none,
                 "(dh_dq, dhdot_dq, dhdot_dv, dhdot_da), each (6, nv), angular rows first.");
             m.def(
+                "generalized_gravity",
+                [](Handle& h, const In1<T>& q, W* workspace) {
+                    auto g = vector_output<T>(nb::none(), nv(h));
+                    articulus::generalized_gravity(
+                        h.model, pick_workspace(h, workspace), q.data(), g.data);
+                    return g.object;
+                },
+                "model"_a, "q"_a, nb::kw_only(), "workspace"_a = none,
+                "g(q), the torque that balances gravity: rnea(q, 0, 0) without external forces.");
+            m.def(
+                "generalized_gravity_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& dq, W* workspace) {
+                    auto g = vector_output<T>(nb::none(), nv(h));
+                    auto dg = vector_output<T>(nb::none(), nv(h));
+                    articulus::generalized_gravity_jvp(h.model, pick_workspace(h, workspace),
+                        q.data(), dq.data(), g.data, dg.data);
+                    return nb::make_tuple(g.object, dg.object);
+                },
+                "model"_a, "q"_a, "dq"_a, nb::kw_only(), "workspace"_a = none,
+                "(g, dg): g(q) and its tangent along dq.");
+            m.def(
+                "generalized_gravity_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& g_bar, W* workspace) {
+                    auto g = vector_output<T>(nb::none(), nv(h));
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::generalized_gravity_vjp(h.model, pick_workspace(h, workspace),
+                        q.data(), g_bar.data(), g.data, q_bar.data);
+                    return nb::make_tuple(g.object, q_bar.object);
+                },
+                "model"_a, "q"_a, "g_bar"_a, nb::kw_only(), "workspace"_a = none,
+                "(g, q_bar): g(q) and the gradient of g_bar . g(q).");
+            m.def(
+                "potential_energy",
+                [](Handle& h, const In1<T>& q, bool gradient, W* workspace) -> nb::object {
+                    if (!gradient) {
+                        return nb::cast(articulus::potential_energy(
+                            h.model, pick_workspace(h, workspace), q.data()));
+                    }
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    const T energy = articulus::potential_energy(
+                        h.model, pick_workspace(h, workspace), q.data(), q_bar.data);
+                    return nb::make_tuple(energy, q_bar.object);
+                },
+                "model"_a, "q"_a, nb::kw_only(), "gradient"_a = false, "workspace"_a = none,
+                "V(q) = -M g . c(q); with gradient, (V, dV/dq), and dV/dq is g(q).");
+            m.def(
+                "kinetic_energy",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, bool gradient,
+                    W* workspace) -> nb::object {
+                    if (!gradient) {
+                        return nb::cast(articulus::kinetic_energy(
+                            h.model, pick_workspace(h, workspace), q.data(), v.data()));
+                    }
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    auto v_bar = vector_output<T>(nb::none(), nv(h));
+                    const T energy = articulus::kinetic_energy(h.model,
+                        pick_workspace(h, workspace), q.data(), v.data(), q_bar.data, v_bar.data);
+                    return nb::make_tuple(energy, q_bar.object, v_bar.object);
+                },
+                "model"_a, "q"_a, "v"_a, nb::kw_only(), "gradient"_a = false, "workspace"_a = none,
+                "T(q, v) = 1/2 v^T M v, armature included; with gradient, (T, dT/dq, dT/dv), dT/dv "
+                "being M v.");
+            m.def(
                 "coriolis_matrix_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
                     W* workspace) {

@@ -80,8 +80,20 @@ namespace articulus::cuda::detail
                 return batch.automatic_centroidal_map_rate_matvec_jvp_threads_;
             } else if constexpr (Product == DynamicsProduct::centroidal_map_rate_matvec_vjp) {
                 return batch.automatic_centroidal_map_rate_matvec_vjp_threads_;
-            } else {
+            } else if constexpr (Product
+                == DynamicsProduct::centroidal_map_rate_transpose_matvec_jvp) {
                 return batch.automatic_centroidal_map_rate_transpose_matvec_jvp_threads_;
+            } else if constexpr (Product == DynamicsProduct::generalized_gravity) {
+                return batch.automatic_generalized_gravity_threads_;
+            } else if constexpr (Product == DynamicsProduct::generalized_gravity_jvp) {
+                return batch.automatic_generalized_gravity_jvp_threads_;
+            } else if constexpr (Product == DynamicsProduct::generalized_gravity_vjp) {
+                return batch.automatic_generalized_gravity_vjp_threads_;
+            } else if constexpr (Product == DynamicsProduct::potential_energy) {
+                return batch.automatic_potential_energy_threads_;
+            } else {
+                static_assert(Product == DynamicsProduct::kinetic_energy);
+                return batch.automatic_kinetic_energy_threads_;
             }
         }
 

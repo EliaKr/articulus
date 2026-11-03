@@ -359,6 +359,14 @@ namespace articulus_test::simd_allocations
                 articulus::simd::inverse_mass_matvec_vjp(model, workspace, q.data(), x.data(),
                     dq.data(), out0.data(), out1.data(), out2.data());
             });
+            check("generalized_gravity_vjp", [&] {
+                articulus::simd::generalized_gravity_vjp(
+                    model, workspace, q.data(), x.data(), out0.data(), out1.data());
+            });
+            check("kinetic_energy", [&] {
+                articulus::simd::kinetic_energy(
+                    model, workspace, q.data(), v.data(), out2.data(), out0.data(), out1.data());
+            });
             check("centroidal_dynamics_derivatives", [&] {
                 articulus::simd::centroidal_dynamics_derivatives(model, workspace, q.data(),
                     v.data(), a.data(), columns0.data(), columns1.data(), columns0.data(),

@@ -56,7 +56,18 @@ For implementation work, the most frequently used equations are:
   \frac{\partial\tau_j}{\partial v_k}=(C^c_j)\transpose s_j\cdot s_k-I^c_js_j\cdot e_k
   \quad(k\preceq j),\\
   \frac{\partial a}{\partial x}&=-M^{-1}\frac{\partial\tau}{\partial x}\Big|_{a=a^*},\quad x\in\{q,v\},
-  \qquad \frac{\partial a}{\partial\tau}=M^{-1}.
+  \qquad \frac{\partial a}{\partial\tau}=M^{-1},\\
+  \tau&=M(q)a+h+Aa+Dv+F\,\frac{v}{\sqrt{v^2+s^2}},\quad
+  h=C(q,v)v+g(q),\quad g=A_W\transpose a_0=\nabla V,\\
+  V&=-m_{\mathrm{tot}}\,g\cdot c,\quad T=\tfrac12v\transpose(M+A)v,\quad
+  \frac{\partial T}{\partial q_k}=-S_k\cdot\bigl(u_{b(k)}\times^*P_{b(k)}\bigr),\\
+  B(V,I)y&=\tfrac12\bigl(V\times^*(Iy)-I(V\times y)+y\times^*(IV)\bigr),\quad
+  C=\sum_iJ_i\transpose(B_iJ_i+I_i\dot J_i),\quad \dot M=C+C\transpose,\\
+  h_G&=A_G(q)v=(k-c\times l,\ l),\quad \dot h_G=A_Ga+\dot A_Gv,\quad
+  \dot A_G(q,w)x=\partial_q(A_G(q)x)[w],\\
+  \delta J_k&=-\xi_k\times J_k\ (\text{target axes}),\quad
+  \delta I=w\times^*I-I(w\times),\quad
+  \bar I\cdot\delta I=w\cdot\rho(\bar I,I).
 \end{align*}
 }
 

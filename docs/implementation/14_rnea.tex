@@ -34,6 +34,7 @@ The scalar wrapper performs the following sequence:
   \item run \code{initialize\_rnea\_forces};
   \item run the reverse force/torque loop;
   \item run \code{project\_mimic\_torques}, which adds each mimic body's reflected force to its source;
+  \item run \code{add\_joint\_dynamics\_torque}, the armature, damping and friction of each coordinate;
   \item write the generalized $\tau$ array.
 \end{enumerate}
 
@@ -78,6 +79,23 @@ positive applied wrench reduces the internal wrench required from the joint.
 Transforming user forces at the API boundary would be wrong because the body
 orientation is a $q$-dependent quantity and the core must transform the force
 with the same $ {}^{p(i)}\!X_i^*$ used for internal accumulation.
+
+\subsection{Armature, damping and friction}
+
+The three act on the independent coordinates alone (Math.~Section~\ref{math:sec:joint-dynamics},
+equation~\eqref{math:eq:joint-dynamics}), so every algorithm adds them coordinate by coordinate, from
+\code{core/joint\_dynamics.hpp}, and only when the model or batch has any (\code{has\_joint\_dynamics}):
+\begin{itemize}[leftmargin=2em]
+  \item RNEA adds $Aa+Dv+F\,v/\sqrt{v^2+s^2}$ after the backward pass, and its JVP the tangent of the same; the VJP
+    adds $A\bar\tau$ to $\bar a$ and the slope~\eqref{math:eq:joint-dynamics-slope} times $\bar\tau$ to $\bar v$
+    (\code{add\_joint\_dynamics\_cotangents});
+  \item CRBA adds $A$ to the diagonal (\code{add\_armature\_to\_mass\_matrix}), ABA adds $A_k$ to the joint inertia
+    $D_i$ and subtracts the damping and friction from its input torque, and the derivatives add the slope to the
+    diagonal of $\partial\tau/\partial v$;
+  \item a mimic model's tree layout has none of the three: they belong to the public coordinates and are added after
+    the projection.
+\end{itemize}
+The parameters are read through the context per robot, so a batch with per-robot values pays only the indexed load.
 
 \subsection{RNEA verification}
 

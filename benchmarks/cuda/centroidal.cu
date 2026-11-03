@@ -97,6 +97,12 @@ namespace articulus::benchmarks
                 row(
                     "Coriolis", [&] { cu::coriolis_matrix(model, batch); }, batch.dtau_dq_device(),
                     nv * nv);
+                row("Gravity", [&] { cu::generalized_gravity(model, batch); }, tau, nv);
+                row("Gravity-jvp", [&] { cu::generalized_gravity_jvp(model, batch); }, tangent, nv);
+                row("Gravity-vjp", [&] { cu::generalized_gravity_vjp(model, batch); }, q_bar, nv);
+                row("PE", [&] { cu::potential_energy(model, batch, h.data, false); }, h.data, 1);
+                row("KE", [&] { cu::kinetic_energy(model, batch, h.data, false); }, h.data, 1);
+                row("KE-grad", [&] { cu::kinetic_energy(model, batch, h.data, true); }, q_bar, nv);
                 row(
                     "Coriolis-jvp",
                     [&] { cu::coriolis_matrix_jvp(model, batch, C.data, dC.data, false); }, dC.data,

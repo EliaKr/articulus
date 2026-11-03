@@ -1,0 +1,79 @@
+\section{Derivatives of the kinematics}
+\label{sec:kinematics-derivatives}
+
+\begin{ataglance}
+\textbf{Goal.} Tangents and cotangents in $(q,v,a)$ of a frame's pose, velocity and acceleration, and in $q$ of a
+frame's or body's Jacobian and of the center-of-mass Jacobian, each in $O(N_b)$ along one chain or one tree pass,
+without a second-order tensor.
+
+\textbf{Picture.} A pose's tangent is the frame's local twist, which is the frame's Jacobian applied to $\delta q$: it
+follows the velocity recursion with $v=\delta q$. A Jacobian column of a joint changes only when the joints between
+that joint and the target move, by the bracket with their relative twist.
+
+\textbf{You need.} The kinematic recursions (Section~\ref{sec:fk}), the Jacobians (Section~\ref{sec:jacobians}), the
+center of mass (Section~\ref{sec:com}), and the JVP/VJP rules of Sections~\ref{sec:guide-jvp} and~\ref{sec:guide-vjp}.
+\end{ataglance}
+
+\subsection{Poses, velocities and accelerations}
+
+With the right trivialization the tangent of a frame's pose $T_f$ along $\delta q$ is a twist in the frame's own axes,
+$T_f(q\oplus\varepsilon\delta q)=T_f\Exp(\varepsilon\,\widehat{t_f})$, and
+\begin{equation}
+  t_i={}^iX_{p(i)}t_{p(i)}+S_i\,\delta q_i ,\qquad t_f={}^fX_{b(f)}t_{b(f)}=J_f\,\delta q ,
+  \label{eq:pose-tangent}
+\end{equation}
+the velocity recursion at $v=\delta q$, with no dependence of its own on $q$ beyond the transforms. Its adjoint, for a
+cotangent $\bar t_f$ on the frame's twist, is $J_f\transpose\bar t_f$, a reduction from the frames to the root:
+\begin{equation}
+  w_{b(f)}\mathrel{+}={}^fX_{b(f)}\transpose\bar t_f ,\qquad
+  \bar q_i\mathrel{+}=S_i\transpose w_i ,\qquad w_{p(i)}\mathrel{+}={}^iX_{p(i)}\transpose w_i .
+  \label{eq:pose-cotangent}
+\end{equation}
+The velocity and acceleration of a frame are those of its body moved by a fixed transform, so their tangents and
+cotangents are the forward passes of the RNEA-JVP (equations~\eqref{eq:guide-jvp-velocity}
+and~\eqref{eq:guide-jvp-acceleration}) and the reverse passes of the RNEA-VJP (Section~\ref{sec:guide-vjp}), seeded at
+the frames instead of from the force recursion. Only the frames' supports, the bodies on their paths to the root, are
+visited.
+
+\subsection{Jacobians}
+
+In the target's own axes column $k$ is $J_k={}^fX_{b(k)}S_k$, with $S_k$ constant in its body. It changes only when a
+joint strictly below $b(k)$ on the target's path moves, and then by the relative motion of the target and $b(k)$:
+\begin{equation}
+  \delta J_k=-\xi_k\times J_k ,\qquad \xi_k=\sum_{j:\ b(k)\prec b(j)\preceq f}J_j\,\delta q_j ,
+  \label{eq:jacobian-tangent}
+\end{equation}
+by equation~\eqref{eq:guide-jvp-identities} applied to every transform between them. For cotangents $W_k$ on the
+columns, $W_k\cdot\delta J_k=-\xi_k\cdot(J_k\times^*W_k)$ by the duality~\eqref{eq:cross-duality}, so
+\begin{equation}
+  \bar q_j=-J_j\cdot\sum_{k:\ b(k)\prec b(j)}J_k\times^*W_k ,
+  \label{eq:jacobian-cotangent}
+\end{equation}
+gathered going down the chain from the root to the target. Both are one walk along the chain, $O(\text{depth})$, and
+both are of the Jacobian in the target's own axes.
+
+\paragraph{The center-of-mass Jacobian.} A column is $J_{\mathrm{com},k}=R_ba_k/m_{\mathrm{tot}}$, with
+$a_k=m_b\nu_k+\omega_k\times\mu_b$ for the mass $m_b$ and first moment $\mu_b$ of the subtree of $b=b(k)$ in $b$'s axes
+and $S_k=(\omega_k,\nu_k)$. The joints strictly below $b$ change $\mu_b$, and every joint from the root to $b$ turns
+$b$'s axes; with $w$ the angular tangent of $b$ in its axes,
+\begin{equation}
+  \delta J_{\mathrm{com},k}=R_b\bigl(w\times a_k+\omega_k\times\delta\mu_b\bigr)/m_{\mathrm{tot}} ,
+  \label{eq:com-jacobian-tangent}
+\end{equation}
+which is $\dot J_{\mathrm{com}}$ at $v=\delta q$. For world cotangents $W_k$ and world axes $e_k=R_b\omega_k$, the
+adjoint is
+\begin{equation}
+  \bar q_j=e_j\cdot\sum_{k\succeq j}J_{\mathrm{com},k}\times W_k+J_{\mathrm{com},j}\cdot\sum_{k\prec j}W_k\times e_k ,
+  \label{eq:com-jacobian-cotangent}
+\end{equation}
+over the joints from $j$'s body down its subtree and those strictly above it: one pass from the root and one back.
+The cotangent of the center of mass itself, $J_{\mathrm{com}}\transpose\bar c$, is the gravity torque of
+equation~\eqref{eq:gravity-world-map} for the uniform acceleration $\bar c/m_{\mathrm{tot}}$ at the root.
+
+\begin{derivbox}{Equation~\eqref{eq:jacobian-tangent} from the transforms}
+${}^fX_{b(k)}=\prod{}^{i}X_{p(i)}$ over the bodies $i$ on the path strictly below $b(k)$, up to $f$. A joint $j$ on
+that path changes only its own factor, by $-\sigma_j\times$ (equation~\eqref{eq:guide-jvp-identities}) in $b(j)$'s
+axes, and the factors after it carry that change to $f$ as the twist $J_j\delta q_j$. Summing over the path and
+applying to $S_k$ gives $-\xi_k\times J_k$. A joint at or above $b(k)$ moves $b(k)$ and the target together, so it
+does not change the column in the target's axes.
+\end{derivbox}

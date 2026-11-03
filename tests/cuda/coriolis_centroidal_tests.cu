@@ -213,6 +213,23 @@ namespace
         cu::centroidal_map_time_variation_vjp(model, batch, rate_bar.data, robot_major);
         q_bar("dA_vjp_q");
         v_bar("dA_vjp_v");
+
+        cu::generalized_gravity(model, batch);
+        y("g");
+        cu::generalized_gravity_jvp(model, batch);
+        y("g_jvp_y");
+        dy("g_jvp_dy");
+        cu::generalized_gravity_vjp(model, batch);
+        y("g_vjp_y");
+        q_bar("g_vjp_q");
+        DeviceArray<T> energy(static_cast<std::size_t>(size));
+        cu::potential_energy(model, batch, energy.data, true);
+        fetch_wide("V", energy, 1);
+        q_bar("V_q");
+        cu::kinetic_energy(model, batch, energy.data, true);
+        fetch_wide("T", energy, 1);
+        q_bar("T_q");
+        v_bar("T_v");
         return out;
     }
 

@@ -199,6 +199,14 @@ namespace articulus_test::product_parity
             articulus::centroidal_map_time_variation_vjp(model, ws, derivatives, q, v,
                 in.rate_bar.data() + robot * frames, slot("dA_vjp_q", nv, r),
                 slot("dA_vjp_v", nv, r));
+            articulus::generalized_gravity(model, ws, q, slot("g", nv, r));
+            articulus::generalized_gravity_jvp(
+                model, ws, q, dq, slot("g_jvp_y", nv, r), slot("g_jvp_dy", nv, r));
+            articulus::generalized_gravity_vjp(
+                model, ws, q, y_bar, slot("g_vjp_y", nv, r), slot("g_vjp_q", nv, r));
+            *slot("V", 1, r) = articulus::potential_energy(model, ws, q, slot("V_q", nv, r));
+            *slot("T", 1, r) = articulus::kinetic_energy(
+                model, ws, q, v, slot("T_q", nv, r), slot("T_v", nv, r));
         }
         return out;
     }

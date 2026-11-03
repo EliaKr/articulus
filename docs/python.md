@@ -65,6 +65,9 @@ dJ = arti.frame_jacobian_time_derivative(model, q, v, foot)
 com, vcom, acom = arti.center_of_mass(model, q, v, a)            # world frame
 Jcom = arti.center_of_mass_jacobian(model, q)                    # (3, nv)
 h = arti.nonlinear_effects(model, q, v)                          # rnea(q, v, 0)
+g = arti.generalized_gravity(model, q)                           # rnea(q, 0, 0); _jvp and _vjp as well
+V, dV = arti.potential_energy(model, q, gradient=True)           # dV is g(q)
+T, dT_dq, dT_dv = arti.kinetic_energy(model, q, v, gradient=True)  # 1/2 v^T M v, dT_dv = M v
 C = arti.coriolis_matrix(model, q, v)                            # (nv, nv), dM/dt - 2C skew-symmetric
 hg = arti.centroidal_momentum(model, q, v)                       # 6 values, angular first
 hg, dhg = arti.centroidal_momentum_time_variation(model, q, v, a)  # no gravity
@@ -196,7 +199,8 @@ motions `(num_bodies, 6, batch)`, center of mass `(3, batch)`. External forces a
 `(num_bodies, 6, batch)` layout described above.
 Available: `forward_kinematics`, `forward_velocities`, `forward_accelerations`, `body_jacobian`, `frame_jacobian`, the
 two `*_time_derivative`, `center_of_mass`, `center_of_mass_jacobian` (+ its derivative), the cached-state
-functions above, `nonlinear_effects`, `coriolis_matrix`, `centroidal_map`, `centroidal_map_time_variation`,
+functions above, `nonlinear_effects`, `generalized_gravity`, `potential_energy` and `kinetic_energy` (energies are
+`(batch,)`), `coriolis_matrix`, `centroidal_map`, `centroidal_map_time_variation`,
 `centroidal_dynamics_derivatives`, their matrix-free products as in the C++ API (`coriolis_matvec`,
 `centroidal_momentum`, `centroidal_map_transpose_matvec`, ... with their `_jvp` and `_vjp`; 6-vectors are `(6, batch)`), `rnea`, `aba`, `crba`, `inverse_mass_matrix`, `rnea_derivatives`, `aba_derivatives`, `integrate`,
 `interpolate`, `distance`, `random_configuration`, `is_configuration_valid` (`rnea`, `aba` and the derivatives accept
@@ -500,6 +504,9 @@ tensor `q` or a `Configuration`, using each robot's own parameters with a `works
 
 ```python
 h = at.nonlinear_effects(model, q, v)                         # (batch, nv), rnea at a = 0
+g = at.generalized_gravity(model, q)                          # (batch, nv), rnea at v = a = 0
+V = at.potential_energy(model, q)                             # (batch,)
+T = at.kinetic_energy(model, q, v)                            # (batch,), 1/2 v^T M v
 C = at.coriolis_matrix(model, q, v)                           # (batch, nv, nv)
 y = at.coriolis_matvec(model, q, v, x)                        # (batch, nv), C x without forming C
 y = at.coriolis_transpose_matvec(model, q, v, x)              # C^T x

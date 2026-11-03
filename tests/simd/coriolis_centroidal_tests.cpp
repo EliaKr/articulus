@@ -119,6 +119,12 @@ namespace articulus_test::simd_coriolis_centroidal
             model, ws, q, v, dq, dv, slot("dA_jvp_y", nv * 6), slot("dA_jvp_dy", nv * 6));
         simd::centroidal_map_time_variation_vjp(
             model, ws, q, v, rate_bar.data(), slot("dA_vjp_q", nv), slot("dA_vjp_v", nv));
+        simd::generalized_gravity(model, ws, q, slot("g", nv));
+        simd::generalized_gravity_jvp(model, ws, q, dq, slot("g_jvp_y", nv), slot("g_jvp_dy", nv));
+        simd::generalized_gravity_vjp(
+            model, ws, q, y_bar, slot("g_vjp_y", nv), slot("g_vjp_q", nv));
+        simd::potential_energy(model, ws, q, slot("V", 1), slot("V_q", nv));
+        simd::kinetic_energy(model, ws, q, v, slot("T", 1), slot("T_q", nv), slot("T_v", nv));
 
         Results<T> out;
         for (const auto& [name, values] : raw) {
@@ -208,6 +214,12 @@ namespace articulus_test::simd_coriolis_centroidal
             model, ws, q, v, dq, dv, slot("dA_jvp_y", nv * 6), slot("dA_jvp_dy", nv * 6));
         major::centroidal_map_time_variation_vjp(
             model, ws, q, v, in.rate_bar.data(), slot("dA_vjp_q", nv), slot("dA_vjp_v", nv));
+        major::generalized_gravity(model, ws, q, slot("g", nv));
+        major::generalized_gravity_jvp(model, ws, q, dq, slot("g_jvp_y", nv), slot("g_jvp_dy", nv));
+        major::generalized_gravity_vjp(
+            model, ws, q, y_bar, slot("g_vjp_y", nv), slot("g_vjp_q", nv));
+        major::potential_energy(model, ws, q, slot("V", 1), slot("V_q", nv));
+        major::kinetic_energy(model, ws, q, v, slot("T", 1), slot("T_q", nv), slot("T_v", nv));
         major::centroidal_dynamics_derivatives(model, ws, q, v, a, slot("dh_dq", nv * 6),
             slot("dhdot_dq", nv * 6), slot("dhdot_dv", nv * 6), slot("dhdot_da", nv * 6));
         return out;

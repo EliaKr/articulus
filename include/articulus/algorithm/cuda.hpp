@@ -19,6 +19,7 @@
 #include <articulus/algorithm/cuda/configuration.hpp>
 #include <articulus/algorithm/cuda/coriolis.hpp>
 #include <articulus/algorithm/cuda/crba.hpp>
+#include <articulus/algorithm/cuda/energy.hpp>
 #include <articulus/algorithm/cuda/frame_kinematics.hpp>
 #include <articulus/algorithm/cuda/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/cuda/inverse_mass_matvec.hpp>

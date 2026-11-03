@@ -363,6 +363,7 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/configuration.cu
         src/cuda/coriolis.cu
         src/cuda/dense_derivatives.cu
+        src/cuda/energy.cu
         src/cuda/crba.cu
         src/cuda/mass_matvec_vjp.cu
         src/cuda/derivatives.cu
@@ -682,6 +683,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/core/jacobian_tests.cpp
             tests/core/center_of_mass_tests.cpp
             tests/core/coriolis_tests.cpp
+            tests/core/energy_tests.cpp
             tests/core/centroidal_tests.cpp
             tests/core/rnea_tests.cpp
             tests/core/aba_tests.cpp

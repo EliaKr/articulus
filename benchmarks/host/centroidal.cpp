@@ -2,10 +2,11 @@
 // matrix-free products with their derivatives.
 //
 //   NLE, NLE-jvp, NLE-vjp                 C(q, v) v + g(q) and its derivatives in (q, v)
-//   Coriolis                              the nv x nv matrix
-//   Coriolis-jvp, Coriolis-vjp            its dense derivatives in (q, v), one pass each
-//   Coriolis-mv, -tmv                     C x and C^T x, without forming C
-//   Coriolis-mv-jvp, -mv-vjp, -tmv-jvp, -tmv-vjp   their derivatives in (q, v, x)
+//   Gravity, Gravity-jvp, Gravity-vjp     g(q) and its derivatives in q
+//   PE, KE, KE-grad                       the potential and kinetic energies, and the gradients of
+//   T Coriolis                              the nv x nv matrix Coriolis-jvp, Coriolis-vjp its dense
+//   derivatives in (q, v), one pass each Coriolis-mv, -tmv                     C x and C^T x,
+//   without forming C Coriolis-mv-jvp, -mv-vjp, -tmv-jvp, -tmv-vjp   their derivatives in (q, v, x)
 //   CMM, CMM-jvp, CMM-vjp                 centroidal momentum h and its derivatives in (q, v)
 //   CMM-rate, CMM-rate-jvp, CMM-rate-vjp  dh/dt and its derivatives in (q, v, a)
 //   AG, AG-tmv, AG-tmv-jvp, AG-tmv-vjp    the map, A_G^T f and its derivatives in (q, f)
@@ -16,7 +17,8 @@
 //   dAG-jvp, dAG-vjp                      the dense time variation's derivatives in (q, v)
 //   Centroidal-deriv                      Pinocchio's computeCentroidalDynamicsDerivatives
 //
-// Pinocchio has the NLE, Coriolis, CMM, CMM-rate, AG, dAG and Centroidal-deriv rows.
+// Pinocchio has the NLE, Gravity, PE, KE, Coriolis, CMM, CMM-rate, AG, dAG and Centroidal-deriv
+// rows.
 
 #include "families.hpp"
 
@@ -35,6 +37,7 @@
 #if defined(ARTICULUS_BENCHMARK_HAS_PINOCCHIO)
 #include <pinocchio/algorithm/centroidal-derivatives.hpp>
 #include <pinocchio/algorithm/centroidal.hpp>
+#include <pinocchio/algorithm/energy.hpp>
 #include <pinocchio/algorithm/rnea.hpp>
 #endif
 
@@ -95,6 +98,29 @@ namespace articulus::benchmarks
                 [&] {
                     articulus::nonlinear_effects_vjp(
                         model, ws, vjp, q, v, bar.data(), y.data(), q_bar.data(), v_bar.data());
+                },
+                q_bar);
+            row("Gravity", [&] { articulus::generalized_gravity(model, ws, q, y.data()); }, y);
+            row(
+                "Gravity-jvp",
+                [&] {
+                    articulus::generalized_gravity_jvp(
+                        model, ws, q, dq.data(), y.data(), dy.data());
+                },
+                dy);
+            row(
+                "Gravity-vjp",
+                [&] {
+                    articulus::generalized_gravity_vjp(
+                        model, ws, q, bar.data(), y.data(), q_bar.data());
+                },
+                q_bar);
+            row("PE", [&] { h[0] = articulus::potential_energy(model, ws, q); }, h);
+            row("KE", [&] { h[0] = articulus::kinetic_energy(model, ws, q, v); }, h);
+            row(
+                "KE-grad",
+                [&] {
+                    h[0] = articulus::kinetic_energy(model, ws, q, v, q_bar.data(), v_bar.data());
                 },
                 q_bar);
             row(
@@ -328,6 +354,27 @@ namespace articulus::benchmarks
                         model, ws, q, v, bar.data(), y.data(), q_bar.data(), v_bar.data());
                 },
                 q_bar, nv);
+            row("Gravity", [&] { simd::generalized_gravity(model, ws, q, y.data()); }, y, nv);
+            row(
+                "Gravity-jvp",
+                [&] {
+                    simd::generalized_gravity_jvp(model, ws, q, dq.data(), y.data(), dy.data());
+                },
+                dy, nv);
+            row(
+                "Gravity-vjp",
+                [&] {
+                    simd::generalized_gravity_vjp(model, ws, q, bar.data(), y.data(), q_bar.data());
+                },
+                q_bar, nv);
+            row("PE", [&] { simd::potential_energy(model, ws, q, h.data()); }, h, 1);
+            row("KE", [&] { simd::kinetic_energy(model, ws, q, v, h.data()); }, h, 1);
+            row(
+                "KE-grad",
+                [&] {
+                    simd::kinetic_energy(model, ws, q, v, h.data(), q_bar.data(), v_bar.data());
+                },
+                q_bar, nv);
             row("Coriolis", [&] { simd::coriolis_matrix(model, ws, q, v, C.data()); }, C, nv * nv);
             row(
                 "Coriolis-jvp",
@@ -514,6 +561,19 @@ namespace articulus::benchmarks
             pinocchio_row(
                 options, "NLE", [&] { pinocchio::nonLinearEffects(pin_model, data, in.q, in.v); },
                 [&] { return checksum_matrix(data.nle); });
+            pinocchio_row(
+                options, "Gravity",
+                [&] { pinocchio::computeGeneralizedGravity(pin_model, data, in.q); },
+                [&] { return checksum_matrix(data.g); });
+            double energy = 0.0;
+            pinocchio_row(
+                options, "PE",
+                [&] { energy = pinocchio::computePotentialEnergy(pin_model, data, in.q); },
+                [&] { return checksum_matrix(Eigen::VectorXd::Constant(1, energy)); });
+            pinocchio_row(
+                options, "KE",
+                [&] { energy = pinocchio::computeKineticEnergy(pin_model, data, in.q, in.v); },
+                [&] { return checksum_matrix(Eigen::VectorXd::Constant(1, energy)); });
             pinocchio_row(
                 options, "Coriolis",
                 [&] { pinocchio::computeCoriolisMatrix(pin_model, data, in.q, in.v); },

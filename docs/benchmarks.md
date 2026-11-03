@@ -758,6 +758,8 @@ Coriolis matrix, the centroidal quantities and their products. It has not been a
 | Row | Computes | Inputs |
 |---|---|---|
 | `NLE`, `NLE-jvp`, `NLE-vjp` | `rnea(q, v, 0)` and its derivatives in `(q, v)` | `q, v` |
+| `Gravity`, `Gravity-jvp`, `Gravity-vjp` | `g(q)` and its derivatives in `q` | `q` |
+| `PE`, `KE`, `KE-grad` | the potential and kinetic energies, and the gradients of the kinetic energy | `q` or `q, v` |
 | `Coriolis` | the `nv x nv` matrix | `q, v` |
 | `Coriolis-jvp`, `Coriolis-vjp` | its dense derivatives in `(q, v)`, one pass each | `q, v` |
 | `Coriolis-mv`, `Coriolis-tmv` | `C x` and `C^T x` without forming `C` | `q, v, x` |
@@ -773,8 +775,9 @@ Coriolis matrix, the centroidal quantities and their products. It has not been a
 | `dAG-mv-jvp`, `-mv-vjp`, `-tmv-jvp`, `-tmv-vjp` | their derivatives in `(q, v, x or f)` | `q, v, x` or `f` |
 | `Centroidal-deriv` | the four dense derivatives of the centroidal dynamics | `q, v, a` |
 
-Pinocchio has the `NLE`, `Coriolis`, `CMM`, `CMM-rate`, `AG`, `dAG` and `Centroidal-deriv` rows
-(`nonLinearEffects`, `computeCoriolisMatrix`, `computeCentroidalMomentum`,
+Pinocchio has the `NLE`, `Gravity`, `PE`, `KE`, `Coriolis`, `CMM`, `CMM-rate`, `AG`, `dAG` and `Centroidal-deriv`
+rows (`nonLinearEffects`, `computeGeneralizedGravity`, `computePotentialEnergy`, `computeKineticEnergy` (no armature;
+the benchmark models have none), `computeCoriolisMatrix`, `computeCentroidalMomentum`,
 `computeCentroidalMomentumTimeVariation`, `computeCentroidalMap`, `computeCentroidalMapTimeVariation`,
 `computeCentroidalDynamicsDerivatives`).
 

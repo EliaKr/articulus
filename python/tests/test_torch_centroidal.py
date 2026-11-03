@@ -56,6 +56,9 @@ def operations(model):
     nv = model.nv
     return {
         "nonlinear_effects": (at.nonlinear_effects, [nv], lambda q, v: arti.nonlinear_effects(model, q, v)),
+        "generalized_gravity": (at.generalized_gravity, [], lambda q: arti.generalized_gravity(model, q)),
+        "potential_energy": (at.potential_energy, [], lambda q: arti.potential_energy(model, q)),
+        "kinetic_energy": (at.kinetic_energy, [nv], lambda q, v: arti.kinetic_energy(model, q, v)),
         "coriolis_matrix": (at.coriolis_matrix, [nv], lambda q, v: arti.coriolis_matrix(model, q, v)),
         "coriolis_matvec": (at.coriolis_matvec, [nv, nv], lambda q, v, x: arti.coriolis_matvec(model, q, v, x)),
         "coriolis_transpose_matvec": (at.coriolis_transpose_matvec, [nv, nv],

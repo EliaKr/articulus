@@ -727,6 +727,18 @@ namespace articulus::cuda::detail
             array[frame_array_index(index, entries, entry)] += value;
         }
 
+        __device__ void store_frame_entry(
+            T* array, int index, int entries, int entry, T value) const
+        {
+            array[frame_array_index(index, entries, entry)] = value;
+        }
+
+        // One coordinate of a coordinate array laid out as v_input.
+        __device__ T input_coordinate(const T* input, int body, int column) const
+        {
+            return coordinate_value(input, model.v_index[body] + column);
+        }
+
         __device__ SpatialForce<T> load_frame_force(const T* array, int index) const
         {
             return { { array[frame_array_index(index, 6, 0)], array[frame_array_index(index, 6, 1)],

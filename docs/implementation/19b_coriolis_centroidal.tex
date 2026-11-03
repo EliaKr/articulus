@@ -15,6 +15,8 @@ velocity products only: armature, damping, friction and external forces do not e
 
 \subsection{The factorization}
 
+Derived in Math.~Section~\ref{math:sec:nonlinear-effects}.
+
 With $M=\sum_iJ_i^{\mathsf T}I_iJ_i$ in the world frame, $\dot I_i=v_i\times^{*}I_i-I_iv_i\times$ and each
 column moving as $\dot s_k=v_{b(k)}\times s_k$, define for each body
 \begin{equation}
@@ -67,6 +69,8 @@ is $m\ddot p_{\mathrm{com}}$. Adding gravity gives the wrench RNEA reports at a 
 p_{\mathrm{com}}-g)$. The universe (body $0$) is at rest and contributes no mass.
 
 \subsection{One trilinear form}
+
+Derived in Math.~Section~\ref{math:sec:centroidal}.
 
 Let $H(q,x)=\sum_iX_i^{\mathsf T}I_iV_i(x)$ be the momentum about the world origin of the velocity field $x$, with
 $(k,l)$ its angular and linear parts. Then $A_G(q)x=h(q,x)=(k-c\times l,\,l)$. A velocity field $w$ moves the
@@ -138,6 +142,8 @@ T}-\dot h'r^{\mathsf T}$.
 
 \subsection{The dense derivatives}
 
+Derived in Math.~Section~\ref{math:sec:quantity-derivatives}.
+
 A coordinate $q_k$ of body $b$ moves the subtree of $b$ alone, rigidly along $S_k$. So the derivatives of the
 centroidal dynamics need, at $b$, only the subtree sums in $b$'s frame of the inertia $I^c$, its rate $\dot I^c$, the
 momentum $P$ and the gravity-free RNEA force $F$, with $u=X_bv_p$ and $a'=X_ba_p$:
@@ -173,8 +179,21 @@ the duals of the rigid rotation,
 \end{equation}
 summed over each subtree, $\bar q_l=s_l\cdot\Phi_{b(l)}$. With $P=\bar II^{\mathsf T}$ and $Q=I^{\mathsf T}\bar I$, $\rho$ is
 the axial vectors of the blocks: $\rho_\omega=\mathrm{ax}(P_{11})+\mathrm{ax}(P_{22})-\mathrm{ax}(Q_{11})-\mathrm{ax}(Q_{22})$,
-$\rho_v=\mathrm{ax}(P_{12})-\mathrm{ax}(Q_{21})$. The center enters through the first moment, the upper right block
-$[mc]_\times$ of each $I_i$, and its rate through $l=\sum_i(I_iv_i)_{\mathrm{lin}}$. Every pass is $O(N_bd)$ like
+$\rho_v=\mathrm{ax}(P_{12})-\mathrm{ax}(Q_{21})$.
+
+The center of mass enters $A_G$ and $\dot A_G$ only through the shift. With $a_k=(A_W)_k$ and $r_k=(\dot A_W)_k$,
+\begin{equation}
+  (A_G)_k=(a_\tau-c\times a_f,\ a_f) , \qquad (\dot A_G)_k=(r_\tau-c\times r_f-\dot c\times a_f,\ r_f) ,
+\end{equation}
+so a cotangent $\bar A_k=(\bar A_\omega,\bar A_v)$ on a column gives $\bar a_k=(\bar A_\omega,\bar A_v+c\times\bar A_\omega)$
+and $\bar c\mathrel{+}=\bar A_\omega\times a_f$; one $\bar D_k$ on $\dot A_G$ gives $\bar r_k$ alike, $\bar c\mathrel{+}=\bar
+D_\omega\times r_f$, $\bar{\dot c}\mathrel{+}=\bar D_\omega\times a_f$ and $\bar a_{k,f}\mathrel{+}=\dot c\times\bar D_\omega$
+(each from $u\cdot(x\times y)=x\cdot(y\times u)$). Then $Mc$ is the sum of the first moments, the upper right block
+$[m_ic_i]_\times$ of each $I_i$, and $\langle[a]_\times,[b]_\times\rangle=2a\cdot b$, so $\bar c$ is the cotangent
+$[\bar c]_\times/(2M)$ on that block of every $\bar I_i$; $M\dot c=l=\sum_i(I_iv_i)_f$, so $g=(0,\bar{\dot c}/M)$ adds
+$gv_i^{\mathsf T}$ to $\bar I_i$ and $I_ig$ to $\bar v_i$. In the JVP, $\delta c$ is the sum of the first moments of
+$\delta I_i$ over $M$ and $\delta\dot c=\sum_i(\delta I_iv_i+I_i\delta v_i)_f/M$, both known after the forward pass, so
+the backward pass shifts each column as it goes. $\dot c\times l=0$ is why $\dot h$ itself has no $\dot c$ term. Every pass is $O(N_bd)$ like
 \code{coriolis\_matrix}, against $O(n_vN_b)$ for the column loops it replaced.
 
 A mimic model runs on its tree layout: the cotangents are lifted, $\bar C_{\mathrm{tree}}=G\bar CG^{\mathsf T}$ and
@@ -198,3 +217,50 @@ $A_G$ also with central differences of the matrices, and \code{centroidal\_dynam
 and $\dot h$. Their pieces are tested on their own (\code{dense\_building\_blocks}): $\delta I$ and $\delta s$ against
 differences of a body turned by $\mathrm{Exp}(\varepsilon w)$, $\rho$ as the adjoint of $\delta I$, $B+B^{\mathsf T}=\dot I$
 and $Bv=v\times^{*}(Iv)$, and the cotangent of $B$ as the adjoint of its bilinear tangent. SIMD and CUDA are compared with the scalar results robot by robot in both array layouts and precisions.
+
+\section{Gravity and energy}
+
+\subsection{Contract}
+
+\code{generalized\_gravity} is $g(q)$, the torque that balances gravity: \code{rnea}$(q,0,0)$ on a model without
+external forces, damping and friction being zero at rest. It has a JVP along $\delta q$ and a VJP that returns the
+primal too. \code{potential\_energy} is $V(q)=-M\,g\cdot c(q)$, the masses welded to the universe included, and
+optionally its gradient, which is $g(q)$. \code{kinetic\_energy} is $T(q,v)=\tfrac12v^{\mathsf T}M(q)v$ for the $M$ that
+\code{crba} reports, armature included, and optionally both gradients. All honor per-robot gravity, inertias and
+armature on the batched backends.
+
+\subsection{Gravity as the world map}
+
+Derived in Math.~Section~\ref{math:sec:nonlinear-effects}.
+
+With $a_0=(0,-g)$ the acceleration RNEA gives the root, every body's mass sees $a_0$ through its own Jacobian, so
+\begin{equation}
+  V=Ma_0\cdot c , \qquad g(q)=\nabla V=A_W(q)^{\mathsf T}a_0 ,
+\end{equation}
+the transpose of the world map of the centroidal section against a pure translation, one pass of
+\code{add\_world\_map\_transpose}. Since $\dot A_W(q,w)=\partial_qA_W[w]$, the tangent is $\dot A_W(q,\delta
+q)^{\mathsf T}a_0$, one pass of \code{add\_world\_rate\_transpose}, and the adjoint is the $q$-gradient of $a_0\cdot
+H(q,\bar g)$, one pass of \code{add\_world\_momentum\_cotangent}, which also returns $A_W^{\mathsf T}a_0$. Masses with no coordinate above
+them count in $V$ but not in $g$. $V$ itself is $Ma_0\cdot c$ from \code{composite\_center}.
+
+\subsection{The kinetic energy}
+
+$T=\tfrac12\sum_iV_i\cdot I_iV_i+\tfrac12\sum_kA_kv_k^2$ with the body velocities $V_i=X_iV_p+S_iv_i$. Reversing the
+velocity recursion with the cotangent $I_iV_i$ gives the subtree momentum $P_i$, so
+\begin{equation}
+  \partial T/\partial v_k=S_k\cdot P_{b(k)}+A_kv_k=(Mv)_k , \qquad \partial T/\partial q_k=-S_k\cdot(u\times^{*}P_{b(k)}) ,
+  \quad u=X_bV_p ,
+\end{equation}
+the second through the joint's own transform (\code{add\_transport\_cotangent}). The gradient in $q$ holds the joint
+velocities fixed, which for a floating base are the body velocities: $T$ does not depend on the base's pose, and this
+is not $C(q,v)^{\mathsf T}v$, which holds only where the coordinates are flat.
+
+\subsection{Code paths and verification}
+
+\code{core/energy.hpp} holds the five functions, reached through \code{run\_dynamics\_product} like the other products,
+so every backend and both layouts share them; a mimic joint folds onto its source through the context. The energies
+are frame arrays of one entry per robot. \code{tests/core/energy\_tests.cpp} checks $g$ against RNEA and the nonlinear
+effects at rest, $V$ against $-Mg\cdot c$, $T$ against $\tfrac12v^{\mathsf T}Mv$ and $\partial T/\partial v$ against $Mv$,
+every tangent against central differences on the manifold and every VJP as the adjoint, on fixed and floating bases,
+mimic joints, tilted gravity and joint dynamics. SIMD and CUDA match the scalar results robot by robot with per-robot
+parameters, and the Pinocchio tests compare $g$, $\partial g/\partial q$, $V$ and $T$.

@@ -920,6 +920,19 @@ articulus::coriolis_matvec(model, workspace, q, v, x, y);                // C x,
 articulus::coriolis_transpose_matvec(model, workspace, q, v, x, y);      // C^T x
 ```
 
+`generalized_gravity` is `g(q)` alone, `rnea(q, 0, 0)` without external forces, and the gradient of the potential
+energy. The kinetic energy is `1/2 v^T M v` for the `M` that `crba` reports, armature included, and its gradient in `q`
+holds the joint velocities fixed (for a floating base, the body velocities, in which it does not depend on the pose).
+Each costs one pass, and one more for a gradient:
+
+```cpp
+articulus::generalized_gravity(model, workspace, q, g);                  // nv values
+articulus::generalized_gravity_jvp(model, workspace, q, dq, g, dg);
+articulus::generalized_gravity_vjp(model, workspace, q, g_bar, g, q_bar);
+double V = articulus::potential_energy(model, workspace, q, q_bar);      // q_bar (optional) = g(q)
+double T = articulus::kinetic_energy(model, workspace, q, v, q_bar, v_bar);  // v_bar = M v
+```
+
 The centroidal functions use Pinocchio's convention, at the center of mass in world axes, in Articulus's order:
 **angular first**, where Pinocchio stores the linear part first. The time variation is the plain derivative with no
 gravity, so its linear part is `m a_com`, and the wrench at a free root is `m (a_com - g)`.
@@ -958,7 +971,8 @@ articulus::centroidal_map_time_variation_vjp(model, workspace, derivatives, q, v
 
 The tangent of `A_G` along `dq` needs no function of its own: it is `centroidal_map_time_variation(q, dq)`.
 
-`simd::` and `simd::robot_major::` take the same arrays per robot, and honor per-robot parameters. `cuda::` reads the
+`simd::` and `simd::robot_major::` take the same arrays per robot (an energy is `energy[robot]`), and honor per-robot
+parameters. `cuda::` reads the
 state from the batch, with `x` in its `a`, `dx` in its `da` and `y_bar` in its `tau_bar`, writes coordinate results to
 `tau_data`, `rnea_jvp_dtau_device` and `rnea_vjp_*_bar_device`, and takes 6-vectors and maps as device arrays
 (`cuda::centroidal_map_columns` for `A_G`, `dA_G` and the inertia together). The dense derivatives read `dq` and `dv`

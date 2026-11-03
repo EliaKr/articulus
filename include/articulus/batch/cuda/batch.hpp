@@ -749,6 +749,11 @@ namespace articulus::cuda
             automatic_centroidal_dynamics_derivatives_threads_ = 0;
             automatic_dense_jvp_threads_ = 0;
             automatic_dense_vjp_threads_ = 0;
+            automatic_generalized_gravity_threads_ = 0;
+            automatic_generalized_gravity_jvp_threads_ = 0;
+            automatic_generalized_gravity_vjp_threads_ = 0;
+            automatic_potential_energy_threads_ = 0;
+            automatic_kinetic_energy_threads_ = 0;
             automatic_jacobian_time_derivative_threads_ = 0;
             automatic_rnea_threads_ = 0;
             automatic_forward_velocities_threads_ = 0;
@@ -1871,6 +1876,11 @@ namespace articulus::cuda
         int automatic_centroidal_dynamics_derivatives_threads_ { };
         int automatic_dense_jvp_threads_ { };
         int automatic_dense_vjp_threads_ { };
+        int automatic_generalized_gravity_threads_ { };
+        int automatic_generalized_gravity_jvp_threads_ { };
+        int automatic_generalized_gravity_vjp_threads_ { };
+        int automatic_potential_energy_threads_ { };
+        int automatic_kinetic_energy_threads_ { };
         int automatic_jacobian_time_derivative_threads_ { };
         int automatic_rnea_threads_ { };
         int automatic_forward_velocities_threads_ { };

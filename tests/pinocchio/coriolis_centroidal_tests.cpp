@@ -7,6 +7,8 @@
 
 #include <pinocchio/algorithm/centroidal-derivatives.hpp>
 #include <pinocchio/algorithm/centroidal.hpp>
+#include <pinocchio/algorithm/energy.hpp>
+#include <pinocchio/algorithm/rnea-derivatives.hpp>
 #include <pinocchio/algorithm/rnea.hpp>
 #include <pinocchio/multibody.hpp>
 #include <pinocchio/multibody/joint.hpp>
@@ -162,6 +164,24 @@ namespace articulus_test::pinocchio_coriolis_centroidal
                 as_map(dh_dq), angular_first(pin_dh_dq) * gear, tolerance, label + " dh_dq");
             expect_matrix_near(as_map(dhdot_dq), angular_first(pin_dhdot_dq) * gear, tolerance,
                 label + " dhdot_dq");
+
+            std::vector<double> g(n), dg(n);
+            std::vector<double> dq(v);
+            articulus::generalized_gravity_jvp(
+                model, workspace, q.data(), dq.data(), g.data(), dg.data());
+            expect_matrix_near(to_vector(g),
+                gear.transpose() * pinocchio::computeGeneralizedGravity(pin_model, data, pin_q),
+                tolerance, label + " generalized gravity");
+            Matrix pin_dg = Matrix::Zero(pin_model.nv, pin_model.nv);
+            pinocchio::computeGeneralizedGravityDerivatives(pin_model, data, pin_q, pin_dg);
+            expect_matrix_near(to_vector(dg), gear.transpose() * pin_dg * gear * to_vector(dq),
+                tolerance, label + " generalized gravity tangent");
+            expect_near(articulus::potential_energy(model, workspace, q.data()),
+                pinocchio::computePotentialEnergy(pin_model, data, pin_q), tolerance,
+                label + " potential energy");
+            expect_near(articulus::kinetic_energy(model, workspace, q.data(), v.data()),
+                pinocchio::computeKineticEnergy(pin_model, data, pin_q, pin_v), tolerance,
+                label + " kinetic energy");
         }
 
     } // namespace

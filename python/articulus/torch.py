@@ -101,7 +101,8 @@ __all__ = [
     "make_workspace", "upload_inertias", "upload_gravity", "upload_armature", "upload_damping",
     "upload_friction", "frame_pose", "frame_placement", "frame_velocity", "frame_acceleration",
     "frame_kinematics", "frame_jacobian", "body_jacobian", "center_of_mass", "center_of_mass_jacobian",
-    "nonlinear_effects", "coriolis_matrix", "coriolis_matvec", "coriolis_transpose_matvec",
+    "nonlinear_effects", "generalized_gravity", "potential_energy", "kinetic_energy",
+    "coriolis_matrix", "coriolis_matvec", "coriolis_transpose_matvec",
     "centroidal_momentum", "centroidal_momentum_time_variation", "centroidal_map",
     "centroidal_map_matvec", "centroidal_map_transpose_matvec", "centroidal_map_time_variation",
     "centroidal_map_time_variation_matvec", "centroidal_map_time_variation_transpose_matvec",
@@ -2936,6 +2937,11 @@ _PRODUCT_ARGUMENTS = {
     "nonlinear_effects": (("v",), ()),
     "nonlinear_effects_jvp": (("v", "dq", "dv"), ()),
     "nonlinear_effects_vjp": (("v", "y_bar"), ()),
+    "generalized_gravity": ((), ()),
+    "generalized_gravity_jvp": (("dq",), ()),
+    "generalized_gravity_vjp": (("y_bar",), ()),
+    "potential_energy": ((), ()),
+    "kinetic_energy": (("v",), ()),
     "coriolis_matvec": (("v", "x"), ()),
     "coriolis_transpose_matvec": (("v", "x"), ()),
     "coriolis_matvec_jvp": (("v", "x", "dq", "dv", "dx"), ()),
@@ -3130,6 +3136,35 @@ def _matvec_impl(name, inputs, primal_name, vjp_name, jvp_name, primal_index, vj
 _NonlinearEffectsImpl = _matvec_impl(
     "nonlinear_effects", (("v", 0),), "nonlinear_effects", "nonlinear_effects_vjp",
     "nonlinear_effects_jvp", None, (1, 2), 1, "y_bar")
+_GeneralizedGravityImpl = _matvec_impl(
+    "generalized_gravity", (), "generalized_gravity", "generalized_gravity_vjp",
+    "generalized_gravity_jvp", None, (1,), 1, "y_bar")
+
+
+def _energy_impl(name: str, inputs: "tuple[tuple[str, int], ...]"):
+    """A per-robot energy `(batch,)` from the native call that returns it with its gradients in q
+    and in each input: reverse mode scales the gradients, forward mode pairs them with the tangents."""
+
+    def primal(run, **values):
+        return run(name, **values)[0].reshape(-1)
+
+    def cotangent(run, grad, **values):
+        scale = grad.reshape(-1, 1)
+        return [part * scale for part in run(name, **values)[1:]]
+
+    def tangent(run, dq, tangents, **values):
+        gradients = run(name, **values)
+        result = (gradients[1] * dq).sum(dim=1)
+        for (key, _), part in zip(inputs, gradients[2:]):
+            if tangents.get(key) is not None:
+                result = result + (part * tangents[key]).sum(dim=1)
+        return result
+
+    return _product_impl(name, inputs, primal, cotangent, tangent)
+
+
+_PotentialEnergyImpl = _energy_impl("potential_energy", ())
+_KineticEnergyImpl = _energy_impl("kinetic_energy", (("v", 0),))
 _CoriolisMatvecImpl = _matvec_impl(
     "coriolis_matvec", (("v", 0), ("x", 0)), "coriolis_matvec", "coriolis_matvec_vjp",
     "coriolis_matvec_jvp", None, (1, 2, 3), 1, "y_bar")
@@ -3276,12 +3311,35 @@ def nonlinear_effects(model: Any, q: Any, v: Any, *, threads: int = 0, threads_p
                           threads_per_block, workspace)
 
 
+def generalized_gravity(model: Any, q: Any, *, threads: int = 0, threads_per_block: int = 0,
+                        workspace: Any = None):
+    """g(q) `(batch, nv)`, the torque that balances gravity, with each robot's gravity and masses in
+    a `workspace` that has them; one pass, as are its derivatives. `q`, devices and `workspace`: see
+    `rnea`."""
+    return _apply_product(_GeneralizedGravityImpl, model, q, [], threads, threads_per_block,
+                          workspace)
+
+
+def potential_energy(model: Any, q: Any, *, threads: int = 0, threads_per_block: int = 0,
+                     workspace: Any = None):
+    """V(q) = -M g . c(q) `(batch,)`, whose gradient is `generalized_gravity`."""
+    return _apply_product(_PotentialEnergyImpl, model, q, [], threads, threads_per_block,
+                          workspace)
+
+
+def kinetic_energy(model: Any, q: Any, v: Any, *, threads: int = 0, threads_per_block: int = 0,
+                   workspace: Any = None):
+    """T(q, v) = 1/2 v^T M(q) v `(batch,)`, armature included, differentiable in `q` (at fixed joint
+    velocities) and `v` (M v) in one pass each way."""
+    return _apply_product(_KineticEnergyImpl, model, q, [(v, "v", model.nv)], threads,
+                          threads_per_block, workspace)
+
+
 def coriolis_matrix(model: Any, q: Any, v: Any, *, threads: int = 0, threads_per_block: int = 0,
                     workspace: Any = None):
-    """The Coriolis matrix `(batch, nv, nv)`, Pinocchio's factorization, with dM/dt - 2C
-    skew-symmetric. Its derivatives go one column at a time through `coriolis_matvec`'s closed forms,
-    so each costs `nv` tree passes per robot. To differentiate a product, prefer `coriolis_matvec`,
-    which is one pass."""
+    """The Coriolis matrix `(batch, nv, nv)`, with dM/dt - 2C skew-symmetric. Both derivative modes
+    are one forward and one backward pass of the dense assembly; a loss that needs only C x is still
+    cheaper through `coriolis_matvec`."""
     return _apply_product(_CoriolisMatrixImpl, model, q, [(v, "v", model.nv)], threads,
                           threads_per_block, workspace)
 
@@ -3320,8 +3378,8 @@ def centroidal_momentum_time_variation(model: Any, q: Any, v: Any, a: Any, *, th
 def centroidal_map(model: Any, q: Any, *, threads: int = 0, threads_per_block: int = 0,
                    workspace: Any = None):
     """A_G(q) `(batch, 6, nv)`, angular rows first. Forward mode is one pass (the tangent along dq is
-    dA_G(q, dq)); reverse mode goes one column at a time, `nv` passes per robot. To differentiate a
-    product, prefer `centroidal_map_matvec`."""
+    dA_G(q, dq)) and reverse mode one forward and one backward pass; a loss that needs only A_G x is
+    still cheaper through `centroidal_map_matvec`."""
     return _apply_product(_CentroidalMapImpl, model, q, [], threads, threads_per_block, workspace)
 
 
@@ -3341,8 +3399,8 @@ def centroidal_map_transpose_matvec(model: Any, q: Any, f: Any, *, threads: int 
 
 def centroidal_map_time_variation(model: Any, q: Any, v: Any, *, threads: int = 0,
                                   threads_per_block: int = 0, workspace: Any = None):
-    """dA_G(q, v) `(batch, 6, nv)`, with dh/dt = A_G a + dA_G v. Its derivatives go one column at a
-    time through `centroidal_map_time_variation_matvec`, `nv` tree passes per robot."""
+    """dA_G(q, v) `(batch, 6, nv)`, with dh/dt = A_G a + dA_G v. Both derivative modes are one forward
+    and one backward pass of the dense assembly."""
     return _apply_product(_CentroidalMapRateImpl, model, q, [(v, "v", model.nv)], threads,
                           threads_per_block, workspace)
 

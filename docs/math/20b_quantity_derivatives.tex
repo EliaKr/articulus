@@ -1,0 +1,122 @@
+\section{Derivatives of the Coriolis and centroidal quantities}
+\label{sec:quantity-derivatives}
+
+\begin{ataglance}
+\textbf{Goal.} The derivatives of $g$, of the products $Cx$, $C\transpose x$, $A_Gx$, $A_G\transpose f$, $\dot A_Gx$, $\dot
+A_G\transpose f$, of the dense $C$, $A_G$ and $\dot A_G$ themselves, and of the centroidal dynamics $h_G$, $\dot h_G$ in
+$(q,v,a)$, each in one or two passes over the tree.
+
+\textbf{Picture.} Everything here is built from world-frame quantities that ride on the bodies: inertias $I_i$, columns
+$s_k$, velocities. A tangent $\delta q$ turns each body with the twist $w_i=J_i\delta q$, so the Lie derivatives of
+equation~\eqref{eq:guide-lie-derivatives}, summed along the path, give every tangent; their duals give every
+cotangent.
+
+\textbf{You need.} Sections~\ref{sec:nonlinear-effects} and~\ref{sec:centroidal}, the Lie derivatives, and the JVP/VJP
+rules of Sections~\ref{sec:guide-jvp} and~\ref{sec:guide-vjp}.
+
+\textbf{Remember.} A dense derivative is not $n_v$ product derivatives: carry the tangents through the dense
+assembly (forward mode), or reverse it (reverse mode), at the cost of a few dense assemblies.
+\end{ataglance}
+
+\subsection{Gravity and the products}
+
+By equation~\eqref{eq:gravity-world-map}, $g=A_W\transpose a_0$, so equation~\eqref{eq:centroidal-rate-derivative} gives
+\begin{equation}
+  \delta g=\dot A_W(q,\delta q)\transpose a_0 ,\qquad
+  \bar g\cdot\delta g=\delta q\cdot\nabla_q\bigl(a_0\cdot H(q,\bar g)\bigr) ,
+  \label{eq:gravity-derivatives}
+\end{equation}
+two faces of the trilinear form of equation~\eqref{eq:centroidal-trilinear} with $a_0$ in the place of the
+cotangent: each one pass. $\delta g$ is the Hessian of $V$ along $\delta q$; it is symmetric only where the coordinates
+are flat.
+
+The products $Cx$ and $C\transpose x$ (equation~\eqref{eq:coriolis-matvec}) are RNEA-like recursions, bilinear in $(v,x)$:
+their tangents follow the rules of the RNEA-JVP, $\delta({}^iX_{p(i)}m)={}^iX_{p(i)}\delta m-\sigma_i\times({}^iX_{p(i)}m)$
+and $\delta({}^iX_{p(i)}\transpose f)={}^iX_{p(i)}\transpose(\delta f+\sigma_i\times^*f)$, and the adjoint of $Cx$ reverses its
+passes as the RNEA-VJP does. The adjoint of $C\transpose x$ needs no recursion of its own:
+$\bar y\cdot C\transpose x=x\cdot C\bar y$. The products of $A_G$ and $\dot A_G$ are the faces of the trilinear form;
+$\dot A_Gx$ differentiated in $q$ is second order, and differentiates the program that computes
+equation~\eqref{eq:centroidal-trilinear} once more, still without a tensor.
+
+\subsection{The dense matrices}
+
+$C$, $A_W$ and $\dot A_W$ are all assembled from the same per-body pieces. With $F_k=I^c\dot s_k+B^cs_k$ and
+$H_k=B^{c\mathsf T}s_k$ on the composites of $b(k)$, and $\dot I_i=B_i+B_i\transpose$,
+\begin{equation}
+  C_{jk}=s_j\cdot F_k ,\qquad C_{kj}=\dot s_j\cdot(I^cs_k)+s_j\cdot H_k ,\qquad (A_W)_k=I^cs_k ,\qquad (\dot A_W)_k=F_k+H_k .
+  \label{eq:dense-assembly}
+\end{equation}
+
+\paragraph{Forward mode.} Along $\delta q$ every quantity attached to body $i$ turns with $w_i=J_i\delta q$:
+\begin{equation}
+  \delta s_k=w_{b(k)}\times s_k ,\qquad \delta I_i=w_i\times^*I_i-I_i(w_i\times) ,\qquad
+  \delta V_i=\delta V_{p(i)}+w_i\times u_i+\textstyle\sum_{k\in i}s_k\,\delta v_k ,
+  \label{eq:dense-tangents}
+\end{equation}
+with $u_i=\sum_{k\in i}s_kv_k$ the joint's own velocity, and $\delta B_i=B(\delta V_i,I_i)+B(V_i,\delta I_i)$ since $B$ is
+bilinear. Carrying these through equation~\eqref{eq:dense-assembly}, with composites of $\delta I$ and $\delta B$ beside
+those of $I$ and $B$, costs a few assemblies.
+
+\paragraph{Reverse mode.} For cotangents $\bar C$, $\bar A$ or $\bar D$ on the matrices, reverse the assembly in three
+passes:
+\begin{enumerate}
+\item From the leaves: the composites, the adjoints $\bar s_k$, $\bar{\dot s}_k$, and the adjoints of the
+  composites $\bar I^c_b$, $\bar B^c_b$, each kept at the body that owns the columns.
+\item From the root: since $I^c_b$ sums the subtree, the adjoint of each $I_i$ is the sum of $\bar I^c_b$ over $b$
+  at or above $i$ (a prefix sum), and likewise for $B_i$. The adjoint of $B(V,I)$ then gives $\bar V_i$ and adds to
+  $\bar I_i$; with $\beta=-\bigl(\mathrm{ax}(\bar B_{11}),\,\mathrm{ax}(\bar B_{12})+\mathrm{ax}(\bar B_{21})\bigr)$, the
+  term $y\times^*(IV)$ of $B$ pairs as $\bar B\cdot Y(IV)=(IV)\cdot\beta$.
+\item From the leaves again: the velocity adjoint through $V_i=V_{p(i)}+u_i$ and $\dot s_k=V_{b(k)}\times s_k$, and the
+  duals of the rigid rotation summed over each subtree,
+  \begin{equation}
+    \bar I\cdot\bigl(w\times^*I-I(w\times)\bigr)=w\cdot\rho(\bar I,I) ,\qquad \bar s\cdot(w\times s)=w\cdot(s\times^*\bar s) ,\qquad
+    \bar q_l=s_l\cdot\Phi_{b(l)} ,
+    \label{eq:dense-duals}
+  \end{equation}
+  with $\Phi_b$ the sum of $\rho$ and $s\times^*\bar s$ over the subtree of $b$.
+\end{enumerate}
+Here $\mathrm{ax}(N)$ is the axial vector of a $3\times3$ block, $\skewmat{a}\cdot N=a\cdot\mathrm{ax}(N)$, and with
+$P=\bar II\transpose$ and $Q=I\transpose\bar I$,
+\begin{equation}
+  \rho_\omega=\mathrm{ax}(P_{11})+\mathrm{ax}(P_{22})-\mathrm{ax}(Q_{11})-\mathrm{ax}(Q_{22}) ,\qquad
+  \rho_v=\mathrm{ax}(P_{12})-\mathrm{ax}(Q_{21}) ,
+  \label{eq:rigid-dual}
+\end{equation}
+because $w\times^*=\bigl[\begin{smallmatrix}\skewmat{\omega}&\skewmat{\nu}\\0&\skewmat{\omega}\end{smallmatrix}\bigr]$ pairs with
+$P$ and $w\times=\bigl[\begin{smallmatrix}\skewmat{\omega}&0\\\skewmat{\nu}&\skewmat{\omega}\end{smallmatrix}\bigr]$ with $Q$.
+
+\paragraph{The center of mass.} $A_G$ and $\dot A_G$ add the shift of equation~\eqref{eq:centroidal-rate}. With
+$a_k=(A_W)_k$ and $r_k=(\dot A_W)_k$, a cotangent $\bar A_k=(\bar A_\omega,\bar A_v)$ on a column of $A_G$ gives
+$\bar a_k=(\bar A_\omega,\ \bar A_v+c\times\bar A_\omega)$ and $\bar c\mathrel{+}=\bar A_\omega\times a_{k,f}$; one $\bar D_k$ on
+$\dot A_G$ gives $\bar r_k$ alike, $\bar c\mathrel{+}=\bar D_\omega\times r_{k,f}$, $\bar{\dot c}\mathrel{+}=\bar D_\omega\times a_{k,f}$ and
+$\bar a_{k,f}\mathrel{+}=\dot c\times\bar D_\omega$, each from $u\cdot(x\times y)=x\cdot(y\times u)$. Then $m_{\mathrm{tot}}c$ is
+the sum of the first moments, the upper right block $\skewmat{m_ic_i}$ of each $I_i$, and $\skewmat{a}\cdot\skewmat{b}=2a\cdot
+b$, so $\bar c$ is the cotangent $\skewmat{\bar c}/(2m_{\mathrm{tot}})$ on that block of every $\bar I_i$; and
+$m_{\mathrm{tot}}\dot c=\sum_i(I_iV_i)_f$, so $g=(0,\bar{\dot c}/m_{\mathrm{tot}})$ adds $gV_i\transpose$ to $\bar I_i$ and
+$I_ig$ to $\bar V_i$. In forward mode, $\delta c$ and $\delta\dot c$ are the same sums of $\delta I_i$ and
+$\delta I_iV_i+I_i\delta V_i$ over $m_{\mathrm{tot}}$.
+
+\subsection{The centroidal dynamics}
+
+A coordinate $q_k$ of body $b$ moves only the subtree of $b$, rigidly along $S_k$. With the subtree sums in $b$'s
+frame of the inertia $I^c$, its rate $\dot I^c$, the momentum $P$ and the gravity-free Newton--Euler force $F$, and
+$u=X_bV_p$, $a'=X_bA_p$, the totals change by $X_b\transpose$ of
+\begin{align}
+  \partial_{q_k}P&=S_k\times^*P+I^c\delta v , & \delta v&=-S_k\times u , \\
+  \partial_{q_k}F&=S_k\times^*F+I^cc_0+\dot I^c\delta v+\delta v\times^*P , & c_0&=-S_k\times a'-\delta v\times u , \\
+  \partial_{v_k}F&=\dot I^cS_k+S_k\times^*P+I^c\bigl((u+V_b)\times S_k\bigr) , & \partial_{a_k}F&=I^cS_k ,
+  \label{eq:centroidal-derivatives}
+\end{align}
+the composite form of equations~\eqref{eq:guide-df-dq} and~\eqref{eq:guide-df-dv}: the world-frame $C_c$ of RNEA's
+derivatives is $C_cx=\dot I^cx+x\times^*P$ here. Moved to the center, which moves by $\delta c=(X_b\transpose
+I^cS_k)_f/m_{\mathrm{tot}}$ in $q$, these are the four dense derivatives $\partial h_G/\partial q$ and $\partial\dot
+h_G/\partial(q,v,a)$, the last being $A_G$, in one forward and one backward pass. $\delta\dot c\times l$ does not enter,
+since $\dot c\times l=0$ for every $q$.
+
+\begin{workedexample}{a derivative that vanishes}
+On the planar arm, $C$ depends on $q$ only through $\eta=\tfrac12\sin q_2$, and $\partial\eta/\partial q_2=\tfrac12\cos
+q_2=0$ at $q_2=\pi/2$. So the dense tangent of $C$ along any $\delta q$ vanishes there, and every cotangent $\bar C$
+has $\bar q=0$, which the three passes reproduce. $M$ itself does change there, $\partial M_{11}/\partial q_2=-\sin q_2=-1$:
+$C$ depends on $q$ through $\sin q_2$ and $M$ through $\cos q_2$, so at $q_2=\pi/2$ the first is stationary and the
+second is not. \checkmark
+\end{workedexample}

@@ -420,6 +420,13 @@ namespace articulus::simd::detail
         }
 
         // See core/joint_dynamics.hpp.
+        // One coordinate of a coordinate array laid out as v_input.
+        value_type input_coordinate(const T* input, int body, int column) const
+        {
+            return load_coordinate<T, Width>(
+                input, model.v_index()[body] + column, io_batch_size, io_base);
+        }
+
         value_type joint_velocity_coordinate(int coordinate) const
         {
             return load_coordinate<T, Width>(v_input, coordinate, io_batch_size, io_base);

@@ -18,6 +18,7 @@
 #include <articulus/algorithm/configuration.hpp>
 #include <articulus/algorithm/coriolis.hpp>
 #include <articulus/algorithm/crba.hpp>
+#include <articulus/algorithm/energy.hpp>
 #include <articulus/algorithm/frame_kinematics.hpp>
 #include <articulus/algorithm/jacobian.hpp>
 #include <articulus/algorithm/jacobian_time_derivative.hpp>

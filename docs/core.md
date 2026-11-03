@@ -726,7 +726,7 @@ the root, since each body's mass sees that through its own Jacobian. None of the
 `frame_jacobian_jvp`, `body_jacobian_jvp`, `center_of_mass_jacobian_jvp` and their `_vjp` counterparts differentiate the Jacobians themselves without a second-order
 tensor: a frame's or a body's in one walk along its chain, and `J_com(q)` in one pass from the root and one back.
 
-`nonlinear_effects` and the Coriolis and centroidal products go through one entry point,
+`nonlinear_effects`, `generalized_gravity`, the energies and the Coriolis and centroidal products go through one entry point,
 `algorithm_core::run_dynamics_product`, selected by the `DynamicsProduct` enumeration, so each backend has one pass per
 array layout rather than one per algorithm. They read their velocity fields as pointers, since a product may need
 several at once, and borrow `articulated_bias` next to the JVP or VJP arrays. Each CUDA product is its own kernel

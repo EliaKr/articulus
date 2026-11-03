@@ -36,6 +36,10 @@ namespace articulus_test::scalar_coriolis
 {
     TestCases cases();
 }
+namespace articulus_test::scalar_energy
+{
+    TestCases cases();
+}
 namespace articulus_test::scalar_centroidal
 {
     TestCases cases();
@@ -96,6 +100,7 @@ int main(int argc, char** argv)
             { "jacobian", &articulus_test::scalar_jacobian::cases },
             { "center_of_mass", &articulus_test::scalar_center_of_mass::cases },
             { "coriolis", &articulus_test::scalar_coriolis::cases },
+            { "energy", &articulus_test::scalar_energy::cases },
             { "centroidal", &articulus_test::scalar_centroidal::cases },
             { "rnea", &articulus_test::scalar_rnea::cases },
             { "aba", &articulus_test::scalar_aba::cases },

@@ -36,8 +36,9 @@ linear algebra upward: rotations and rigid transformations, spatial motion and f
 vectors, joint manifolds, forward kinematics, geometric Jacobians, inverse dynamics
 (the recursive Newton--Euler algorithm, RNEA), forward dynamics (the articulated-body
 algorithm, ABA), the joint-space mass matrix (the composite rigid-body algorithm,
-CRBA), its inverse computed without a dense solve, the analytical derivatives of
-inverse and forward dynamics, and mimic joints.
+CRBA), its inverse computed without a dense solve, the joints' armature, damping and
+friction, the nonlinear effects, gravity, the Coriolis matrix and the energies, centroidal
+dynamics, the analytical derivatives of all of these and of the kinematics, and mimic joints.
 
 The intended reader knows vectors, matrices, matrix multiplication, and basic calculus,
 but does not need prior robotics or Lie-group knowledge. The document describes no code:
@@ -91,13 +92,18 @@ forces produce; CRBA computes the inertia the joints feel, $M(q)$; and the direc
 \textbf{How the sections depend on each other.} ABA is RNEA's velocity pass followed by an \emph{elimination}
 of the unknown accelerations, and CRBA collects the inertia part of the equations of motion in a matrix.
 Consequently each algorithm can be checked against the others (Appendix~\ref{sec:tests}): RNEA differenced
-in $a$ gives $M$, and ABA inverts RNEA.
+in $a$ gives $M$, and ABA inverts RNEA. The last three sections add the joints' own armature, damping and friction,
+name the pieces of the bias (gravity, the Coriolis matrix, the energies), and collect the momentum about the center of
+mass.
 \end{ataglance}
 
 \input{math/11_rnea.tex}
 \input{math/12_aba.tex}
 \input{math/13_crba.tex}
 \input{math/14_inverse_mass_matrix.tex}
+\input{math/14a_joint_dynamics.tex}
+\input{math/14b_nonlinear_effects.tex}
+\input{math/14c_centroidal.tex}
 
 \part{Analytical derivatives}
 \label{part:derivatives}
@@ -106,7 +112,8 @@ in $a$ gives $M$, and ABA inverts RNEA.
 \textbf{What this part does.} It differentiates RNEA and ABA in closed form. The dense Jacobians come first;
 Sections~\ref{sec:guide-jvp} and~\ref{sec:guide-vjp} then compute one directional derivative or one cotangent at the
 cost of a single pass, without any dense Jacobian, and Section~\ref{sec:mass-products} specializes both to
-products with $M(q)$ and $M(q)^{-1}$.
+products with $M(q)$ and $M(q)^{-1}$. Sections~\ref{sec:kinematics-derivatives} and~\ref{sec:quantity-derivatives}
+differentiate the kinematics, the Jacobians, gravity, the Coriolis and centroidal quantities, and their dense matrices.
 \end{ataglance}
 
 \input{math/15_derivatives_preliminaries.tex}
@@ -115,6 +122,8 @@ products with $M(q)$ and $M(q)^{-1}$.
 \input{math/18_jvp.tex}
 \input{math/19_vjp.tex}
 \input{math/20_mass_matrix_products.tex}
+\input{math/20a_kinematics_derivatives.tex}
+\input{math/20b_quantity_derivatives.tex}
 
 \part{Mimic joints}
 \label{part:mimic}

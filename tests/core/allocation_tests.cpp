@@ -292,6 +292,23 @@ namespace articulus_test::scalar_allocations
                 articulus::centroidal_map_time_variation(
                     model, workspace, q.data(), v.data(), columns1.data());
             });
+            report.check("generalized_gravity",
+                [&] { articulus::generalized_gravity(model, workspace, q.data(), out0.data()); });
+            report.check("generalized_gravity_jvp", [&] {
+                articulus::generalized_gravity_jvp(
+                    model, workspace, q.data(), dq.data(), out0.data(), out1.data());
+            });
+            report.check("generalized_gravity_vjp", [&] {
+                articulus::generalized_gravity_vjp(
+                    model, workspace, q.data(), x.data(), out0.data(), out1.data());
+            });
+            report.check("potential_energy", [&] {
+                six0[0] = articulus::potential_energy(model, workspace, q.data(), out0.data());
+            });
+            report.check("kinetic_energy", [&] {
+                six0[0] = articulus::kinetic_energy(
+                    model, workspace, q.data(), v.data(), out0.data(), out1.data());
+            });
             report.check("centroidal_dynamics_derivatives", [&] {
                 articulus::centroidal_dynamics_derivatives(model, workspace, q.data(), v.data(),
                     a.data(), columns0.data(), columns1.data(), columns0.data(), columns1.data());

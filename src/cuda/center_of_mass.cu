@@ -145,6 +145,8 @@ namespace articulus::cuda
         if (level < 0 || level > 2) {
             throw std::invalid_argument("Articulus CUDA center-of-mass level must be 0, 1 or 2");
         }
+#else
+        (void)model;
 #endif
         if (batch.batch_size() == 0) {
             return;
@@ -181,6 +183,8 @@ namespace articulus::cuda
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#else
+        (void)model;
 #endif
         if (batch.batch_size() == 0) {
             return;
@@ -206,6 +210,8 @@ namespace articulus::cuda
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#else
+        (void)model;
 #endif
         if (batch.batch_size() == 0) {
             return;
@@ -246,6 +252,8 @@ namespace articulus::cuda
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#else
+        (void)model;
 #endif
         if (batch.batch_size() == 0) {
             return;
@@ -268,6 +276,8 @@ namespace articulus::cuda
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#else
+        (void)model;
 #endif
         if (batch.batch_size() == 0) {
             return;
@@ -289,6 +299,8 @@ namespace articulus::cuda
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
+#else
+        (void)model;
 #endif
         if (batch.batch_size() == 0) {
             return;

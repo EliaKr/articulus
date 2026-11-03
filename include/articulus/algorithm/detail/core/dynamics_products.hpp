@@ -2,6 +2,7 @@
 
 #include <articulus/algorithm/detail/core/centroidal.hpp>
 #include <articulus/algorithm/detail/core/coriolis.hpp>
+#include <articulus/algorithm/detail/core/energy.hpp>
 #include <articulus/algorithm/detail/core/rnea_jvp.hpp>
 #include <articulus/algorithm/detail/core/rnea_vjp.hpp>
 
@@ -34,7 +35,12 @@ namespace articulus::detail::algorithm_core
         centroidal_map_rate_transpose_matvec,
         centroidal_map_rate_matvec_jvp,
         centroidal_map_rate_matvec_vjp,
-        centroidal_map_rate_transpose_matvec_jvp
+        centroidal_map_rate_transpose_matvec_jvp,
+        generalized_gravity,
+        generalized_gravity_jvp,
+        generalized_gravity_vjp,
+        potential_energy,
+        kinetic_energy
     };
 
     // Which tangent or cotangent arrays a product runs on.
@@ -168,9 +174,24 @@ namespace articulus::detail::algorithm_core
         } else if constexpr (Product == DynamicsProduct::centroidal_map_rate_matvec_vjp) {
             algorithm_core::centroidal_map_rate_matvec_vjp(context, arguments.v, arguments.x,
                 arguments.f, arguments.h, arguments.q_bar, arguments.v_bar, arguments.x_bar);
-        } else {
+        } else if constexpr (Product == DynamicsProduct::centroidal_map_rate_transpose_matvec_jvp) {
             algorithm_core::centroidal_map_rate_transpose_matvec_jvp(context, arguments.v,
                 arguments.f, arguments.dq, arguments.dv, arguments.df, arguments.y, arguments.dy);
+        } else if constexpr (Product == DynamicsProduct::generalized_gravity) {
+            algorithm_core::generalized_gravity(context, root_acceleration, arguments.y);
+        } else if constexpr (Product == DynamicsProduct::generalized_gravity_jvp) {
+            algorithm_core::generalized_gravity_jvp(
+                context, root_acceleration, arguments.dq, arguments.y, arguments.dy);
+        } else if constexpr (Product == DynamicsProduct::generalized_gravity_vjp) {
+            algorithm_core::generalized_gravity_vjp(
+                context, root_acceleration, arguments.y_bar, arguments.y, arguments.q_bar);
+        } else if constexpr (Product == DynamicsProduct::potential_energy) {
+            algorithm_core::potential_energy(
+                context, root_acceleration, arguments.h, arguments.q_bar);
+        } else {
+            static_assert(Product == DynamicsProduct::kinetic_energy);
+            algorithm_core::kinetic_energy(
+                context, arguments.v, arguments.h, arguments.q_bar, arguments.v_bar);
         }
     }
 

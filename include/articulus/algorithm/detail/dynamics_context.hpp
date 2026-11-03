@@ -848,6 +848,18 @@ namespace articulus::detail
             array[index * entries + entry] += value;
         }
 
+        ARTICULUS_HD void store_frame_entry(
+            T* array, int index, int entries, int entry, T value) const
+        {
+            array[index * entries + entry] = value;
+        }
+
+        // One coordinate of a coordinate array laid out as v_input.
+        ARTICULUS_HD T input_coordinate(const T* input, int body, int column) const
+        {
+            return input[model.v_index[body] + column];
+        }
+
         ARTICULUS_HD int jacobian_coordinate(int body, int column) const
         {
             if constexpr (HasMimic) {

@@ -54,6 +54,33 @@ def test_centroidal_identities():
     assert dhdot_dq.shape == (6, model.nv) and dhdot_dv.shape == (6, model.nv)
 
 
+def test_gravity_and_energies():
+    model = model_of().with_armature(np.full(3, 0.2))
+    q, v, _ = state(model)
+    dq, _, _ = state(model, 2)
+    zero = np.zeros(model.nv)
+    g = arti.generalized_gravity(model, q)
+    np.testing.assert_allclose(g, arti.rnea(model, q, zero, zero), atol=1e-12)
+    step = 1e-6
+    g_again, dg = arti.generalized_gravity_jvp(model, q, dq)
+    np.testing.assert_allclose(g_again, g, atol=1e-12)
+    np.testing.assert_allclose(
+        dg, (arti.generalized_gravity(model, q + step * dq) - arti.generalized_gravity(model, q - step * dq))
+        / (2 * step), atol=1e-7)
+    _, q_bar = arti.generalized_gravity_vjp(model, q, v)
+    np.testing.assert_allclose(q_bar @ dq, v @ dg, atol=1e-12)
+    V, V_q = arti.potential_energy(model, q, gradient=True)
+    np.testing.assert_allclose(V, arti.potential_energy(model, q), atol=1e-12)
+    np.testing.assert_allclose(V_q, g, atol=1e-12)
+    T, T_q, T_v = arti.kinetic_energy(model, q, v, gradient=True)
+    M = arti.crba(model, q)
+    np.testing.assert_allclose(T, 0.5 * v @ M @ v, atol=1e-12)
+    np.testing.assert_allclose(T_v, M @ v, atol=1e-12)
+    np.testing.assert_allclose(
+        T_q @ dq, (arti.kinetic_energy(model, q + step * dq, v) - arti.kinetic_energy(model, q - step * dq, v))
+        / (2 * step), atol=1e-7)
+
+
 def test_dense_derivatives():
     model = model_of()
     q, v, _ = state(model)

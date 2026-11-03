@@ -1547,6 +1547,79 @@ namespace articulus_py
                 "(dh_dq, dhdot_dq, dhdot_dv, dhdot_da) of the uploaded q, v and a, each a fresh "
                 "CUDA (batch, nv * 6) tensor.");
             m.def(
+                "generalized_gravity_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::generalized_gravity(b.model.device, b.batch, cuda_stream);
+                    return cuda_batch_by_dims<T>(
+                        b.batch.tau_data(), b.nv(), b.robots(), b.model.device_id, cuda_stream);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "g(q) of the uploaded q, a fresh CUDA (batch, nv) tensor.");
+            m.def(
+                "generalized_gravity_jvp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::generalized_gravity_jvp(b.model.device, b.batch, cuda_stream);
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.tau_data(), b.nv(),
+                                              b.robots(), b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_jvp_dtau_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "(g, dg) along the dq uploaded via upload_tangents_cuda.");
+            m.def(
+                "generalized_gravity_vjp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::generalized_gravity_vjp(b.model.device, b.batch, cuda_stream);
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.tau_data(), b.nv(),
+                                              b.robots(), b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "(g, q_bar) for the cotangent uploaded via upload_cotangents_cuda(tau_bar=...).");
+            m.def(
+                "potential_energy_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object energy = new_cuda_tensor<T>(b.robots(), 1, b.model.device_id);
+                    cu::potential_energy(
+                        b.model.device, b.batch, cuda_tensor_data<T>(energy), true, cuda_stream);
+                    return nb::make_tuple(energy,
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "(V, dV/dq) of the uploaded q: a fresh CUDA (batch, 1) and (batch, nv) tensor.");
+            m.def(
+                "kinetic_energy_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object energy = new_cuda_tensor<T>(b.robots(), 1, b.model.device_id);
+                    cu::kinetic_energy(
+                        b.model.device, b.batch, cuda_tensor_data<T>(energy), true, cuda_stream);
+                    return nb::make_tuple(energy,
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_v_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "(T, dT/dq, dT/dv) of the uploaded q and v: a fresh CUDA (batch, 1) and two "
+                "(batch, nv) tensors.");
+            m.def(
                 "coriolis_matrix_jvp_cuda",
                 [](B& b, std::uintptr_t stream) {
                     const cudaStream_t cuda_stream = to_stream(stream);

@@ -1831,6 +1831,99 @@ namespace articulus_py
                 "workspace"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "release_gil"_a = true,
                 "(dh_dq, dhdot_dq, dhdot_dv, dhdot_da), each (6, nv, batch).");
             sub.def(
+                "generalized_gravity",
+                [](B& b, const In2<T>& q, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    VecOut<T> g(b, b.nv());
+                    run_native(b.mutex, release_gil,
+                        [&] { simd::generalized_gravity(b.model(), b.workspace, pq, g.data()); });
+                    return g.object;
+                },
+                "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true,
+                "g(q) of every robot, shape (nv, batch).");
+            sub.def(
+                "potential_energy",
+                [](B& b, const In2<T>& q, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    Owned<T> energy(b.robots());
+                    run_native(b.mutex, release_gil,
+                        [&] { simd::potential_energy(b.model(), b.workspace, pq, energy.data()); });
+                    return make_vector(energy, b.robots());
+                },
+                "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true,
+                "The potential energy of every robot, shape (batch,).");
+            sub.def(
+                "kinetic_energy",
+                [](B& b, const In2<T>& q, const In2<T>& v, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    Owned<T> energy(b.robots());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::kinetic_energy(b.model(), b.workspace, pq, p_v, energy.data());
+                    });
+                    return make_vector(energy, b.robots());
+                },
+                "workspace"_a, "q"_a, "v"_a, nb::kw_only(), "release_gil"_a = true,
+                "The kinetic energy of every robot, shape (batch,).");
+            sub.def(
+                "_generalized_gravity_robot_major",
+                [](B& b, const In2<T>& q, bool release_gil) {
+                    RobotMajorOut<T> g(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::generalized_gravity(
+                            b.model(), b.workspace, q.data(), g.data());
+                    });
+                    return g.object;
+                },
+                "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_generalized_gravity_jvp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& dq, bool release_gil) {
+                    RobotMajorOut<T> g(b, b.nv()), dg(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::generalized_gravity_jvp(
+                            b.model(), b.workspace, q.data(), dq.data(), g.data(), dg.data());
+                    });
+                    return nb::make_tuple(g.object, dg.object);
+                },
+                "workspace"_a, "q"_a, "dq"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_generalized_gravity_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& g_bar, bool release_gil) {
+                    RobotMajorOut<T> g(b, b.nv()), q_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::generalized_gravity_vjp(
+                            b.model(), b.workspace, q.data(), g_bar.data(), g.data(), q_bar.data());
+                    });
+                    return nb::make_tuple(g.object, q_bar.object);
+                },
+                "workspace"_a, "q"_a, "g_bar"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_potential_energy_robot_major",
+                [](B& b, const In2<T>& q, bool release_gil) {
+                    Owned<T> energy(b.robots());
+                    RobotMajorOut<T> q_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::potential_energy(
+                            b.model(), b.workspace, q.data(), energy.data(), q_bar.data());
+                    });
+                    return nb::make_tuple(make_vector(energy, b.robots()), q_bar.object);
+                },
+                "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_kinetic_energy_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, bool release_gil) {
+                    Owned<T> energy(b.robots());
+                    RobotMajorOut<T> q_bar(b, b.nv()), v_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::kinetic_energy(b.model(), b.workspace, q.data(),
+                            v.data(), energy.data(), q_bar.data(), v_bar.data());
+                    });
+                    return nb::make_tuple(
+                        make_vector(energy, b.robots()), q_bar.object, v_bar.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
                 "_coriolis_matrix_jvp_robot_major",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
                     bool release_gil) {

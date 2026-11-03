@@ -1,0 +1,147 @@
+\section{Nonlinear effects, gravity, the Coriolis matrix and energy}
+\label{sec:nonlinear-effects}
+
+\begin{ataglance}
+\textbf{Goal.} Name the pieces of the bias $h$ in $\tau=M(q)a+h$: the nonlinear effects $h(q,v)$, the gravity torque
+$g(q)$, and a Coriolis matrix $C(q,v)$ with $h=C(q,v)v+g(q)$; and the two energies, $T(q,v)$ and $V(q)$.
+
+\textbf{Picture.} $h$ is what RNEA reports at $a=0$, and $g$ what it reports at rest. Gravity is the gradient of the
+potential energy, so a single reduction of the masses through their Jacobians gives it. $C$ is not unique: many
+matrices satisfy $Cv=h-g$. The one used here is the one that makes $\dot M-2C$ skew-symmetric, which is what energy
+arguments need, and it is a sum of one small $6\times6$ matrix per body.
+
+\textbf{You need.} RNEA (Section~\ref{sec:rnea}), the world-frame quantities of Section~\ref{sec:local-world-dictionary},
+the Lie derivatives~\eqref{eq:guide-lie-derivatives}, and the center of mass (Section~\ref{sec:com}).
+
+\textbf{Remember.} $g=\nabla V$; $\partial T/\partial v=Mv$; $B_i+B_i\transpose=\dot I_i$; $\dot M-2C$ is skew. In body
+velocities the gradient of $T$ in $q$ is \emph{not} $C\transpose v$ for a floating base.
+\end{ataglance}
+
+\subsection{Nonlinear effects and gravity}
+
+The nonlinear effects are RNEA at zero acceleration, with damping and friction (Section~\ref{sec:joint-dynamics}) and
+any external forces,
+\begin{equation}
+  h(q,v)=\operatorname{RNEA}(q,v,0),\qquad g(q)=\operatorname{RNEA}(q,0,0)\ \text{(no external forces)}.
+  \label{eq:nonlinear-effects}
+\end{equation}
+With $a_0=(0,-g)$ the acceleration RNEA gives the root (Section~\ref{sec:rnea-derivation-gravity}), a body at rest
+feels only $a_0$, so its force is $I_ia_0$ in world axes and
+\begin{equation}
+  g(q)=\sum_iJ_i\transpose I_i\,a_0=A_W(q)\transpose a_0 ,\qquad A_W=\sum_iI_iJ_i ,
+  \label{eq:gravity-world-map}
+\end{equation}
+with $J_i$ the world Jacobian of body $i$ and $A_W$ the map from $v$ to the total momentum about the world origin
+(Section~\ref{sec:centroidal}). Only the linear part of $a_0$ is nonzero, and the linear row of $I_ia_0$ is
+$m_ia_{0,\mathrm{lin}}$ at the body's center of mass, so $g=-\sum_im_iJ_{c_i}\transpose g$: each mass pulled by
+gravity through the Jacobian of its own center.
+
+\subsection{Potential and kinetic energy}
+
+\begin{align}
+  V(q)&=-\sum_im_i\,g\cdot c_i(q)=-m_{\mathrm{tot}}\,g\cdot c(q),\notag\\
+  T(q,v)&=\tfrac12\sum_iV_i\cdot I_iV_i+\tfrac12\sum_kA_kv_k^2=\tfrac12v\transpose\bigl(M(q)+A\bigr)v ,
+  \label{eq:energies}
+\end{align}
+with $c$ the center of mass of Section~\ref{sec:com} and $V_i$ the body velocities. The masses welded to the universe
+count in $V$ (a constant) but not in $g$.
+
+\paragraph{The gradient of $V$ is $g$.} Along a tangent $\delta q$ each center moves by $J_{c_i}\delta q$, so $\delta
+V=-\sum_im_ig\cdot J_{c_i}\delta q=g(q)\cdot\delta q$ by equation~\eqref{eq:gravity-world-map}. This holds on the
+manifold, with $\delta q$ in the joints' own tangent coordinates (equation~\eqref{eq:right-integration}), because it
+is a statement about virtual work, not about coordinates.
+
+\paragraph{The gradients of $T$.} $\partial T/\partial v=(M+A)v$. For the gradient in $q$ at fixed $v$, unroll the
+velocity recursion~\eqref{eq:velocity-recursion}, $V_i={}^iX_{p(i)}V_{p(i)}+S_iv_i$. Only the joint's own transform
+depends on the joint's coordinates, and by equation~\eqref{eq:guide-jvp-identities}, for a column $k$ of joint $i$,
+\begin{equation}
+  \frac{\partial V_i}{\partial q_k}=-S_k\times u_i ,\qquad u_i={}^iX_{p(i)}V_{p(i)} ,
+\end{equation}
+carried rigidly to the subtree. Pairing with the momenta $I_jV_j$ gathered over the subtree, $P_i=\sum_{j\in\operatorname{sub}(i)}{}^jX_i\transpose I_jV_j$,
+\begin{equation}
+  \frac{\partial T}{\partial v_k}=S_k\cdot P_{b(k)}+A_kv_k ,\qquad
+  \frac{\partial T}{\partial q_k}=-S_k\cdot\bigl(u_{b(k)}\times^*P_{b(k)}\bigr) ,
+  \label{eq:kinetic-gradient}
+\end{equation}
+one pass up for the velocities and one down for the momenta.
+
+\begin{derivbox}{Why $\partial T/\partial q$ is not $C\transpose v$ on a floating base}
+For flat coordinates the Euler--Lagrange equations give $Cv=\dot Mv-\partial_qT$, and with $\dot M=C+C\transpose$
+(below) $\partial_qT=C\transpose v$. A free or spherical joint's velocity, however, is a body twist, and its
+configuration a pose: the equations of motion are the Euler--Poincar\'e equations, with an extra term from the group
+structure. Concretely, $T$ of a floating body in its own body velocity does not depend on its pose at all, so its
+gradient in the base coordinates is zero, while $C\transpose v$ is not. Equation~\eqref{eq:kinetic-gradient} is the
+gradient of the function $T(q,v)$ as it stands, at fixed body velocities.
+\end{derivbox}
+
+\subsection{The Coriolis matrix}
+
+In world axes $M=\sum_iJ_i\transpose I_iJ_i$, with $\dot I_i=V_i\times^*I_i-I_i(V_i\times)$ by the Lie derivatives along
+the body's own motion, and each column of $J_i$ moving as $\dot s_k=V_{b(k)}\times s_k$
+(equation~\eqref{eq:column-rate}). Define per body the $6\times6$ matrix
+\begin{equation}
+  B(V,I)\,y=\tfrac12\bigl(V\times^*(Iy)-I(V\times y)+y\times^*(IV)\bigr) ,
+  \label{eq:coriolis-body}
+\end{equation}
+and
+\begin{equation}
+  C(q,v)=\sum_iJ_i\transpose\bigl(B(V_i,I_i)J_i+I_i\dot J_i\bigr) .
+  \label{eq:coriolis-matrix}
+\end{equation}
+
+\begin{derivbox}{The two properties}
+\textbf{$B+B\transpose=\dot I$.} By the duality $(x\times)\transpose=-x\times^*$ of equation~\eqref{eq:cross-duality},
+the transpose of the first two terms of $B$ is $\tfrac12(V\times^*I-I\,V\times)$ again, and the last term,
+$y\mapsto y\times^*(IV)$, is skew: $z\cdot(y\times^*f)=-y\cdot(z\times^*f)$. So $B+B\transpose=V\times^*I-I\,V\times=\dot
+I$.
+
+\textbf{$Cv$ is the Coriolis term and $\dot M-2C$ is skew.} With $J_iv=V_i$, $B(V_i,I_i)V_i=V_i\times^*(I_iV_i)$ (the
+first two terms cancel), so $Cv=\sum_iJ_i\transpose\bigl(V_i\times^*I_iV_i+I_i\dot J_iv\bigr)$, which is RNEA at $a=0$ without
+gravity. And $\dot M=\sum_i\bigl(\dot J_i\transpose I_iJ_i+J_i\transpose\dot I_iJ_i+J_i\transpose I_i\dot J_i\bigr)$, so
+$\dot M-C-C\transpose=\sum_iJ_i\transpose(\dot I_i-B_i-B_i\transpose)J_i=0$: $\dot M=C+C\transpose$, which is the skew
+property.
+\end{derivbox}
+
+The armature does not enter $C$ (it is constant), nor do damping and friction (they are not velocity products), so
+$Cv+g$ equals $h$ only on a model without them.
+
+\paragraph{Without the matrix.} $Cx$ for a vector $x$ is RNEA with two velocity fields: the bodies move with $V_i$ of
+$v$, and carry $Y_i$ of $x$,
+\begin{align}
+  Y_i&={}^iX_{p(i)}Y_{p(i)}+S_ix_i , & a_i&={}^iX_{p(i)}a_{p(i)}+V_i\times(S_ix_i) ,\notag\\
+  F_i&=I_ia_i+B(V_i,I_i)Y_i+\sum_c{}^cX_i\transpose F_c , & (Cx)_k&=S_k\cdot F_{b(k)} ,
+  \label{eq:coriolis-matvec}
+\end{align}
+which is equation~\eqref{eq:coriolis-matrix} applied to $x$ in the bodies' frames. $C\transpose x$ collects the coefficient
+of each $y_l$ in $x\cdot Cy$ for $y=x$ in one more such pass. Both are $O(N_b)$, and so are their derivatives
+(Section~\ref{sec:quantity-derivatives}).
+
+\paragraph{The dense matrix.} In world axes, with the composites $I^c_b=\sum_{i\in\operatorname{sub}(b)}I_i$ and
+$B^c_b=\sum_{i\in\operatorname{sub}(b)}B_i$ and $\dot s_k=V_{b(k)}\times s_k$,
+\begin{equation}
+  C_{jk}=s_j\cdot\bigl(I^c_{b(k)}\dot s_k+B^c_{b(k)}s_k\bigr),\qquad
+  C_{kj}=\dot s_j\cdot\bigl(I^c_{b(k)}s_k\bigr)+s_j\cdot\bigl(B^{c\mathsf T}_{b(k)}s_k\bigr)
+  \label{eq:coriolis-entries}
+\end{equation}
+for every $j$ at or above $k$: one backward pass, and one pair of dot products per structurally nonzero entry, like
+CRBA's equation~\eqref{eq:crba-offdiagonal}.
+
+\begin{workedexample}{gravity, energy and $C$ of the planar arm}
+At $q=(0,\pi/2)$ the centers are at $(\tfrac12,0)$ and $(1,\tfrac12)$, and $g=(0,-9.81,0)$, so
+$V=9.81\,(0+\tfrac12)=4.905$. Its gradient: $y_1=\tfrac12\sin q_1$ and $y_2=\sin q_1+\tfrac12\sin(q_1+q_2)$, so
+$\partial(y_1+y_2)/\partial q=(\tfrac32,0)$ and $g(q)=(14.715,\,0)$: joint~1 holds both links, with lever arms
+$\tfrac12$ and $1$, and link~2 is vertical. \checkmark
+
+With $M=\bigl[\begin{smallmatrix}5/3&1/3\\1/3&1/3\end{smallmatrix}\bigr]$ (Section~\ref{sec:crba}) and $v=(1,0)$,
+$T=\tfrac12M_{11}=\tfrac56$ and $\partial T/\partial v=Mv=(\tfrac53,\tfrac13)$. Since $M_{11}=\tfrac53+\cos q_2$ near
+here, $\partial T/\partial q=(0,-\tfrac12)$.
+
+The arm's $C$ is the familiar one with $\eta=m\ell c\sin q_2=\tfrac12$:
+\begin{equation}
+  C=\begin{bmatrix}-\eta\dot q_2&-\eta(\dot q_1+\dot q_2)\\\eta\dot q_1&0\end{bmatrix},
+  \qquad C\bigl|_{v=(1,0)}=\begin{bmatrix}0&-\tfrac12\\\tfrac12&0\end{bmatrix}.
+\end{equation}
+At $v=(1,0)$, $Cv=(0,\tfrac12)$: the centrifugal torque that link~1's rotation exerts on joint~2. And
+$\dot M=\bigl[\begin{smallmatrix}-\sin q_2\,\dot q_2&\cdot\\\cdot&0\end{smallmatrix}\bigr]=0$ here, so $C$ itself is
+skew, as $\dot M-2C$ must be. \checkmark
+\end{workedexample}

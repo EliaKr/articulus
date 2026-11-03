@@ -1,0 +1,83 @@
+\section{Centroidal dynamics}
+\label{sec:centroidal}
+
+\begin{ataglance}
+\textbf{Goal.} The total momentum of the robot about its center of mass, $h_G$, the centroidal map $A_G(q)$ with
+$h_G=A_G(q)v$, its time variation $\dot A_G(q,v)$, and the rate $\dot h_G=A_Ga+\dot A_Gv$.
+
+\textbf{Picture.} Every body's momentum is moved to the center of mass and summed. Its linear part is
+$m_{\mathrm{tot}}\dot c$, the whole robot treated as one point mass; its angular part is the spin about the center. The
+time variation is that of the robot's own motion, with no gravity: the linear part of $\dot h_G$ is
+$m_{\mathrm{tot}}\ddot c$, and adding gravity gives the external wrench, $m_{\mathrm{tot}}(\ddot c-g)$ for a free base.
+
+\textbf{You need.} The spatial inertia and force transform (Section~\ref{sec:spatial}), the world Jacobians
+(Section~\ref{sec:jacobians}), and the center of mass (Section~\ref{sec:com}).
+
+\textbf{Remember.} Angular first, at the center, in world axes. $\dot A_G(q,w)x$ is the derivative of $A_G(q)x$ in
+$q$ along $w$, so the four products $A_Gx$, $A_G\transpose f$, $\dot A_Gx$, $\dot A_G\transpose f$ are faces of one
+trilinear form, all one pass.
+\end{ataglance}
+
+\subsection{Definitions}
+
+With $J_i$ the world Jacobian of body $i$, the momentum about the world origin of a velocity $x$ and its shift to the
+center of mass $c$ are
+\begin{equation}
+  H(q,x)=\sum_iI_iJ_ix=A_W(q)x=(k,l) ,\qquad h_G=(k-c\times l,\ l) ,\qquad A_G=\begin{bmatrix}\mathbf 1&-\skewmat{c}\\0&\mathbf 1\end{bmatrix}A_W ,
+  \label{eq:centroidal-map}
+\end{equation}
+the force transform of equation~\eqref{eq:force-transform} from the origin to $c$, with world axes kept. Column $k$
+of $A_W$ is the momentum of the subtree of $b(k)$ moving rigidly along $s_k$, $I^c_{b(k)}s_k$, as in CRBA. The
+composite inertia at the center is $I_G=\operatorname{diag}(I_{G,\mathrm{rot}},\,m_{\mathrm{tot}}\mathbf 1)$, the
+inertia of the welded robot about $c$.
+
+\paragraph{The time variation.} Differentiate~\eqref{eq:centroidal-map} along the motion. $\dot I_i=V_i\times^*I_i-I_i(V_i\times)$
+and $\dot J_i$ are those of Section~\ref{sec:nonlinear-effects}, and the shift contributes $-\dot c\times l$, but $\dot
+c\times l=\dot c\times m_{\mathrm{tot}}\dot c=0$ at $x=v$. So
+\begin{align}
+  \dot h_G&=A_Ga+\dot A_Gv ,\qquad (\dot A_W)_k=\dot I^c_{b(k)}s_k+I^c_{b(k)}\dot s_k ,\notag\\
+  (\dot A_G)_k&=\bigl((\dot A_W)_{k,\tau}-c\times(\dot A_W)_{k,f}-\dot c\times(A_W)_{k,f},\ (\dot A_W)_{k,f}\bigr),
+  \label{eq:centroidal-rate}
+\end{align}
+with $\tau$ and $f$ the angular and linear rows. $\dot h_G$ equals the sum of the bodies' Newton--Euler forces without
+gravity, moved to the center: RNEA's root force at $a_0=0$.
+
+\subsection{One trilinear form}
+
+Because the bodies' momenta depend on $q$ only through where the bodies are, the time variation at a velocity $w$ is
+the directional derivative in $q$ of the momentum of a fixed $x$:
+\begin{equation}
+  \dot A_G(q,w)\,x=\partial_q\bigl(A_G(q)x\bigr)[w] .
+  \label{eq:centroidal-rate-derivative}
+\end{equation}
+So $f\cdot\dot A_G(q,w)x$ is linear in each of $f$, $w$ and $x$, and its three gradients are the transpose product
+$\dot A_G\transpose f$ (in $x$), the adjoint of a momentum in $q$ (in $w$), and $\dot A_Gx$ (in $f$). With $m=(f_k,\
+f_l+c\times f_k)$ the twist at the origin that pairs with $H$ as $f$ pairs with $h_G$,
+\begin{equation}
+  \partial_qH(q,x)[w]=\sum_i\Bigl(T_i\times^*(I_iV_i)-I_i\!\!\sum_{k\preceq i}(T_i-T_{b(k)})\times s_kx_k\Bigr) ,
+  \label{eq:centroidal-trilinear}
+\end{equation}
+with $T_i$ and $V_i$ the world twists of $w$ and $x$. Each gradient is one forward and one backward pass in the
+bodies' own frames, and none needs a tensor: the second-order products of $\dot A_Gx$ in $q$ differentiate the four-line
+program that computes~\eqref{eq:centroidal-trilinear} once more.
+
+\begin{derivbox}{Why $\dot A_G(q,w)x$ is a derivative in $q$}
+$\dot A_G(q,v)$ is defined by $\dot h_G=\tfrac{d}{dt}\bigl(A_G(q)\bigr)v+A_Ga$, i.e.\ $\dot A_G(q,v)=\partial_qA_G[v]$ along
+the motion $\dot q=v$, in the joints' tangent coordinates. Nothing in $\partial_qA_G[w]$ requires $w$ to be the
+velocity of the motion, so $\dot A_G(q,w)=\partial_qA_G[w]$ for any $w$, and applying it to $x$ gives
+equation~\eqref{eq:centroidal-rate-derivative}. The tangent of $A_G$ itself along $\delta q$ is therefore $\dot
+A_G(q,\delta q)$.
+\end{derivbox}
+
+\begin{workedexample}{the centroidal map of the planar arm}
+At $q=(0,\pi/2)$, $c=(\tfrac34,\tfrac14)$ and $m_{\mathrm{tot}}=2$. The linear rows of $A_G$ are $m_{\mathrm{tot}}J_{\mathrm{com}}$:
+from Section~\ref{sec:com}, $(-\tfrac12,\tfrac32)$ and $(-\tfrac12,0)$ for the two columns. The angular row about $z$,
+for $v=(1,0)$: each link spins at $\omega=1$ with $\tfrac1{12}$ about its own center, and the centers at
+$(\tfrac12,0)$ and $(1,\tfrac12)$ move with $(0,\tfrac12)$ and $(-\tfrac12,1)$; about $c$ their moments are
+$(-\tfrac14)(\tfrac12)=-\tfrac18$ and $\tfrac14\cdot1-\tfrac14(-\tfrac12)=\tfrac38$. So
+$(A_G)_{z,1}=\tfrac1{12}+\tfrac1{12}-\tfrac18+\tfrac38=\tfrac5{12}$. \checkmark
+
+At $v=(1,0)$ every point turns about the origin, so $\ddot c=-\omega^2c=(-\tfrac34,-\tfrac14)$ and the linear part of
+$\dot A_Gv$ is $m_{\mathrm{tot}}\ddot c=(-\tfrac32,-\tfrac12)$, with no angular part: the spin about the moving center
+does not change. \checkmark
+\end{workedexample}

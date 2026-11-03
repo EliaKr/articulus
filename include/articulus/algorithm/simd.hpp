@@ -17,6 +17,7 @@
 #include <articulus/algorithm/simd/configuration.hpp>
 #include <articulus/algorithm/simd/coriolis.hpp>
 #include <articulus/algorithm/simd/crba.hpp>
+#include <articulus/algorithm/simd/energy.hpp>
 #include <articulus/algorithm/simd/frame_kinematics.hpp>
 #include <articulus/algorithm/simd/jacobian.hpp>
 #include <articulus/algorithm/simd/jacobian_time_derivative.hpp>
