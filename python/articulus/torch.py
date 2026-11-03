@@ -106,6 +106,7 @@ __all__ = [
     "centroidal_momentum", "centroidal_momentum_time_variation", "centroidal_map",
     "centroidal_map_matvec", "centroidal_map_transpose_matvec", "centroidal_map_time_variation",
     "centroidal_map_time_variation_matvec", "centroidal_map_time_variation_transpose_matvec",
+    "contact_acceleration", "contact_jacobian_transpose_matvec",
 ]
 
 
@@ -2535,8 +2536,8 @@ def _dynamics_jvp(kind: str, layout: str):
     return staticmethod(hook)
 
 
-def aba(model: Any, q: Any, v: Any, tau: Any, *, threads: int = 0, threads_per_block: int = 0,
-        workspace: Any = None):
+def aba(model: Any, q: Any, v: Any, tau: Any, *, contacts: Any = None, contact_forces: Any = None,
+        threads: int = 0, threads_per_block: int = 0, workspace: Any = None):
     """Forward dynamics: (q, v, tau) -> a. `q` is a `Configuration`, or a plain `(batch, nv)`
     tensor if `model` has no `so3`/`se2`/`se3` joint. CUDA dispatch follows `v`/`tau`'s device
     for a `Configuration` (its own device cannot be inspected before assembling it -- see the
@@ -2546,7 +2547,16 @@ def aba(model: Any, q: Any, v: Any, tau: Any, *, threads: int = 0, threads_per_b
     and downloads the resulting `q_bar` once (backward) instead -- bounded by `q`'s own size, not
     by the per-robot dynamics cost. `v`/`tau`/`a` never leave the GPU either way. `threads` (CPU,
     0 = PyTorch's own threads, N = a pool of N threads of our own) and `threads_per_block` (CUDA,
-    0 = occupancy-based) each only affect their own backend."""
+    0 = occupancy-based) each only affect their own backend.
+
+    `contacts` (an `articulus.ContactSet`) with `contact_forces` ((batch, force_dimension), zero
+    when omitted) adds the contact forces: a = M^-1 (tau - h + Jc^T lambda), differentiable in the
+    forces as well, forward and reverse mode."""
+    if contacts is not None:
+        return _contact_dynamics(model, q, v, tau, contacts, contact_forces, True, threads,
+                                 threads_per_block, workspace)
+    if contact_forces is not None:
+        raise ValueError("contact_forces needs contacts=")
     torch = _require_torch()
     if workspace is not None:
         threads = threads_per_block = workspace
@@ -2664,11 +2674,17 @@ class _CudaConfigurationRneaImpl:
         return None, q_bar, v_bar, a_bar, None, None, None
 
 
-def rnea(model: Any, q: Any, v: Any, a: Any, *, threads: int = 0, threads_per_block: int = 0,
-        workspace: Any = None):
+def rnea(model: Any, q: Any, v: Any, a: Any, *, contacts: Any = None, contact_forces: Any = None,
+        threads: int = 0, threads_per_block: int = 0, workspace: Any = None):
     """Inverse dynamics: (q, v, a) -> tau. `q` is a `Configuration`, or a plain `(batch, nv)`
     tensor if `model` has no `so3`/`se2`/`se3` joint. CUDA dispatch, the host-round-trip
-    exception for a `Configuration`, and `threads`/`threads_per_block`: see `aba`."""
+    exception for a `Configuration`, and `threads`/`threads_per_block`: see `aba`. With `contacts`
+    and `contact_forces`: tau = M a + h - Jc^T lambda, differentiable in the forces as well."""
+    if contacts is not None:
+        return _contact_dynamics(model, q, v, a, contacts, contact_forces, False, threads,
+                                 threads_per_block, workspace)
+    if contact_forces is not None:
+        raise ValueError("contact_forces needs contacts=")
     torch = _require_torch()
     if workspace is not None:
         threads = threads_per_block = workspace
@@ -2685,6 +2701,414 @@ def rnea(model: Any, q: Any, v: Any, a: Any, *, threads: int = 0, threads_per_bl
     _check_cuda_tensor(torch, q, "q", model.nv)
     _check_cuda_companions(torch, q.device, (v, "v"), (a, "a"), nv=model.nv)
     return _get_function(torch, _CudaRneaImpl).apply(q, v, a, model, threads_per_block)
+
+
+# ---- contacts ----------------------------------------------------------------------------------
+# A contact set's forces are an input of the dynamics like v: (batch, force_dimension) tensors,
+# differentiable as the others are. On CUDA the set is batch state, so the contact calls run on
+# batches of their own, one per set, and the plain dynamics' batches never carry one; a caller's
+# own `workspace=` gets the set for the call only.
+_CUDA_CONTACT_CACHE: dict[tuple, tuple[Any, Any, Any, Any]] = {}
+atexit.register(_CUDA_CONTACT_CACHE.clear)
+
+
+def _cuda_contact_workspace(model: Any, contacts: Any, batch_size: int, threads_per_block: Any,
+                            device_index: int) -> tuple[Any, bool]:
+    """(batch, owned): a CUDA batch with `contacts` attached; `owned` is False for the caller's own
+    workspace, which `_release_contacts` detaches again."""
+    torch = _require_torch()
+    if not isinstance(threads_per_block, int):
+        _, batch = _cuda_workspace(model, batch_size, threads_per_block, device_index)
+        with torch.cuda.device(device_index):
+            batch.upload_contacts(contacts)
+        return batch, False
+    key = (id(model), id(contacts), batch_size, threads_per_block, device_index)
+    cached = _CUDA_CONTACT_CACHE.get(key)
+    if cached is not None and cached[0] is model and cached[1] is contacts:
+        return cached[3], True
+    device_model_type = _cuda.DeviceModel32 if _is_float32(model) else _cuda.DeviceModel
+    batch_type = _cuda.Batch32 if _is_float32(model) else _cuda.Batch
+    with torch.cuda.device(device_index):
+        device_model = device_model_type(model)
+        batch = batch_type(device_model, model, batch_size, threads_per_block)
+        batch.upload_contacts(contacts)
+    _CUDA_CONTACT_CACHE[key] = (model, contacts, device_model, batch)
+    return batch, True
+
+
+def _attach_contacts(ctx) -> None:
+    if not ctx.owned:
+        ctx.cuda_batch.upload_contacts(ctx.contacts)
+
+
+def _release_contacts(ctx) -> None:
+    if not ctx.owned:
+        ctx.cuda_batch.clear_contacts()
+
+
+def _contact_forces(torch, contacts: Any, forces: Any, like: Any) -> Any:
+    """`forces`, checked to be (batch, force_dimension) on `like`'s device, or zeros."""
+    shape = (like.shape[0], contacts.force_dimension)
+    if forces is None:
+        return torch.zeros(shape, dtype=like.dtype, device=like.device)
+    if tuple(forces.shape) != shape:
+        raise ValueError(f"contact_forces must have shape {shape}; got {tuple(forces.shape)}")
+    if forces.device != like.device:
+        raise ValueError("contact_forces must be on the device of the other tensors")
+    return forces
+
+
+def _contact_q(torch, model: Any, q: Any, device_index: "int | None") -> tuple[Any, Any]:
+    if isinstance(q, Configuration):
+        return _assemble_configuration(model, q)
+    if device_index is None:
+        return _resolve_q(model, q)
+    _check_cuda_tensor(torch, q, "q", model.nv)
+    return q, q
+
+
+def _tangent(torch, tangent: Any, like: Any) -> Any:
+    return torch.zeros_like(like) if tangent is None else tangent.contiguous().to(device=like.device)
+
+
+@_tracks_parameters
+class _ContactDynamicsImpl:
+    """RNEA (first = False, x = a) or ABA (first = True, x = tau) with contact forces, on the CPU."""
+
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, v, x, forces, model, contacts, threads, first):
+        torch = _require_torch()
+        _check_tensor(torch, v, "v", model.nv)
+        _check_tensor(torch, x, "tau" if first else "a", model.nv)
+        ctx.workspace = _workspace(model, v.shape[0], threads)
+        ctx.dtype, ctx.contacts, ctx.first = v.dtype, contacts, first
+        ctx.save_for_backward(q_value, v, x, forces)
+        ctx.save_for_forward(q_value, v, x, forces)
+        native = _batch._aba_robot_major if first else _batch._rnea_robot_major
+        result = native(ctx.workspace, _host_array(q_value), _host_array(v), _host_array(x),
+                        contacts=contacts, contact_forces=_host_array(forces))
+        return torch.from_numpy(result).to(dtype=v.dtype)
+
+    @staticmethod
+    def backward(ctx, grad):
+        torch = _require_torch()
+        q_value, v, x, forces = ctx.saved_tensors
+        arrays = (_host_array(q_value), _host_array(v), _host_array(x), _host_array(grad))
+        if ctx.first:
+            _, x_bar, q_bar, v_bar, lambda_bar = _batch._aba_vjp_robot_major(
+                ctx.workspace, *arrays, contacts=ctx.contacts, contact_forces=_host_array(forces))
+        else:
+            _, q_bar, v_bar, x_bar, lambda_bar = _batch._rnea_vjp_robot_major(
+                ctx.workspace, *arrays, contacts=ctx.contacts, contact_forces=_host_array(forces))
+        return (None, _gradient(torch, ctx, 1, q_bar), _gradient(torch, ctx, 2, v_bar),
+                _gradient(torch, ctx, 3, x_bar), _gradient(torch, ctx, 4, lambda_bar),
+                None, None, None, None)
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, dv, dx, dforces, *_):
+        torch = _require_torch()
+        q_value, v, x, forces = ctx.saved_tensors
+        native = _batch._aba_jvp_robot_major if ctx.first else _batch._rnea_jvp_robot_major
+        result = native(ctx.workspace, _host_array(q_value), _host_array(v), _host_array(x),
+                        _host_array(_tangent(torch, dq, v)), _host_array(_tangent(torch, dv, v)),
+                        _host_array(_tangent(torch, dx, x)), contacts=ctx.contacts,
+                        contact_forces=_host_array(forces),
+                        contact_force_tangents=_host_array(_tangent(torch, dforces, forces)))[1]
+        return torch.from_numpy(result).to(dtype=ctx.dtype)
+
+
+@_tracks_parameters
+class _CudaContactDynamicsImpl:
+    """The CUDA counterpart of _ContactDynamicsImpl. q_value may be a CPU-built Configuration's,
+    uploaded once, with q_bar downloaded once, as for the other CUDA dynamics."""
+
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, v, x, forces, model, contacts, threads_per_block,
+                device_index, first):
+        torch = _require_torch()
+        ctx.device_index, ctx.contacts, ctx.first = device_index, contacts, first
+        ctx.q_value_was_cuda = q_value.is_cuda
+        ctx.cuda_batch, ctx.owned = _cuda_contact_workspace(
+            model, contacts, v.shape[0], threads_per_block, device_index)
+        ctx.q_cuda = q_value.detach().contiguous().to(device=v.device, non_blocking=True)
+        v_c, x_c, f_c = v.contiguous(), x.contiguous(), forces.contiguous()
+        ctx.save_for_backward(v_c, x_c, f_c)
+        ctx.save_for_forward(v_c, x_c, f_c)
+        stream = _current_stream_handle(torch, device_index)
+        _CudaContactDynamicsImpl._upload(ctx, v_c, x_c, f_c, stream)
+        result = (_cuda.aba_cuda if first else _cuda.rnea_cuda)(ctx.cuda_batch, stream=stream)
+        _release_contacts(ctx)
+        return result
+
+    @staticmethod
+    def _upload(ctx, v, x, forces, stream, tangents=None):
+        _attach_contacts(ctx)
+        ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, v=v, stream=stream,
+                                   **{"tau" if ctx.first else "a": x})
+        ctx.cuda_batch.upload_contact_forces_cuda(forces=forces, tangents=tangents, stream=stream)
+
+    @staticmethod
+    def backward(ctx, grad):
+        torch = _require_torch()
+        v_c, x_c, f_c = ctx.saved_tensors
+        stream = _current_stream_handle(torch, ctx.device_index)
+        _CudaContactDynamicsImpl._upload(ctx, v_c, x_c, f_c, stream)
+        batch = ctx.cuda_batch
+        if ctx.first:
+            batch.upload_cotangents_cuda(a_bar=grad.contiguous(), stream=stream)
+            _, x_bar, q_bar, v_bar = _cuda.aba_vjp_cuda(batch, stream=stream)
+        else:
+            batch.upload_cotangents_cuda(tau_bar=grad.contiguous(), stream=stream)
+            _, q_bar, v_bar, x_bar = _cuda.rnea_vjp_cuda(batch, stream=stream)
+        lambda_bar = batch.contact_force_bar_cuda(stream=stream)
+        _release_contacts(ctx)
+        q_bar = q_bar if ctx.q_value_was_cuda else q_bar.cpu()
+        return None, q_bar, v_bar, x_bar, lambda_bar, None, None, None, None, None
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, dv, dx, dforces, *_):
+        torch = _require_torch()
+        v_c, x_c, f_c = ctx.saved_tensors
+        stream = _current_stream_handle(torch, ctx.device_index)
+        _CudaContactDynamicsImpl._upload(ctx, v_c, x_c, f_c, stream,
+                                         tangents=_tangent(torch, dforces, f_c))
+        batch = ctx.cuda_batch
+        batch.upload_tangents_cuda(dq=_tangent(torch, dq, v_c), dv=_tangent(torch, dv, v_c),
+                                   stream=stream,
+                                   **{"dtau" if ctx.first else "da": _tangent(torch, dx, x_c)})
+        result = (_cuda.aba_jvp_cuda if ctx.first else _cuda.rnea_jvp_cuda)(batch, stream=stream)
+        batch.clear_contact_force_tangents()
+        _release_contacts(ctx)
+        return result
+
+
+def _contact_dynamics(model, q, v, x, contacts, forces, first, threads, threads_per_block,
+                      workspace):
+    torch = _require_torch()
+    if workspace is not None:
+        threads = threads_per_block = workspace
+    device_index = _use_cuda_dynamics(model, q, v, x)
+    q_value, q_carrier = _contact_q(torch, model, q, device_index)
+    forces = _contact_forces(torch, contacts, forces, v)
+    if device_index is None:
+        return _get_function(torch, _ContactDynamicsImpl).apply(
+            q_value, q_carrier, v, x, forces, model, contacts, threads, first)
+    device = torch.device("cuda", device_index)
+    _check_cuda_companions(torch, device, (v, "v"), (x, "tau" if first else "a"), nv=model.nv)
+    return _get_function(torch, _CudaContactDynamicsImpl).apply(
+        q_value, q_carrier, v, x, forces, model, contacts, threads_per_block, device_index, first)
+
+
+@_tracks_parameters
+class _ContactAccelerationImpl:
+    """Jc a + dJc v of the contacts, on the CPU."""
+
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, v, a, model, contacts, threads):
+        torch = _require_torch()
+        _check_tensor(torch, v, "v", model.nv)
+        _check_tensor(torch, a, "a", model.nv)
+        ctx.workspace = _workspace(model, v.shape[0], threads)
+        ctx.dtype, ctx.contacts = v.dtype, contacts
+        ctx.save_for_backward(q_value, v, a)
+        ctx.save_for_forward(q_value, v, a)
+        r = _batch._contact_acceleration_robot_major(
+            ctx.workspace, contacts, _host_array(q_value), _host_array(v), _host_array(a))
+        return torch.from_numpy(r).to(dtype=v.dtype)
+
+    @staticmethod
+    def backward(ctx, grad):
+        torch = _require_torch()
+        q_value, v, a = ctx.saved_tensors
+        _, q_bar, v_bar, a_bar = _batch._contact_acceleration_vjp_robot_major(
+            ctx.workspace, ctx.contacts, _host_array(q_value), _host_array(v), _host_array(a),
+            _host_array(grad.contiguous()))
+        return (None, _gradient(torch, ctx, 1, q_bar), _gradient(torch, ctx, 2, v_bar),
+                _gradient(torch, ctx, 3, a_bar), None, None, None)
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, dv, da, *_):
+        torch = _require_torch()
+        q_value, v, a = ctx.saved_tensors
+        _, dr = _batch._contact_acceleration_jvp_robot_major(
+            ctx.workspace, ctx.contacts, _host_array(q_value), _host_array(v), _host_array(a),
+            _host_array(_tangent(torch, dq, v)), _host_array(_tangent(torch, dv, v)),
+            _host_array(_tangent(torch, da, a)))
+        return torch.from_numpy(dr).to(dtype=ctx.dtype)
+
+
+@_tracks_parameters
+class _CudaContactAccelerationImpl:
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, v, a, model, contacts, threads_per_block, device_index):
+        torch = _require_torch()
+        ctx.device_index, ctx.contacts = device_index, contacts
+        ctx.q_value_was_cuda = q_value.is_cuda
+        ctx.cuda_batch, ctx.owned = _cuda_contact_workspace(
+            model, contacts, v.shape[0], threads_per_block, device_index)
+        ctx.q_cuda = q_value.detach().contiguous().to(device=v.device, non_blocking=True)
+        v_c, a_c = v.contiguous(), a.contiguous()
+        ctx.save_for_backward(v_c, a_c)
+        ctx.save_for_forward(v_c, a_c)
+        stream = _current_stream_handle(torch, device_index)
+        _attach_contacts(ctx)
+        ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, v=v_c, a=a_c, stream=stream)
+        r = _cuda.contact_acceleration_cuda(ctx.cuda_batch, stream=stream)
+        _release_contacts(ctx)
+        return r
+
+    @staticmethod
+    def backward(ctx, grad):
+        torch = _require_torch()
+        v_c, a_c = ctx.saved_tensors
+        stream = _current_stream_handle(torch, ctx.device_index)
+        _attach_contacts(ctx)
+        ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, v=v_c, a=a_c, stream=stream)
+        _, q_bar, v_bar, a_bar = _cuda.contact_acceleration_vjp_cuda(
+            ctx.cuda_batch, grad.contiguous(), stream=stream)
+        _release_contacts(ctx)
+        q_bar = q_bar if ctx.q_value_was_cuda else q_bar.cpu()
+        return None, q_bar, v_bar, a_bar, None, None, None, None
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, dv, da, *_):
+        torch = _require_torch()
+        v_c, a_c = ctx.saved_tensors
+        stream = _current_stream_handle(torch, ctx.device_index)
+        _attach_contacts(ctx)
+        ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, v=v_c, a=a_c, stream=stream)
+        ctx.cuda_batch.upload_tangents_cuda(dq=_tangent(torch, dq, v_c), dv=_tangent(torch, dv, v_c),
+                                            da=_tangent(torch, da, a_c), stream=stream)
+        _, dr = _cuda.contact_acceleration_jvp_cuda(ctx.cuda_batch, stream=stream)
+        _release_contacts(ctx)
+        return dr
+
+
+@_tracks_parameters
+class _ContactTransposeImpl:
+    """Jc^T lambda, on the CPU."""
+
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, forces, model, contacts, threads):
+        torch = _require_torch()
+        ctx.workspace = _workspace(model, forces.shape[0], threads)
+        ctx.dtype, ctx.contacts, ctx.nv = forces.dtype, contacts, model.nv
+        ctx.save_for_backward(q_value, forces)
+        ctx.save_for_forward(q_value, forces)
+        y = _batch._contact_jacobian_transpose_matvec_robot_major(
+            ctx.workspace, contacts, _host_array(q_value), _host_array(forces))
+        return torch.from_numpy(y).to(dtype=forces.dtype)
+
+    @staticmethod
+    def backward(ctx, grad):
+        torch = _require_torch()
+        q_value, forces = ctx.saved_tensors
+        _, q_bar, lambda_bar = _batch._contact_jacobian_transpose_matvec_vjp_robot_major(
+            ctx.workspace, ctx.contacts, _host_array(q_value), _host_array(grad.contiguous()),
+            _host_array(forces))
+        return (None, _gradient(torch, ctx, 1, q_bar), _gradient(torch, ctx, 2, lambda_bar),
+                None, None, None)
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, dforces, *_):
+        torch = _require_torch()
+        q_value, forces = ctx.saved_tensors
+        dq = dq if dq is not None else torch.zeros(forces.shape[0], ctx.nv, dtype=ctx.dtype)
+        _, dy = _batch._contact_jacobian_transpose_matvec_jvp_robot_major(
+            ctx.workspace, ctx.contacts, _host_array(q_value), _host_array(dq.contiguous()),
+            _host_array(forces), contact_force_tangents=_host_array(_tangent(torch, dforces, forces)))
+        return torch.from_numpy(dy).to(dtype=ctx.dtype)
+
+
+@_tracks_parameters
+class _CudaContactTransposeImpl:
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, forces, model, contacts, threads_per_block, device_index):
+        torch = _require_torch()
+        ctx.device_index, ctx.contacts, ctx.nv = device_index, contacts, model.nv
+        ctx.q_value_was_cuda = q_value.is_cuda
+        ctx.cuda_batch, ctx.owned = _cuda_contact_workspace(
+            model, contacts, forces.shape[0], threads_per_block, device_index)
+        ctx.q_cuda = q_value.detach().contiguous().to(device=forces.device, non_blocking=True)
+        f_c = forces.contiguous()
+        ctx.save_for_backward(f_c)
+        ctx.save_for_forward(f_c)
+        stream = _current_stream_handle(torch, device_index)
+        _CudaContactTransposeImpl._upload(ctx, f_c, stream)
+        y = _cuda.contact_jacobian_transpose_matvec_cuda(ctx.cuda_batch, stream=stream)
+        _release_contacts(ctx)
+        return y
+
+    @staticmethod
+    def _upload(ctx, forces, stream, tangents=None):
+        _attach_contacts(ctx)
+        ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
+        ctx.cuda_batch.upload_contact_forces_cuda(forces=forces, tangents=tangents, stream=stream)
+
+    @staticmethod
+    def backward(ctx, grad):
+        torch = _require_torch()
+        (f_c,) = ctx.saved_tensors
+        stream = _current_stream_handle(torch, ctx.device_index)
+        _CudaContactTransposeImpl._upload(ctx, f_c, stream)
+        _, q_bar, lambda_bar = _cuda.contact_jacobian_transpose_matvec_vjp_cuda(
+            ctx.cuda_batch, grad.contiguous(), stream=stream)
+        _release_contacts(ctx)
+        q_bar = q_bar if ctx.q_value_was_cuda else q_bar.cpu()
+        return None, q_bar, lambda_bar, None, None, None, None
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, dforces, *_):
+        torch = _require_torch()
+        (f_c,) = ctx.saved_tensors
+        stream = _current_stream_handle(torch, ctx.device_index)
+        _CudaContactTransposeImpl._upload(ctx, f_c, stream, tangents=_tangent(torch, dforces, f_c))
+        zero = torch.zeros(f_c.shape[0], ctx.nv, dtype=f_c.dtype, device=f_c.device)
+        ctx.cuda_batch.upload_tangents_cuda(dq=_tangent(torch, dq, zero), stream=stream)
+        _, dy = _cuda.contact_jacobian_transpose_matvec_jvp_cuda(ctx.cuda_batch, stream=stream)
+        ctx.cuda_batch.clear_contact_force_tangents()
+        _release_contacts(ctx)
+        return dy
+
+
+def contact_acceleration(model: Any, contacts: Any, q: Any, v: Any, a: Any, *, threads: int = 0,
+                         threads_per_block: int = 0, workspace: Any = None):
+    """The contact accelerations Jc a + dJc v, (batch, force_dimension): the gravity-free classical
+    acceleration of each point contact and the time derivative of each wrench contact's twist, in
+    their coordinates; the residual that the inverse-dynamics formulations set to zero.
+    Differentiable in (q, v, a), forward and reverse mode. Dispatch as for `rnea`."""
+    torch = _require_torch()
+    if workspace is not None:
+        threads = threads_per_block = workspace
+    device_index = _use_cuda_dynamics(model, q, v, a)
+    q_value, q_carrier = _contact_q(torch, model, q, device_index)
+    if device_index is None:
+        return _get_function(torch, _ContactAccelerationImpl).apply(
+            q_value, q_carrier, v, a, model, contacts, threads)
+    _check_cuda_companions(torch, torch.device("cuda", device_index), (v, "v"), (a, "a"),
+                           nv=model.nv)
+    return _get_function(torch, _CudaContactAccelerationImpl).apply(
+        q_value, q_carrier, v, a, model, contacts, threads_per_block, device_index)
+
+
+def contact_jacobian_transpose_matvec(model: Any, contacts: Any, q: Any, contact_forces: Any, *,
+                                      threads: int = 0, threads_per_block: int = 0,
+                                      workspace: Any = None):
+    """Jc^T lambda, (batch, nv): the generalized force of the contact forces (batch,
+    force_dimension), without forming Jc. Differentiable in q and the forces. Dispatch as for
+    `rnea`, from the forces' device for a `Configuration`."""
+    torch = _require_torch()
+    if workspace is not None:
+        threads = threads_per_block = workspace
+    device_index = _use_cuda_dynamics(model, q, contact_forces)
+    q_value, q_carrier = _contact_q(torch, model, q, device_index)
+    forces = _contact_forces(torch, contacts, contact_forces, contact_forces)
+    if device_index is None:
+        _check_tensor(torch, forces, "contact_forces", contacts.force_dimension)
+        return _get_function(torch, _ContactTransposeImpl).apply(
+            q_value, q_carrier, forces, model, contacts, threads)
+    return _get_function(torch, _CudaContactTransposeImpl).apply(
+        q_value, q_carrier, forces, model, contacts, threads_per_block, device_index)
 
 
 @_tracks_parameters

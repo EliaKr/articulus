@@ -8,6 +8,8 @@
 #include <articulus/algorithm/simd/centroidal_derivatives.hpp>
 #include <articulus/algorithm/simd/centroidal_jvp.hpp>
 #include <articulus/algorithm/simd/centroidal_vjp.hpp>
+#include <articulus/algorithm/simd/contacts_jvp.hpp>
+#include <articulus/algorithm/simd/contacts_vjp.hpp>
 #include <articulus/algorithm/simd/coriolis_jvp.hpp>
 #include <articulus/algorithm/simd/coriolis_vjp.hpp>
 #include <articulus/algorithm/simd/energy_jvp.hpp>
@@ -901,18 +903,24 @@ namespace articulus_py
             sub.def(
                 "nonlinear_effects",
                 [](B& b, const In2<T>& q, const In2<T>& v,
-                    const std::optional<In3<T>>& external_forces, bool release_gil) {
+                    const std::optional<In3<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* p_v = input(b, v, b.nv(), "v");
                     VecOut<T> y_out(b, b.nv());
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::nonlinear_effects(b.model(), b.workspace, pq, p_v,
-                            external_forces_data(external_forces), y_out.data());
+                        contact.call([&](const auto&... forces) {
+                            simd::nonlinear_effects(b.model(), b.workspace, pq, p_v,
+                                external_forces_data(external_forces), forces..., y_out.data());
+                        });
                     });
                     return y_out.object;
                 },
                 "workspace"_a, "q"_a, "v"_a, nb::kw_only(), "external_forces"_a = none,
-                "release_gil"_a = true,
+                "contacts"_a = none, "contact_forces"_a = none, "release_gil"_a = true,
                 "articulus::nonlinear_effects for every robot: RNEA at a=0.");
             sub.def(
                 "_nonlinear_effects_robot_major",
@@ -928,21 +936,30 @@ namespace articulus_py
             sub.def(
                 "nonlinear_effects_jvp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
-                    const std::optional<In3<T>>& external_forces, bool release_gil) {
+                    const std::optional<In3<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In2<T>>& contact_forces,
+                    const std::optional<In2<T>>& contact_force_tangents, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* p_v = input(b, v, b.nv(), "v");
                     const T* p_dq = input(b, dq, b.nv(), "dq");
                     const T* p_dv = input(b, dv, b.nv(), "dv");
                     VecOut<T> y_out(b, b.nv());
                     VecOut<T> dy_out(b, b.nv());
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, contact_force_tangents, b.robots());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::nonlinear_effects_jvp(b.model(), b.workspace, pq, p_v, p_dq, p_dv,
-                            external_forces_data(external_forces), y_out.data(), dy_out.data());
+                        contact.call([&](const auto&... forces) {
+                            simd::nonlinear_effects_jvp(b.model(), b.workspace, pq, p_v, p_dq, p_dv,
+                                external_forces_data(external_forces), forces..., y_out.data(),
+                                dy_out.data());
+                        });
                     });
                     return nb::make_tuple(y_out.object, dy_out.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(),
-                "external_forces"_a = none, "release_gil"_a = true,
+                "external_forces"_a = none, "contacts"_a = none, "contact_forces"_a = none,
+                "contact_force_tangents"_a = none, "release_gil"_a = true,
                 "h and its tangent along (delta q,delta v).");
             sub.def(
                 "_nonlinear_effects_jvp_robot_major",
@@ -960,22 +977,38 @@ namespace articulus_py
             sub.def(
                 "nonlinear_effects_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& y_bar,
-                    const std::optional<In3<T>>& external_forces, bool release_gil) {
+                    const std::optional<In3<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* p_v = input(b, v, b.nv(), "v");
                     const T* p_y_bar = input(b, y_bar, b.nv(), "y_bar");
                     VecOut<T> y_out(b, b.nv());
                     VecOut<T> q_bar_out(b, b.nv());
                     VecOut<T> v_bar_out(b, b.nv());
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
+                    std::optional<VecOut<T>> lambda_bar;
+                    if (contact) {
+                        lambda_bar.emplace(
+                            b, static_cast<std::size_t>(contact.set->force_dimension()));
+                        contact.forces.cotangents = lambda_bar->data();
+                    }
                     run_native(b.mutex, release_gil, [&] {
-                        simd::nonlinear_effects_vjp(b.model(), b.workspace, pq, p_v, p_y_bar,
-                            external_forces_data(external_forces), y_out.data(), q_bar_out.data(),
-                            v_bar_out.data());
+                        contact.call([&](const auto&... forces) {
+                            simd::nonlinear_effects_vjp(b.model(), b.workspace, pq, p_v, p_y_bar,
+                                external_forces_data(external_forces), forces..., y_out.data(),
+                                q_bar_out.data(), v_bar_out.data());
+                        });
                     });
-                    return nb::make_tuple(y_out.object, q_bar_out.object, v_bar_out.object);
+                    return contact
+                        ? nb::make_tuple(
+                              y_out.object, q_bar_out.object, v_bar_out.object, lambda_bar->object)
+                        : nb::make_tuple(y_out.object, q_bar_out.object, v_bar_out.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "y_bar"_a, nb::kw_only(), "external_forces"_a = none,
-                "release_gil"_a = true, "h and the cotangents of bar y in (q,v).");
+                "contacts"_a = none, "contact_forces"_a = none, "release_gil"_a = true,
+                "h and the cotangents of bar y in (q,v).");
             sub.def(
                 "_nonlinear_effects_vjp_robot_major",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& y_bar, bool release_gil) {
@@ -2021,80 +2054,383 @@ namespace articulus_py
             sub.def(
                 "_rnea_jvp_robot_major",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, const In2<T>& dq,
-                    const In2<T>& dv, const In2<T>& da, bool release_gil) {
+                    const In2<T>& dv, const In2<T>& da, const articulus::ContactSet<T>* contacts,
+                    const std::optional<In2<T>>& contact_forces,
+                    const std::optional<In2<T>>& contact_force_tangents, bool release_gil) {
                     RobotMajorOut<T> tau(b, b.nv()), dtau(b, b.nv());
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, contact_force_tangents, b.robots());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::robot_major::rnea_jvp(b.model(), b.workspace, q.data(), v.data(),
-                            a.data(), dq.data(), dv.data(), da.data(), tau.data(), dtau.data());
+                        contact.call([&](const auto&... forces) {
+                            simd::robot_major::rnea_jvp(b.model(), b.workspace, q.data(), v.data(),
+                                a.data(), dq.data(), dv.data(), da.data(), forces..., tau.data(),
+                                dtau.data());
+                        });
                     });
                     return nb::make_tuple(tau.object, dtau.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
+                "contacts"_a = none, "contact_forces"_a = none, "contact_force_tangents"_a = none,
                 "release_gil"_a = true);
             sub.def(
                 "_aba_jvp_robot_major",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, const In2<T>& dq,
-                    const In2<T>& dv, const In2<T>& dtau, bool release_gil) {
+                    const In2<T>& dv, const In2<T>& dtau, const articulus::ContactSet<T>* contacts,
+                    const std::optional<In2<T>>& contact_forces,
+                    const std::optional<In2<T>>& contact_force_tangents, bool release_gil) {
                     RobotMajorOut<T> a(b, b.nv()), da(b, b.nv());
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, contact_force_tangents, b.robots());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::robot_major::aba_jvp(b.model(), b.workspace, q.data(), v.data(),
-                            tau.data(), dq.data(), dv.data(), dtau.data(), a.data(), da.data());
+                        contact.call([&](const auto&... forces) {
+                            simd::robot_major::aba_jvp(b.model(), b.workspace, q.data(), v.data(),
+                                tau.data(), dq.data(), dv.data(), dtau.data(), forces..., a.data(),
+                                da.data());
+                        });
                     });
                     return nb::make_tuple(a.object, da.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, nb::kw_only(),
+                "contacts"_a = none, "contact_forces"_a = none, "contact_force_tangents"_a = none,
                 "release_gil"_a = true);
             sub.def(
                 "_rnea_robot_major",
-                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, bool release_gil) {
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
                     RobotMajorOut<T> tau(b, b.nv());
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::robot_major::rnea(
-                            b.model(), b.workspace, q.data(), v.data(), a.data(), tau.data());
+                        contact.call([&](const auto&... forces) {
+                            simd::robot_major::rnea(b.model(), b.workspace, q.data(), v.data(),
+                                a.data(), forces..., tau.data());
+                        });
                     });
                     return tau.object;
                 },
-                "workspace"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "release_gil"_a = true);
+                "workspace"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "contacts"_a = none,
+                "contact_forces"_a = none, "release_gil"_a = true);
             sub.def(
                 "_aba_robot_major",
-                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, bool release_gil) {
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
                     RobotMajorOut<T> a(b, b.nv());
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::robot_major::aba(
-                            b.model(), b.workspace, q.data(), v.data(), tau.data(), a.data());
+                        contact.call([&](const auto&... forces) {
+                            simd::robot_major::aba(b.model(), b.workspace, q.data(), v.data(),
+                                tau.data(), forces..., a.data());
+                        });
                     });
                     return a.object;
                 },
-                "workspace"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "release_gil"_a = true);
+                "workspace"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "contacts"_a = none,
+                "contact_forces"_a = none, "release_gil"_a = true);
             sub.def(
                 "_rnea_vjp_robot_major",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, const In2<T>& tau_bar,
-                    bool release_gil) {
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
                     RobotMajorOut<T> tau(b, b.nv()), q_bar(b, b.nv()), v_bar(b, b.nv()),
                         a_bar(b, b.nv());
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
+                    std::optional<RobotMajorOut<T>> lambda_bar;
+                    if (contact) {
+                        lambda_bar.emplace(
+                            b, static_cast<std::size_t>(contact.set->force_dimension()));
+                        contact.forces.cotangents = lambda_bar->data();
+                    }
                     run_native(b.mutex, release_gil, [&] {
-                        simd::robot_major::rnea_vjp(b.model(), b.workspace, q.data(), v.data(),
-                            a.data(), tau_bar.data(), tau.data(), q_bar.data(), v_bar.data(),
-                            a_bar.data());
+                        contact.call([&](const auto&... forces) {
+                            simd::robot_major::rnea_vjp(b.model(), b.workspace, q.data(), v.data(),
+                                a.data(), tau_bar.data(), forces..., tau.data(), q_bar.data(),
+                                v_bar.data(), a_bar.data());
+                        });
                     });
-                    return nb::make_tuple(tau.object, q_bar.object, v_bar.object, a_bar.object);
+                    return contact
+                        ? nb::make_tuple(tau.object, q_bar.object, v_bar.object, a_bar.object,
+                              lambda_bar->object)
+                        : nb::make_tuple(tau.object, q_bar.object, v_bar.object, a_bar.object);
                 },
-                "workspace"_a, "q"_a, "v"_a, "a"_a, "tau_bar"_a, nb::kw_only(),
-                "release_gil"_a = true);
+                "workspace"_a, "q"_a, "v"_a, "a"_a, "tau_bar"_a, nb::kw_only(), "contacts"_a = none,
+                "contact_forces"_a = none, "release_gil"_a = true);
             sub.def(
                 "_aba_vjp_robot_major",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, const In2<T>& a_bar,
-                    bool release_gil) {
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
                     RobotMajorOut<T> a(b, b.nv()), tau_bar(b, b.nv()), q_bar(b, b.nv()),
                         v_bar(b, b.nv());
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
+                    std::optional<RobotMajorOut<T>> lambda_bar;
+                    if (contact) {
+                        lambda_bar.emplace(
+                            b, static_cast<std::size_t>(contact.set->force_dimension()));
+                        contact.forces.cotangents = lambda_bar->data();
+                    }
                     run_native(b.mutex, release_gil, [&] {
-                        simd::robot_major::aba_vjp(b.model(), b.workspace, q.data(), v.data(),
-                            tau.data(), a_bar.data(), a.data(), tau_bar.data(), q_bar.data(),
-                            v_bar.data());
+                        contact.call([&](const auto&... forces) {
+                            simd::robot_major::aba_vjp(b.model(), b.workspace, q.data(), v.data(),
+                                tau.data(), a_bar.data(), forces..., a.data(), tau_bar.data(),
+                                q_bar.data(), v_bar.data());
+                        });
                     });
-                    return nb::make_tuple(a.object, tau_bar.object, q_bar.object, v_bar.object);
+                    return contact
+                        ? nb::make_tuple(a.object, tau_bar.object, q_bar.object, v_bar.object,
+                              lambda_bar->object)
+                        : nb::make_tuple(a.object, tau_bar.object, q_bar.object, v_bar.object);
                 },
-                "workspace"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
+                "workspace"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(), "contacts"_a = none,
+                "contact_forces"_a = none, "release_gil"_a = true);
+            // ---- contacts ------------------------------------------------------------------
+            sub.def(
+                "contact_jacobian",
+                [](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    MatOut<T> Jc(
+                        b, static_cast<std::size_t>(contacts.force_dimension()), b.nv(), false);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::contact_jacobian(b.model(), b.workspace, contacts, pq, Jc.data());
+                    });
+                    return Jc.object;
+                },
+                "workspace"_a, "contacts"_a, "q"_a, nb::kw_only(), "release_gil"_a = true,
+                "The stacked contact Jacobian of every robot, (force_dimension, nv, batch).");
+            sub.def(
+                "contact_jacobian_transpose_matvec",
+                [](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                    const In2<T>& contact_forces, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const ContactArguments<T> contact(&contacts,
+                        std::optional<In2<T>>(contact_forces), std::optional<In2<T>> { },
+                        b.robots());
+                    VecOut<T> y(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::contact_jacobian_transpose_matvec(
+                            b.model(), b.workspace, contact.forces, pq, y.data());
+                    });
+                    return y.object;
+                },
+                "workspace"_a, "contacts"_a, "q"_a, "contact_forces"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "Coordinate arrays (n, batch), contact arrays (force_dimension, batch), Jc^T "
+                "lambda of every robot.");
+            sub.def(
+                "contact_jacobian_transpose_matvec_jvp",
+                [](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                    const In2<T>& dq, const In2<T>& contact_forces,
+                    const std::optional<In2<T>>& contact_force_tangents, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pdq = input(b, dq, b.nv(), "dq");
+                    const ContactArguments<T> contact(&contacts,
+                        std::optional<In2<T>>(contact_forces), contact_force_tangents, b.robots());
+                    VecOut<T> y(b, b.nv()), dy(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::contact_jacobian_transpose_matvec_jvp(
+                            b.model(), b.workspace, contact.forces, pq, pdq, y.data(), dy.data());
+                    });
+                    return nb::make_tuple(y.object, dy.object);
+                },
+                "workspace"_a, "contacts"_a, "q"_a, "dq"_a, "contact_forces"_a, nb::kw_only(),
+                "contact_force_tangents"_a = none, "release_gil"_a = true,
+                "Coordinate arrays (n, batch), contact arrays (force_dimension, batch), (y, dy).");
+            sub.def(
+                "contact_jacobian_transpose_matvec_vjp",
+                [](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                    const In2<T>& y_bar, const In2<T>& contact_forces, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* py_bar = input(b, y_bar, b.nv(), "y_bar");
+                    ContactArguments<T> contact(&contacts, std::optional<In2<T>>(contact_forces),
+                        std::optional<In2<T>> { }, b.robots());
+                    VecOut<T> y(b, b.nv()), q_bar(b, b.nv()),
+                        lambda_bar(b, static_cast<std::size_t>(contacts.force_dimension()));
+                    contact.forces.cotangents = lambda_bar.data();
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::contact_jacobian_transpose_matvec_vjp(b.model(), b.workspace,
+                            contact.forces, pq, py_bar, y.data(), q_bar.data());
+                    });
+                    return nb::make_tuple(y.object, q_bar.object, lambda_bar.object);
+                },
+                "workspace"_a, "contacts"_a, "q"_a, "y_bar"_a, "contact_forces"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "Coordinate arrays (n, batch), contact arrays (force_dimension, batch), (y, q_bar, "
+                "lambda_bar).");
+            sub.def(
+                "contact_acceleration",
+                [](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q, const In2<T>& v,
+                    const In2<T>& a, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    const T* pa = input(b, a, b.nv(), "a");
+                    VecOut<T> r(b, static_cast<std::size_t>(contacts.force_dimension()));
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::contact_acceleration(
+                            b.model(), b.workspace, contacts, pq, pv, pa, r.data());
+                    });
+                    return r.object;
+                },
+                "workspace"_a, "contacts"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "Coordinate arrays (n, batch), contact arrays (force_dimension, batch), Jc a + dJc "
+                "v of every robot.");
+            sub.def(
+                "contact_acceleration_jvp",
+                [](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q, const In2<T>& v,
+                    const In2<T>& a, const In2<T>& dq, const In2<T>& dv, const In2<T>& da,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    const T* pa = input(b, a, b.nv(), "a");
+                    const T* pdq = input(b, dq, b.nv(), "dq");
+                    const T* pdv = input(b, dv, b.nv(), "dv");
+                    const T* pda = input(b, da, b.nv(), "da");
+                    VecOut<T> r(b, static_cast<std::size_t>(contacts.force_dimension())),
+                        dr(b, static_cast<std::size_t>(contacts.force_dimension()));
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::contact_acceleration_jvp(b.model(), b.workspace, contacts, pq, pv, pa,
+                            pdq, pdv, pda, r.data(), dr.data());
+                    });
+                    return nb::make_tuple(r.object, dr.object);
+                },
+                "workspace"_a, "contacts"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a,
+                nb::kw_only(), "release_gil"_a = true,
+                "Coordinate arrays (n, batch), contact arrays (force_dimension, batch), (r, dr).");
+            sub.def(
+                "contact_acceleration_vjp",
+                [](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q, const In2<T>& v,
+                    const In2<T>& a, const In2<T>& r_bar, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    const T* pa = input(b, a, b.nv(), "a");
+                    const T* pr_bar = input(
+                        b, r_bar, static_cast<std::size_t>(contacts.force_dimension()), "r_bar");
+                    VecOut<T> r(b, static_cast<std::size_t>(contacts.force_dimension())),
+                        q_bar(b, b.nv()), v_bar(b, b.nv()), a_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::contact_acceleration_vjp(b.model(), b.workspace, contacts, pq, pv, pa,
+                            pr_bar, r.data(), q_bar.data(), v_bar.data(), a_bar.data());
+                    });
+                    return nb::make_tuple(r.object, q_bar.object, v_bar.object, a_bar.object);
+                },
+                "workspace"_a, "contacts"_a, "q"_a, "v"_a, "a"_a, "r_bar"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "Coordinate arrays (n, batch), contact arrays (force_dimension, batch), (r, q_bar, "
+                "v_bar, a_bar).");
+            sub.def(
+                "_contact_jacobian_transpose_matvec_robot_major",
+                [](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                    const In2<T>& contact_forces, bool release_gil) {
+                    const T* pq = q.data();
+                    const ContactArguments<T> contact(&contacts,
+                        std::optional<In2<T>>(contact_forces), std::optional<In2<T>> { },
+                        b.robots());
+                    RobotMajorOut<T> y(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::contact_jacobian_transpose_matvec(
+                            b.model(), b.workspace, contact.forces, pq, y.data());
+                    });
+                    return y.object;
+                },
+                "workspace"_a, "contacts"_a, "q"_a, "contact_forces"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "_contact_jacobian_transpose_matvec_jvp_robot_major",
+                [](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                    const In2<T>& dq, const In2<T>& contact_forces,
+                    const std::optional<In2<T>>& contact_force_tangents, bool release_gil) {
+                    const T* pq = q.data();
+                    const T* pdq = dq.data();
+                    const ContactArguments<T> contact(&contacts,
+                        std::optional<In2<T>>(contact_forces), contact_force_tangents, b.robots());
+                    RobotMajorOut<T> y(b, b.nv()), dy(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::contact_jacobian_transpose_matvec_jvp(
+                            b.model(), b.workspace, contact.forces, pq, pdq, y.data(), dy.data());
+                    });
+                    return nb::make_tuple(y.object, dy.object);
+                },
+                "workspace"_a, "contacts"_a, "q"_a, "dq"_a, "contact_forces"_a, nb::kw_only(),
+                "contact_force_tangents"_a = none, "release_gil"_a = true);
+            sub.def(
+                "_contact_jacobian_transpose_matvec_vjp_robot_major",
+                [](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                    const In2<T>& y_bar, const In2<T>& contact_forces, bool release_gil) {
+                    const T* pq = q.data();
+                    const T* py_bar = y_bar.data();
+                    ContactArguments<T> contact(&contacts, std::optional<In2<T>>(contact_forces),
+                        std::optional<In2<T>> { }, b.robots());
+                    RobotMajorOut<T> y(b, b.nv()), q_bar(b, b.nv()),
+                        lambda_bar(b, static_cast<std::size_t>(contacts.force_dimension()));
+                    contact.forces.cotangents = lambda_bar.data();
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::contact_jacobian_transpose_matvec_vjp(b.model(),
+                            b.workspace, contact.forces, pq, py_bar, y.data(), q_bar.data());
+                    });
+                    return nb::make_tuple(y.object, q_bar.object, lambda_bar.object);
+                },
+                "workspace"_a, "contacts"_a, "q"_a, "y_bar"_a, "contact_forces"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "_contact_acceleration_robot_major",
+                [](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q, const In2<T>& v,
+                    const In2<T>& a, bool release_gil) {
+                    const T* pq = q.data();
+                    const T* pv = v.data();
+                    const T* pa = a.data();
+                    RobotMajorOut<T> r(b, static_cast<std::size_t>(contacts.force_dimension()));
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::contact_acceleration(
+                            b.model(), b.workspace, contacts, pq, pv, pa, r.data());
+                    });
+                    return r.object;
+                },
+                "workspace"_a, "contacts"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "_contact_acceleration_jvp_robot_major",
+                [](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q, const In2<T>& v,
+                    const In2<T>& a, const In2<T>& dq, const In2<T>& dv, const In2<T>& da,
+                    bool release_gil) {
+                    const T* pq = q.data();
+                    const T* pv = v.data();
+                    const T* pa = a.data();
+                    const T* pdq = dq.data();
+                    const T* pdv = dv.data();
+                    const T* pda = da.data();
+                    RobotMajorOut<T> r(b, static_cast<std::size_t>(contacts.force_dimension())),
+                        dr(b, static_cast<std::size_t>(contacts.force_dimension()));
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::contact_acceleration_jvp(b.model(), b.workspace,
+                            contacts, pq, pv, pa, pdq, pdv, pda, r.data(), dr.data());
+                    });
+                    return nb::make_tuple(r.object, dr.object);
+                },
+                "workspace"_a, "contacts"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a,
+                nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_contact_acceleration_vjp_robot_major",
+                [](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q, const In2<T>& v,
+                    const In2<T>& a, const In2<T>& r_bar, bool release_gil) {
+                    const T* pq = q.data();
+                    const T* pv = v.data();
+                    const T* pa = a.data();
+                    const T* pr_bar = r_bar.data();
+                    RobotMajorOut<T> r(b, static_cast<std::size_t>(contacts.force_dimension())),
+                        q_bar(b, b.nv()), v_bar(b, b.nv()), a_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::contact_acceleration_vjp(b.model(), b.workspace,
+                            contacts, pq, pv, pa, pr_bar, r.data(), q_bar.data(), v_bar.data(),
+                            a_bar.data());
+                    });
+                    return nb::make_tuple(r.object, q_bar.object, v_bar.object, a_bar.object);
+                },
+                "workspace"_a, "contacts"_a, "q"_a, "v"_a, "a"_a, "r_bar"_a, nb::kw_only(),
                 "release_gil"_a = true);
             sub.def(
                 "_mass_matvec_robot_major",
@@ -2145,37 +2481,50 @@ namespace articulus_py
             sub.def(
                 "rnea",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a,
-                    const std::optional<In3<T>>& external_forces, bool release_gil) {
+                    const std::optional<In3<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* pa = input(b, a, b.nv(), "a");
                     VecOut<T> tau(b, b.nv());
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::rnea(b.model(), b.workspace, pq, pv, pa,
-                            external_forces_data(external_forces), tau.data());
+                        contact.call([&](const auto&... forces) {
+                            simd::rnea(b.model(), b.workspace, pq, pv, pa,
+                                external_forces_data(external_forces), forces..., tau.data());
+                        });
                     });
                     return tau.object;
                 },
                 "workspace"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "external_forces"_a = none,
-                "release_gil"_a = true,
+                "contacts"_a = none, "contact_forces"_a = none, "release_gil"_a = true,
                 "Inverse dynamics, shape (nv, batch). external_forces: (num_bodies, 6, batch), "
                 "matching the native C++ SIMD component-major layout.");
             sub.def(
                 "aba",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau,
-                    const std::optional<In3<T>>& external_forces, bool release_gil) {
+                    const std::optional<In3<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* ptau = input(b, tau, b.nv(), "tau");
                     VecOut<T> a(b, b.nv());
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::aba(b.model(), b.workspace, pq, pv, ptau,
-                            external_forces_data(external_forces), a.data());
+                        contact.call([&](const auto&... forces) {
+                            simd::aba(b.model(), b.workspace, pq, pv, ptau,
+                                external_forces_data(external_forces), forces..., a.data());
+                        });
                     });
                     return a.object;
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "external_forces"_a = none,
-                "release_gil"_a = true, "Forward dynamics, shape (nv, batch).");
+                "contacts"_a = none, "contact_forces"_a = none, "release_gil"_a = true,
+                "Forward dynamics, shape (nv, batch).");
             sub.def(
                 "crba",
                 [](B& b, const In2<T>& q, bool release_gil) {
@@ -2202,38 +2551,52 @@ namespace articulus_py
             sub.def(
                 "rnea_derivatives",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a,
-                    const std::optional<In3<T>>& external_forces, bool release_gil) {
+                    const std::optional<In3<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* pa = input(b, a, b.nv(), "a");
                     MatOut<T> dq(b, b.nv(), b.nv(), true), dv(b, b.nv(), b.nv(), true);
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::rnea_derivatives(b.model(), b.workspace, pq, pv, pa,
-                            external_forces_data(external_forces), dq.data(), dv.data());
+                        contact.call([&](const auto&... forces) {
+                            simd::rnea_derivatives(b.model(), b.workspace, pq, pv, pa,
+                                external_forces_data(external_forces), forces..., dq.data(),
+                                dv.data());
+                        });
                     });
                     return nb::make_tuple(dq.object, dv.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "external_forces"_a = none,
-                "release_gil"_a = true, "(dtau/dq, dtau/dv), each (nv, nv, batch).");
+                "contacts"_a = none, "contact_forces"_a = none, "release_gil"_a = true,
+                "(dtau/dq, dtau/dv), each (nv, nv, batch).");
             sub.def(
                 "aba_derivatives",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau,
-                    const std::optional<In3<T>>& external_forces, bool release_gil) {
+                    const std::optional<In3<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* ptau = input(b, tau, b.nv(), "tau");
                     MatOut<T> dq(b, b.nv(), b.nv(), true), dv(b, b.nv(), b.nv(), true),
                         dtau(b, b.nv(), b.nv(), true);
                     VecOut<T> a(b, b.nv());
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::aba_derivatives(b.model(), b.workspace, pq, pv, ptau,
-                            external_forces_data(external_forces), dq.data(), dv.data(),
-                            dtau.data(), a.data());
+                        contact.call([&](const auto&... forces) {
+                            simd::aba_derivatives(b.model(), b.workspace, pq, pv, ptau,
+                                external_forces_data(external_forces), forces..., dq.data(),
+                                dv.data(), dtau.data(), a.data());
+                        });
                     });
                     return nb::make_tuple(dq.object, dv.object, dtau.object, a.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "external_forces"_a = none,
-                "release_gil"_a = true,
+                "contacts"_a = none, "contact_forces"_a = none, "release_gil"_a = true,
                 "(da/dq, da/dv, da/dtau, a): each matrix (nv, nv, batch), a (nv, batch).");
 
             // ---- forward-mode (JVP) and reverse-mode (VJP) companions ----------------------
@@ -2242,7 +2605,10 @@ namespace articulus_py
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, const In2<T>& dq,
                     const In2<T>& dv, const In2<T>& da,
                     const std::optional<In3<T>>& external_forces,
-                    const std::optional<In3<T>>& external_force_tangents, bool release_gil) {
+                    const std::optional<In3<T>>& external_force_tangents,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In2<T>>& contact_forces,
+                    const std::optional<In2<T>>& contact_force_tangents, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* pa = input(b, a, b.nv(), "a");
@@ -2250,15 +2616,21 @@ namespace articulus_py
                     const T* pdv = input(b, dv, b.nv(), "dv");
                     const T* pda = input(b, da, b.nv(), "da");
                     VecOut<T> tau(b, b.nv()), dtau(b, b.nv());
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, contact_force_tangents, b.robots());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::rnea_jvp(b.model(), b.workspace, pq, pv, pa, pdq, pdv, pda,
-                            external_forces_data(external_forces),
-                            external_forces_data(external_force_tangents), tau.data(), dtau.data());
+                        contact.call([&](const auto&... forces) {
+                            simd::rnea_jvp(b.model(), b.workspace, pq, pv, pa, pdq, pdv, pda,
+                                external_forces_data(external_forces),
+                                external_forces_data(external_force_tangents), forces...,
+                                tau.data(), dtau.data());
+                        });
                     });
                     return nb::make_tuple(tau.object, dtau.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
-                "external_forces"_a = none, "external_force_tangents"_a = none,
+                "external_forces"_a = none, "external_force_tangents"_a = none, "contacts"_a = none,
+                "contact_forces"_a = none, "contact_force_tangents"_a = none,
                 "release_gil"_a = true,
                 "Forward-mode (JVP) companion to rnea: (tau, dtau), each (nv, batch).");
             sub.def(
@@ -2278,7 +2650,10 @@ namespace articulus_py
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, const In2<T>& dq,
                     const In2<T>& dv, const In2<T>& dtau,
                     const std::optional<In3<T>>& external_forces,
-                    const std::optional<In3<T>>& external_force_tangents, bool release_gil) {
+                    const std::optional<In3<T>>& external_force_tangents,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In2<T>>& contact_forces,
+                    const std::optional<In2<T>>& contact_force_tangents, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* ptau = input(b, tau, b.nv(), "tau");
@@ -2286,15 +2661,21 @@ namespace articulus_py
                     const T* pdv = input(b, dv, b.nv(), "dv");
                     const T* pdtau = input(b, dtau, b.nv(), "dtau");
                     VecOut<T> a(b, b.nv()), da(b, b.nv());
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, contact_force_tangents, b.robots());
                     run_native(b.mutex, release_gil, [&] {
-                        simd::aba_jvp(b.model(), b.workspace, pq, pv, ptau, pdq, pdv, pdtau,
-                            external_forces_data(external_forces),
-                            external_forces_data(external_force_tangents), a.data(), da.data());
+                        contact.call([&](const auto&... forces) {
+                            simd::aba_jvp(b.model(), b.workspace, pq, pv, ptau, pdq, pdv, pdtau,
+                                external_forces_data(external_forces),
+                                external_forces_data(external_force_tangents), forces..., a.data(),
+                                da.data());
+                        });
                     });
                     return nb::make_tuple(a.object, da.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, nb::kw_only(),
-                "external_forces"_a = none, "external_force_tangents"_a = none,
+                "external_forces"_a = none, "external_force_tangents"_a = none, "contacts"_a = none,
+                "contact_forces"_a = none, "contact_force_tangents"_a = none,
                 "release_gil"_a = true,
                 "Forward-mode (JVP) companion to aba: (a, da), each (nv, batch).");
             sub.def(
@@ -2314,41 +2695,73 @@ namespace articulus_py
             sub.def(
                 "rnea_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, const In2<T>& tau_bar,
-                    const std::optional<In3<T>>& external_forces, bool release_gil) {
+                    const std::optional<In3<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* pa = input(b, a, b.nv(), "a");
                     const T* ptau_bar = input(b, tau_bar, b.nv(), "tau_bar");
                     VecOut<T> tau(b, b.nv()), q_bar(b, b.nv()), v_bar(b, b.nv()), a_bar(b, b.nv());
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
+                    std::optional<VecOut<T>> lambda_bar;
+                    if (contact) {
+                        lambda_bar.emplace(
+                            b, static_cast<std::size_t>(contact.set->force_dimension()));
+                        contact.forces.cotangents = lambda_bar->data();
+                    }
                     run_native(b.mutex, release_gil, [&] {
-                        simd::rnea_vjp(b.model(), b.workspace, pq, pv, pa, ptau_bar,
-                            external_forces_data(external_forces), tau.data(), q_bar.data(),
-                            v_bar.data(), a_bar.data());
+                        contact.call([&](const auto&... forces) {
+                            simd::rnea_vjp(b.model(), b.workspace, pq, pv, pa, ptau_bar,
+                                external_forces_data(external_forces), forces..., tau.data(),
+                                q_bar.data(), v_bar.data(), a_bar.data());
+                        });
                     });
-                    return nb::make_tuple(tau.object, q_bar.object, v_bar.object, a_bar.object);
+                    return contact
+                        ? nb::make_tuple(tau.object, q_bar.object, v_bar.object, a_bar.object,
+                              lambda_bar->object)
+                        : nb::make_tuple(tau.object, q_bar.object, v_bar.object, a_bar.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "a"_a, "tau_bar"_a, nb::kw_only(),
-                "external_forces"_a = none, "release_gil"_a = true,
+                "external_forces"_a = none, "contacts"_a = none, "contact_forces"_a = none,
+                "release_gil"_a = true,
                 "Reverse-mode (VJP) companion to rnea: (tau, q_bar, v_bar, a_bar), each (nv, "
                 "batch).");
             sub.def(
                 "aba_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, const In2<T>& a_bar,
-                    const std::optional<In3<T>>& external_forces, bool release_gil) {
+                    const std::optional<In3<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In2<T>>& contact_forces, bool release_gil) {
                     const T* pq = input(b, q, b.nq(), "q");
                     const T* pv = input(b, v, b.nv(), "v");
                     const T* ptau = input(b, tau, b.nv(), "tau");
                     const T* pa_bar = input(b, a_bar, b.nv(), "a_bar");
                     VecOut<T> a(b, b.nv()), tau_bar(b, b.nv()), q_bar(b, b.nv()), v_bar(b, b.nv());
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
+                    std::optional<VecOut<T>> lambda_bar;
+                    if (contact) {
+                        lambda_bar.emplace(
+                            b, static_cast<std::size_t>(contact.set->force_dimension()));
+                        contact.forces.cotangents = lambda_bar->data();
+                    }
                     run_native(b.mutex, release_gil, [&] {
-                        simd::aba_vjp(b.model(), b.workspace, pq, pv, ptau, pa_bar,
-                            external_forces_data(external_forces), a.data(), tau_bar.data(),
-                            q_bar.data(), v_bar.data());
+                        contact.call([&](const auto&... forces) {
+                            simd::aba_vjp(b.model(), b.workspace, pq, pv, ptau, pa_bar,
+                                external_forces_data(external_forces), forces..., a.data(),
+                                tau_bar.data(), q_bar.data(), v_bar.data());
+                        });
                     });
-                    return nb::make_tuple(a.object, tau_bar.object, q_bar.object, v_bar.object);
+                    return contact
+                        ? nb::make_tuple(a.object, tau_bar.object, q_bar.object, v_bar.object,
+                              lambda_bar->object)
+                        : nb::make_tuple(a.object, tau_bar.object, q_bar.object, v_bar.object);
                 },
                 "workspace"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
-                "external_forces"_a = none, "release_gil"_a = true,
+                "external_forces"_a = none, "contacts"_a = none, "contact_forces"_a = none,
+                "release_gil"_a = true,
                 "Reverse-mode (VJP) companion to aba: (a, tau_bar, q_bar, v_bar), each (nv, "
                 "batch).");
             sub.def(

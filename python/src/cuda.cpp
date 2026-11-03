@@ -134,6 +134,27 @@ namespace articulus_py
             return (*empty)(nb::make_tuple(batch, dims), "dtype"_a = *dtype, "device"_a = device);
         }
 
+        // A device array for a numpy-level call's intermediate result.
+        template <class T> struct DeviceScratch
+        {
+            T* data { };
+            std::size_t size { };
+
+            explicit DeviceScratch(std::size_t count) : size(count)
+            {
+                data = cu::detail::allocate<T>(count);
+            }
+
+            DeviceScratch(const T* host, std::size_t count) : DeviceScratch(count)
+            {
+                cu::detail::copy_to_device(data, host, count);
+            }
+
+            DeviceScratch(const DeviceScratch&) = delete;
+            DeviceScratch& operator=(const DeviceScratch&) = delete;
+            ~DeviceScratch() { cudaFree(data); }
+        };
+
         template <class T> T* cuda_tensor_data(nb::object& tensor)
         {
             return reinterpret_cast<T*>(nb::cast<std::uintptr_t>(tensor.attr("data_ptr")()));
@@ -593,6 +614,103 @@ namespace articulus_py
                     "Body-local wrenches (moment, force) of shape (num_bodies, 6, batch).")
                 .def("clear_external_forces", [](B& b) { b.batch.clear_external_forces(); })
                 .def(
+                    "upload_contacts",
+                    [](B& b, const articulus::ContactSet<T>& contacts) {
+                        select_device(b.model.device_id);
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        b.batch.upload_contacts(contacts);
+                    },
+                    "contacts"_a,
+                    "Attach a contact set: rnea, aba, their JVPs, VJPs and derivatives, and "
+                    "nonlinear_effects then take its forces (zero until uploaded), and the VJPs "
+                    "write lambda_bar (download_contact_force_bar).")
+                .def("clear_contacts",
+                    [](B& b) {
+                        select_device(b.model.device_id);
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        b.batch.clear_contacts();
+                    })
+                .def_prop_ro("has_contacts", [](B& b) { return b.batch.has_contacts(); })
+                .def_prop_ro("contact_force_dimension",
+                    [](B& b) { return b.batch.contact_force_dimension(); })
+                .def(
+                    "upload_contact_forces",
+                    [](B& b, const In2<T>& forces, bool release_gil) {
+                        run_native(b.mutex, release_gil, [&] {
+                            b.batch.upload_contact_forces(
+                                std::vector<T>(forces.data(), forces.data() + forces.size()));
+                        });
+                    },
+                    "forces"_a, nb::kw_only(), "release_gil"_a = true,
+                    "The contact forces, (force_dimension, batch).")
+                .def(
+                    "upload_contact_force_tangents",
+                    [](B& b, const In2<T>& tangents, bool release_gil) {
+                        run_native(b.mutex, release_gil, [&] {
+                            b.batch.upload_contact_force_tangent(
+                                std::vector<T>(tangents.data(), tangents.data() + tangents.size()));
+                        });
+                    },
+                    "tangents"_a, nb::kw_only(), "release_gil"_a = true,
+                    "The JVPs' contact force tangents, (force_dimension, batch).")
+                .def("clear_contact_force_tangents",
+                    [](B& b) { b.batch.clear_contact_force_tangent(); })
+                .def(
+                    "download_contact_force_bar",
+                    [](B& b, bool release_gil) {
+                        const std::size_t dimension
+                            = static_cast<std::size_t>(b.batch.contact_force_dimension());
+                        Owned<T> d(dimension * b.robots());
+                        run_native(b.mutex, release_gil,
+                            [&] { b.batch.download_contact_force_bar(*d.storage); });
+                        return rows_by_batch(d, dimension, b.robots());
+                    },
+                    nb::kw_only(), "release_gil"_a = true,
+                    "The last VJP's lambda_bar, (force_dimension, batch).")
+                .def(
+                    "upload_contact_forces_cuda",
+                    [](B& b, const std::optional<CudaIn2<T>>& forces,
+                        const std::optional<CudaIn2<T>>& tangents, std::uintptr_t stream) {
+                        const std::size_t dimension
+                            = static_cast<std::size_t>(b.batch.contact_force_dimension());
+                        require(b.batch.has_contacts(), "upload_contacts first");
+                        for (const auto* array :
+                            { forces ? &*forces : nullptr, tangents ? &*tangents : nullptr }) {
+                            require(array == nullptr
+                                    || (array->shape(0) == b.robots()
+                                        && array->shape(1) == dimension),
+                                "contact arrays must have shape (batch, force_dimension)");
+                        }
+                        const cudaStream_t cuda_stream = to_stream(stream);
+                        select_device(b.model.device_id);
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        if (forces) {
+                            cu::batch_major_to_coordinate_major(b.batch.contact_forces_data(),
+                                forces->data(), static_cast<int>(dimension),
+                                static_cast<int>(b.robots()), cuda_stream);
+                        }
+                        if (tangents) {
+                            cu::batch_major_to_coordinate_major(
+                                b.batch.contact_force_tangent_data(), tangents->data(),
+                                static_cast<int>(dimension), static_cast<int>(b.robots()),
+                                cuda_stream);
+                        }
+                    },
+                    "forces"_a = none, "tangents"_a = none, nb::kw_only(), "stream"_a = 0,
+                    "CUDA-resident (batch, force_dimension) contact forces and their tangents, "
+                    "enqueued on `stream`.")
+                .def(
+                    "contact_force_bar_cuda",
+                    [](B& b, std::uintptr_t stream) {
+                        select_device(b.model.device_id);
+                        std::lock_guard<std::mutex> lock(b.mutex);
+                        return cuda_batch_by_dims<T>(b.batch.contact_force_bar_device(),
+                            static_cast<std::size_t>(b.batch.contact_force_dimension()), b.robots(),
+                            b.model.device_id, to_stream(stream));
+                    },
+                    nb::kw_only(), "stream"_a = 0,
+                    "The last VJP's lambda_bar as a fresh CUDA (batch, force_dimension) tensor.")
+                .def(
                     "upload_tangents",
                     [](B& b, const std::optional<In2<T>>& dq, const std::optional<In2<T>>& dv,
                         const std::optional<In2<T>>& da, const std::optional<In2<T>>& dtau,
@@ -923,6 +1041,256 @@ namespace articulus_py
                 "upload_tangents_cuda: "
                 "a fresh CUDA (batch, nv) tensor. Overwrites the accelerations the same way "
                 "aba_cuda() does.");
+            // ---- contacts (the batch's set; see Batch.upload_contacts) ------------------------
+            // numpy: (dims, batch) arrays, through a device scratch array.
+            const auto contact_dimension = [](B& b) {
+                require(b.batch.has_contacts(), "upload_contacts first");
+                return static_cast<std::size_t>(b.batch.contact_force_dimension());
+            };
+            const auto download_device = [](B& b, const T* source, std::size_t count,
+                                             bool release) {
+                Owned<T> d(count);
+                run_native(b.mutex, release, [&] {
+                    synchronize();
+                    cu::detail::check(
+                        cudaMemcpy(d.data(), source, count * sizeof(T), cudaMemcpyDeviceToHost),
+                        "cudaMemcpy D2H");
+                });
+                return d;
+            };
+            m.def(
+                "contact_jacobian",
+                [=](B& b, bool release) {
+                    const std::size_t rows = contact_dimension(b);
+                    DeviceScratch<T> Jc(rows * b.nv() * b.robots());
+                    launch(b, release,
+                        [&] { cu::contact_jacobian(b.model.device, b.batch, Jc.data); });
+                    Owned<T> d = download_device(b, Jc.data, Jc.size, release);
+                    return column_major_batch(d, rows, b.nv(), b.robots());
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "The stacked contact Jacobian, (force_dimension, nv, batch).");
+            m.def(
+                "contact_jacobian_transpose_matvec",
+                [=](B& b, bool release) {
+                    contact_dimension(b);
+                    DeviceScratch<T> y(b.nv() * b.robots());
+                    launch(b, release, [&] {
+                        cu::contact_jacobian_transpose_matvec(b.model.device, b.batch, y.data);
+                    });
+                    Owned<T> d = download_device(b, y.data, y.size, release);
+                    return rows_by_batch(d, b.nv(), b.robots());
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "Jc^T lambda of the uploaded contact forces, (nv, batch).");
+            m.def(
+                "contact_jacobian_transpose_matvec_jvp",
+                [=](B& b, bool release) {
+                    contact_dimension(b);
+                    DeviceScratch<T> y(b.nv() * b.robots()), dy(b.nv() * b.robots());
+                    launch(b, release, [&] {
+                        cu::contact_jacobian_transpose_matvec_jvp(
+                            b.model.device, b.batch, y.data, dy.data);
+                    });
+                    Owned<T> y_host = download_device(b, y.data, y.size, release);
+                    Owned<T> dy_host = download_device(b, dy.data, dy.size, release);
+                    return nb::make_tuple(rows_by_batch(y_host, b.nv(), b.robots()),
+                        rows_by_batch(dy_host, b.nv(), b.robots()));
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "(y, dy): Jc^T lambda and its tangent along the uploaded dq and contact force "
+                "tangents.");
+            m.def(
+                "contact_jacobian_transpose_matvec_vjp",
+                [=](B& b, const In2<T>& y_bar, bool release) {
+                    const std::size_t rows = contact_dimension(b);
+                    require(y_bar.size() == b.nv() * b.robots(), "y_bar must be (nv, batch)");
+                    DeviceScratch<T> y(b.nv() * b.robots()), bar(y_bar.data(), y_bar.size());
+                    launch(b, release, [&] {
+                        cu::contact_jacobian_transpose_matvec_vjp(
+                            b.model.device, b.batch, bar.data, y.data);
+                    });
+                    Owned<T> y_host = download_device(b, y.data, y.size, release);
+                    Owned<T> q_bar = download_device(
+                        b, b.batch.rnea_vjp_q_bar_device(), b.nv() * b.robots(), release);
+                    Owned<T> lambda_bar = download_device(
+                        b, b.batch.contact_force_bar_device(), rows * b.robots(), release);
+                    return nb::make_tuple(rows_by_batch(y_host, b.nv(), b.robots()),
+                        rows_by_batch(q_bar, b.nv(), b.robots()),
+                        rows_by_batch(lambda_bar, rows, b.robots()));
+                },
+                "batch"_a, "y_bar"_a, nb::kw_only(), "release_gil"_a = true,
+                "(y, q_bar, lambda_bar) for the cotangent y_bar (nv, batch) of Jc^T lambda.");
+            m.def(
+                "contact_acceleration",
+                [=](B& b, bool release) {
+                    const std::size_t rows = contact_dimension(b);
+                    DeviceScratch<T> r(rows * b.robots());
+                    launch(b, release,
+                        [&] { cu::contact_acceleration(b.model.device, b.batch, r.data); });
+                    Owned<T> d = download_device(b, r.data, r.size, release);
+                    return rows_by_batch(d, rows, b.robots());
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "Jc a + dJc v at the uploaded q, v, a, (force_dimension, batch).");
+            m.def(
+                "contact_acceleration_jvp",
+                [=](B& b, bool release) {
+                    const std::size_t rows = contact_dimension(b);
+                    DeviceScratch<T> r(rows * b.robots()), dr(rows * b.robots());
+                    launch(b, release, [&] {
+                        cu::contact_acceleration_jvp(b.model.device, b.batch, r.data, dr.data);
+                    });
+                    Owned<T> r_host = download_device(b, r.data, r.size, release);
+                    Owned<T> dr_host = download_device(b, dr.data, dr.size, release);
+                    return nb::make_tuple(rows_by_batch(r_host, rows, b.robots()),
+                        rows_by_batch(dr_host, rows, b.robots()));
+                },
+                "batch"_a, nb::kw_only(), "release_gil"_a = true,
+                "(r, dr) along the uploaded dq, dv, da.");
+            m.def(
+                "contact_acceleration_vjp",
+                [=](B& b, const In2<T>& r_bar, bool release) {
+                    const std::size_t rows = contact_dimension(b);
+                    require(r_bar.size() == rows * b.robots(),
+                        "r_bar must be (force_dimension, batch)");
+                    DeviceScratch<T> r(rows * b.robots()), bar(r_bar.data(), r_bar.size());
+                    launch(b, release, [&] {
+                        cu::contact_acceleration_vjp(b.model.device, b.batch, bar.data, r.data);
+                    });
+                    const std::size_t n = b.nv() * b.robots();
+                    Owned<T> r_host = download_device(b, r.data, r.size, release);
+                    Owned<T> q_bar
+                        = download_device(b, b.batch.rnea_vjp_q_bar_device(), n, release);
+                    Owned<T> v_bar
+                        = download_device(b, b.batch.rnea_vjp_v_bar_device(), n, release);
+                    Owned<T> a_bar
+                        = download_device(b, b.batch.rnea_vjp_a_bar_device(), n, release);
+                    return nb::make_tuple(rows_by_batch(r_host, rows, b.robots()),
+                        rows_by_batch(q_bar, b.nv(), b.robots()),
+                        rows_by_batch(v_bar, b.nv(), b.robots()),
+                        rows_by_batch(a_bar, b.nv(), b.robots()));
+                },
+                "batch"_a, "r_bar"_a, nb::kw_only(), "release_gil"_a = true,
+                "(r, q_bar, v_bar, a_bar) for the cotangent r_bar (force_dimension, batch).");
+
+            // torch: CUDA (batch, dims) tensors, transposed on the device.
+            const auto fresh = [](B& b, std::size_t dims, cudaStream_t) {
+                return new_cuda_tensor<T>(dims, b.robots(), b.model.device_id);
+            };
+            const auto to_batch
+                = [](B& b, nb::object& coordinate_major, std::size_t dims, cudaStream_t stream) {
+                      return cuda_batch_by_dims<T>(cuda_tensor_data<T>(coordinate_major), dims,
+                          b.robots(), b.model.device_id, stream);
+                  };
+            const auto from_batch = [](B& b, const CudaIn2<T>& tensor, std::size_t dims,
+                                        cudaStream_t stream) {
+                require(tensor.shape(0) == b.robots() && tensor.shape(1) == dims,
+                    "contact cotangents must have shape (batch, dims)");
+                nb::object scratch = new_cuda_tensor<T>(dims, b.robots(), b.model.device_id);
+                cu::batch_major_to_coordinate_major(cuda_tensor_data<T>(scratch), tensor.data(),
+                    static_cast<int>(dims), static_cast<int>(b.robots()), stream);
+                return scratch;
+            };
+            m.def(
+                "contact_jacobian_transpose_matvec_cuda",
+                [=](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    contact_dimension(b);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object y = fresh(b, b.nv(), cuda_stream);
+                    cu::contact_jacobian_transpose_matvec(
+                        b.model.device, b.batch, cuda_tensor_data<T>(y), cuda_stream);
+                    return to_batch(b, y, b.nv(), cuda_stream);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "Jc^T lambda, a CUDA (batch, nv) tensor.");
+            m.def(
+                "contact_jacobian_transpose_matvec_jvp_cuda",
+                [=](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    contact_dimension(b);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object y = fresh(b, b.nv(), cuda_stream),
+                               dy = fresh(b, b.nv(), cuda_stream);
+                    cu::contact_jacobian_transpose_matvec_jvp(b.model.device, b.batch,
+                        cuda_tensor_data<T>(y), cuda_tensor_data<T>(dy), cuda_stream);
+                    return nb::make_tuple(
+                        to_batch(b, y, b.nv(), cuda_stream), to_batch(b, dy, b.nv(), cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0, "(y, dy) as CUDA (batch, nv) tensors.");
+            m.def(
+                "contact_jacobian_transpose_matvec_vjp_cuda",
+                [=](B& b, const CudaIn2<T>& y_bar, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object bar = from_batch(b, y_bar, b.nv(), cuda_stream);
+                    nb::object y = fresh(b, b.nv(), cuda_stream);
+                    cu::contact_jacobian_transpose_matvec_vjp(b.model.device, b.batch,
+                        cuda_tensor_data<T>(bar), cuda_tensor_data<T>(y), cuda_stream);
+                    return nb::make_tuple(to_batch(b, y, b.nv(), cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.contact_force_bar_device(), rows, b.robots(),
+                            b.model.device_id, cuda_stream));
+                },
+                "batch"_a, "y_bar"_a, nb::kw_only(), "stream"_a = 0,
+                "(y, q_bar, lambda_bar) for a CUDA (batch, nv) cotangent y_bar.");
+            m.def(
+                "contact_acceleration_cuda",
+                [=](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object r = fresh(b, rows, cuda_stream);
+                    cu::contact_acceleration(
+                        b.model.device, b.batch, cuda_tensor_data<T>(r), cuda_stream);
+                    return to_batch(b, r, rows, cuda_stream);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "Jc a + dJc v, a CUDA (batch, force_dimension) tensor.");
+            m.def(
+                "contact_acceleration_jvp_cuda",
+                [=](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object r = fresh(b, rows, cuda_stream), dr = fresh(b, rows, cuda_stream);
+                    cu::contact_acceleration_jvp(b.model.device, b.batch, cuda_tensor_data<T>(r),
+                        cuda_tensor_data<T>(dr), cuda_stream);
+                    return nb::make_tuple(
+                        to_batch(b, r, rows, cuda_stream), to_batch(b, dr, rows, cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "(r, dr) as CUDA (batch, force_dimension) tensors.");
+            m.def(
+                "contact_acceleration_vjp_cuda",
+                [=](B& b, const CudaIn2<T>& r_bar, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object bar = from_batch(b, r_bar, rows, cuda_stream);
+                    nb::object r = fresh(b, rows, cuda_stream);
+                    cu::contact_acceleration_vjp(b.model.device, b.batch, cuda_tensor_data<T>(bar),
+                        cuda_tensor_data<T>(r), cuda_stream);
+                    const int device = b.model.device_id;
+                    return nb::make_tuple(to_batch(b, r, rows, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(), b.nv(), b.robots(),
+                            device, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_v_bar_device(), b.nv(), b.robots(),
+                            device, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_a_bar_device(), b.nv(), b.robots(),
+                            device, cuda_stream));
+                },
+                "batch"_a, "r_bar"_a, nb::kw_only(), "stream"_a = 0,
+                "(r, q_bar, v_bar, a_bar) for a CUDA (batch, force_dimension) cotangent r_bar.");
             m.def(
                 "frame_kinematics_cuda",
                 [](B& b, const std::vector<int>& frames, bool velocity, bool acceleration,

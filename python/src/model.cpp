@@ -439,6 +439,63 @@ namespace articulus_py
                 "has_jacobian_rates",
                 [](const PyWorkspace<T>& self) { return self.workspace.has_jacobian_rates(); },
                 "Whether the cache of joint-column time derivatives is valid.");
+
+        using ContactSetT = articulus::ContactSet<T>;
+        nb::class_<ContactSetT>(m, name("ContactSet").c_str(),
+            "Contacts at frames, the optional input of the dynamics (`contacts=` with "
+            "`contact_forces=`): point forces (3 values) and wrenches (6, torque first), each in "
+            "LOCAL, LOCAL_WORLD_ALIGNED or WORLD coordinates. The forces of a set are one array, "
+            "each contact's values in the set's order; they are those the environment applies, "
+            "so tau = M a + h - Jc^T lambda.")
+            .def(
+                "__init__",
+                [](ContactSetT* self, Handle& h, const nb::iterable& contacts) {
+                    std::vector<articulus::Contact> list;
+                    for (nb::handle item : contacts) {
+                        const nb::tuple entry = nb::cast<nb::tuple>(item);
+                        require(entry.size() == 2 || entry.size() == 3,
+                            "each contact is (frame, kind) or (frame, kind, reference)");
+                        articulus::Contact contact;
+                        contact.frame = nb::isinstance<nb::str>(entry[0])
+                            ? h.model.frame_index(nb::cast<std::string>(entry[0]))
+                            : nb::cast<int>(entry[0]);
+                        contact.kind = nb::cast<articulus::ContactKind>(entry[1]);
+                        if (entry.size() == 3) {
+                            contact.reference = nb::cast<articulus::ReferenceFrame>(entry[2]);
+                        }
+                        list.push_back(contact);
+                    }
+                    new (self) ContactSetT(h.model, std::move(list));
+                },
+                "model"_a, "contacts"_a,
+                "contacts: (frame, kind) or (frame, kind, reference) entries; frame is an index "
+                "or a name, reference defaults to LOCAL_WORLD_ALIGNED.")
+            .def("__len__", &ContactSetT::size)
+            .def_prop_ro("size", &ContactSetT::size, "The number of contacts.")
+            .def_prop_ro("force_dimension", &ContactSetT::force_dimension,
+                "The length of the force array: 3 per point contact, 6 per wrench contact.")
+            .def_prop_ro(
+                "contacts",
+                [](const ContactSetT& self) {
+                    nb::list result;
+                    for (const articulus::Contact& contact : self.contacts()) {
+                        result.append(
+                            nb::make_tuple(contact.frame, contact.kind, contact.reference));
+                    }
+                    return result;
+                },
+                "The (frame, kind, reference) of each contact.")
+            .def_prop_ro(
+                "offsets",
+                [](const ContactSetT& self) {
+                    const auto view = self.view();
+                    return std::vector<int>(view.offset, view.offset + view.count);
+                },
+                "Where each contact's values start in the force array.")
+            .def("__repr__", [](const ContactSetT& self) {
+                return "<articulus.ContactSet contacts=" + std::to_string(self.size())
+                    + " force_dimension=" + std::to_string(self.force_dimension()) + ">";
+            });
         return model_class;
     }
 

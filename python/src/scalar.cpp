@@ -8,6 +8,8 @@
 #include <articulus/algorithm/centroidal_derivatives.hpp>
 #include <articulus/algorithm/centroidal_jvp.hpp>
 #include <articulus/algorithm/centroidal_vjp.hpp>
+#include <articulus/algorithm/contacts_jvp.hpp>
+#include <articulus/algorithm/contacts_vjp.hpp>
 #include <articulus/algorithm/coriolis_jvp.hpp>
 #include <articulus/algorithm/coriolis_vjp.hpp>
 #include <articulus/algorithm/energy_jvp.hpp>
@@ -515,31 +517,45 @@ namespace articulus_py
             m.def(
                 "rnea",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
-                    const std::optional<In2<T>>& external_forces, W* workspace,
+                    const std::optional<In2<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces, W* workspace,
                     const nb::object& out) {
                     ExternalForces<T> external(h, external_forces);
                     auto tau = vector_output<T>(out, nv(h));
-                    articulus::rnea(h.model, pick_workspace(h, workspace), q.data(), v.data(),
-                        a.data(), external.data, tau.data);
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In1<T>> { }, 1);
+                    contact.call([&](const auto&... forces) {
+                        articulus::rnea(h.model, pick_workspace(h, workspace), q.data(), v.data(),
+                            a.data(), external.data, forces..., tau.data);
+                    });
                     return tau.object;
                 },
                 "model"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "external_forces"_a = none,
-                "workspace"_a = none, "out"_a = none,
+                "contacts"_a = none, "contact_forces"_a = none, "workspace"_a = none,
+                "out"_a = none,
                 "Inverse dynamics: the joint torques tau for the motion (q, v, a), with gravity "
                 "and optional body-local external wrenches (num_bodies, 6).");
             m.def(
                 "aba",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& tau,
-                    const std::optional<In2<T>>& external_forces, W* workspace,
+                    const std::optional<In2<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces, W* workspace,
                     const nb::object& out) {
                     ExternalForces<T> external(h, external_forces);
                     auto a = vector_output<T>(out, nv(h));
-                    articulus::aba(h.model, pick_workspace(h, workspace), q.data(), v.data(),
-                        tau.data(), external.data, a.data);
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In1<T>> { }, 1);
+                    contact.call([&](const auto&... forces) {
+                        articulus::aba(h.model, pick_workspace(h, workspace), q.data(), v.data(),
+                            tau.data(), external.data, forces..., a.data);
+                    });
                     return a.object;
                 },
                 "model"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "external_forces"_a = none,
-                "workspace"_a = none, "out"_a = none,
+                "contacts"_a = none, "contact_forces"_a = none, "workspace"_a = none,
+                "out"_a = none,
                 "Forward dynamics: the joint accelerations for the torques tau (articulated-body "
                 "algorithm). Raises if a joint-space inertia is not positive.");
             m.def(
@@ -564,35 +580,47 @@ namespace articulus_py
             m.def(
                 "rnea_derivatives",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
-                    const std::optional<In2<T>>& external_forces, W* workspace) {
+                    const std::optional<In2<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces, W* workspace) {
                     ExternalForces<T> external(h, external_forces);
                     auto dq = matrix_output<T>(nb::none(), nv(h), nv(h));
                     auto dv = matrix_output<T>(nb::none(), nv(h), nv(h));
-                    articulus::rnea_derivatives(h.model, pick_workspace(h, workspace),
-                        pick_derivatives(h, workspace), q.data(), v.data(), a.data(), external.data,
-                        dq.data, dv.data);
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In1<T>> { }, 1);
+                    contact.call([&](const auto&... forces) {
+                        articulus::rnea_derivatives(h.model, pick_workspace(h, workspace),
+                            pick_derivatives(h, workspace), q.data(), v.data(), a.data(),
+                            external.data, forces..., dq.data, dv.data);
+                    });
                     return nb::make_tuple(dq.object, dv.object);
                 },
                 "model"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "external_forces"_a = none,
-                "workspace"_a = none,
+                "contacts"_a = none, "contact_forces"_a = none, "workspace"_a = none,
                 "(dtau/dq, dtau/dv), each (nv, nv); dtau/da is the mass matrix. The derivative "
                 "with respect to q is with respect to the tangent (right-trivialized).");
             m.def(
                 "aba_derivatives",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& tau,
-                    const std::optional<In2<T>>& external_forces, W* workspace) {
+                    const std::optional<In2<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces, W* workspace) {
                     ExternalForces<T> external(h, external_forces);
                     auto dq = matrix_output<T>(nb::none(), nv(h), nv(h));
                     auto dv = matrix_output<T>(nb::none(), nv(h), nv(h));
                     auto dtau = matrix_output<T>(nb::none(), nv(h), nv(h));
                     auto a = vector_output<T>(nb::none(), nv(h));
-                    articulus::aba_derivatives(h.model, pick_workspace(h, workspace),
-                        pick_derivatives(h, workspace), q.data(), v.data(), tau.data(),
-                        external.data, dq.data, dv.data, dtau.data, a.data);
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In1<T>> { }, 1);
+                    contact.call([&](const auto&... forces) {
+                        articulus::aba_derivatives(h.model, pick_workspace(h, workspace),
+                            pick_derivatives(h, workspace), q.data(), v.data(), tau.data(),
+                            external.data, forces..., dq.data, dv.data, dtau.data, a.data);
+                    });
                     return nb::make_tuple(dq.object, dv.object, dtau.object, a.object);
                 },
                 "model"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "external_forces"_a = none,
-                "workspace"_a = none,
+                "contacts"_a = none, "contact_forces"_a = none, "workspace"_a = none,
                 "(da/dq, da/dv, da/dtau, a): the derivatives of the forward dynamics (da/dtau is "
                 "the inverse mass matrix) and the acceleration itself.");
 
@@ -602,19 +630,27 @@ namespace articulus_py
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a, const In1<T>& dq,
                     const In1<T>& dv, const In1<T>& da,
                     const std::optional<In2<T>>& external_forces,
-                    const std::optional<In2<T>>& external_force_tangents, W* workspace) {
+                    const std::optional<In2<T>>& external_force_tangents,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces,
+                    const std::optional<In1<T>>& contact_force_tangents, W* workspace) {
                     ExternalForces<T> external(h, external_forces);
                     ExternalForces<T> external_tangent(h, external_force_tangents);
                     auto tau = vector_output<T>(nb::none(), nv(h));
                     auto dtau = vector_output<T>(nb::none(), nv(h));
-                    articulus::rnea_jvp(h.model, pick_workspace(h, workspace),
-                        pick_jvp(h, workspace), q.data(), v.data(), a.data(), dq.data(), dv.data(),
-                        da.data(), external.data, external_tangent.data, tau.data, dtau.data);
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, contact_force_tangents, 1);
+                    contact.call([&](const auto&... forces) {
+                        articulus::rnea_jvp(h.model, pick_workspace(h, workspace),
+                            pick_jvp(h, workspace), q.data(), v.data(), a.data(), dq.data(),
+                            dv.data(), da.data(), external.data, external_tangent.data, forces...,
+                            tau.data, dtau.data);
+                    });
                     return nb::make_tuple(tau.object, dtau.object);
                 },
                 "model"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
-                "external_forces"_a = none, "external_force_tangents"_a = none,
-                "workspace"_a = none,
+                "external_forces"_a = none, "external_force_tangents"_a = none, "contacts"_a = none,
+                "contact_forces"_a = none, "contact_force_tangents"_a = none, "workspace"_a = none,
                 "Forward-mode (JVP) companion to rnea: (tau, dtau) for the tangent direction "
                 "(dq, dv, da).");
             m.def(
@@ -633,20 +669,27 @@ namespace articulus_py
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& tau, const In1<T>& dq,
                     const In1<T>& dv, const In1<T>& dtau,
                     const std::optional<In2<T>>& external_forces,
-                    const std::optional<In2<T>>& external_force_tangents, W* workspace) {
+                    const std::optional<In2<T>>& external_force_tangents,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces,
+                    const std::optional<In1<T>>& contact_force_tangents, W* workspace) {
                     ExternalForces<T> external(h, external_forces);
                     ExternalForces<T> external_tangent(h, external_force_tangents);
                     auto a = vector_output<T>(nb::none(), nv(h));
                     auto da = vector_output<T>(nb::none(), nv(h));
-                    articulus::aba_jvp(h.model, pick_workspace(h, workspace),
-                        pick_jvp(h, workspace), q.data(), v.data(), tau.data(), dq.data(),
-                        dv.data(), dtau.data(), external.data, external_tangent.data, a.data,
-                        da.data);
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, contact_force_tangents, 1);
+                    contact.call([&](const auto&... forces) {
+                        articulus::aba_jvp(h.model, pick_workspace(h, workspace),
+                            pick_jvp(h, workspace), q.data(), v.data(), tau.data(), dq.data(),
+                            dv.data(), dtau.data(), external.data, external_tangent.data, forces...,
+                            a.data, da.data);
+                    });
                     return nb::make_tuple(a.object, da.object);
                 },
                 "model"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, nb::kw_only(),
-                "external_forces"_a = none, "external_force_tangents"_a = none,
-                "workspace"_a = none,
+                "external_forces"_a = none, "external_force_tangents"_a = none, "contacts"_a = none,
+                "contact_forces"_a = none, "contact_force_tangents"_a = none, "workspace"_a = none,
                 "Forward-mode (JVP) companion to aba: (a, da) for the tangent direction "
                 "(dq, dv, dtau).");
             m.def(
@@ -784,45 +827,76 @@ namespace articulus_py
             m.def(
                 "nonlinear_effects",
                 [](Handle& h, const In1<T>& q, const In1<T>& v,
-                    const std::optional<In2<T>>& external_forces, W* workspace) {
+                    const std::optional<In2<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces, W* workspace) {
                     ExternalForces<T> external(h, external_forces);
                     Owned<T> y_out(nv(h));
-                    articulus::nonlinear_effects(h.model, pick_workspace(h, workspace), q.data(),
-                        v.data(), external.data, y_out.data());
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In1<T>> { }, 1);
+                    contact.call([&](const auto&... forces) {
+                        articulus::nonlinear_effects(h.model, pick_workspace(h, workspace),
+                            q.data(), v.data(), external.data, forces..., y_out.data());
+                    });
                     return make_vector(y_out, nv(h));
                 },
                 "model"_a, "q"_a, "v"_a, nb::kw_only(), "external_forces"_a = none,
-                "workspace"_a = none, "articulus::nonlinear_effects for every robot: RNEA at a=0.");
+                "contacts"_a = none, "contact_forces"_a = none, "workspace"_a = none,
+                "articulus::nonlinear_effects for every robot: RNEA at a=0.");
             m.def(
                 "nonlinear_effects_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
-                    const std::optional<In2<T>>& external_forces, W* workspace) {
+                    const std::optional<In2<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces,
+                    const std::optional<In1<T>>& contact_force_tangents, W* workspace) {
                     ExternalForces<T> external(h, external_forces);
                     Owned<T> y_out(nv(h));
                     Owned<T> dy_out(nv(h));
-                    articulus::nonlinear_effects_jvp(h.model, pick_workspace(h, workspace),
-                        pick_jvp(h, workspace), q.data(), v.data(), dq.data(), dv.data(),
-                        external.data, y_out.data(), dy_out.data());
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, contact_force_tangents, 1);
+                    contact.call([&](const auto&... forces) {
+                        articulus::nonlinear_effects_jvp(h.model, pick_workspace(h, workspace),
+                            pick_jvp(h, workspace), q.data(), v.data(), dq.data(), dv.data(),
+                            external.data, forces..., y_out.data(), dy_out.data());
+                    });
                     return nb::make_tuple(make_vector(y_out, nv(h)), make_vector(dy_out, nv(h)));
                 },
                 "model"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "external_forces"_a = none,
+                "contacts"_a = none, "contact_forces"_a = none, "contact_force_tangents"_a = none,
                 "workspace"_a = none, "h and its tangent along (delta q,delta v).");
             m.def(
                 "nonlinear_effects_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& y_bar,
-                    const std::optional<In2<T>>& external_forces, W* workspace) {
+                    const std::optional<In2<T>>& external_forces,
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces, W* workspace) {
                     ExternalForces<T> external(h, external_forces);
                     Owned<T> y_out(nv(h));
                     Owned<T> q_bar_out(nv(h));
                     Owned<T> v_bar_out(nv(h));
-                    articulus::nonlinear_effects_vjp(h.model, pick_workspace(h, workspace),
-                        pick_vjp(h, workspace), q.data(), v.data(), y_bar.data(), external.data,
-                        y_out.data(), q_bar_out.data(), v_bar_out.data());
-                    return nb::make_tuple(make_vector(y_out, nv(h)), make_vector(q_bar_out, nv(h)),
-                        make_vector(v_bar_out, nv(h)));
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In1<T>> { }, 1);
+                    std::optional<Owned<T>> lambda_bar;
+                    if (contact) {
+                        lambda_bar.emplace(contact.count);
+                        contact.forces.cotangents = lambda_bar->data();
+                    }
+                    contact.call([&](const auto&... forces) {
+                        articulus::nonlinear_effects_vjp(h.model, pick_workspace(h, workspace),
+                            pick_vjp(h, workspace), q.data(), v.data(), y_bar.data(), external.data,
+                            forces..., y_out.data(), q_bar_out.data(), v_bar_out.data());
+                    });
+                    return contact
+                        ? nb::make_tuple(make_vector(y_out, nv(h)), make_vector(q_bar_out, nv(h)),
+                              make_vector(v_bar_out, nv(h)),
+                              make_vector(*lambda_bar, contact.count))
+                        : nb::make_tuple(make_vector(y_out, nv(h)), make_vector(q_bar_out, nv(h)),
+                              make_vector(v_bar_out, nv(h)));
                 },
                 "model"_a, "q"_a, "v"_a, "y_bar"_a, nb::kw_only(), "external_forces"_a = none,
-                "workspace"_a = none, "h and the cotangents of bar y in (q,v).");
+                "contacts"_a = none, "contact_forces"_a = none, "workspace"_a = none,
+                "h and the cotangents of bar y in (q,v), and lambda_bar last with contacts=.");
             m.def(
                 "coriolis_matvec",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x, W* workspace) {
@@ -1377,40 +1451,171 @@ namespace articulus_py
                 "rnea_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
                     const In1<T>& tau_bar, const std::optional<In2<T>>& external_forces,
-                    W* workspace) {
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces, W* workspace) {
                     ExternalForces<T> external(h, external_forces);
                     auto tau = vector_output<T>(nb::none(), nv(h));
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
                     auto v_bar = vector_output<T>(nb::none(), nv(h));
                     auto a_bar = vector_output<T>(nb::none(), nv(h));
-                    articulus::rnea_vjp(h.model, pick_workspace(h, workspace),
-                        pick_vjp(h, workspace), q.data(), v.data(), a.data(), tau_bar.data(),
-                        external.data, tau.data, q_bar.data, v_bar.data, a_bar.data);
-                    return nb::make_tuple(tau.object, q_bar.object, v_bar.object, a_bar.object);
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In1<T>> { }, 1);
+                    std::optional<Owned<T>> lambda_bar;
+                    if (contact) {
+                        lambda_bar.emplace(contact.count);
+                        contact.forces.cotangents = lambda_bar->data();
+                    }
+                    contact.call([&](const auto&... forces) {
+                        articulus::rnea_vjp(h.model, pick_workspace(h, workspace),
+                            pick_vjp(h, workspace), q.data(), v.data(), a.data(), tau_bar.data(),
+                            external.data, forces..., tau.data, q_bar.data, v_bar.data, a_bar.data);
+                    });
+                    return contact
+                        ? nb::make_tuple(tau.object, q_bar.object, v_bar.object, a_bar.object,
+                              make_vector(*lambda_bar, contact.count))
+                        : nb::make_tuple(tau.object, q_bar.object, v_bar.object, a_bar.object);
                 },
                 "model"_a, "q"_a, "v"_a, "a"_a, "tau_bar"_a, nb::kw_only(),
-                "external_forces"_a = none, "workspace"_a = none,
+                "external_forces"_a = none, "contacts"_a = none, "contact_forces"_a = none,
+                "workspace"_a = none,
                 "Reverse-mode (VJP) companion to rnea: (tau, q_bar, v_bar, a_bar) for the "
-                "cotangent tau_bar.");
+                "cotangent tau_bar, and lambda_bar last with contacts=.");
             m.def(
                 "aba_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& tau,
                     const In1<T>& a_bar, const std::optional<In2<T>>& external_forces,
-                    W* workspace) {
+                    const articulus::ContactSet<T>* contacts,
+                    const std::optional<In1<T>>& contact_forces, W* workspace) {
                     ExternalForces<T> external(h, external_forces);
                     auto a = vector_output<T>(nb::none(), nv(h));
                     auto tau_bar = vector_output<T>(nb::none(), nv(h));
                     auto q_bar = vector_output<T>(nb::none(), nv(h));
                     auto v_bar = vector_output<T>(nb::none(), nv(h));
-                    articulus::aba_vjp(h.model, pick_workspace(h, workspace),
-                        pick_vjp(h, workspace), q.data(), v.data(), tau.data(), a_bar.data(),
-                        external.data, a.data, tau_bar.data, q_bar.data, v_bar.data);
-                    return nb::make_tuple(a.object, tau_bar.object, q_bar.object, v_bar.object);
+                    ContactArguments<T> contact(
+                        contacts, contact_forces, std::optional<In1<T>> { }, 1);
+                    std::optional<Owned<T>> lambda_bar;
+                    if (contact) {
+                        lambda_bar.emplace(contact.count);
+                        contact.forces.cotangents = lambda_bar->data();
+                    }
+                    contact.call([&](const auto&... forces) {
+                        articulus::aba_vjp(h.model, pick_workspace(h, workspace),
+                            pick_vjp(h, workspace), q.data(), v.data(), tau.data(), a_bar.data(),
+                            external.data, forces..., a.data, tau_bar.data, q_bar.data, v_bar.data);
+                    });
+                    return contact
+                        ? nb::make_tuple(a.object, tau_bar.object, q_bar.object, v_bar.object,
+                              make_vector(*lambda_bar, contact.count))
+                        : nb::make_tuple(a.object, tau_bar.object, q_bar.object, v_bar.object);
                 },
                 "model"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
-                "external_forces"_a = none, "workspace"_a = none,
+                "external_forces"_a = none, "contacts"_a = none, "contact_forces"_a = none,
+                "workspace"_a = none,
                 "Reverse-mode (VJP) companion to aba: (a, tau_bar, q_bar, v_bar) for the "
-                "cotangent a_bar.");
+                "cotangent a_bar, and lambda_bar last with contacts=.");
+            // ---- contacts ------------------------------------------------------------------
+            m.def(
+                "contact_jacobian",
+                [](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    W* workspace) {
+                    const std::size_t rows = static_cast<std::size_t>(contacts.force_dimension());
+                    Owned<T> Jc(rows * nv(h));
+                    articulus::contact_jacobian(
+                        h.model, pick_workspace(h, workspace), contacts, q.data(), Jc.data());
+                    return make_matrix(Jc, rows, nv(h), true);
+                },
+                "model"_a, "contacts"_a, "q"_a, nb::kw_only(), "workspace"_a = none,
+                "The stacked contact Jacobian, (force_dimension, nv): each contact's rows of its "
+                "frame Jacobian in its coordinates, the linear rows alone for a point contact.");
+            m.def(
+                "contact_jacobian_transpose_matvec",
+                [](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& contact_forces, W* workspace) {
+                    const ContactArguments<T> contact(&contacts,
+                        std::optional<In1<T>>(contact_forces), std::optional<In1<T>> { });
+                    Owned<T> y(nv(h));
+                    articulus::contact_jacobian_transpose_matvec(
+                        h.model, pick_workspace(h, workspace), contact.forces, q.data(), y.data());
+                    return make_vector(y, nv(h));
+                },
+                "model"_a, "contacts"_a, "q"_a, "contact_forces"_a, nb::kw_only(),
+                "workspace"_a = none, "Jc^T lambda, the generalized force of the contact forces.");
+            m.def(
+                "contact_jacobian_transpose_matvec_jvp",
+                [](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& dq, const In1<T>& contact_forces,
+                    const std::optional<In1<T>>& contact_force_tangents, W* workspace) {
+                    const ContactArguments<T> contact(
+                        &contacts, std::optional<In1<T>>(contact_forces), contact_force_tangents);
+                    Owned<T> y(nv(h)), dy(nv(h));
+                    articulus::contact_jacobian_transpose_matvec_jvp(h.model,
+                        pick_workspace(h, workspace), contact.forces, q.data(), dq.data(), y.data(),
+                        dy.data());
+                    return nb::make_tuple(make_vector(y, nv(h)), make_vector(dy, nv(h)));
+                },
+                "model"_a, "contacts"_a, "q"_a, "dq"_a, "contact_forces"_a, nb::kw_only(),
+                "contact_force_tangents"_a = none, "workspace"_a = none,
+                "(y, dy): Jc^T lambda and its tangent along dq and contact_force_tangents.");
+            m.def(
+                "contact_jacobian_transpose_matvec_vjp",
+                [](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& y_bar, const In1<T>& contact_forces, W* workspace) {
+                    ContactArguments<T> contact(&contacts, std::optional<In1<T>>(contact_forces),
+                        std::optional<In1<T>> { });
+                    Owned<T> y(nv(h)), q_bar(nv(h)), lambda_bar(contact.count);
+                    contact.forces.cotangents = lambda_bar.data();
+                    articulus::contact_jacobian_transpose_matvec_vjp(h.model,
+                        pick_workspace(h, workspace), contact.forces, q.data(), y_bar.data(),
+                        y.data(), q_bar.data());
+                    return nb::make_tuple(make_vector(y, nv(h)), make_vector(q_bar, nv(h)),
+                        make_vector(lambda_bar, contact.count));
+                },
+                "model"_a, "contacts"_a, "q"_a, "y_bar"_a, "contact_forces"_a, nb::kw_only(),
+                "workspace"_a = none,
+                "(y, q_bar, lambda_bar) for the cotangent y_bar of Jc^T lambda.");
+            m.def(
+                "contact_acceleration",
+                [](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& v, const In1<T>& a, W* workspace) {
+                    const std::size_t rows = static_cast<std::size_t>(contacts.force_dimension());
+                    Owned<T> r(rows);
+                    articulus::contact_acceleration(h.model, pick_workspace(h, workspace), contacts,
+                        q.data(), v.data(), a.data(), r.data());
+                    return make_vector(r, rows);
+                },
+                "model"_a, "contacts"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "workspace"_a = none,
+                "Jc a + dJc v, (force_dimension,): the gravity-free classical acceleration of each "
+                "point contact and the time derivative of each wrench contact's twist, in their "
+                "coordinates.");
+            m.def(
+                "contact_acceleration_jvp",
+                [](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& v, const In1<T>& a, const In1<T>& dq, const In1<T>& dv,
+                    const In1<T>& da, W* workspace) {
+                    const std::size_t rows = static_cast<std::size_t>(contacts.force_dimension());
+                    Owned<T> r(rows), dr(rows);
+                    articulus::contact_acceleration_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), contacts, q.data(), v.data(), a.data(), dq.data(),
+                        dv.data(), da.data(), r.data(), dr.data());
+                    return nb::make_tuple(make_vector(r, rows), make_vector(dr, rows));
+                },
+                "model"_a, "contacts"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
+                "workspace"_a = none,
+                "(r, dr): the contact accelerations and their tangent along (dq, dv, da).");
+            m.def(
+                "contact_acceleration_vjp",
+                [](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& v, const In1<T>& a, const In1<T>& r_bar, W* workspace) {
+                    const std::size_t rows = static_cast<std::size_t>(contacts.force_dimension());
+                    Owned<T> r(rows), q_bar(nv(h)), v_bar(nv(h)), a_bar(nv(h));
+                    articulus::contact_acceleration_vjp(h.model, pick_workspace(h, workspace),
+                        pick_vjp(h, workspace), contacts, q.data(), v.data(), a.data(),
+                        r_bar.data(), r.data(), q_bar.data(), v_bar.data(), a_bar.data());
+                    return nb::make_tuple(make_vector(r, rows), make_vector(q_bar, nv(h)),
+                        make_vector(v_bar, nv(h)), make_vector(a_bar, nv(h)));
+                },
+                "model"_a, "contacts"_a, "q"_a, "v"_a, "a"_a, "r_bar"_a, nb::kw_only(),
+                "workspace"_a = none, "(r, q_bar, v_bar, a_bar) for the cotangent r_bar.");
             m.def(
                 "mass_matvec_vjp",
                 [](Handle& h, const In1<T>& q, const In1<T>& x, const In1<T>& y_bar, W* workspace) {

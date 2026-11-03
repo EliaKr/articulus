@@ -503,6 +503,49 @@ namespace articulus_py
                 static_cast<std::int64_t>(robots), 1 }));
     }
 
+    // The contact arguments of a call: the set, its forces (zero when not given) and their
+    // tangents, as the algorithms take them. `count` is the number of values each force array
+    // holds (force_dimension, times the batch size for a batch). Without a set there are no
+    // contacts, and force arrays are refused.
+    template <class T> struct ContactArguments
+    {
+        const articulus::ContactSet<T>* set { };
+        std::vector<T> zeros;
+        articulus::ContactForces<T> forces { };
+        std::size_t count { };
+
+        template <class Array>
+        ContactArguments(const articulus::ContactSet<T>* contacts,
+            const std::optional<Array>& values, const std::optional<Array>& tangents,
+            std::size_t robots = 1) :
+            set(contacts)
+        {
+            require(set != nullptr || (!values && !tangents),
+                "contact_forces and contact_force_tangents need contacts=");
+            if (set == nullptr) {
+                return;
+            }
+            count = static_cast<std::size_t>(set->force_dimension()) * robots;
+            require(!values || values->size() == count,
+                "contact_forces must hold force_dimension values per robot");
+            require(!tangents || tangents->size() == count,
+                "contact_force_tangents must hold force_dimension values per robot");
+            if (!values) {
+                zeros.assign(count, T(0));
+            }
+            forces = { set, values ? values->data() : zeros.data(),
+                tangents ? tangents->data() : nullptr, nullptr };
+        }
+
+        explicit operator bool() const { return set != nullptr; }
+
+        // Calls `run()` without contacts, or `run(forces)` with them.
+        template <class Run> decltype(auto) call(Run&& run) const
+        {
+            return set != nullptr ? run(forces) : run();
+        }
+    };
+
     inline articulus::ReferenceFrame to_reference(const std::string& name)
     {
         if (name == "local") {

@@ -20,6 +20,12 @@ NB_MODULE(_core, m)
         .value("LOCAL_WORLD_ALIGNED", articulus::ReferenceFrame::LocalWorldAligned)
         .value("WORLD", articulus::ReferenceFrame::World);
 
+    nb::enum_<articulus::ContactKind>(m, "ContactKind",
+        "What a contact transmits: POINT (a 3D force at the frame origin) or WRENCH (a full "
+        "wrench, torque first).")
+        .value("POINT", articulus::ContactKind::Point)
+        .value("WRENCH", articulus::ContactKind::Wrench);
+
     // Whether the library was built with its optional runtime input validation
     // (ARTICULUS_ENABLE_RUNTIME_VALIDATION).
     m.attr("has_runtime_validation") = static_cast<bool>(ARTICULUS_ENABLE_RUNTIME_VALIDATION);
