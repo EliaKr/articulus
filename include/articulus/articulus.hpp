@@ -16,6 +16,7 @@
 #include <articulus/algorithm/center_of_mass.hpp>
 #include <articulus/algorithm/centroidal.hpp>
 #include <articulus/algorithm/configuration.hpp>
+#include <articulus/algorithm/contacts.hpp>
 #include <articulus/algorithm/coriolis.hpp>
 #include <articulus/algorithm/crba.hpp>
 #include <articulus/algorithm/energy.hpp>

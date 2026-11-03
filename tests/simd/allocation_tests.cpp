@@ -1,6 +1,12 @@
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/aba_jvp.hpp>
 #include <articulus/algorithm/simd/aba_vjp.hpp>
+#include <articulus/algorithm/simd/centroidal_derivatives.hpp>
+#include <articulus/algorithm/simd/centroidal_jvp.hpp>
+#include <articulus/algorithm/simd/centroidal_vjp.hpp>
+#include <articulus/algorithm/simd/coriolis_jvp.hpp>
+#include <articulus/algorithm/simd/coriolis_vjp.hpp>
+#include <articulus/algorithm/simd/energy_vjp.hpp>
 #include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/simd/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/simd/mass_matvec.hpp>

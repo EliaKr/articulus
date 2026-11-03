@@ -3,7 +3,7 @@
 // clang-format off
 /**
  * @file energy.hpp
- * @brief The generalized gravity @f$g(q)@f$ with its JVP and VJP, and the potential and kinetic energies with their gradients.
+ * @brief The generalized gravity @f$g(q)@f$, and the potential and kinetic energies with their gradients.
  *
  * @details
  * @f$g(q)@f$ is the torque that balances gravity, `rnea(q, 0, 0)` on a model without external forces, and the gradient
@@ -13,6 +13,8 @@
  * @f$T@f$ does not depend on the base's pose.
  *
  * @guide{implementation,Section "Gravity and energy"}
+ *
+ * The tangents are in `energy_jvp.hpp` and the cotangents in `energy_vjp.hpp`.
  */
 // clang-format on
 
@@ -43,58 +45,6 @@ namespace articulus
     void generalized_gravity(const Model<T>& model, Workspace<T>& workspace, const T* q, T* g)
     {
         generalized_gravity(model.view(), workspace, q, g);
-    }
-
-    // clang-format off
-    /**
-     * @brief @f$g(q)@f$ and its tangent along @f$\delta q@f$.
-     */
-    // clang-format on
-    template <class T>
-    void generalized_gravity_jvp(
-        const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* dq, T* g, T* dg)
-    {
-        detail::require_coordinate_arrays(model, dq, g, dg);
-        detail::DynamicsProductArguments<T> arguments;
-        arguments.dq = dq;
-        arguments.y = g;
-        arguments.dy = dg;
-        detail::run_dynamics_product<detail::DynamicsProduct::generalized_gravity_jvp>(
-            model, workspace, nullptr, nullptr, q, arguments);
-    }
-
-    /** @overload */
-    template <class T>
-    void generalized_gravity_jvp(
-        const Model<T>& model, Workspace<T>& workspace, const T* q, const T* dq, T* g, T* dg)
-    {
-        generalized_gravity_jvp(model.view(), workspace, q, dq, g, dg);
-    }
-
-    // clang-format off
-    /**
-     * @brief @f$g(q)@f$ and the gradient @f$\bar q@f$ of @f$\bar g\cdot g(q)@f$, in one pass.
-     */
-    // clang-format on
-    template <class T>
-    void generalized_gravity_vjp(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
-        const T* g_bar, T* g, T* q_bar)
-    {
-        detail::require_coordinate_arrays(model, g_bar, g, q_bar);
-        detail::DynamicsProductArguments<T> arguments;
-        arguments.y_bar = g_bar;
-        arguments.y = g;
-        arguments.q_bar = q_bar;
-        detail::run_dynamics_product<detail::DynamicsProduct::generalized_gravity_vjp>(
-            model, workspace, nullptr, nullptr, q, arguments);
-    }
-
-    /** @overload */
-    template <class T>
-    void generalized_gravity_vjp(
-        const Model<T>& model, Workspace<T>& workspace, const T* q, const T* g_bar, T* g, T* q_bar)
-    {
-        generalized_gravity_vjp(model.view(), workspace, q, g_bar, g, q_bar);
     }
 
     // clang-format off

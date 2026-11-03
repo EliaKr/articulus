@@ -3,7 +3,9 @@
 // products take x = da and x = dtau). Every row checks q_bar.
 
 #include <articulus/algorithm/cuda/center_of_mass.hpp>
+#include <articulus/algorithm/cuda/center_of_mass_vjp.hpp>
 #include <articulus/algorithm/cuda/frame_kinematics.hpp>
+#include <articulus/algorithm/cuda/frame_kinematics_vjp.hpp>
 
 #include "common.cuh"
 #include "families.cuh"

@@ -10,6 +10,7 @@
 // clang-format on
 
 #include <articulus/algorithm/aba.hpp>
+#include <articulus/algorithm/detail/contacts.hpp>
 #include <articulus/algorithm/detail/core/aba_derivatives.hpp>
 #include <articulus/algorithm/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
@@ -194,7 +195,8 @@ namespace articulus
         template <class T>
         void aba_derivatives_mimic(const ModelView<T>& model, Workspace<T>& workspace,
             DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau,
-            const SpatialForce<T>* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a_output)
+            const SpatialForce<T>* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a_output,
+            const ContactForces<T>* contacts = nullptr)
         {
             const int n = model.nv;
             auto& tree = workspace.mimic_tree;
@@ -202,12 +204,12 @@ namespace articulus
                 workspace.invalidate_body_state();
                 compute_dynamics_kinematics(model, q, workspace);
                 compute_velocities(model, workspace, v);
-                run_aba_mimic(model, workspace, v, tau, external_forces, a_output);
+                run_aba_mimic(model, workspace, v, tau, external_forces, a_output, contacts);
                 // Already known to be the mimic path here, so dispatch to it directly rather
                 // than through inverse_mass_matrix_entry's runtime model.nmimic check.
                 inverse_mass_matrix_impl<true>(model, workspace, q, ddq_dtau, true);
                 rnea_derivatives_mimic(model, workspace, derivatives, q, v, a_output,
-                    external_forces, tree.reduced_a.data(), tree.reduced_b.data(), true);
+                    external_forces, tree.reduced_a.data(), tree.reduced_b.data(), true, contacts);
             } catch (...) {
                 const T nan = std::numeric_limits<T>::quiet_NaN();
                 const std::size_t nv2 = static_cast<std::size_t>(n) * n;
@@ -268,12 +270,13 @@ namespace articulus
         template <class T>
         bool aba_derivatives_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
             DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau,
-            const SpatialForce<T>* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a_output)
+            const SpatialForce<T>* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a_output,
+            const ContactForces<T>* contacts = nullptr)
         {
             const int nv = model.nv;
             if (model.nmimic > 0) {
                 aba_derivatives_mimic(model, workspace, derivatives, q, v, tau, external_forces,
-                    ddq_dq, ddq_dv, ddq_dtau, a_output);
+                    ddq_dq, ddq_dv, ddq_dtau, a_output, contacts);
                 return true;
             }
             workspace.invalidate_body_state();
@@ -317,6 +320,8 @@ namespace articulus
             T* dtau_dv = derivatives.dtau_dv_scratch.data();
             context.dtau_dq_output = dtau_dq;
             context.dtau_dv_output = dtau_dv;
+            AttachedContacts<T> attached;
+            attach_contacts(context, workspace, contacts, attached);
 
             try {
                 if (!algorithm_core::aba_derivatives(
@@ -477,6 +482,41 @@ namespace articulus
     {
         aba_derivatives(model, workspace, derivatives, q, v, tau,
             static_cast<const SpatialForce<T>*>(nullptr), ddq_dq, ddq_dv, ddq_dtau, a);
+    }
+
+    // clang-format off
+    /**
+     * @overload
+     * @brief With contacts: the forces given in world coordinates turn with their bodies, which adds to
+     * @f$\partial a/\partial q@f$; @f$\partial a/\partial\lambda=M^{-1}J_c^{\mathsf T}@f$ is not formed (see
+     * `contact_jacobian`).
+     */
+    // clang-format on
+    template <class T>
+    void aba_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
+        DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau,
+        const SpatialForce<T>* external_forces, const ContactForces<T>& contacts, T* ddq_dq,
+        T* ddq_dv, T* ddq_dtau, T* a = nullptr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_derivative_workspace(model, derivatives);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::validate_contacts(model, contacts);
+#endif
+        detail::aba_derivatives_unchecked(model, workspace, derivatives, q, v, tau, external_forces,
+            ddq_dq, ddq_dv, ddq_dtau, a != nullptr ? a : derivatives.discard_a.data(), &contacts);
+    }
+
+    /** @overload */
+    template <class T>
+    void aba_derivatives(const Model<T>& model, Workspace<T>& workspace,
+        DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* tau,
+        const SpatialForce<T>* external_forces, const ContactForces<T>& contacts, T* ddq_dq,
+        T* ddq_dv, T* ddq_dtau, T* a = nullptr)
+    {
+        aba_derivatives(model.view(), workspace, derivatives, q, v, tau, external_forces, contacts,
+            ddq_dq, ddq_dv, ddq_dtau, a);
     }
 
 } // namespace articulus

@@ -21,9 +21,11 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
 #include <articulus/algorithm/center_of_mass.hpp>
+#include <articulus/algorithm/center_of_mass_vjp.hpp>
 #include <articulus/algorithm/configuration.hpp>
 #include <articulus/algorithm/crba.hpp>
 #include <articulus/algorithm/frame_kinematics.hpp>
+#include <articulus/algorithm/frame_kinematics_vjp.hpp>
 #include <articulus/algorithm/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/mass_matvec.hpp>
@@ -33,8 +35,10 @@
 #include <articulus/algorithm/simd/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/aba_vjp.hpp>
 #include <articulus/algorithm/simd/center_of_mass.hpp>
+#include <articulus/algorithm/simd/center_of_mass_vjp.hpp>
 #include <articulus/algorithm/simd/configuration.hpp>
 #include <articulus/algorithm/simd/frame_kinematics.hpp>
+#include <articulus/algorithm/simd/frame_kinematics_vjp.hpp>
 #include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/simd/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/simd/mass_matvec.hpp>

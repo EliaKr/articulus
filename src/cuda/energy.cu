@@ -1,4 +1,6 @@
 #include <articulus/algorithm/cuda/energy.hpp>
+#include <articulus/algorithm/cuda/energy_jvp.hpp>
+#include <articulus/algorithm/cuda/energy_vjp.hpp>
 
 #include "detail/dynamics_products.hpp"
 

@@ -1,3 +1,7 @@
+#include <articulus/algorithm/center_of_mass_jvp.hpp>
+#include <articulus/algorithm/center_of_mass_vjp.hpp>
+#include <articulus/algorithm/simd/center_of_mass_jvp.hpp>
+#include <articulus/algorithm/simd/center_of_mass_vjp.hpp>
 #include <articulus/articulus.hpp>
 #include <articulus/simd.hpp>
 

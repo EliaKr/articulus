@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/contacts.hpp>
 #include <articulus/algorithm/detail/core/dynamics_products.hpp>
 #include <articulus/algorithm/detail/dynamics_context.hpp>
 #include <articulus/algorithm/jvp_workspace.hpp>
@@ -68,7 +69,8 @@ namespace articulus::detail
         typename not_deduced<JvpWorkspace<T>>::type* jvp,
         typename not_deduced<VjpWorkspace<T>>::type* vjp, const T* q,
         const DynamicsProductArguments<T>& arguments,
-        typename not_deduced<const SpatialForce<T>>::type* external_forces = nullptr)
+        typename not_deduced<const SpatialForce<T>>::type* external_forces = nullptr,
+        typename not_deduced<const ContactForces<T>>::type* contacts = nullptr)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         validate_workspace(model, workspace);
@@ -92,6 +94,8 @@ namespace articulus::detail
         const auto run = [&](auto mimic) {
             auto context = dynamics_product_context<decltype(mimic)::value>(
                 model, workspace, jvp, vjp, external_forces);
+            AttachedContacts<T> attached;
+            attach_contacts(context, workspace, contacts, attached);
             algorithm_core::run_dynamics_product<Product>(context, arguments, root_acceleration);
         };
         if (model.nmimic > 0) {

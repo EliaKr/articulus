@@ -29,6 +29,7 @@
  */
 // clang-format on
 
+#include <articulus/algorithm/detail/contacts.hpp>
 #include <articulus/algorithm/detail/core/aba_jvp.hpp>
 #include <articulus/algorithm/detail/core/aba_jvp_mimic.hpp>
 #include <articulus/algorithm/jvp_workspace.hpp>
@@ -47,7 +48,8 @@ namespace articulus
         void aba_jvp_mimic_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
             JvpWorkspace<T>& jvp, const T* q, const T* v, const T* tau, const T* dq, const T* dv,
             const T* dtau, const SpatialForce<T>* external_forces,
-            const SpatialForce<T>* external_force_tangents, T* a, T* da)
+            const SpatialForce<T>* external_force_tangents, T* a, T* da,
+            const ContactForces<T>* contacts = nullptr)
         {
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
@@ -71,6 +73,8 @@ namespace articulus
             context.mimic_tmp_data = scratch.tmp.data();
             context.mimic_sq_offset_data = scratch.sq_offset.data();
 
+            AttachedContacts<T> attached;
+            attach_contacts(context, workspace, contacts, attached);
             try {
                 algorithm_core::initialize_aba(context);
                 algorithm_core::initialize_mimic_clusters(context);
@@ -105,11 +109,12 @@ namespace articulus
         void aba_jvp_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
             JvpWorkspace<T>& jvp, const T* q, const T* v, const T* tau, const T* dq, const T* dv,
             const T* dtau, const SpatialForce<T>* external_forces,
-            const SpatialForce<T>* external_force_tangents, T* a, T* da)
+            const SpatialForce<T>* external_force_tangents, T* a, T* da,
+            const ContactForces<T>* contacts = nullptr)
         {
             if (model.nmimic > 0) {
                 aba_jvp_mimic_unchecked(model, workspace, jvp, q, v, tau, dq, dv, dtau,
-                    external_forces, external_force_tangents, a, da);
+                    external_forces, external_force_tangents, a, da, contacts);
                 return;
             }
 
@@ -124,6 +129,8 @@ namespace articulus
                 workspace.articulated_D_factor.data(),
                 workspace.articulated_D_inverse_scalar.data(), workspace.articulated_u.data() };
 
+            AttachedContacts<T> attached;
+            attach_contacts(context, workspace, contacts, attached);
             try {
                 algorithm_core::forward_velocities(context);
                 algorithm_core::initialize_aba(context);
@@ -287,6 +294,42 @@ namespace articulus
         aba_jvp(model, workspace, jvp, q, v, tau, dq, dv, dtau,
             static_cast<const SpatialForce<T>*>(nullptr),
             static_cast<const SpatialForce<T>*>(nullptr), a, da);
+    }
+
+    // clang-format off
+    /**
+     * @overload
+     * @brief With contacts: `contacts.tangents` is the tangent of their forces (null for none), and the forces given
+     * in world coordinates turn with their bodies along @f$\delta q@f$.
+     */
+    // clang-format on
+    template <class T>
+    void aba_jvp(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
+        const T* q, const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
+        const SpatialForce<T>* external_forces, const SpatialForce<T>* external_force_tangents,
+        const ContactForces<T>& contacts, T* a, T* da)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a output");
+        detail::require_buffer(da, static_cast<std::size_t>(model.nv), "da output");
+        detail::validate_contacts(model, contacts);
+#endif
+        detail::aba_jvp_unchecked(model, workspace, jvp, q, v, tau, dq, dv, dtau, external_forces,
+            external_force_tangents, a, da, &contacts);
+    }
+
+    /** @overload */
+    template <class T>
+    void aba_jvp(const Model<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp, const T* q,
+        const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
+        const SpatialForce<T>* external_forces, const SpatialForce<T>* external_force_tangents,
+        const ContactForces<T>& contacts, T* a, T* da)
+    {
+        aba_jvp(model.view(), workspace, jvp, q, v, tau, dq, dv, dtau, external_forces,
+            external_force_tangents, contacts, a, da);
     }
 
 } // namespace articulus

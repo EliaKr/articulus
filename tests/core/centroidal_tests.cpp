@@ -1,3 +1,6 @@
+#include <articulus/algorithm/centroidal_derivatives.hpp>
+#include <articulus/algorithm/centroidal_jvp.hpp>
+#include <articulus/algorithm/centroidal_vjp.hpp>
 #include <articulus/articulus.hpp>
 
 #include <algorithm>

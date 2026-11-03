@@ -3,6 +3,8 @@
 #include "../support/pinocchio_random_chain.hpp"
 
 #include "../support/go2_fixture.hpp"
+#include <articulus/algorithm/centroidal_derivatives.hpp>
+#include <articulus/algorithm/energy_jvp.hpp>
 #include <articulus/articulus.hpp>
 
 #include <pinocchio/algorithm/centroidal-derivatives.hpp>

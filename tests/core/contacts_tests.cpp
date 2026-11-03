@@ -1,0 +1,412 @@
+#include <articulus/algorithm/aba_derivatives.hpp>
+#include <articulus/algorithm/aba_jvp.hpp>
+#include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/contacts_jvp.hpp>
+#include <articulus/algorithm/contacts_vjp.hpp>
+#include <articulus/algorithm/nonlinear_effects_jvp.hpp>
+#include <articulus/algorithm/nonlinear_effects_vjp.hpp>
+#include <articulus/algorithm/rnea_derivatives.hpp>
+#include <articulus/algorithm/rnea_jvp.hpp>
+#include <articulus/algorithm/rnea_vjp.hpp>
+#include <articulus/articulus.hpp>
+
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "../support/assertions.hpp"
+#include "../support/dynamics_product_checks.hpp"
+#include "../support/models.hpp"
+#include "../support/simd_mimic_model.hpp"
+#include "../support/test_runner.hpp"
+
+namespace articulus_test::scalar_contacts
+{
+
+    using articulus::ContactForces;
+    using articulus::ContactKind;
+    using articulus::ContactSet;
+    using articulus::Model;
+    using articulus::ReferenceFrame;
+    using articulus::Workspace;
+    using namespace dynamics_products;
+
+    namespace
+    {
+
+        constexpr double tight = 1e-10;
+        const articulus::SpatialForce<double>* const none = nullptr;
+
+        struct Fixture
+        {
+            const Model<double>& model;
+            const ContactSet<double>& set;
+            std::size_t n;
+            std::size_t m;
+            Vector q, v, a, tau, lambda, dq, dv, da, dtau, dlambda, bar, rbar;
+
+            Fixture(const Model<double>& model_, const ContactSet<double>& set_) :
+                model(model_),
+                set(set_),
+                n(static_cast<std::size_t>(model_.nv())),
+                m(static_cast<std::size_t>(set_.force_dimension())),
+                q(random_configuration(model_, 21)),
+                v(random_vector(n, 22)),
+                a(random_vector(n, 23)),
+                tau(random_vector(n, 24)),
+                lambda(random_vector(m, 25)),
+                dq(random_vector(n, 26)),
+                dv(random_vector(n, 27)),
+                da(random_vector(n, 28)),
+                dtau(random_vector(n, 29)),
+                dlambda(random_vector(m, 30)),
+                bar(random_vector(n, 31)),
+                rbar(random_vector(m, 32))
+            { }
+
+            ContactForces<double> forces(const Vector& values) const
+            {
+                return { &set, values.data() };
+            }
+        };
+
+        Vector rnea_with(const Fixture& f, Workspace<double>& ws, const Vector& q, const Vector& v,
+            const Vector& a, const Vector& lambda)
+        {
+            Vector tau(f.n);
+            articulus::rnea(
+                f.model, ws, q.data(), v.data(), a.data(), none, f.forces(lambda), tau.data());
+            return tau;
+        }
+
+        Vector aba_with(const Fixture& f, Workspace<double>& ws, const Vector& q, const Vector& v,
+            const Vector& tau, const Vector& lambda)
+        {
+            Vector a(f.n);
+            articulus::aba(
+                f.model, ws, q.data(), v.data(), tau.data(), none, f.forces(lambda), a.data());
+            return a;
+        }
+
+        Vector times(const Vector& matrix, const Vector& x, std::size_t rows)
+        {
+            const std::size_t columns = x.size();
+            Vector y(rows, 0.0);
+            for (std::size_t row = 0; row < rows; ++row) {
+                for (std::size_t column = 0; column < columns; ++column) {
+                    y[row] += matrix[row * columns + column] * x[column];
+                }
+            }
+            return y;
+        }
+
+        // y = Jc^T lambda from the column-major Jc.
+        Vector transpose_times(const Vector& Jc, const Vector& lambda, std::size_t n)
+        {
+            const std::size_t m = lambda.size();
+            Vector y(n, 0.0);
+            for (std::size_t column = 0; column < n; ++column) {
+                for (std::size_t row = 0; row < m; ++row) {
+                    y[column] += Jc[column * m + row] * lambda[row];
+                }
+            }
+            return y;
+        }
+
+    } // namespace
+
+    // The contacts against the paths that already exist: Jc from the frame Jacobians, the body
+    // wrenches, rnea minus Jc^T lambda, and ABA as its inverse.
+    void test_primal(const Fixture& f)
+    {
+        Workspace<double> ws(f.model);
+        Vector Jc(f.m * f.n);
+        articulus::contact_jacobian(f.model, ws, f.set, f.q.data(), Jc.data());
+        const Vector Jt = transpose_times(Jc, f.lambda, f.n);
+        Vector plain(f.n);
+        articulus::rnea(f.model, ws, f.q.data(), f.v.data(), f.a.data(), plain.data());
+        const Vector tau = rnea_with(f, ws, f.q, f.v, f.a, f.lambda);
+        for (std::size_t k = 0; k < f.n; ++k) {
+            expect_near(tau[k], plain[k] - Jt[k], tight, "rnea = rnea - Jc^T lambda");
+        }
+        Vector y(f.n);
+        articulus::contact_jacobian_transpose_matvec(
+            f.model, ws, f.forces(f.lambda), f.q.data(), y.data());
+        expect_vectors_near(y, Jt, tight, "the Jc^T lambda product");
+
+        Vector h(f.n), zero(f.n, 0.0);
+        articulus::nonlinear_effects(
+            f.model, ws, f.q.data(), f.v.data(), none, f.forces(f.lambda), h.data());
+        expect_vectors_near(h, rnea_with(f, ws, f.q, f.v, zero, f.lambda), tight,
+            "nonlinear effects are rnea at a = 0");
+        const Vector a = aba_with(f, ws, f.q, f.v, f.tau, f.lambda);
+        expect_vectors_near(
+            rnea_with(f, ws, f.q, f.v, a, f.lambda), f.tau, tight, "rnea inverts aba");
+
+        // Jc v is each contact's velocity, and the residual its time derivative along the motion
+        // for wrenches and world-axes points.
+        Vector r(f.m);
+        articulus::contact_acceleration(
+            f.model, ws, f.set, f.q.data(), f.v.data(), f.a.data(), r.data());
+        const auto velocity = [&](const Vector& at, const std::vector<Vector>& in) {
+            Vector J(f.m * f.n), out(f.m, 0.0);
+            articulus::contact_jacobian(f.model, ws, f.set, at.data(), J.data());
+            for (std::size_t column = 0; column < f.n; ++column) {
+                for (std::size_t row = 0; row < f.m; ++row) {
+                    out[row] += J[column * f.m + row] * in[0][column];
+                }
+            }
+            return out;
+        };
+        Vector expected(f.m);
+        {
+            const double step = 1e-6;
+            Vector plus_q(f.q.size()), minus_q(f.q.size()), move(f.n), plus_v(f.n), minus_v(f.n);
+            for (std::size_t k = 0; k < f.n; ++k) {
+                move[k] = step * f.v[k];
+                plus_v[k] = f.v[k] + step * f.a[k];
+                minus_v[k] = f.v[k] - step * f.a[k];
+            }
+            articulus::integrate(f.model, f.q.data(), move.data(), 1.0, plus_q.data());
+            for (auto& value : move) {
+                value = -value;
+            }
+            articulus::integrate(f.model, f.q.data(), move.data(), 1.0, minus_q.data());
+            const Vector plus = velocity(plus_q, { plus_v });
+            const Vector minus = velocity(minus_q, { minus_v });
+            for (std::size_t k = 0; k < f.m; ++k) {
+                expected[k] = (plus[k] - minus[k]) / (2 * step);
+            }
+        }
+        const auto view = f.set.view();
+        for (int contact = 0; contact < view.count; ++contact) {
+            if (view.is_point(contact) && view.coordinates(contact) == ReferenceFrame::Local) {
+                continue;
+            }
+            for (int entry = 0; entry < view.dimension(contact); ++entry) {
+                const std::size_t index = static_cast<std::size_t>(view.offset[contact] + entry);
+                expect_near(r[index], expected[index], 2e-6, "the residual is d/dt (Jc v)");
+            }
+        }
+    }
+
+    // Every tangent against central differences on the manifold, every cotangent as the
+    // adjoint of its tangent, and the dense derivatives against the tangents.
+    void test_derivatives(const Fixture& f)
+    {
+        Workspace<double> ws(f.model);
+        articulus::JvpWorkspace<double> jvp(f.model);
+        articulus::VjpWorkspace<double> vjp(f.model);
+        articulus::DerivativeWorkspace<double> derivatives(f.model);
+        const ContactForces<double> with_tangents { &f.set, f.lambda.data(), f.dlambda.data() };
+        Vector y(f.n), dy(f.n), q_bar(f.n), v_bar(f.n), a_bar(f.n), lambda_bar(f.m);
+        const ContactForces<double> with_cotangents { &f.set, f.lambda.data(), nullptr,
+            lambda_bar.data() };
+
+        articulus::rnea_jvp(f.model, ws, jvp, f.q.data(), f.v.data(), f.a.data(), f.dq.data(),
+            f.dv.data(), f.da.data(), none, none, with_tangents, y.data(), dy.data());
+        expect_tangent_matches_differences(
+            f.model,
+            [&](const Vector& at, const std::vector<Vector>& in) {
+                return rnea_with(f, ws, at, in[0], in[1], in[2]);
+            },
+            f.q, f.dq, { f.v, f.a, f.lambda }, { f.dv, f.da, f.dlambda }, dy, "rnea JVP");
+        articulus::rnea_vjp(f.model, ws, vjp, f.q.data(), f.v.data(), f.a.data(), f.bar.data(),
+            none, with_cotangents, y.data(), q_bar.data(), v_bar.data(), a_bar.data());
+        expect_near(
+            dot(q_bar, f.dq) + dot(v_bar, f.dv) + dot(a_bar, f.da) + dot(lambda_bar, f.dlambda),
+            dot(f.bar, dy), tight, "rnea VJP is the adjoint");
+
+        // The dense derivatives, with the lambda part from a tangent along dlambda alone.
+        Vector Dq(f.n * f.n), Dv(f.n * f.n), M(f.n * f.n), zero(f.n, 0.0), dy_lambda(f.n);
+        articulus::rnea_derivatives(f.model, ws, derivatives, f.q.data(), f.v.data(), f.a.data(),
+            none, f.forces(f.lambda), Dq.data(), Dv.data());
+        articulus::crba(f.model, ws, f.q.data(), M.data());
+        articulus::rnea_jvp(f.model, ws, jvp, f.q.data(), f.v.data(), f.a.data(), zero.data(),
+            zero.data(), zero.data(), none, none, with_tangents, y.data(), dy_lambda.data());
+        {
+            const Vector parts_q = times(Dq, f.dq, f.n), parts_v = times(Dv, f.dv, f.n),
+                         parts_a = times(M, f.da, f.n);
+            for (std::size_t k = 0; k < f.n; ++k) {
+                expect_near(parts_q[k] + parts_v[k] + parts_a[k] + dy_lambda[k], dy[k], 1e-9,
+                    "rnea_derivatives against the JVP");
+            }
+        }
+
+        Vector a(f.n), da(f.n), tau_bar(f.n);
+        articulus::aba_jvp(f.model, ws, jvp, f.q.data(), f.v.data(), f.tau.data(), f.dq.data(),
+            f.dv.data(), f.dtau.data(), none, none, with_tangents, a.data(), da.data());
+        expect_tangent_matches_differences(
+            f.model,
+            [&](const Vector& at, const std::vector<Vector>& in) {
+                return aba_with(f, ws, at, in[0], in[1], in[2]);
+            },
+            f.q, f.dq, { f.v, f.tau, f.lambda }, { f.dv, f.dtau, f.dlambda }, da, "aba JVP");
+        articulus::aba_vjp(f.model, ws, vjp, f.q.data(), f.v.data(), f.tau.data(), f.bar.data(),
+            none, with_cotangents, a.data(), tau_bar.data(), q_bar.data(), v_bar.data());
+        expect_near(
+            dot(q_bar, f.dq) + dot(v_bar, f.dv) + dot(tau_bar, f.dtau) + dot(lambda_bar, f.dlambda),
+            dot(f.bar, da), tight, "aba VJP is the adjoint");
+        Vector Aq(f.n * f.n), Av(f.n * f.n), Atau(f.n * f.n), da_lambda(f.n);
+        articulus::aba_derivatives(f.model, ws, derivatives, f.q.data(), f.v.data(), f.tau.data(),
+            none, f.forces(f.lambda), Aq.data(), Av.data(), Atau.data());
+        articulus::aba_jvp(f.model, ws, jvp, f.q.data(), f.v.data(), f.tau.data(), zero.data(),
+            zero.data(), zero.data(), none, none, with_tangents, a.data(), da_lambda.data());
+        {
+            const Vector parts_q = times(Aq, f.dq, f.n), parts_v = times(Av, f.dv, f.n),
+                         parts_t = times(Atau, f.dtau, f.n);
+            for (std::size_t k = 0; k < f.n; ++k) {
+                expect_near(parts_q[k] + parts_v[k] + parts_t[k] + da_lambda[k], da[k], 1e-9,
+                    "aba_derivatives against the JVP");
+            }
+        }
+
+        Vector h(f.n), dh(f.n), dtau_h(f.n);
+        articulus::nonlinear_effects_jvp(f.model, ws, jvp, f.q.data(), f.v.data(), f.dq.data(),
+            f.dv.data(), none, with_tangents, h.data(), dh.data());
+        articulus::rnea_jvp(f.model, ws, jvp, f.q.data(), f.v.data(), zero.data(), f.dq.data(),
+            f.dv.data(), zero.data(), none, none, with_tangents, y.data(), dtau_h.data());
+        expect_vectors_near(dh, dtau_h, tight, "nonlinear effects JVP");
+
+        // J^T lambda.
+        Vector jt(f.n), djt(f.n);
+        articulus::contact_jacobian_transpose_matvec_jvp(
+            f.model, ws, with_tangents, f.q.data(), f.dq.data(), jt.data(), djt.data());
+        expect_tangent_matches_differences(
+            f.model,
+            [&](const Vector& at, const std::vector<Vector>& in) {
+                Vector out(f.n);
+                articulus::contact_jacobian_transpose_matvec(
+                    f.model, ws, f.forces(in[0]), at.data(), out.data());
+                return out;
+            },
+            f.q, f.dq, { f.lambda }, { f.dlambda }, djt, "Jc^T lambda JVP");
+        articulus::contact_jacobian_transpose_matvec_vjp(
+            f.model, ws, with_cotangents, f.q.data(), f.bar.data(), jt.data(), q_bar.data());
+        expect_near(dot(q_bar, f.dq) + dot(lambda_bar, f.dlambda), dot(f.bar, djt), tight,
+            "Jc^T lambda VJP is the adjoint");
+
+        // The residual.
+        Vector r(f.m), dr(f.m);
+        articulus::contact_acceleration_jvp(f.model, ws, jvp, f.set, f.q.data(), f.v.data(),
+            f.a.data(), f.dq.data(), f.dv.data(), f.da.data(), r.data(), dr.data());
+        expect_tangent_matches_differences(
+            f.model,
+            [&](const Vector& at, const std::vector<Vector>& in) {
+                Vector out(f.m);
+                articulus::contact_acceleration(
+                    f.model, ws, f.set, at.data(), in[0].data(), in[1].data(), out.data());
+                return out;
+            },
+            f.q, f.dq, { f.v, f.a }, { f.dv, f.da }, dr, "residual JVP");
+        articulus::contact_acceleration_vjp(f.model, ws, vjp, f.set, f.q.data(), f.v.data(),
+            f.a.data(), f.rbar.data(), r.data(), q_bar.data(), v_bar.data(), a_bar.data());
+        expect_near(dot(q_bar, f.dq) + dot(v_bar, f.dv) + dot(a_bar, f.da), dot(f.rbar, dr), tight,
+            "residual VJP is the adjoint");
+    }
+
+    void test_all(const Model<double>& model, const std::vector<articulus::Contact>& contacts)
+    {
+        const ContactSet<double> set(model, contacts);
+        const Fixture fixture(model, set);
+        test_primal(fixture);
+        test_derivatives(fixture);
+    }
+
+    Model<double> chain()
+    {
+        Model<double> model = models::hinge_ball_free_chain_with_frames<double>();
+        model.add_frame("hinge_tip", 1,
+            articulus::SE3<double> {
+                articulus::SO3<double>::exp({ 0.3, 0.0, 0.2 }), { 0.1, 0.2, 0.0 } });
+        return model;
+    }
+
+    Model<double> mimic(bool floating)
+    {
+        Model<double> model = simd_mimic::make_model<double>(floating);
+        model.add_frame("mimic_tip", model.num_bodies() - 2,
+            articulus::SE3<double> {
+                articulus::SO3<double>::exp({ 0.1, -0.2, 0.3 }), { 0.05, 0.1, -0.1 } });
+        model.add_frame("last_tip", model.num_bodies() - 1,
+            articulus::SE3<double> { articulus::SO3<double>::identity(), { 0.0, 0.2, 0.1 } });
+        return model;
+    }
+
+    void test_chain(ReferenceFrame reference)
+    {
+        const Model<double> model = chain();
+        const int tool = model.frame_index("tool"), tip = model.frame_index("hinge_tip");
+        test_all(model,
+            { { tool, ContactKind::Wrench, reference }, { tip, ContactKind::Point, reference },
+                { tool, ContactKind::Point, reference } });
+    }
+
+    void test_mimic(bool floating)
+    {
+        const Model<double> model = mimic(floating);
+        const int mt = model.frame_index("mimic_tip"), lt = model.frame_index("last_tip");
+        test_all(model,
+            { { mt, ContactKind::Wrench, ReferenceFrame::World },
+                { lt, ContactKind::Point, ReferenceFrame::Local },
+                { mt, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
+    }
+
+    // Armature, damping and friction do not interact with the contacts; a contact on the welded
+    // root has a zero Jacobian.
+    void test_joint_dynamics_and_root()
+    {
+        Model<double> plain = chain();
+        const std::size_t n = static_cast<std::size_t>(plain.nv());
+        const Vector armature(n, 0.3), damping(n, 0.7), friction(n, 0.2), scale(n, 0.1);
+        const Model<double> model
+            = plain.with_armature(armature).with_damping(damping).with_friction(friction, scale);
+        const int tool = model.frame_index("tool"), base = model.frame_index("base_sensor");
+        test_all(model,
+            { { tool, ContactKind::Wrench, ReferenceFrame::LocalWorldAligned },
+                { base, ContactKind::Wrench, ReferenceFrame::World } });
+    }
+
+    void test_validation()
+    {
+        const Model<double> model = chain();
+        const Model<double> other = models::branching_tree<double>();
+        bool threw = false;
+        try {
+            const ContactSet<double> set(
+                model, { { model.num_frames(), ContactKind::Point, ReferenceFrame::Local } });
+        } catch (const std::out_of_range&) {
+            threw = true;
+        }
+        expect(threw, "a frame the model does not have is rejected");
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        const ContactSet<double> set(model, { { 0, ContactKind::Point, ReferenceFrame::Local } });
+        Workspace<double> ws(other);
+        const Vector q = random_configuration(other, 1), v(static_cast<std::size_t>(other.nv())),
+                     lambda(3, 0.0);
+        Vector tau(static_cast<std::size_t>(other.nv()));
+        threw = false;
+        try {
+            articulus::rnea(other, ws, q.data(), v.data(), v.data(), none,
+                ContactForces<double> { &set, lambda.data() }, tau.data());
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        expect(threw, "a set of another model is rejected");
+#endif
+    }
+
+    TestCases cases()
+    {
+        return {
+            { "chain_local", [] { test_chain(ReferenceFrame::Local); } },
+            { "chain_local_world_aligned", [] { test_chain(ReferenceFrame::LocalWorldAligned); } },
+            { "chain_world", [] { test_chain(ReferenceFrame::World); } },
+            { "mimic", [] { test_mimic(false); } },
+            { "mimic_floating", [] { test_mimic(true); } },
+            { "joint_dynamics_and_root", [] { test_joint_dynamics_and_root(); } },
+            { "validation", [] { test_validation(); } },
+        };
+    }
+
+} // namespace articulus_test::scalar_contacts

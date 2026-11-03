@@ -1,3 +1,21 @@
+#include <articulus/algorithm/centroidal_derivatives.hpp>
+#include <articulus/algorithm/centroidal_jvp.hpp>
+#include <articulus/algorithm/centroidal_vjp.hpp>
+#include <articulus/algorithm/coriolis_jvp.hpp>
+#include <articulus/algorithm/coriolis_vjp.hpp>
+#include <articulus/algorithm/energy_jvp.hpp>
+#include <articulus/algorithm/energy_vjp.hpp>
+#include <articulus/algorithm/nonlinear_effects_jvp.hpp>
+#include <articulus/algorithm/nonlinear_effects_vjp.hpp>
+#include <articulus/algorithm/simd/centroidal_derivatives.hpp>
+#include <articulus/algorithm/simd/centroidal_jvp.hpp>
+#include <articulus/algorithm/simd/centroidal_vjp.hpp>
+#include <articulus/algorithm/simd/coriolis_jvp.hpp>
+#include <articulus/algorithm/simd/coriolis_vjp.hpp>
+#include <articulus/algorithm/simd/energy_jvp.hpp>
+#include <articulus/algorithm/simd/energy_vjp.hpp>
+#include <articulus/algorithm/simd/nonlinear_effects_jvp.hpp>
+#include <articulus/algorithm/simd/nonlinear_effects_vjp.hpp>
 #include <articulus/articulus.hpp>
 #include <articulus/simd.hpp>
 

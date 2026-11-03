@@ -684,6 +684,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/core/center_of_mass_tests.cpp
             tests/core/coriolis_tests.cpp
             tests/core/energy_tests.cpp
+            tests/core/contacts_tests.cpp
             tests/core/centroidal_tests.cpp
             tests/core/rnea_tests.cpp
             tests/core/aba_tests.cpp
@@ -859,6 +860,7 @@ if(ARTICULUS_BUILD_TESTS)
                     tests/pinocchio/configuration_tests.cpp
                     tests/pinocchio/kinematics_tests.cpp
                     tests/pinocchio/center_of_mass_tests.cpp
+                    tests/pinocchio/contacts_tests.cpp
                     tests/pinocchio/coriolis_centroidal_tests.cpp
                     tests/pinocchio/dynamics_tests.cpp)
                 set(_articulus_pinocchio_test_defs

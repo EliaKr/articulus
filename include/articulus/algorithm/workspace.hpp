@@ -87,6 +87,13 @@ namespace articulus
         // inverse_mass_matrix() pass 3 works in the world frame: world->body
         // transform per body (see minv_pass3).
         std::vector<SpatialTransform<T>> minv_world_transform;
+        // Contacts (model/contacts.hpp), per body: the wrench of its contacts, its tangent, and a
+        // motion (the body's tangent twist, or the cotangent of its wrench).
+        std::vector<SpatialForce<T>> contact_wrench;
+        std::vector<SpatialForce<T>> contact_tangent;
+        std::vector<SpatialMotion<T>> contact_motion;
+        // contact_jacobian(): one frame Jacobian, 6 x nv.
+        std::vector<T> contact_columns;
         // Per velocity coordinate: the joint motion subspace column expressed
         // in the world frame (crba_world()).
         std::vector<SpatialMotion<T>> world_subspace;
@@ -213,6 +220,11 @@ namespace articulus
             com_subtree_moment.resize(static_cast<std::size_t>(njoints));
             com_subtree_moment_rate.resize(static_cast<std::size_t>(njoints));
             minv_world_transform.resize(static_cast<std::size_t>(njoints));
+            contact_wrench.resize(static_cast<std::size_t>(njoints));
+            contact_tangent.resize(static_cast<std::size_t>(njoints));
+            contact_motion.resize(static_cast<std::size_t>(njoints));
+            contact_columns.resize(
+                static_cast<std::size_t>(6) * static_cast<std::size_t>(model.nv()));
             world_subspace.resize(static_cast<std::size_t>(nv));
             minv_world_u.resize(static_cast<std::size_t>(nv));
             minv_world_udinv.resize(static_cast<std::size_t>(nv));

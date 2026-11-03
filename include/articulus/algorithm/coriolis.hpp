@@ -15,6 +15,8 @@
  * VJPs in @f$(q,v,x)@f$ are one tree pass each, with no second-order tensor.
  *
  * @guide{implementation,Section "Coriolis matrix and nonlinear effects"}
+ *
+ * The tangents are in `coriolis_jvp.hpp` and the cotangents in `coriolis_vjp.hpp`.
  */
 // clang-format on
 
@@ -115,80 +117,6 @@ namespace articulus
 
     // clang-format off
     /**
-     * @brief @f$C(q,v)@f$ and its tangent @f$dC=\partial_qC[dq]+C(q,dv)@f$, both dense and row-major.
-     *
-     * @param C Output, @f$n_v\times n_v@f$, or null.
-     * @param dC Output, @f$n_v\times n_v@f$.
-     * @complexity One forward and one backward pass, @f$O(N_bd^2)@f$ for tree depth @f$d@f$, as
-     * `coriolis_matrix`.
-     * @see coriolis_matvec_jvp
-     */
-    // clang-format on
-    template <class T>
-    void coriolis_matrix_jvp(const ModelView<T>& model, Workspace<T>& workspace,
-        DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* dq, const T* dv, T* C,
-        T* dC)
-    {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        detail::validate_workspace(model, workspace);
-        detail::validate_derivative_workspace(model, derivatives);
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-        detail::require_buffer(
-            dC, static_cast<std::size_t>(model.nv) * model.nv, "Coriolis matrix tangent output");
-#endif
-        detail::require_coordinate_arrays(model, v, dq, dv);
-        detail::dense_jvp_run<T>(
-            model, workspace, derivatives, q, v, dq, dv, C, dC, nullptr, nullptr);
-    }
-
-    /** @overload */
-    template <class T>
-    void coriolis_matrix_jvp(const Model<T>& model, Workspace<T>& workspace,
-        DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* dq, const T* dv, T* C,
-        T* dC)
-    {
-        coriolis_matrix_jvp(model.view(), workspace, derivatives, q, v, dq, dv, C, dC);
-    }
-
-    // clang-format off
-    /**
-     * @brief The gradients of @f$\bar C\cdot C(q,v)@f$, for a dense row-major cotangent
-     * @f$\bar C@f$: @f$\bar q@f$ and @f$\bar v@f$, overwritten.
-     *
-     * @param v_bar Output, or null.
-     * @complexity One forward and one backward pass of `coriolis_matrix`, and one more of each
-     * over 6-vectors.
-     * @see coriolis_matvec_vjp
-     */
-    // clang-format on
-    template <class T>
-    void coriolis_matrix_vjp(const ModelView<T>& model, Workspace<T>& workspace,
-        DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* C_bar, T* q_bar,
-        T* v_bar)
-    {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        detail::validate_workspace(model, workspace);
-        detail::validate_derivative_workspace(model, derivatives);
-        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
-        detail::require_buffer(
-            C_bar, static_cast<std::size_t>(model.nv) * model.nv, "Coriolis matrix cotangent");
-#endif
-        detail::require_coordinate_arrays(model, v, q_bar);
-        detail::dense_vjp_run<T>(
-            model, workspace, derivatives, q, v, C_bar, nullptr, nullptr, q_bar, v_bar);
-    }
-
-    /** @overload */
-    template <class T>
-    void coriolis_matrix_vjp(const Model<T>& model, Workspace<T>& workspace,
-        DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* C_bar, T* q_bar,
-        T* v_bar)
-    {
-        coriolis_matrix_vjp(model.view(), workspace, derivatives, q, v, C_bar, q_bar, v_bar);
-    }
-
-    // clang-format off
-    /**
      * @brief @f$y=C(q,v)x@f$ without forming @f$C@f$.
      */
     // clang-format on
@@ -237,133 +165,6 @@ namespace articulus
         const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* x, T* y)
     {
         coriolis_transpose_matvec(model.view(), workspace, q, v, x, y);
-    }
-
-    // clang-format off
-    /**
-     * @brief @f$y=Cx@f$ and its tangent along @f$(\delta q,\delta v,\delta x)@f$.
-     */
-    // clang-format on
-    template <class T>
-    void coriolis_matvec_jvp(const ModelView<T>& model, Workspace<T>& workspace,
-        JvpWorkspace<T>& jvp, const T* q, const T* v, const T* x, const T* dq, const T* dv,
-        const T* dx, T* y, T* dy)
-    {
-        detail::require_coordinate_arrays(model, v, x, dq, dv, dx, y, dy);
-        detail::DynamicsProductArguments<T> arguments;
-        arguments.v = v;
-        arguments.x = x;
-        arguments.dq = dq;
-        arguments.dv = dv;
-        arguments.dx = dx;
-        arguments.y = y;
-        arguments.dy = dy;
-        detail::run_dynamics_product<detail::DynamicsProduct::coriolis_matvec_jvp>(
-            model, workspace, &jvp, nullptr, q, arguments);
-    }
-
-    /** @overload */
-    template <class T>
-    void coriolis_matvec_jvp(const Model<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
-        const T* q, const T* v, const T* x, const T* dq, const T* dv, const T* dx, T* y, T* dy)
-    {
-        coriolis_matvec_jvp(model.view(), workspace, jvp, q, v, x, dq, dv, dx, y, dy);
-    }
-
-    // clang-format off
-    /**
-     * @brief @f$y=C^{\mathsf T}x@f$ and its tangent along @f$(\delta q,\delta v,\delta x)@f$.
-     */
-    // clang-format on
-    template <class T>
-    void coriolis_transpose_matvec_jvp(const ModelView<T>& model, Workspace<T>& workspace,
-        JvpWorkspace<T>& jvp, const T* q, const T* v, const T* x, const T* dq, const T* dv,
-        const T* dx, T* y, T* dy)
-    {
-        detail::require_coordinate_arrays(model, v, x, dq, dv, dx, y, dy);
-        detail::DynamicsProductArguments<T> arguments;
-        arguments.v = v;
-        arguments.x = x;
-        arguments.dq = dq;
-        arguments.dv = dv;
-        arguments.dx = dx;
-        arguments.y = y;
-        arguments.dy = dy;
-        detail::run_dynamics_product<detail::DynamicsProduct::coriolis_transpose_matvec_jvp>(
-            model, workspace, &jvp, nullptr, q, arguments);
-    }
-
-    /** @overload */
-    template <class T>
-    void coriolis_transpose_matvec_jvp(const Model<T>& model, Workspace<T>& workspace,
-        JvpWorkspace<T>& jvp, const T* q, const T* v, const T* x, const T* dq, const T* dv,
-        const T* dx, T* y, T* dy)
-    {
-        coriolis_transpose_matvec_jvp(model.view(), workspace, jvp, q, v, x, dq, dv, dx, y, dy);
-    }
-
-    // clang-format off
-    /**
-     * @brief @f$y=Cx@f$ and the cotangents of @f$\bar y@f$ in @f$(q,v,x)@f$; @f$\bar x=C^{\mathsf T}\bar y@f$.
-     */
-    // clang-format on
-    template <class T>
-    void coriolis_matvec_vjp(const ModelView<T>& model, Workspace<T>& workspace,
-        VjpWorkspace<T>& vjp, const T* q, const T* v, const T* x, const T* y_bar, T* y, T* q_bar,
-        T* v_bar, T* x_bar)
-    {
-        detail::require_coordinate_arrays(model, v, x, y_bar, y, q_bar, v_bar, x_bar);
-        detail::DynamicsProductArguments<T> arguments;
-        arguments.v = v;
-        arguments.x = x;
-        arguments.y_bar = y_bar;
-        arguments.y = y;
-        arguments.q_bar = q_bar;
-        arguments.v_bar = v_bar;
-        arguments.x_bar = x_bar;
-        detail::run_dynamics_product<detail::DynamicsProduct::coriolis_matvec_vjp>(
-            model, workspace, nullptr, &vjp, q, arguments);
-    }
-
-    /** @overload */
-    template <class T>
-    void coriolis_matvec_vjp(const Model<T>& model, Workspace<T>& workspace, VjpWorkspace<T>& vjp,
-        const T* q, const T* v, const T* x, const T* y_bar, T* y, T* q_bar, T* v_bar, T* x_bar)
-    {
-        coriolis_matvec_vjp(model.view(), workspace, vjp, q, v, x, y_bar, y, q_bar, v_bar, x_bar);
-    }
-
-    // clang-format off
-    /**
-     * @brief @f$y=C^{\mathsf T}x@f$ and the cotangents of @f$\bar y@f$: since @f$\bar y\cdot C^{\mathsf T}x=x\cdot C\bar y@f$ this is `coriolis_matvec_vjp` with the two swapped, and @f$\bar x=C\bar y@f$.
-     */
-    // clang-format on
-    template <class T>
-    void coriolis_transpose_matvec_vjp(const ModelView<T>& model, Workspace<T>& workspace,
-        VjpWorkspace<T>& vjp, const T* q, const T* v, const T* x, const T* y_bar, T* y, T* q_bar,
-        T* v_bar, T* x_bar)
-    {
-        detail::require_coordinate_arrays(model, v, x, y_bar, y, q_bar, v_bar, x_bar);
-        detail::DynamicsProductArguments<T> arguments;
-        arguments.v = v;
-        arguments.x = y_bar;
-        arguments.y_bar = x;
-        arguments.y = x_bar;
-        arguments.q_bar = q_bar;
-        arguments.v_bar = v_bar;
-        arguments.x_bar = y;
-        detail::run_dynamics_product<detail::DynamicsProduct::coriolis_matvec_vjp>(
-            model, workspace, nullptr, &vjp, q, arguments);
-    }
-
-    /** @overload */
-    template <class T>
-    void coriolis_transpose_matvec_vjp(const Model<T>& model, Workspace<T>& workspace,
-        VjpWorkspace<T>& vjp, const T* q, const T* v, const T* x, const T* y_bar, T* y, T* q_bar,
-        T* v_bar, T* x_bar)
-    {
-        coriolis_transpose_matvec_vjp(
-            model.view(), workspace, vjp, q, v, x, y_bar, y, q_bar, v_bar, x_bar);
     }
 
 } // namespace articulus

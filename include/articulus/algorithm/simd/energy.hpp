@@ -8,6 +8,8 @@
  * Same quantities and conventions as the scalar `algorithm/energy.hpp`, one robot per lane. Coordinate arrays are
  * `array[coordinate * batch + robot]` and energies `energy[robot]`; in `simd::robot_major`,
  * `array[robot * nv + coordinate]`. Per-robot parameters (gravity, inertia, armature) are honored.
+ *
+ * The tangents are in `energy_jvp.hpp` and the cotangents in `energy_vjp.hpp`.
  */
 // clang-format on
 
@@ -48,32 +50,6 @@ namespace articulus::simd
         detail::energy_product<detail::DynamicsProduct::generalized_gravity,
             ArrayLayout::coordinate_major, T, Width>(
             model, workspace, q, nullptr, nullptr, nullptr, g, nullptr, nullptr, nullptr, nullptr);
-    }
-
-    // clang-format off
-    /** @brief Per robot, in the batch layouts: `articulus::generalized_gravity_jvp`. */
-    // clang-format on
-    template <class T, int Width>
-    void generalized_gravity_jvp(
-        const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* dq, T* g, T* dg)
-    {
-        detail::require_coordinate_arrays(model, workspace, dq, g, dg);
-        detail::energy_product<detail::DynamicsProduct::generalized_gravity_jvp,
-            ArrayLayout::coordinate_major, T, Width>(
-            model, workspace, q, nullptr, dq, nullptr, g, dg, nullptr, nullptr, nullptr);
-    }
-
-    // clang-format off
-    /** @brief Per robot, in the batch layouts: `articulus::generalized_gravity_vjp`. */
-    // clang-format on
-    template <class T, int Width>
-    void generalized_gravity_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* g_bar, T* g, T* q_bar)
-    {
-        detail::require_coordinate_arrays(model, workspace, g_bar, g, q_bar);
-        detail::energy_product<detail::DynamicsProduct::generalized_gravity_vjp,
-            ArrayLayout::coordinate_major, T, Width>(
-            model, workspace, q, nullptr, nullptr, g_bar, g, nullptr, nullptr, q_bar, nullptr);
     }
 
     // clang-format off
@@ -118,26 +94,6 @@ namespace articulus::simd
             detail::energy_product<detail::DynamicsProduct::generalized_gravity,
                 ArrayLayout::robot_major, T, Width>(model, workspace, q, nullptr, nullptr, nullptr,
                 g, nullptr, nullptr, nullptr, nullptr);
-        }
-
-        template <class T, int Width>
-        void generalized_gravity_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
-            const T* q, const T* dq, T* g, T* dg)
-        {
-            detail::require_coordinate_arrays(model, workspace, dq, g, dg);
-            detail::energy_product<detail::DynamicsProduct::generalized_gravity_jvp,
-                ArrayLayout::robot_major, T, Width>(
-                model, workspace, q, nullptr, dq, nullptr, g, dg, nullptr, nullptr, nullptr);
-        }
-
-        template <class T, int Width>
-        void generalized_gravity_vjp(const Model<T>& model, Workspace<T, Width>& workspace,
-            const T* q, const T* g_bar, T* g, T* q_bar)
-        {
-            detail::require_coordinate_arrays(model, workspace, g_bar, g, q_bar);
-            detail::energy_product<detail::DynamicsProduct::generalized_gravity_vjp,
-                ArrayLayout::robot_major, T, Width>(
-                model, workspace, q, nullptr, nullptr, g_bar, g, nullptr, nullptr, q_bar, nullptr);
         }
 
         template <class T, int Width>

@@ -1,3 +1,5 @@
+#include <articulus/algorithm/center_of_mass_jvp.hpp>
+#include <articulus/algorithm/center_of_mass_vjp.hpp>
 #include <articulus/articulus.hpp>
 
 #include <cmath>

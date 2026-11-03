@@ -1,3 +1,5 @@
+#include <articulus/algorithm/energy_jvp.hpp>
+#include <articulus/algorithm/energy_vjp.hpp>
 #include <articulus/articulus.hpp>
 
 #include <string>

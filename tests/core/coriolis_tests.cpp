@@ -1,4 +1,8 @@
+#include <articulus/algorithm/coriolis_jvp.hpp>
+#include <articulus/algorithm/coriolis_vjp.hpp>
 #include <articulus/algorithm/detail/core/dense_derivatives.hpp>
+#include <articulus/algorithm/nonlinear_effects_jvp.hpp>
+#include <articulus/algorithm/nonlinear_effects_vjp.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/articulus.hpp>

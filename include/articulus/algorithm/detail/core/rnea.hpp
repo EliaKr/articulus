@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/core/contacts.hpp>
 #include <articulus/algorithm/detail/core/joint_dynamics.hpp>
 #include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/mimic.hpp>
@@ -9,6 +10,7 @@ namespace articulus::detail::algorithm_core
 
     template <class Context> ARTICULUS_HD void initialize_rnea_forces(Context& context)
     {
+        contact_wrenches_hook(context);
         for (int body = 0; body < context.body_count(); ++body) {
             const auto& velocity = context.velocity(body);
             const auto momentum = context.inertia(body).momentum(velocity);

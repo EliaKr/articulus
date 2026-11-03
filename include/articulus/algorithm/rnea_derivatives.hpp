@@ -14,6 +14,7 @@
 // clang-format on
 
 #include <articulus/algorithm/derivative_workspace.hpp>
+#include <articulus/algorithm/detail/contacts.hpp>
 #include <articulus/algorithm/detail/core/rnea_derivatives.hpp>
 #include <articulus/algorithm/detail/mimic_tree.hpp>
 #include <articulus/algorithm/kinematics.hpp>
@@ -37,7 +38,7 @@ namespace articulus
         void rnea_derivatives_run(const ModelView<T>& model, Workspace<T>& workspace,
             DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
             const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv, int public_nv,
-            bool kinematics_ready = false)
+            bool kinematics_ready = false, const ContactForces<T>* contacts = nullptr)
         {
             if (!kinematics_ready) {
                 workspace.invalidate_body_state();
@@ -79,6 +80,8 @@ namespace articulus
             std::fill(dtau_dv, dtau_dv + nv2, T(0));
             context.dtau_dq_output = dtau_dq;
             context.dtau_dv_output = dtau_dv;
+            AttachedContacts<T> attached;
+            attach_contacts(context, workspace, contacts, attached);
             algorithm_core::rnea_derivatives(
                 context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
         }
@@ -86,10 +89,11 @@ namespace articulus
         template <class T>
         void rnea_derivatives_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
             DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
-            const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv)
+            const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv,
+            const ContactForces<T>* contacts = nullptr)
         {
-            rnea_derivatives_run<false>(
-                model, workspace, derivatives, q, v, a, external_forces, dtau_dq, dtau_dv, 0);
+            rnea_derivatives_run<false>(model, workspace, derivatives, q, v, a, external_forces,
+                dtau_dq, dtau_dv, 0, false, contacts);
         }
 
         // RNEA derivatives of a model with mimic joints:
@@ -98,7 +102,7 @@ namespace articulus
         void rnea_derivatives_mimic(const ModelView<T>& model, Workspace<T>& workspace,
             DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
             const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv,
-            bool kinematics_ready = false)
+            bool kinematics_ready = false, const ContactForces<T>* contacts = nullptr)
         {
             auto& tree = workspace.mimic_tree;
             mimic_expand_positions(model, q, tree.q.data());
@@ -106,7 +110,7 @@ namespace articulus
             mimic_expand_rates(model, a, tree.a.data());
             rnea_derivatives_run<true>(tree_view(model), workspace, derivatives, tree.q.data(),
                 tree.v.data(), tree.a.data(), external_forces, dtau_dq, dtau_dv, model.nv,
-                kinematics_ready);
+                kinematics_ready, contacts);
             if (model.damping != nullptr || model.friction != nullptr) {
                 for (int i = 0; i < model.nv; ++i) {
                     dtau_dv[i * model.nv + i] += model.joint_passive_slope(i, 0, v[i]);
@@ -117,14 +121,15 @@ namespace articulus
         template <class T>
         void rnea_derivatives_entry(const ModelView<T>& model, Workspace<T>& workspace,
             DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
-            const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv)
+            const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv,
+            const ContactForces<T>* contacts = nullptr)
         {
             if (model.nmimic > 0) {
-                rnea_derivatives_mimic(
-                    model, workspace, derivatives, q, v, a, external_forces, dtau_dq, dtau_dv);
+                rnea_derivatives_mimic(model, workspace, derivatives, q, v, a, external_forces,
+                    dtau_dq, dtau_dv, false, contacts);
             } else {
-                rnea_derivatives_unchecked(
-                    model, workspace, derivatives, q, v, a, external_forces, dtau_dq, dtau_dv);
+                rnea_derivatives_unchecked(model, workspace, derivatives, q, v, a, external_forces,
+                    dtau_dq, dtau_dv, contacts);
             }
         }
 
@@ -280,6 +285,41 @@ namespace articulus
     {
         rnea_derivatives(model, workspace, derivatives, q, v, a,
             static_cast<const SpatialForce<T>*>(nullptr), dtau_dq, dtau_dv);
+    }
+
+    // clang-format off
+    /**
+     * @overload
+     * @brief With contacts: the forces given in world coordinates turn with their bodies, which adds to
+     * @f$\partial\tau/\partial q@f$; @f$\partial\tau/\partial\lambda=-J_c^{\mathsf T}@f$ is not formed (see
+     * `contact_jacobian`).
+     */
+    // clang-format on
+    template <class T>
+    void rnea_derivatives(const ModelView<T>& model, Workspace<T>& workspace,
+        DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
+        const SpatialForce<T>* external_forces, const ContactForces<T>& contacts, T* dtau_dq,
+        T* dtau_dv)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_derivative_workspace(model, derivatives);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::validate_contacts(model, contacts);
+#endif
+        detail::rnea_derivatives_entry(
+            model, workspace, derivatives, q, v, a, external_forces, dtau_dq, dtau_dv, &contacts);
+    }
+
+    /** @overload */
+    template <class T>
+    void rnea_derivatives(const Model<T>& model, Workspace<T>& workspace,
+        DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
+        const SpatialForce<T>* external_forces, const ContactForces<T>& contacts, T* dtau_dq,
+        T* dtau_dv)
+    {
+        rnea_derivatives(model.view(), workspace, derivatives, q, v, a, external_forces, contacts,
+            dtau_dq, dtau_dv);
     }
 
 } // namespace articulus

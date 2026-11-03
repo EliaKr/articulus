@@ -4,6 +4,7 @@
 #include <articulus/algorithm/detail/joint_space.hpp>
 #include <articulus/algorithm/detail/mimic.hpp>
 #include <articulus/algorithm/workspace.hpp>
+#include <articulus/model/contacts.hpp>
 
 #include <limits>
 #include <stdexcept>
@@ -123,6 +124,15 @@ namespace articulus::detail
         SpatialMotion<T>* tangent_acceleration_data { nullptr };
         SpatialForce<T>* tangent_force_data { nullptr };
         const SpatialForce<T>* external_force_tangents { nullptr };
+        // Contacts (core/contacts.hpp): the set, its forces, their tangents and cotangents, and
+        // the per-body scratch. With a set, the external wrenches include its contacts'.
+        const ContactSetView<T>* contact_set { nullptr };
+        const T* contact_forces { nullptr };
+        const T* contact_force_tangents { nullptr };
+        T* contact_force_cotangents { nullptr };
+        SpatialForce<T>* contact_wrench_data { nullptr };
+        SpatialForce<T>* contact_tangent_data { nullptr };
+        SpatialMotion<T>* contact_motion_data { nullptr };
         T* dtau_output { nullptr };
 
         // rnea_vjp()/aba_vjp() scratch (VjpWorkspace): reverse-mode (VJP)
@@ -428,6 +438,15 @@ namespace articulus::detail
             }
         }
 
+        ARTICULUS_HD void add_dtau_dq_entry(int row, int k, T value)
+        {
+            if constexpr (HasMimic) {
+                add_mapped(dtau_dq_output, row, k, value);
+            } else {
+                dtau_dq_output[row * model.nv + k] += value;
+            }
+        }
+
         ARTICULUS_HD void store_dtau_dv_entry(int row, int k, T value)
         {
             if constexpr (HasMimic) {
@@ -608,7 +627,31 @@ namespace articulus::detail
 
         ARTICULUS_HD SpatialForce<T> external_force(int body) const
         {
-            return external_forces != nullptr ? external_forces[body] : SpatialForce<T> { };
+            SpatialForce<T> result
+                = external_forces != nullptr ? external_forces[body] : SpatialForce<T> { };
+            if (contact_set != nullptr) {
+                result += contact_wrench_data[body];
+            }
+            return result;
+        }
+
+        ARTICULUS_HD SpatialForce<T>& contact_wrench(int body) { return contact_wrench_data[body]; }
+
+        ARTICULUS_HD SpatialForce<T>& contact_tangent(int body)
+        {
+            return contact_tangent_data[body];
+        }
+
+        ARTICULUS_HD SpatialMotion<T>& contact_motion(int body)
+        {
+            return contact_motion_data[body];
+        }
+
+        ARTICULUS_HD T contact_value(const T* array, int entry) const { return array[entry]; }
+
+        ARTICULUS_HD void store_contact_value(T* array, int entry, T value) const
+        {
+            array[entry] = value;
         }
 
         ARTICULUS_HD void store_torque(int body, int column, T value)
@@ -703,8 +746,13 @@ namespace articulus::detail
 
         ARTICULUS_HD SpatialForce<T> external_force_tangent(int body) const
         {
-            return external_force_tangents != nullptr ? external_force_tangents[body]
-                                                      : SpatialForce<T> { };
+            SpatialForce<T> result = external_force_tangents != nullptr
+                ? external_force_tangents[body]
+                : SpatialForce<T> { };
+            if (contact_set != nullptr) {
+                result += contact_tangent_data[body];
+            }
+            return result;
         }
 
         ARTICULUS_HD void store_torque_tangent(int body, int column, T value)

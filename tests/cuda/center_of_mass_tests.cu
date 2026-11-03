@@ -1,6 +1,8 @@
 #include <articulus/cuda.hpp>
 
 #include <articulus/algorithm/center_of_mass.hpp>
+#include <articulus/algorithm/center_of_mass_jvp.hpp>
+#include <articulus/algorithm/center_of_mass_vjp.hpp>
 
 #include <cuda_runtime_api.h>
 

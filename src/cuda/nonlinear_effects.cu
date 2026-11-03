@@ -1,4 +1,6 @@
 #include <articulus/algorithm/cuda/nonlinear_effects.hpp>
+#include <articulus/algorithm/cuda/nonlinear_effects_jvp.hpp>
+#include <articulus/algorithm/cuda/nonlinear_effects_vjp.hpp>
 
 #include "detail/dynamics_products.hpp"
 

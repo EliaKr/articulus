@@ -1,5 +1,7 @@
 #include <articulus/algorithm/cuda/coriolis.hpp>
 
+#include <articulus/algorithm/cuda/coriolis_jvp.hpp>
+#include <articulus/algorithm/cuda/coriolis_vjp.hpp>
 #include <articulus/algorithm/cuda/nonlinear_effects.hpp>
 
 #include "detail/dynamics_products.hpp"

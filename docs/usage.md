@@ -904,13 +904,17 @@ visited. `center_of_mass_jacobian_jvp` and
 `center_of_mass_jacobian_time_derivative` at `v = dq`, and the cotangent is one pass from the root and one back.
 
 A pose's tangent and cotangent live on the frame's local twist, angular first. `simd::` takes every array per robot,
-`simd::robot_major::` reads and writes `(batch, dims)` arrays, and `cuda::` takes device arrays.
+`simd::robot_major::` reads and writes `(batch, dims)` arrays, and `cuda::` takes device arrays. As for RNEA, the
+tangents are in `algorithm/frame_kinematics_jvp.hpp` and the cotangents in `algorithm/frame_kinematics_vjp.hpp`, with
+the same names under `algorithm/simd/` and `algorithm/cuda/`.
 
 ## Nonlinear effects, the Coriolis matrix and centroidal dynamics
 
 `nonlinear_effects(q, v)` is `rnea(q, v, 0)`: `C(q, v) v + g(q)`, plus damping, friction and any external forces, as
 RNEA has them. `coriolis_matrix` is Pinocchio's factorization, in which `dM/dt - 2C` is skew-symmetric. It collects
 velocity products only, so `C v + g` equals `nonlinear_effects` on a model with no damping or friction.
+`nonlinear_effects_jvp` and `nonlinear_effects_vjp` are in `algorithm/nonlinear_effects_jvp.hpp` and
+`algorithm/nonlinear_effects_vjp.hpp`.
 
 ```cpp
 articulus::nonlinear_effects(model, workspace, q, v, h);                 // nv values

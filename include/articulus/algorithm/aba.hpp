@@ -23,6 +23,7 @@
  */
 // clang-format on
 
+#include <articulus/algorithm/detail/contacts.hpp>
 #include <articulus/algorithm/detail/core/aba.hpp>
 #include <articulus/algorithm/detail/core/aba_mimic.hpp>
 #include <articulus/algorithm/detail/dynamics_context.hpp>
@@ -39,7 +40,8 @@ namespace articulus
         // done. Also called directly by aba_derivatives.hpp, which has already done both.
         template <class T>
         void run_aba_mimic(const ModelView<T>& model, Workspace<T>& workspace, const T* v,
-            const T* tau, const SpatialForce<T>* external_forces, T* a)
+            const T* tau, const SpatialForce<T>* external_forces, T* a,
+            const ContactForces<T>* contacts = nullptr)
         {
             DynamicsContext<T, true> context { model, v, nullptr, workspace.Xup.data(),
                 workspace.v.data(), workspace.a.data(), workspace.c.data(),
@@ -58,6 +60,8 @@ namespace articulus
             context.mimic_value_data = scratch.value.data();
             context.mimic_tmp_data = scratch.tmp.data();
             context.mimic_sq_offset_data = scratch.sq_offset.data();
+            AttachedContacts<T> attached;
+            attach_contacts(context, workspace, contacts, attached);
             algorithm_core::aba_clustered(
                 context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
         }
@@ -68,10 +72,11 @@ namespace articulus
         // Kinematics and velocities must already be computed (see aba_entry below).
         template <bool HasMimic, class T>
         void aba_impl(const ModelView<T>& model, Workspace<T>& workspace, const T* v, const T* tau,
-            const SpatialForce<T>* external_forces, T* a)
+            const SpatialForce<T>* external_forces, T* a,
+            const ContactForces<T>* contacts = nullptr)
         {
             if constexpr (HasMimic) {
-                run_aba_mimic(model, workspace, v, tau, external_forces, a);
+                run_aba_mimic(model, workspace, v, tau, external_forces, a, contacts);
             } else {
                 DynamicsContext<T> context { model, v, nullptr, workspace.Xup.data(),
                     workspace.v.data(), workspace.a.data(), workspace.c.data(),
@@ -80,20 +85,23 @@ namespace articulus
                     workspace.articulated_U.data(), workspace.articulated_bias.data(),
                     workspace.articulated_D_factor.data(),
                     workspace.articulated_D_inverse_scalar.data(), workspace.articulated_u.data() };
+                AttachedContacts<T> attached;
+                attach_contacts(context, workspace, contacts, attached);
                 algorithm_core::aba(context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
             }
         }
 
         template <class T>
         void aba_entry(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,
-            const T* tau, const SpatialForce<T>* external_forces, T* a)
+            const T* tau, const SpatialForce<T>* external_forces, T* a,
+            const ContactForces<T>* contacts = nullptr)
         {
             compute_dynamics_kinematics(model, q, workspace);
             compute_velocities(model, workspace, v);
             if (model.nmimic > 0) {
-                aba_impl<true>(model, workspace, v, tau, external_forces, a);
+                aba_impl<true>(model, workspace, v, tau, external_forces, a, contacts);
             } else {
-                aba_impl<false>(model, workspace, v, tau, external_forces, a);
+                aba_impl<false>(model, workspace, v, tau, external_forces, a, contacts);
             }
         }
 
@@ -218,6 +226,37 @@ namespace articulus
         const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* tau, T* a)
     {
         aba(model, workspace, q, v, tau, static_cast<const SpatialForce<T>*>(nullptr), a);
+    }
+
+    // clang-format off
+    /**
+     * @overload
+     * @brief With contacts: solves @f$Ma=\tau-h+J_c^{\mathsf T}\lambda@f$, the contacts adding to any body
+     * wrenches in `external_forces` (which may be null).
+     */
+    // clang-format on
+    template <class T>
+    void aba(const ModelView<T>& model, Workspace<T>& workspace, const T* q, const T* v,
+        const T* tau, const SpatialForce<T>* external_forces, const ContactForces<T>& contacts,
+        T* a)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau input");
+        detail::require_buffer(a, static_cast<std::size_t>(model.nv), "a output");
+        detail::validate_contacts(model, contacts);
+#endif
+        workspace.invalidate_body_state();
+        detail::aba_entry(model, workspace, q, v, tau, external_forces, a, &contacts);
+    }
+
+    /** @overload */
+    template <class T>
+    void aba(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v, const T* tau,
+        const SpatialForce<T>* external_forces, const ContactForces<T>& contacts, T* a)
+    {
+        aba(model.view(), workspace, q, v, tau, external_forces, contacts, a);
     }
 
 } // namespace articulus

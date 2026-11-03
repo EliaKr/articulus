@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/core/contacts.hpp>
 #include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/joint_space.hpp>
 #include <articulus/config.hpp>
@@ -22,6 +23,7 @@ namespace articulus::detail::algorithm_core
 
     template <class Context> ARTICULUS_HD void initialize_aba(Context& context)
     {
+        contact_wrenches_hook(context);
         for (int body = 0; body < context.body_count(); ++body) {
             const auto velocity = context.velocity(body);
             auto bias = cross_force(velocity, context.inertia(body).momentum(velocity));

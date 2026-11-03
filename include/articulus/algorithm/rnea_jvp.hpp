@@ -19,6 +19,7 @@
  */
 // clang-format on
 
+#include <articulus/algorithm/detail/contacts.hpp>
 #include <articulus/algorithm/detail/core/rnea_jvp.hpp>
 #include <articulus/algorithm/jvp_workspace.hpp>
 #include <articulus/algorithm/kinematics.hpp>
@@ -33,7 +34,7 @@ namespace articulus
         void rnea_jvp_impl(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
             const T* v, const T* a, const T* dq, const T* dv, const T* da,
             const SpatialForce<T>* external_forces, const SpatialForce<T>* external_force_tangents,
-            T* tau, T* dtau)
+            T* tau, T* dtau, const ContactForces<T>* contacts = nullptr)
         {
             DynamicsContext<T, HasMimic> context { model, v, a, workspace.Xup.data(),
                 workspace.v.data(), workspace.a.data(), workspace.c.data(),
@@ -47,6 +48,8 @@ namespace articulus
             context.tangent_force_data = jvp.tangent_force_data();
             context.external_force_tangents = external_force_tangents;
             context.dtau_output = dtau;
+            AttachedContacts<T> attached;
+            attach_contacts(context, workspace, contacts, attached);
             algorithm_core::rnea_jvp(context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
         }
 
@@ -54,16 +57,17 @@ namespace articulus
         void rnea_jvp_unchecked(const ModelView<T>& model, Workspace<T>& workspace,
             JvpWorkspace<T>& jvp, const T* q, const T* v, const T* a, const T* dq, const T* dv,
             const T* da, const SpatialForce<T>* external_forces,
-            const SpatialForce<T>* external_force_tangents, T* tau, T* dtau)
+            const SpatialForce<T>* external_force_tangents, T* tau, T* dtau,
+            const ContactForces<T>* contacts = nullptr)
         {
             workspace.invalidate_body_state();
             detail::compute_dynamics_kinematics(model, q, workspace);
             if (model.nmimic > 0) {
                 rnea_jvp_impl<true>(model, workspace, jvp, v, a, dq, dv, da, external_forces,
-                    external_force_tangents, tau, dtau);
+                    external_force_tangents, tau, dtau, contacts);
             } else {
                 rnea_jvp_impl<false>(model, workspace, jvp, v, a, dq, dv, da, external_forces,
-                    external_force_tangents, tau, dtau);
+                    external_force_tangents, tau, dtau, contacts);
             }
         }
 
@@ -192,6 +196,43 @@ namespace articulus
         rnea_jvp(model, workspace, jvp, q, v, a, dq, dv, da,
             static_cast<const SpatialForce<T>*>(nullptr),
             static_cast<const SpatialForce<T>*>(nullptr), tau, dtau);
+    }
+
+    // clang-format off
+    /**
+     * @overload
+     * @brief With contacts: `contacts.tangents` is the tangent of their forces (null for none), and the forces given
+     * in world coordinates turn with their bodies along @f$\delta q@f$.
+     */
+    // clang-format on
+    template <class T>
+    void rnea_jvp(const ModelView<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp,
+        const T* q, const T* v, const T* a, const T* dq, const T* dv, const T* da,
+        const SpatialForce<T>* external_forces, const SpatialForce<T>* external_force_tangents,
+        const ContactForces<T>& contacts, T* tau, T* dtau)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_workspace(model, workspace);
+        detail::validate_jvp_workspace(model, jvp);
+        detail::require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+        detail::require_buffer(dq, static_cast<std::size_t>(model.nv), "dq input");
+        detail::require_buffer(tau, static_cast<std::size_t>(model.nv), "tau output");
+        detail::require_buffer(dtau, static_cast<std::size_t>(model.nv), "dtau output");
+        detail::validate_contacts(model, contacts);
+#endif
+        detail::rnea_jvp_unchecked(model, workspace, jvp, q, v, a, dq, dv, da, external_forces,
+            external_force_tangents, tau, dtau, &contacts);
+    }
+
+    /** @overload */
+    template <class T>
+    void rnea_jvp(const Model<T>& model, Workspace<T>& workspace, JvpWorkspace<T>& jvp, const T* q,
+        const T* v, const T* a, const T* dq, const T* dv, const T* da,
+        const SpatialForce<T>* external_forces, const SpatialForce<T>* external_force_tangents,
+        const ContactForces<T>& contacts, T* tau, T* dtau)
+    {
+        rnea_jvp(model.view(), workspace, jvp, q, v, a, dq, dv, da, external_forces,
+            external_force_tangents, contacts, tau, dtau);
     }
 
 } // namespace articulus

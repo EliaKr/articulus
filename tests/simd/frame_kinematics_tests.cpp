@@ -1,4 +1,6 @@
 #include <articulus/algorithm/simd/frame_kinematics.hpp>
+#include <articulus/algorithm/simd/frame_kinematics_jvp.hpp>
+#include <articulus/algorithm/simd/frame_kinematics_vjp.hpp>
 #include <articulus/simd.hpp>
 
 #include <stdexcept>

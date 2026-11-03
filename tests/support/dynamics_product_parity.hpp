@@ -4,6 +4,15 @@
 // scalar routines, each robot on a model of its own. Results are keyed by name and robot-major,
 // `values[robot * entries + entry]`, whichever layout a backend returned them in.
 
+#include <articulus/algorithm/centroidal_derivatives.hpp>
+#include <articulus/algorithm/centroidal_jvp.hpp>
+#include <articulus/algorithm/centroidal_vjp.hpp>
+#include <articulus/algorithm/coriolis_jvp.hpp>
+#include <articulus/algorithm/coriolis_vjp.hpp>
+#include <articulus/algorithm/energy_jvp.hpp>
+#include <articulus/algorithm/energy_vjp.hpp>
+#include <articulus/algorithm/nonlinear_effects_jvp.hpp>
+#include <articulus/algorithm/nonlinear_effects_vjp.hpp>
 #include <articulus/articulus.hpp>
 
 #include <cstddef>

@@ -3,7 +3,9 @@
 // baselines are the derivatives family's rows.
 
 #include <articulus/algorithm/cuda/center_of_mass.hpp>
+#include <articulus/algorithm/cuda/center_of_mass_jvp.hpp>
 #include <articulus/algorithm/cuda/frame_kinematics.hpp>
+#include <articulus/algorithm/cuda/frame_kinematics_jvp.hpp>
 
 #include "common.cuh"
 #include "families.cuh"

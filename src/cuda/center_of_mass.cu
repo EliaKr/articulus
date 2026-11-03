@@ -1,6 +1,9 @@
 #include <articulus/algorithm/cuda/center_of_mass.hpp>
 
+#include <articulus/algorithm/cuda/center_of_mass_jvp.hpp>
+#include <articulus/algorithm/cuda/center_of_mass_vjp.hpp>
 #include <articulus/algorithm/detail/core/center_of_mass.hpp>
+#include <articulus/algorithm/detail/core/center_of_mass_vjp.hpp>
 
 #include "detail/center_of_mass_context.hpp"
 #include "detail/dynamics_context.hpp"

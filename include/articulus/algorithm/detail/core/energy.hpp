@@ -27,27 +27,6 @@ namespace articulus::detail::algorithm_core
         add_world_map_transpose(context, root_acceleration, y);
     }
 
-    // y += g(q) and dy += its tangent along dq.
-    template <class Context>
-    ARTICULUS_HD void generalized_gravity_jvp(Context& context,
-        const SpatialMotion<typename Context::value_type>& root_acceleration,
-        const typename Context::scalar_type* dq, typename Context::scalar_type* y,
-        typename Context::scalar_type* dy)
-    {
-        add_world_map_transpose(context, root_acceleration, y);
-        add_world_rate_transpose(context, dq, root_acceleration, dy);
-    }
-
-    // y += g(q) and q_bar += the gradient of g_bar . g(q), in one pass.
-    template <class Context>
-    ARTICULUS_HD void generalized_gravity_vjp(Context& context,
-        const SpatialMotion<typename Context::value_type>& root_acceleration,
-        const typename Context::scalar_type* g_bar, typename Context::scalar_type* y,
-        typename Context::scalar_type* q_bar)
-    {
-        add_world_momentum_cotangent(context, g_bar, root_acceleration, q_bar, y);
-    }
-
     // energy[0] = V(q), and q_bar += g(q) when not null.
     template <class Context>
     ARTICULUS_HD void potential_energy(Context& context,

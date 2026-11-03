@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/algorithm/detail/core/contacts_vjp.hpp>
 #include <articulus/algorithm/detail/core/joint_dynamics.hpp>
 #include <articulus/algorithm/detail/core/rnea.hpp>
 
@@ -98,6 +99,7 @@ namespace articulus::detail::algorithm_core
     {
         for (int body = 0; body < context.body_count(); ++body) {
             const auto& force_bar = context.force_cotangent(body);
+            contact_cotangent_hook(context, body, force_bar);
             context.acceleration_cotangent(body) += context.inertia(body).mul(force_bar);
 
             const auto& velocity = context.velocity(body);
@@ -203,6 +205,7 @@ namespace articulus::detail::algorithm_core
         reverse_forward_accelerations(context);
         reverse_forward_velocities(context);
         add_joint_dynamics_cotangents(context);
+        contact_cotangents_hook(context);
     }
 
     template <class Context>

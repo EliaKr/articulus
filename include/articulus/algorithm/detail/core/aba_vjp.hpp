@@ -73,6 +73,7 @@ namespace articulus::detail::algorithm_core
                 context.negate_v_bar(body, column);
             }
         }
+        negate_contact_cotangents(context);
     }
 
 } // namespace articulus::detail::algorithm_core

@@ -1,4 +1,8 @@
 #include <articulus/algorithm/cuda/centroidal.hpp>
+#include <articulus/algorithm/cuda/centroidal_derivatives.hpp>
+#include <articulus/algorithm/cuda/centroidal_jvp.hpp>
+#include <articulus/algorithm/cuda/centroidal_vjp.hpp>
+#include <articulus/algorithm/detail/core/centroidal_derivatives.hpp>
 
 #include "detail/dynamics_products.hpp"
 

@@ -7,6 +7,8 @@
  *
  * Same quantities and conventions as the scalar `algorithm/energy.hpp`, one robot per thread, with each robot's
  * gravity, inertia and armature.
+ *
+ * The tangents are in `energy_jvp.hpp` and the cotangents in `energy_vjp.hpp`.
  */
 // clang-format on
 
@@ -22,24 +24,6 @@ namespace articulus::cuda
     // clang-format on
     template <class T>
     void generalized_gravity(
-        const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream = nullptr);
-
-    // clang-format off
-    /**
-     * @brief @f$g(q)@f$ into `tau_data` and its tangent along the batch's `dq_data` into `rnea_jvp_dtau_device`.
-     */
-    // clang-format on
-    template <class T>
-    void generalized_gravity_jvp(
-        const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream = nullptr);
-
-    // clang-format off
-    /**
-     * @brief @f$g(q)@f$ into `tau_data` and the gradient of `vjp_tau_bar_data` . g into `rnea_vjp_q_bar_device`.
-     */
-    // clang-format on
-    template <class T>
-    void generalized_gravity_vjp(
         const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream = nullptr);
 
     // clang-format off
@@ -65,14 +49,6 @@ namespace articulus::cuda
     extern template void generalized_gravity<float>(
         const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     extern template void generalized_gravity<double>(
-        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
-    extern template void generalized_gravity_jvp<float>(
-        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
-    extern template void generalized_gravity_jvp<double>(
-        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
-    extern template void generalized_gravity_vjp<float>(
-        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
-    extern template void generalized_gravity_vjp<double>(
         const DeviceModel<double>&, Batch<double>&, cudaStream_t);
     extern template void potential_energy<float>(
         const DeviceModel<float>&, Batch<float>&, float*, bool, cudaStream_t);

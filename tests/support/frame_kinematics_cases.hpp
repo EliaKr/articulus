@@ -1,6 +1,8 @@
 #pragma once
 
 #include <articulus/algorithm/frame_kinematics.hpp>
+#include <articulus/algorithm/frame_kinematics_jvp.hpp>
+#include <articulus/algorithm/frame_kinematics_vjp.hpp>
 #include <articulus/articulus.hpp>
 
 #include <cstddef>

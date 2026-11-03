@@ -1,8 +1,14 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/centroidal.hpp>
+#include <articulus/algorithm/detail/core/centroidal_jvp.hpp>
+#include <articulus/algorithm/detail/core/centroidal_vjp.hpp>
 #include <articulus/algorithm/detail/core/coriolis.hpp>
+#include <articulus/algorithm/detail/core/coriolis_jvp.hpp>
+#include <articulus/algorithm/detail/core/coriolis_vjp.hpp>
 #include <articulus/algorithm/detail/core/energy.hpp>
+#include <articulus/algorithm/detail/core/energy_jvp.hpp>
+#include <articulus/algorithm/detail/core/energy_vjp.hpp>
 #include <articulus/algorithm/detail/core/rnea_jvp.hpp>
 #include <articulus/algorithm/detail/core/rnea_vjp.hpp>
 

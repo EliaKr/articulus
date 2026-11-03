@@ -155,7 +155,7 @@ $q$, $t_i={}^{i}\!X_{p(i)}t_{p(i)}+S_i\,dq_i$, so its JVP is $J(q)\,dq$ without 
 reduction from the frames to the root, $\bar q_i\mathrel{+}=S_i\transpose w_i$ and
 $w_{p(i)}\mathrel{+}={}^{i}\!X_{p(i)}\transpose w_i$. Velocities and accelerations reuse RNEA's JVP forward passes and
 VJP reverse passes, seeded at the frames instead of from the force recursion, so one reverse pass serves any number of
-frames and all three quantities (\code{core/frame\_kinematics.hpp}).
+frames and all three quantities (\code{core/frame\_kinematics\_jvp.hpp} and \code{core/frame\_kinematics\_vjp.hpp}).
 
 
 Only the frames' support is visited, so the cost follows the depth of the frames, not the size of the tree.

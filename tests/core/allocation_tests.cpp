@@ -1,10 +1,21 @@
 #include <articulus/algorithm/aba_derivatives.hpp>
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/centroidal_derivatives.hpp>
+#include <articulus/algorithm/centroidal_jvp.hpp>
+#include <articulus/algorithm/centroidal_vjp.hpp>
+#include <articulus/algorithm/contacts_jvp.hpp>
+#include <articulus/algorithm/contacts_vjp.hpp>
+#include <articulus/algorithm/coriolis_jvp.hpp>
+#include <articulus/algorithm/coriolis_vjp.hpp>
+#include <articulus/algorithm/energy_jvp.hpp>
+#include <articulus/algorithm/energy_vjp.hpp>
 #include <articulus/algorithm/inverse_mass_matrix.hpp>
 #include <articulus/algorithm/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/mass_matvec.hpp>
 #include <articulus/algorithm/mass_matvec_vjp.hpp>
+#include <articulus/algorithm/nonlinear_effects_jvp.hpp>
+#include <articulus/algorithm/nonlinear_effects_vjp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
 #include <articulus/algorithm/rnea_jvp.hpp>
 #include <articulus/algorithm/rnea_vjp.hpp>
@@ -394,12 +405,138 @@ namespace articulus_test::scalar_allocations
         return model;
     }
 
+    // Every function that takes contacts, with a contact of each coordinates (world-fixed ones
+    // turn with their body, which takes the extra passes).
+    template <class T> void check_contact_calls_do_not_allocate(const articulus::Model<T>& base)
+    {
+        using articulus::ContactKind;
+        using articulus::ReferenceFrame;
+        articulus::Model<T> model = base;
+        const int last = model.num_bodies() - 1;
+        const int tip = model.add_frame("tip", last,
+            articulus::SE3<T> { articulus::SO3<T>::exp({ T(0.1), T(-0.2), T(0.3) }),
+                { T(0.05), T(0.1), T(-0.02) } });
+        const int middle = model.add_frame("middle", 1);
+        const articulus::ContactSet<T> set(model,
+            { { tip, ContactKind::Point, ReferenceFrame::LocalWorldAligned },
+                { tip, ContactKind::Wrench, ReferenceFrame::World },
+                { middle, ContactKind::Point, ReferenceFrame::Local },
+                { middle, ContactKind::Wrench, ReferenceFrame::LocalWorldAligned } });
+
+        articulus::Workspace<T> workspace(model);
+        articulus::DerivativeWorkspace<T> derivatives(model);
+        articulus::JvpWorkspace<T> jvp(model);
+        articulus::VjpWorkspace<T> vjp(model);
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        const std::size_t dimension = static_cast<std::size_t>(set.force_dimension());
+        std::vector<T> q(static_cast<std::size_t>(model.nq()));
+        std::vector<T> v(nv), a(nv), tau(nv), dq(nv), out0(nv), out1(nv), out2(nv), out3(nv);
+        std::vector<T> matrix0(nv * nv), matrix1(nv * nv), matrix2(nv * nv);
+        std::vector<T> lambda(dimension), dlambda(dimension), lambda_bar(dimension), r(dimension),
+            dr(dimension), Jc(dimension * nv);
+        std::mt19937_64 generator(17);
+        articulus::random_configuration(model, generator, q.data());
+        for (std::size_t i = 0; i < nv; ++i) {
+            v[i] = T(0.05) * T(int(i % 5) - 2);
+            a[i] = T(0.03) * T(int(i % 3) - 1);
+            tau[i] = T(0.02) * T(int(i % 7) - 3);
+            dq[i] = T(0.04) * T(int(i % 3) - 1);
+        }
+        for (std::size_t i = 0; i < dimension; ++i) {
+            lambda[i] = T(0.3) * T(int(i % 5) - 2);
+            dlambda[i] = T(0.1) * T(int(i % 3) - 1);
+        }
+        const articulus::ContactForces<T> forces { &set, lambda.data() };
+        const articulus::ContactForces<T> with_tangents { &set, lambda.data(), dlambda.data() };
+        const articulus::ContactForces<T> with_cotangents { &set, lambda.data(), nullptr,
+            lambda_bar.data() };
+
+        const articulus::SpatialForce<T>* const none = nullptr;
+        allocation::Report report;
+        for (int iteration = 0; iteration < 3; ++iteration) {
+            report.check("rnea with contacts", [&] {
+                articulus::rnea(
+                    model, workspace, q.data(), v.data(), a.data(), none, forces, out0.data());
+            });
+            report.check("rnea_jvp with contacts", [&] {
+                articulus::rnea_jvp(model, workspace, jvp, q.data(), v.data(), a.data(), dq.data(),
+                    dq.data(), dq.data(), none, none, with_tangents, out0.data(), out1.data());
+            });
+            report.check("rnea_vjp with contacts", [&] {
+                articulus::rnea_vjp(model, workspace, vjp, q.data(), v.data(), a.data(), dq.data(),
+                    none, with_cotangents, out0.data(), out1.data(), out2.data(), out3.data());
+            });
+            report.check("rnea_derivatives with contacts", [&] {
+                articulus::rnea_derivatives(model, workspace, derivatives, q.data(), v.data(),
+                    a.data(), none, forces, matrix0.data(), matrix1.data());
+            });
+            report.check("aba with contacts", [&] {
+                articulus::aba(
+                    model, workspace, q.data(), v.data(), tau.data(), none, forces, out0.data());
+            });
+            report.check("aba_jvp with contacts", [&] {
+                articulus::aba_jvp(model, workspace, jvp, q.data(), v.data(), tau.data(), dq.data(),
+                    dq.data(), dq.data(), none, none, with_tangents, out0.data(), out1.data());
+            });
+            report.check("aba_vjp with contacts", [&] {
+                articulus::aba_vjp(model, workspace, vjp, q.data(), v.data(), tau.data(), dq.data(),
+                    none, with_cotangents, out0.data(), out1.data(), out2.data(), out3.data());
+            });
+            report.check("aba_derivatives with contacts", [&] {
+                articulus::aba_derivatives(model, workspace, derivatives, q.data(), v.data(),
+                    tau.data(), none, forces, matrix0.data(), matrix1.data(), matrix2.data(),
+                    out0.data());
+            });
+            report.check("nonlinear_effects with contacts", [&] {
+                articulus::nonlinear_effects(
+                    model, workspace, q.data(), v.data(), none, forces, out0.data());
+            });
+            report.check("nonlinear_effects_jvp with contacts", [&] {
+                articulus::nonlinear_effects_jvp(model, workspace, jvp, q.data(), v.data(),
+                    dq.data(), dq.data(), none, with_tangents, out0.data(), out1.data());
+            });
+            report.check("nonlinear_effects_vjp with contacts", [&] {
+                articulus::nonlinear_effects_vjp(model, workspace, vjp, q.data(), v.data(),
+                    dq.data(), none, with_cotangents, out0.data(), out1.data(), out2.data());
+            });
+            report.check("contact_jacobian",
+                [&] { articulus::contact_jacobian(model, workspace, set, q.data(), Jc.data()); });
+            report.check("contact_jacobian_transpose_matvec", [&] {
+                articulus::contact_jacobian_transpose_matvec(
+                    model, workspace, forces, q.data(), out0.data());
+            });
+            report.check("contact_jacobian_transpose_matvec_jvp", [&] {
+                articulus::contact_jacobian_transpose_matvec_jvp(
+                    model, workspace, with_tangents, q.data(), dq.data(), out0.data(), out1.data());
+            });
+            report.check("contact_jacobian_transpose_matvec_vjp", [&] {
+                articulus::contact_jacobian_transpose_matvec_vjp(model, workspace, with_cotangents,
+                    q.data(), dq.data(), out0.data(), out1.data());
+            });
+            report.check("contact_acceleration", [&] {
+                articulus::contact_acceleration(
+                    model, workspace, set, q.data(), v.data(), a.data(), r.data());
+            });
+            report.check("contact_acceleration_jvp", [&] {
+                articulus::contact_acceleration_jvp(model, workspace, jvp, set, q.data(), v.data(),
+                    a.data(), dq.data(), dq.data(), dq.data(), r.data(), dr.data());
+            });
+            report.check("contact_acceleration_vjp", [&] {
+                articulus::contact_acceleration_vjp(model, workspace, vjp, set, q.data(), v.data(),
+                    a.data(), dlambda.data(), r.data(), out0.data(), out1.data(), out2.data());
+            });
+        }
+        report.require_none("contact calls");
+    }
+
     template <class T> void check_all()
     {
         allocation::require_probe_works();
         check_scalar_calls_do_not_allocate<T>();
         check_derivative_calls_do_not_allocate<T>(make_mixed_joint_model<T>());
         check_derivative_calls_do_not_allocate<T>(make_mimic_model<T>());
+        check_contact_calls_do_not_allocate<T>(make_mixed_joint_model<T>());
+        check_contact_calls_do_not_allocate<T>(make_mimic_model<T>());
     }
 
     TestCases cases()

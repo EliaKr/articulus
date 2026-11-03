@@ -1,6 +1,9 @@
 #include <articulus/algorithm/cuda/frame_kinematics.hpp>
+#include <articulus/algorithm/cuda/frame_kinematics_jvp.hpp>
+#include <articulus/algorithm/cuda/frame_kinematics_vjp.hpp>
 
-#include <articulus/algorithm/detail/core/frame_kinematics.hpp>
+#include <articulus/algorithm/detail/core/frame_kinematics_jvp.hpp>
+#include <articulus/algorithm/detail/core/frame_kinematics_vjp.hpp>
 
 #include "detail/dynamics_context.hpp"
 #include "detail/kinematics_context.hpp"
