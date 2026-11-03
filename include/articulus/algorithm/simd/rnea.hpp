@@ -19,6 +19,7 @@
 // clang-format on
 
 #include <articulus/algorithm/detail/core/rnea.hpp>
+#include <articulus/algorithm/simd/detail/contacts.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 
 namespace articulus::simd
@@ -32,8 +33,10 @@ namespace articulus::simd
 
         template <bool HasMimic, ArrayLayout Layout, class T, int Width>
         void rnea_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-            const T* v, const T* a, const T* external_forces, T* tau)
+            const T* v, const T* a, const T* external_forces, T* tau,
+            const ContactForces<T>* contacts = nullptr)
         {
+            const ContactSetView<T> contact_arrays = contact_view(contacts);
             const int nv = model.nv();
             for_each_block_pack<HasMimic, Layout>(model, workspace, q,
                 [&](int packed_robot, int worker, PackBlock<T, Width, Layout>& block) {
@@ -44,6 +47,7 @@ namespace articulus::simd
                         pack_a, packed_robot, external_forces, pack_tau };
                     context.slot = worker;
                     block.attach(context);
+                    attach_contacts<Layout>(context, contacts, contact_arrays);
                     articulus::detail::algorithm_core::rnea(
                         context, workspace.root_acceleration(packed_robot));
                     block.store(pack_tau, tau, nv);
@@ -54,7 +58,7 @@ namespace articulus::simd
 
     template <bool Validate, ArrayLayout Layout = ArrayLayout::coordinate_major, class T, int Width>
     void rnea_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-        const T* a, const T* external_forces, T* tau)
+        const T* a, const T* external_forces, T* tau, const ContactForces<T>* contacts = nullptr)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if constexpr (Validate) {
@@ -71,12 +75,15 @@ namespace articulus::simd
 #else
         (void)Validate;
 #endif
+        detail::validate_contacts(model, workspace, contacts);
         workspace.invalidate_body_state();
 
         if (model.num_mimic_joints() > 0) {
-            detail::rnea_pass<true, Layout>(model, workspace, q, v, a, external_forces, tau);
+            detail::rnea_pass<true, Layout>(
+                model, workspace, q, v, a, external_forces, tau, contacts);
         } else {
-            detail::rnea_pass<false, Layout>(model, workspace, q, v, a, external_forces, tau);
+            detail::rnea_pass<false, Layout>(
+                model, workspace, q, v, a, external_forces, tau, contacts);
         }
     }
 
@@ -128,6 +135,20 @@ namespace articulus::simd
             batch.external_forces_data(), batch.tau_data());
     }
 
+    // clang-format off
+    /**
+     * @overload
+     * @brief With contacts: `contacts.forces[entry * batch_size + robot]`. They add to any
+     * `external_forces` (which may be null).
+     */
+    // clang-format on
+    template <class T, int Width = native_width_v<T>>
+    void rnea(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* a, const T* external_forces, const ContactForces<T>& contacts, T* tau)
+    {
+        rnea_impl<true>(model, workspace, q, v, a, external_forces, tau, &contacts);
+    }
+
     // `simd::robot_major` runs the same algorithm on robot-major arrays,
     // `q[robot * nq + coordinate]` and `v[robot * nv + coordinate]`, inputs and outputs alike,
     // without external forces.
@@ -140,6 +161,15 @@ namespace articulus::simd
         {
             rnea_impl<true, ArrayLayout::robot_major>(
                 model, workspace, q, v, a, static_cast<const T*>(nullptr), tau);
+        }
+
+        // With contacts: `contacts.forces[robot * force_dimension + entry]`.
+        template <class T, int Width>
+        void rnea(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+            const T* a, const ContactForces<T>& contacts, T* tau)
+        {
+            rnea_impl<true, ArrayLayout::robot_major>(
+                model, workspace, q, v, a, static_cast<const T*>(nullptr), tau, &contacts);
         }
 
     } // namespace robot_major

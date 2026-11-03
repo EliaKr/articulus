@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/algorithm/simd/detail/dynamics.hpp>
+#include <articulus/model/contacts.hpp>
 
 #include <array>
 #include <limits>
@@ -68,6 +69,16 @@ namespace articulus::simd::detail
         T* v_bar_output { nullptr };
         T* a_bar_output { nullptr };
         typename Workspace<T, Width>::VjpStorage* vjp_storage { nullptr };
+
+        // Contacts (core/contacts.hpp): the set, its forces, their tangents and cotangents. The
+        // force arrays hold the whole batch, `array[entry * batch_size + robot]`, or with
+        // contact_robot_major `array[robot * force_dimension + entry]`. With a set, the external
+        // wrenches include its contacts'.
+        const ContactSetView<T>* contact_set { nullptr };
+        const T* contact_forces { nullptr };
+        const T* contact_force_tangents { nullptr };
+        T* contact_force_cotangents { nullptr };
+        bool contact_robot_major { false };
 
         ARTICULUS_FORCEINLINE int scratch() const { return WorkerScratch ? slot : packed_robot; }
 
@@ -369,6 +380,11 @@ namespace articulus::simd::detail
             dtau_dq_block()[static_cast<std::size_t>(row) * model.nv() + k] = value;
         }
 
+        void add_dtau_dq_entry(int row, int k, value_type value)
+        {
+            dtau_dq_block()[static_cast<std::size_t>(row) * model.nv() + k] += value;
+        }
+
         void store_dtau_dv_entry(int row, int k, value_type value)
         {
             dtau_dv_block()[static_cast<std::size_t>(row) * model.nv() + k] = value;
@@ -646,11 +662,88 @@ namespace articulus::simd::detail
         motion_type joint_velocity(int body) const { return joint_motion(body, v_input); }
         motion_type joint_acceleration(int body) const { return joint_motion(body, a_input); }
 
-        SpatialForce<value_type> external_force(int body) const
+        SpatialForce<value_type> external_force(int body)
         {
-            return external_forces == nullptr ? SpatialForce<value_type> { }
-                                              : load_external_force<T, Width>(external_forces, body,
-                                                    workspace.batch_size(), packed_robot * Width);
+            SpatialForce<value_type> result = external_forces == nullptr
+                ? SpatialForce<value_type> { }
+                : load_external_force<T, Width>(
+                      external_forces, body, workspace.batch_size(), packed_robot * Width);
+            if (contact_set != nullptr) {
+                result += contact_wrench(body);
+            }
+            return result;
+        }
+
+        SpatialForce<value_type>& contact_wrench(int body)
+        {
+            return workspace.contact_wrench(body, scratch());
+        }
+
+        SpatialForce<value_type>& contact_tangent(int body)
+        {
+            return workspace.contact_tangent(body, scratch());
+        }
+
+        SpatialMotion<value_type>& contact_motion(int body)
+        {
+            return workspace.contact_motion(body, scratch());
+        }
+
+        value_type contact_value(const T* array, int entry) const
+        {
+            const int batch_size = workspace.batch_size();
+            const int base = packed_robot * Width;
+            if (!contact_robot_major) {
+                return load_coordinate<T, Width>(array, entry, batch_size, base);
+            }
+            const int dimension = contact_set->force_dimension;
+            std::array<T, Width> values { };
+            for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                values[static_cast<std::size_t>(lane)]
+                    = array[static_cast<std::size_t>(base + lane) * dimension + entry];
+            }
+            return value_type::load(values.data());
+        }
+
+        void store_contact_value(T* array, int entry, value_type value) const
+        {
+            const int batch_size = workspace.batch_size();
+            const int base = packed_robot * Width;
+            if (!contact_robot_major) {
+                store_coordinate<T, Width>(value, array, entry, batch_size, base);
+                return;
+            }
+            const int dimension = contact_set->force_dimension;
+            for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                array[static_cast<std::size_t>(base + lane) * dimension + entry] = value.lane(lane);
+            }
+        }
+
+        // Jc += value at (row, coordinate), the matrix of each robot column-major,
+        // `Jc[(coordinate * force_dimension + row) * batch_size + robot]`, or with
+        // contact_robot_major `Jc[robot * force_dimension * nv + coordinate * force_dimension +
+        // row]`. A mimic column adds to its source's.
+        void add_contact_jacobian_entry(
+            T* Jc, int row, int body, int column, value_type value) const
+        {
+            int coordinate = model.v_index()[body] + column;
+            if constexpr (HasMimic) {
+                const int source = model.mimic_source()[body];
+                if (source >= 0) {
+                    coordinate = model.v_index()[source];
+                    value = value_type(model.mimic_multiplier()[body]) * value;
+                }
+            }
+            const int batch_size = workspace.batch_size();
+            const int base = packed_robot * Width;
+            const int dimension = contact_set->force_dimension;
+            const std::size_t entry = static_cast<std::size_t>(coordinate) * dimension + row;
+            for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                const std::size_t index = contact_robot_major
+                    ? static_cast<std::size_t>(base + lane) * dimension * model.nv() + entry
+                    : entry * batch_size + base + lane;
+                Jc[index] += value.lane(lane);
+            }
         }
 
         // Mimic hooks (see core/rnea.hpp project_mimic_torques): tau[source] +=
@@ -934,12 +1027,16 @@ namespace articulus::simd::detail
             return da_input != nullptr ? joint_motion(body, da_input) : motion_type { };
         }
 
-        SpatialForce<value_type> external_force_tangent(int body) const
+        SpatialForce<value_type> external_force_tangent(int body)
         {
-            return external_force_tangents == nullptr
+            SpatialForce<value_type> result = external_force_tangents == nullptr
                 ? SpatialForce<value_type> { }
                 : load_external_force<T, Width>(
                       external_force_tangents, body, workspace.batch_size(), packed_robot * Width);
+            if (contact_set != nullptr) {
+                result += contact_tangent(body);
+            }
+            return result;
         }
 
         void store_torque_tangent(int body, int column, value_type value)

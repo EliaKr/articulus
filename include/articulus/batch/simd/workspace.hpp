@@ -510,6 +510,9 @@ namespace articulus::simd
             articulated_inertia_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
             crba_composite_inertia_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
             world_transform_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+            contact_wrench_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+            contact_tangent_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
+            contact_motion_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
             world_subspace_(static_cast<std::size_t>(model.nv()) * scratch_slots_),
             articulated_U_(static_cast<std::size_t>(joint_dof_offset_.back()) * scratch_slots_),
             articulated_bias_(static_cast<std::size_t>(model.num_bodies()) * scratch_slots_),
@@ -1112,6 +1115,23 @@ namespace articulus::simd
             return world_transform_[body_index(body, packed_robot)];
         }
 
+        // Per-body contact scratch (core/contacts.hpp): the contacts' wrenches, their tangents,
+        // and a twist or wrench cotangent per body.
+        SpatialForce<pack_type>& contact_wrench(int body, int packed_robot)
+        {
+            return contact_wrench_[body_index(body, packed_robot)];
+        }
+
+        SpatialForce<pack_type>& contact_tangent(int body, int packed_robot)
+        {
+            return contact_tangent_[body_index(body, packed_robot)];
+        }
+
+        SpatialMotion<pack_type>& contact_motion(int body, int packed_robot)
+        {
+            return contact_motion_[body_index(body, packed_robot)];
+        }
+
         SpatialMotion<pack_type>& world_subspace(int velocity_index, int packed_robot)
         {
             return world_subspace_[static_cast<std::size_t>(packed_robot) * model_->nv()
@@ -1645,6 +1665,9 @@ namespace articulus::simd
         std::vector<SpatialMatrix6<pack_type>> articulated_inertia_;
         std::vector<SpatialInertia<pack_type>> crba_composite_inertia_;
         std::vector<packed_transform_type> world_transform_;
+        std::vector<SpatialForce<pack_type>> contact_wrench_;
+        std::vector<SpatialForce<pack_type>> contact_tangent_;
+        std::vector<SpatialMotion<pack_type>> contact_motion_;
         DerivativeStorage derivative_storage_;
         JvpStorage jvp_storage_;
         VjpStorage vjp_storage_;

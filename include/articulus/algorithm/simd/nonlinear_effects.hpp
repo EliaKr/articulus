@@ -64,6 +64,25 @@ namespace articulus::simd
             model, batch.workspace(), batch.q_data(), arguments, batch.external_forces_data());
     }
 
+    // clang-format off
+    /**
+     * @overload
+     * @brief With contacts: `contacts.forces[entry * batch_size + robot]`. They add to any
+     * `external_forces` (which may be null).
+     */
+    // clang-format on
+    template <class T, int Width>
+    void nonlinear_effects(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* v, const T* external_forces, const ContactForces<T>& contacts, T* h)
+    {
+        detail::require_coordinate_arrays(model, workspace, v, h);
+        detail::DynamicsProductArguments<T> arguments;
+        arguments.v = v;
+        arguments.y = h;
+        detail::run_dynamics_product<detail::DynamicsProduct::nonlinear_effects>(
+            model, workspace, q, arguments, external_forces, &contacts);
+    }
+
     namespace robot_major
     {
 
@@ -77,6 +96,20 @@ namespace articulus::simd
             arguments.y = y;
             detail::run_dynamics_product<detail::DynamicsProduct::nonlinear_effects,
                 ArrayLayout::robot_major>(model, workspace, q, arguments);
+        }
+
+        // With contacts: `contacts.forces[robot * force_dimension + entry]`.
+        template <class T, int Width>
+        void nonlinear_effects(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+            const T* v, const ContactForces<T>& contacts, T* h)
+        {
+            detail::require_coordinate_arrays(model, workspace, v, h);
+            detail::DynamicsProductArguments<T> arguments;
+            arguments.v = v;
+            arguments.y = h;
+            detail::run_dynamics_product<detail::DynamicsProduct::nonlinear_effects,
+                ArrayLayout::robot_major>(
+                model, workspace, q, arguments, static_cast<const T*>(nullptr), &contacts);
         }
 
     } // namespace robot_major

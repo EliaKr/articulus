@@ -92,8 +92,6 @@ namespace articulus
         std::vector<SpatialForce<T>> contact_wrench;
         std::vector<SpatialForce<T>> contact_tangent;
         std::vector<SpatialMotion<T>> contact_motion;
-        // contact_jacobian(): one frame Jacobian, 6 x nv.
-        std::vector<T> contact_columns;
         // Per velocity coordinate: the joint motion subspace column expressed
         // in the world frame (crba_world()).
         std::vector<SpatialMotion<T>> world_subspace;
@@ -223,8 +221,6 @@ namespace articulus
             contact_wrench.resize(static_cast<std::size_t>(njoints));
             contact_tangent.resize(static_cast<std::size_t>(njoints));
             contact_motion.resize(static_cast<std::size_t>(njoints));
-            contact_columns.resize(
-                static_cast<std::size_t>(6) * static_cast<std::size_t>(model.nv()));
             world_subspace.resize(static_cast<std::size_t>(nv));
             minv_world_u.resize(static_cast<std::size_t>(nv));
             minv_world_udinv.resize(static_cast<std::size_t>(nv));

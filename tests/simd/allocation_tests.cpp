@@ -4,6 +4,8 @@
 #include <articulus/algorithm/simd/centroidal_derivatives.hpp>
 #include <articulus/algorithm/simd/centroidal_jvp.hpp>
 #include <articulus/algorithm/simd/centroidal_vjp.hpp>
+#include <articulus/algorithm/simd/contacts_jvp.hpp>
+#include <articulus/algorithm/simd/contacts_vjp.hpp>
 #include <articulus/algorithm/simd/coriolis_jvp.hpp>
 #include <articulus/algorithm/simd/coriolis_vjp.hpp>
 #include <articulus/algorithm/simd/energy_vjp.hpp>
@@ -11,9 +13,11 @@
 #include <articulus/algorithm/simd/inverse_mass_matvec.hpp>
 #include <articulus/algorithm/simd/mass_matvec.hpp>
 #include <articulus/algorithm/simd/mass_matvec_vjp.hpp>
+#include <articulus/algorithm/simd/nonlinear_effects_vjp.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/rnea_jvp.hpp>
 #include <articulus/algorithm/simd/rnea_vjp.hpp>
+#include <articulus/articulus.hpp>
 #include <articulus/simd.hpp>
 
 // Replaces the global allocation functions for this executable; keep this the
@@ -402,6 +406,121 @@ namespace articulus_test::simd_allocations
         report.require_none("SIMD derivative and product calls");
     }
 
+    // Every SIMD function that takes contacts, in both layouts, with world-fixed contacts that
+    // take the extra passes.
+    template <class T> void check_contact_calls_do_not_allocate(int threads, int batch_size)
+    {
+        constexpr int width = articulus::simd::native_width_v<T>;
+        using articulus::ContactKind;
+        using articulus::ReferenceFrame;
+        namespace simd = articulus::simd;
+        namespace major = articulus::simd::robot_major;
+        articulus::Model<T> model = make_mixed_joint_model<T>();
+        const int tip = model.add_frame("contact_tip", model.num_bodies() - 1,
+            articulus::SE3<T> { articulus::SO3<T>::exp({ T(0.1), T(-0.2), T(0.3) }),
+                { T(0.05), T(0.1), T(-0.02) } });
+        const int middle = model.add_frame("contact_middle", 1);
+        const articulus::ContactSet<T> set(model,
+            { { tip, ContactKind::Point, ReferenceFrame::LocalWorldAligned },
+                { tip, ContactKind::Wrench, ReferenceFrame::World },
+                { middle, ContactKind::Point, ReferenceFrame::Local },
+                { middle, ContactKind::Wrench, ReferenceFrame::LocalWorldAligned } });
+        simd::Workspace<T, width> ws(model, batch_size, threads);
+        const std::size_t robots = static_cast<std::size_t>(batch_size);
+        const std::size_t nv = static_cast<std::size_t>(model.nv());
+        const std::size_t dimension = static_cast<std::size_t>(set.force_dimension());
+        std::vector<T> q(static_cast<std::size_t>(model.nq()) * robots);
+        std::mt19937_64 generator(11);
+        for (std::size_t robot = 0; robot < robots; ++robot) {
+            std::vector<T> one(static_cast<std::size_t>(model.nq()));
+            articulus::random_configuration(model, generator, one.data());
+            for (std::size_t i = 0; i < one.size(); ++i) {
+                q[i * robots + robot] = one[i];
+            }
+        }
+        std::vector<T> x(nv * robots, T(0.1)), o0(nv * robots), o1(nv * robots), o2(nv * robots),
+            o3(nv * robots), m0(nv * nv * robots), m1(nv * nv * robots), m2(nv * nv * robots);
+        std::vector<T> lambda(dimension * robots, T(0.3)), dlambda(dimension * robots, T(0.1)),
+            lambda_bar(dimension * robots), r(dimension * robots), dr(dimension * robots),
+            Jc(dimension * nv * robots);
+        const articulus::ContactForces<T> forces { &set, lambda.data() };
+        const articulus::ContactForces<T> tangents { &set, lambda.data(), dlambda.data() };
+        const articulus::ContactForces<T> cotangents { &set, lambda.data(), nullptr,
+            lambda_bar.data() };
+        const T* none = nullptr;
+        const T* const qd = q.data();
+        const T* const xd = x.data();
+
+        allocation::Report report;
+        // The first call of each sizes the lazily built JVP, VJP and derivative scratch.
+        const auto check = [&](const char* name, auto&& call) {
+            call();
+            report.check(name, call);
+        };
+        for (int iteration = 0; iteration < 2; ++iteration) {
+            check("rnea with contacts",
+                [&] { simd::rnea(model, ws, qd, xd, xd, none, forces, o0.data()); });
+            check("rnea_jvp with contacts", [&] {
+                simd::rnea_jvp(
+                    model, ws, qd, xd, xd, xd, xd, xd, none, none, tangents, o0.data(), o1.data());
+            });
+            check("rnea_vjp with contacts", [&] {
+                simd::rnea_vjp(model, ws, qd, xd, xd, xd, none, cotangents, o0.data(), o1.data(),
+                    o2.data(), o3.data());
+            });
+            check("rnea_derivatives with contacts", [&] {
+                simd::rnea_derivatives(model, ws, qd, xd, xd, none, forces, m0.data(), m1.data());
+            });
+            check("aba with contacts",
+                [&] { simd::aba(model, ws, qd, xd, xd, none, forces, o0.data()); });
+            check("aba_jvp with contacts", [&] {
+                simd::aba_jvp(
+                    model, ws, qd, xd, xd, xd, xd, xd, none, none, tangents, o0.data(), o1.data());
+            });
+            check("aba_vjp with contacts", [&] {
+                simd::aba_vjp(model, ws, qd, xd, xd, xd, none, cotangents, o0.data(), o1.data(),
+                    o2.data(), o3.data());
+            });
+            check("aba_derivatives with contacts", [&] {
+                simd::aba_derivatives(model, ws, qd, xd, xd, none, forces, m0.data(), m1.data(),
+                    m2.data(), o0.data());
+            });
+            check("nonlinear_effects_vjp with contacts", [&] {
+                simd::nonlinear_effects_vjp(
+                    model, ws, qd, xd, xd, none, cotangents, o0.data(), o1.data(), o2.data());
+            });
+            report.check(
+                "contact_jacobian", [&] { simd::contact_jacobian(model, ws, set, qd, Jc.data()); });
+            check("contact_jacobian_transpose_matvec_vjp", [&] {
+                simd::contact_jacobian_transpose_matvec_vjp(
+                    model, ws, cotangents, qd, xd, o0.data(), o1.data());
+            });
+            check("contact_acceleration_jvp", [&] {
+                simd::contact_acceleration_jvp(
+                    model, ws, set, qd, xd, xd, xd, xd, xd, r.data(), dr.data());
+            });
+            check("contact_acceleration_vjp", [&] {
+                simd::contact_acceleration_vjp(model, ws, set, qd, xd, xd, lambda.data(), r.data(),
+                    o0.data(), o1.data(), o2.data());
+            });
+            check("robot_major rnea_vjp with contacts", [&] {
+                major::rnea_vjp(model, ws, qd, xd, xd, xd, cotangents, o0.data(), o1.data(),
+                    o2.data(), o3.data());
+            });
+            check("robot_major aba_jvp with contacts", [&] {
+                major::aba_jvp(model, ws, qd, xd, xd, xd, xd, xd, tangents, o0.data(), o1.data());
+            });
+            check("robot_major contact_jacobian",
+                [&] { major::contact_jacobian(model, ws, set, qd, Jc.data()); });
+            check("robot_major contact_acceleration_vjp", [&] {
+                major::contact_acceleration_vjp(model, ws, set, qd, xd, xd, lambda.data(), r.data(),
+                    o0.data(), o1.data(), o2.data());
+            });
+        }
+        report.require_none(
+            "SIMD contact calls with " + std::to_string(threads) + " requested thread(s)");
+    }
+
     template <class T> void check_thread_matrix()
     {
         constexpr int width = articulus::simd::native_width_v<T>;
@@ -414,6 +533,8 @@ namespace articulus_test::simd_allocations
         check_calls_do_not_allocate<T>(64, 2 * width + 1);
         check_derivative_calls_do_not_allocate<T>(1, 4 * width + 1);
         check_derivative_calls_do_not_allocate<T>(3, 4 * width + 1);
+        check_contact_calls_do_not_allocate<T>(1, 4 * width + 1);
+        check_contact_calls_do_not_allocate<T>(3, 4 * width + 1);
     }
 
     TestCases cases()

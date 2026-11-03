@@ -25,6 +25,7 @@
 #include <articulus/algorithm/detail/core/aba_vjp.hpp>
 #include <articulus/algorithm/detail/core/aba_vjp_mimic.hpp>
 #include <articulus/algorithm/simd/aba.hpp>
+#include <articulus/algorithm/simd/detail/contacts.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 
 #include <algorithm>
@@ -38,8 +39,9 @@ namespace articulus::simd
         template <bool HasMimic, ArrayLayout Layout, class T, int Width>
         void aba_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, const T* tau, const T* a_bar, const T* external_forces, T* a, T* tau_bar,
-            T* q_bar, T* v_bar)
+            T* q_bar, T* v_bar, const ContactForces<T>* contacts = nullptr)
         {
+            const ContactSetView<T> contact_arrays = contact_view(contacts);
             auto& jvp_storage = workspace.jvp_storage();
             auto& vjp_storage = workspace.vjp_storage();
             const int nv = model.nv();
@@ -61,6 +63,7 @@ namespace articulus::simd
                         nullptr, packed_robot, external_forces, nullptr, pack_tau, pack_a };
                     context.slot = worker;
                     block.attach(context);
+                    attach_contacts<Layout>(context, contacts, contact_arrays);
                     if constexpr (HasMimic) {
                         context.mimic_storage = clusters;
                     }
@@ -109,7 +112,7 @@ namespace articulus::simd
     template <bool Validate, ArrayLayout Layout = ArrayLayout::coordinate_major, class T, int Width>
     void aba_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
         const T* tau, const T* a_bar, const T* external_forces, T* a, T* tau_bar, T* q_bar,
-        T* v_bar)
+        T* v_bar, const ContactForces<T>* contacts = nullptr)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if constexpr (Validate) {
@@ -127,14 +130,15 @@ namespace articulus::simd
 #else
         (void)Validate;
 #endif
+        detail::validate_contacts(model, workspace, contacts);
         workspace.invalidate_body_state();
 
         if (model.num_mimic_joints() > 0) {
-            detail::aba_vjp_pass<true, Layout>(
-                model, workspace, q, v, tau, a_bar, external_forces, a, tau_bar, q_bar, v_bar);
+            detail::aba_vjp_pass<true, Layout>(model, workspace, q, v, tau, a_bar, external_forces,
+                a, tau_bar, q_bar, v_bar, contacts);
         } else {
-            detail::aba_vjp_pass<false, Layout>(
-                model, workspace, q, v, tau, a_bar, external_forces, a, tau_bar, q_bar, v_bar);
+            detail::aba_vjp_pass<false, Layout>(model, workspace, q, v, tau, a_bar, external_forces,
+                a, tau_bar, q_bar, v_bar, contacts);
         }
     }
 
@@ -182,6 +186,23 @@ namespace articulus::simd
             q_bar, v_bar);
     }
 
+    // clang-format off
+    /**
+     * @overload
+     * @brief With contacts: `contacts.forces[entry * batch_size + robot]`, and
+     * `contacts.cotangents` receiving @f$\bar\lambda@f$ in the same layout (or null). They add to
+     * any `external_forces` (which may be null).
+     */
+    // clang-format on
+    template <class T, int Width = native_width_v<T>>
+    void aba_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* tau, const T* a_bar, const T* external_forces, const ContactForces<T>& contacts,
+        T* a, T* tau_bar, T* q_bar, T* v_bar)
+    {
+        aba_vjp_impl<true>(model, workspace, q, v, tau, a_bar, external_forces, a, tau_bar, q_bar,
+            v_bar, &contacts);
+    }
+
     // `simd::robot_major` runs the same algorithm on robot-major arrays,
     // `q[robot * nq + coordinate]` and `v[robot * nv + coordinate]`, inputs and outputs alike,
     // without external forces.
@@ -194,6 +215,17 @@ namespace articulus::simd
         {
             aba_vjp_impl<true, ArrayLayout::robot_major>(model, workspace, q, v, tau, a_bar,
                 static_cast<const T*>(nullptr), a, tau_bar, q_bar, v_bar);
+        }
+
+        // With contacts: `contacts.forces[robot * force_dimension + entry]`, and
+        // `contacts.cotangents` receiving @f$\bar\lambda@f$ in the same layout (or null).
+        template <class T, int Width>
+        void aba_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+            const T* tau, const T* a_bar, const ContactForces<T>& contacts, T* a, T* tau_bar,
+            T* q_bar, T* v_bar)
+        {
+            aba_vjp_impl<true, ArrayLayout::robot_major>(model, workspace, q, v, tau, a_bar,
+                static_cast<const T*>(nullptr), a, tau_bar, q_bar, v_bar, &contacts);
         }
 
     } // namespace robot_major

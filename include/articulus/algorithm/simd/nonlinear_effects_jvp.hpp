@@ -48,6 +48,29 @@ namespace articulus::simd
             model, workspace, q, arguments, external_forces);
     }
 
+    // clang-format off
+    /**
+     * @overload
+     * @brief With contacts: `contacts.forces[entry * batch_size + robot]`, and `contacts.tangents`
+     * in the same layout (or null). They add to any `external_forces` (which may be null).
+     */
+    // clang-format on
+    template <class T, int Width>
+    void nonlinear_effects_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* v, const T* dq, const T* dv, const T* external_forces,
+        const ContactForces<T>& contacts, T* h, T* dh)
+    {
+        detail::require_coordinate_arrays(model, workspace, v, dq, dv, h, dh);
+        detail::DynamicsProductArguments<T> arguments;
+        arguments.v = v;
+        arguments.dq = dq;
+        arguments.dv = dv;
+        arguments.y = h;
+        arguments.dy = dh;
+        detail::run_dynamics_product<detail::DynamicsProduct::nonlinear_effects_jvp>(
+            model, workspace, q, arguments, external_forces, &contacts);
+    }
+
     namespace robot_major
     {
 
@@ -64,6 +87,25 @@ namespace articulus::simd
             arguments.dy = dy;
             detail::run_dynamics_product<detail::DynamicsProduct::nonlinear_effects_jvp,
                 ArrayLayout::robot_major>(model, workspace, q, arguments);
+        }
+
+        // With contacts: `contacts.forces[robot * force_dimension + entry]`, and
+        // `contacts.tangents` in the same layout (or null).
+        template <class T, int Width>
+        void nonlinear_effects_jvp(const Model<T>& model, Workspace<T, Width>& workspace,
+            const T* q, const T* v, const T* dq, const T* dv, const ContactForces<T>& contacts,
+            T* h, T* dh)
+        {
+            detail::require_coordinate_arrays(model, workspace, v, dq, dv, h, dh);
+            detail::DynamicsProductArguments<T> arguments;
+            arguments.v = v;
+            arguments.dq = dq;
+            arguments.dv = dv;
+            arguments.y = h;
+            arguments.dy = dh;
+            detail::run_dynamics_product<detail::DynamicsProduct::nonlinear_effects_jvp,
+                ArrayLayout::robot_major>(
+                model, workspace, q, arguments, static_cast<const T*>(nullptr), &contacts);
         }
 
     } // namespace robot_major

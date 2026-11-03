@@ -649,6 +649,20 @@ namespace articulus::detail
 
         ARTICULUS_HD T contact_value(const T* array, int entry) const { return array[entry]; }
 
+        // Jc[coordinate * force_dimension + row] += value, a mimic column onto its source's.
+        ARTICULUS_HD void add_contact_jacobian_entry(
+            T* Jc, int row, int body, int column, T value) const
+        {
+            int coordinate = model.v_index[body] + column;
+            if constexpr (HasMimic) {
+                if (is_mimic(model, body)) {
+                    coordinate = model.v_index[model.mimic_source[body]];
+                    value *= model.mimic_multiplier[body];
+                }
+            }
+            Jc[coordinate * contact_set->force_dimension + row] += value;
+        }
+
         ARTICULUS_HD void store_contact_value(T* array, int entry, T value) const
         {
             array[entry] = value;

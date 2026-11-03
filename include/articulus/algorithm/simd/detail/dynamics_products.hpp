@@ -1,6 +1,7 @@
 #pragma once
 
 #include <articulus/algorithm/detail/core/dynamics_products.hpp>
+#include <articulus/algorithm/simd/detail/contacts.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 
 #include <algorithm>
@@ -31,8 +32,10 @@ namespace articulus::simd::detail
 
     template <DynamicsProduct Product, bool HasMimic, ArrayLayout Layout, class T, int Width>
     void dynamics_product_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const DynamicsProductArguments<T>& arguments, const T* external_forces)
+        const DynamicsProductArguments<T>& arguments, const T* external_forces,
+        const ContactForces<T>* contacts)
     {
+        const ContactSetView<T> contact_arrays = contact_view(contacts);
         typename Workspace<T, Width>::JvpStorage* jvp_storage = nullptr;
         typename Workspace<T, Width>::VjpStorage* vjp_storage = nullptr;
         if constexpr (articulus::detail::algorithm_core::dynamics_product_needs_jvp(Product)) {
@@ -65,6 +68,7 @@ namespace articulus::simd::detail
                     nullptr, packed_robot, external_forces, nullptr };
                 context.slot = worker;
                 block.attach(context);
+                attach_contacts<Layout>(context, contacts, contact_arrays);
                 context.frame_major_count = Layout == ArrayLayout::robot_major ? 1 : 0;
                 context.jvp_storage = jvp_storage;
                 context.vjp_storage = vjp_storage;
@@ -87,15 +91,17 @@ namespace articulus::simd::detail
         int Width>
     void run_dynamics_product(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const DynamicsProductArguments<T>& arguments,
-        const typename std::common_type<T>::type* external_forces = nullptr)
+        const typename std::common_type<T>::type* external_forces = nullptr,
+        const ContactForces<typename std::common_type<T>::type>* contacts = nullptr)
     {
+        validate_contacts(model, workspace, contacts);
         workspace.invalidate_body_state();
         if (model.num_mimic_joints() > 0) {
             dynamics_product_pass<Product, true, Layout>(
-                model, workspace, q, arguments, external_forces);
+                model, workspace, q, arguments, external_forces, contacts);
         } else {
             dynamics_product_pass<Product, false, Layout>(
-                model, workspace, q, arguments, external_forces);
+                model, workspace, q, arguments, external_forces, contacts);
         }
     }
 

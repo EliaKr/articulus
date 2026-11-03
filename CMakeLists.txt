@@ -715,6 +715,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/kinematics_tests.cpp
             tests/simd/jacobian_tests.cpp
             tests/simd/center_of_mass_tests.cpp
+            tests/simd/contacts_tests.cpp
             tests/simd/coriolis_centroidal_tests.cpp
             tests/simd/rnea_tests.cpp
             tests/simd/aba_tests.cpp

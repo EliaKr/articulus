@@ -22,7 +22,6 @@
 #include <articulus/algorithm/detail/contacts.hpp>
 #include <articulus/algorithm/detail/core/contact_kinematics.hpp>
 #include <articulus/algorithm/detail/dynamics_products.hpp>
-#include <articulus/algorithm/jacobian.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -73,31 +72,19 @@ namespace articulus
     /**
      * @brief The stacked contact Jacobian, `force_dimension() x nv`, column-major as the frame Jacobians:
      * `Jc[column * force_dimension() + row]`.
-     * @complexity One frame Jacobian per contact.
+     * @complexity One walk to the root per row.
      */
     // clang-format on
     template <class T>
     void contact_jacobian(const ModelView<T>& model, Workspace<T>& workspace,
         const ContactSet<T>& set, const T* q, T* Jc)
     {
-#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
-        detail::require_contact_set(model, set);
-#endif
-        const int dimension = set.force_dimension();
-        const auto view = set.view();
-        T* columns = workspace.contact_columns.data();
-        for (int contact = 0; contact < view.count; ++contact) {
-            frame_jacobian(
-                model, workspace, q, view.frame[contact], columns, view.coordinates(contact));
-            const int rows = view.dimension(contact);
-            const int first = view.is_point(contact) ? 3 : 0;
-            for (int column = 0; column < model.nv; ++column) {
-                for (int row = 0; row < rows; ++row) {
-                    Jc[static_cast<std::size_t>(column) * dimension + view.offset[contact] + row]
-                        = columns[static_cast<std::size_t>(column) * 6 + first + row];
-                }
-            }
-        }
+        std::fill(Jc, Jc + static_cast<std::size_t>(set.force_dimension()) * model.nv, T(0));
+        detail::contact_run(model, workspace, static_cast<JvpWorkspace<T>*>(nullptr),
+            static_cast<VjpWorkspace<T>*>(nullptr), ContactForces<T> { &set }, q,
+            [&](auto& context) {
+                articulus::detail::algorithm_core::contact_jacobian(context, Jc);
+            });
     }
 
     /** @overload */

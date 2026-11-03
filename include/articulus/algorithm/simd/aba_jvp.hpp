@@ -26,6 +26,7 @@
 #include <articulus/algorithm/detail/core/aba_jvp.hpp>
 #include <articulus/algorithm/detail/core/aba_jvp_mimic.hpp>
 #include <articulus/algorithm/simd/aba.hpp>
+#include <articulus/algorithm/simd/detail/contacts.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 
 namespace articulus::simd
@@ -37,8 +38,10 @@ namespace articulus::simd
         template <bool HasMimic, ArrayLayout Layout, class T, int Width>
         void aba_jvp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
-            const T* external_forces, const T* external_force_tangents, T* a, T* da)
+            const T* external_forces, const T* external_force_tangents, T* a, T* da,
+            const ContactForces<T>* contacts = nullptr)
         {
+            const ContactSetView<T> contact_arrays = contact_view(contacts);
             auto& jvp_storage = workspace.jvp_storage();
             const int nv = model.nv();
             auto* clusters = HasMimic ? &workspace.mimic_storage() : nullptr;
@@ -55,6 +58,7 @@ namespace articulus::simd
                         nullptr, packed_robot, external_forces, nullptr, pack_tau, pack_a };
                     context.slot = worker;
                     block.attach(context);
+                    attach_contacts<Layout>(context, contacts, contact_arrays);
                     if constexpr (HasMimic) {
                         context.mimic_storage = clusters;
                     }
@@ -95,7 +99,8 @@ namespace articulus::simd
             int Width>
         void aba_jvp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, const T* tau, const T* dq, const T* dv, const T* dtau,
-            const T* external_forces, const T* external_force_tangents, T* a, T* da)
+            const T* external_forces, const T* external_force_tangents, T* a, T* da,
+            const ContactForces<T>* contacts = nullptr)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if constexpr (Validate) {
@@ -113,14 +118,15 @@ namespace articulus::simd
 #else
             (void)Validate;
 #endif
+            detail::validate_contacts(model, workspace, contacts);
             workspace.invalidate_body_state();
 
             if (model.num_mimic_joints() > 0) {
                 aba_jvp_pass<true, Layout>(model, workspace, q, v, tau, dq, dv, dtau,
-                    external_forces, external_force_tangents, a, da);
+                    external_forces, external_force_tangents, a, da, contacts);
             } else {
                 aba_jvp_pass<false, Layout>(model, workspace, q, v, tau, dq, dv, dtau,
-                    external_forces, external_force_tangents, a, da);
+                    external_forces, external_force_tangents, a, da, contacts);
             }
         }
 
@@ -172,6 +178,22 @@ namespace articulus::simd
             static_cast<const T*>(nullptr), a, da);
     }
 
+    // clang-format off
+    /**
+     * @overload
+     * @brief With contacts: `contacts.forces[entry * batch_size + robot]`, and `contacts.tangents`
+     * in the same layout (or null). They add to any `external_forces` (which may be null).
+     */
+    // clang-format on
+    template <class T, int Width = native_width_v<T>>
+    void aba_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* tau, const T* dq, const T* dv, const T* dtau, const T* external_forces,
+        const T* external_force_tangents, const ContactForces<T>& contacts, T* a, T* da)
+    {
+        detail::aba_jvp_impl<true>(model, workspace, q, v, tau, dq, dv, dtau, external_forces,
+            external_force_tangents, a, da, &contacts);
+    }
+
     // `simd::robot_major` runs the same algorithm on robot-major arrays,
     // `q[robot * nq + coordinate]` and `v[robot * nv + coordinate]`, inputs and outputs alike,
     // without external forces.
@@ -185,6 +207,18 @@ namespace articulus::simd
             simd::detail::aba_jvp_impl<true, ArrayLayout::robot_major>(model, workspace, q, v, tau,
                 dq, dv, dtau, static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), a,
                 da);
+        }
+
+        // With contacts: `contacts.forces[robot * force_dimension + entry]`, and
+        // `contacts.tangents` in the same layout (or null).
+        template <class T, int Width>
+        void aba_jvp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+            const T* tau, const T* dq, const T* dv, const T* dtau, const ContactForces<T>& contacts,
+            T* a, T* da)
+        {
+            simd::detail::aba_jvp_impl<true, ArrayLayout::robot_major>(model, workspace, q, v, tau,
+                dq, dv, dtau, static_cast<const T*>(nullptr), static_cast<const T*>(nullptr), a, da,
+                &contacts);
         }
 
     } // namespace robot_major

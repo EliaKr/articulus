@@ -36,6 +36,40 @@ namespace articulus::detail::algorithm_core
         }
     }
 
+    // Jc += the stacked contact Jacobian, through the context's add_contact_jacobian_entry. Row r
+    // of Jc is (J_c^T e_r)^T: the reduction of the body wrench of a unit force along r.
+    template <class Context>
+    ARTICULUS_HD void contact_jacobian(Context& context, typename Context::scalar_type* Jc)
+    {
+        using value_type = typename Context::value_type;
+        const auto& set = *context.contact_set;
+        if (set.has_world_coordinates()) {
+            contact_world_transforms(context);
+        }
+        for (int contact = 0; contact < set.count; ++contact) {
+            const auto X = contact_placement(context, contact);
+            for (int row = 0; row < set.dimension(contact); ++row) {
+                SpatialForce<value_type> given { };
+                if (set.is_point(contact)) {
+                    given.force[row] = value_type(1);
+                } else if (row < 3) {
+                    given.torque[row] = value_type(1);
+                } else {
+                    given.force[row - 3] = value_type(1);
+                }
+                SpatialForce<value_type> F
+                    = X.apply_force_to_parent(contact_frame_wrench(context, contact, given));
+                for (int body = set.body[contact]; body >= 0; body = context.parent(body)) {
+                    for (int column = 0; column < context.vjp_dimension(body); ++column) {
+                        context.add_contact_jacobian_entry(Jc, set.offset[contact] + row, body,
+                            column, motion_force_dot(context.joint_subspace(body, column), F));
+                    }
+                    F = context.xup(body).apply_force_to_parent(F);
+                }
+            }
+        }
+    }
+
     // The frame's velocity, acceleration, and with world coordinates its transform from the world.
     template <class Context>
     ARTICULUS_HD SpatialMotion<typename Context::value_type> contact_classical(

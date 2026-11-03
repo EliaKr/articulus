@@ -18,6 +18,7 @@
 // clang-format on
 
 #include <articulus/algorithm/detail/core/rnea_vjp.hpp>
+#include <articulus/algorithm/simd/detail/contacts.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 #include <articulus/algorithm/simd/rnea.hpp>
 
@@ -32,8 +33,9 @@ namespace articulus::simd
         template <bool HasMimic, ArrayLayout Layout, class T, int Width>
         void rnea_vjp_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, const T* a, const T* tau_bar, const T* external_forces, T* tau, T* q_bar,
-            T* v_bar, T* a_bar)
+            T* v_bar, T* a_bar, const ContactForces<T>* contacts = nullptr)
         {
+            const ContactSetView<T> contact_arrays = contact_view(contacts);
             auto& vjp_storage = workspace.vjp_storage();
             const int nv = model.nv();
             const int bodies = model.num_bodies();
@@ -50,6 +52,7 @@ namespace articulus::simd
                         pack_a, packed_robot, external_forces, pack_tau };
                     context.slot = worker;
                     block.attach(context);
+                    attach_contacts<Layout>(context, contacts, contact_arrays);
                     context.vjp_storage = &vjp_storage;
                     for (int body = 0; body < bodies; ++body) {
                         context.velocity_cotangent(body) = SpatialForce<Pack<T, Width>> { };
@@ -74,7 +77,7 @@ namespace articulus::simd
     template <bool Validate, ArrayLayout Layout = ArrayLayout::coordinate_major, class T, int Width>
     void rnea_vjp_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, const T* tau_bar, const T* external_forces, T* tau, T* q_bar,
-        T* v_bar, T* a_bar)
+        T* v_bar, T* a_bar, const ContactForces<T>* contacts = nullptr)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if constexpr (Validate) {
@@ -92,14 +95,15 @@ namespace articulus::simd
 #else
         (void)Validate;
 #endif
+        detail::validate_contacts(model, workspace, contacts);
         workspace.invalidate_body_state();
 
         if (model.num_mimic_joints() > 0) {
-            detail::rnea_vjp_pass<true, Layout>(
-                model, workspace, q, v, a, tau_bar, external_forces, tau, q_bar, v_bar, a_bar);
+            detail::rnea_vjp_pass<true, Layout>(model, workspace, q, v, a, tau_bar, external_forces,
+                tau, q_bar, v_bar, a_bar, contacts);
         } else {
-            detail::rnea_vjp_pass<false, Layout>(
-                model, workspace, q, v, a, tau_bar, external_forces, tau, q_bar, v_bar, a_bar);
+            detail::rnea_vjp_pass<false, Layout>(model, workspace, q, v, a, tau_bar,
+                external_forces, tau, q_bar, v_bar, a_bar, contacts);
         }
     }
 
@@ -147,6 +151,23 @@ namespace articulus::simd
             v_bar, a_bar);
     }
 
+    // clang-format off
+    /**
+     * @overload
+     * @brief With contacts: `contacts.forces[entry * batch_size + robot]`, and
+     * `contacts.cotangents` receiving @f$\bar\lambda@f$ in the same layout (or null). They add to
+     * any `external_forces` (which may be null).
+     */
+    // clang-format on
+    template <class T, int Width = native_width_v<T>>
+    void rnea_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* a, const T* tau_bar, const T* external_forces, const ContactForces<T>& contacts,
+        T* tau, T* q_bar, T* v_bar, T* a_bar)
+    {
+        rnea_vjp_impl<true>(model, workspace, q, v, a, tau_bar, external_forces, tau, q_bar, v_bar,
+            a_bar, &contacts);
+    }
+
     // `simd::robot_major` runs the same algorithm on robot-major arrays,
     // `q[robot * nq + coordinate]` and `v[robot * nv + coordinate]`, inputs and outputs alike,
     // without external forces.
@@ -159,6 +180,17 @@ namespace articulus::simd
         {
             rnea_vjp_impl<true, ArrayLayout::robot_major>(model, workspace, q, v, a, tau_bar,
                 static_cast<const T*>(nullptr), tau, q_bar, v_bar, a_bar);
+        }
+
+        // With contacts: `contacts.forces[robot * force_dimension + entry]`, and
+        // `contacts.cotangents` receiving @f$\bar\lambda@f$ in the same layout (or null).
+        template <class T, int Width>
+        void rnea_vjp(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+            const T* a, const T* tau_bar, const ContactForces<T>& contacts, T* tau, T* q_bar,
+            T* v_bar, T* a_bar)
+        {
+            rnea_vjp_impl<true, ArrayLayout::robot_major>(model, workspace, q, v, a, tau_bar,
+                static_cast<const T*>(nullptr), tau, q_bar, v_bar, a_bar, &contacts);
         }
 
     } // namespace robot_major

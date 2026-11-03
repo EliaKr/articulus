@@ -22,6 +22,7 @@
 
 #include <articulus/algorithm/detail/core/aba.hpp>
 #include <articulus/algorithm/detail/core/aba_mimic.hpp>
+#include <articulus/algorithm/simd/detail/contacts.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 #include <articulus/algorithm/simd/rnea.hpp>
 
@@ -37,8 +38,10 @@ namespace articulus::simd
         // false the plain elimination.
         template <bool HasMimic, ArrayLayout Layout, class T, int Width>
         void aba_pass(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-            const T* tau, const T* external_forces, T* a)
+            const T* tau, const T* external_forces, T* a,
+            const ContactForces<T>* contacts = nullptr)
         {
+            const ContactSetView<T> contact_arrays = contact_view(contacts);
             const int nv = model.nv();
             auto* clusters = HasMimic ? &workspace.mimic_storage() : nullptr;
             for_each_block_pack<HasMimic, Layout>(model, workspace, q,
@@ -50,6 +53,7 @@ namespace articulus::simd
                         nullptr, packed_robot, external_forces, nullptr, pack_tau, pack_a };
                     context.slot = worker;
                     block.attach(context);
+                    attach_contacts<Layout>(context, contacts, contact_arrays);
                     if constexpr (HasMimic) {
                         context.mimic_storage = clusters;
                     }
@@ -73,7 +77,7 @@ namespace articulus::simd
     // clang-format on
     template <bool Validate, ArrayLayout Layout = ArrayLayout::coordinate_major, class T, int Width>
     void aba_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
-        const T* tau, const T* external_forces, T* a)
+        const T* tau, const T* external_forces, T* a, const ContactForces<T>* contacts = nullptr)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if constexpr (Validate) {
@@ -90,11 +94,14 @@ namespace articulus::simd
 #else
         (void)Validate;
 #endif
+        detail::validate_contacts(model, workspace, contacts);
         workspace.invalidate_body_state();
         if (model.num_mimic_joints() > 0) {
-            detail::aba_pass<true, Layout>(model, workspace, q, v, tau, external_forces, a);
+            detail::aba_pass<true, Layout>(
+                model, workspace, q, v, tau, external_forces, a, contacts);
         } else {
-            detail::aba_pass<false, Layout>(model, workspace, q, v, tau, external_forces, a);
+            detail::aba_pass<false, Layout>(
+                model, workspace, q, v, tau, external_forces, a, contacts);
         }
     }
 
@@ -168,6 +175,20 @@ namespace articulus::simd
             batch.external_forces_data(), batch.a_data());
     }
 
+    // clang-format off
+    /**
+     * @overload
+     * @brief With contacts: `contacts.forces[entry * batch_size + robot]`. They add to any
+     * `external_forces` (which may be null).
+     */
+    // clang-format on
+    template <class T, int Width = native_width_v<T>>
+    void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+        const T* tau, const T* external_forces, const ContactForces<T>& contacts, T* a)
+    {
+        aba_impl<true>(model, workspace, q, v, tau, external_forces, a, &contacts);
+    }
+
     // `simd::robot_major` runs the same algorithm on robot-major arrays,
     // `q[robot * nq + coordinate]` and `v[robot * nv + coordinate]`, inputs and outputs alike,
     // without external forces.
@@ -180,6 +201,15 @@ namespace articulus::simd
         {
             aba_impl<true, ArrayLayout::robot_major>(
                 model, workspace, q, v, tau, static_cast<const T*>(nullptr), a);
+        }
+
+        // With contacts: `contacts.forces[robot * force_dimension + entry]`.
+        template <class T, int Width>
+        void aba(const Model<T>& model, Workspace<T, Width>& workspace, const T* q, const T* v,
+            const T* tau, const ContactForces<T>& contacts, T* a)
+        {
+            aba_impl<true, ArrayLayout::robot_major>(
+                model, workspace, q, v, tau, static_cast<const T*>(nullptr), a, &contacts);
         }
 
     } // namespace robot_major

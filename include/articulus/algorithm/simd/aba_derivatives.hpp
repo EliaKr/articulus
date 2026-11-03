@@ -20,6 +20,7 @@
 
 #include <articulus/algorithm/detail/core/aba_derivatives.hpp>
 #include <articulus/algorithm/simd/aba.hpp>
+#include <articulus/algorithm/simd/detail/contacts.hpp>
 #include <articulus/algorithm/simd/detail/dynamics_context.hpp>
 #include <articulus/algorithm/simd/detail/mimic_tree.hpp>
 #include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
@@ -126,19 +127,20 @@ namespace articulus::simd
     // coordinates, and da/dx = -Minv dtau/dx.
     template <class T, int Width>
     void aba_derivatives_mimic(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* tau, const T* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a)
+        const T* v, const T* tau, const T* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a,
+        const ContactForces<T>* contacts = nullptr)
     {
         auto& tree = workspace.tree_state();
         const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
         const std::size_t n = static_cast<std::size_t>(model.nv());
-        aba_impl<false>(model, workspace, q, v, tau, external_forces, a);
+        aba_impl<false>(model, workspace, q, v, tau, external_forces, a, contacts);
         inverse_mass_matrix_impl<false>(model, workspace, q, ddq_dtau);
         detail::mimic_expand_positions(model, workspace, q, tree.q.data());
         detail::mimic_expand_rates(model, workspace, v, tree.v.data());
         detail::mimic_expand_rates(model, workspace, a, tree.a.data());
         rnea_derivatives_impl<false>(workspace.tree_model(), workspace.tree_workspace(),
             tree.q.data(), tree.v.data(), tree.a.data(), external_forces, tree.dense_a.data(),
-            tree.dense_b.data());
+            tree.dense_b.data(), contacts);
         detail::mimic_project_matrix(model, workspace, tree.dense_a.data(), tree.reduced_a.data());
         detail::mimic_project_matrix(model, workspace, tree.dense_b.data(), tree.reduced_b.data());
         detail::mimic_add_passive_slope(model, workspace, v, tree.reduced_b.data());
@@ -165,7 +167,8 @@ namespace articulus::simd
 
     template <bool Validate, class T, int Width>
     void aba_derivatives_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
-        const T* v, const T* tau, const T* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a)
+        const T* v, const T* tau, const T* external_forces, T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a,
+        const ContactForces<T>* contacts = nullptr)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         if constexpr (Validate) {
@@ -182,16 +185,18 @@ namespace articulus::simd
 #else
         (void)Validate;
 #endif
+        detail::validate_contacts(model, workspace, contacts);
         if (workspace.has_mimic()) {
             if (a == nullptr) {
                 a = workspace.derivative_storage().acceleration.data();
             }
-            aba_derivatives_mimic(
-                model, workspace, q, v, tau, external_forces, ddq_dq, ddq_dv, ddq_dtau, a);
+            aba_derivatives_mimic(model, workspace, q, v, tau, external_forces, ddq_dq, ddq_dv,
+                ddq_dtau, a, contacts);
             return;
         }
         workspace.invalidate_body_state();
         auto& storage = workspace.derivative_storage();
+        const ContactSetView<T> contact_arrays = detail::contact_view(contacts);
         if (a == nullptr) {
             a = storage.acceleration.data();
         }
@@ -202,6 +207,8 @@ namespace articulus::simd
                     packed_robot, external_forces, nullptr, tau, a };
                 context.slot = worker;
                 context.storage = &storage;
+                detail::attach_contacts<ArrayLayout::coordinate_major>(
+                    context, contacts, contact_arrays);
                 articulus::detail::algorithm_core::aba_derivatives(
                     context, workspace.root_acceleration(packed_robot), ddq_dtau);
                 detail::negated_sparse_products(context, ddq_dq, ddq_dv);
@@ -293,6 +300,22 @@ namespace articulus::simd
         aba_derivatives_impl<false>(model, batch.workspace(), batch.q_data(), batch.v_data(),
             batch.tau_data(), batch.external_forces_data(), ddq_dq, ddq_dv, ddq_dtau,
             batch.a_data());
+    }
+
+    // clang-format off
+    /**
+     * @overload
+     * @brief With contacts: `contacts.forces[entry * batch_size + robot]`. They add to any
+     * `external_forces` (which may be null).
+     */
+    // clang-format on
+    template <class T, int Width = native_width_v<T>>
+    void aba_derivatives(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
+        const T* v, const T* tau, const T* external_forces, const ContactForces<T>& contacts,
+        T* ddq_dq, T* ddq_dv, T* ddq_dtau, T* a = nullptr)
+    {
+        aba_derivatives_impl<true>(
+            model, workspace, q, v, tau, external_forces, ddq_dq, ddq_dv, ddq_dtau, a, &contacts);
     }
 
 } // namespace articulus::simd
