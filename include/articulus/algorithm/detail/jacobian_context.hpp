@@ -35,8 +35,9 @@ namespace articulus::detail
         {
             if constexpr (HasMimic) {
                 if (is_mimic(model, body)) {
-                    const T mimic_q = mimic_position(model, body, q);
-                    return model.joint_models[body].compose_transform(model.Xtree[body], &mimic_q);
+                    T mimic_q[7] { };
+                    mimic_q[0] = mimic_position(model, body, q);
+                    return model.joint_models[body].compose_transform(model.Xtree[body], mimic_q);
                 }
             }
             const int qi = model.q_index[body];

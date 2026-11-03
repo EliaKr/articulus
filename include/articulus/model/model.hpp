@@ -807,12 +807,13 @@ namespace articulus
             T* tolerance, std::size_t tolerance_stride) const
         {
             const std::size_t count = parent_.size();
-            std::vector<T> angular(count, T(0));
-            std::vector<T> cross(count, T(0));
-            std::vector<T> linear(count, T(0));
+            std::vector<T> scales(3 * count, T(0));
+            T* angular = scales.data();
+            T* cross = angular + count;
+            T* linear = cross + count;
             for (int index = 0; index < num_bodies(); ++index) {
-                accumulate_joint_inertia_scale(index, inertia[index * inertia_stride],
-                    angular.data(), cross.data(), linear.data(), tolerance, tolerance_stride);
+                accumulate_joint_inertia_scale(index, inertia[index * inertia_stride], angular,
+                    cross, linear, tolerance, tolerance_stride);
             }
         }
 

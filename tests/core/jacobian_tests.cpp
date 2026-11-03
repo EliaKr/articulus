@@ -77,7 +77,7 @@ namespace articulus_test::scalar_jacobian
         expect_near(world_frame_jacobian[3], -1.0, 1e-12, "world frame Jacobian linear x");
         expect_near(world_frame_jacobian[4], 0.0, 1e-12, "world frame Jacobian linear y");
 
-        T joint_jacobian[6] { };
+        T joint_jacobian[36] { };
         model.joint_models()[link].jacobian(joint_jacobian);
         expect_near(joint_jacobian[2], 1.0, 1e-12, "joint Jacobian angular z");
         expect_near(joint_jacobian[3], 0.0, 1e-12, "joint Jacobian linear x");
