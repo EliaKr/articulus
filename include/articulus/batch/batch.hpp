@@ -1,5 +1,6 @@
 #pragma once
 
+#include <articulus/model/contacts.hpp>
 #include <articulus/model/model.hpp>
 #include <articulus/spatial/matrix6.hpp>
 
@@ -221,6 +222,17 @@ namespace articulus
         // and coriolis6.
         SpatialMatrix6<T>* tangent_inertia6 { };
         SpatialMatrix6<T>* tangent_coriolis6 { };
+        // Contacts (see the CUDA Batch::upload_contacts): the set's device arrays and whether one
+        // is attached; the forces, their tangents and cotangents, entry * batch_size +
+        // environment, each null when absent; per-body scratch, body * batch_size + environment.
+        ContactSetView<T> contact_set { };
+        bool has_contacts { false };
+        const T* contact_forces { };
+        const T* contact_force_tangents { };
+        T* contact_force_cotangents { };
+        SpatialForce<T>* contact_wrench { };
+        SpatialForce<T>* contact_tangent { };
+        SpatialMotion<T>* contact_motion { };
     };
 
     template <class T> struct BatchWorkspace

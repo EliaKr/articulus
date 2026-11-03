@@ -44,6 +44,7 @@ namespace articulus::cuda
 
             detail::DynamicsContext<T, false> context { model, workspace, v, a, env,
                 external_forces, tau };
+            detail::attach_contacts(context);
             context.dq_input = dq;
             context.dv_input = dv;
             context.da_input = da;
@@ -67,6 +68,7 @@ namespace articulus::cuda
 
             detail::DynamicsContext<T, true> context { model, workspace, v, a, env, external_forces,
                 tau };
+            detail::attach_contacts(context);
             context.dq_input = dq;
             context.dv_input = dv;
             context.da_input = da;
@@ -142,6 +144,7 @@ namespace articulus::cuda
 
             detail::DynamicsContext<T, false> context { model, workspace, v, nullptr, env,
                 external_forces, nullptr, tau, a };
+            detail::attach_contacts(context);
             articulus::detail::algorithm_core::forward_velocities(context);
             articulus::detail::algorithm_core::initialize_aba(context);
             const bool ok = articulus::detail::algorithm_core::backward_aba(context);
@@ -186,6 +189,7 @@ namespace articulus::cuda
 
             detail::DynamicsContext<T, true> context { model, workspace, v, nullptr, env,
                 external_forces, nullptr, tau, a };
+            detail::attach_contacts(context);
             articulus::detail::algorithm_core::forward_velocities(context);
             articulus::detail::algorithm_core::initialize_aba(context);
             articulus::detail::algorithm_core::initialize_mimic_clusters(context);

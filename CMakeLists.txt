@@ -361,6 +361,7 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/center_of_mass.cu
         src/cuda/centroidal.cu
         src/cuda/configuration.cu
+        src/cuda/contacts.cu
         src/cuda/coriolis.cu
         src/cuda/dense_derivatives.cu
         src/cuda/energy.cu
@@ -778,6 +779,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/cuda/kinematics_tests.cu
             tests/cuda/jacobian_tests.cu
             tests/cuda/center_of_mass_tests.cu
+            tests/cuda/contacts_tests.cu
             tests/cuda/coriolis_centroidal_tests.cu
             tests/cuda/rnea_tests.cu
             tests/cuda/aba_tests.cu

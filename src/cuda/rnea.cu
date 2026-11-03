@@ -25,6 +25,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::compute_transforms(context);
             detail::DynamicsContext<T, false> motion_context { model, workspace, v, a, env,
                 external_forces, tau };
+            detail::attach_contacts(motion_context);
             articulus::detail::algorithm_core::rnea(
                 motion_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) });
         }
@@ -44,6 +45,7 @@ namespace articulus::cuda
             articulus::detail::algorithm_core::compute_transforms(context);
             detail::DynamicsContext<T, true> motion_context { model, workspace, v, a, env,
                 external_forces, tau };
+            detail::attach_contacts(motion_context);
             articulus::detail::algorithm_core::rnea(
                 motion_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) });
         }

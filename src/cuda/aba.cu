@@ -29,6 +29,7 @@ namespace articulus::cuda
 
             detail::DynamicsContext<T, false, PrecomputedInertia> dynamics_context { model,
                 workspace, v, nullptr, env, external_forces, nullptr, tau, a };
+            detail::attach_contacts(dynamics_context);
             articulus::detail::algorithm_core::forward_velocities(dynamics_context);
             articulus::detail::algorithm_core::aba(
                 dynamics_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) });
@@ -50,6 +51,7 @@ namespace articulus::cuda
 
             detail::DynamicsContext<T, true> dynamics_context { model, workspace, v, nullptr, env,
                 external_forces, nullptr, tau, a };
+            detail::attach_contacts(dynamics_context);
             articulus::detail::algorithm_core::forward_velocities(dynamics_context);
             articulus::detail::algorithm_core::aba_clustered(
                 dynamics_context, SpatialMotion<T> { Vec3<T> { }, -model.gravity_of(env) });

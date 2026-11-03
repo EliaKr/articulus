@@ -58,6 +58,7 @@ namespace articulus::cuda
     {
         template <class T> struct DynamicsProductAccess;
         template <class T> struct DenseDerivativeAccess;
+        template <class T> struct ContactAccess;
     }
 
     template <class T> void forward_kinematics(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
@@ -640,6 +641,10 @@ namespace articulus::cuda
             cudaFree(da_);
             cudaFree(dtau_);
             cudaFree(external_force_tangent_);
+            release_contacts();
+            cudaFree(contact_wrench_);
+            cudaFree(contact_tangent_);
+            cudaFree(contact_motion_);
             cudaFree(rnea_jvp_dtau_);
             cudaFree(mass_matvec_Mx_);
             cudaFree(aba_jvp_da_);
@@ -727,6 +732,8 @@ namespace articulus::cuda
             automatic_nonlinear_effects_threads_ = 0;
             automatic_nonlinear_effects_jvp_threads_ = 0;
             automatic_nonlinear_effects_vjp_threads_ = 0;
+            std::fill(
+                std::begin(automatic_contact_threads_), std::end(automatic_contact_threads_), 0);
             automatic_coriolis_matvec_threads_ = 0;
             automatic_coriolis_transpose_matvec_threads_ = 0;
             automatic_coriolis_matvec_jvp_threads_ = 0;
@@ -828,7 +835,50 @@ namespace articulus::cuda
                 com_subtree_moment_, com_subtree_moment_rate_, joint_jacobian_rate_,
                 jvp_tangent_velocity_, jvp_tangent_acceleration_, jvp_tangent_force_,
                 vjp_velocity_cotangent_, vjp_acceleration_cotangent_, vjp_force_cotangent_,
-                tangent_inertia6_, tangent_coriolis6_ };
+                tangent_inertia6_, tangent_coriolis6_, contact_view(), contact_count_ > 0,
+                contact_forces_, has_contact_force_tangent_ ? contact_force_tangent_ : nullptr,
+                contact_force_bar_, contact_wrench_, contact_tangent_, contact_motion_ };
+        }
+
+        // The set's arrays on the device, as the cores read them.
+        ContactSetView<T> contact_view() const
+        {
+            if (contact_count_ == 0) {
+                return { };
+            }
+            return { contact_count_, contact_dimension_, contact_index_,
+                contact_index_ + contact_count_, contact_index_ + 2 * contact_count_,
+                contact_flags_, contact_flags_ + contact_count_, contact_placement_ };
+        }
+
+        // Gives `other` this batch's contacts and forces (its tree batch), same layout.
+        void copy_contacts_to(Batch& other, cudaStream_t stream)
+        {
+            if (contact_count_ == 0) {
+                other.clear_contacts();
+                return;
+            }
+            const bool same = other.contact_count_ == contact_count_
+                && other.contact_host_index_ == contact_host_index_
+                && other.contact_host_flags_ == contact_host_flags_
+                && std::memcmp(other.contact_host_placement_.data(), contact_host_placement_.data(),
+                       contact_host_placement_.size() * sizeof(SpatialTransform<T>))
+                    == 0;
+            if (!same) {
+                other.attach_contact_arrays(contact_count_, contact_dimension_, contact_host_index_,
+                    contact_host_flags_, contact_host_placement_);
+            }
+            const std::size_t bytes
+                = static_cast<std::size_t>(contact_dimension_) * batch_size_ * sizeof(T);
+            detail::check(cudaMemcpyAsync(other.contact_forces_, contact_forces_, bytes,
+                              cudaMemcpyDeviceToDevice, stream),
+                "cudaMemcpyAsync contact forces D2D");
+            other.has_contact_force_tangent_ = has_contact_force_tangent_;
+            if (has_contact_force_tangent_) {
+                detail::check(cudaMemcpyAsync(other.contact_force_tangent_, contact_force_tangent_,
+                                  bytes, cudaMemcpyDeviceToDevice, stream),
+                    "cudaMemcpyAsync contact force tangents D2D");
+            }
         }
 
         T* q_data() { return q_; }
@@ -1124,6 +1174,92 @@ namespace articulus::cuda
         {
             has_external_forces_ = false;
             generalized_accelerations_valid_ = false;
+        }
+
+        // clang-format off
+        /**
+         * @brief Attach a contact set: from now on `rnea`, `aba`, their JVPs, VJPs and
+         * derivatives, and `nonlinear_effects` take its forces, and the VJPs write
+         * @f$\bar\lambda@f$ to `contact_force_bar_device()`.
+         *
+         * One set serves every robot; each robot has its own forces, zero until uploaded. Meant
+         * for setup: it allocates and copies the set's arrays.
+         */
+        // clang-format on
+        void upload_contacts(const ContactSet<T>& set)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (set.num_bodies() != model_.njoints) {
+                throw std::invalid_argument("ContactSet was built for another model");
+            }
+#endif
+            const ContactSetView<T> view = set.view();
+            std::vector<std::int32_t> index(static_cast<std::size_t>(3) * view.count);
+            std::vector<std::uint8_t> flags(static_cast<std::size_t>(2) * view.count);
+            std::vector<SpatialTransform<T>> placement(view.placement, view.placement + view.count);
+            for (int contact = 0; contact < view.count; ++contact) {
+                index[contact] = view.frame[contact];
+                index[view.count + contact] = view.body[contact];
+                index[2 * view.count + contact] = view.offset[contact];
+                flags[contact] = view.kind[contact];
+                flags[view.count + contact] = view.reference[contact];
+            }
+            attach_contact_arrays(view.count, view.force_dimension, index, flags, placement);
+        }
+
+        // Detach the set: the dynamics no longer take contacts.
+        void clear_contacts()
+        {
+            release_contacts();
+            generalized_accelerations_valid_ = false;
+        }
+
+        bool has_contacts() const { return contact_count_ > 0; }
+        int contact_force_dimension() const { return contact_dimension_; }
+
+        // forces[entry * batch_size + robot], the set's force_dimension() entries per robot.
+        void upload_contact_forces(const std::vector<T>& forces)
+        {
+            require_contact_values(forces, "contact forces");
+            detail::copy_to_device(contact_forces_, forces.data(), forces.size());
+            generalized_accelerations_valid_ = false;
+        }
+
+        // The device forces, same layout, to write in place.
+        T* contact_forces_data()
+        {
+            generalized_accelerations_valid_ = false;
+            return contact_forces_;
+        }
+
+        // The JVPs' force tangent, same layout; zero (fixed forces) when never uploaded.
+        void upload_contact_force_tangent(const std::vector<T>& tangents)
+        {
+            require_contact_values(tangents, "contact force tangents");
+            detail::copy_to_device(contact_force_tangent_, tangents.data(), tangents.size());
+            has_contact_force_tangent_ = true;
+        }
+
+        T* contact_force_tangent_data()
+        {
+            has_contact_force_tangent_ = contact_count_ > 0;
+            return contact_force_tangent_;
+        }
+
+        void clear_contact_force_tangent() { has_contact_force_tangent_ = false; }
+
+        // The VJPs' @f$\bar\lambda@f$, same layout.
+        T* contact_force_bar_device() { return contact_force_bar_; }
+
+        void download_contact_force_bar(std::vector<T>& values) const
+        {
+            values.resize(static_cast<std::size_t>(contact_dimension_) * batch_size_);
+            if (values.empty()) {
+                return;
+            }
+            detail::check(cudaMemcpy(values.data(), contact_force_bar_, values.size() * sizeof(T),
+                              cudaMemcpyDeviceToHost),
+                "cudaMemcpy D2H");
         }
 
         // JVP tangent inputs: dq/dv use the same right (body-local) tangent layout as
@@ -1854,6 +1990,8 @@ namespace articulus::cuda
         int automatic_nonlinear_effects_threads_ { };
         int automatic_nonlinear_effects_jvp_threads_ { };
         int automatic_nonlinear_effects_vjp_threads_ { };
+        // contact_jacobian, J_c^T lambda and the contact accelerations, with their JVPs and VJPs.
+        int automatic_contact_threads_[7] { };
         int automatic_coriolis_matvec_threads_ { };
         int automatic_coriolis_transpose_matvec_threads_ { };
         int automatic_coriolis_matvec_jvp_threads_ { };
@@ -1990,6 +2128,24 @@ namespace articulus::cuda
         T* dtau_ { };
         T* external_force_tangent_ { };
         bool has_external_force_tangent_ { false };
+        // The attached contact set (upload_contacts): its host arrays, kept for the tree batch,
+        // and their device copies; the forces, their tangents and the VJPs' cotangents,
+        // entry * batch_size + robot; and the per-body scratch, allocated with the first set.
+        int contact_count_ { };
+        int contact_dimension_ { };
+        std::vector<std::int32_t> contact_host_index_;
+        std::vector<std::uint8_t> contact_host_flags_;
+        std::vector<SpatialTransform<T>> contact_host_placement_;
+        std::int32_t* contact_index_ { };
+        std::uint8_t* contact_flags_ { };
+        SpatialTransform<T>* contact_placement_ { };
+        T* contact_forces_ { };
+        T* contact_force_tangent_ { };
+        bool has_contact_force_tangent_ { false };
+        T* contact_force_bar_ { };
+        SpatialForce<T>* contact_wrench_ { };
+        SpatialForce<T>* contact_tangent_ { };
+        SpatialMotion<T>* contact_motion_ { };
         // JVP outputs (each allocated independently on first use, nv x batch).
         T* rnea_jvp_dtau_ { };
         T* mass_matvec_Mx_ { };
@@ -2321,6 +2477,77 @@ namespace articulus::cuda
             detail::copy_to_device(robot_gravity_, nominal.data(), nominal.size());
             model_.robot_gravity = robot_gravity_;
             share_parameters_with_tree_batch();
+        }
+
+        void attach_contact_arrays(int count, int dimension, const std::vector<std::int32_t>& index,
+            const std::vector<std::uint8_t>& flags,
+            const std::vector<SpatialTransform<T>>& placement)
+        {
+            release_contacts();
+            if (count == 0) {
+                return;
+            }
+            contact_count_ = count;
+            contact_dimension_ = dimension;
+            contact_host_index_ = index;
+            contact_host_flags_ = flags;
+            contact_host_placement_ = placement;
+            contact_index_ = detail::allocate<std::int32_t>(index.size());
+            detail::copy_to_device(contact_index_, index.data(), index.size());
+            contact_flags_ = detail::allocate<std::uint8_t>(flags.size());
+            detail::copy_to_device(contact_flags_, flags.data(), flags.size());
+            contact_placement_ = detail::allocate<SpatialTransform<T>>(placement.size());
+            detail::copy_to_device(contact_placement_, placement.data(), placement.size());
+            const std::size_t values = static_cast<std::size_t>(dimension) * batch_size_;
+            contact_forces_ = detail::allocate_zeroed<T>(values);
+            contact_force_tangent_ = detail::allocate_zeroed<T>(values);
+            contact_force_bar_ = detail::allocate_zeroed<T>(values);
+            if (contact_wrench_ == nullptr) {
+                const std::size_t bodies = static_cast<std::size_t>(model_.njoints) * batch_size_;
+                contact_wrench_ = detail::allocate<SpatialForce<T>>(bodies);
+                contact_tangent_ = detail::allocate<SpatialForce<T>>(bodies);
+                contact_motion_ = detail::allocate<SpatialMotion<T>>(bodies);
+            }
+            // Forces in world coordinates read the bodies' transforms from the world.
+            ensure_world_transform_storage();
+            generalized_accelerations_valid_ = false;
+        }
+
+        void release_contacts()
+        {
+            cudaFree(contact_index_);
+            cudaFree(contact_flags_);
+            cudaFree(contact_placement_);
+            cudaFree(contact_forces_);
+            cudaFree(contact_force_tangent_);
+            cudaFree(contact_force_bar_);
+            contact_index_ = nullptr;
+            contact_flags_ = nullptr;
+            contact_placement_ = nullptr;
+            contact_forces_ = nullptr;
+            contact_force_tangent_ = nullptr;
+            contact_force_bar_ = nullptr;
+            contact_count_ = 0;
+            contact_dimension_ = 0;
+            has_contact_force_tangent_ = false;
+            contact_host_index_.clear();
+            contact_host_flags_.clear();
+            contact_host_placement_.clear();
+        }
+
+        void require_contact_values(const std::vector<T>& values, const char* what) const
+        {
+            if (contact_count_ == 0) {
+                throw std::logic_error(std::string("CUDA ") + what + ": no contact set attached");
+            }
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            if (values.size() != static_cast<std::size_t>(contact_dimension_) * batch_size_) {
+                throw std::invalid_argument(
+                    std::string("CUDA ") + what + " input has an incorrect size");
+            }
+#else
+            (void)values;
+#endif
         }
 
         void ensure_external_force_storage()
@@ -2912,6 +3139,7 @@ namespace articulus::cuda
             const DeviceModel<U>&, Batch<U>&, const U*, bool, cudaStream_t);
         template <class U> friend struct detail::DynamicsProductAccess;
         template <class U> friend struct detail::DenseDerivativeAccess;
+        template <class U> friend struct detail::ContactAccess;
         template <class U>
         friend void coriolis_matrix(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>

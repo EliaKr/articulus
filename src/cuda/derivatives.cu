@@ -101,6 +101,7 @@ namespace articulus::cuda
 
             detail::DynamicsContext<T, false> context { model, workspace, v, a, env,
                 external_forces, nullptr, nullptr, nullptr };
+            detail::attach_contacts(context);
             context.dtau_dq_output = dtau_dq;
             context.dtau_dv_output = dtau_dv;
             // The recursion only writes structurally nonzero entries; the
@@ -167,6 +168,7 @@ namespace articulus::cuda
 
             detail::DynamicsContext<T, false> context { model, workspace, v, nullptr, env,
                 external_forces, nullptr, tau, a };
+            detail::attach_contacts(context);
             context.dtau_dq_output = dtau_dq;
             context.dtau_dv_output = dtau_dv;
             if (!articulus::detail::algorithm_core::aba_derivatives(
@@ -194,6 +196,7 @@ namespace articulus::cuda
             detail::expand_mimic_state(batch.model_view(), batch.batch_size(), batch.q_data(),
                 batch.v_data(), a, tree.q_data(), tree.v_data(), tree.a_data(), stream);
             batch.copy_external_forces_to(tree, stream);
+            batch.copy_contacts_to(tree, stream);
             rnea_derivatives(*model.tree_model(), tree, stream);
             detail::project_mimic_matrix(batch.model_view(), model.mimic_layout(),
                 batch.batch_size(), tree.dtau_dq_device(), batch.dtau_dq_device(), stream);

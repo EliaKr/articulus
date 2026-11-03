@@ -30,6 +30,12 @@ namespace articulus::cuda::detail
         DynamicsContext<T, HasMimic> context { model, workspace, nullptr, nullptr, env,
             external_forces, nullptr };
         context.frame_major_count = robot_major ? 1 : 0;
+        // The nonlinear effects take the batch's contacts, as RNEA does.
+        if constexpr (Product == DynamicsProduct::nonlinear_effects
+            || Product == DynamicsProduct::nonlinear_effects_jvp
+            || Product == DynamicsProduct::nonlinear_effects_vjp) {
+            attach_contacts(context);
+        }
         const Vec3<T> gravity = model.gravity_of(env);
         articulus::detail::algorithm_core::run_dynamics_product<Product>(
             context, arguments, SpatialMotion<T> { { }, { -gravity.x, -gravity.y, -gravity.z } });

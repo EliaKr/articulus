@@ -58,6 +58,14 @@ namespace articulus::cuda::detail
         T* v_bar_output { nullptr };
         T* a_bar_output { nullptr };
 
+        // Contacts (core/contacts.hpp), set by attach_contacts for the kernels that take them:
+        // the set, and its forces, tangents and cotangents (entry * batch_size + environment).
+        // With a set, the external wrenches include its contacts'.
+        const ContactSetView<T>* contact_set { nullptr };
+        const T* contact_forces { nullptr };
+        const T* contact_force_tangents { nullptr };
+        T* contact_force_cotangents { nullptr };
+
         __device__ int body_count() const { return model.njoints; }
         __device__ int frame_count() const { return model.nframes; }
         __device__ int velocity_dimension() const { return model.nv; }
@@ -492,7 +500,62 @@ namespace articulus::cuda::detail
             return joint_motion(body, a_input);
         }
 
-        __device__ SpatialForce<T> external_force(int body) const
+        __device__ SpatialForce<T> external_force(int body)
+        {
+            if (contact_set != nullptr) {
+                return body_external_force(body) + contact_wrench(body);
+            }
+            return body_external_force(body);
+        }
+
+        __device__ SpatialForce<T>& contact_wrench(int body)
+        {
+            return element(workspace.contact_wrench, body);
+        }
+
+        __device__ SpatialForce<T>& contact_tangent(int body)
+        {
+            return element(workspace.contact_tangent, body);
+        }
+
+        __device__ SpatialMotion<T>& contact_motion(int body)
+        {
+            return element(workspace.contact_motion, body);
+        }
+
+        __device__ T contact_value(const T* array, int entry) const
+        {
+            return array[static_cast<std::size_t>(entry) * workspace.batch_size + environment];
+        }
+
+        __device__ void store_contact_value(T* array, int entry, T value) const
+        {
+            array[static_cast<std::size_t>(entry) * workspace.batch_size + environment] = value;
+        }
+
+        // Jc[(coordinate * force_dimension + row) * batch_size + environment] += value, a mimic
+        // column onto its source's.
+        __device__ void add_contact_jacobian_entry(
+            T* Jc, int row, int body, int column, T value) const
+        {
+            int coordinate = model.v_index[body] + column;
+            if constexpr (HasMimic) {
+                if (model.mimic_source[body] >= 0) {
+                    coordinate = model.v_index[model.mimic_source[body]];
+                    value *= model.mimic_multiplier[body];
+                }
+            }
+            Jc[(static_cast<std::size_t>(coordinate) * contact_set->force_dimension + row)
+                    * workspace.batch_size
+                + environment] += value;
+        }
+
+        __device__ void add_dtau_dq_entry(int row, int k, T value)
+        {
+            element(dtau_dq_output, static_cast<std::size_t>(row) * model.nv + k) += value;
+        }
+
+        __device__ SpatialForce<T> body_external_force(int body) const
         {
             if (external_forces == nullptr) {
                 return SpatialForce<T> { };
@@ -826,7 +889,15 @@ namespace articulus::cuda::detail
             return da_input != nullptr ? joint_motion(body, da_input) : SpatialMotion<T> { };
         }
 
-        __device__ SpatialForce<T> external_force_tangent(int body) const
+        __device__ SpatialForce<T> external_force_tangent(int body)
+        {
+            if (contact_set != nullptr) {
+                return body_external_force_tangent(body) + contact_tangent(body);
+            }
+            return body_external_force_tangent(body);
+        }
+
+        __device__ SpatialForce<T> body_external_force_tangent(int body) const
         {
             if (external_force_tangents == nullptr) {
                 return SpatialForce<T> { };
@@ -1005,5 +1076,17 @@ namespace articulus::cuda::detail
                 * (model.mimic_multiplier[body] * tau_bar(model.mimic_source[body], 0));
         }
     };
+
+    // Points a kernel's context at the batch's contacts, when it has a set.
+    template <class Context> __device__ void attach_contacts(Context& context)
+    {
+        if (!context.workspace.has_contacts) {
+            return;
+        }
+        context.contact_set = &context.workspace.contact_set;
+        context.contact_forces = context.workspace.contact_forces;
+        context.contact_force_tangents = context.workspace.contact_force_tangents;
+        context.contact_force_cotangents = context.workspace.contact_force_cotangents;
+    }
 
 } // namespace articulus::cuda::detail

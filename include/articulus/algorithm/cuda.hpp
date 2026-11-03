@@ -22,6 +22,9 @@
 #include <articulus/algorithm/cuda/centroidal_jvp.hpp>
 #include <articulus/algorithm/cuda/centroidal_vjp.hpp>
 #include <articulus/algorithm/cuda/configuration.hpp>
+#include <articulus/algorithm/cuda/contacts.hpp>
+#include <articulus/algorithm/cuda/contacts_jvp.hpp>
+#include <articulus/algorithm/cuda/contacts_vjp.hpp>
 #include <articulus/algorithm/cuda/coriolis.hpp>
 #include <articulus/algorithm/cuda/coriolis_jvp.hpp>
 #include <articulus/algorithm/cuda/coriolis_vjp.hpp>
