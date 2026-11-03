@@ -25,6 +25,7 @@ runner (`main.cpp` / `main.cu`) and one source per *family*, with the same famil
 | `jacobian` | Jacobian trees, body/frame Jacobians, their time derivatives, `-cached` queries | the same |
 | `center_of_mass` | COM, COM state, COM Jacobian and its derivative | the same |
 | `centroidal` | nonlinear effects, Coriolis matrix, centroidal momentum and map, their matrix-free products and derivatives | the same |
+| `contacts` | RNEA and ABA with contact forces and their derivatives, the contact Jacobian, `Jc^T lambda` and the contact residual, at point contacts on up to four leaf bodies | the same |
 | `simulation` | semi-implicit Euler rollouts (three scenarios, URDF robots) | the same |
 
 Run an executable directly:

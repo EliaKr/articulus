@@ -12,7 +12,8 @@
  * generalized force of the contact forces and @f$J_cv@f$ their velocities. The contact acceleration is the
  * classical acceleration of a point contact, and the time derivative of a wrench contact's twist, both gravity-free:
  * the residual that the inverse-dynamics formulations set to zero together with
- * @f$Ma+h=\tau+J_c^{\mathsf T}\lambda@f$. The dynamics themselves take contacts through `ContactForces`
+ * @f$Ma+h=\tau+J_c^{\mathsf T}\lambda@f$. It is @f$J_ca+\dot J_cv@f$, except for a point contact in `Local` axes,
+ * whose classical acceleration adds @f$\omega\times(J_cv)@f$, which vanishes when the contact is at rest. The dynamics themselves take contacts through `ContactForces`
  * (`rnea`, `aba`, their derivatives, `nonlinear_effects`).
  *
  * @guide{math,Section "Contacts"}
@@ -123,9 +124,9 @@ namespace articulus
 
     // clang-format off
     /**
-     * @brief The contact accelerations @f$r=J_ca+\dot J_cv@f$, `force_dimension()` values in the set's order:
-     * the classical acceleration of each point contact, and the time derivative of each wrench contact's twist,
-     * in the contact's coordinates, without gravity.
+     * @brief The contact accelerations, `force_dimension()` values in the set's order: the classical acceleration
+     * of each point contact, and the time derivative of each wrench contact's twist, in the contact's coordinates,
+     * without gravity. This is @f$J_ca+\dot J_cv@f$ but for a point contact in `Local` axes (see the file notes).
      */
     // clang-format on
     template <class T>

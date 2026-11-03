@@ -319,6 +319,43 @@ poses" and its "CUDA" note); it takes and returns plain `torch.Tensor`s (no auto
 it directly only makes sense when you don't need PyTorch's autograd, e.g. because you already have `dxi`/`tau_bar`
 some other way.
 
+## Contacts
+
+A `ContactSet` lists contacts at frames, each a point force (3 values) or a wrench (6, torque first), in `LOCAL`,
+`LOCAL_WORLD_ALIGNED` (the default) or `WORLD` coordinates. The dynamics take it with `contacts=` and the forces with
+`contact_forces=`, those the environment applies, so `rnea` returns `M a + h - Jc^T lambda`:
+
+```python
+K, R = arti.ContactKind, arti.ReferenceFrame
+contacts = arti.ContactSet(model, [("left_foot", K.POINT), ("right_foot", K.POINT), ("hand", K.WRENCH, R.LOCAL)])
+lam = np.zeros(contacts.force_dimension)                     # the contacts' values in order (contacts.offsets)
+
+tau = arti.rnea(model, q, v, a, contacts=contacts, contact_forces=lam)
+a = arti.aba(model, q, v, tau, contacts=contacts, contact_forces=lam)
+tau, q_bar, v_bar, a_bar, lam_bar = arti.rnea_vjp(model, q, v, a, tau_bar, contacts=contacts, contact_forces=lam)
+Jc = arti.contact_jacobian(model, contacts, q)               # (force_dimension, nv)
+y = arti.contact_jacobian_transpose_matvec(model, contacts, q, lam)   # Jc^T lambda, without Jc
+r = arti.contact_acceleration(model, contacts, q, v, a)      # the contact residual
+```
+
+Every RNEA and ABA function takes them, with their derivatives and `nonlinear_effects`; the JVPs also take
+`contact_force_tangents=`, and the VJPs return `lam_bar` last when given contacts. Omitted forces are zero. The residual
+is the classical acceleration of each point contact and the time derivative of each wrench contact's twist, in their
+coordinates; it is `Jc a + dJc v` except for a point contact in `LOCAL` axes, which adds `w x (Jc v)`, zero at rest.
+`ContactSet32` goes with a `Model32`.
+
+`arti.batch` takes the same keywords and functions, with forces of shape `(force_dimension, batch)`. On CUDA the set
+and forces are batch state, as the external forces are:
+
+```python
+b.upload_contacts(contacts)
+b.upload_contact_forces(lam_batch)                            # (force_dimension, batch)
+tau = cu.rnea(b)                                              # includes the contacts
+cu.rnea_vjp(b); lam_bar = b.download_contact_force_bar()
+r = cu.contact_acceleration(b)
+b.clear_contacts()
+```
+
 ## PyTorch quick start
 
 `articulus.torch` (`import articulus.torch as at`) needs PyTorch installed separately
@@ -524,6 +561,23 @@ The products cost one or two passes over the tree, derivatives included. The der
 `coriolis_matrix`, `centroidal_map` and `centroidal_map_time_variation` cost one forward and one backward pass in either
 mode, more than a product's but not one per column, so a loss that only needs `C x` or `A_G x` is still cheaper through
 the product.
+
+### Contacts
+
+`at.rnea` and `at.aba` take `contacts=` (an `articulus.ContactSet`) and `contact_forces=`, a `(batch, force_dimension)`
+tensor, and are differentiable in the forces as in `q`, `v` and `a` or `tau`, in reverse and forward mode, on CPU and
+CUDA:
+
+```python
+forces = torch.zeros(batch, contacts.force_dimension, requires_grad=True)
+tau = at.rnea(model, q, v, a, contacts=contacts, contact_forces=forces)       # M a + h - Jc^T lambda
+a = at.aba(model, q, v, tau, contacts=contacts, contact_forces=forces)
+r = at.contact_acceleration(model, contacts, q, v, a)                         # (batch, force_dimension)
+y = at.contact_jacobian_transpose_matvec(model, contacts, q, forces)           # (batch, nv), Jc^T lambda
+```
+
+On CUDA the contact calls run on cached batches of their own, one per set; a `workspace=` of your own gets the set for
+the call only.
 
 ### Frames and the center of mass
 

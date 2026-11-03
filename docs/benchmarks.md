@@ -781,6 +781,21 @@ the benchmark models have none), `computeCoriolisMatrix`, `computeCentroidalMome
 `computeCentroidalMomentumTimeVariation`, `computeCentroidalMap`, `computeCentroidalMapTimeVariation`,
 `computeCentroidalDynamicsDerivatives`).
 
+The `contacts` family (`articulus_benchmarks` and `articulus_cuda_benchmarks`) times the dynamics with contact forces
+and the contact functions, with point contacts in world axes at up to four leaf bodies that move (a legged robot's feet;
+`add_benchmark_contacts` in `benchmarks/support/models.hpp`), so the rows include the rotation of world-fixed forces. It
+has not been added to the published tables yet, and has no Pinocchio rows: Pinocchio takes contact forces as joint
+wrenches that the caller computes.
+
+| Row | Computes | Inputs |
+|---|---|---|
+| `RNEA-contacts`, `-jvp`, `-vjp` | `rnea` with contacts and its derivatives, `lambda` included | `q, v, a, lambda` |
+| `RNEA-contacts-deriv` | `rnea_derivatives` with contacts | `q, v, a, lambda` |
+| `ABA-contacts`, `-jvp`, `-vjp` | `aba` with contacts and its derivatives | `q, v, tau, lambda` |
+| `Jc` | the stacked contact Jacobian | `q` |
+| `JcT`, `JcT-jvp`, `JcT-vjp` | `Jc^T lambda` without `Jc`, and its derivatives in `(q, lambda)` | `q, lambda` |
+| `Contact-acc`, `-jvp`, `-vjp` | the contact residual and its derivatives in `(q, v, a)` | `q, v, a` |
+
 **What the Pinocchio rows are.** Pinocchio has no single-target time-variation call: its `JacDotTree`
 is `computeJointJacobiansTimeVariation` (the whole tree, which also computes the Jacobians), its
 `BodyJacDot` / `FrameJacDot` rows are that plus `getJointJacobianTimeVariation` /

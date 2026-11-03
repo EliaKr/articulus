@@ -131,7 +131,7 @@ namespace articulus::simd
     }
 
     // clang-format off
-    /** @brief See `articulus::contact_acceleration`: @f$r=J_ca+\dot J_cv@f$ for every robot. */
+    /** @brief See `articulus::contact_acceleration`: the contact accelerations of every robot. */
     // clang-format on
     template <class T, int Width>
     void contact_acceleration(const Model<T>& model, Workspace<T, Width>& workspace,

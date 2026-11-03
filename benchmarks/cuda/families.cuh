@@ -15,6 +15,7 @@ namespace articulus::benchmarks
     void run_cuda_jacobian(const Options& options);
     void run_cuda_center_of_mass(const Options& options);
     void run_cuda_centroidal(const Options& options);
+    void run_cuda_contacts(const Options& options);
     void run_cuda_simulation(const Options& options);
 
 } // namespace articulus::benchmarks

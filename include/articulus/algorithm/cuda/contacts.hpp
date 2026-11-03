@@ -37,7 +37,7 @@ namespace articulus::cuda
         const DeviceModel<T>& model, Batch<T>& batch, T* y, cudaStream_t stream = nullptr);
 
     // clang-format off
-    /** @brief The contact accelerations @f$J_ca+\dot J_cv@f$ at the uploaded `q`, `v`, `a`, into `r[entry * batch_size + robot]`. */
+    /** @brief The contact accelerations (see `articulus::contact_acceleration`) at the uploaded `q`, `v`, `a`, into `r[entry * batch_size + robot]`. */
     // clang-format on
     template <class T>
     void contact_acceleration(

@@ -92,9 +92,9 @@ forces produce; CRBA computes the inertia the joints feel, $M(q)$; and the direc
 \textbf{How the sections depend on each other.} ABA is RNEA's velocity pass followed by an \emph{elimination}
 of the unknown accelerations, and CRBA collects the inertia part of the equations of motion in a matrix.
 Consequently each algorithm can be checked against the others (Appendix~\ref{sec:tests}): RNEA differenced
-in $a$ gives $M$, and ABA inverts RNEA. The last three sections add the joints' own armature, damping and friction,
+in $a$ gives $M$, and ABA inverts RNEA. The next three sections add the joints' own armature, damping and friction,
 name the pieces of the bias (gravity, the Coriolis matrix, the energies), and collect the momentum about the center of
-mass.
+mass. The last adds contact forces at frames and the contact residual of the inverse-dynamics formulations.
 \end{ataglance}
 
 \input{math/11_rnea.tex}
@@ -104,6 +104,7 @@ mass.
 \input{math/14a_joint_dynamics.tex}
 \input{math/14b_nonlinear_effects.tex}
 \input{math/14c_centroidal.tex}
+\input{math/14d_contacts.tex}
 
 \part{Analytical derivatives}
 \label{part:derivatives}

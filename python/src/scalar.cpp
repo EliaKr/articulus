@@ -1584,9 +1584,12 @@ namespace articulus_py
                     return make_vector(r, rows);
                 },
                 "model"_a, "contacts"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "workspace"_a = none,
-                "Jc a + dJc v, (force_dimension,): the gravity-free classical acceleration of each "
-                "point contact and the time derivative of each wrench contact's twist, in their "
-                "coordinates.");
+                "The contact accelerations, (force_dimension,): the gravity-free classical "
+                "acceleration "
+                "of each point contact and the time derivative of each wrench contact's twist, in "
+                "their coordinates. This is Jc a + dJc v, except for a point contact in LOCAL "
+                "axes, "
+                "where the classical acceleration adds w x (Jc v), zero at a contact at rest.");
             m.def(
                 "contact_acceleration_jvp",
                 [](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,

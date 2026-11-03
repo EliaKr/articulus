@@ -29,6 +29,8 @@ int main(int argc, char** argv)
             run_cuda_center_of_mass },
         { "centroidal", "nonlinear effects, Coriolis, centroidal dynamics and their products",
             run_cuda_centroidal },
+        { "contacts", "the dynamics with contact forces, the contact Jacobian and residual",
+            run_cuda_contacts },
         { "simulation", "multi-step semi-implicit Euler rollouts", run_cuda_simulation },
     };
     Options defaults;

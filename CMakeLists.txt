@@ -444,7 +444,7 @@ if(ARTICULUS_BUILD_BENCHMARKS)
     # (label "benchmark") so a broken benchmark fails the test suite instead of the next
     # published run.
     set(ARTICULUS_BENCHMARK_FAMILIES
-        dynamics derivatives jvp vjp kinematics jacobian center_of_mass centroidal simulation)
+        dynamics derivatives jvp vjp kinematics jacobian center_of_mass centroidal contacts simulation)
     enable_testing()
 
     function(articulus_configure_benchmark target)
@@ -524,6 +524,7 @@ if(ARTICULUS_BUILD_BENCHMARKS)
             benchmarks/host/jacobian.cpp
             benchmarks/host/center_of_mass.cpp
             benchmarks/host/centroidal.cpp
+            benchmarks/host/contacts.cpp
             benchmarks/host/simulation.cpp)
 
     # Memory and upload cost of per-robot parameters (docs/benchmarks.md); glibc's mallinfo2 and,
@@ -563,6 +564,7 @@ if(ARTICULUS_BUILD_BENCHMARKS)
                 benchmarks/cuda/jacobian.cu
                 benchmarks/cuda/center_of_mass.cu
                 benchmarks/cuda/centroidal.cu
+                benchmarks/cuda/contacts.cu
                 benchmarks/cuda/simulation.cu)
     endif()
 endif()

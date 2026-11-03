@@ -2901,7 +2901,7 @@ def _contact_dynamics(model, q, v, x, contacts, forces, first, threads, threads_
 
 @_tracks_parameters
 class _ContactAccelerationImpl:
-    """Jc a + dJc v of the contacts, on the CPU."""
+    """The contact accelerations, on the CPU."""
 
     @staticmethod
     def forward(ctx, q_value, q_carrier, v, a, model, contacts, threads):
@@ -3073,9 +3073,10 @@ class _CudaContactTransposeImpl:
 
 def contact_acceleration(model: Any, contacts: Any, q: Any, v: Any, a: Any, *, threads: int = 0,
                          threads_per_block: int = 0, workspace: Any = None):
-    """The contact accelerations Jc a + dJc v, (batch, force_dimension): the gravity-free classical
-    acceleration of each point contact and the time derivative of each wrench contact's twist, in
-    their coordinates; the residual that the inverse-dynamics formulations set to zero.
+    """The contact accelerations, (batch, force_dimension): the gravity-free classical acceleration of
+    each point contact and the time derivative of each wrench contact's twist, in their coordinates;
+    the residual that the inverse-dynamics formulations set to zero. It is Jc a + dJc v, except for
+    a point contact in LOCAL axes, where the classical acceleration adds w x (Jc v), zero at rest.
     Differentiable in (q, v, a), forward and reverse mode. Dispatch as for `rnea`."""
     torch = _require_torch()
     if workspace is not None:

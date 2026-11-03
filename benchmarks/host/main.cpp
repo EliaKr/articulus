@@ -23,6 +23,8 @@ int main(int argc, char** argv)
             run_center_of_mass },
         { "centroidal", "nonlinear effects, Coriolis, centroidal dynamics and their products",
             run_centroidal },
+        { "contacts", "the dynamics with contact forces, the contact Jacobian and residual",
+            run_contacts },
         { "simulation", "multi-step semi-implicit Euler rollouts", run_simulation },
     };
     return run_families(families, Executable::Host, Options { }, argc, argv);

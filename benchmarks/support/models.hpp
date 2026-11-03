@@ -208,6 +208,36 @@ namespace articulus::benchmarks
         return { body, model.add_frame("articulus_benchmark_tool", body, frame_pose) };
     }
 
+    // Point contacts in world axes at up to four leaf bodies that move, as at a legged robot's
+    // feet: frames at the leaves' origins, added to `model`. A chain has one.
+    template <class T> std::vector<Contact> add_benchmark_contacts(Model<T>& model)
+    {
+        const int bodies = model.num_bodies();
+        std::vector<bool> parent_of(static_cast<std::size_t>(bodies), false);
+        for (int body = 1; body < bodies; ++body) {
+            if (model.parent()[body] >= 0) {
+                parent_of[static_cast<std::size_t>(model.parent()[body])] = true;
+            }
+        }
+        std::vector<Contact> contacts;
+        for (int body = bodies - 1; body > 0 && contacts.size() < 4; --body) {
+            bool moves = false;
+            for (int current = body; current > 0; current = model.parent()[current]) {
+                moves = moves || model.v_index()[current] >= 0;
+            }
+            if (parent_of[static_cast<std::size_t>(body)] || !moves) {
+                continue;
+            }
+            const int frame = model.add_frame(
+                "articulus_benchmark_contact_" + std::to_string(contacts.size()), body);
+            contacts.push_back({ frame, ContactKind::Point, ReferenceFrame::LocalWorldAligned });
+        }
+        if (contacts.empty()) {
+            throw std::runtime_error("Benchmark model has no moving leaf for a contact");
+        }
+        return contacts;
+    }
+
     template <class T> struct PrecisionTag
     {
         using type = T;

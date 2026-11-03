@@ -1132,7 +1132,9 @@ namespace articulus_py
                     return rows_by_batch(d, rows, b.robots());
                 },
                 "batch"_a, nb::kw_only(), "release_gil"_a = true,
-                "Jc a + dJc v at the uploaded q, v, a, (force_dimension, batch).");
+                "The contact accelerations (see articulus.contact_acceleration) at the uploaded q, "
+                "v, a, "
+                "(force_dimension, batch).");
             m.def(
                 "contact_acceleration_jvp",
                 [=](B& b, bool release) {
@@ -1253,7 +1255,7 @@ namespace articulus_py
                     return to_batch(b, r, rows, cuda_stream);
                 },
                 "batch"_a, nb::kw_only(), "stream"_a = 0,
-                "Jc a + dJc v, a CUDA (batch, force_dimension) tensor.");
+                "The contact accelerations, a CUDA (batch, force_dimension) tensor.");
             m.def(
                 "contact_acceleration_jvp_cuda",
                 [=](B& b, std::uintptr_t stream) {
