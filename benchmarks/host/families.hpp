@@ -14,6 +14,7 @@ namespace articulus::benchmarks
     void run_kinematics(const Options& options);
     void run_jacobian(const Options& options);
     void run_center_of_mass(const Options& options);
+    void run_centroidal(const Options& options);
     void run_simulation(const Options& options);
 
 } // namespace articulus::benchmarks

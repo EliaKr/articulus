@@ -327,6 +327,18 @@ namespace articulus::simd::detail
             return storage->coriolis6[static_cast<std::size_t>(slot) * model.num_bodies() + body];
         }
 
+        SpatialMatrix6<value_type>& tangent_inertia6(int body)
+        {
+            return storage
+                ->tangent_inertia6[static_cast<std::size_t>(slot) * model.num_bodies() + body];
+        }
+
+        SpatialMatrix6<value_type>& tangent_coriolis6(int body)
+        {
+            return storage
+                ->tangent_coriolis6[static_cast<std::size_t>(slot) * model.num_bodies() + body];
+        }
+
         motion_type& coord_c0(int k)
         {
             return storage->coord_c0[static_cast<std::size_t>(slot) * model.nv() + k];
@@ -827,6 +839,12 @@ namespace articulus::simd::detail
                 array[frame_array_index(index, entries, entry, base + lane)]
                     = values[static_cast<std::size_t>(lane)];
             }
+        }
+
+        void add_frame_entry(T* array, int index, int entries, int entry, value_type value) const
+        {
+            store_frame_entry(array, index, entries, entry,
+                load_frame_entry(array, index, entries, entry) + value);
         }
 
         SpatialForce<value_type> load_frame_force(const T* array, int index) const

@@ -103,6 +103,8 @@ namespace articulus::detail
         SpatialMotion<T>* world_a_data { nullptr };
         SpatialMatrix6<T>* inertia6_data { nullptr };
         SpatialMatrix6<T>* coriolis6_data { nullptr };
+        SpatialMatrix6<T>* tangent_inertia6_data { nullptr };
+        SpatialMatrix6<T>* tangent_coriolis6_data { nullptr };
         SpatialMotion<T>* coord_c0_data { nullptr };
         SpatialMotion<T>* coord_dv_data { nullptr };
         SpatialMotion<T>* coord_e_data { nullptr };
@@ -155,6 +157,8 @@ namespace articulus::detail
         // tangent_acceleration (rnea_jvp's backward/forward passes are done
         // with them by then too). See detail/core/aba_jvp.hpp.
         T* ddq_output { nullptr };
+        // The batched backends' robot-major marker for frame arrays; never set here.
+        int frame_major_count { 0 };
 
         ARTICULUS_HD int body_count() const { return model.njoints; }
         ARTICULUS_HD int frame_count() const { return model.nframes; }
@@ -364,6 +368,17 @@ namespace articulus::detail
         ARTICULUS_HD SpatialMotion<T>& world_a(int body) { return world_a_data[body]; }
         ARTICULUS_HD SpatialMatrix6<T>& inertia6(int body) { return inertia6_data[body]; }
         ARTICULUS_HD SpatialMatrix6<T>& coriolis6(int body) { return coriolis6_data[body]; }
+
+        ARTICULUS_HD SpatialMatrix6<T>& tangent_inertia6(int body)
+        {
+            return tangent_inertia6_data[body];
+        }
+
+        ARTICULUS_HD SpatialMatrix6<T>& tangent_coriolis6(int body)
+        {
+            return tangent_coriolis6_data[body];
+        }
+
         ARTICULUS_HD SpatialMotion<T>& coord_c0(int k) { return coord_c0_data[k]; }
         ARTICULUS_HD SpatialMotion<T>& coord_dv(int k) { return coord_dv_data[k]; }
         ARTICULUS_HD SpatialMotion<T>& coord_e(int k) { return coord_e_data[k]; }
@@ -821,6 +836,17 @@ namespace articulus::detail
         // Frame arrays of frame_kinematics: `array[index * 6 + component]`, angular first, and
         // `array[index * 12 + entry]` for a pose, rotation row-major and then translation.
         ARTICULUS_HD T load_vector_entry(const T* array, int entry) const { return array[entry]; }
+
+        ARTICULUS_HD T load_frame_entry(const T* array, int index, int entries, int entry) const
+        {
+            return array[index * entries + entry];
+        }
+
+        ARTICULUS_HD void add_frame_entry(
+            T* array, int index, int entries, int entry, T value) const
+        {
+            array[index * entries + entry] += value;
+        }
 
         ARTICULUS_HD int jacobian_coordinate(int body, int column) const
         {

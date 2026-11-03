@@ -332,6 +332,9 @@ namespace articulus::simd
             std::vector<SpatialMotion<pack_type>> world_a;
             std::vector<SpatialMatrix6<pack_type>> inertia6;
             std::vector<SpatialMatrix6<pack_type>> coriolis6;
+            // The dense JVPs: the tangents of inertia6 and coriolis6.
+            std::vector<SpatialMatrix6<pack_type>> tangent_inertia6;
+            std::vector<SpatialMatrix6<pack_type>> tangent_coriolis6;
             std::vector<SpatialMotion<pack_type>> coord_c0;
             std::vector<SpatialMotion<pack_type>> coord_dv;
             std::vector<SpatialMotion<pack_type>> coord_e;
@@ -437,6 +440,8 @@ namespace articulus::simd
                 storage.world_a.resize(bodies * packed);
                 storage.inertia6.resize(bodies * packed);
                 storage.coriolis6.resize(bodies * packed);
+                storage.tangent_inertia6.resize(bodies * packed);
+                storage.tangent_coriolis6.resize(bodies * packed);
                 storage.coord_c0.resize(nv * packed);
                 storage.coord_dv.resize(nv * packed);
                 storage.coord_e.resize(nv * packed);
@@ -559,6 +564,10 @@ namespace articulus::simd
                     static_cast<std::size_t>(model.nv()) * model.nv() * batch);
                 tree_state_.reduced_b.resize(
                     static_cast<std::size_t>(model.nv()) * model.nv() * batch);
+                tree_state_.dense_vectors.resize(
+                    static_cast<std::size_t>(model.tree_nv()) * 3 * batch);
+                tree_state_.dense_frames.resize(
+                    static_cast<std::size_t>(model.tree_nv()) * 12 * batch);
                 model.tree_coordinate_map(tree_state_.map, tree_state_.weight);
             }
         }
@@ -1165,6 +1174,8 @@ namespace articulus::simd
         struct TreeState
         {
             std::vector<T> q, v, a, dense_a, dense_b, reduced_a, reduced_b;
+            // The dense derivatives: three nt vectors and two 6 x nt arrays per robot.
+            std::vector<T> dense_vectors, dense_frames;
             std::vector<std::int32_t> map;
             std::vector<T> weight;
             int nt { };

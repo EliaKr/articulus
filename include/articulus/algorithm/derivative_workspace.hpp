@@ -27,7 +27,7 @@ namespace articulus
      * after the backward sweep), and per velocity coordinate the vectors
      * @f$c_{0,k},\ \delta v_k,\ e_k@f$; plus two @f$n_v\times n_v@f$ matrices used by
      * `aba_derivatives` for @f$\partial\tau/\partial q@f$ and @f$\partial\tau/\partial v@f$.
-     * Total size is about @f$(2\cdot 6+2\cdot36)N_b+19n_v+2n_v^2@f$ scalars.
+     * Total size is about @f$(2\cdot 6+4\cdot36)N_b+34n_v+2n_v^2@f$ scalars.
      *
      * @hint
      * Not thread safe: use one `DerivativeWorkspace` (and one `Workspace`) per concurrent
@@ -49,6 +49,10 @@ namespace articulus
         // hold the SUBTREE sums (composite quantities).
         std::vector<SpatialMatrix6<T>> inertia6;
         std::vector<SpatialMatrix6<T>> coriolis6;
+        // The dense JVPs (detail/core/dense_derivatives.hpp): the tangents of I and B^T, and
+        // their composites.
+        std::vector<SpatialMatrix6<T>> tangent_inertia6;
+        std::vector<SpatialMatrix6<T>> tangent_coriolis6;
         // Per velocity coordinate k: c0_k, dv_k = -s_k x v_parent and
         // e_k = s_k x (v_parent + v_body), all world frame.
         std::vector<SpatialMotion<T>> coord_c0;
@@ -59,6 +63,10 @@ namespace articulus
         std::vector<T> dtau_dv_scratch;
         // aba_derivatives() without an acceleration output: receives the primal acceleration.
         std::vector<T> discard_a;
+        // The dense derivatives of a mimic model, in its tree layout: three nv vectors and two
+        // 6 x nv arrays.
+        std::vector<T> tree_vectors;
+        std::vector<T> tree_frames;
 
         explicit DerivativeWorkspace(const Model<T>& model) :
             njoints(model.num_bodies()),
@@ -67,12 +75,16 @@ namespace articulus
             world_a(static_cast<std::size_t>(njoints)),
             inertia6(static_cast<std::size_t>(njoints)),
             coriolis6(static_cast<std::size_t>(njoints)),
+            tangent_inertia6(static_cast<std::size_t>(njoints)),
+            tangent_coriolis6(static_cast<std::size_t>(njoints)),
             coord_c0(static_cast<std::size_t>(nv)),
             coord_dv(static_cast<std::size_t>(nv)),
             coord_e(static_cast<std::size_t>(nv)),
             dtau_dq_scratch(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv)),
             dtau_dv_scratch(static_cast<std::size_t>(nv) * static_cast<std::size_t>(nv)),
             discard_a(static_cast<std::size_t>(model.nv())),
+            tree_vectors(static_cast<std::size_t>(nv) * 3),
+            tree_frames(static_cast<std::size_t>(nv) * 12),
             model_(&model)
         { }
 
@@ -82,6 +94,8 @@ namespace articulus
         SpatialMotion<T>* world_a_data() { return world_a.data(); }
         SpatialMatrix6<T>* inertia6_data() { return inertia6.data(); }
         SpatialMatrix6<T>* coriolis6_data() { return coriolis6.data(); }
+        SpatialMatrix6<T>* tangent_inertia6_data() { return tangent_inertia6.data(); }
+        SpatialMatrix6<T>* tangent_coriolis6_data() { return tangent_coriolis6.data(); }
         SpatialMotion<T>* coord_c0_data() { return coord_c0.data(); }
         SpatialMotion<T>* coord_dv_data() { return coord_dv.data(); }
         SpatialMotion<T>* coord_e_data() { return coord_e.data(); }
@@ -108,6 +122,8 @@ namespace articulus
                 && derivatives.nv == expected_nv && derivatives.world_v.size() == bodies
                 && derivatives.world_a.size() == bodies && derivatives.inertia6.size() == bodies
                 && derivatives.coriolis6.size() == bodies
+                && derivatives.tangent_inertia6.size() == bodies
+                && derivatives.tangent_coriolis6.size() == bodies
                 && derivatives.coord_c0.size() == coordinates
                 && derivatives.coord_dv.size() == coordinates
                 && derivatives.coord_e.size() == coordinates

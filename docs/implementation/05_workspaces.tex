@@ -33,7 +33,7 @@ ABA & articulated inertia, $U$, bias, factors, $u$ & ABA and fused derivatives\\
 world frame & world$\to$body transforms, world joint columns & CRBA, Minv, derivatives\\
 CRBA & origin-referenced composite inertia $(m,h,I_o)$, ancestor lists & CRBA\\
 Minv & subtree column lists and force blocks, $U^W$, $U^WD^{-1}$, dense $N_b\times n_v$ scratch & inverse mass matrix, fused derivatives\\
-derivatives & world $v,a,I,C^{\mathsf T}$ per body; $c_0,\delta v,e$ per coordinate; $\partial\tau$ outputs & $\partial\tau/\partial q$, $\partial\tau/\partial v$\\
+derivatives & world $v,a,I,C^{\mathsf T}$ and the tangents of $I,B^{\mathsf T}$ per body; $c_0,\delta v,e$ per coordinate; $\partial\tau$ outputs; mimic tree-layout vectors and $6\times n_v$ arrays & $\partial\tau/\partial q$, $\partial\tau/\partial v$, the dense Coriolis and centroidal derivatives\\
 \bottomrule
 \end{tabular}
 \end{center}

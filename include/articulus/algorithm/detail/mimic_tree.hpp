@@ -90,6 +90,39 @@ namespace articulus::detail
         }
     }
 
+    // The dense derivatives' way back and forth (detail/core/dense_derivatives.hpp), for one tree
+    // row i, arrays laid out as `entries` values per coordinate: a cotangent on the public array
+    // lifted to the tree, tree[i][e] = w(i) public[map(i)][e], or with `paired` (an n x n matrix,
+    // entries = nt in the tree and n in public) tree[i][j] = w(i) w(j) public[map(i)][map(j)]; and
+    // a tree result projected, public[map(i)][e] += w(i) tree[i][e].
+    template <class T>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void mimic_lift_row(const std::int32_t* map, const T* weight,
+        int i, int entries, int public_entries, bool paired, const T* public_array, T* tree_row,
+        std::size_t stride, std::size_t env)
+    {
+        const T wi = weight[i];
+        const std::size_t base = static_cast<std::size_t>(map[i]) * public_entries;
+        for (int e = 0; e < entries; ++e) {
+            const std::size_t column = paired ? static_cast<std::size_t>(map[e]) : e;
+            const T scale = paired ? wi * weight[e] : wi;
+            tree_row[static_cast<std::size_t>(e) * stride + env]
+                = scale * public_array[(base + column) * stride + env];
+        }
+    }
+
+    template <class T>
+    ARTICULUS_HD ARTICULUS_FORCEINLINE void mimic_project_entries(const std::int32_t* map,
+        const T* weight, int i, int entries, const T* tree_row, T* public_array, std::size_t stride,
+        std::size_t env)
+    {
+        const T wi = weight[i];
+        const std::size_t base = static_cast<std::size_t>(map[i]) * entries;
+        for (int e = 0; e < entries; ++e) {
+            public_array[(base + e) * stride + env]
+                += wi * tree_row[static_cast<std::size_t>(e) * stride + env];
+        }
+    }
+
     // Tree-layout q from the public q, for one robot: independent joints are copied, mimic
     // joints get kappa q_s + beta.
     template <class T> void mimic_expand_positions(const ModelView<T>& model, const T* q, T* tree_q)
@@ -104,6 +137,36 @@ namespace articulus::detail
     {
         for (int body = 0; body < model.njoints; ++body) {
             mimic_expand_body_rate(model, body, x, tree_x, 1, 0);
+        }
+    }
+
+    // tree (nt x entries, or nt x nt with `paired`) lifted from a public cotangent, for one robot.
+    template <class T>
+    void mimic_lift(const Workspace<T>& workspace, int n, int nt, int entries, bool paired,
+        const T* public_array, T* tree)
+    {
+        const auto& map = workspace.mimic_tree.map;
+        const auto& weight = workspace.mimic_tree.weight;
+        const int tree_entries = paired ? nt : entries;
+        for (int i = 0; i < nt; ++i) {
+            mimic_lift_row(map.data(), weight.data(), i, tree_entries, paired ? n : entries, paired,
+                public_array, tree + static_cast<std::size_t>(i) * tree_entries, 1, 0);
+        }
+    }
+
+    // out (n x entries) = G^T tree (nt x entries), for one robot.
+    template <class T>
+    void mimic_project_entries(
+        const Workspace<T>& workspace, int n, int nt, int entries, const T* tree, T* out)
+    {
+        const auto& map = workspace.mimic_tree.map;
+        const auto& weight = workspace.mimic_tree.weight;
+        for (int i = 0; i < n * entries; ++i) {
+            out[i] = T(0);
+        }
+        for (int i = 0; i < nt; ++i) {
+            mimic_project_entries(map.data(), weight.data(), i, entries,
+                tree + static_cast<std::size_t>(i) * entries, out, 1, 0);
         }
     }
 

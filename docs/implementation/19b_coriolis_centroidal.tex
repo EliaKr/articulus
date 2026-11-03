@@ -1,0 +1,200 @@
+\section{Coriolis matrix and nonlinear effects}
+\label{sec:impl-coriolis}
+
+\subsection{Contract}
+
+\code{nonlinear\_effects(q, v)} is \code{rnea(q, v, 0)}. It follows RNEA's convention, in which
+damping and friction are torques that depend only on $v$ and external forces are an optional input,
+so it includes them; armature multiplies $a$, so it does not enter. Without those terms
+$h=C(q,v)v+g(q)$. It needs no buffer of zeros: \code{ZeroAccelerationContext} hides the joint
+acceleration of the context RNEA runs on, and its adjoint has no $\bar a$ to report. The JVP and VJP are
+\code{rnea\_jvp} and \code{rnea\_vjp} through that context.
+
+\code{coriolis\_matrix(q, v)} is Pinocchio's \code{computeCoriolisMatrix} factorization. It collects
+velocity products only: armature, damping, friction and external forces do not enter.
+
+\subsection{The factorization}
+
+With $M=\sum_iJ_i^{\mathsf T}I_iJ_i$ in the world frame, $\dot I_i=v_i\times^{*}I_i-I_iv_i\times$ and each
+column moving as $\dot s_k=v_{b(k)}\times s_k$, define for each body
+\begin{equation}
+  B(v,I)\,y=\tfrac12\bigl(v\times^{*}(Iy)-I(v\times y)+y\times^{*}(Iv)\bigr) ,
+\end{equation}
+which is $\tfrac12(\dot I+(Iv)\bar\times)$ for the skew-symmetric $(F\bar\times)y=y\times^{*}F$. So
+$B+B^{\mathsf T}=\dot I$ and $B(v,I)v=v\times^{*}(Iv)$. Then
+\begin{equation}
+  C=\sum_iJ_i^{\mathsf T}\bigl(B_iJ_i+I_i\dot J_i\bigr)
+\end{equation}
+has $\dot M-2C$ skew-symmetric, and $Cv$ is the Coriolis term of RNEA.
+
+\code{coriolis\_matrix} assembles this as Pinocchio does, with world-frame composites $I^c_j$ and
+$B^c_j$ on the scratch of \code{rnea\_derivatives}: for $j$ at or above $k$,
+$C_{jk}=s_j\cdot(I^c_{b(k)}\dot s_k+B^c_{b(k)}s_k)$ and $C_{kj}=s_k\cdot(I^c_{b(k)}\dot s_j+B^c_{b(k)}s_j)$.
+A mimic model runs on its tree layout and folds through $G^{\mathsf T}CG$, like the RNEA derivatives.
+
+\subsection{Products without the matrix}
+
+$Cx$ is RNEA with two velocity fields (\code{core/coriolis.hpp}):
+\begin{align}
+  v_i&=X_iv_p+S_iv_i, \qquad y_i=X_iy_p+S_ix_i, \qquad a_i=X_ia_p+v_i\times(S_ix_i) , \\
+  F_i&=I_ia_i+B(v_i,I_i)y_i+\sum_cX_c^{\mathsf T}F_c, \qquad (Cx)_k=S_k\cdot F_{b(k)} .
+\end{align}
+For $C^{\mathsf T}x$, collect the coefficient of each $y_l$ in $x\cdot Cy$, with $y_i=J_ix$:
+\begin{align}
+  R_i&=B^{\mathsf T}(v_i,I_i)y_i+\sum_cX_c^{\mathsf T}R_c, \qquad Q_i=I_iy_i+\sum_cX_c^{\mathsf T}Q_c , \\
+  (C^{\mathsf T}x)_l&=S_l\cdot\bigl(R_{b(l)}-v_{b(l)}\times^{*}Q_{b(l)}\bigr) ,
+\end{align}
+with $B^{\mathsf T}(v,I)z=\tfrac12(v\times^{*}(Iz)-I(v\times z)-z\times^{*}(Iv))$.
+
+The JVPs are these recursions with a tangent at each step, using the rules of RNEA's JVP:
+$\delta(Xm)=X\delta m-s\times(Xm)$ and $\delta(X^{\mathsf T}f)=X^{\mathsf T}(\delta f+s\times^{*}f)$. The
+adjoint of $Cx$ reverses its passes like RNEA's VJP; the gradient in $v$ of $\mu\cdot B(v,I)y$ is
+$-\tfrac12(\mu\times^{*}(Iy)+y\times^{*}(I\mu)+I(y\times\mu))$. The adjoint of $C^{\mathsf T}x$ needs no recursion
+of its own, since $\bar y\cdot C^{\mathsf T}x=x\cdot C\bar y$:
+\code{coriolis\_transpose\_matvec\_vjp} is \code{coriolis\_matvec\_vjp} with the two swapped.
+
+\section{Centroidal dynamics}
+\label{sec:impl-centroidal}
+
+\subsection{Contract and conventions}
+
+\code{centroidal\_momentum}, \code{centroidal\_momentum\_time\_variation}, \code{centroidal\_map} (with the
+composite inertia and the momentum, Pinocchio's \code{ccrba}), \code{centroidal\_map\_time\_variation} (Pinocchio's
+\code{computeCentroidalMapTimeVariation} and \code{dccrba}) and \code{centroidal\_dynamics\_derivatives} use Pinocchio's
+convention: at the center of mass, in world axes. The order is Articulus's: angular first, where Pinocchio
+stores the linear part first. The time variation is the plain derivative with no gravity, so its linear part
+is $m\ddot p_{\mathrm{com}}$. Adding gravity gives the wrench RNEA reports at a free root: $m(\ddot
+p_{\mathrm{com}}-g)$. The universe (body $0$) is at rest and contributes no mass.
+
+\subsection{One trilinear form}
+
+Let $H(q,x)=\sum_iX_i^{\mathsf T}I_iV_i(x)$ be the momentum about the world origin of the velocity field $x$, with
+$(k,l)$ its angular and linear parts. Then $A_G(q)x=h(q,x)=(k-c\times l,\,l)$. A velocity field $w$ moves the
+center by $\dot c_w=l(q,w)/M$, so the map's time variation is a directional derivative in $q$ of the momentum
+of a fixed $x$:
+\begin{equation}
+  \dot A_G(q,w)x=\partial_qh(q,x)[w]=\bigl(\delta k-c\times\delta l-\dot c_w\times l(q,x),\;\delta l\bigr),
+  \qquad(\delta k,\delta l)=\partial_qH(q,x)[w] .
+\end{equation}
+At $x=w$ the last term vanishes. Every first derivative of $A_Gx$ and $A_G^{\mathsf T}f$ is therefore one of the three
+faces of the trilinear form $f\cdot\dot A_G(q,w)x$: its gradient in $f$ is $\dot A_Gx$, in $x$ it is $\dot
+A_G^{\mathsf T}f$, and in $w$ it is the adjoint in $q$ of a momentum.
+
+For a cotangent $f=(f_k,f_l)$ on $h$, the twist that pairs with $H$ is $m=(f_k,\;f_l+c\times f_k)$ at the world
+origin, and $A_G^{\mathsf T}f=A_W^{\mathsf T}m$ is that rigid twist through the subtree inertias, the same pass as the
+center-of-mass adjoint. Writing the world-frame form with $T_i$ the twist of $w$ and $V_i$ that of $x$,
+\begin{equation}
+  \partial_qH(q,x)[w]=\sum_i\Bigl(T_i\times^{*}I_iV_i-I_i\sum_{k\preceq i}(T_i-T_{b(k)})\times s_kx_k\Bigr) ,
+\end{equation}
+and collecting coefficients, with $m_j=X_jm_p$ the rigid twist in each frame:
+\begin{align}
+  \bar x_k&=S_k\cdot\bigl(W_{b(k)}-T_{b(k)}\times^{*}P_{b(k)}\bigr) , & \bar q_k&=S_k\cdot G_{b(k)} , \\
+  P_i&=\sum_{j\in\mathrm{sub}(i)}I_jm_j , &
+  W_i&=\sum_{j\in\mathrm{sub}(i)}\bigl(T_j\times^{*}(I_jm_j)-I_j(T_j\times m_j)\bigr) , \\
+  G_i&=\sum_{j\in\mathrm{sub}(i)}\bigl(-m_j\times^{*}(I_jV_j)-V_j\times^{*}(I_jm_j)+(S_jx_j)\times^{*}P_j\bigr) . &&
+\end{align}
+Each is one pass from the root and one back, with no second-order tensor. The moving center adds a translation
+twist: $\dot A_G^{\mathsf T}f$ gains $A_W^{\mathsf T}(0,\dot c_w\times f_k)$, and the $q$ cotangent of $f\cdot h$ gains
+$A_W^{\mathsf T}(0,(f_k\times l)/M)$.
+
+\subsection{The second-order products}
+
+$\dot A_G(q,w)x$ is the root value of a four-line program,
+\begin{align}
+  V_i&=u_i+S_ix_i , & u_i&=X_iV_p , \\
+  E_i&=X_iE_p-t_i\times u_i , & t_i&=S_iw_i , \\
+  F_i&=I_iV_i+\sum_cX_c^{\mathsf T}F_c , \\
+  K_i&=I_iE_i+\sum_cX_c^{\mathsf T}(K_c+t_c\times^{*}F_c) , & \partial_qH&=K_{\mathrm{root}} ,
+\end{align}
+which is second order in $q$ once it is differentiated. That costs no tensor. Its tangent
+(\code{centroidal\_map\_rate\_matvec\_jvp}) is the program with a tangent at each line and its adjoint
+(\code{centroidal\_map\_rate\_matvec\_vjp}) is the program reversed: $\bar K_c=X_c\bar K_p$ and $\bar F_c=X_c\bar
+F_p-t_c\times\bar K_c$ from the root, then $\bar E_p\mathrel{+}=X^{\mathsf T}\bar E_i$ and $\bar
+V_p\mathrel{+}=X^{\mathsf T}(\bar V_i+t_i\times^{*}\bar E_i)$ from the leaves, with the transforms' cotangents
+$-S\cdot(u\times^{*}g)$ along the way. Both are $O(N_b)$ with eight per-body $6$-vectors. The adjoint of $\dot
+A_G^{\mathsf T}f$ is that of $\dot A_Gx$ with $f$ and $\bar y$ swapped.
+
+The derivative in $q$ uses the same right trivialization as RNEA's: a tangent $\delta q$ means $q\oplus\varepsilon\delta
+q=q\,\mathrm{Exp}(\varepsilon\delta q)$, applied before the direction $w$ of the inner derivative.
+
+\subsection{Code paths}
+
+\code{core/centroidal.hpp} has the recursions and \code{core/dynamics\_products.hpp} one entry point,
+\code{run\_dynamics\_product}, with the \code{DynamicsProduct} enumeration and the
+\code{DynamicsProductArguments} of pointers, so that each backend has one pass per array layout. Coordinate
+outputs accumulate through \code{add\_column\_products}, which folds a mimic joint onto its source
+(that is $G^{\mathsf T}$), and input fields go through the context's \code{joint\_motion}, which expands it ($G$).
+
+The per-body arrays are borrowed: the JVP and VJP workspaces' arrays, plus \code{articulated\_bias} from ABA. There
+is no new storage. A CUDA kernel of a product is \code{dynamics\_product\_kernel}, one instantiation per product
+with its own occupancy cache in the \code{Batch} (\code{DynamicsProductAccess} reaches them). On CUDA a
+velocity field $x$ travels in the batch's \code{a} and its direction in \code{da}.
+
+\code{centroidal\_map\_columns} assembles $A_G$ and $\dot A_G$ from local composites. The inertia rate is symmetric with
+no mass term, so nine numbers hold it (\code{inertia\_rate\_of\_body}, \code{add\_inertia\_rate\_to\_parent}):
+$\dot h=\omega\times h+mu$, $\dot I=[\omega]_\times I-I[\omega]_\times+2(h\cdot u)\mathbf 1-hu^{\mathsf T}-uh^{\mathsf T}$, which
+moves to the parent as $\dot h'=E^{\mathsf T}\dot h$, $\dot I'=E^{\mathsf T}\dot IE+2(\dot h'\cdot r)\mathbf 1-r\dot h'^{\mathsf
+T}-\dot h'r^{\mathsf T}$.
+
+\subsection{The dense derivatives}
+
+A coordinate $q_k$ of body $b$ moves the subtree of $b$ alone, rigidly along $S_k$. So the derivatives of the
+centroidal dynamics need, at $b$, only the subtree sums in $b$'s frame of the inertia $I^c$, its rate $\dot I^c$, the
+momentum $P$ and the gravity-free RNEA force $F$, with $u=X_bv_p$ and $a'=X_ba_p$:
+\begin{align}
+  \partial_{q_k}P&=S_k\times^{*}P+I^c\delta v , & \delta v&=-S_k\times u , \\
+  \partial_{q_k}F&=S_k\times^{*}F+I^cc_0+\dot I^c\delta v+\delta v\times^{*}P , & c_0&=-S_k\times a'-\delta v\times u , \\
+  \partial_{v_k}F&=\dot I^cS_k+S_k\times^{*}P+I^c((u+v_b)\times S_k) , & \partial_{a_k}F&=I^cS_k ,
+\end{align}
+each moved to the world by $X_b^{\mathsf T}$ and to the center of mass, which moves by $\delta c=(X_b^{\mathsf
+T}I^cS_k)_{\mathrm{lin}}/M$ in $q$. These are the composite forms of the world-frame terms of
+\code{rnea\_derivatives}, whose $C^c$ is $C^cx=\dot I^cx+x\times^{*}P$ here. One forward and one backward pass,
+$O(N_b)$, where the column loop it replaced was $O(n_vN_b)$; the arrays are those of \code{centroidal\_map\_columns}
+and RNEA's.
+
+$C$, $A_W=\sum_iI_iJ_i$ and $\dot A_W=\sum_i(\dot I_iJ_i+I_i\dot J_i)$ are all sums over the bodies of the world-frame
+$I_i$ and $B_i=B(v_i,I_i)$ against the columns $s_k$ and $\dot s_k=v_{b(k)}\times s_k$, and $\dot I_i=B_i+B_i^{\mathsf T}$, so
+with $F_k=I^c\dot s_k+B^cs_k$ and $H_k=B^{c\mathsf T}s_k$ on the composites of $b(k)$,
+\begin{equation}
+  C_{jk}=s_j\cdot F_k , \qquad C_{kj}=\dot s_j\cdot(I^cs_k)+s_j\cdot H_k , \qquad (\dot A_W)_k=F_k+H_k
+\end{equation}
+for $j$ at or above $k$. A tangent $\delta q$ turns every quantity attached to body $i$ with $w_i=J_i\delta q$:
+$\delta s_k=w_{b(k)}\times s_k$, $\delta I_i=w_i\times^{*}I_i-I_i(w_i\times)$, and $\delta v_i=\delta v_p+w_i\times
+u_i+J\delta v$ with $u_i$ the joint's own velocity, from which $\delta B_i$ follows. The JVPs
+(\code{dense\_jvp} in \code{core/dense\_derivatives.hpp}) start from the forward pass of \code{coriolis\_matrix}
+(\code{dense\_world\_forward}, with \code{coriolis\_body\_matrix\_transposed} for $B_i$) and carry these through the assembly, with composites of
+$\delta I$ and $\delta B$ beside those of $I$ and $B$. The VJPs (\code{dense\_vjp}) reverse it in three passes: from
+the leaves, the adjoints of $s_k$, $\dot s_k$ and of the composites, kept at the body owning the columns; from the
+root, a prefix sum of those into $\bar I_i$ and $\bar B_i$, then $\bar v_i$ and $\bar I_i$ through
+$B=\tfrac12(v\times^{*}I-I(v\times)+Y(Iv))$, $Y(f)y=y\times^{*}f$; and from the leaves again, the velocity adjoint and
+the duals of the rigid rotation,
+\begin{equation}
+  \bar I\cdot(w\times^{*}I-I(w\times))=w\cdot\rho(\bar I,I) , \qquad \bar s\cdot(w\times s)=w\cdot(s\times^{*}\bar s) ,
+\end{equation}
+summed over each subtree, $\bar q_l=s_l\cdot\Phi_{b(l)}$. With $P=\bar II^{\mathsf T}$ and $Q=I^{\mathsf T}\bar I$, $\rho$ is
+the axial vectors of the blocks: $\rho_\omega=\mathrm{ax}(P_{11})+\mathrm{ax}(P_{22})-\mathrm{ax}(Q_{11})-\mathrm{ax}(Q_{22})$,
+$\rho_v=\mathrm{ax}(P_{12})-\mathrm{ax}(Q_{21})$. The center enters through the first moment, the upper right block
+$[mc]_\times$ of each $I_i$, and its rate through $l=\sum_i(I_iv_i)_{\mathrm{lin}}$. Every pass is $O(N_bd)$ like
+\code{coriolis\_matrix}, against $O(n_vN_b)$ for the column loops it replaced.
+
+A mimic model runs on its tree layout: the cotangents are lifted, $\bar C_{\mathrm{tree}}=G\bar CG^{\mathsf T}$ and
+$\bar A_{\mathrm{tree}}=\bar AG^{\mathsf T}$ entry by entry (\code{mimic\_lift\_row}), and the results projected,
+$G^{\mathsf T}(\cdot)G$ and $G^{\mathsf T}\bar q_{\mathrm{tree}}$ (\code{mimic\_project\_entries}). The JVPs add two
+$6\times6$ arrays per body to the derivative scratch (\code{tangent\_inertia6}, \code{tangent\_coriolis6}); the VJPs
+reuse the composites' slots for their adjoints once the parent has its sum. \code{articulus.torch} calls these for
+the dense \code{coriolis\_matrix}, \code{centroidal\_map} and \code{centroidal\_map\_time\_variation}; the forward mode
+of \code{centroidal\_map} is \code{centroidal\_map\_time\_variation} at $v=\delta q$.
+
+\subsection{Verification}
+
+\code{tests/pinocchio/coriolis\_centroidal\_tests.cpp} compares every function Pinocchio has on a random chain, Go2, a
+spherical joint carrying a free body, and a mimic model it holds as independent joints, folded through $G$.
+\code{tests/core/coriolis\_tests.cpp} and \code{tests/core/centroidal\_tests.cpp} check $Cv+g=h$, $\dot M-2C$
+skew-symmetric, $A_Gv=h$, $\dot h=A_Ga+\dot A_Gv$ against differences along the motion, the momentum against the
+sum over the bodies, the composite inertia against the bodies, the linear rate against $m\ddot p_{\mathrm{com}}$
+and the wrench at a free root; every JVP against central differences on the manifold and every VJP as the adjoint of
+its JVP. The dense JVPs and VJPs are compared column by column with those of the products at $x=e_k$, the JVPs and the VJP of
+$A_G$ also with central differences of the matrices, and \code{centroidal\_dynamics\_derivatives} with the JVPs of $h$
+and $\dot h$. Their pieces are tested on their own (\code{dense\_building\_blocks}): $\delta I$ and $\delta s$ against
+differences of a body turned by $\mathrm{Exp}(\varepsilon w)$, $\rho$ as the adjoint of $\delta I$, $B+B^{\mathsf T}=\dot I$
+and $Bv=v\times^{*}(Iv)$, and the cotangent of $B$ as the adjoint of its bilinear tangent. SIMD and CUDA are compared with the scalar results robot by robot in both array layouts and precisions.

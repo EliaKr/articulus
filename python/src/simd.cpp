@@ -886,6 +886,1033 @@ namespace articulus_py
                 },
                 "workspace"_a, "q"_a, "com_bar"_a, nb::kw_only(), "release_gil"_a = true);
             sub.def(
+                "nonlinear_effects",
+                [](B& b, const In2<T>& q, const In2<T>& v,
+                    const std::optional<In3<T>>& external_forces, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    VecOut<T> y_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::nonlinear_effects(b.model(), b.workspace, pq, p_v,
+                            external_forces_data(external_forces), y_out.data());
+                    });
+                    return y_out.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, nb::kw_only(), "external_forces"_a = none,
+                "release_gil"_a = true,
+                "articulus::nonlinear_effects for every robot: RNEA at a=0.");
+            sub.def(
+                "_nonlinear_effects_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, bool release_gil) {
+                    RobotMajorOut<T> y_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::nonlinear_effects(
+                            b.model(), b.workspace, q.data(), v.data(), y_out.data());
+                    });
+                    return y_out.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "nonlinear_effects_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
+                    const std::optional<In3<T>>& external_forces, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_dq = input(b, dq, b.nv(), "dq");
+                    const T* p_dv = input(b, dv, b.nv(), "dv");
+                    VecOut<T> y_out(b, b.nv());
+                    VecOut<T> dy_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::nonlinear_effects_jvp(b.model(), b.workspace, pq, p_v, p_dq, p_dv,
+                            external_forces_data(external_forces), y_out.data(), dy_out.data());
+                    });
+                    return nb::make_tuple(y_out.object, dy_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(),
+                "external_forces"_a = none, "release_gil"_a = true,
+                "h and its tangent along (delta q,delta v).");
+            sub.def(
+                "_nonlinear_effects_jvp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
+                    bool release_gil) {
+                    RobotMajorOut<T> y_out(b, b.nv());
+                    RobotMajorOut<T> dy_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::nonlinear_effects_jvp(b.model(), b.workspace, q.data(),
+                            v.data(), dq.data(), dv.data(), y_out.data(), dy_out.data());
+                    });
+                    return nb::make_tuple(y_out.object, dy_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "nonlinear_effects_vjp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& y_bar,
+                    const std::optional<In3<T>>& external_forces, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_y_bar = input(b, y_bar, b.nv(), "y_bar");
+                    VecOut<T> y_out(b, b.nv());
+                    VecOut<T> q_bar_out(b, b.nv());
+                    VecOut<T> v_bar_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::nonlinear_effects_vjp(b.model(), b.workspace, pq, p_v, p_y_bar,
+                            external_forces_data(external_forces), y_out.data(), q_bar_out.data(),
+                            v_bar_out.data());
+                    });
+                    return nb::make_tuple(y_out.object, q_bar_out.object, v_bar_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "y_bar"_a, nb::kw_only(), "external_forces"_a = none,
+                "release_gil"_a = true, "h and the cotangents of bar y in (q,v).");
+            sub.def(
+                "_nonlinear_effects_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& y_bar, bool release_gil) {
+                    RobotMajorOut<T> y_out(b, b.nv());
+                    RobotMajorOut<T> q_bar_out(b, b.nv());
+                    RobotMajorOut<T> v_bar_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::nonlinear_effects_vjp(b.model(), b.workspace, q.data(),
+                            v.data(), y_bar.data(), y_out.data(), q_bar_out.data(),
+                            v_bar_out.data());
+                    });
+                    return nb::make_tuple(y_out.object, q_bar_out.object, v_bar_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "y_bar"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "coriolis_matvec",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_x = input(b, x, b.nv(), "x");
+                    VecOut<T> y_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::coriolis_matvec(b.model(), b.workspace, pq, p_v, p_x, y_out.data());
+                    });
+                    return y_out.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, "x"_a, nb::kw_only(), "release_gil"_a = true,
+                "y=C(q,v)x without forming C.");
+            sub.def(
+                "_coriolis_matvec_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, bool release_gil) {
+                    RobotMajorOut<T> y_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::coriolis_matvec(
+                            b.model(), b.workspace, q.data(), v.data(), x.data(), y_out.data());
+                    });
+                    return y_out.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, "x"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "coriolis_transpose_matvec",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_x = input(b, x, b.nv(), "x");
+                    VecOut<T> y_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::coriolis_transpose_matvec(
+                            b.model(), b.workspace, pq, p_v, p_x, y_out.data());
+                    });
+                    return y_out.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, "x"_a, nb::kw_only(), "release_gil"_a = true,
+                "y=C(q,v)^{T}x without forming C.");
+            sub.def(
+                "_coriolis_transpose_matvec_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, bool release_gil) {
+                    RobotMajorOut<T> y_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::coriolis_transpose_matvec(
+                            b.model(), b.workspace, q.data(), v.data(), x.data(), y_out.data());
+                    });
+                    return y_out.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, "x"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "coriolis_matvec_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, const In2<T>& dq,
+                    const In2<T>& dv, const In2<T>& dx, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_x = input(b, x, b.nv(), "x");
+                    const T* p_dq = input(b, dq, b.nv(), "dq");
+                    const T* p_dv = input(b, dv, b.nv(), "dv");
+                    const T* p_dx = input(b, dx, b.nv(), "dx");
+                    VecOut<T> y_out(b, b.nv());
+                    VecOut<T> dy_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::coriolis_matvec_jvp(b.model(), b.workspace, pq, p_v, p_x, p_dq, p_dv,
+                            p_dx, y_out.data(), dy_out.data());
+                    });
+                    return nb::make_tuple(y_out.object, dy_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "x"_a, "dq"_a, "dv"_a, "dx"_a, nb::kw_only(),
+                "release_gil"_a = true, "y=Cx and its tangent along (delta q,delta v,delta x).");
+            sub.def(
+                "_coriolis_matvec_jvp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, const In2<T>& dq,
+                    const In2<T>& dv, const In2<T>& dx, bool release_gil) {
+                    RobotMajorOut<T> y_out(b, b.nv());
+                    RobotMajorOut<T> dy_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::coriolis_matvec_jvp(b.model(), b.workspace, q.data(),
+                            v.data(), x.data(), dq.data(), dv.data(), dx.data(), y_out.data(),
+                            dy_out.data());
+                    });
+                    return nb::make_tuple(y_out.object, dy_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "x"_a, "dq"_a, "dv"_a, "dx"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "coriolis_transpose_matvec_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, const In2<T>& dq,
+                    const In2<T>& dv, const In2<T>& dx, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_x = input(b, x, b.nv(), "x");
+                    const T* p_dq = input(b, dq, b.nv(), "dq");
+                    const T* p_dv = input(b, dv, b.nv(), "dv");
+                    const T* p_dx = input(b, dx, b.nv(), "dx");
+                    VecOut<T> y_out(b, b.nv());
+                    VecOut<T> dy_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::coriolis_transpose_matvec_jvp(b.model(), b.workspace, pq, p_v, p_x,
+                            p_dq, p_dv, p_dx, y_out.data(), dy_out.data());
+                    });
+                    return nb::make_tuple(y_out.object, dy_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "x"_a, "dq"_a, "dv"_a, "dx"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "y=C^{T}x and its tangent along (delta q,delta v,delta x).");
+            sub.def(
+                "_coriolis_transpose_matvec_jvp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, const In2<T>& dq,
+                    const In2<T>& dv, const In2<T>& dx, bool release_gil) {
+                    RobotMajorOut<T> y_out(b, b.nv());
+                    RobotMajorOut<T> dy_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::coriolis_transpose_matvec_jvp(b.model(), b.workspace,
+                            q.data(), v.data(), x.data(), dq.data(), dv.data(), dx.data(),
+                            y_out.data(), dy_out.data());
+                    });
+                    return nb::make_tuple(y_out.object, dy_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "x"_a, "dq"_a, "dv"_a, "dx"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "coriolis_matvec_vjp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, const In2<T>& y_bar,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_x = input(b, x, b.nv(), "x");
+                    const T* p_y_bar = input(b, y_bar, b.nv(), "y_bar");
+                    VecOut<T> y_out(b, b.nv());
+                    VecOut<T> q_bar_out(b, b.nv());
+                    VecOut<T> v_bar_out(b, b.nv());
+                    VecOut<T> x_bar_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::coriolis_matvec_vjp(b.model(), b.workspace, pq, p_v, p_x, p_y_bar,
+                            y_out.data(), q_bar_out.data(), v_bar_out.data(), x_bar_out.data());
+                    });
+                    return nb::make_tuple(
+                        y_out.object, q_bar_out.object, v_bar_out.object, x_bar_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "x"_a, "y_bar"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "y=Cx and the cotangents of bar y in (q,v,x); bar x=C^{T}bar y.");
+            sub.def(
+                "_coriolis_matvec_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, const In2<T>& y_bar,
+                    bool release_gil) {
+                    RobotMajorOut<T> y_out(b, b.nv());
+                    RobotMajorOut<T> q_bar_out(b, b.nv());
+                    RobotMajorOut<T> v_bar_out(b, b.nv());
+                    RobotMajorOut<T> x_bar_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::coriolis_matvec_vjp(b.model(), b.workspace, q.data(),
+                            v.data(), x.data(), y_bar.data(), y_out.data(), q_bar_out.data(),
+                            v_bar_out.data(), x_bar_out.data());
+                    });
+                    return nb::make_tuple(
+                        y_out.object, q_bar_out.object, v_bar_out.object, x_bar_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "x"_a, "y_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "coriolis_transpose_matvec_vjp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, const In2<T>& y_bar,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_x = input(b, x, b.nv(), "x");
+                    const T* p_y_bar = input(b, y_bar, b.nv(), "y_bar");
+                    VecOut<T> y_out(b, b.nv());
+                    VecOut<T> q_bar_out(b, b.nv());
+                    VecOut<T> v_bar_out(b, b.nv());
+                    VecOut<T> x_bar_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::coriolis_transpose_matvec_vjp(b.model(), b.workspace, pq, p_v, p_x,
+                            p_y_bar, y_out.data(), q_bar_out.data(), v_bar_out.data(),
+                            x_bar_out.data());
+                    });
+                    return nb::make_tuple(
+                        y_out.object, q_bar_out.object, v_bar_out.object, x_bar_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "x"_a, "y_bar"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "y=C^{T}x and the cotangents of bar y: since bar ycdot C^{T}x=xcdot "
+                "Cbar y this is coriolis_matvec_vjp with the two swapped, and bar "
+                "x=Cbar y.");
+            sub.def(
+                "_coriolis_transpose_matvec_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, const In2<T>& y_bar,
+                    bool release_gil) {
+                    RobotMajorOut<T> y_out(b, b.nv());
+                    RobotMajorOut<T> q_bar_out(b, b.nv());
+                    RobotMajorOut<T> v_bar_out(b, b.nv());
+                    RobotMajorOut<T> x_bar_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::coriolis_transpose_matvec_vjp(b.model(), b.workspace,
+                            q.data(), v.data(), x.data(), y_bar.data(), y_out.data(),
+                            q_bar_out.data(), v_bar_out.data(), x_bar_out.data());
+                    });
+                    return nb::make_tuple(
+                        y_out.object, q_bar_out.object, v_bar_out.object, x_bar_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "x"_a, "y_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "centroidal_momentum",
+                [](B& b, const In2<T>& q, const In2<T>& v, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    VecOut<T> h_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_momentum(b.model(), b.workspace, pq, p_v, h_out.data());
+                    });
+                    return h_out.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, nb::kw_only(), "release_gil"_a = true,
+                "The centroidal momentum h=A_G(q)v, 6 values, angular first.");
+            sub.def(
+                "_centroidal_momentum_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, bool release_gil) {
+                    RobotMajorOut<T> h_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_momentum(
+                            b.model(), b.workspace, q.data(), v.data(), h_out.data());
+                    });
+                    return h_out.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "centroidal_map_matvec",
+                [](B& b, const In2<T>& q, const In2<T>& x, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_x = input(b, x, b.nv(), "x");
+                    VecOut<T> h_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_map_matvec(b.model(), b.workspace, pq, p_x, h_out.data());
+                    });
+                    return h_out.object;
+                },
+                "workspace"_a, "q"_a, "x"_a, nb::kw_only(), "release_gil"_a = true,
+                "h=A_G(q)x without forming A_G: the momentum of x.");
+            sub.def(
+                "_centroidal_map_matvec_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& x, bool release_gil) {
+                    RobotMajorOut<T> h_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_map_matvec(
+                            b.model(), b.workspace, q.data(), x.data(), h_out.data());
+                    });
+                    return h_out.object;
+                },
+                "workspace"_a, "q"_a, "x"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "centroidal_map_transpose_matvec",
+                [](B& b, const In2<T>& q, const In2<T>& f, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_f = input(b, f, 6, "f");
+                    VecOut<T> y_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_map_transpose_matvec(
+                            b.model(), b.workspace, pq, p_f, y_out.data());
+                    });
+                    return y_out.object;
+                },
+                "workspace"_a, "q"_a, "f"_a, nb::kw_only(), "release_gil"_a = true,
+                "y=A_G(q)^{T}f for a 6-value f, without forming A_G.");
+            sub.def(
+                "_centroidal_map_transpose_matvec_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& f, bool release_gil) {
+                    RobotMajorOut<T> y_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_map_transpose_matvec(
+                            b.model(), b.workspace, q.data(), f.data(), y_out.data());
+                    });
+                    return y_out.object;
+                },
+                "workspace"_a, "q"_a, "f"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "centroidal_momentum_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_dq = input(b, dq, b.nv(), "dq");
+                    const T* p_dv = input(b, dv, b.nv(), "dv");
+                    VecOut<T> h_out(b, 6);
+                    VecOut<T> dh_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_momentum_jvp(b.model(), b.workspace, pq, p_v, p_dq, p_dv,
+                            h_out.data(), dh_out.data());
+                    });
+                    return nb::make_tuple(h_out.object, dh_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "release_gil"_a = true,
+                "h=A_Gv and its tangent along (delta q,delta v), closed form.");
+            sub.def(
+                "_centroidal_momentum_jvp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
+                    bool release_gil) {
+                    RobotMajorOut<T> h_out(b, 6);
+                    RobotMajorOut<T> dh_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_momentum_jvp(b.model(), b.workspace, q.data(),
+                            v.data(), dq.data(), dv.data(), h_out.data(), dh_out.data());
+                    });
+                    return nb::make_tuple(h_out.object, dh_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "centroidal_map_matvec_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& x, const In2<T>& dq, const In2<T>& dx,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_x = input(b, x, b.nv(), "x");
+                    const T* p_dq = input(b, dq, b.nv(), "dq");
+                    const T* p_dx = input(b, dx, b.nv(), "dx");
+                    VecOut<T> h_out(b, 6);
+                    VecOut<T> dh_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_map_matvec_jvp(b.model(), b.workspace, pq, p_x, p_dq, p_dx,
+                            h_out.data(), dh_out.data());
+                    });
+                    return nb::make_tuple(h_out.object, dh_out.object);
+                },
+                "workspace"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "release_gil"_a = true,
+                "h=A_Gx and its tangent along (delta q,delta x): dot A_G(q,delta "
+                "q)x+A_Gdelta x.");
+            sub.def(
+                "_centroidal_map_matvec_jvp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& x, const In2<T>& dq, const In2<T>& dx,
+                    bool release_gil) {
+                    RobotMajorOut<T> h_out(b, 6);
+                    RobotMajorOut<T> dh_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_map_matvec_jvp(b.model(), b.workspace,
+                            q.data(), x.data(), dq.data(), dx.data(), h_out.data(), dh_out.data());
+                    });
+                    return nb::make_tuple(h_out.object, dh_out.object);
+                },
+                "workspace"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "centroidal_momentum_vjp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& h_bar, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_h_bar = input(b, h_bar, 6, "h_bar");
+                    VecOut<T> q_bar_out(b, b.nv());
+                    VecOut<T> v_bar_out(b, b.nv());
+                    VecOut<T> h_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_momentum_vjp(b.model(), b.workspace, pq, p_v, p_h_bar,
+                            q_bar_out.data(), v_bar_out.data(), h_out.data());
+                    });
+                    return nb::make_tuple(q_bar_out.object, v_bar_out.object, h_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "h_bar"_a, nb::kw_only(), "release_gil"_a = true,
+                "h=A_Gv and the cotangents of bar h (6 values): bar q, and bar "
+                "v=A_G^{T}bar h.");
+            sub.def(
+                "_centroidal_momentum_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& h_bar, bool release_gil) {
+                    RobotMajorOut<T> q_bar_out(b, b.nv());
+                    RobotMajorOut<T> v_bar_out(b, b.nv());
+                    RobotMajorOut<T> h_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_momentum_vjp(b.model(), b.workspace, q.data(),
+                            v.data(), h_bar.data(), q_bar_out.data(), v_bar_out.data(),
+                            h_out.data());
+                    });
+                    return nb::make_tuple(q_bar_out.object, v_bar_out.object, h_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "h_bar"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "centroidal_map_matvec_vjp",
+                [](B& b, const In2<T>& q, const In2<T>& x, const In2<T>& h_bar, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_x = input(b, x, b.nv(), "x");
+                    const T* p_h_bar = input(b, h_bar, 6, "h_bar");
+                    VecOut<T> q_bar_out(b, b.nv());
+                    VecOut<T> x_bar_out(b, b.nv());
+                    VecOut<T> h_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_map_matvec_vjp(b.model(), b.workspace, pq, p_x, p_h_bar,
+                            q_bar_out.data(), x_bar_out.data(), h_out.data());
+                    });
+                    return nb::make_tuple(q_bar_out.object, x_bar_out.object, h_out.object);
+                },
+                "workspace"_a, "q"_a, "x"_a, "h_bar"_a, nb::kw_only(), "release_gil"_a = true,
+                "h=A_Gx and the cotangents of bar h: bar q, and bar x=A_G^{T}bar h.");
+            sub.def(
+                "_centroidal_map_matvec_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& x, const In2<T>& h_bar, bool release_gil) {
+                    RobotMajorOut<T> q_bar_out(b, b.nv());
+                    RobotMajorOut<T> x_bar_out(b, b.nv());
+                    RobotMajorOut<T> h_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_map_matvec_vjp(b.model(), b.workspace,
+                            q.data(), x.data(), h_bar.data(), q_bar_out.data(), x_bar_out.data(),
+                            h_out.data());
+                    });
+                    return nb::make_tuple(q_bar_out.object, x_bar_out.object, h_out.object);
+                },
+                "workspace"_a, "q"_a, "x"_a, "h_bar"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "centroidal_map_transpose_matvec_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& dq, const In2<T>& f, const In2<T>& df,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_dq = input(b, dq, b.nv(), "dq");
+                    const T* p_f = input(b, f, 6, "f");
+                    const T* p_df = input(b, df, 6, "df");
+                    VecOut<T> y_out(b, b.nv());
+                    VecOut<T> dy_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_map_transpose_matvec_jvp(b.model(), b.workspace, pq, p_dq,
+                            p_f, p_df, y_out.data(), dy_out.data());
+                    });
+                    return nb::make_tuple(y_out.object, dy_out.object);
+                },
+                "workspace"_a, "q"_a, "dq"_a, "f"_a, "df"_a, nb::kw_only(), "release_gil"_a = true,
+                "y=A_G^{T}f and its tangent along (delta q,delta f): dot A_G(q,delta "
+                "q)^{T}f+A_G^{T}delta f.");
+            sub.def(
+                "_centroidal_map_transpose_matvec_jvp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& dq, const In2<T>& f, const In2<T>& df,
+                    bool release_gil) {
+                    RobotMajorOut<T> y_out(b, b.nv());
+                    RobotMajorOut<T> dy_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_map_transpose_matvec_jvp(b.model(),
+                            b.workspace, q.data(), dq.data(), f.data(), df.data(), y_out.data(),
+                            dy_out.data());
+                    });
+                    return nb::make_tuple(y_out.object, dy_out.object);
+                },
+                "workspace"_a, "q"_a, "dq"_a, "f"_a, "df"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "centroidal_map_transpose_matvec_vjp",
+                [](B& b, const In2<T>& q, const In2<T>& y_bar, const In2<T>& f, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_y_bar = input(b, y_bar, b.nv(), "y_bar");
+                    const T* p_f = input(b, f, 6, "f");
+                    VecOut<T> y_out(b, b.nv());
+                    VecOut<T> q_bar_out(b, b.nv());
+                    VecOut<T> f_bar_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_map_transpose_matvec_vjp(b.model(), b.workspace, pq,
+                            p_y_bar, p_f, y_out.data(), q_bar_out.data(), f_bar_out.data());
+                    });
+                    return nb::make_tuple(y_out.object, q_bar_out.object, f_bar_out.object);
+                },
+                "workspace"_a, "q"_a, "y_bar"_a, "f"_a, nb::kw_only(), "release_gil"_a = true,
+                "y=A_G^{T}f and the cotangents of bar y: bar q, and bar f=A_Gbar y (6 "
+                "values).");
+            sub.def(
+                "_centroidal_map_transpose_matvec_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& y_bar, const In2<T>& f, bool release_gil) {
+                    RobotMajorOut<T> y_out(b, b.nv());
+                    RobotMajorOut<T> q_bar_out(b, b.nv());
+                    RobotMajorOut<T> f_bar_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_map_transpose_matvec_vjp(b.model(),
+                            b.workspace, q.data(), y_bar.data(), f.data(), y_out.data(),
+                            q_bar_out.data(), f_bar_out.data());
+                    });
+                    return nb::make_tuple(y_out.object, q_bar_out.object, f_bar_out.object);
+                },
+                "workspace"_a, "q"_a, "y_bar"_a, "f"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "centroidal_momentum_time_variation",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_a = input(b, a, b.nv(), "a");
+                    VecOut<T> h_out(b, 6);
+                    VecOut<T> dh_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_momentum_time_variation(
+                            b.model(), b.workspace, pq, p_v, p_a, h_out.data(), dh_out.data());
+                    });
+                    return nb::make_tuple(h_out.object, dh_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "release_gil"_a = true,
+                "The momentum h and its time variation dot h=A_Ga+dot A_Gv, 6 values "
+                "each, with no gravity.");
+            sub.def(
+                "_centroidal_momentum_time_variation_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, bool release_gil) {
+                    RobotMajorOut<T> h_out(b, 6);
+                    RobotMajorOut<T> dh_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_momentum_time_variation(b.model(),
+                            b.workspace, q.data(), v.data(), a.data(), h_out.data(), dh_out.data());
+                    });
+                    return nb::make_tuple(h_out.object, dh_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "centroidal_momentum_time_variation_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, const In2<T>& dq,
+                    const In2<T>& dv, const In2<T>& da, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_a = input(b, a, b.nv(), "a");
+                    const T* p_dq = input(b, dq, b.nv(), "dq");
+                    const T* p_dv = input(b, dv, b.nv(), "dv");
+                    const T* p_da = input(b, da, b.nv(), "da");
+                    VecOut<T> dh_out(b, 6);
+                    VecOut<T> ddh_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_momentum_time_variation_jvp(b.model(), b.workspace, pq,
+                            p_v, p_a, p_dq, p_dv, p_da, dh_out.data(), ddh_out.data());
+                    });
+                    return nb::make_tuple(dh_out.object, ddh_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "dot h and its tangent along (delta q,delta v,delta a), closed form "
+                "through RNEA's tangents.");
+            sub.def(
+                "_centroidal_momentum_time_variation_jvp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, const In2<T>& dq,
+                    const In2<T>& dv, const In2<T>& da, bool release_gil) {
+                    RobotMajorOut<T> dh_out(b, 6);
+                    RobotMajorOut<T> ddh_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_momentum_time_variation_jvp(b.model(),
+                            b.workspace, q.data(), v.data(), a.data(), dq.data(), dv.data(),
+                            da.data(), dh_out.data(), ddh_out.data());
+                    });
+                    return nb::make_tuple(dh_out.object, ddh_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "centroidal_momentum_time_variation_vjp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, const In2<T>& dh_bar,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_a = input(b, a, b.nv(), "a");
+                    const T* p_dh_bar = input(b, dh_bar, 6, "dh_bar");
+                    VecOut<T> q_bar_out(b, b.nv());
+                    VecOut<T> v_bar_out(b, b.nv());
+                    VecOut<T> a_bar_out(b, b.nv());
+                    VecOut<T> dh_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_momentum_time_variation_vjp(b.model(), b.workspace, pq,
+                            p_v, p_a, p_dh_bar, q_bar_out.data(), v_bar_out.data(),
+                            a_bar_out.data(), dh_out.data());
+                    });
+                    return nb::make_tuple(
+                        q_bar_out.object, v_bar_out.object, a_bar_out.object, dh_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "a"_a, "dh_bar"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "dot h and the cotangents of bar{dot h} (6 values) in (q,v,a).");
+            sub.def(
+                "_centroidal_momentum_time_variation_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, const In2<T>& dh_bar,
+                    bool release_gil) {
+                    RobotMajorOut<T> q_bar_out(b, b.nv());
+                    RobotMajorOut<T> v_bar_out(b, b.nv());
+                    RobotMajorOut<T> a_bar_out(b, b.nv());
+                    RobotMajorOut<T> dh_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_momentum_time_variation_vjp(b.model(),
+                            b.workspace, q.data(), v.data(), a.data(), dh_bar.data(),
+                            q_bar_out.data(), v_bar_out.data(), a_bar_out.data(), dh_out.data());
+                    });
+                    return nb::make_tuple(
+                        q_bar_out.object, v_bar_out.object, a_bar_out.object, dh_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "a"_a, "dh_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "centroidal_map_time_variation_matvec",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_x = input(b, x, b.nv(), "x");
+                    VecOut<T> h_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_map_time_variation_matvec(
+                            b.model(), b.workspace, pq, p_v, p_x, h_out.data());
+                    });
+                    return h_out.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, "x"_a, nb::kw_only(), "release_gil"_a = true,
+                "h=dot A_G(q,v)x without forming dot A_G: the tangent in q of the "
+                "momentum of x along v.");
+            sub.def(
+                "_centroidal_map_time_variation_matvec_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, bool release_gil) {
+                    RobotMajorOut<T> h_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_map_time_variation_matvec(
+                            b.model(), b.workspace, q.data(), v.data(), x.data(), h_out.data());
+                    });
+                    return h_out.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, "x"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "centroidal_map_time_variation_transpose_matvec",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& f, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_f = input(b, f, 6, "f");
+                    VecOut<T> y_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_map_time_variation_transpose_matvec(
+                            b.model(), b.workspace, pq, p_v, p_f, y_out.data());
+                    });
+                    return y_out.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, "f"_a, nb::kw_only(), "release_gil"_a = true,
+                "y=dot A_G(q,v)^{T}f without forming dot A_G.");
+            sub.def(
+                "_centroidal_map_time_variation_transpose_matvec_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& f, bool release_gil) {
+                    RobotMajorOut<T> y_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_map_time_variation_transpose_matvec(
+                            b.model(), b.workspace, q.data(), v.data(), f.data(), y_out.data());
+                    });
+                    return y_out.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, "f"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "centroidal_map_time_variation_matvec_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, const In2<T>& dq,
+                    const In2<T>& dv, const In2<T>& dx, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_x = input(b, x, b.nv(), "x");
+                    const T* p_dq = input(b, dq, b.nv(), "dq");
+                    const T* p_dv = input(b, dv, b.nv(), "dv");
+                    const T* p_dx = input(b, dx, b.nv(), "dx");
+                    VecOut<T> h_out(b, 6);
+                    VecOut<T> dh_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_map_time_variation_matvec_jvp(b.model(), b.workspace, pq,
+                            p_v, p_x, p_dq, p_dv, p_dx, h_out.data(), dh_out.data());
+                    });
+                    return nb::make_tuple(h_out.object, dh_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "x"_a, "dq"_a, "dv"_a, "dx"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "h=dot A_G(q,v)x and its tangent along (delta q,delta v,delta x), "
+                "second order in q with no second-order tensor.");
+            sub.def(
+                "_centroidal_map_time_variation_matvec_jvp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, const In2<T>& dq,
+                    const In2<T>& dv, const In2<T>& dx, bool release_gil) {
+                    RobotMajorOut<T> h_out(b, 6);
+                    RobotMajorOut<T> dh_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_map_time_variation_matvec_jvp(b.model(),
+                            b.workspace, q.data(), v.data(), x.data(), dq.data(), dv.data(),
+                            dx.data(), h_out.data(), dh_out.data());
+                    });
+                    return nb::make_tuple(h_out.object, dh_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "x"_a, "dq"_a, "dv"_a, "dx"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "centroidal_map_time_variation_matvec_vjp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, const In2<T>& h_bar,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_x = input(b, x, b.nv(), "x");
+                    const T* p_h_bar = input(b, h_bar, 6, "h_bar");
+                    VecOut<T> q_bar_out(b, b.nv());
+                    VecOut<T> v_bar_out(b, b.nv());
+                    VecOut<T> x_bar_out(b, b.nv());
+                    VecOut<T> h_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_map_time_variation_matvec_vjp(b.model(), b.workspace, pq,
+                            p_v, p_x, p_h_bar, q_bar_out.data(), v_bar_out.data(), x_bar_out.data(),
+                            h_out.data());
+                    });
+                    return nb::make_tuple(
+                        q_bar_out.object, v_bar_out.object, x_bar_out.object, h_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "x"_a, "h_bar"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "h=dot A_G(q,v)x and the cotangents of bar h (6 values) in (q,v,x); bar "
+                "x=dot A_G^{T}bar h.");
+            sub.def(
+                "_centroidal_map_time_variation_matvec_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& x, const In2<T>& h_bar,
+                    bool release_gil) {
+                    RobotMajorOut<T> q_bar_out(b, b.nv());
+                    RobotMajorOut<T> v_bar_out(b, b.nv());
+                    RobotMajorOut<T> x_bar_out(b, b.nv());
+                    RobotMajorOut<T> h_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_map_time_variation_matvec_vjp(b.model(),
+                            b.workspace, q.data(), v.data(), x.data(), h_bar.data(),
+                            q_bar_out.data(), v_bar_out.data(), x_bar_out.data(), h_out.data());
+                    });
+                    return nb::make_tuple(
+                        q_bar_out.object, v_bar_out.object, x_bar_out.object, h_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "x"_a, "h_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "centroidal_map_time_variation_transpose_matvec_jvp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
+                    const In2<T>& f, const In2<T>& df, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_dq = input(b, dq, b.nv(), "dq");
+                    const T* p_dv = input(b, dv, b.nv(), "dv");
+                    const T* p_f = input(b, f, 6, "f");
+                    const T* p_df = input(b, df, 6, "df");
+                    VecOut<T> y_out(b, b.nv());
+                    VecOut<T> dy_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_map_time_variation_transpose_matvec_jvp(b.model(),
+                            b.workspace, pq, p_v, p_dq, p_dv, p_f, p_df, y_out.data(),
+                            dy_out.data());
+                    });
+                    return nb::make_tuple(y_out.object, dy_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, "f"_a, "df"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "y=dot A_G(q,v)^{T}f and its tangent along (delta q,delta v,delta f).");
+            sub.def(
+                "_centroidal_map_time_variation_transpose_matvec_jvp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
+                    const In2<T>& f, const In2<T>& df, bool release_gil) {
+                    RobotMajorOut<T> y_out(b, b.nv());
+                    RobotMajorOut<T> dy_out(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_map_time_variation_transpose_matvec_jvp(
+                            b.model(), b.workspace, q.data(), v.data(), dq.data(), dv.data(),
+                            f.data(), df.data(), y_out.data(), dy_out.data());
+                    });
+                    return nb::make_tuple(y_out.object, dy_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, "f"_a, "df"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "centroidal_map_time_variation_transpose_matvec_vjp",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& y_bar, const In2<T>& f,
+                    bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* p_v = input(b, v, b.nv(), "v");
+                    const T* p_y_bar = input(b, y_bar, b.nv(), "y_bar");
+                    const T* p_f = input(b, f, 6, "f");
+                    VecOut<T> y_out(b, b.nv());
+                    VecOut<T> q_bar_out(b, b.nv());
+                    VecOut<T> v_bar_out(b, b.nv());
+                    VecOut<T> f_bar_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_map_time_variation_transpose_matvec_vjp(b.model(),
+                            b.workspace, pq, p_v, p_y_bar, p_f, y_out.data(), q_bar_out.data(),
+                            v_bar_out.data(), f_bar_out.data());
+                    });
+                    return nb::make_tuple(
+                        y_out.object, q_bar_out.object, v_bar_out.object, f_bar_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "y_bar"_a, "f"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "y=dot A_G^{T}f and the cotangents of bar y: "
+                "centroidal_map_time_variation_matvec_vjp with f and bar y swapped, and "
+                "bar f=dot A_Gbar y (6 values).");
+            sub.def(
+                "_centroidal_map_time_variation_transpose_matvec_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& y_bar, const In2<T>& f,
+                    bool release_gil) {
+                    RobotMajorOut<T> y_out(b, b.nv());
+                    RobotMajorOut<T> q_bar_out(b, b.nv());
+                    RobotMajorOut<T> v_bar_out(b, b.nv());
+                    RobotMajorOut<T> f_bar_out(b, 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_map_time_variation_transpose_matvec_vjp(
+                            b.model(), b.workspace, q.data(), v.data(), y_bar.data(), f.data(),
+                            y_out.data(), q_bar_out.data(), v_bar_out.data(), f_bar_out.data());
+                    });
+                    return nb::make_tuple(
+                        y_out.object, q_bar_out.object, v_bar_out.object, f_bar_out.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "y_bar"_a, "f"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "coriolis_matrix",
+                [](B& b, const In2<T>& q, const In2<T>& v, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    MatOut<T> out(b, b.nv(), b.nv(), true);
+                    run_native(b.mutex, release_gil,
+                        [&] { simd::coriolis_matrix(b.model(), b.workspace, pq, pv, out.data()); });
+                    return out.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, nb::kw_only(), "release_gil"_a = true,
+                "Coriolis matrices, shape (nv, nv, batch).");
+            sub.def(
+                "_coriolis_matrix_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, bool release_gil) {
+                    RobotMajorOut<T> out(b, b.nv() * b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::coriolis_matrix(
+                            b.model(), b.workspace, q.data(), v.data(), out.data());
+                    });
+                    return out.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "centroidal_map",
+                [](B& b, const In2<T>& q, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    MatOut<T> out(b, 6, b.nv(), false);
+                    run_native(b.mutex, release_gil,
+                        [&] { simd::centroidal_map(b.model(), b.workspace, pq, out.data()); });
+                    return out.object;
+                },
+                "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true,
+                "Centroidal maps, shape (6, nv, batch), angular rows first.");
+            sub.def(
+                "centroidal_map_time_variation",
+                [](B& b, const In2<T>& q, const In2<T>& v, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    MatOut<T> out(b, 6, b.nv(), false);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_map_time_variation(
+                            b.model(), b.workspace, pq, pv, out.data());
+                    });
+                    return out.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, nb::kw_only(), "release_gil"_a = true,
+                "Time variations of the centroidal map, shape (6, nv, batch).");
+            sub.def(
+                "centroidal_dynamics_derivatives",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const T* pv = input(b, v, b.nv(), "v");
+                    const T* pa = input(b, a, b.nv(), "a");
+                    MatOut<T> dh_dq(b, 6, b.nv(), false), dhdot_dq(b, 6, b.nv(), false),
+                        dhdot_dv(b, 6, b.nv(), false), dhdot_da(b, 6, b.nv(), false);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::centroidal_dynamics_derivatives(b.model(), b.workspace, pq, pv, pa,
+                            dh_dq.data(), dhdot_dq.data(), dhdot_dv.data(), dhdot_da.data());
+                    });
+                    return nb::make_tuple(
+                        dh_dq.object, dhdot_dq.object, dhdot_dv.object, dhdot_da.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "release_gil"_a = true,
+                "(dh_dq, dhdot_dq, dhdot_dv, dhdot_da), each (6, nv, batch).");
+            sub.def(
+                "_coriolis_matrix_jvp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
+                    bool release_gil) {
+                    RobotMajorOut<T> dC(b, b.nv() * b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::coriolis_matrix_jvp(b.model(), b.workspace, q.data(),
+                            v.data(), dq.data(), dv.data(), static_cast<T*>(nullptr), dC.data());
+                    });
+                    return dC.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_coriolis_matrix_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& C_bar, bool release_gil) {
+                    RobotMajorOut<T> q_bar(b, b.nv()), v_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::coriolis_matrix_vjp(b.model(), b.workspace, q.data(),
+                            v.data(), C_bar.data(), q_bar.data(), v_bar.data());
+                    });
+                    return nb::make_tuple(q_bar.object, v_bar.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "C_bar"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_centroidal_map_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& map_bar, bool release_gil) {
+                    RobotMajorOut<T> q_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_map_vjp(
+                            b.model(), b.workspace, q.data(), map_bar.data(), q_bar.data());
+                    });
+                    return q_bar.object;
+                },
+                "workspace"_a, "q"_a, "map_bar"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_centroidal_map_time_variation_jvp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& dq, const In2<T>& dv,
+                    bool release_gil) {
+                    RobotMajorOut<T> drate(b, b.nv() * 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_map_time_variation_jvp(b.model(), b.workspace,
+                            q.data(), v.data(), dq.data(), dv.data(), static_cast<T*>(nullptr),
+                            drate.data());
+                    });
+                    return drate.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_centroidal_map_time_variation_vjp_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& map_rate_bar,
+                    bool release_gil) {
+                    RobotMajorOut<T> q_bar(b, b.nv()), v_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_map_time_variation_vjp(b.model(), b.workspace,
+                            q.data(), v.data(), map_rate_bar.data(), q_bar.data(), v_bar.data());
+                    });
+                    return nb::make_tuple(q_bar.object, v_bar.object);
+                },
+                "workspace"_a, "q"_a, "v"_a, "map_rate_bar"_a, nb::kw_only(),
+                "release_gil"_a = true);
+            sub.def(
+                "_centroidal_map_robot_major",
+                [](B& b, const In2<T>& q, bool release_gil) {
+                    RobotMajorOut<T> out(b, b.nv() * 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_map(
+                            b.model(), b.workspace, q.data(), out.data());
+                    });
+                    return out.object;
+                },
+                "workspace"_a, "q"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
+                "_centroidal_map_time_variation_robot_major",
+                [](B& b, const In2<T>& q, const In2<T>& v, bool release_gil) {
+                    RobotMajorOut<T> out(b, b.nv() * 6);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::robot_major::centroidal_map_time_variation(
+                            b.model(), b.workspace, q.data(), v.data(), out.data());
+                    });
+                    return out.object;
+                },
+                "workspace"_a, "q"_a, "v"_a, nb::kw_only(), "release_gil"_a = true);
+            sub.def(
                 "_rnea_jvp_robot_major",
                 [](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& a, const In2<T>& dq,
                     const In2<T>& dv, const In2<T>& da, bool release_gil) {

@@ -21,6 +21,8 @@ int main(int argc, char** argv)
         { "jacobian", "body/frame Jacobians and their time derivatives", run_jacobian },
         { "center_of_mass", "center of mass, its Jacobian and the Jacobian's derivative",
             run_center_of_mass },
+        { "centroidal", "nonlinear effects, Coriolis, centroidal dynamics and their products",
+            run_centroidal },
         { "simulation", "multi-step semi-implicit Euler rollouts", run_simulation },
     };
     return run_families(families, Executable::Host, Options { }, argc, argv);

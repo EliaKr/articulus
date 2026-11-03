@@ -27,6 +27,8 @@ int main(int argc, char** argv)
         { "jacobian", "body/frame Jacobians and their time derivatives", run_cuda_jacobian },
         { "center_of_mass", "center of mass, its Jacobian and the Jacobian's derivative",
             run_cuda_center_of_mass },
+        { "centroidal", "nonlinear effects, Coriolis, centroidal dynamics and their products",
+            run_cuda_centroidal },
         { "simulation", "multi-step semi-implicit Euler rollouts", run_cuda_simulation },
     };
     Options defaults;

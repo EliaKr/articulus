@@ -1083,6 +1083,540 @@ namespace articulus_py
                 "batch"_a, "body"_a, "jacobian_bar"_a, nb::kw_only(), "stream"_a = 0,
                 "The q cotangent of a body's local Jacobian, a fresh CUDA (batch, nv) tensor.");
             m.def(
+                "nonlinear_effects_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::nonlinear_effects(b.model.device, b.batch, cuda_stream);
+                    return cuda_batch_by_dims<T>(
+                        b.batch.tau_data(), b.nv(), b.robots(), b.model.device_id, cuda_stream);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "articulus::nonlinear_effects for every robot: RNEA at a=0.");
+            m.def(
+                "nonlinear_effects_jvp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::nonlinear_effects_jvp(b.model.device, b.batch, cuda_stream);
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.tau_data(), b.nv(),
+                                              b.robots(), b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_jvp_dtau_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "h and its tangent along (delta q,delta v).");
+            m.def(
+                "nonlinear_effects_vjp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::nonlinear_effects_vjp(b.model.device, b.batch, cuda_stream);
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.tau_data(), b.nv(),
+                                              b.robots(), b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_v_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "h and the cotangents of bar y in (q,v).");
+            m.def(
+                "coriolis_matvec_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::coriolis_matvec(b.model.device, b.batch, cuda_stream);
+                    return cuda_batch_by_dims<T>(
+                        b.batch.tau_data(), b.nv(), b.robots(), b.model.device_id, cuda_stream);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0, "y=C(q,v)x without forming C.");
+            m.def(
+                "coriolis_transpose_matvec_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::coriolis_transpose_matvec(b.model.device, b.batch, cuda_stream);
+                    return cuda_batch_by_dims<T>(
+                        b.batch.tau_data(), b.nv(), b.robots(), b.model.device_id, cuda_stream);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0, "y=C(q,v)^{T}x without forming C.");
+            m.def(
+                "coriolis_matvec_jvp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::coriolis_matvec_jvp(b.model.device, b.batch, cuda_stream);
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.tau_data(), b.nv(),
+                                              b.robots(), b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_jvp_dtau_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "y=Cx and its tangent along (delta q,delta v,delta x).");
+            m.def(
+                "coriolis_transpose_matvec_jvp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::coriolis_transpose_matvec_jvp(b.model.device, b.batch, cuda_stream);
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.tau_data(), b.nv(),
+                                              b.robots(), b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_jvp_dtau_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "y=C^{T}x and its tangent along (delta q,delta v,delta x).");
+            m.def(
+                "coriolis_matvec_vjp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::coriolis_matvec_vjp(b.model.device, b.batch, cuda_stream);
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.tau_data(), b.nv(),
+                                              b.robots(), b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_v_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_a_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "y=Cx and the cotangents of bar y in (q,v,x); bar x=C^{T}bar y.");
+            m.def(
+                "coriolis_transpose_matvec_vjp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::coriolis_transpose_matvec_vjp(b.model.device, b.batch, cuda_stream);
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.tau_data(), b.nv(),
+                                              b.robots(), b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_v_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_a_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "y=C^{T}x and the cotangents of bar y: since bar ycdot C^{T}x=xcdot "
+                "Cbar y this is coriolis_matvec_vjp with the two swapped, and bar "
+                "x=Cbar y.");
+            m.def(
+                "centroidal_momentum_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object h_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    cu::centroidal_momentum(
+                        b.model.device, b.batch, cuda_tensor_data<T>(h_out), true, cuda_stream);
+                    return h_out;
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "The centroidal momentum h=A_G(q)v, 6 values, angular first.");
+            m.def(
+                "centroidal_map_matvec_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object h_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    cu::centroidal_map_matvec(
+                        b.model.device, b.batch, cuda_tensor_data<T>(h_out), true, cuda_stream);
+                    return h_out;
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "h=A_G(q)x without forming A_G: the momentum of x.");
+            m.def(
+                "centroidal_map_transpose_matvec_cuda",
+                [](B& b, const CudaIn2<T>& f, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::centroidal_map_transpose_matvec(
+                        b.model.device, b.batch, f.data(), true, cuda_stream);
+                    return cuda_batch_by_dims<T>(
+                        b.batch.tau_data(), b.nv(), b.robots(), b.model.device_id, cuda_stream);
+                },
+                "batch"_a, "f"_a, nb::kw_only(), "stream"_a = 0,
+                "y=A_G(q)^{T}f for a 6-value f, without forming A_G.");
+            m.def(
+                "centroidal_momentum_jvp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object h_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    nb::object dh_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    cu::centroidal_momentum_jvp(b.model.device, b.batch, cuda_tensor_data<T>(h_out),
+                        cuda_tensor_data<T>(dh_out), true, cuda_stream);
+                    return nb::make_tuple(h_out, dh_out);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "h=A_Gv and its tangent along (delta q,delta v), closed form.");
+            m.def(
+                "centroidal_map_matvec_jvp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object h_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    nb::object dh_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    cu::centroidal_map_matvec_jvp(b.model.device, b.batch,
+                        cuda_tensor_data<T>(h_out), cuda_tensor_data<T>(dh_out), true, cuda_stream);
+                    return nb::make_tuple(h_out, dh_out);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "h=A_Gx and its tangent along (delta q,delta x): dot A_G(q,delta "
+                "q)x+A_Gdelta x.");
+            m.def(
+                "centroidal_momentum_vjp_cuda",
+                [](B& b, const CudaIn2<T>& h_bar, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object h_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    cu::centroidal_momentum_vjp(b.model.device, b.batch, h_bar.data(),
+                        cuda_tensor_data<T>(h_out), true, cuda_stream);
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(),
+                                              b.nv(), b.robots(), b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_v_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream),
+                        h_out);
+                },
+                "batch"_a, "h_bar"_a, nb::kw_only(), "stream"_a = 0,
+                "h=A_Gv and the cotangents of bar h (6 values): bar q, and bar "
+                "v=A_G^{T}bar h.");
+            m.def(
+                "centroidal_map_matvec_vjp_cuda",
+                [](B& b, const CudaIn2<T>& h_bar, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object h_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    cu::centroidal_map_matvec_vjp(b.model.device, b.batch, h_bar.data(),
+                        cuda_tensor_data<T>(h_out), true, cuda_stream);
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(),
+                                              b.nv(), b.robots(), b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_a_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream),
+                        h_out);
+                },
+                "batch"_a, "h_bar"_a, nb::kw_only(), "stream"_a = 0,
+                "h=A_Gx and the cotangents of bar h: bar q, and bar x=A_G^{T}bar h.");
+            m.def(
+                "centroidal_map_transpose_matvec_jvp_cuda",
+                [](B& b, const CudaIn2<T>& f, const CudaIn2<T>& df, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::centroidal_map_transpose_matvec_jvp(
+                        b.model.device, b.batch, f.data(), df.data(), true, cuda_stream);
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.tau_data(), b.nv(),
+                                              b.robots(), b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_jvp_dtau_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream));
+                },
+                "batch"_a, "f"_a, "df"_a, nb::kw_only(), "stream"_a = 0,
+                "y=A_G^{T}f and its tangent along (delta q,delta f): dot A_G(q,delta "
+                "q)^{T}f+A_G^{T}delta f.");
+            m.def(
+                "centroidal_map_transpose_matvec_vjp_cuda",
+                [](B& b, const CudaIn2<T>& f, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object f_bar_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    cu::centroidal_map_transpose_matvec_vjp(b.model.device, b.batch, f.data(),
+                        cuda_tensor_data<T>(f_bar_out), true, cuda_stream);
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.tau_data(), b.nv(),
+                                              b.robots(), b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream),
+                        f_bar_out);
+                },
+                "batch"_a, "f"_a, nb::kw_only(), "stream"_a = 0,
+                "y=A_G^{T}f and the cotangents of bar y: bar q, and bar f=A_Gbar y (6 "
+                "values).");
+            m.def(
+                "centroidal_momentum_time_variation_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object h_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    nb::object dh_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    cu::centroidal_momentum_time_variation(b.model.device, b.batch,
+                        cuda_tensor_data<T>(h_out), cuda_tensor_data<T>(dh_out), true, cuda_stream);
+                    return nb::make_tuple(h_out, dh_out);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "The momentum h and its time variation dot h=A_Ga+dot A_Gv, 6 values "
+                "each, with no gravity.");
+            m.def(
+                "centroidal_momentum_time_variation_jvp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object dh_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    nb::object ddh_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    cu::centroidal_momentum_time_variation_jvp(b.model.device, b.batch,
+                        cuda_tensor_data<T>(dh_out), cuda_tensor_data<T>(ddh_out), true,
+                        cuda_stream);
+                    return nb::make_tuple(dh_out, ddh_out);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "dot h and its tangent along (delta q,delta v,delta a), closed form "
+                "through RNEA's tangents.");
+            m.def(
+                "centroidal_momentum_time_variation_vjp_cuda",
+                [](B& b, const CudaIn2<T>& dh_bar, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object dh_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    cu::centroidal_momentum_time_variation_vjp(b.model.device, b.batch,
+                        dh_bar.data(), cuda_tensor_data<T>(dh_out), true, cuda_stream);
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(),
+                                              b.nv(), b.robots(), b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_v_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_a_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream),
+                        dh_out);
+                },
+                "batch"_a, "dh_bar"_a, nb::kw_only(), "stream"_a = 0,
+                "dot h and the cotangents of bar{dot h} (6 values) in (q,v,a).");
+            m.def(
+                "centroidal_map_time_variation_matvec_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object h_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    cu::centroidal_map_time_variation_matvec(
+                        b.model.device, b.batch, cuda_tensor_data<T>(h_out), true, cuda_stream);
+                    return h_out;
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "h=dot A_G(q,v)x without forming dot A_G: the tangent in q of the "
+                "momentum of x along v.");
+            m.def(
+                "centroidal_map_time_variation_transpose_matvec_cuda",
+                [](B& b, const CudaIn2<T>& f, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::centroidal_map_time_variation_transpose_matvec(
+                        b.model.device, b.batch, f.data(), true, cuda_stream);
+                    return cuda_batch_by_dims<T>(
+                        b.batch.tau_data(), b.nv(), b.robots(), b.model.device_id, cuda_stream);
+                },
+                "batch"_a, "f"_a, nb::kw_only(), "stream"_a = 0,
+                "y=dot A_G(q,v)^{T}f without forming dot A_G.");
+            m.def(
+                "centroidal_map_time_variation_matvec_jvp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object h_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    nb::object dh_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    cu::centroidal_map_time_variation_matvec_jvp(b.model.device, b.batch,
+                        cuda_tensor_data<T>(h_out), cuda_tensor_data<T>(dh_out), true, cuda_stream);
+                    return nb::make_tuple(h_out, dh_out);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "h=dot A_G(q,v)x and its tangent along (delta q,delta v,delta x), "
+                "second order in q with no second-order tensor.");
+            m.def(
+                "centroidal_map_time_variation_matvec_vjp_cuda",
+                [](B& b, const CudaIn2<T>& h_bar, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object h_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    cu::centroidal_map_time_variation_matvec_vjp(b.model.device, b.batch,
+                        h_bar.data(), cuda_tensor_data<T>(h_out), true, cuda_stream);
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(),
+                                              b.nv(), b.robots(), b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_v_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_a_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream),
+                        h_out);
+                },
+                "batch"_a, "h_bar"_a, nb::kw_only(), "stream"_a = 0,
+                "h=dot A_G(q,v)x and the cotangents of bar h (6 values) in (q,v,x); bar "
+                "x=dot A_G^{T}bar h.");
+            m.def(
+                "centroidal_map_time_variation_transpose_matvec_jvp_cuda",
+                [](B& b, const CudaIn2<T>& f, const CudaIn2<T>& df, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::centroidal_map_time_variation_transpose_matvec_jvp(
+                        b.model.device, b.batch, f.data(), df.data(), true, cuda_stream);
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.tau_data(), b.nv(),
+                                              b.robots(), b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_jvp_dtau_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream));
+                },
+                "batch"_a, "f"_a, "df"_a, nb::kw_only(), "stream"_a = 0,
+                "y=dot A_G(q,v)^{T}f and its tangent along (delta q,delta v,delta f).");
+            m.def(
+                "centroidal_map_time_variation_transpose_matvec_vjp_cuda",
+                [](B& b, const CudaIn2<T>& f, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object f_bar_out = new_cuda_tensor<T>(b.robots(), 6, b.model.device_id);
+                    cu::centroidal_map_time_variation_transpose_matvec_vjp(b.model.device, b.batch,
+                        f.data(), cuda_tensor_data<T>(f_bar_out), true, cuda_stream);
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.tau_data(), b.nv(),
+                                              b.robots(), b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_v_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream),
+                        f_bar_out);
+                },
+                "batch"_a, "f"_a, nb::kw_only(), "stream"_a = 0,
+                "y=dot A_G^{T}f and the cotangents of bar y: "
+                "centroidal_map_time_variation_matvec_vjp with f and bar y swapped, and "
+                "bar f=dot A_Gbar y (6 values).");
+            m.def(
+                "coriolis_matrix_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::coriolis_matrix(b.model.device, b.batch, cuda_stream);
+                    return cuda_batch_by_dims<T>(b.batch.dtau_dq_device(), b.nv() * b.nv(),
+                        b.robots(), b.model.device_id, cuda_stream);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "The Coriolis matrices of the uploaded q and v, a fresh CUDA (batch, nv * nv) "
+                "tensor.");
+            m.def(
+                "centroidal_map_cuda",
+                [](B& b, bool rate, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object out = new_cuda_tensor<T>(b.robots(), b.nv() * 6, b.model.device_id);
+                    T* data = cuda_tensor_data<T>(out);
+                    cu::centroidal_map_columns(b.model.device, b.batch, rate ? nullptr : data,
+                        rate ? data : nullptr, static_cast<T*>(nullptr), true, cuda_stream);
+                    return out;
+                },
+                "batch"_a, nb::kw_only(), "rate"_a = false, "stream"_a = 0,
+                "The centroidal map of the uploaded q, or with rate its time variation at the "
+                "uploaded v, a fresh CUDA (batch, nv * 6) tensor with columns contiguous.");
+            m.def(
+                "centroidal_dynamics_derivatives_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const int device_id = b.model.device_id;
+                    const std::size_t dims = b.nv() * 6;
+                    nb::object dh_dq = new_cuda_tensor<T>(b.robots(), dims, device_id);
+                    nb::object dhdot_dq = new_cuda_tensor<T>(b.robots(), dims, device_id);
+                    nb::object dhdot_dv = new_cuda_tensor<T>(b.robots(), dims, device_id);
+                    nb::object dhdot_da = new_cuda_tensor<T>(b.robots(), dims, device_id);
+                    cu::centroidal_dynamics_derivatives(b.model.device, b.batch,
+                        cuda_tensor_data<T>(dh_dq), cuda_tensor_data<T>(dhdot_dq),
+                        cuda_tensor_data<T>(dhdot_dv), cuda_tensor_data<T>(dhdot_da), true,
+                        cuda_stream);
+                    return nb::make_tuple(dh_dq, dhdot_dq, dhdot_dv, dhdot_da);
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "(dh_dq, dhdot_dq, dhdot_dv, dhdot_da) of the uploaded q, v and a, each a fresh "
+                "CUDA (batch, nv * 6) tensor.");
+            m.def(
+                "coriolis_matrix_jvp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object dC
+                        = new_cuda_tensor<T>(b.robots(), b.nv() * b.nv(), b.model.device_id);
+                    cu::coriolis_matrix_jvp(b.model.device, b.batch, static_cast<T*>(nullptr),
+                        cuda_tensor_data<T>(dC), true, cuda_stream);
+                    return dC;
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "The tangent of the Coriolis matrix of the uploaded q and v along the dq and dv "
+                "uploaded via upload_tangents_cuda, a fresh CUDA (batch, nv * nv) tensor.");
+            m.def(
+                "coriolis_matrix_vjp_cuda",
+                [](B& b, const CudaIn2<T>& C_bar, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    cu::coriolis_matrix_vjp(
+                        b.model.device, b.batch, C_bar.data(), true, cuda_stream);
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(),
+                                              b.nv(), b.robots(), b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_v_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream));
+                },
+                "batch"_a, "C_bar"_a, nb::kw_only(), "stream"_a = 0,
+                "(q_bar, v_bar) of a (batch, nv * nv) cotangent on the Coriolis matrix, fresh CUDA "
+                "(batch, nv) tensors.");
+            m.def(
+                "centroidal_map_vjp_cuda",
+                [](B& b, const CudaIn2<T>& map_bar, bool rate,
+                    std::uintptr_t stream) -> nb::object {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    if (!rate) {
+                        cu::centroidal_map_vjp(
+                            b.model.device, b.batch, map_bar.data(), true, cuda_stream);
+                        return cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(), b.nv(),
+                            b.robots(), b.model.device_id, cuda_stream);
+                    }
+                    cu::centroidal_map_time_variation_vjp(
+                        b.model.device, b.batch, map_bar.data(), true, cuda_stream);
+                    return nb::make_tuple(cuda_batch_by_dims<T>(b.batch.rnea_vjp_q_bar_device(),
+                                              b.nv(), b.robots(), b.model.device_id, cuda_stream),
+                        cuda_batch_by_dims<T>(b.batch.rnea_vjp_v_bar_device(), b.nv(), b.robots(),
+                            b.model.device_id, cuda_stream));
+                },
+                "batch"_a, "map_bar"_a, nb::kw_only(), "rate"_a = false, "stream"_a = 0,
+                "q_bar of a (batch, nv * 6) cotangent on the centroidal map, or with rate (q_bar, "
+                "v_bar) of one on its time variation, fresh CUDA (batch, nv) tensors.");
+            m.def(
+                "centroidal_map_time_variation_jvp_cuda",
+                [](B& b, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object drate
+                        = new_cuda_tensor<T>(b.robots(), b.nv() * 6, b.model.device_id);
+                    cu::centroidal_map_time_variation_jvp(b.model.device, b.batch,
+                        static_cast<T*>(nullptr), cuda_tensor_data<T>(drate), true, cuda_stream);
+                    return drate;
+                },
+                "batch"_a, nb::kw_only(), "stream"_a = 0,
+                "The tangent of the centroidal map's time variation at the uploaded q and v along "
+                "the dq and dv uploaded via upload_tangents_cuda, a fresh CUDA (batch, nv * 6) "
+                "tensor.");
+            m.def(
                 "center_of_mass_jacobian_cuda",
                 [](B& b, bool jacobian, bool tangent, std::uintptr_t stream) {
                     const cudaStream_t cuda_stream = to_stream(stream);

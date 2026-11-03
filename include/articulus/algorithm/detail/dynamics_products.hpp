@@ -1,0 +1,104 @@
+#pragma once
+
+#include <articulus/algorithm/detail/core/dynamics_products.hpp>
+#include <articulus/algorithm/detail/dynamics_context.hpp>
+#include <articulus/algorithm/jvp_workspace.hpp>
+#include <articulus/algorithm/kinematics.hpp>
+#include <articulus/algorithm/vjp_workspace.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <initializer_list>
+#include <type_traits>
+
+namespace articulus::detail
+{
+
+    using algorithm_core::DynamicsProduct;
+    template <class T> using DynamicsProductArguments = algorithm_core::DynamicsProductArguments<T>;
+
+    // A null workspace or force array must not take part in deducing T.
+    template <class T> struct not_deduced
+    {
+        using type = T;
+    };
+
+    // The context of the matrix-free products: the dynamics arrays, the world transforms and the
+    // ABA arrays they borrow as scratch, and the tangent and cotangent arrays of whichever of the
+    // two workspaces the call has.
+    template <bool HasMimic, class T>
+    DynamicsContext<T, HasMimic> dynamics_product_context(const ModelView<T>& model,
+        Workspace<T>& workspace, typename not_deduced<JvpWorkspace<T>>::type* jvp,
+        typename not_deduced<VjpWorkspace<T>>::type* vjp,
+        typename not_deduced<const SpatialForce<T>>::type* external_forces)
+    {
+        DynamicsContext<T, HasMimic> context { model, nullptr, nullptr, workspace.Xup.data(),
+            workspace.v.data(), workspace.a.data(), workspace.c.data(), workspace.frame_v.data(),
+            workspace.frame_a.data(), workspace.f.data(), external_forces, nullptr };
+        context.articulated_inertia_data = workspace.articulated_inertia.data();
+        context.crba_composite_inertia_data = workspace.crba_composite_inertia_data();
+        context.articulated_bias_data = workspace.articulated_bias.data();
+        context.minv_world_transform_data = workspace.minv_world_transform_data();
+        if (jvp != nullptr) {
+            context.tangent_velocity_data = jvp->tangent_velocity_data();
+            context.tangent_acceleration_data = jvp->tangent_acceleration_data();
+            context.tangent_force_data = jvp->tangent_force_data();
+        }
+        if (vjp != nullptr) {
+            context.velocity_cotangent_data = vjp->velocity_cotangent_data();
+            context.acceleration_cotangent_data = vjp->acceleration_cotangent_data();
+            context.force_cotangent_data = vjp->force_cotangent_data();
+        }
+        return context;
+    }
+
+    template <class T, class... Arrays>
+    void require_coordinate_arrays(const ModelView<T>& model, const Arrays*... arrays)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        (require_buffer(arrays, static_cast<std::size_t>(model.nv), "coordinate array"), ...);
+#else
+        (void)model;
+        ((void)arrays, ...);
+#endif
+    }
+
+    template <DynamicsProduct Product, class T>
+    void run_dynamics_product(const ModelView<T>& model, Workspace<T>& workspace,
+        typename not_deduced<JvpWorkspace<T>>::type* jvp,
+        typename not_deduced<VjpWorkspace<T>>::type* vjp, const T* q,
+        const DynamicsProductArguments<T>& arguments,
+        typename not_deduced<const SpatialForce<T>>::type* external_forces = nullptr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        validate_workspace(model, workspace);
+        if (jvp != nullptr) {
+            validate_jvp_workspace(model, *jvp);
+        }
+        if (vjp != nullptr) {
+            validate_vjp_workspace(model, *vjp);
+        }
+        require_buffer(q, static_cast<std::size_t>(model.nq), "q input");
+#endif
+        workspace.invalidate_body_state();
+        compute_dynamics_kinematics(model, q, workspace);
+        for (T* output :
+            { arguments.y, arguments.dy, arguments.q_bar, arguments.v_bar, arguments.x_bar }) {
+            if (output != nullptr) {
+                std::fill(output, output + model.nv, T(0));
+            }
+        }
+        const SpatialMotion<T> root_acceleration { Vec3<T> { }, -model.gravity };
+        const auto run = [&](auto mimic) {
+            auto context = dynamics_product_context<decltype(mimic)::value>(
+                model, workspace, jvp, vjp, external_forces);
+            algorithm_core::run_dynamics_product<Product>(context, arguments, root_acceleration);
+        };
+        if (model.nmimic > 0) {
+            run(std::true_type { });
+        } else {
+            run(std::false_type { });
+        }
+    }
+
+} // namespace articulus::detail

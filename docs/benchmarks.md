@@ -752,6 +752,32 @@ with `Batch::invalidate_body_state()` before each call. The `-cached` rows read 
 `JacDotTree` builds, so compare them only with each other; the cache pays off when several targets are
 queried for the same state (`Body Jdot-L` with kinematics versus cached is tabulated below).
 
+The `centroidal` family (`articulus_benchmarks` and `articulus_cuda_benchmarks`) times the nonlinear effects, the
+Coriolis matrix, the centroidal quantities and their products. It has not been added to the published tables yet:
+
+| Row | Computes | Inputs |
+|---|---|---|
+| `NLE`, `NLE-jvp`, `NLE-vjp` | `rnea(q, v, 0)` and its derivatives in `(q, v)` | `q, v` |
+| `Coriolis` | the `nv x nv` matrix | `q, v` |
+| `Coriolis-jvp`, `Coriolis-vjp` | its dense derivatives in `(q, v)`, one pass each | `q, v` |
+| `Coriolis-mv`, `Coriolis-tmv` | `C x` and `C^T x` without forming `C` | `q, v, x` |
+| `Coriolis-mv-jvp`, `-mv-vjp`, `-tmv-jvp`, `-tmv-vjp` | their derivatives in `(q, v, x)` | `q, v, x` |
+| `CMM`, `CMM-jvp`, `CMM-vjp` | centroidal momentum and its derivatives in `(q, v)`; also `A_G x` at `v = x` | `q, v` |
+| `CMM-rate`, `CMM-rate-jvp`, `CMM-rate-vjp` | its time variation and derivatives in `(q, v, a)` | `q, v, a` |
+| `AG` | the `6 x nv` centroidal map | `q` |
+| `AG-vjp` | its gradient in `q`, one pass | `q` |
+| `AG-tmv`, `AG-tmv-jvp`, `AG-tmv-vjp` | `A_G^T f` and its derivatives in `(q, f)` | `q, f` |
+| `dAG` | the map's time variation | `q, v` |
+| `dAG-jvp`, `dAG-vjp` | its dense derivatives in `(q, v)`, one pass each | `q, v` |
+| `dAG-mv`, `dAG-tmv` | `dA_G x` and `dA_G^T f` without forming `dA_G` | `q, v, x` or `f` |
+| `dAG-mv-jvp`, `-mv-vjp`, `-tmv-jvp`, `-tmv-vjp` | their derivatives in `(q, v, x or f)` | `q, v, x` or `f` |
+| `Centroidal-deriv` | the four dense derivatives of the centroidal dynamics | `q, v, a` |
+
+Pinocchio has the `NLE`, `Coriolis`, `CMM`, `CMM-rate`, `AG`, `dAG` and `Centroidal-deriv` rows
+(`nonLinearEffects`, `computeCoriolisMatrix`, `computeCentroidalMomentum`,
+`computeCentroidalMomentumTimeVariation`, `computeCentroidalMap`, `computeCentroidalMapTimeVariation`,
+`computeCentroidalDynamicsDerivatives`).
+
 **What the Pinocchio rows are.** Pinocchio has no single-target time-variation call: its `JacDotTree`
 is `computeJointJacobiansTimeVariation` (the whole tree, which also computes the Jacobians), its
 `BodyJacDot` / `FrameJacDot` rows are that plus `getJointJacobianTimeVariation` /

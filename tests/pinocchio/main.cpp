@@ -12,6 +12,10 @@ namespace articulus_test::pinocchio_kinematics
 {
     TestCases cases();
 }
+namespace articulus_test::pinocchio_coriolis_centroidal
+{
+    TestCases cases();
+}
 namespace articulus_test::pinocchio_center_of_mass
 {
     TestCases cases();
@@ -36,6 +40,7 @@ int main(int argc, char** argv)
             { "configuration", &articulus_test::pinocchio_configuration::cases },
             { "kinematics", &articulus_test::pinocchio_kinematics::cases },
             { "center_of_mass", &articulus_test::pinocchio_center_of_mass::cases },
+            { "coriolis_centroidal", &articulus_test::pinocchio_coriolis_centroidal::cases },
             { "dynamics", &articulus_test::pinocchio_dynamics::cases },
 #if defined(ARTICULUS_PINOCCHIO_HAS_URDF_ASSETS)
             { "asset", &articulus_test::pinocchio_asset::cases },

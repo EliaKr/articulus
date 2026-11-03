@@ -303,6 +303,16 @@ namespace articulus::cuda::detail
             return element(workspace.coriolis6, body);
         }
 
+        __device__ SpatialMatrix6<T>& tangent_inertia6(int body)
+        {
+            return element(workspace.tangent_inertia6, body);
+        }
+
+        __device__ SpatialMatrix6<T>& tangent_coriolis6(int body)
+        {
+            return element(workspace.tangent_coriolis6, body);
+        }
+
         __device__ SpatialMotion<T>& coord_c0(int k) { return element(workspace.coord_c0, k); }
         __device__ SpatialMotion<T>& coord_dv(int k) { return element(workspace.coord_dv, k); }
         __device__ SpatialMotion<T>& coord_e(int k) { return element(workspace.coord_e, k); }
@@ -705,6 +715,16 @@ namespace articulus::cuda::detail
         __device__ T load_vector_entry(const T* array, int entry) const
         {
             return array[frame_array_index(0, 3, entry)];
+        }
+
+        __device__ T load_frame_entry(const T* array, int index, int entries, int entry) const
+        {
+            return array[frame_array_index(index, entries, entry)];
+        }
+
+        __device__ void add_frame_entry(T* array, int index, int entries, int entry, T value) const
+        {
+            array[frame_array_index(index, entries, entry)] += value;
         }
 
         __device__ SpatialForce<T> load_frame_force(const T* array, int index) const

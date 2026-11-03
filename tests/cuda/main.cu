@@ -11,6 +11,7 @@ articulus_test::TestCases cuda_configuration_cases();
 articulus_test::TestCases cuda_kinematics_cases();
 articulus_test::TestCases cuda_jacobian_cases();
 articulus_test::TestCases cuda_center_of_mass_cases();
+articulus_test::TestCases cuda_coriolis_centroidal_cases();
 articulus_test::TestCases cuda_rnea_cases();
 articulus_test::TestCases cuda_aba_cases();
 articulus_test::TestCases cuda_crba_cases();
@@ -44,6 +45,7 @@ int main(int argc, char** argv)
             { "kinematics", &cuda_kinematics_cases },
             { "jacobian", &cuda_jacobian_cases },
             { "center_of_mass", &cuda_center_of_mass_cases },
+            { "coriolis_centroidal", &cuda_coriolis_centroidal_cases },
             { "rnea", &cuda_rnea_cases },
             { "aba", &cuda_aba_cases },
             { "crba", &cuda_crba_cases },

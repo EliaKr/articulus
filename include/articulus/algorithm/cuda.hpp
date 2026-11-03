@@ -15,7 +15,9 @@
 #include <articulus/algorithm/cuda/aba_jvp.hpp>
 #include <articulus/algorithm/cuda/aba_vjp.hpp>
 #include <articulus/algorithm/cuda/center_of_mass.hpp>
+#include <articulus/algorithm/cuda/centroidal.hpp>
 #include <articulus/algorithm/cuda/configuration.hpp>
+#include <articulus/algorithm/cuda/coriolis.hpp>
 #include <articulus/algorithm/cuda/crba.hpp>
 #include <articulus/algorithm/cuda/frame_kinematics.hpp>
 #include <articulus/algorithm/cuda/inverse_mass_matrix.hpp>
@@ -25,6 +27,7 @@
 #include <articulus/algorithm/cuda/kinematics.hpp>
 #include <articulus/algorithm/cuda/mass_matvec.hpp>
 #include <articulus/algorithm/cuda/mass_matvec_vjp.hpp>
+#include <articulus/algorithm/cuda/nonlinear_effects.hpp>
 #include <articulus/algorithm/cuda/rnea.hpp>
 #include <articulus/algorithm/cuda/rnea_derivatives.hpp>
 #include <articulus/algorithm/cuda/rnea_jvp.hpp>

@@ -54,6 +54,12 @@ namespace articulus::cuda
     template <class T> class DeviceModel;
     template <class T> class Batch;
 
+    namespace detail
+    {
+        template <class T> struct DynamicsProductAccess;
+        template <class T> struct DenseDerivativeAccess;
+    }
+
     template <class T> void forward_kinematics(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
 
     template <class T> void update_frames(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
@@ -613,6 +619,9 @@ namespace articulus::cuda
             cudaFree(world_a_);
             cudaFree(inertia6_);
             cudaFree(coriolis6_);
+            cudaFree(tangent_inertia6_);
+            cudaFree(tangent_coriolis6_);
+            cudaFree(dense_frames_);
             cudaFree(coord_c0_);
             cudaFree(coord_dv_);
             cudaFree(coord_e_);
@@ -715,6 +724,31 @@ namespace articulus::cuda
             automatic_center_of_mass_vjp_threads_ = 0;
             automatic_center_of_mass_jacobian_jvp_threads_ = 0;
             automatic_center_of_mass_jacobian_vjp_threads_ = 0;
+            automatic_nonlinear_effects_threads_ = 0;
+            automatic_nonlinear_effects_jvp_threads_ = 0;
+            automatic_nonlinear_effects_vjp_threads_ = 0;
+            automatic_coriolis_matvec_threads_ = 0;
+            automatic_coriolis_transpose_matvec_threads_ = 0;
+            automatic_coriolis_matvec_jvp_threads_ = 0;
+            automatic_coriolis_transpose_matvec_jvp_threads_ = 0;
+            automatic_coriolis_matvec_vjp_threads_ = 0;
+            automatic_centroidal_momentum_threads_ = 0;
+            automatic_centroidal_momentum_jvp_threads_ = 0;
+            automatic_centroidal_momentum_vjp_threads_ = 0;
+            automatic_centroidal_map_transpose_matvec_threads_ = 0;
+            automatic_centroidal_map_transpose_matvec_jvp_threads_ = 0;
+            automatic_centroidal_momentum_time_variation_threads_ = 0;
+            automatic_centroidal_momentum_time_variation_jvp_threads_ = 0;
+            automatic_centroidal_momentum_time_variation_vjp_threads_ = 0;
+            automatic_centroidal_map_rate_transpose_matvec_threads_ = 0;
+            automatic_centroidal_map_rate_matvec_jvp_threads_ = 0;
+            automatic_centroidal_map_rate_matvec_vjp_threads_ = 0;
+            automatic_centroidal_map_rate_transpose_matvec_jvp_threads_ = 0;
+            automatic_coriolis_matrix_threads_ = 0;
+            automatic_centroidal_map_threads_ = 0;
+            automatic_centroidal_dynamics_derivatives_threads_ = 0;
+            automatic_dense_jvp_threads_ = 0;
+            automatic_dense_vjp_threads_ = 0;
             automatic_jacobian_time_derivative_threads_ = 0;
             automatic_rnea_threads_ = 0;
             automatic_forward_velocities_threads_ = 0;
@@ -788,7 +822,8 @@ namespace articulus::cuda
                 mimic_force_, mimic_scalar_, model_owner_->mimic_layout(), com_subtree_mass_,
                 com_subtree_moment_, com_subtree_moment_rate_, joint_jacobian_rate_,
                 jvp_tangent_velocity_, jvp_tangent_acceleration_, jvp_tangent_force_,
-                vjp_velocity_cotangent_, vjp_acceleration_cotangent_, vjp_force_cotangent_ };
+                vjp_velocity_cotangent_, vjp_acceleration_cotangent_, vjp_force_cotangent_,
+                tangent_inertia6_, tangent_coriolis6_ };
         }
 
         T* q_data() { return q_; }
@@ -1811,6 +1846,31 @@ namespace articulus::cuda
         int automatic_center_of_mass_vjp_threads_ { };
         int automatic_center_of_mass_jacobian_jvp_threads_ { };
         int automatic_center_of_mass_jacobian_vjp_threads_ { };
+        int automatic_nonlinear_effects_threads_ { };
+        int automatic_nonlinear_effects_jvp_threads_ { };
+        int automatic_nonlinear_effects_vjp_threads_ { };
+        int automatic_coriolis_matvec_threads_ { };
+        int automatic_coriolis_transpose_matvec_threads_ { };
+        int automatic_coriolis_matvec_jvp_threads_ { };
+        int automatic_coriolis_transpose_matvec_jvp_threads_ { };
+        int automatic_coriolis_matvec_vjp_threads_ { };
+        int automatic_centroidal_momentum_threads_ { };
+        int automatic_centroidal_momentum_jvp_threads_ { };
+        int automatic_centroidal_momentum_vjp_threads_ { };
+        int automatic_centroidal_map_transpose_matvec_threads_ { };
+        int automatic_centroidal_map_transpose_matvec_jvp_threads_ { };
+        int automatic_centroidal_momentum_time_variation_threads_ { };
+        int automatic_centroidal_momentum_time_variation_jvp_threads_ { };
+        int automatic_centroidal_momentum_time_variation_vjp_threads_ { };
+        int automatic_centroidal_map_rate_transpose_matvec_threads_ { };
+        int automatic_centroidal_map_rate_matvec_jvp_threads_ { };
+        int automatic_centroidal_map_rate_matvec_vjp_threads_ { };
+        int automatic_centroidal_map_rate_transpose_matvec_jvp_threads_ { };
+        int automatic_coriolis_matrix_threads_ { };
+        int automatic_centroidal_map_threads_ { };
+        int automatic_centroidal_dynamics_derivatives_threads_ { };
+        int automatic_dense_jvp_threads_ { };
+        int automatic_dense_vjp_threads_ { };
         int automatic_jacobian_time_derivative_threads_ { };
         int automatic_rnea_threads_ { };
         int automatic_forward_velocities_threads_ { };
@@ -1890,6 +1950,11 @@ namespace articulus::cuda
         SpatialMotion<T>* world_v_ { };
         SpatialMotion<T>* world_a_ { };
         SpatialMatrix6<T>* inertia6_ { };
+        // The dense JVPs and VJPs (ensure_dense_derivative_storage): tangent composites, and two
+        // 6 x nv arrays per robot for a mimic model's tree layout.
+        SpatialMatrix6<T>* tangent_inertia6_ { };
+        SpatialMatrix6<T>* tangent_coriolis6_ { };
+        T* dense_frames_ { };
         SpatialMatrix6<T>* coriolis6_ { };
         SpatialMotion<T>* coord_c0_ { };
         SpatialMotion<T>* coord_dv_ { };
@@ -2552,6 +2617,21 @@ namespace articulus::cuda
             minv_ = detail::allocate_zeroed<T>(matrix_count());
         }
 
+        // The RNEA-derivative scratch, the dense JVPs' tangent composites and their frame arrays.
+        void ensure_dense_derivative_storage()
+        {
+            ensure_derivative_storage();
+            if (tangent_inertia6_ != nullptr || model_.nv == 0) {
+                return;
+            }
+            const std::size_t batch = static_cast<std::size_t>(batch_size_);
+            const std::size_t bodies = static_cast<std::size_t>(model_.njoints);
+            tangent_inertia6_ = detail::allocate_zeroed<SpatialMatrix6<T>>(bodies * batch);
+            tangent_coriolis6_ = detail::allocate_zeroed<SpatialMatrix6<T>>(bodies * batch);
+            dense_frames_
+                = detail::allocate_zeroed<T>(static_cast<std::size_t>(model_.nv) * 12 * batch);
+        }
+
         // Everything above plus the RNEA-derivative scratch and outputs.
         void ensure_derivative_storage()
         {
@@ -2820,6 +2900,16 @@ namespace articulus::cuda
         template <class U>
         friend void center_of_mass_jacobian_vjp(
             const DeviceModel<U>&, Batch<U>&, const U*, bool, cudaStream_t);
+        template <class U> friend struct detail::DynamicsProductAccess;
+        template <class U> friend struct detail::DenseDerivativeAccess;
+        template <class U>
+        friend void coriolis_matrix(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
+        template <class U>
+        friend void centroidal_map_columns(
+            const DeviceModel<U>&, Batch<U>&, U*, U*, U*, bool, cudaStream_t);
+        template <class U>
+        friend void centroidal_dynamics_derivatives(
+            const DeviceModel<U>&, Batch<U>&, U*, U*, U*, U*, bool, cudaStream_t);
         template <class U>
         friend void center_of_mass_vjp(
             const DeviceModel<U>&, Batch<U>&, const U*, bool, cudaStream_t);

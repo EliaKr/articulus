@@ -217,6 +217,10 @@ namespace articulus
         SpatialForce<T>* vjp_velocity_cotangent { };
         SpatialForce<T>* vjp_acceleration_cotangent { };
         SpatialMotion<T>* vjp_force_cotangent { };
+        // The dense JVPs (see Batch::ensure_dense_derivative_storage): the tangents of inertia6
+        // and coriolis6.
+        SpatialMatrix6<T>* tangent_inertia6 { };
+        SpatialMatrix6<T>* tangent_coriolis6 { };
     };
 
     template <class T> struct BatchWorkspace

@@ -270,6 +270,56 @@ namespace articulus_test::scalar_allocations
                 articulus::aba_derivatives(model, workspace, derivatives, q.data(), v.data(),
                     tau.data(), none, matrix0.data(), matrix1.data(), matrix2.data());
             });
+            std::vector<T> six0(6), six1(6), columns0(nv * 6), columns1(nv * 6);
+            articulus::DerivativeWorkspace<T> coriolis_derivatives(model);
+            report.check("nonlinear_effects", [&] {
+                articulus::nonlinear_effects(model, workspace, q.data(), v.data(), out0.data());
+            });
+            report.check("coriolis_matrix", [&] {
+                articulus::coriolis_matrix(
+                    model, workspace, coriolis_derivatives, q.data(), v.data(), matrix0.data());
+            });
+            report.check("coriolis_matvec_jvp", [&] {
+                articulus::coriolis_matvec_jvp(model, workspace, jvp, q.data(), v.data(), a.data(),
+                    dq.data(), x.data(), x.data(), out0.data(), out1.data());
+            });
+            report.check("centroidal_momentum_time_variation", [&] {
+                articulus::centroidal_momentum_time_variation(
+                    model, workspace, q.data(), v.data(), a.data(), six0.data(), six1.data());
+            });
+            report.check("centroidal_map_time_variation", [&] {
+                articulus::centroidal_map(model, workspace, q.data(), columns0.data());
+                articulus::centroidal_map_time_variation(
+                    model, workspace, q.data(), v.data(), columns1.data());
+            });
+            report.check("centroidal_dynamics_derivatives", [&] {
+                articulus::centroidal_dynamics_derivatives(model, workspace, q.data(), v.data(),
+                    a.data(), columns0.data(), columns1.data(), columns0.data(), columns1.data());
+            });
+            report.check("coriolis_matrix_jvp", [&] {
+                articulus::coriolis_matrix_jvp(model, workspace, coriolis_derivatives, q.data(),
+                    v.data(), dq.data(), x.data(), matrix0.data(), matrix1.data());
+            });
+            report.check("coriolis_matrix_vjp", [&] {
+                articulus::coriolis_matrix_vjp(model, workspace, coriolis_derivatives, q.data(),
+                    v.data(), matrix2.data(), out0.data(), out1.data());
+            });
+            report.check("centroidal_map_vjp", [&] {
+                articulus::centroidal_map_vjp(
+                    model, workspace, coriolis_derivatives, q.data(), columns0.data(), out0.data());
+            });
+            report.check("centroidal_map_time_variation_jvp", [&] {
+                articulus::centroidal_map_time_variation_jvp(model, workspace, coriolis_derivatives,
+                    q.data(), v.data(), dq.data(), x.data(), columns0.data(), columns1.data());
+            });
+            report.check("centroidal_map_time_variation_vjp", [&] {
+                articulus::centroidal_map_time_variation_vjp(model, workspace, coriolis_derivatives,
+                    q.data(), v.data(), columns0.data(), out0.data(), out1.data());
+            });
+            report.check("centroidal_map_time_variation_matvec_jvp", [&] {
+                articulus::centroidal_map_time_variation_matvec_jvp(model, workspace, jvp, q.data(),
+                    v.data(), a.data(), dq.data(), x.data(), x.data(), six0.data(), six1.data());
+            });
             report.check("rnea_jvp", [&] {
                 articulus::rnea_jvp(model, workspace, jvp, q.data(), v.data(), a.data(), dq.data(),
                     x.data(), x.data(), none, none, out0.data(), out1.data());

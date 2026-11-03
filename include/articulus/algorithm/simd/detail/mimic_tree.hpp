@@ -85,6 +85,46 @@ namespace articulus::simd::detail
         }
     }
 
+    // tree (nt x entries, or nt x nt with `paired`, per environment) lifted from a public
+    // cotangent (articulus::detail::mimic_lift_row).
+    template <class T, int Width>
+    void mimic_lift(const Model<T>& model, Workspace<T, Width>& workspace, int entries, bool paired,
+        const T* public_array, T* tree)
+    {
+        const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+        const int n = model.nv();
+        const int nt = model.tree_nv();
+        const int tree_entries = paired ? nt : entries;
+        const auto& map = workspace.tree_state().map;
+        const auto& weight = workspace.tree_state().weight;
+        for (int i = 0; i < nt; ++i) {
+            T* row = tree + static_cast<std::size_t>(i) * tree_entries * batch;
+            for (std::size_t env = 0; env < batch; ++env) {
+                articulus::detail::mimic_lift_row(map.data(), weight.data(), i, tree_entries,
+                    paired ? n : entries, paired, public_array, row, batch, env);
+            }
+        }
+    }
+
+    // out (n x entries per environment) = G^T tree (nt x entries).
+    template <class T, int Width>
+    void mimic_project_entries(
+        const Model<T>& model, Workspace<T, Width>& workspace, int entries, const T* tree, T* out)
+    {
+        const std::size_t batch = static_cast<std::size_t>(workspace.batch_size());
+        const int nt = model.tree_nv();
+        const auto& map = workspace.tree_state().map;
+        const auto& weight = workspace.tree_state().weight;
+        std::fill_n(out, static_cast<std::size_t>(model.nv()) * entries * batch, T(0));
+        for (int i = 0; i < nt; ++i) {
+            const T* row = tree + static_cast<std::size_t>(i) * entries * batch;
+            for (std::size_t env = 0; env < batch; ++env) {
+                articulus::detail::mimic_project_entries(
+                    map.data(), weight.data(), i, entries, row, out, batch, env);
+            }
+        }
+    }
+
     // out (n x n per environment) = G^T dense (nt x nt) G.
     template <class T, int Width>
     void mimic_project_matrix(

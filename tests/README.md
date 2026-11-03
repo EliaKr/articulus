@@ -36,6 +36,8 @@ The backend directories use the same family names, so the same algorithm family 
 | `kinematics` | ✓ | ✓ | ✓ | ✓ | FK, frames, velocities, accelerations, World frame, axis specialization |
 | `jacobian` | ✓ | ✓ | ✓ | | Jacobians and their time derivatives |
 | `center_of_mass` | ✓ | ✓ | ✓ | ✓ | total mass, COM, COM Jacobian and derivative |
+| `coriolis`, `centroidal` | ✓ | | | | nonlinear effects, Coriolis matrix, centroidal dynamics and their products: identities, differences, adjoints |
+| `coriolis_centroidal` | | ✓ | ✓ | ✓ | the same, against the scalar routines per robot, and against Pinocchio |
 | `rnea` / `aba` / `crba` | ✓ | ✓ | ✓ | | inverse/forward dynamics, mass matrix, numerical edge cases |
 | `dynamics` | | | | ✓ | RNEA and ABA (random chain, spherical/free model, Go2) |
 | `derivatives` / `jvp` / `vjp` | ✓ | ✓ | ✓ | | analytical, directional, and cotangent derivatives |

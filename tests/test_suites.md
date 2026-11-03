@@ -31,6 +31,7 @@ Articulus' angular-then-linear layout.
 | Body/frame Jacobians | Local/world-aligned/world, angular-then-linear layout | Full body/frame parity | Full body/frame parity | Full body/frame parity on the randomized chain |
 | Body/frame Jacobian time derivatives | Finite differences, $Ja+\dot Jv$ versus spatial acceleration, three conventions, random trees with mimic joints and a floating base | Full body/frame parity | Full body/frame parity | Full body/frame parity on the random chain, Go2 and the URDF assets (free-flyer base, mimic joints through the expanded model) |
 | `total_mass`, `center_of_mass` (position, velocity, acceleration), COM Jacobian and its derivative | Brute force, finite differences, hand-checked chain, random trees with mimic joints and a floating base | Full batch parity | Full batch parity | Full parity on the random chain, Go2 and the URDF assets (merged fixed joints) |
+| `nonlinear_effects`, `coriolis_matrix`, centroidal momentum, time variation, map and its time variation, their products, JVPs and VJPs, and the dense JVPs and VJPs of `C`, `A_G` and `dA_G` | Identities (`C v + g`, skew `dM/dt - 2C`, `A_G v = h`, `dh = A_G a + dA_G v`), body sums, finite differences and adjoints, the dense derivatives against the products column by column and against differences, their building blocks (rigid-rotation tangent and its dual, `B(v, I)` and its cotangent) on their own, mimic joints, floating base, massive root, joint dynamics | Full batch parity, both layouts | Full batch parity, both layouts | Every function Pinocchio has, on the random chain, Go2, spherical and free joints, and an expanded mimic model |
 | RNEA and ABA | External-force and edge-case coverage | Full batch parity | Full batch parity | Full scalar-chain and Go2 parity, including external forces on Go2 |
 
 The matrix intentionally does not require identical random-number streams: each
@@ -52,6 +53,8 @@ equivalence between algorithms.
 | `kinematics` | Frames, body/frame FK and the split and combined velocity and acceleration paths in Local and LocalWorldAligned; the `World` convention; outputs against the workspace; the exact-axis specialisation against a tilted general path. |
 | `jacobian` | Body, joint and frame Jacobians and their ordering; finite-difference Jacobians on a random chain; $Jv$ against body/frame velocities; Jacobian time derivatives on random trees (fixed/floating base, mimic joints) against finite differences, the cached-state overload and $Ja+\dot Jv$, including the joint-rate cache. |
 | `center_of_mass` | Total mass, COM, its velocity, acceleration, Jacobian and Jacobian derivative on a hand-checked chain and on random trees, against brute force and finite differences. |
+| `coriolis` | `nonlinear_effects` against RNEA at `a = 0` (with external forces and joint dynamics); `C v + g`; `dM/dt - 2C` skew-symmetric against differences of the mass matrix; products against the dense matrix; every JVP against central differences and every VJP as its adjoint. |
+| `centroidal` | Momentum against the body sum, `A_G v`, `dh = A_G a + dA_G v`, the linear rate against `m a_com` and the free root's wrench against `m (a_com - g)`; the composite inertia against the bodies; `dA_G` against differences of `A_G`; every JVP against central differences and every VJP as its adjoint; a massive root changes nothing. |
 | `rnea` | A one-link analytical case with external forces; the static torque as the gravity gradient of the potential energy, and the symmetric mass matrix RNEA applies. |
 | `aba` | ABA inverts RNEA (with external forces, and on an empty model); small but valid inertias, light links, singular collinear joints, subtree-local tolerances; failure policy (poisoned outputs, `inverse_mass_matrix`/`aba_derivatives` failures). |
 | `crba` | CRBA against RNEA columns and symmetry, the empty model, a branching tree, and a 20-body chain. |
@@ -76,6 +79,7 @@ threads, fixed and floating base).
 | `kinematics` | Body/frame FK; velocities and accelerations through the workspace API and the `Batch` facade (combined, split, single target frame, Local and LocalWorldAligned); the `World` convention; screw, cylindrical and translation joints; the exact-axis specialisation. |
 | `jacobian` | Body and frame Jacobians (fixed and floating base) and through batch views; Jacobian time derivatives on random trees. |
 | `center_of_mass` | COM quantities, the COM Jacobian and its derivative (including the joint-rate cache) and the reduced-output overloads on random trees. |
+| `coriolis_centroidal` | Every nonlinear-effects, Coriolis and centroidal function per robot against scalar: both layouts and precisions, odd batches, mimic, floating base, massive root, per-robot parameters, external forces. |
 | `rnea` / `aba` / `crba` | RNEA and ABA on a mixed-joint chain; free-floating base batches; ABA numerical edges and per-robot failure; the mass matrix. |
 | `derivatives` / `jvp` / `vjp` | The analytical derivatives, JVPs and VJPs against the scalar ones. |
 | `parameters` | Every dynamics algorithm with different inertias and gravity per robot, on plain and mimic models and through a partial last pack, against scalar models built with the same values; partial uploads, clearing, and rejected uploads. |
@@ -100,6 +104,7 @@ floating base). The kinematics, Jacobian, RNEA and ABA families share the spheri
 | `kinematics` | State round trip; body/frame FK, velocities and accelerations (combined, split, target frame, Local and LocalWorldAligned); the `World` convention under an explicit launch configuration; the exact-axis specialisation. |
 | `jacobian` | Body and frame Jacobians and the Jacobian cache; Jacobian time derivatives on random trees. |
 | `center_of_mass` | COM quantities, the COM Jacobian and its derivative on random trees. |
+| `coriolis_centroidal` | Every nonlinear-effects, Coriolis and centroidal kernel per robot against scalar: both layouts of the 6-vector arrays and both precisions, odd batches, mimic, floating base, massive root, per-robot parameters. |
 | `rnea` / `aba` / `crba` | RNEA with external forces and independence from the launch configuration; ABA paths (one- and multi-DoF, free-floating base), positive-definite edges, scale-aware tolerances, per-robot failure, external forces; the mass matrix. |
 | `derivatives` / `jvp` / `vjp` | The analytical derivatives, JVPs and VJPs against the scalar ones. |
 | `parameters` | The same per-robot parameter checks as the SIMD family, on the device. |
@@ -168,6 +173,7 @@ Pinocchio's linear-then-angular layout, quaternion order and free-flyer tangent 
 | `configuration` | Integrate, difference, interpolate and distance on a random scalar chain, a spherical/free model and Go2; Go2 dimensions, neutral, zero and random validity. |
 | `kinematics` | FK, body/frame velocities, accelerations and Jacobians on a random scalar chain (all three reference frames), the spherical/free model and Go2; Jacobian time derivatives on the random chain and Go2. |
 | `center_of_mass` | COM quantities, the COM Jacobian and its derivative on the random chain and Go2. |
+| `coriolis_centroidal` | `nonLinearEffects`, `computeCoriolisMatrix`, the centroidal momentum, map and time variations, `ccrba`, `dccrba` and the centroidal derivatives, on the random chain, Go2, spherical and free joints, and an expanded mimic model. |
 | `dynamics` | RNEA and ABA on the random chain, the spherical/free model, and Go2 (with external forces). |
 | `asset` | The five repository robots, fixed and free-floating: FK, RNEA, ABA, COM quantities and Jacobian derivatives (mimic joints through the expanded model), and Pinocchio's DOF-folding mimic model on Panda and a synthetic branching topology. |
 

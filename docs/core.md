@@ -726,6 +726,18 @@ the root, since each body's mass sees that through its own Jacobian. None of the
 `frame_jacobian_jvp`, `body_jacobian_jvp`, `center_of_mass_jacobian_jvp` and their `_vjp` counterparts differentiate the Jacobians themselves without a second-order
 tensor: a frame's or a body's in one walk along its chain, and `J_com(q)` in one pass from the root and one back.
 
+`nonlinear_effects` and the Coriolis and centroidal products go through one entry point,
+`algorithm_core::run_dynamics_product`, selected by the `DynamicsProduct` enumeration, so each backend has one pass per
+array layout rather than one per algorithm. They read their velocity fields as pointers, since a product may need
+several at once, and borrow `articulated_bias` next to the JVP or VJP arrays. Each CUDA product is its own kernel
+instantiation with its own occupancy cache. `coriolis_matrix` runs on the world-frame scratch of `rnea_derivatives`, and
+`centroidal_map_columns` on `articulated_inertia` and `crba_composite_inertia`, which holds the nine numbers of an inertia's
+rate. `centroidal_dynamics_derivatives` uses the same arrays, plus RNEA's, in one forward and one backward pass. The dense
+derivatives of `C`, `A_G` and `dA_G` (`algorithm_core::dense_jvp` and `dense_vjp`) share `coriolis_matrix`'s forward pass
+(`dense_world_forward`) and its world-frame scratch, which also holds the tangents of each body's inertia and `B` for the
+JVPs; the VJPs keep their adjoints in the composites' slots. A mimic model runs them on its tree layout, with the
+cotangents lifted and the results projected. The derivations are in the implementation guide.
+
 A workspace built with an `ExternalThreadTeam` runs these jobs on someone else's threads and starts none of its own.
 The team's `parallel` has the signature of OpenMP's `GOMP_parallel`, which is how `articulus.torch` shares PyTorch's
 threads instead of competing with them. The whole team is asked for even when the batch has fewer packs than threads,

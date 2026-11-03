@@ -24,6 +24,7 @@ runner (`main.cpp` / `main.cu`) and one source per *family*, with the same famil
 | `kinematics` | FK, frame poses, body/frame velocities and accelerations | the same |
 | `jacobian` | Jacobian trees, body/frame Jacobians, their time derivatives, `-cached` queries | the same |
 | `center_of_mass` | COM, COM state, COM Jacobian and its derivative | the same |
+| `centroidal` | nonlinear effects, Coriolis matrix, centroidal momentum and map, their matrix-free products and derivatives | the same |
 | `simulation` | semi-implicit Euler rollouts (three scenarios, URDF robots) | the same |
 
 Run an executable directly:

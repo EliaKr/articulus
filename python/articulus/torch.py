@@ -101,6 +101,10 @@ __all__ = [
     "make_workspace", "upload_inertias", "upload_gravity", "upload_armature", "upload_damping",
     "upload_friction", "frame_pose", "frame_placement", "frame_velocity", "frame_acceleration",
     "frame_kinematics", "frame_jacobian", "body_jacobian", "center_of_mass", "center_of_mass_jacobian",
+    "nonlinear_effects", "coriolis_matrix", "coriolis_matvec", "coriolis_transpose_matvec",
+    "centroidal_momentum", "centroidal_momentum_time_variation", "centroidal_map",
+    "centroidal_map_matvec", "centroidal_map_transpose_matvec", "centroidal_map_time_variation",
+    "centroidal_map_time_variation_matvec", "centroidal_map_time_variation_transpose_matvec",
 ]
 
 
@@ -2923,6 +2927,440 @@ def inverse_mass_matvec(model: Any, q: Any, x: Any, *, threads: int = 0,
     _check_cuda_tensor(torch, q, "q", model.nv)
     _check_cuda_companions(torch, q.device, (x, "x"), nv=model.nv)
     return _get_function(torch, _CudaInverseMassMatvecImpl).apply(q, x, model, threads_per_block)
+
+
+# The batched products behind the differentiable ops below: the coordinate inputs and the 6-vector
+# inputs of each native function, in order. On CUDA they travel in the batch's own arrays: `x` and
+# `a` share `a`, `dx` and `da` share `da`, and `y_bar` is `tau_bar`.
+_PRODUCT_ARGUMENTS = {
+    "nonlinear_effects": (("v",), ()),
+    "nonlinear_effects_jvp": (("v", "dq", "dv"), ()),
+    "nonlinear_effects_vjp": (("v", "y_bar"), ()),
+    "coriolis_matvec": (("v", "x"), ()),
+    "coriolis_transpose_matvec": (("v", "x"), ()),
+    "coriolis_matvec_jvp": (("v", "x", "dq", "dv", "dx"), ()),
+    "coriolis_transpose_matvec_jvp": (("v", "x", "dq", "dv", "dx"), ()),
+    "coriolis_matvec_vjp": (("v", "x", "y_bar"), ()),
+    "coriolis_transpose_matvec_vjp": (("v", "x", "y_bar"), ()),
+    "centroidal_momentum": (("v",), ()),
+    "centroidal_map_matvec": (("x",), ()),
+    "centroidal_map_transpose_matvec": ((), ("f",)),
+    "centroidal_momentum_jvp": (("v", "dq", "dv"), ()),
+    "centroidal_map_matvec_jvp": (("x", "dq", "dx"), ()),
+    "centroidal_momentum_vjp": (("v",), ("h_bar",)),
+    "centroidal_map_matvec_vjp": (("x",), ("h_bar",)),
+    "centroidal_map_transpose_matvec_jvp": (("dq",), ("f", "df")),
+    "centroidal_map_transpose_matvec_vjp": (("y_bar",), ("f",)),
+    "centroidal_momentum_time_variation": (("v", "a"), ()),
+    "centroidal_momentum_time_variation_jvp": (("v", "a", "dq", "dv", "da"), ()),
+    "centroidal_momentum_time_variation_vjp": (("v", "a"), ("dh_bar",)),
+    "centroidal_map_time_variation_matvec": (("v", "x"), ()),
+    "centroidal_map_time_variation_transpose_matvec": (("v",), ("f",)),
+    "centroidal_map_time_variation_matvec_jvp": (("v", "x", "dq", "dv", "dx"), ()),
+    "centroidal_map_time_variation_matvec_vjp": (("v", "x"), ("h_bar",)),
+    "centroidal_map_time_variation_transpose_matvec_jvp": (("v", "dq", "dv"), ("f", "df")),
+    "centroidal_map_time_variation_transpose_matvec_vjp": (("v", "y_bar"), ("f",)),
+}
+
+
+def _run_product(torch, ctx, name: str, q, **arrays):
+    """One native product with its results as tensors, on whichever device `ctx` runs on."""
+    coordinates, vectors = _PRODUCT_ARGUMENTS[name]
+    if hasattr(ctx, "workspace"):
+        result = getattr(_batch, f"_{name}_robot_major")(
+            ctx.workspace, _host_array(q),
+            *[np.ascontiguousarray(_host_array(arrays[key])) for key in coordinates + vectors])
+        if isinstance(result, tuple):
+            return tuple(torch.from_numpy(item).to(dtype=ctx.dtype) for item in result)
+        return torch.from_numpy(result).to(dtype=ctx.dtype)
+    stream = _current_stream_handle(torch, ctx.device_index)
+    state = {"q": q.contiguous()}
+    tangents = {}
+    cotangents = {}
+    for key in coordinates:
+        value = arrays[key].contiguous()
+        if key == "v":
+            state["v"] = value
+        elif key in ("x", "a"):
+            state["a"] = value
+        elif key in ("dq", "dv"):
+            tangents[key] = value
+        elif key in ("dx", "da"):
+            tangents["da"] = value
+        else:
+            cotangents["tau_bar"] = value
+    ctx.cuda_batch.upload_cuda(stream=stream, **state)
+    if tangents:
+        ctx.cuda_batch.upload_tangents_cuda(stream=stream, **tangents)
+    if cotangents:
+        ctx.cuda_batch.upload_cotangents_cuda(stream=stream, **cotangents)
+    return getattr(_cuda, f"{name}_cuda")(
+        ctx.cuda_batch, *[arrays[key].contiguous() for key in vectors], stream=stream)
+
+
+def _product_impl(name: str, inputs: "tuple[tuple[str, int], ...]", primal, cotangent, tangent):
+    """A differentiable op from its closed forms. `apply` takes (q_value, q_carrier, *inputs, model,
+    threads, device_index), device_index None on the CPU; q_value is what the algorithms read and
+    q_carrier what the gradient goes to, as for the other dynamics ops. `primal(run, **inputs)`,
+    `cotangent(run, grad, **inputs)` and `tangent(run, dq, tangents, **inputs)` call the native
+    products through `run(name, **arrays)`, which already holds the configuration."""
+    names = tuple(key for key, _ in inputs)
+
+    @_tracks_parameters
+    class Impl:
+        @staticmethod
+        def forward(ctx, q_value, q_carrier, *rest):
+            torch = _require_torch()
+            values, (model, threads, device_index) = rest[:len(names)], rest[len(names):]
+            batch = q_value.shape[0]
+            ctx.nv, ctx.batch, ctx.dtype = model.nv, batch, q_value.dtype
+            if device_index is None:
+                ctx.workspace = _workspace(model, batch, threads)
+                ctx.save_for_backward(q_value, *values)
+                ctx.save_for_forward(q_value, *values)
+                ctx.q_is_saved = True
+            else:
+                ctx.device_index = device_index
+                ctx.q_value_was_cuda = q_value.is_cuda
+                ctx.device_model, ctx.cuda_batch = _cuda_workspace(
+                    model, batch, threads, device_index)
+                ctx.q_cuda = q_value.detach().contiguous().to(
+                    device=torch.device("cuda", device_index), non_blocking=True)
+                values = tuple(value.contiguous() for value in values)
+                ctx.save_for_backward(*values)
+                ctx.save_for_forward(*values)
+                ctx.q_is_saved = False
+            return primal(_runner(torch, ctx), **dict(zip(names, values)))
+
+        @staticmethod
+        def backward(ctx, grad):
+            torch = _require_torch()
+            saved = _saved_inputs(ctx)
+            bars = cotangent(_runner(torch, ctx), grad.detach(), **dict(zip(names, saved)))
+            q_bar = bars[0]
+            if not ctx.q_is_saved and not ctx.q_value_was_cuda:
+                q_bar = q_bar.cpu()
+            return (None, q_bar, *bars[1:], None, None, None)
+
+        @staticmethod
+        def jvp(ctx, _q_value, dq, *rest):
+            torch = _require_torch()
+            saved = _saved_inputs(ctx)
+            zero = torch.zeros(ctx.batch, ctx.nv, dtype=ctx.dtype,
+                               device=torch.device("cuda", ctx.device_index)
+                               if not ctx.q_is_saved else "cpu")
+            dq = zero if dq is None else dq.to(device=zero.device)
+            tangents = {key: torch.zeros_like(value) if given is None else given
+                        for key, value, given in zip(names, saved, rest)}
+            return tangent(_runner(torch, ctx), dq, tangents, **dict(zip(names, saved)))
+
+    Impl.__name__ = f"_{name}_ProductImpl"
+    return Impl
+
+
+def _saved_inputs(ctx):
+    return ctx.saved_tensors[1:] if ctx.q_is_saved else ctx.saved_tensors
+
+
+def _runner(torch, ctx):
+    q = ctx.saved_tensors[0] if ctx.q_is_saved else ctx.q_cuda
+
+    def run(name, **arrays):
+        return _run_product(torch, ctx, name, q, **arrays)
+
+    run.ctx = ctx
+    run.q = q
+    return run
+
+
+def _apply_product(impl, model, q, inputs, threads, threads_per_block, workspace):
+    """Device dispatch of a product op: as `center_of_mass_jacobian`, with `inputs` as (tensor,
+    name, last dimension) triples."""
+    torch = _require_torch()
+    if workspace is not None:
+        threads = threads_per_block = workspace
+    device_index = _use_cuda_dynamics(model, q, *[value for value, _, _ in inputs])
+    if isinstance(q, Configuration):
+        q_value, q_carrier = _assemble_configuration(model, q)
+        if q_value.is_cuda:
+            device_index = q_value.device.index
+    else:
+        q_value, q_carrier = q, q
+    values = [value for value, _, _ in inputs]
+    if device_index is None:
+        if not isinstance(q, Configuration):
+            q_value, q_carrier = _resolve_q(model, q)
+        for value, name, dimension in inputs:
+            _check_tensor(torch, value, name, dimension)
+        return _get_function(torch, impl).apply(q_value, q_carrier, *values, model, threads, None)
+    if not isinstance(q, Configuration):
+        _check_cuda_tensor(torch, q, "q", model.nv)
+    for value, name, dimension in inputs:
+        _check_cuda_tensor(torch, value, name, dimension)
+    return _get_function(torch, impl).apply(
+        q_value, q_carrier, *values, model, threads_per_block, device_index)
+
+
+def _matvec_impl(name, inputs, primal_name, vjp_name, jvp_name, primal_index, vjp_indices, jvp_index,
+                 bar_key, renames=None):
+    """A product whose native functions take the same inputs for the primal, tangent and cotangent."""
+    renames = renames or {}
+    tangent_of = {"v": "dv", "x": "dx", "a": "da", "f": "df"}
+
+    def rename(arrays):
+        return {renames.get(key, key): value for key, value in arrays.items()}
+
+    def pick(result, index):
+        return result if index is None else result[index]
+
+    def primal(run, **values):
+        return pick(run(primal_name, **rename(values)), primal_index)
+
+    def cotangent(run, grad, **values):
+        result = run(vjp_name, **rename(values), **{bar_key: grad})
+        return [result[index] for index in vjp_indices]
+
+    def tangent(run, dq, tangents, **values):
+        directions = {tangent_of[renames.get(key, key)]: given for key, given in tangents.items()}
+        return run(jvp_name, **rename(values), dq=dq, **directions)[jvp_index]
+
+    return _product_impl(name, inputs, primal, cotangent, tangent)
+
+
+_NonlinearEffectsImpl = _matvec_impl(
+    "nonlinear_effects", (("v", 0),), "nonlinear_effects", "nonlinear_effects_vjp",
+    "nonlinear_effects_jvp", None, (1, 2), 1, "y_bar")
+_CoriolisMatvecImpl = _matvec_impl(
+    "coriolis_matvec", (("v", 0), ("x", 0)), "coriolis_matvec", "coriolis_matvec_vjp",
+    "coriolis_matvec_jvp", None, (1, 2, 3), 1, "y_bar")
+_CoriolisTransposeMatvecImpl = _matvec_impl(
+    "coriolis_transpose_matvec", (("v", 0), ("x", 0)), "coriolis_transpose_matvec",
+    "coriolis_transpose_matvec_vjp", "coriolis_transpose_matvec_jvp", None, (1, 2, 3), 1, "y_bar")
+_CentroidalMomentumImpl = _matvec_impl(
+    "centroidal_momentum", (("v", 0),), "centroidal_momentum", "centroidal_momentum_vjp",
+    "centroidal_momentum_jvp", None, (0, 1), 1, "h_bar")
+_CentroidalMapMatvecImpl = _matvec_impl(
+    "centroidal_map_matvec", (("x", 0),), "centroidal_map_matvec", "centroidal_map_matvec_vjp",
+    "centroidal_map_matvec_jvp", None, (0, 1), 1, "h_bar")
+_CentroidalMapTransposeMatvecImpl = _matvec_impl(
+    "centroidal_map_transpose_matvec", (("f", 0),), "centroidal_map_transpose_matvec",
+    "centroidal_map_transpose_matvec_vjp", "centroidal_map_transpose_matvec_jvp", None, (1, 2), 1,
+    "y_bar")
+_CentroidalMomentumTimeVariationImpl = _matvec_impl(
+    "centroidal_momentum_time_variation", (("v", 0), ("a", 0)), "centroidal_momentum_time_variation",
+    "centroidal_momentum_time_variation_vjp", "centroidal_momentum_time_variation_jvp", 1, (0, 1, 2),
+    1, "dh_bar")
+_CentroidalMapRateMatvecImpl = _matvec_impl(
+    "centroidal_map_time_variation_matvec", (("v", 0), ("x", 0)),
+    "centroidal_map_time_variation_matvec", "centroidal_map_time_variation_matvec_vjp",
+    "centroidal_map_time_variation_matvec_jvp", None, (0, 1, 2), 1, "h_bar")
+_CentroidalMapRateTransposeMatvecImpl = _matvec_impl(
+    "centroidal_map_time_variation_transpose_matvec", (("v", 0), ("f", 0)),
+    "centroidal_map_time_variation_transpose_matvec",
+    "centroidal_map_time_variation_transpose_matvec_vjp",
+    "centroidal_map_time_variation_transpose_matvec_jvp", None, (1, 2, 3), 1, "y_bar")
+
+
+def _coriolis_matrix_primal(run, v):
+    torch = _require_torch()
+    ctx = run.ctx
+    if hasattr(ctx, "workspace"):
+        C = _batch._coriolis_matrix_robot_major(ctx.workspace, _host_array(run.q), _host_array(v))
+        C = torch.from_numpy(C).to(dtype=ctx.dtype)
+    else:
+        stream = _current_stream_handle(torch, ctx.device_index)
+        ctx.cuda_batch.upload_cuda(q=run.q.contiguous(), v=v.contiguous(), stream=stream)
+        C = _cuda.coriolis_matrix_cuda(ctx.cuda_batch, stream=stream)
+    return C.reshape(ctx.batch, ctx.nv, ctx.nv)
+
+
+def _dense(run, name, *, v=None, dq=None, dv=None, bar=None, cuda_name=None, **options):
+    """One dense derivative in a single native pass, on whichever device `run` is on: the robot-major
+    SIMD helper `_{name}_robot_major`, or on CUDA `{cuda_name or name}_cuda` after uploading q, v and
+    the tangents. `bar` is the flat (batch, nv * nv) or (batch, nv * 6) cotangent."""
+    torch = _require_torch()
+    ctx = run.ctx
+    if hasattr(ctx, "workspace"):
+        arrays = [np.ascontiguousarray(_host_array(value)) for value in (v, dq, dv, bar)
+                  if value is not None]
+        result = getattr(_batch, f"_{name}_robot_major")(ctx.workspace, _host_array(run.q), *arrays)
+        convert = lambda item: torch.from_numpy(item).to(dtype=ctx.dtype)  # noqa: E731
+        return tuple(convert(item) for item in result) if isinstance(result, tuple) else convert(result)
+    stream = _current_stream_handle(torch, ctx.device_index)
+    state = {"q": run.q.contiguous()}
+    if v is not None:
+        state["v"] = v.contiguous()
+    ctx.cuda_batch.upload_cuda(stream=stream, **state)
+    tangents = {key: value.contiguous() for key, value in (("dq", dq), ("dv", dv)) if value is not None}
+    if tangents:
+        ctx.cuda_batch.upload_tangents_cuda(stream=stream, **tangents)
+    arguments = [bar.contiguous()] if bar is not None else []
+    return getattr(_cuda, f"{cuda_name or name}_cuda")(
+        ctx.cuda_batch, *arguments, stream=stream, **options)
+
+
+def _coriolis_matrix_cotangent(run, grad, v):
+    ctx = run.ctx
+    q_bar, v_bar = _dense(run, "coriolis_matrix_vjp", v=v,
+                          bar=grad.reshape(ctx.batch, ctx.nv * ctx.nv))
+    return [q_bar, v_bar]
+
+
+def _coriolis_matrix_tangent(run, dq, tangents, v):
+    ctx = run.ctx
+    return _dense(run, "coriolis_matrix_jvp", v=v, dq=dq, dv=tangents["v"]).reshape(
+        ctx.batch, ctx.nv, ctx.nv)
+
+
+def _map_primal(run, rate):
+    """A_G, or with `rate` dA_G(q, rate), as (batch, 6, nv)."""
+    torch = _require_torch()
+    ctx = run.ctx
+    if hasattr(ctx, "workspace"):
+        q = _host_array(run.q)
+        if rate is None:
+            values = _batch._centroidal_map_robot_major(ctx.workspace, q)
+        else:
+            values = _batch._centroidal_map_time_variation_robot_major(
+                ctx.workspace, q, np.ascontiguousarray(_host_array(rate)))
+        values = torch.from_numpy(values).to(dtype=ctx.dtype)
+    else:
+        stream = _current_stream_handle(torch, ctx.device_index)
+        if rate is None:
+            ctx.cuda_batch.upload_cuda(q=run.q.contiguous(), stream=stream)
+        else:
+            ctx.cuda_batch.upload_cuda(q=run.q.contiguous(), v=rate.contiguous(), stream=stream)
+        values = _cuda.centroidal_map_cuda(ctx.cuda_batch, rate=rate is not None, stream=stream)
+    return values.reshape(ctx.batch, ctx.nv, 6).transpose(1, 2).contiguous()
+
+
+def _map_bar(run, grad):
+    """A (batch, 6, nv) gradient as the native (batch, nv * 6) array, columns contiguous."""
+    ctx = run.ctx
+    return grad.transpose(1, 2).reshape(ctx.batch, ctx.nv * 6)
+
+
+def _centroidal_map_cotangent(run, grad):
+    return [_dense(run, "centroidal_map_vjp", bar=_map_bar(run, grad))]
+
+
+def _centroidal_map_rate_cotangent(run, grad, v):
+    q_bar, v_bar = _dense(run, "centroidal_map_time_variation_vjp", v=v, bar=_map_bar(run, grad),
+                          cuda_name="centroidal_map_vjp", rate=True)
+    return [q_bar, v_bar]
+
+
+def _centroidal_map_rate_tangent(run, dq, tangents, v):
+    ctx = run.ctx
+    rate = _dense(run, "centroidal_map_time_variation_jvp", v=v, dq=dq, dv=tangents["v"])
+    return rate.reshape(ctx.batch, ctx.nv, 6).transpose(1, 2).contiguous()
+
+
+_CoriolisMatrixImpl = _product_impl(
+    "coriolis_matrix", (("v", 0),), _coriolis_matrix_primal, _coriolis_matrix_cotangent,
+    _coriolis_matrix_tangent)
+_CentroidalMapImpl = _product_impl(
+    "centroidal_map", (), lambda run: _map_primal(run, None), _centroidal_map_cotangent,
+    lambda run, dq, tangents: _map_primal(run, dq))
+_CentroidalMapRateImpl = _product_impl(
+    "centroidal_map_time_variation", (("v", 0),), lambda run, v: _map_primal(run, v),
+    _centroidal_map_rate_cotangent, _centroidal_map_rate_tangent)
+
+
+def nonlinear_effects(model: Any, q: Any, v: Any, *, threads: int = 0, threads_per_block: int = 0,
+                      workspace: Any = None):
+    """`rnea(model, q, v, 0)` without a tensor of zeros: C(q, v) v + g(q), with damping and friction
+    if the model or workspace has them, `(batch, nv)`, differentiable in `q` and `v` through RNEA's
+    closed forms. `q`, devices and `workspace`: see `rnea`."""
+    return _apply_product(_NonlinearEffectsImpl, model, q, [(v, "v", model.nv)], threads,
+                          threads_per_block, workspace)
+
+
+def coriolis_matrix(model: Any, q: Any, v: Any, *, threads: int = 0, threads_per_block: int = 0,
+                    workspace: Any = None):
+    """The Coriolis matrix `(batch, nv, nv)`, Pinocchio's factorization, with dM/dt - 2C
+    skew-symmetric. Its derivatives go one column at a time through `coriolis_matvec`'s closed forms,
+    so each costs `nv` tree passes per robot. To differentiate a product, prefer `coriolis_matvec`,
+    which is one pass."""
+    return _apply_product(_CoriolisMatrixImpl, model, q, [(v, "v", model.nv)], threads,
+                          threads_per_block, workspace)
+
+
+def coriolis_matvec(model: Any, q: Any, v: Any, x: Any, *, threads: int = 0,
+                    threads_per_block: int = 0, workspace: Any = None):
+    """C(q, v) x `(batch, nv)` without forming C, differentiable in `q`, `v` and `x`."""
+    return _apply_product(_CoriolisMatvecImpl, model, q, [(v, "v", model.nv), (x, "x", model.nv)],
+                          threads, threads_per_block, workspace)
+
+
+def coriolis_transpose_matvec(model: Any, q: Any, v: Any, x: Any, *, threads: int = 0,
+                              threads_per_block: int = 0, workspace: Any = None):
+    """C(q, v)^T x `(batch, nv)` without forming C, differentiable in `q`, `v` and `x`."""
+    return _apply_product(_CoriolisTransposeMatvecImpl, model, q,
+                          [(v, "v", model.nv), (x, "x", model.nv)], threads, threads_per_block,
+                          workspace)
+
+
+def centroidal_momentum(model: Any, q: Any, v: Any, *, threads: int = 0, threads_per_block: int = 0,
+                        workspace: Any = None):
+    """The momentum about the center of mass in world axes, `(batch, 6)`, angular first,
+    differentiable in `q` and `v`."""
+    return _apply_product(_CentroidalMomentumImpl, model, q, [(v, "v", model.nv)], threads,
+                          threads_per_block, workspace)
+
+
+def centroidal_momentum_time_variation(model: Any, q: Any, v: Any, a: Any, *, threads: int = 0,
+                                       threads_per_block: int = 0, workspace: Any = None):
+    """dh/dt `(batch, 6)`, angular first, with no gravity, differentiable in `q`, `v` and `a`."""
+    return _apply_product(_CentroidalMomentumTimeVariationImpl, model, q,
+                          [(v, "v", model.nv), (a, "a", model.nv)], threads, threads_per_block,
+                          workspace)
+
+
+def centroidal_map(model: Any, q: Any, *, threads: int = 0, threads_per_block: int = 0,
+                   workspace: Any = None):
+    """A_G(q) `(batch, 6, nv)`, angular rows first. Forward mode is one pass (the tangent along dq is
+    dA_G(q, dq)); reverse mode goes one column at a time, `nv` passes per robot. To differentiate a
+    product, prefer `centroidal_map_matvec`."""
+    return _apply_product(_CentroidalMapImpl, model, q, [], threads, threads_per_block, workspace)
+
+
+def centroidal_map_matvec(model: Any, q: Any, x: Any, *, threads: int = 0,
+                          threads_per_block: int = 0, workspace: Any = None):
+    """A_G(q) x `(batch, 6)` without forming A_G, differentiable in `q` and `x`."""
+    return _apply_product(_CentroidalMapMatvecImpl, model, q, [(x, "x", model.nv)], threads,
+                          threads_per_block, workspace)
+
+
+def centroidal_map_transpose_matvec(model: Any, q: Any, f: Any, *, threads: int = 0,
+                                    threads_per_block: int = 0, workspace: Any = None):
+    """A_G(q)^T f `(batch, nv)` for an `f` of `(batch, 6)`, differentiable in `q` and `f`."""
+    return _apply_product(_CentroidalMapTransposeMatvecImpl, model, q, [(f, "f", 6)], threads,
+                          threads_per_block, workspace)
+
+
+def centroidal_map_time_variation(model: Any, q: Any, v: Any, *, threads: int = 0,
+                                  threads_per_block: int = 0, workspace: Any = None):
+    """dA_G(q, v) `(batch, 6, nv)`, with dh/dt = A_G a + dA_G v. Its derivatives go one column at a
+    time through `centroidal_map_time_variation_matvec`, `nv` tree passes per robot."""
+    return _apply_product(_CentroidalMapRateImpl, model, q, [(v, "v", model.nv)], threads,
+                          threads_per_block, workspace)
+
+
+def centroidal_map_time_variation_matvec(model: Any, q: Any, v: Any, x: Any, *, threads: int = 0,
+                                         threads_per_block: int = 0, workspace: Any = None):
+    """dA_G(q, v) x `(batch, 6)` without forming dA_G, differentiable in `q`, `v` and `x`."""
+    return _apply_product(_CentroidalMapRateMatvecImpl, model, q,
+                          [(v, "v", model.nv), (x, "x", model.nv)], threads, threads_per_block,
+                          workspace)
+
+
+def centroidal_map_time_variation_transpose_matvec(model: Any, q: Any, v: Any, f: Any, *,
+                                                   threads: int = 0, threads_per_block: int = 0,
+                                                   workspace: Any = None):
+    """dA_G(q, v)^T f `(batch, nv)` for an `f` of `(batch, 6)`, differentiable in `q`, `v` and `f`."""
+    return _apply_product(_CentroidalMapRateTransposeMatvecImpl, model, q,
+                          [(v, "v", model.nv), (f, "f", 6)], threads, threads_per_block, workspace)
 
 
 for _kind, _impls in (("aba", (_AbaImpl, _CudaAbaImpl, _CudaConfigurationAbaImpl)),

@@ -359,7 +359,10 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/batch.cu
         src/cuda/aba.cu
         src/cuda/center_of_mass.cu
+        src/cuda/centroidal.cu
         src/cuda/configuration.cu
+        src/cuda/coriolis.cu
+        src/cuda/dense_derivatives.cu
         src/cuda/crba.cu
         src/cuda/mass_matvec_vjp.cu
         src/cuda/derivatives.cu
@@ -370,6 +373,7 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/layout.cu
         src/cuda/frame_kinematics.cu
         src/cuda/manifold.cu
+        src/cuda/nonlinear_effects.cu
         src/cuda/rnea.cu
         src/cuda/vjp.cu
     )
@@ -438,7 +442,7 @@ if(ARTICULUS_BUILD_BENCHMARKS)
     # (label "benchmark") so a broken benchmark fails the test suite instead of the next
     # published run.
     set(ARTICULUS_BENCHMARK_FAMILIES
-        dynamics derivatives jvp vjp kinematics jacobian center_of_mass simulation)
+        dynamics derivatives jvp vjp kinematics jacobian center_of_mass centroidal simulation)
     enable_testing()
 
     function(articulus_configure_benchmark target)
@@ -517,6 +521,7 @@ if(ARTICULUS_BUILD_BENCHMARKS)
             benchmarks/host/kinematics.cpp
             benchmarks/host/jacobian.cpp
             benchmarks/host/center_of_mass.cpp
+            benchmarks/host/centroidal.cpp
             benchmarks/host/simulation.cpp)
 
     # Memory and upload cost of per-robot parameters (docs/benchmarks.md); glibc's mallinfo2 and,
@@ -555,6 +560,7 @@ if(ARTICULUS_BUILD_BENCHMARKS)
                 benchmarks/cuda/kinematics.cu
                 benchmarks/cuda/jacobian.cu
                 benchmarks/cuda/center_of_mass.cu
+                benchmarks/cuda/centroidal.cu
                 benchmarks/cuda/simulation.cu)
     endif()
 endif()
@@ -675,6 +681,8 @@ if(ARTICULUS_BUILD_TESTS)
             tests/core/kinematics_tests.cpp
             tests/core/jacobian_tests.cpp
             tests/core/center_of_mass_tests.cpp
+            tests/core/coriolis_tests.cpp
+            tests/core/centroidal_tests.cpp
             tests/core/rnea_tests.cpp
             tests/core/aba_tests.cpp
             tests/core/crba_tests.cpp
@@ -704,6 +712,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/kinematics_tests.cpp
             tests/simd/jacobian_tests.cpp
             tests/simd/center_of_mass_tests.cpp
+            tests/simd/coriolis_centroidal_tests.cpp
             tests/simd/rnea_tests.cpp
             tests/simd/aba_tests.cpp
             tests/simd/crba_tests.cpp
@@ -765,6 +774,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/cuda/kinematics_tests.cu
             tests/cuda/jacobian_tests.cu
             tests/cuda/center_of_mass_tests.cu
+            tests/cuda/coriolis_centroidal_tests.cu
             tests/cuda/rnea_tests.cu
             tests/cuda/aba_tests.cu
             tests/cuda/crba_tests.cu
@@ -847,6 +857,7 @@ if(ARTICULUS_BUILD_TESTS)
                     tests/pinocchio/configuration_tests.cpp
                     tests/pinocchio/kinematics_tests.cpp
                     tests/pinocchio/center_of_mass_tests.cpp
+                    tests/pinocchio/coriolis_centroidal_tests.cpp
                     tests/pinocchio/dynamics_tests.cpp)
                 set(_articulus_pinocchio_test_defs
                     ARTICULUS_ASSET_URDF_DIR="${ARTICULUS_URDF_ASSET_DIR}")

@@ -94,6 +94,18 @@ namespace articulus_test::simd_allocations
             {
                 std::vector<articulus::Vec3<T>> com(robots), vcom(robots), acom(robots);
                 std::vector<T> com_jacobian(static_cast<std::size_t>(3) * model.nv() * robots);
+                std::vector<T> product0(static_cast<std::size_t>(model.nv()) * robots),
+                    product1(product0), wide0(static_cast<std::size_t>(6) * robots), wide1(wide0);
+                report.check("nonlinear_effects",
+                    [&] { articulus::simd::nonlinear_effects(model, batch, product0.data()); });
+                report.check("coriolis_matvec", [&] {
+                    articulus::simd::coriolis_matvec(model, batch.workspace(), batch.q_data(),
+                        batch.v_data(), batch.a_data(), product0.data());
+                });
+                report.check("centroidal_momentum_time_variation", [&] {
+                    articulus::simd::centroidal_momentum_time_variation(
+                        model, batch, wide0.data(), wide1.data());
+                });
                 report.check("center_of_mass", [&] {
                     articulus::simd::center_of_mass(
                         model, batch, com.data(), vcom.data(), acom.data());
@@ -287,6 +299,7 @@ namespace articulus_test::simd_allocations
         std::vector<T> v(flat), a(flat), tau(flat), x(flat), dq(flat);
         std::vector<T> out0(flat), out1(flat), out2(flat), out3(flat);
         std::vector<T> matrix0(nv * flat), matrix1(nv * flat), matrix2(nv * flat);
+        std::vector<T> columns0(6 * flat), columns1(6 * flat);
         std::mt19937_64 generator(17);
         articulus::simd::Batch<T, width> batch(model, batch_size, threads);
         articulus::simd::random_configuration(model, batch, generator, q.data());
@@ -345,6 +358,31 @@ namespace articulus_test::simd_allocations
             check("inverse_mass_matvec_vjp", [&] {
                 articulus::simd::inverse_mass_matvec_vjp(model, workspace, q.data(), x.data(),
                     dq.data(), out0.data(), out1.data(), out2.data());
+            });
+            check("centroidal_dynamics_derivatives", [&] {
+                articulus::simd::centroidal_dynamics_derivatives(model, workspace, q.data(),
+                    v.data(), a.data(), columns0.data(), columns1.data(), columns0.data(),
+                    columns1.data());
+            });
+            check("coriolis_matrix_jvp", [&] {
+                articulus::simd::coriolis_matrix_jvp(model, workspace, q.data(), v.data(),
+                    dq.data(), x.data(), matrix0.data(), matrix1.data());
+            });
+            check("coriolis_matrix_vjp", [&] {
+                articulus::simd::coriolis_matrix_vjp(
+                    model, workspace, q.data(), v.data(), matrix2.data(), out0.data(), out1.data());
+            });
+            check("centroidal_map_vjp", [&] {
+                articulus::simd::centroidal_map_vjp(
+                    model, workspace, q.data(), columns0.data(), out0.data());
+            });
+            check("centroidal_map_time_variation_jvp", [&] {
+                articulus::simd::centroidal_map_time_variation_jvp(model, workspace, q.data(),
+                    v.data(), dq.data(), x.data(), columns0.data(), columns1.data());
+            });
+            check("centroidal_map_time_variation_vjp", [&] {
+                articulus::simd::centroidal_map_time_variation_vjp(model, workspace, q.data(),
+                    v.data(), columns0.data(), out0.data(), out1.data());
             });
         }
         report.require_none("SIMD derivative and product calls");

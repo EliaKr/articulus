@@ -769,6 +769,501 @@ namespace articulus_py
                 "The q cotangent of a body's local Jacobian, for a cotangent (nv, 6) on its "
                 "columns, without any second-order tensor.");
             m.def(
+                "nonlinear_effects",
+                [](Handle& h, const In1<T>& q, const In1<T>& v,
+                    const std::optional<In2<T>>& external_forces, W* workspace) {
+                    ExternalForces<T> external(h, external_forces);
+                    Owned<T> y_out(nv(h));
+                    articulus::nonlinear_effects(h.model, pick_workspace(h, workspace), q.data(),
+                        v.data(), external.data, y_out.data());
+                    return make_vector(y_out, nv(h));
+                },
+                "model"_a, "q"_a, "v"_a, nb::kw_only(), "external_forces"_a = none,
+                "workspace"_a = none, "articulus::nonlinear_effects for every robot: RNEA at a=0.");
+            m.def(
+                "nonlinear_effects_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
+                    const std::optional<In2<T>>& external_forces, W* workspace) {
+                    ExternalForces<T> external(h, external_forces);
+                    Owned<T> y_out(nv(h));
+                    Owned<T> dy_out(nv(h));
+                    articulus::nonlinear_effects_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), v.data(), dq.data(), dv.data(),
+                        external.data, y_out.data(), dy_out.data());
+                    return nb::make_tuple(make_vector(y_out, nv(h)), make_vector(dy_out, nv(h)));
+                },
+                "model"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "external_forces"_a = none,
+                "workspace"_a = none, "h and its tangent along (delta q,delta v).");
+            m.def(
+                "nonlinear_effects_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& y_bar,
+                    const std::optional<In2<T>>& external_forces, W* workspace) {
+                    ExternalForces<T> external(h, external_forces);
+                    Owned<T> y_out(nv(h));
+                    Owned<T> q_bar_out(nv(h));
+                    Owned<T> v_bar_out(nv(h));
+                    articulus::nonlinear_effects_vjp(h.model, pick_workspace(h, workspace),
+                        pick_vjp(h, workspace), q.data(), v.data(), y_bar.data(), external.data,
+                        y_out.data(), q_bar_out.data(), v_bar_out.data());
+                    return nb::make_tuple(make_vector(y_out, nv(h)), make_vector(q_bar_out, nv(h)),
+                        make_vector(v_bar_out, nv(h)));
+                },
+                "model"_a, "q"_a, "v"_a, "y_bar"_a, nb::kw_only(), "external_forces"_a = none,
+                "workspace"_a = none, "h and the cotangents of bar y in (q,v).");
+            m.def(
+                "coriolis_matvec",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x, W* workspace) {
+                    Owned<T> y_out(nv(h));
+                    articulus::coriolis_matvec(h.model, pick_workspace(h, workspace), q.data(),
+                        v.data(), x.data(), y_out.data());
+                    return make_vector(y_out, nv(h));
+                },
+                "model"_a, "q"_a, "v"_a, "x"_a, nb::kw_only(), "workspace"_a = none,
+                "y=C(q,v)x without forming C.");
+            m.def(
+                "coriolis_transpose_matvec",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x, W* workspace) {
+                    Owned<T> y_out(nv(h));
+                    articulus::coriolis_transpose_matvec(h.model, pick_workspace(h, workspace),
+                        q.data(), v.data(), x.data(), y_out.data());
+                    return make_vector(y_out, nv(h));
+                },
+                "model"_a, "q"_a, "v"_a, "x"_a, nb::kw_only(), "workspace"_a = none,
+                "y=C(q,v)^{T}x without forming C.");
+            m.def(
+                "coriolis_matvec_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x, const In1<T>& dq,
+                    const In1<T>& dv, const In1<T>& dx, W* workspace) {
+                    Owned<T> y_out(nv(h));
+                    Owned<T> dy_out(nv(h));
+                    articulus::coriolis_matvec_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), v.data(), x.data(), dq.data(), dv.data(),
+                        dx.data(), y_out.data(), dy_out.data());
+                    return nb::make_tuple(make_vector(y_out, nv(h)), make_vector(dy_out, nv(h)));
+                },
+                "model"_a, "q"_a, "v"_a, "x"_a, "dq"_a, "dv"_a, "dx"_a, nb::kw_only(),
+                "workspace"_a = none, "y=Cx and its tangent along (delta q,delta v,delta x).");
+            m.def(
+                "coriolis_transpose_matvec_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x, const In1<T>& dq,
+                    const In1<T>& dv, const In1<T>& dx, W* workspace) {
+                    Owned<T> y_out(nv(h));
+                    Owned<T> dy_out(nv(h));
+                    articulus::coriolis_transpose_matvec_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), v.data(), x.data(), dq.data(), dv.data(),
+                        dx.data(), y_out.data(), dy_out.data());
+                    return nb::make_tuple(make_vector(y_out, nv(h)), make_vector(dy_out, nv(h)));
+                },
+                "model"_a, "q"_a, "v"_a, "x"_a, "dq"_a, "dv"_a, "dx"_a, nb::kw_only(),
+                "workspace"_a = none, "y=C^{T}x and its tangent along (delta q,delta v,delta x).");
+            m.def(
+                "coriolis_matvec_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x,
+                    const In1<T>& y_bar, W* workspace) {
+                    Owned<T> y_out(nv(h));
+                    Owned<T> q_bar_out(nv(h));
+                    Owned<T> v_bar_out(nv(h));
+                    Owned<T> x_bar_out(nv(h));
+                    articulus::coriolis_matvec_vjp(h.model, pick_workspace(h, workspace),
+                        pick_vjp(h, workspace), q.data(), v.data(), x.data(), y_bar.data(),
+                        y_out.data(), q_bar_out.data(), v_bar_out.data(), x_bar_out.data());
+                    return nb::make_tuple(make_vector(y_out, nv(h)), make_vector(q_bar_out, nv(h)),
+                        make_vector(v_bar_out, nv(h)), make_vector(x_bar_out, nv(h)));
+                },
+                "model"_a, "q"_a, "v"_a, "x"_a, "y_bar"_a, nb::kw_only(), "workspace"_a = none,
+                "y=Cx and the cotangents of bar y in (q,v,x); bar x=C^{T}bar y.");
+            m.def(
+                "coriolis_transpose_matvec_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x,
+                    const In1<T>& y_bar, W* workspace) {
+                    Owned<T> y_out(nv(h));
+                    Owned<T> q_bar_out(nv(h));
+                    Owned<T> v_bar_out(nv(h));
+                    Owned<T> x_bar_out(nv(h));
+                    articulus::coriolis_transpose_matvec_vjp(h.model, pick_workspace(h, workspace),
+                        pick_vjp(h, workspace), q.data(), v.data(), x.data(), y_bar.data(),
+                        y_out.data(), q_bar_out.data(), v_bar_out.data(), x_bar_out.data());
+                    return nb::make_tuple(make_vector(y_out, nv(h)), make_vector(q_bar_out, nv(h)),
+                        make_vector(v_bar_out, nv(h)), make_vector(x_bar_out, nv(h)));
+                },
+                "model"_a, "q"_a, "v"_a, "x"_a, "y_bar"_a, nb::kw_only(), "workspace"_a = none,
+                "y=C^{T}x and the cotangents of bar y: since bar ycdot C^{T}x=xcdot "
+                "Cbar y this is coriolis_matvec_vjp with the two swapped, and bar "
+                "x=Cbar y.");
+            m.def(
+                "centroidal_momentum",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, W* workspace) {
+                    Owned<T> h_out(6);
+                    articulus::centroidal_momentum(
+                        h.model, pick_workspace(h, workspace), q.data(), v.data(), h_out.data());
+                    return make_vector(h_out, 6);
+                },
+                "model"_a, "q"_a, "v"_a, nb::kw_only(), "workspace"_a = none,
+                "The centroidal momentum h=A_G(q)v, 6 values, angular first.");
+            m.def(
+                "centroidal_map_matvec",
+                [](Handle& h, const In1<T>& q, const In1<T>& x, W* workspace) {
+                    Owned<T> h_out(6);
+                    articulus::centroidal_map_matvec(
+                        h.model, pick_workspace(h, workspace), q.data(), x.data(), h_out.data());
+                    return make_vector(h_out, 6);
+                },
+                "model"_a, "q"_a, "x"_a, nb::kw_only(), "workspace"_a = none,
+                "h=A_G(q)x without forming A_G: the momentum of x.");
+            m.def(
+                "centroidal_map_transpose_matvec",
+                [](Handle& h, const In1<T>& q, const In1<T>& f, W* workspace) {
+                    Owned<T> y_out(nv(h));
+                    articulus::centroidal_map_transpose_matvec(
+                        h.model, pick_workspace(h, workspace), q.data(), f.data(), y_out.data());
+                    return make_vector(y_out, nv(h));
+                },
+                "model"_a, "q"_a, "f"_a, nb::kw_only(), "workspace"_a = none,
+                "y=A_G(q)^{T}f for a 6-value f, without forming A_G.");
+            m.def(
+                "centroidal_momentum_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
+                    W* workspace) {
+                    Owned<T> h_out(6);
+                    Owned<T> dh_out(6);
+                    articulus::centroidal_momentum_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), v.data(), dq.data(), dv.data(),
+                        h_out.data(), dh_out.data());
+                    return nb::make_tuple(make_vector(h_out, 6), make_vector(dh_out, 6));
+                },
+                "model"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "workspace"_a = none,
+                "h=A_Gv and its tangent along (delta q,delta v), closed form.");
+            m.def(
+                "centroidal_map_matvec_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& x, const In1<T>& dq, const In1<T>& dx,
+                    W* workspace) {
+                    Owned<T> h_out(6);
+                    Owned<T> dh_out(6);
+                    articulus::centroidal_map_matvec_jvp(h.model, pick_workspace(h, workspace),
+                        pick_jvp(h, workspace), q.data(), x.data(), dq.data(), dx.data(),
+                        h_out.data(), dh_out.data());
+                    return nb::make_tuple(make_vector(h_out, 6), make_vector(dh_out, 6));
+                },
+                "model"_a, "q"_a, "x"_a, "dq"_a, "dx"_a, nb::kw_only(), "workspace"_a = none,
+                "h=A_Gx and its tangent along (delta q,delta x): dot A_G(q,delta "
+                "q)x+A_Gdelta x.");
+            m.def(
+                "centroidal_momentum_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& h_bar, W* workspace) {
+                    Owned<T> q_bar_out(nv(h));
+                    Owned<T> v_bar_out(nv(h));
+                    Owned<T> h_out(6);
+                    articulus::centroidal_momentum_vjp(h.model, pick_workspace(h, workspace),
+                        pick_vjp(h, workspace), q.data(), v.data(), h_bar.data(), q_bar_out.data(),
+                        v_bar_out.data(), h_out.data());
+                    return nb::make_tuple(make_vector(q_bar_out, nv(h)),
+                        make_vector(v_bar_out, nv(h)), make_vector(h_out, 6));
+                },
+                "model"_a, "q"_a, "v"_a, "h_bar"_a, nb::kw_only(), "workspace"_a = none,
+                "h=A_Gv and the cotangents of bar h (6 values): bar q, and bar "
+                "v=A_G^{T}bar h.");
+            m.def(
+                "centroidal_map_matvec_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& x, const In1<T>& h_bar, W* workspace) {
+                    Owned<T> q_bar_out(nv(h));
+                    Owned<T> x_bar_out(nv(h));
+                    Owned<T> h_out(6);
+                    articulus::centroidal_map_matvec_vjp(h.model, pick_workspace(h, workspace),
+                        pick_vjp(h, workspace), q.data(), x.data(), h_bar.data(), q_bar_out.data(),
+                        x_bar_out.data(), h_out.data());
+                    return nb::make_tuple(make_vector(q_bar_out, nv(h)),
+                        make_vector(x_bar_out, nv(h)), make_vector(h_out, 6));
+                },
+                "model"_a, "q"_a, "x"_a, "h_bar"_a, nb::kw_only(), "workspace"_a = none,
+                "h=A_Gx and the cotangents of bar h: bar q, and bar x=A_G^{T}bar h.");
+            m.def(
+                "centroidal_map_transpose_matvec_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& dq, const In1<T>& f, const In1<T>& df,
+                    W* workspace) {
+                    Owned<T> y_out(nv(h));
+                    Owned<T> dy_out(nv(h));
+                    articulus::centroidal_map_transpose_matvec_jvp(h.model,
+                        pick_workspace(h, workspace), pick_jvp(h, workspace), q.data(), dq.data(),
+                        f.data(), df.data(), y_out.data(), dy_out.data());
+                    return nb::make_tuple(make_vector(y_out, nv(h)), make_vector(dy_out, nv(h)));
+                },
+                "model"_a, "q"_a, "dq"_a, "f"_a, "df"_a, nb::kw_only(), "workspace"_a = none,
+                "y=A_G^{T}f and its tangent along (delta q,delta f): dot A_G(q,delta "
+                "q)^{T}f+A_G^{T}delta f.");
+            m.def(
+                "centroidal_map_transpose_matvec_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& y_bar, const In1<T>& f, W* workspace) {
+                    Owned<T> y_out(nv(h));
+                    Owned<T> q_bar_out(nv(h));
+                    Owned<T> f_bar_out(6);
+                    articulus::centroidal_map_transpose_matvec_vjp(h.model,
+                        pick_workspace(h, workspace), pick_vjp(h, workspace), q.data(),
+                        y_bar.data(), f.data(), y_out.data(), q_bar_out.data(), f_bar_out.data());
+                    return nb::make_tuple(make_vector(y_out, nv(h)), make_vector(q_bar_out, nv(h)),
+                        make_vector(f_bar_out, 6));
+                },
+                "model"_a, "q"_a, "y_bar"_a, "f"_a, nb::kw_only(), "workspace"_a = none,
+                "y=A_G^{T}f and the cotangents of bar y: bar q, and bar f=A_Gbar y (6 "
+                "values).");
+            m.def(
+                "centroidal_momentum_time_variation",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a, W* workspace) {
+                    Owned<T> h_out(6);
+                    Owned<T> dh_out(6);
+                    articulus::centroidal_momentum_time_variation(h.model,
+                        pick_workspace(h, workspace), q.data(), v.data(), a.data(), h_out.data(),
+                        dh_out.data());
+                    return nb::make_tuple(make_vector(h_out, 6), make_vector(dh_out, 6));
+                },
+                "model"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "workspace"_a = none,
+                "The momentum h and its time variation dot h=A_Ga+dot A_Gv, 6 values "
+                "each, with no gravity.");
+            m.def(
+                "centroidal_momentum_time_variation_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a, const In1<T>& dq,
+                    const In1<T>& dv, const In1<T>& da, W* workspace) {
+                    Owned<T> dh_out(6);
+                    Owned<T> ddh_out(6);
+                    articulus::centroidal_momentum_time_variation_jvp(h.model,
+                        pick_workspace(h, workspace), pick_jvp(h, workspace), q.data(), v.data(),
+                        a.data(), dq.data(), dv.data(), da.data(), dh_out.data(), ddh_out.data());
+                    return nb::make_tuple(make_vector(dh_out, 6), make_vector(ddh_out, 6));
+                },
+                "model"_a, "q"_a, "v"_a, "a"_a, "dq"_a, "dv"_a, "da"_a, nb::kw_only(),
+                "workspace"_a = none,
+                "dot h and its tangent along (delta q,delta v,delta a), closed form "
+                "through RNEA's tangents.");
+            m.def(
+                "centroidal_momentum_time_variation_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a,
+                    const In1<T>& dh_bar, W* workspace) {
+                    Owned<T> q_bar_out(nv(h));
+                    Owned<T> v_bar_out(nv(h));
+                    Owned<T> a_bar_out(nv(h));
+                    Owned<T> dh_out(6);
+                    articulus::centroidal_momentum_time_variation_vjp(h.model,
+                        pick_workspace(h, workspace), pick_vjp(h, workspace), q.data(), v.data(),
+                        a.data(), dh_bar.data(), q_bar_out.data(), v_bar_out.data(),
+                        a_bar_out.data(), dh_out.data());
+                    return nb::make_tuple(make_vector(q_bar_out, nv(h)),
+                        make_vector(v_bar_out, nv(h)), make_vector(a_bar_out, nv(h)),
+                        make_vector(dh_out, 6));
+                },
+                "model"_a, "q"_a, "v"_a, "a"_a, "dh_bar"_a, nb::kw_only(), "workspace"_a = none,
+                "dot h and the cotangents of bar{dot h} (6 values) in (q,v,a).");
+            m.def(
+                "centroidal_map_time_variation_matvec",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x, W* workspace) {
+                    Owned<T> h_out(6);
+                    articulus::centroidal_map_time_variation_matvec(h.model,
+                        pick_workspace(h, workspace), pick_jvp(h, workspace), q.data(), v.data(),
+                        x.data(), h_out.data());
+                    return make_vector(h_out, 6);
+                },
+                "model"_a, "q"_a, "v"_a, "x"_a, nb::kw_only(), "workspace"_a = none,
+                "h=dot A_G(q,v)x without forming dot A_G: the tangent in q of the "
+                "momentum of x along v.");
+            m.def(
+                "centroidal_map_time_variation_transpose_matvec",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& f, W* workspace) {
+                    Owned<T> y_out(nv(h));
+                    articulus::centroidal_map_time_variation_transpose_matvec(h.model,
+                        pick_workspace(h, workspace), q.data(), v.data(), f.data(), y_out.data());
+                    return make_vector(y_out, nv(h));
+                },
+                "model"_a, "q"_a, "v"_a, "f"_a, nb::kw_only(), "workspace"_a = none,
+                "y=dot A_G(q,v)^{T}f without forming dot A_G.");
+            m.def(
+                "centroidal_map_time_variation_matvec_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x, const In1<T>& dq,
+                    const In1<T>& dv, const In1<T>& dx, W* workspace) {
+                    Owned<T> h_out(6);
+                    Owned<T> dh_out(6);
+                    articulus::centroidal_map_time_variation_matvec_jvp(h.model,
+                        pick_workspace(h, workspace), pick_jvp(h, workspace), q.data(), v.data(),
+                        x.data(), dq.data(), dv.data(), dx.data(), h_out.data(), dh_out.data());
+                    return nb::make_tuple(make_vector(h_out, 6), make_vector(dh_out, 6));
+                },
+                "model"_a, "q"_a, "v"_a, "x"_a, "dq"_a, "dv"_a, "dx"_a, nb::kw_only(),
+                "workspace"_a = none,
+                "h=dot A_G(q,v)x and its tangent along (delta q,delta v,delta x), "
+                "second order in q with no second-order tensor.");
+            m.def(
+                "centroidal_map_time_variation_matvec_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& x,
+                    const In1<T>& h_bar, W* workspace) {
+                    Owned<T> q_bar_out(nv(h));
+                    Owned<T> v_bar_out(nv(h));
+                    Owned<T> x_bar_out(nv(h));
+                    Owned<T> h_out(6);
+                    articulus::centroidal_map_time_variation_matvec_vjp(h.model,
+                        pick_workspace(h, workspace), pick_vjp(h, workspace), q.data(), v.data(),
+                        x.data(), h_bar.data(), q_bar_out.data(), v_bar_out.data(),
+                        x_bar_out.data(), h_out.data());
+                    return nb::make_tuple(make_vector(q_bar_out, nv(h)),
+                        make_vector(v_bar_out, nv(h)), make_vector(x_bar_out, nv(h)),
+                        make_vector(h_out, 6));
+                },
+                "model"_a, "q"_a, "v"_a, "x"_a, "h_bar"_a, nb::kw_only(), "workspace"_a = none,
+                "h=dot A_G(q,v)x and the cotangents of bar h (6 values) in (q,v,x); bar "
+                "x=dot A_G^{T}bar h.");
+            m.def(
+                "centroidal_map_time_variation_transpose_matvec_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
+                    const In1<T>& f, const In1<T>& df, W* workspace) {
+                    Owned<T> y_out(nv(h));
+                    Owned<T> dy_out(nv(h));
+                    articulus::centroidal_map_time_variation_transpose_matvec_jvp(h.model,
+                        pick_workspace(h, workspace), pick_jvp(h, workspace), q.data(), v.data(),
+                        dq.data(), dv.data(), f.data(), df.data(), y_out.data(), dy_out.data());
+                    return nb::make_tuple(make_vector(y_out, nv(h)), make_vector(dy_out, nv(h)));
+                },
+                "model"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, "f"_a, "df"_a, nb::kw_only(),
+                "workspace"_a = none,
+                "y=dot A_G(q,v)^{T}f and its tangent along (delta q,delta v,delta f).");
+            m.def(
+                "centroidal_map_time_variation_transpose_matvec_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& y_bar,
+                    const In1<T>& f, W* workspace) {
+                    Owned<T> y_out(nv(h));
+                    Owned<T> q_bar_out(nv(h));
+                    Owned<T> v_bar_out(nv(h));
+                    Owned<T> f_bar_out(6);
+                    articulus::centroidal_map_time_variation_transpose_matvec_vjp(h.model,
+                        pick_workspace(h, workspace), pick_vjp(h, workspace), q.data(), v.data(),
+                        y_bar.data(), f.data(), y_out.data(), q_bar_out.data(), v_bar_out.data(),
+                        f_bar_out.data());
+                    return nb::make_tuple(make_vector(y_out, nv(h)), make_vector(q_bar_out, nv(h)),
+                        make_vector(v_bar_out, nv(h)), make_vector(f_bar_out, 6));
+                },
+                "model"_a, "q"_a, "v"_a, "y_bar"_a, "f"_a, nb::kw_only(), "workspace"_a = none,
+                "y=dot A_G^{T}f and the cotangents of bar y: "
+                "centroidal_map_time_variation_matvec_vjp with f and bar y swapped, and "
+                "bar f=dot A_Gbar y (6 values).");
+            m.def(
+                "coriolis_matrix",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, W* workspace) {
+                    Owned<T> C(nv(h) * nv(h));
+                    articulus::coriolis_matrix(h.model, pick_workspace(h, workspace),
+                        pick_derivatives(h, workspace), q.data(), v.data(), C.data());
+                    return make_matrix(C, nv(h), nv(h), false);
+                },
+                "model"_a, "q"_a, "v"_a, nb::kw_only(), "workspace"_a = none,
+                "The (nv, nv) Coriolis matrix: dM/dt - 2C is skew-symmetric.");
+            m.def(
+                "centroidal_map",
+                [](Handle& h, const In1<T>& q, const std::optional<In1<T>>& v,
+                    W* workspace) -> nb::object {
+                    Owned<T> map(nv(h) * 6);
+                    if (!v) {
+                        articulus::centroidal_map(
+                            h.model, pick_workspace(h, workspace), q.data(), map.data());
+                        return make_matrix(map, 6, nv(h), true);
+                    }
+                    Owned<T> inertia(36), momentum(6);
+                    articulus::centroidal_map(h.model, pick_workspace(h, workspace), q.data(),
+                        v->data(), map.data(), inertia.data(), momentum.data());
+                    return nb::make_tuple(make_matrix(map, 6, nv(h), true),
+                        make_matrix(inertia, 6, 6, false), make_vector(momentum, 6));
+                },
+                "model"_a, "q"_a, "v"_a = none, nb::kw_only(), "workspace"_a = none,
+                "The (6, nv) centroidal map, angular rows first; with v, (map, the (6, 6) inertia "
+                "at the center of mass, momentum).");
+            m.def(
+                "centroidal_map_time_variation",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, W* workspace) {
+                    Owned<T> rate(nv(h) * 6);
+                    articulus::centroidal_map_time_variation(
+                        h.model, pick_workspace(h, workspace), q.data(), v.data(), rate.data());
+                    return make_matrix(rate, 6, nv(h), true);
+                },
+                "model"_a, "q"_a, "v"_a, nb::kw_only(), "workspace"_a = none,
+                "The (6, nv) time variation of the centroidal map: dh = A a + dA v.");
+            m.def(
+                "centroidal_dynamics_derivatives",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& a, W* workspace) {
+                    Owned<T> dh_dq(nv(h) * 6), dhdot_dq(nv(h) * 6), dhdot_dv(nv(h) * 6),
+                        dhdot_da(nv(h) * 6);
+                    articulus::centroidal_dynamics_derivatives(h.model,
+                        pick_workspace(h, workspace), q.data(), v.data(), a.data(), dh_dq.data(),
+                        dhdot_dq.data(), dhdot_dv.data(), dhdot_da.data());
+                    return nb::make_tuple(make_matrix(dh_dq, 6, nv(h), true),
+                        make_matrix(dhdot_dq, 6, nv(h), true),
+                        make_matrix(dhdot_dv, 6, nv(h), true),
+                        make_matrix(dhdot_da, 6, nv(h), true));
+                },
+                "model"_a, "q"_a, "v"_a, "a"_a, nb::kw_only(), "workspace"_a = none,
+                "(dh_dq, dhdot_dq, dhdot_dv, dhdot_da), each (6, nv), angular rows first.");
+            m.def(
+                "coriolis_matrix_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
+                    W* workspace) {
+                    Owned<T> C(nv(h) * nv(h)), dC(nv(h) * nv(h));
+                    articulus::coriolis_matrix_jvp(h.model, pick_workspace(h, workspace),
+                        pick_derivatives(h, workspace), q.data(), v.data(), dq.data(), dv.data(),
+                        C.data(), dC.data());
+                    return nb::make_tuple(
+                        make_matrix(C, nv(h), nv(h), false), make_matrix(dC, nv(h), nv(h), false));
+                },
+                "model"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "workspace"_a = none,
+                "(C, dC), each (nv, nv): the Coriolis matrix and its tangent along (dq, dv), in "
+                "one pass.");
+            m.def(
+                "coriolis_matrix_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In2<T>& C_bar, W* workspace) {
+                    require(C_bar.shape(0) == nv(h) && C_bar.shape(1) == nv(h),
+                        "C_bar must have shape (nv, nv)");
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    auto v_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::coriolis_matrix_vjp(h.model, pick_workspace(h, workspace),
+                        pick_derivatives(h, workspace), q.data(), v.data(), C_bar.data(),
+                        q_bar.data, v_bar.data);
+                    return nb::make_tuple(q_bar.object, v_bar.object);
+                },
+                "model"_a, "q"_a, "v"_a, "C_bar"_a, nb::kw_only(), "workspace"_a = none,
+                "(q_bar, v_bar), the gradients of sum(C_bar * C(q, v)), in one pass.");
+            m.def(
+                "centroidal_map_vjp",
+                [](Handle& h, const In1<T>& q, const In2<T>& map_bar, W* workspace) {
+                    require(map_bar.shape(0) == nv(h) && map_bar.shape(1) == 6,
+                        "map_bar must have shape (nv, 6)");
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::centroidal_map_vjp(h.model, pick_workspace(h, workspace),
+                        pick_derivatives(h, workspace), q.data(), map_bar.data(), q_bar.data);
+                    return q_bar.object;
+                },
+                "model"_a, "q"_a, "map_bar"_a, nb::kw_only(), "workspace"_a = none,
+                "The q gradient of the centroidal map, for a cotangent (nv, 6) on its columns, in "
+                "one pass.");
+            m.def(
+                "centroidal_map_time_variation_jvp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In1<T>& dq, const In1<T>& dv,
+                    W* workspace) {
+                    Owned<T> rate(nv(h) * 6), drate(nv(h) * 6);
+                    articulus::centroidal_map_time_variation_jvp(h.model,
+                        pick_workspace(h, workspace), pick_derivatives(h, workspace), q.data(),
+                        v.data(), dq.data(), dv.data(), rate.data(), drate.data());
+                    return nb::make_tuple(
+                        make_matrix(rate, 6, nv(h), true), make_matrix(drate, 6, nv(h), true));
+                },
+                "model"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(), "workspace"_a = none,
+                "(dA, its tangent along (dq, dv)), each (6, nv), in one pass.");
+            m.def(
+                "centroidal_map_time_variation_vjp",
+                [](Handle& h, const In1<T>& q, const In1<T>& v, const In2<T>& map_rate_bar,
+                    W* workspace) {
+                    require(map_rate_bar.shape(0) == nv(h) && map_rate_bar.shape(1) == 6,
+                        "map_rate_bar must have shape (nv, 6)");
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    auto v_bar = vector_output<T>(nb::none(), nv(h));
+                    articulus::centroidal_map_time_variation_vjp(h.model,
+                        pick_workspace(h, workspace), pick_derivatives(h, workspace), q.data(),
+                        v.data(), map_rate_bar.data(), q_bar.data, v_bar.data);
+                    return nb::make_tuple(q_bar.object, v_bar.object);
+                },
+                "model"_a, "q"_a, "v"_a, "map_rate_bar"_a, nb::kw_only(), "workspace"_a = none,
+                "(q_bar, v_bar) for a cotangent (nv, 6) on the columns of dA, in one pass.");
+            m.def(
                 "center_of_mass_jacobian_jvp",
                 [](Handle& h, const In1<T>& q, const In1<T>& dq, W* workspace) {
                     Owned<T> J(nv(h) * 3), dJ(nv(h) * 3);

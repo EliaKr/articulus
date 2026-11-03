@@ -64,6 +64,18 @@ Jf = arti.frame_jacobian(model, q, foot)                                        
 dJ = arti.frame_jacobian_time_derivative(model, q, v, foot)
 com, vcom, acom = arti.center_of_mass(model, q, v, a)            # world frame
 Jcom = arti.center_of_mass_jacobian(model, q)                    # (3, nv)
+h = arti.nonlinear_effects(model, q, v)                          # rnea(q, v, 0)
+C = arti.coriolis_matrix(model, q, v)                            # (nv, nv), dM/dt - 2C skew-symmetric
+hg = arti.centroidal_momentum(model, q, v)                       # 6 values, angular first
+hg, dhg = arti.centroidal_momentum_time_variation(model, q, v, a)  # no gravity
+Ag = arti.centroidal_map(model, q)                               # (6, nv), angular rows first
+Ag, Ig, hg = arti.centroidal_map(model, q, v)                    # with the (6, 6) inertia at the COM
+dAg = arti.centroidal_map_time_variation(model, q, v)            # dhg = Ag a + dAg v
+C, dC = arti.coriolis_matrix_jvp(model, q, v, dq, dv)           # its tangent along (dq, dv)
+q_bar, v_bar = arti.coriolis_matrix_vjp(model, q, v, C_bar)      # C_bar (nv, nv)
+q_bar = arti.centroidal_map_vjp(model, q, Ag_bar.T)              # cotangents on (6, nv) maps are (nv, 6)
+dAg, ddAg = arti.centroidal_map_time_variation_jvp(model, q, v, dq, dv)
+q_bar, v_bar = arti.centroidal_map_time_variation_vjp(model, q, v, dAg_bar.T)
 poses = arti.forward_kinematics(model, q)                        # (num_bodies, 4, 4)
 ```
 
@@ -184,7 +196,9 @@ motions `(num_bodies, 6, batch)`, center of mass `(3, batch)`. External forces a
 `(num_bodies, 6, batch)` layout described above.
 Available: `forward_kinematics`, `forward_velocities`, `forward_accelerations`, `body_jacobian`, `frame_jacobian`, the
 two `*_time_derivative`, `center_of_mass`, `center_of_mass_jacobian` (+ its derivative), the cached-state
-functions above, `rnea`, `aba`, `crba`, `inverse_mass_matrix`, `rnea_derivatives`, `aba_derivatives`, `integrate`,
+functions above, `nonlinear_effects`, `coriolis_matrix`, `centroidal_map`, `centroidal_map_time_variation`,
+`centroidal_dynamics_derivatives`, their matrix-free products as in the C++ API (`coriolis_matvec`,
+`centroidal_momentum`, `centroidal_map_transpose_matvec`, ... with their `_jvp` and `_vjp`; 6-vectors are `(6, batch)`), `rnea`, `aba`, `crba`, `inverse_mass_matrix`, `rnea_derivatives`, `aba_derivatives`, `integrate`,
 `interpolate`, `distance`, `random_configuration`, `is_configuration_valid` (`rnea`, `aba` and the derivatives accept
 `external_forces`). `BatchWorkspace32` is the float32 version.
 
@@ -216,7 +230,9 @@ The arrays follow the same conventions as `articulus.batch` (the batch is the la
 layout; matrices `(n, n, batch)`, Jacobians `(rows, cols, batch)`, poses `(num_bodies, 4, 4, batch)`, motions
 `(num_bodies, 6, batch)`). The functions are `forward_kinematics`, `forward_velocities`, `forward_accelerations`,
 `body_jacobian`, `frame_jacobian`, the two `*_time_derivative`, `center_of_mass`, `center_of_mass_jacobian` (+ its
-derivative), `rnea`, `aba`, `crba`, `inverse_mass_matrix`, `rnea_derivatives` and `aba_derivatives`. The Jacobian
+derivative), `rnea`, `aba`, `crba`, `inverse_mass_matrix`, `rnea_derivatives` and `aba_derivatives`. The nonlinear
+effects, Coriolis and centroidal functions are `*_cuda`, on tensors: they read what `upload_cuda`,
+`upload_tangents_cuda` and `upload_cotangents_cuda` hold (`x` in `a`, `dx` in `da`, `y_bar` in `tau_bar`). The Jacobian
 caches are `compute_jacobians` and `compute_jacobians_time_derivative`: they cache every joint column (and its rate)
 on the device, and later Jacobian calls on the same state reuse them; like the C++ API, a call reuses the poses and
 velocities the batch already holds and recomputes them from `q`, `v` after an upload.
@@ -476,6 +492,31 @@ and use a thread pool of their own. `threads=N` always uses a pool of `N` thread
 **Beware of clashes with a pool of our own.** After a parallel operation, such as summing a loss, PyTorch's threads keep
 spinning for a while and compete with the pool, which can slow both down considerably. Setting `OMP_WAIT_POLICY=passive`
 before Python starts removes most of this, but it can slow a network in the same loop.
+
+### Nonlinear effects, Coriolis and centroidal dynamics
+
+These are differentiable in reverse and forward mode through the closed forms, on CPU and CUDA tensors, for a plain
+tensor `q` or a `Configuration`, using each robot's own parameters with a `workspace` that has them:
+
+```python
+h = at.nonlinear_effects(model, q, v)                         # (batch, nv), rnea at a = 0
+C = at.coriolis_matrix(model, q, v)                           # (batch, nv, nv)
+y = at.coriolis_matvec(model, q, v, x)                        # (batch, nv), C x without forming C
+y = at.coriolis_transpose_matvec(model, q, v, x)              # C^T x
+hg = at.centroidal_momentum(model, q, v)                      # (batch, 6), angular first
+dhg = at.centroidal_momentum_time_variation(model, q, v, a)   # (batch, 6), no gravity
+Ag = at.centroidal_map(model, q)                              # (batch, 6, nv)
+hx = at.centroidal_map_matvec(model, q, x)                    # (batch, 6)
+y = at.centroidal_map_transpose_matvec(model, q, f)           # (batch, nv)
+dAg = at.centroidal_map_time_variation(model, q, v)           # (batch, 6, nv)
+hx = at.centroidal_map_time_variation_matvec(model, q, v, x)  # (batch, 6)
+y = at.centroidal_map_time_variation_transpose_matvec(model, q, v, f)  # (batch, nv)
+```
+
+The products cost one or two passes over the tree, derivatives included. The derivatives of the dense
+`coriolis_matrix`, `centroidal_map` and `centroidal_map_time_variation` cost one forward and one backward pass in either
+mode, more than a product's but not one per column, so a loss that only needs `C x` or `A_G x` is still cheaper through
+the product.
 
 ### Frames and the center of mass
 
