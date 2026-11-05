@@ -64,13 +64,12 @@ linear system, not a physical recursion):
   \text{regular joint:}\quad
   u &= r - S\transpose\rho,
   \qquad
-  \eta^\star = \eta - W\transpose D^{-1}u
-  \quad(W=S\transpose U_y\text{, with the cached }U_y\text{ from before the regular joint's elimination}),
+  \eta^\star = \eta - W\transpose D^{-1}u ,
   \label{eq:guide-mimic-jvp-joint}\\
   \rho &\mathrel{+}= U\,D^{-1}u,
   \label{eq:guide-mimic-jvp-bias}
 \end{align}
-then the usual Schur elimination of the variables whose LCA is $b$ (set $E$), reusing the cached
+with $W=S\transpose U_y$ and the cached $U_y$ from before the regular joint's elimination; then the usual Schur elimination of the variables whose LCA is $b$ (set $E$), reusing the cached
 leading factor of $D^\star_{EE}$,
 \begin{equation}
   z = \bigl(D^\star_{EE}\bigr)^{-1}\eta^\star_E,

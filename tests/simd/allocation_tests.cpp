@@ -4,6 +4,9 @@
 #include <articulus/algorithm/simd/centroidal_derivatives.hpp>
 #include <articulus/algorithm/simd/centroidal_jvp.hpp>
 #include <articulus/algorithm/simd/centroidal_vjp.hpp>
+#include <articulus/algorithm/simd/constrained_dynamics_derivatives.hpp>
+#include <articulus/algorithm/simd/constrained_dynamics_jvp.hpp>
+#include <articulus/algorithm/simd/constrained_dynamics_vjp.hpp>
 #include <articulus/algorithm/simd/contacts_jvp.hpp>
 #include <articulus/algorithm/simd/contacts_vjp.hpp>
 #include <articulus/algorithm/simd/coriolis_jvp.hpp>
@@ -450,6 +453,20 @@ namespace articulus_test::simd_allocations
         const T* none = nullptr;
         const T* const qd = q.data();
         const T* const xd = x.data();
+        // The constrained dynamics, with Baumgarte's terms against references at the origin.
+        articulus::ConstraintSettings<T> settings { };
+        settings.max_iterations = 4;
+        settings.Kp = T(2);
+        settings.Kd = T(1);
+        std::vector<T> references(static_cast<std::size_t>(set.size()) * 7 * robots, T(0));
+        for (std::size_t i = 0; i < static_cast<std::size_t>(set.size()) * robots; ++i) {
+            references[i] = T(1);
+        }
+        articulus::ConstraintSettings<T> direct = settings;
+        direct.solver = articulus::ConstraintSolver::Direct;
+        std::vector<T> lambda_out(dimension * robots), c0(dimension * nv * robots),
+            c1(dimension * nv * robots), c2(dimension * nv * robots),
+            G(dimension * dimension * robots);
 
         allocation::Report report;
         // The first call of each sizes the lazily built JVP, VJP and derivative scratch.
@@ -515,6 +532,58 @@ namespace articulus_test::simd_allocations
             check("robot_major contact_acceleration_vjp", [&] {
                 major::contact_acceleration_vjp(model, ws, set, qd, xd, xd, lambda.data(), r.data(),
                     o0.data(), o1.data(), o2.data());
+            });
+            check("constrained_aba", [&] {
+                simd::constrained_aba(model, ws, set, qd, xd, xd, settings, o0.data(),
+                    lambda_out.data(), references.data());
+            });
+            check("constrained_aba_jvp", [&] {
+                simd::constrained_aba_jvp(model, ws, set, qd, xd, xd, xd, xd, xd, settings,
+                    o0.data(), lambda_out.data(), o1.data(), r.data(), references.data());
+            });
+            check("constrained_aba_vjp", [&] {
+                simd::constrained_aba_vjp(model, ws, set, qd, xd, xd, xd, lambda.data(), settings,
+                    o0.data(), lambda_out.data(), o1.data(), o2.data(), o3.data(),
+                    references.data());
+            });
+            check("constrained_aba_derivatives", [&] {
+                simd::constrained_aba_derivatives(model, ws, set, qd, xd, xd, settings, o0.data(),
+                    lambda_out.data(), m0.data(), m1.data(), m2.data(), c0.data(), c1.data(),
+                    c2.data(), references.data());
+            });
+            check("impulse_dynamics", [&] {
+                simd::impulse_dynamics(
+                    model, ws, set, qd, xd, T(0.2), settings, o0.data(), lambda_out.data());
+            });
+            check("impulse_dynamics_vjp", [&] {
+                simd::impulse_dynamics_vjp(model, ws, set, qd, xd, T(0.2), xd, lambda.data(),
+                    settings, o0.data(), lambda_out.data(), o1.data(), o2.data());
+            });
+            check("impulse_dynamics_derivatives", [&] {
+                simd::impulse_dynamics_derivatives(model, ws, set, qd, xd, T(0.2), settings,
+                    o0.data(), lambda_out.data(), m0.data(), m1.data(), c0.data(), c1.data());
+            });
+            check("delassus", [&] { simd::delassus(model, ws, set, qd, G.data()); });
+            check("robot_major constrained_aba_jvp", [&] {
+                major::constrained_aba_jvp(model, ws, set, qd, xd, xd, xd, xd, xd, settings,
+                    o0.data(), lambda_out.data(), o1.data(), r.data(), references.data());
+            });
+            check("constrained_aba direct", [&] {
+                simd::constrained_aba(model, ws, set, qd, xd, xd, direct, o0.data(),
+                    lambda_out.data(), references.data());
+            });
+            check("constrained_aba_vjp direct", [&] {
+                simd::constrained_aba_vjp(model, ws, set, qd, xd, xd, xd, lambda.data(), direct,
+                    o0.data(), lambda_out.data(), o1.data(), o2.data(), o3.data(),
+                    references.data());
+            });
+            check("robot_major constrained_aba_jvp direct", [&] {
+                major::constrained_aba_jvp(model, ws, set, qd, xd, xd, xd, xd, xd, direct,
+                    o0.data(), lambda_out.data(), o1.data(), r.data(), references.data());
+            });
+            check("robot_major impulse_dynamics_jvp", [&] {
+                major::impulse_dynamics_jvp(model, ws, set, qd, xd, T(0.2), xd, xd, settings,
+                    o0.data(), lambda_out.data(), o1.data(), r.data());
             });
         }
         report.require_none(

@@ -1,12 +1,17 @@
 // contacts: the dynamics with contact forces, and the contact functions, at point contacts in world
 // axes on up to four leaf bodies (support/models.hpp add_benchmark_contacts).
 //
-//   RNEA-contacts, -jvp, -vjp, -deriv     rnea with contacts and its derivatives (lambda included)
-//   ABA-contacts, -jvp, -vjp               aba with contacts and its derivatives
-//   Jc                                     the stacked contact Jacobian
-//   JcT, JcT-jvp, JcT-vjp                  Jc^T lambda without Jc, and its derivatives in (q,
-//   lambda) Contact-acc, -jvp, -vjp                the contact residual and its derivatives in (q,
-//   v, a)
+//   RNEA-contacts, -jvp, -vjp, -deriv    rnea with contacts and its derivatives (lambda included)
+//   ABA-contacts, -jvp, -vjp             aba with contacts and its derivatives
+//   Jc                                   the stacked contact Jacobian
+//   JcT, JcT-jvp, JcT-vjp                Jc^T lambda without Jc, and its derivatives
+//   Contact-acc, -jvp, -vjp              the contact residual and its derivatives in (q, v, a)
+//   Constrained-ABA, -direct             constrained_aba, recursive and direct solvers
+//   Constrained-ABA-warm                 the recursive solver warm-started from its own forces
+//   Constrained-ABA-jvp, -vjp, -deriv    its derivatives (recursive solver)
+//   Constrained-deriv-direct             the dense derivatives with the direct solver's primal
+//   Impulse, Delassus                    impulse_dynamics and the Delassus matrix
+//   Impulse-deriv-direct                 impulse_dynamics_derivatives, direct solver
 //
 // There are no Pinocchio rows: Pinocchio takes contact forces as joint wrenches, which the caller
 // computes.
@@ -19,6 +24,9 @@
 
 #include <articulus/algorithm/aba_jvp.hpp>
 #include <articulus/algorithm/aba_vjp.hpp>
+#include <articulus/algorithm/constrained_dynamics_derivatives.hpp>
+#include <articulus/algorithm/constrained_dynamics_jvp.hpp>
+#include <articulus/algorithm/constrained_dynamics_vjp.hpp>
 #include <articulus/algorithm/contacts_jvp.hpp>
 #include <articulus/algorithm/contacts_vjp.hpp>
 #include <articulus/algorithm/rnea_derivatives.hpp>
@@ -26,6 +34,9 @@
 #include <articulus/algorithm/rnea_vjp.hpp>
 #include <articulus/algorithm/simd/aba_jvp.hpp>
 #include <articulus/algorithm/simd/aba_vjp.hpp>
+#include <articulus/algorithm/simd/constrained_dynamics_derivatives.hpp>
+#include <articulus/algorithm/simd/constrained_dynamics_jvp.hpp>
+#include <articulus/algorithm/simd/constrained_dynamics_vjp.hpp>
 #include <articulus/algorithm/simd/contacts_jvp.hpp>
 #include <articulus/algorithm/simd/contacts_vjp.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
@@ -47,6 +58,20 @@ namespace articulus::benchmarks
             std::vector<T> values(count);
             for (std::size_t i = 0; i < count; ++i) {
                 values[i] = T(0.1) + T(0.07) * T(i % 11);
+            }
+            return values;
+        }
+
+        // fill's values of `entries` for every robot, coordinate-major: robot 0 gets what the
+        // CPU rows use, so the rows of every backend compute the same quantity.
+        template <class T> std::vector<T> fill(std::size_t entries, std::size_t robots)
+        {
+            const std::vector<T> one = fill<T>(entries);
+            std::vector<T> values(entries * robots);
+            for (std::size_t i = 0; i < entries; ++i) {
+                for (std::size_t robot = 0; robot < robots; ++robot) {
+                    values[i * robots + robot] = one[i];
+                }
             }
             return values;
         }
@@ -83,6 +108,7 @@ namespace articulus::benchmarks
             const T* q = in.q.data();
             const T* v = in.v.data();
             const T* a = in.a.data();
+            const T* tau = in.tau.data();
 
             row(
                 "RNEA-contacts",
@@ -109,19 +135,19 @@ namespace articulus::benchmarks
                 },
                 Dq);
             row(
-                "ABA-contacts", [&] { articulus::aba(model, ws, q, v, a, none, forces, y.data()); },
-                y);
+                "ABA-contacts",
+                [&] { articulus::aba(model, ws, q, v, tau, none, forces, y.data()); }, y);
             row(
                 "ABA-contacts-jvp",
                 [&] {
-                    articulus::aba_jvp(model, ws, jvp, q, v, a, dq.data(), dq.data(), dq.data(),
+                    articulus::aba_jvp(model, ws, jvp, q, v, tau, dq.data(), dq.data(), dq.data(),
                         none, none, tangents, y.data(), dy.data());
                 },
                 dy);
             row(
                 "ABA-contacts-vjp",
                 [&] {
-                    articulus::aba_vjp(model, ws, vjp, q, v, a, bar.data(), none, cotangents,
+                    articulus::aba_vjp(model, ws, vjp, q, v, tau, bar.data(), none, cotangents,
                         y.data(), a_bar.data(), q_bar.data(), v_bar.data());
                 },
                 q_bar);
@@ -163,6 +189,87 @@ namespace articulus::benchmarks
                         r.data(), q_bar.data(), v_bar.data(), a_bar.data());
                 },
                 q_bar);
+
+            const ConstraintSettings<T> recursive { };
+            ConstraintSettings<T> direct { };
+            direct.solver = ConstraintSolver::Direct;
+            std::vector<T> lambda_out(dim), dlambda_out(dim), tau_bar(nv), Ldq(dim * nv),
+                Ldv(dim * nv), Ldtau(dim * nv), Dtau(nv * nv), G(dim * dim);
+            row(
+                "Constrained-ABA",
+                [&] {
+                    articulus::constrained_aba(
+                        model, ws, set, q, v, tau, recursive, y.data(), lambda_out.data());
+                },
+                lambda_out);
+            row(
+                "Constrained-ABA-direct",
+                [&] {
+                    articulus::constrained_aba(
+                        model, ws, set, q, v, tau, direct, y.data(), lambda_out.data());
+                },
+                lambda_out);
+            // A simulation loop's steady state: each call starts from the forces the last left.
+            ConstraintSettings<T> warm { };
+            warm.warm_start = true;
+            std::vector<T> lambda_warm(dim);
+            articulus::constrained_aba(
+                model, ws, set, q, v, tau, recursive, y.data(), lambda_warm.data());
+            row(
+                "Constrained-ABA-warm",
+                [&] {
+                    articulus::constrained_aba(
+                        model, ws, set, q, v, tau, warm, y.data(), lambda_warm.data());
+                },
+                lambda_warm);
+            row(
+                "Constrained-ABA-jvp",
+                [&] {
+                    articulus::constrained_aba_jvp(model, ws, jvp, set, q, v, tau, dq.data(),
+                        dq.data(), dq.data(), recursive, y.data(), lambda_out.data(), dy.data(),
+                        dlambda_out.data());
+                },
+                dy);
+            row(
+                "Constrained-ABA-vjp",
+                [&] {
+                    articulus::constrained_aba_vjp(model, ws, vjp, set, q, v, tau, bar.data(),
+                        r_bar.data(), recursive, y.data(), lambda_out.data(), q_bar.data(),
+                        v_bar.data(), tau_bar.data());
+                },
+                q_bar);
+            row(
+                "Constrained-ABA-deriv",
+                [&] {
+                    articulus::constrained_aba_derivatives(model, ws, derivatives, jvp, set, q, v,
+                        tau, recursive, y.data(), lambda_out.data(), Dq.data(), Dv.data(),
+                        Dtau.data(), Ldq.data(), Ldv.data(), Ldtau.data());
+                },
+                Dq);
+            row(
+                "Constrained-deriv-direct",
+                [&] {
+                    articulus::constrained_aba_derivatives(model, ws, derivatives, jvp, set, q, v,
+                        tau, direct, y.data(), lambda_out.data(), Dq.data(), Dv.data(), Dtau.data(),
+                        Ldq.data(), Ldv.data(), Ldtau.data());
+                },
+                Dq);
+            row(
+                "Impulse",
+                [&] {
+                    articulus::impulse_dynamics(
+                        model, ws, set, q, v, T(0), recursive, y.data(), lambda_out.data());
+                },
+                lambda_out);
+            row("Delassus", [&] { articulus::delassus(model, ws, set, q, G.data()); }, G);
+            row(
+                "Impulse-deriv-direct",
+                [&] {
+                    articulus::impulse_dynamics_derivatives(model, ws, derivatives, jvp, set, q, v,
+                        T(0), direct, y.data(), lambda_out.data(), Dq.data(), Dv.data(), Ldq.data(),
+                        Ldv.data());
+                },
+                Dv);
         }
 
         template <class T>
@@ -179,9 +286,9 @@ namespace articulus::benchmarks
             apply_parameter_mode(options, model, robots, ws);
             simd::Batch<T, Width> batch(model, robots, options.threads);
             apply_parameter_mode(options, model, robots, batch.workspace());
-            const std::vector<T> dq = fill<T>(nv * count), bar = fill<T>(nv * count),
-                                 lambda = fill<T>(dim * count), dlambda = fill<T>(dim * count),
-                                 r_bar = fill<T>(dim * count);
+            const std::vector<T> dq = fill<T>(nv, count), bar = fill<T>(nv, count),
+                                 lambda = fill<T>(dim, count), dlambda = fill<T>(dim, count),
+                                 r_bar = fill<T>(dim, count);
             std::vector<T> y(nv * count), dy(y), q_bar(y), v_bar(y), a_bar(y),
                 lambda_bar(dim * count), r(dim * count), dr(r), Jc(dim * nv * count),
                 Dq(nv * nv * count), Dv(Dq);
@@ -192,6 +299,7 @@ namespace articulus::benchmarks
             const T* q = state.q.data();
             const T* v = state.v.data();
             const T* a = state.a.data();
+            const T* tau = state.tau.data();
             const auto row = [&](const char* algorithm, auto&& compute, const std::vector<T>& out,
                                  std::size_t entries) {
                 host_rows(
@@ -227,19 +335,19 @@ namespace articulus::benchmarks
                 },
                 Dq, nv * nv);
             row(
-                "ABA-contacts", [&] { simd::aba(model, ws, q, v, a, none, forces, y.data()); }, y,
+                "ABA-contacts", [&] { simd::aba(model, ws, q, v, tau, none, forces, y.data()); }, y,
                 nv);
             row(
                 "ABA-contacts-jvp",
                 [&] {
-                    simd::aba_jvp(model, ws, q, v, a, dq.data(), dq.data(), dq.data(), none, none,
+                    simd::aba_jvp(model, ws, q, v, tau, dq.data(), dq.data(), dq.data(), none, none,
                         tangents, y.data(), dy.data());
                 },
                 dy, nv);
             row(
                 "ABA-contacts-vjp",
                 [&] {
-                    simd::aba_vjp(model, ws, q, v, a, bar.data(), none, cotangents, y.data(),
+                    simd::aba_vjp(model, ws, q, v, tau, bar.data(), none, cotangents, y.data(),
                         a_bar.data(), q_bar.data(), v_bar.data());
                 },
                 q_bar, nv);
@@ -279,6 +387,86 @@ namespace articulus::benchmarks
                         q_bar.data(), v_bar.data(), a_bar.data());
                 },
                 q_bar, nv);
+
+            const ConstraintSettings<T> recursive { };
+            ConstraintSettings<T> direct { };
+            direct.solver = ConstraintSolver::Direct;
+            std::vector<T> lambda_out(dim * count), dlambda_out(lambda_out), tau_bar(y),
+                Ldq(dim * nv * count), Ldv(Ldq), Ldtau(Ldq), Dtau(Dq), G(dim * dim * count);
+            row(
+                "Constrained-ABA",
+                [&] {
+                    simd::constrained_aba(
+                        model, ws, set, q, v, tau, recursive, y.data(), lambda_out.data());
+                },
+                lambda_out, dim);
+            row(
+                "Constrained-ABA-direct",
+                [&] {
+                    simd::constrained_aba(
+                        model, ws, set, q, v, tau, direct, y.data(), lambda_out.data());
+                },
+                lambda_out, dim);
+            // A simulation loop's steady state: each call starts from the forces the last left.
+            ConstraintSettings<T> warm { };
+            warm.warm_start = true;
+            std::vector<T> lambda_warm(dim * count);
+            simd::constrained_aba(
+                model, ws, set, q, v, tau, recursive, y.data(), lambda_warm.data());
+            row(
+                "Constrained-ABA-warm",
+                [&] {
+                    simd::constrained_aba(
+                        model, ws, set, q, v, tau, warm, y.data(), lambda_warm.data());
+                },
+                lambda_warm, dim);
+            row(
+                "Constrained-ABA-jvp",
+                [&] {
+                    simd::constrained_aba_jvp(model, ws, set, q, v, tau, dq.data(), dq.data(),
+                        dq.data(), recursive, y.data(), lambda_out.data(), dy.data(),
+                        dlambda_out.data());
+                },
+                dy, nv);
+            row(
+                "Constrained-ABA-vjp",
+                [&] {
+                    simd::constrained_aba_vjp(model, ws, set, q, v, tau, bar.data(), r_bar.data(),
+                        recursive, y.data(), lambda_out.data(), q_bar.data(), v_bar.data(),
+                        tau_bar.data());
+                },
+                q_bar, nv);
+            row(
+                "Constrained-ABA-deriv",
+                [&] {
+                    simd::constrained_aba_derivatives(model, ws, set, q, v, tau, recursive,
+                        y.data(), lambda_out.data(), Dq.data(), Dv.data(), Dtau.data(), Ldq.data(),
+                        Ldv.data(), Ldtau.data());
+                },
+                Dq, nv * nv);
+            row(
+                "Constrained-deriv-direct",
+                [&] {
+                    simd::constrained_aba_derivatives(model, ws, set, q, v, tau, direct, y.data(),
+                        lambda_out.data(), Dq.data(), Dv.data(), Dtau.data(), Ldq.data(),
+                        Ldv.data(), Ldtau.data());
+                },
+                Dq, nv * nv);
+            row(
+                "Impulse",
+                [&] {
+                    simd::impulse_dynamics(
+                        model, ws, set, q, v, T(0), recursive, y.data(), lambda_out.data());
+                },
+                lambda_out, dim);
+            row("Delassus", [&] { simd::delassus(model, ws, set, q, G.data()); }, G, dim * dim);
+            row(
+                "Impulse-deriv-direct",
+                [&] {
+                    simd::impulse_dynamics_derivatives(model, ws, set, q, v, T(0), direct, y.data(),
+                        lambda_out.data(), Dq.data(), Dv.data(), Ldq.data(), Ldv.data());
+                },
+                Dv, nv * nv);
         }
 
         template <class T>

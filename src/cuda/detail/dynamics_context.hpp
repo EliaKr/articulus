@@ -65,6 +65,13 @@ namespace articulus::cuda::detail
         const T* contact_forces { nullptr };
         const T* contact_force_tangents { nullptr };
         T* contact_force_cotangents { nullptr };
+        // The constrained dynamics (core/constrained_aba.hpp), set by attach_constraints: the
+        // solve's step and base, batch-layout like dtau_output; the mu of the current factors;
+        // the references, (contact * 7 + entry) * batch_size + environment.
+        T* constraint_step_data { nullptr };
+        T* constraint_base_data { nullptr };
+        T constraint_mu { };
+        const T* constraint_references { nullptr };
 
         __device__ int body_count() const { return model.njoints; }
         __device__ int frame_count() const { return model.nframes; }
@@ -521,6 +528,100 @@ namespace articulus::cuda::detail
         __device__ SpatialMotion<T>& contact_motion(int body)
         {
             return element(workspace.contact_motion, body);
+        }
+
+        __device__ SpatialForce<T>& constraint_force(int contact)
+        {
+            return element(workspace.constraint_force, contact);
+        }
+
+        __device__ SpatialForce<T>& constraint_base_force(int contact)
+        {
+            return element(workspace.constraint_base_force, contact);
+        }
+
+        __device__ SpatialMotion<T>& constraint_offset(int contact)
+        {
+            return element(workspace.constraint_offset, contact);
+        }
+
+        __device__ T constraint_reference(int contact, int entry) const
+        {
+            return constraint_references[static_cast<std::size_t>(contact * 7 + entry)
+                    * workspace.batch_size
+                + environment];
+        }
+
+        __device__ T& coordinate(T* array, int index) const
+        {
+            return array[static_cast<std::size_t>(index) * workspace.batch_size + environment];
+        }
+
+        // The mass solve's residual is the step buffer, b (null is zero), and so is its result.
+        __device__ void constraint_step_begin(const T* b)
+        {
+            for (int i = 0; i < model.nv; ++i) {
+                coordinate(constraint_step_data, i)
+                    = b != nullptr ? coordinate(const_cast<T*>(b), i) : T(0);
+            }
+            dtau_output = constraint_step_data;
+            ddq_output = constraint_step_data;
+        }
+
+        __device__ void constraint_step_store(T* x) const
+        {
+            for (int i = 0; i < model.nv; ++i) {
+                coordinate(x, i) = coordinate(constraint_step_data, i);
+            }
+        }
+
+        __device__ void constraint_step_from(T* x, const T* base) const
+        {
+            for (int i = 0; i < model.nv; ++i) {
+                coordinate(x, i)
+                    = coordinate(const_cast<T*>(base), i) + coordinate(constraint_step_data, i);
+            }
+        }
+
+        __device__ void constraint_copy(T* target, const T* source) const
+        {
+            for (int i = 0; i < model.nv; ++i) {
+                coordinate(target, i) = coordinate(const_cast<T*>(source), i);
+            }
+        }
+
+        // rhs = x - rhs (null x is zero).
+        __device__ void constraint_subtract_from(T* rhs, const T* x) const
+        {
+            for (int i = 0; i < model.nv; ++i) {
+                coordinate(rhs, i)
+                    = (x != nullptr ? coordinate(const_cast<T*>(x), i) : T(0)) - coordinate(rhs, i);
+            }
+        }
+
+        __device__ bool constraint_converged(T norm, T tolerance) const
+        {
+            return norm <= tolerance;
+        }
+
+        __device__ bool constraint_stalled(T norm, T previous, T stall, T tolerance) const
+        {
+            return norm > tolerance && norm > stall * previous;
+        }
+
+        // Contact `contact`'s frame transform from the world, 12 values (E row by row, then r),
+        // `frames[(contact * 12 + entry) * batch_size + environment]`.
+        __device__ void store_constraint_frame(
+            T* frames, int contact, const SpatialTransform<T>& W) const
+        {
+            const std::size_t base = static_cast<std::size_t>(contact * 12);
+            const std::size_t B = static_cast<std::size_t>(workspace.batch_size);
+            for (int k = 0; k < 9; ++k) {
+                frames[(base + k) * B + environment] = W.E.v[k];
+            }
+            for (int k = 0; k < 3; ++k) {
+                frames[(base + 9 + k) * B + environment] = W.r[k];
+            }
         }
 
         __device__ T contact_value(const T* array, int entry) const
@@ -1065,6 +1166,12 @@ namespace articulus::cuda::detail
             v_bar_output[index] = -v_bar_output[index];
         }
 
+        __device__ void negate_a_bar(int body, int column)
+        {
+            const int index = (model.v_index[body] + column) * workspace.batch_size + environment;
+            a_bar_output[index] = -a_bar_output[index];
+        }
+
         // Seeds a mimic body's own force_cotangent from its source's tau_bar (the
         // reverse of accumulate_mimic_torque's tau_output[source] += multiplier *
         // S_m . f_m): run once, before the main reverse pass, so the mimic body's own
@@ -1076,6 +1183,16 @@ namespace articulus::cuda::detail
                 * (model.mimic_multiplier[body] * tau_bar(model.mimic_source[body], 0));
         }
     };
+
+    // Points a kernel's context at the constrained dynamics' scratch.
+    template <class Context>
+    __device__ void attach_constraints(
+        Context& context, const typename Context::scalar_type* references)
+    {
+        context.constraint_step_data = context.workspace.constraint_step;
+        context.constraint_base_data = context.workspace.constraint_base;
+        context.constraint_references = references;
+    }
 
     // Points a kernel's context at the batch's contacts, when it has a set.
     template <class Context> __device__ void attach_contacts(Context& context)

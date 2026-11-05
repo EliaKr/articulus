@@ -50,6 +50,70 @@ namespace articulus
 
     // clang-format off
     /**
+     * @brief How the constrained dynamics are solved.
+     *
+     * `Recursive` iterates on the forces with ABA on the penalized inertias (@f$O(N_b)@f$ per refinement).
+     * `Direct` solves the Delassus system: CRBA's @f$M=L^{\mathsf T}DL@f$ factored on the tree's sparsity,
+     * @f$G=J_cM^{-1}J_c^{\mathsf T}@f$ from that factor, and its Cholesky factorization, exact whenever @f$G@f$ is not
+     * singular. For redundant contacts (a singular @f$G@f$) it refines proximally with `mu`, or with `mu` 0 takes the
+     * least-norm solution of @f$G@f$'s eigendecomposition.
+     */
+    // clang-format on
+    enum class ConstraintSolver : std::uint8_t
+    {
+        Recursive,
+        Direct,
+    };
+
+    // clang-format off
+    /**
+     * @brief Settings of the constrained dynamics (`constrained_aba`, `impulse_dynamics`).
+     *
+     * The contacts are solved by a proximal (augmented-Lagrangian) iteration whose inner solve is ABA with each
+     * contact's constrained directions given a stiffness @f$1/\mu@f$. Each refinement shrinks the error along an
+     * eigenvector of the Delassus matrix with eigenvalue @f$\sigma@f$ by @f$\mu/(\mu+\sigma)@f$: smaller `mu`
+     * converges in fewer refinements but conditions the inner solve worse, and the solution carries a roundoff of about
+     * @f$\epsilon/\mu@f$ relative to its size. `mu` starts at `mu` and decreases when the refinements stall. The
+     * iteration stops once the norm of the contact accelerations' residual is below `tolerance`, or after
+     * `max_iterations` refinements; the forces' error is then about `tolerance` over the Delassus matrix's smallest
+     * eigenvalue. The `Direct` solver uses `mu` only for a singular Delassus matrix.
+     *
+     * `Kp` and `Kd` are Baumgarte gains: the contacts satisfy @f$J_ca+\dot J_cv+K_d J_cv+K_p e=0@f$, with
+     * @f$e@f$ the placement error of each contact frame against its reference (only when references are given).
+     *
+     * With `warm_start` the `Recursive` solver starts from the forces already in its output (`lambda` of
+     * `constrained_aba`, `impulse` of `impulse_dynamics`), in the contacts' coordinates, instead of zero: passing
+     * back the previous step's forces in a simulation loop typically leaves nothing to refine. With redundant
+     * contacts the forces then converge to the solution nearest that guess (in the contacts' frames) rather than to
+     * the one of least norm. The `Direct` solver ignores it.
+     */
+    // clang-format on
+    template <class T> struct ConstraintSettings
+    {
+        ConstraintSolver solver { ConstraintSolver::Recursive };
+        T mu { sizeof(T) < 8 ? T(1e-3) : T(1e-4) };
+        int max_iterations { 50 };
+        T tolerance { sizeof(T) < 8 ? T(1e-5) : T(1e-10) };
+        // Adaptive mu: when a refinement does not shrink the residual's norm by `mu_stall`, mu is
+        // multiplied by `mu_decrease`, down to `mu_min` (mu_min = mu keeps it fixed).
+        T mu_min { sizeof(T) < 8 ? T(1e-5) : T(1e-9) };
+        T mu_decrease { T(0.1) };
+        T mu_stall { T(0.5) };
+        T Kp { };
+        T Kd { };
+        // Start from the forces in the output array instead of zero (Recursive only).
+        bool warm_start { false };
+    };
+
+    /** @brief What the iteration of the constrained dynamics did: refinements taken and the final
+     * residual. */
+    template <class T> struct ConstraintResult
+    {
+        int iterations { };
+        T residual { };
+    };
+
+    /**
      * @brief Plain arrays of a contact set, for the algorithm cores (host or device memory).
      */
     // clang-format on

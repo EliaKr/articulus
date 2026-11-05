@@ -1,0 +1,741 @@
+#pragma once
+
+#include <articulus/algorithm/detail/tree_factor.hpp>
+#include <articulus/config.hpp>
+#include <articulus/math/constants.hpp>
+#include <articulus/math/detail/functions.hpp>
+#include <articulus/model/contacts.hpp>
+#include <articulus/model/model.hpp>
+#include <articulus/spatial/transform.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+
+// The constrained system K (x, y) = (b1, b2), K = [M -J^T; J 0], solved in closed form for many
+// right-hand sides at once, in the contacts' frames (J = J_f, the frames' Jacobian, so that least
+// norm is that of the frame forces, as in the iteration of the constrained dynamics).
+//
+// M comes from CRBA, factored in place as L^T D L on the tree's sparsity (tree_factor.hpp), and
+// the Delassus matrix is G = U D^-1 U^T with U = J L^-1, which follows each contact's path to the
+// root. Then
+//
+//   x0 = M^-1 B1      Y = G^-1 (B2 - J x0)      X = x0 + M^-1 J^T Y
+//
+// each M^-1 one sparse solve. G is factored exactly when it is clearly positive definite; otherwise
+// (redundant contacts) with the proximal term mu I, and the solve refined,
+// (G + mu I) Y_k+1 = R + mu Y_k, which converges to the least-norm Y as the iteration of the
+// constrained dynamics does; with mu = 0 by its eigendecomposition, Y = G^+ R. project() takes
+// values onto the range of G.
+//
+// The contacts' coordinates differ from their frames by T_c, block-diagonal per contact: a rotation
+// for points and for Local or LocalWorldAligned wrenches, the world transform for a World wrench.
+// constraint_frame_map applies T, T^-1 or T^-T to contact-sized columns, from each frame's world
+// transform (12 values per contact: its rotation E row by row, then r).
+namespace articulus::detail
+{
+
+    // Which map of the contacts' coordinates constraint_frame_map applies.
+    enum class ConstraintMap
+    {
+        // T^-1: a residual in the coordinates into the frames.
+        motion_from_coordinates,
+        // T: a frame residual into the coordinates.
+        motion_to_coordinates,
+        // T^-T: frame forces into the coordinates.
+        force_to_coordinates,
+    };
+
+    template <class T>
+    ARTICULUS_HD SpatialTransform<T> load_constraint_frame(const T* transforms, int contact)
+    {
+        const T* values = transforms + 12 * contact;
+        SpatialTransform<T> W { };
+        for (int k = 0; k < 9; ++k) {
+            W.E.v[k] = values[k];
+        }
+        W.r = Vec3<T> { values[9], values[10], values[11] };
+        return W;
+    }
+
+    template <class T>
+    ARTICULUS_HD void store_constraint_frame(
+        T* transforms, int contact, const SpatialTransform<T>& W)
+    {
+        T* values = transforms + 12 * contact;
+        for (int k = 0; k < 9; ++k) {
+            values[k] = W.E.v[k];
+        }
+        values[9] = W.r[0];
+        values[10] = W.r[1];
+        values[11] = W.r[2];
+    }
+
+    // One contact's values (entry i at block[i * stride]) through T, T^-1 or T^-T, from its
+    // frame's transform W; not for Local contacts, whose maps are the identity.
+    template <class T>
+    ARTICULUS_HD void constraint_block_map(const SpatialTransform<T>& W, bool point,
+        ReferenceFrame coordinates, ConstraintMap map, T* block, int stride)
+    {
+        const auto at = [&](int entry) -> T& { return block[entry * stride]; };
+        SpatialMotion<T> value { };
+        if (point) {
+            value.linear = Vec3<T> { at(0), at(1), at(2) };
+        } else {
+            value.angular = Vec3<T> { at(0), at(1), at(2) };
+            value.linear = Vec3<T> { at(3), at(4), at(5) };
+        }
+        if (coordinates == ReferenceFrame::LocalWorldAligned || point) {
+            // A rotation: a point's World coordinates are its world axes, as LWA's.
+            const Mat3<T> R = map == ConstraintMap::motion_from_coordinates ? W.E : W.E.transpose();
+            value = { R * value.angular, R * value.linear };
+        } else if (map == ConstraintMap::motion_from_coordinates) {
+            value = W.apply_motion(value);
+        } else if (map == ConstraintMap::motion_to_coordinates) {
+            value = W.apply_motion_to_parent(value);
+        } else {
+            const auto force
+                = W.apply_force_to_parent(SpatialForce<T> { value.angular, value.linear });
+            value = { force.torque, force.force };
+        }
+        if (point) {
+            for (int k = 0; k < 3; ++k) {
+                at(k) = value.linear[k];
+            }
+        } else {
+            for (int k = 0; k < 3; ++k) {
+                at(k) = value.angular[k];
+                at(3 + k) = value.linear[k];
+            }
+        }
+    }
+
+    // X (the contacts' values in rows, row-major m x N) through T, T^-1 or T^-T column by
+    // column, contact by contact; Local contacts are left as they are. N = 1 maps one vector.
+    template <class T>
+    ARTICULUS_HD void constraint_frame_map(
+        const ContactSetView<T>& set, const T* transforms, ConstraintMap map, T* X, int N = 1)
+    {
+        for (int contact = 0; contact < set.count; ++contact) {
+            const ReferenceFrame coordinates = set.coordinates(contact);
+            if (coordinates == ReferenceFrame::Local) {
+                continue;
+            }
+            const SpatialTransform<T> W = load_constraint_frame(transforms, contact);
+            const bool point = set.is_point(contact);
+            T* block = X + set.offset[contact] * N;
+            for (int column = 0; column < N; ++column) {
+                constraint_block_map(W, point, coordinates, map, block + column, N);
+            }
+        }
+    }
+
+    template <class T> struct ConstraintDenseSolve
+    {
+        int n { };
+        int m { };
+        const std::int32_t* parent { };
+        // M (row-major n x n) on input to prepare(), then its factor L^T D L in place; J in the
+        // frames, column-major m x n (J[column * m + row]), which is row-major n x m.
+        T* M { };
+        const T* Jc { };
+        // Scratch: U^T = L^-T J^T (n x m), G, its factor, its eigenvectors and a work matrix
+        // (m x m), its eigenvalues (m), two n x n blocks and three m x n.
+        T* Ut { };
+        T* G_kept { };
+        T* factor { };
+        T* eigenvectors { };
+        T* work { };
+        T* eigenvalues { };
+        T* t { };
+        T* Z { };
+        T* r { };
+        T* y { };
+        T* z { };
+        T mu { };
+        int max_iterations { };
+        T tolerance { };
+        bool refine { };
+        // G is singular and mu is 0: the solve is by the eigendecomposition.
+        bool pseudo { };
+        bool decomposed { };
+        // M was not positive definite: every solve gives NaN.
+        bool failed { };
+        // The proximal refinements of the last solve, after its first (0 for the exact
+        // factorization).
+        int iterations { };
+
+        // eigenvectors (columns) and eigenvalues of G, by cyclic Jacobi rotations.
+        ARTICULUS_HD void decompose()
+        {
+            if (decomposed) {
+                return;
+            }
+            for (int i = 0; i < m * m; ++i) {
+                work[i] = G_kept[i];
+                eigenvectors[i] = T(0);
+            }
+            for (int i = 0; i < m; ++i) {
+                eigenvectors[i * m + i] = T(1);
+            }
+            for (int sweep = 0; sweep < 64; ++sweep) {
+                T off { };
+                for (int p = 0; p < m; ++p) {
+                    for (int q = p + 1; q < m; ++q) {
+                        off += work[p * m + q] * work[p * m + q];
+                    }
+                }
+                if (!(off > T(0))) {
+                    break;
+                }
+                for (int p = 0; p < m; ++p) {
+                    for (int q = p + 1; q < m; ++q) {
+                        const T apq = work[p * m + q];
+                        if (apq == T(0)) {
+                            continue;
+                        }
+                        const T theta = (work[q * m + q] - work[p * m + p]) / (T(2) * apq);
+                        const T sign = theta >= T(0) ? T(1) : T(-1);
+                        const T tangent = sign
+                            / ((theta >= T(0) ? theta : -theta) + math::sqrt(theta * theta + T(1)));
+                        const T cosine = T(1) / math::sqrt(tangent * tangent + T(1));
+                        const T sine = tangent * cosine;
+                        for (int k = 0; k < m; ++k) {
+                            const T kp = work[k * m + p], kq = work[k * m + q];
+                            work[k * m + p] = cosine * kp - sine * kq;
+                            work[k * m + q] = sine * kp + cosine * kq;
+                        }
+                        for (int k = 0; k < m; ++k) {
+                            const T pk = work[p * m + k], qk = work[q * m + k];
+                            work[p * m + k] = cosine * pk - sine * qk;
+                            work[q * m + k] = sine * pk + cosine * qk;
+                        }
+                        for (int k = 0; k < m; ++k) {
+                            const T kp = eigenvectors[k * m + p], kq = eigenvectors[k * m + q];
+                            eigenvectors[k * m + p] = cosine * kp - sine * kq;
+                            eigenvectors[k * m + q] = sine * kp + cosine * kq;
+                        }
+                    }
+                }
+            }
+            for (int i = 0; i < m; ++i) {
+                eigenvalues[i] = work[i * m + i];
+            }
+            decomposed = true;
+        }
+
+        // Whether eigenvalue i is part of the range: above the roundoff of the largest.
+        ARTICULUS_HD bool in_range(int i) const
+        {
+            T largest { };
+            for (int k = 0; k < m; ++k) {
+                largest = eigenvalues[k] > largest ? eigenvalues[k] : largest;
+            }
+            return eigenvalues[i] > largest * T(m) * math::constants<T>::epsilon * T(100);
+        }
+
+        // values (m x N, row-major) onto the range of G, or (`invert`) G^+ values.
+        ARTICULUS_HD void eigen_apply(T* values, int N, bool invert)
+        {
+            decompose();
+            for (int column = 0; column < N; ++column) {
+                for (int i = 0; i < m; ++i) {
+                    z[i] = T(0);
+                }
+                for (int e = 0; e < m; ++e) {
+                    if (!in_range(e)) {
+                        continue;
+                    }
+                    T coefficient { };
+                    for (int k = 0; k < m; ++k) {
+                        coefficient += eigenvectors[k * m + e] * values[k * N + column];
+                    }
+                    if (invert) {
+                        coefficient /= eigenvalues[e];
+                    }
+                    for (int k = 0; k < m; ++k) {
+                        z[k] += coefficient * eigenvectors[k * m + e];
+                    }
+                }
+                for (int i = 0; i < m; ++i) {
+                    values[i * N + column] = z[i];
+                }
+            }
+        }
+
+        ARTICULUS_HD void project(T* values, int N) { eigen_apply(values, N, false); }
+
+        ARTICULUS_HD void pseudo_solve(T* values, int N) { eigen_apply(values, N, true); }
+
+        ARTICULUS_HD static std::size_t scratch_size(int n, int m)
+        {
+            const std::size_t N = static_cast<std::size_t>(n), K = static_cast<std::size_t>(m);
+            return N * K + 4 * K * K + K + 2 * N * N + 3 * K * N;
+        }
+
+        ARTICULUS_HD void attach(T* scratch)
+        {
+            const std::size_t N = static_cast<std::size_t>(n), K = static_cast<std::size_t>(m);
+            Ut = scratch;
+            G_kept = Ut + N * K;
+            factor = G_kept + K * K;
+            eigenvectors = factor + K * K;
+            work = eigenvectors + K * K;
+            eigenvalues = work + K * K;
+            t = eigenvalues + K;
+            Z = t + N * N;
+            r = Z + N * N;
+            y = r + K * N;
+            z = y + K * N;
+        }
+
+        // In place, lower and row-major; false at a pivot that is not clearly positive.
+        ARTICULUS_HD bool cholesky(T floor)
+        {
+            for (int j = 0; j < m; ++j) {
+                T diagonal = factor[j * m + j];
+                for (int k = 0; k < j; ++k) {
+                    diagonal -= factor[j * m + k] * factor[j * m + k];
+                }
+                if (!(diagonal > floor)) {
+                    return false;
+                }
+                diagonal = math::sqrt(diagonal);
+                factor[j * m + j] = diagonal;
+                for (int i = j + 1; i < m; ++i) {
+                    T value = factor[i * m + j];
+                    for (int k = 0; k < j; ++k) {
+                        value -= factor[i * m + k] * factor[j * m + k];
+                    }
+                    factor[i * m + j] = value / diagonal;
+                }
+            }
+            return true;
+        }
+
+        ARTICULUS_HD void factor_from_kept(T shift)
+        {
+            for (int i = 0; i < m * m; ++i) {
+                factor[i] = G_kept[i];
+            }
+            for (int a = 0; a < m; ++a) {
+                factor[a * m + a] += shift;
+            }
+        }
+
+        // The factor of M, G = U D^-1 U^T, and the factor of G: exact, or with mu (`refine`), or
+        // with mu = 0 its eigendecomposition (`pseudo`); with `factorize` false only G. Returns G
+        // itself through `G` when given.
+        ARTICULUS_HD void prepare(T* G = nullptr, bool factorize = true)
+        {
+            decomposed = false;
+            pseudo = false;
+            refine = false;
+            failed = !tree_factor(M, parent, n);
+            const std::size_t count = static_cast<std::size_t>(n) * static_cast<std::size_t>(m);
+            for (std::size_t i = 0; i < count; ++i) {
+                Ut[i] = Jc[i];
+            }
+            tree_solve_lt(M, parent, n, Ut, m);
+            for (int a = 0; a < m * m; ++a) {
+                G_kept[a] = T(0);
+            }
+            for (int i = 0; i < n; ++i) {
+                const T* row = Ut + i * m;
+                const T inverse = T(1) / M[i * n + i];
+                for (int a = 0; a < m; ++a) {
+                    const T scaled = row[a] * inverse;
+                    if (scaled == T(0)) {
+                        continue;
+                    }
+                    T* target = G_kept + a * m;
+                    for (int b = 0; b <= a; ++b) {
+                        target[b] += scaled * row[b];
+                    }
+                }
+            }
+            T largest { };
+            for (int a = 0; a < m; ++a) {
+                for (int b = 0; b < a; ++b) {
+                    G_kept[b * m + a] = G_kept[a * m + b];
+                }
+                largest = G_kept[a * m + a] > largest ? G_kept[a * m + a] : largest;
+            }
+            if (G != nullptr) {
+                for (int i = 0; i < m * m; ++i) {
+                    G[i] = G_kept[i];
+                }
+            }
+            if (!factorize) {
+                return;
+            }
+            // Singular is the numerical rank of in_range: pivots below the roundoff of the
+            // largest.
+            factor_from_kept(T(0));
+            refine = !cholesky(largest * T(m) * math::constants<T>::epsilon * T(100));
+            if (refine) {
+                if (!(mu > T(0))) {
+                    refine = false;
+                    pseudo = true;
+                    return;
+                }
+                factor_from_kept(mu);
+                cholesky(T(0));
+            }
+        }
+
+        // values (m x N, row-major) = factor^-1 values.
+        ARTICULUS_HD void factor_solve(T* values, int N) const
+        {
+            for (int i = 0; i < m; ++i) {
+                T* row = values + i * N;
+                for (int k = 0; k < i; ++k) {
+                    const T l = factor[i * m + k];
+                    if (l == T(0)) {
+                        continue;
+                    }
+                    const T* other = values + k * N;
+                    for (int column = 0; column < N; ++column) {
+                        row[column] -= l * other[column];
+                    }
+                }
+                const T inverse = T(1) / factor[i * m + i];
+                for (int column = 0; column < N; ++column) {
+                    row[column] *= inverse;
+                }
+            }
+            for (int i = m - 1; i >= 0; --i) {
+                T* row = values + i * N;
+                for (int k = i + 1; k < m; ++k) {
+                    const T l = factor[k * m + i];
+                    if (l == T(0)) {
+                        continue;
+                    }
+                    const T* other = values + k * N;
+                    for (int column = 0; column < N; ++column) {
+                        row[column] -= l * other[column];
+                    }
+                }
+                const T inverse = T(1) / factor[i * m + i];
+                for (int column = 0; column < N; ++column) {
+                    row[column] *= inverse;
+                }
+            }
+        }
+
+        // Y (m x N) = G^-1 R, R in r, by the factor, the pseudo-inverse or the refinements.
+        ARTICULUS_HD void delassus_solve(int N, T* Y)
+        {
+            const int size = m * N;
+            iterations = 0;
+            if (pseudo) {
+                for (int i = 0; i < size; ++i) {
+                    Y[i] = r[i];
+                }
+                pseudo_solve(Y, N);
+                return;
+            }
+            if (!refine) {
+                for (int i = 0; i < size; ++i) {
+                    Y[i] = r[i];
+                }
+                factor_solve(Y, N);
+                return;
+            }
+            for (int i = 0; i < size; ++i) {
+                Y[i] = T(0);
+            }
+            // The refinements stop on the residual R - G Y: once its range part has converged a
+            // change-based test would follow the slow growth of the roundoff in the null space of
+            // G, by about epsilon / mu per refinement.
+            T scale { };
+            for (int i = 0; i < size; ++i) {
+                scale += r[i] * r[i];
+            }
+            for (int iteration = 0; iteration <= max_iterations; ++iteration) {
+                for (int i = 0; i < size; ++i) {
+                    z[i] = r[i] + mu * Y[i];
+                }
+                factor_solve(z, N);
+                iterations = iteration;
+                for (int i = 0; i < size; ++i) {
+                    Y[i] = z[i];
+                }
+                T residual { };
+                for (int c = 0; c < m; ++c) {
+                    for (int column = 0; column < N; ++column) {
+                        T value = r[c * N + column];
+                        for (int k = 0; k < m; ++k) {
+                            value -= G_kept[c * m + k] * Y[k * N + column];
+                        }
+                        residual += value * value;
+                    }
+                }
+                if (residual <= tolerance * tolerance * (T(1) + scale)) {
+                    break;
+                }
+            }
+        }
+
+        // X (n x N) and Y (m x N), both row-major, for B1 = s1 * (row-major n x N, or the
+        // identity when null, N = n; zero when s1 is 0) and B2 = s2 * (column-major m x N, or zero
+        // when null).
+        ARTICULUS_HD void solve(const T* B1, T s1, const T* B2, T s2, int N, T* X, T* Y)
+        {
+            if (failed) {
+                const T nan = std::numeric_limits<T>::quiet_NaN();
+                for (int i = 0; i < n * N; ++i) {
+                    X[i] = nan;
+                }
+                for (int i = 0; i < m * N; ++i) {
+                    Y[i] = nan;
+                }
+                return;
+            }
+            const bool free = s1 != T(0);
+            for (int i = 0; i < n; ++i) {
+                T* row = t + i * N;
+                for (int column = 0; column < N; ++column) {
+                    row[column] = !free ? T(0)
+                        : B1 != nullptr ? s1 * B1[i * N + column]
+                                        : (column == i ? T(1) : T(0));
+                }
+            }
+            if (free) {
+                tree_solve(M, parent, n, t, N);
+            }
+            for (int c = 0; c < m; ++c) {
+                T* row = r + c * N;
+                for (int column = 0; column < N; ++column) {
+                    row[column] = B2 != nullptr ? s2 * B2[column * m + c] : T(0);
+                }
+            }
+            for (int i = 0; free && i < n; ++i) {
+                const T* base = t + i * N;
+                for (int c = 0; c < m; ++c) {
+                    const T value = Jc[i * m + c];
+                    if (value == T(0)) {
+                        continue;
+                    }
+                    T* row = r + c * N;
+                    for (int column = 0; column < N; ++column) {
+                        row[column] -= value * base[column];
+                    }
+                }
+            }
+            delassus_solve(N, Y);
+            for (int i = 0; i < n; ++i) {
+                T* row = Z + i * N;
+                for (int column = 0; column < N; ++column) {
+                    row[column] = T(0);
+                }
+                for (int c = 0; c < m; ++c) {
+                    const T value = Jc[i * m + c];
+                    if (value == T(0)) {
+                        continue;
+                    }
+                    const T* other = Y + c * N;
+                    for (int column = 0; column < N; ++column) {
+                        row[column] += value * other[column];
+                    }
+                }
+            }
+            tree_solve(M, parent, n, Z, N);
+            for (int i = 0; i < n * N; ++i) {
+                X[i] = t[i] + Z[i];
+            }
+        }
+    };
+
+    // The dense scratch of the direct solver and of the dense derivatives: four n x n matrices
+    // (the RNEA derivatives, M and its factor, a solve's X), four m x n (J in the frames, the
+    // residual's derivatives in the frames, a solve's Y), the frames' transforms, and the solve's.
+    template <class T> struct ConstraintDenseScratch
+    {
+        T* Dq;
+        T* Dv;
+        T* M;
+        T* X;
+        T* Jc;
+        T* R2q;
+        T* R2v;
+        T* Y;
+        T* frames;
+        ContactSetView<T> set;
+        ConstraintDenseSolve<T> solve;
+    };
+
+    template <class T> ARTICULUS_HD std::size_t constraint_dense_size(int n, int m, int count)
+    {
+        const std::size_t N = static_cast<std::size_t>(n), K = static_cast<std::size_t>(m);
+        return 4 * N * N + 4 * K * N + 12 * static_cast<std::size_t>(count)
+            + ConstraintDenseSolve<T>::scratch_size(n, m);
+    }
+
+    // The scratch laid out in `data` (constraint_dense_size values).
+    template <class T, class Settings>
+    ARTICULUS_HD ConstraintDenseScratch<T> constraint_dense_layout(
+        T* data, const ModelView<T>& model, const ContactSetView<T>& set, const Settings& settings)
+    {
+        const int n = model.nv, m = set.force_dimension;
+        const std::size_t N = static_cast<std::size_t>(n), K = static_cast<std::size_t>(m);
+        ConstraintDenseScratch<T> scratch { };
+        scratch.Dq = data;
+        scratch.Dv = scratch.Dq + N * N;
+        scratch.M = scratch.Dv + N * N;
+        scratch.X = scratch.M + N * N;
+        scratch.Jc = scratch.X + N * N;
+        scratch.R2q = scratch.Jc + K * N;
+        scratch.R2v = scratch.R2q + K * N;
+        scratch.Y = scratch.R2v + K * N;
+        scratch.frames = scratch.Y + K * N;
+        scratch.set = set;
+        auto& solve = scratch.solve;
+        solve.n = n;
+        solve.m = m;
+        solve.parent = model.coordinate_parent;
+        solve.M = scratch.M;
+        solve.Jc = scratch.Jc;
+        solve.mu = settings.mu;
+        solve.max_iterations = settings.max_iterations;
+        solve.tolerance = settings.tolerance;
+        solve.attach(scratch.frames + 12 * static_cast<std::size_t>(set.count));
+        return scratch;
+    }
+
+    // The direct solve: the Delassus system of the contacts at q.
+    template <class T> struct ConstraintDirect
+    {
+        ConstraintDenseScratch<T> dense;
+        int n, m;
+    };
+
+    // x and y of K (x, y) = (b1, b2) (b1 null is zero; b2 and y in the contacts'
+    // coordinates), solved in the frames, and the solve's refinements.
+    template <class T>
+    ARTICULUS_HD int direct_solve(ConstraintDirect<T>& direct, const T* b1, const T* b2, T* x, T* y)
+    {
+        const std::size_t N = static_cast<std::size_t>(direct.n);
+        auto& dense = direct.dense;
+        T* zero = dense.Dq;
+        if (b1 == nullptr) {
+            for (std::size_t i = 0; i < N; ++i) {
+                zero[i] = T(0);
+            }
+            b1 = zero;
+        }
+        T* frames = dense.R2q;
+        for (int c = 0; c < direct.m; ++c) {
+            frames[c] = b2[c];
+        }
+        constraint_frame_map(
+            dense.set, dense.frames, ConstraintMap::motion_from_coordinates, frames);
+        dense.solve.solve(b1, T(1), frames, T(1), 1, dense.X, dense.Y);
+        for (std::size_t i = 0; i < N; ++i) {
+            x[i] = dense.X[i];
+        }
+        for (int c = 0; c < direct.m; ++c) {
+            y[c] = dense.Y[c];
+        }
+        constraint_frame_map(dense.set, dense.frames, ConstraintMap::force_to_coordinates, y);
+        return dense.solve.iterations;
+    }
+
+    // x and y of K (x, y) = (b1, b2) with b2 in the frames (y in the contacts' coordinates; b1
+    // null is zero).
+    template <class T>
+    ARTICULUS_HD int direct_solve_frames(
+        ConstraintDirect<T>& direct, const T* b1, const T* b2, T* x, T* y)
+    {
+        auto& dense = direct.dense;
+        dense.solve.solve(b1, b1 != nullptr ? T(1) : T(0), b2, T(1), 1, x, y);
+        constraint_frame_map(dense.set, dense.frames, ConstraintMap::force_to_coordinates, y);
+        return dense.solve.iterations;
+    }
+
+    // The norm of J x + r in the contacts' coordinates, r in the frames.
+    template <class T>
+    ARTICULUS_HD T direct_residual_frames(const ConstraintDirect<T>& direct, const T* x, const T* r)
+    {
+        auto& dense = direct.dense;
+        T* values = dense.R2q;
+        for (int c = 0; c < direct.m; ++c) {
+            values[c] = r[c];
+        }
+        for (int i = 0; i < direct.n; ++i) {
+            for (int c = 0; c < direct.m; ++c) {
+                values[c] += dense.Jc[i * direct.m + c] * x[i];
+            }
+        }
+        constraint_frame_map(dense.set, dense.frames, ConstraintMap::motion_to_coordinates, values);
+        T norm { };
+        for (int c = 0; c < direct.m; ++c) {
+            norm += values[c] * values[c];
+        }
+        return math::sqrt(norm);
+    }
+
+    // The cotangent of forces that are least-norm in the frames, onto what can change them:
+    // lambda_bar -> T P T^-1 lambda_bar, P the projection on the range of the frames' Delassus
+    // matrix. Only redundant contacts change it.
+    template <class T>
+    ARTICULUS_HD void direct_project_cotangent(
+        ConstraintDirect<T>& direct, const T* given, T* projected)
+    {
+        auto& dense = direct.dense;
+        for (int c = 0; c < direct.m; ++c) {
+            projected[c] = given[c];
+        }
+        constraint_frame_map(
+            dense.set, dense.frames, ConstraintMap::motion_from_coordinates, projected);
+        dense.solve.project(projected, 1);
+        constraint_frame_map(
+            dense.set, dense.frames, ConstraintMap::motion_to_coordinates, projected);
+    }
+
+    template <class T> ARTICULUS_HD bool direct_singular(const ConstraintDirect<T>& direct)
+    {
+        return direct.dense.solve.refine || direct.dense.solve.pseudo;
+    }
+
+    // The norm of J_c x + r (the contacts' coordinates), r = T rho with rho in the frames.
+    template <class T>
+    ARTICULUS_HD T direct_residual(const ConstraintDirect<T>& direct, const T* x, const T* r)
+    {
+        auto& dense = direct.dense;
+        T* values = dense.R2q;
+        for (int c = 0; c < direct.m; ++c) {
+            values[c] = r[c];
+        }
+        constraint_frame_map(
+            dense.set, dense.frames, ConstraintMap::motion_from_coordinates, values);
+        for (int i = 0; i < direct.n; ++i) {
+            for (int c = 0; c < direct.m; ++c) {
+                values[c] += dense.Jc[i * direct.m + c] * x[i];
+            }
+        }
+        constraint_frame_map(dense.set, dense.frames, ConstraintMap::motion_to_coordinates, values);
+        T norm { };
+        for (int c = 0; c < direct.m; ++c) {
+            norm += values[c] * values[c];
+        }
+        return math::sqrt(norm);
+    }
+
+    template <class T> ARTICULUS_HD void negate_values(T* values, int m)
+    {
+        for (int c = 0; c < m; ++c) {
+            values[c] = -values[c];
+        }
+    }
+
+    // A row-major m x n matrix of frame forces into the coordinates, in place.
+    template <class T>
+    ARTICULUS_HD void forces_rows_to_coordinates(
+        const ConstraintDenseScratch<T>& scratch, int n, T* matrix)
+    {
+        constraint_frame_map(
+            scratch.set, scratch.frames, ConstraintMap::force_to_coordinates, matrix, n);
+    }
+
+} // namespace articulus::detail

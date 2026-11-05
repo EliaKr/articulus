@@ -107,6 +107,7 @@ __all__ = [
     "centroidal_map_matvec", "centroidal_map_transpose_matvec", "centroidal_map_time_variation",
     "centroidal_map_time_variation_matvec", "centroidal_map_time_variation_transpose_matvec",
     "contact_acceleration", "contact_jacobian_transpose_matvec",
+    "constrained_aba", "impulse_dynamics",
 ]
 
 
@@ -3110,6 +3111,238 @@ def contact_jacobian_transpose_matvec(model: Any, contacts: Any, q: Any, contact
             q_value, q_carrier, forces, model, contacts, threads)
     return _get_function(torch, _CudaContactTransposeImpl).apply(
         q_value, q_carrier, forces, model, contacts, threads_per_block, device_index)
+
+
+# ---- constrained dynamics ----------------------------------------------------------------------
+# (a, lambda) of constrained_aba and (v_plus, impulse) of impulse_dynamics, two outputs of one
+# autograd Function: the derivatives are those of the converged solve (implicit function theorem),
+# with the references as constants. `first` selects constrained_aba (x = tau) over the impulses
+# (x unused, `restitution` set).
+def _constraint_references(torch, contacts: Any, references: Any, like: Any) -> Any:
+    if references is None:
+        return None
+    shape = (like.shape[0], 7 * contacts.size)
+    if tuple(references.shape) != shape:
+        raise ValueError(f"references must have shape {shape}; got {tuple(references.shape)}")
+    return references.detach().to(dtype=like.dtype, device=like.device).contiguous()
+
+
+@_tracks_parameters
+class _ConstrainedDynamicsImpl:
+    """constrained_aba or impulse_dynamics on the CPU."""
+
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, v, x, model, contacts, settings, references, restitution,
+                threads, first, guess):
+        torch = _require_torch()
+        _check_tensor(torch, v, "v", model.nv)
+        if first:
+            _check_tensor(torch, x, "tau", model.nv)
+        ctx.workspace = _workspace(model, v.shape[0], threads)
+        ctx.dtype, ctx.contacts, ctx.first = v.dtype, contacts, first
+        ctx.settings, ctx.restitution = settings, restitution
+        ctx.references = None if references is None else _host_array(references)
+        ctx.save_for_backward(q_value, v, x)
+        ctx.save_for_forward(q_value, v, x)
+        arrays = (_host_array(q_value), _host_array(v))
+        guess = None if guess is None else _host_array(guess)
+        if first:
+            y, lam, _ = _batch._constrained_aba_robot_major(
+                ctx.workspace, contacts, *arrays, _host_array(x), settings=settings,
+                references=ctx.references, lambda_guess=guess)
+        else:
+            y, lam, _ = _batch._impulse_dynamics_robot_major(
+                ctx.workspace, contacts, *arrays, restitution=restitution, settings=settings,
+                impulse_guess=guess)
+        # The derivatives start from these forces: the same solution, without refinements.
+        ctx.forces = lam
+        return torch.from_numpy(y).to(dtype=v.dtype), torch.from_numpy(lam).to(dtype=v.dtype)
+
+    @staticmethod
+    def backward(ctx, grad_y, grad_lambda):
+        torch = _require_torch()
+        q_value, v, x = ctx.saved_tensors
+        arrays = (_host_array(q_value), _host_array(v))
+        lambda_bar = None if grad_lambda is None else _host_array(grad_lambda.contiguous())
+        y_bar = _host_array(_tangent(torch, grad_y, v))
+        if ctx.first:
+            _, _, q_bar, v_bar, x_bar, _ = _batch._constrained_aba_vjp_robot_major(
+                ctx.workspace, ctx.contacts, *arrays, _host_array(x), y_bar,
+                lambda_bar=lambda_bar, settings=ctx.settings, references=ctx.references,
+                lambda_guess=ctx.forces)
+        else:
+            _, _, q_bar, v_bar, _ = _batch._impulse_dynamics_vjp_robot_major(
+                ctx.workspace, ctx.contacts, *arrays, y_bar, impulse_bar=lambda_bar,
+                restitution=ctx.restitution, settings=ctx.settings, impulse_guess=ctx.forces)
+            x_bar = None
+        return (None, _gradient(torch, ctx, 1, q_bar), _gradient(torch, ctx, 2, v_bar),
+                None if x_bar is None else _gradient(torch, ctx, 3, x_bar),
+                None, None, None, None, None, None, None, None)
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, dv, dx, *_):
+        torch = _require_torch()
+        q_value, v, x = ctx.saved_tensors
+        arrays = (_host_array(q_value), _host_array(v))
+        tangents = (_host_array(_tangent(torch, dq, v)), _host_array(_tangent(torch, dv, v)))
+        if ctx.first:
+            _, _, dy, dlam, _ = _batch._constrained_aba_jvp_robot_major(
+                ctx.workspace, ctx.contacts, *arrays, _host_array(x), *tangents,
+                _host_array(_tangent(torch, dx, x)), settings=ctx.settings,
+                references=ctx.references, lambda_guess=ctx.forces)
+        else:
+            _, _, dy, dlam, _ = _batch._impulse_dynamics_jvp_robot_major(
+                ctx.workspace, ctx.contacts, *arrays, *tangents, restitution=ctx.restitution,
+                settings=ctx.settings, impulse_guess=ctx.forces)
+        return (torch.from_numpy(dy).to(dtype=ctx.dtype),
+                torch.from_numpy(dlam).to(dtype=ctx.dtype))
+
+
+@_tracks_parameters
+class _CudaConstrainedDynamicsImpl:
+    """The CUDA counterpart of _ConstrainedDynamicsImpl, on the set's batch."""
+
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, v, x, model, contacts, settings, references, restitution,
+                threads_per_block, device_index, first, guess):
+        torch = _require_torch()
+        ctx.device_index, ctx.contacts, ctx.first = device_index, contacts, first
+        ctx.settings, ctx.restitution, ctx.references = settings, restitution, references
+        ctx.q_value_was_cuda = q_value.is_cuda
+        ctx.cuda_batch, ctx.owned = _cuda_contact_workspace(
+            model, contacts, v.shape[0], threads_per_block, device_index)
+        ctx.q_cuda = q_value.detach().contiguous().to(device=v.device, non_blocking=True)
+        v_c, x_c = v.contiguous(), x.contiguous()
+        ctx.save_for_backward(v_c, x_c)
+        ctx.save_for_forward(v_c, x_c)
+        stream = _current_stream_handle(torch, device_index)
+        _CudaConstrainedDynamicsImpl._upload(ctx, v_c, x_c, stream)
+        guess = None if guess is None else guess.detach().contiguous()
+        if first:
+            result = _cuda.constrained_aba_cuda(ctx.cuda_batch, settings=settings,
+                                                references=references, lambda_guess=guess,
+                                                stream=stream)
+        else:
+            result = _cuda.impulse_dynamics_cuda(ctx.cuda_batch, restitution=restitution,
+                                                 settings=settings, impulse_guess=guess,
+                                                 stream=stream)
+        _release_contacts(ctx)
+        # The derivatives start from these forces: the same solution, without refinements.
+        ctx.forces = result[1].detach()
+        return result
+
+    @staticmethod
+    def _upload(ctx, v, x, stream):
+        _attach_contacts(ctx)
+        if ctx.first:
+            ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, v=v, tau=x, stream=stream)
+        else:
+            ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, v=v, stream=stream)
+
+    @staticmethod
+    def backward(ctx, grad_y, grad_lambda):
+        torch = _require_torch()
+        v_c, x_c = ctx.saved_tensors
+        stream = _current_stream_handle(torch, ctx.device_index)
+        _CudaConstrainedDynamicsImpl._upload(ctx, v_c, x_c, stream)
+        y_bar = _tangent(torch, grad_y, v_c)
+        lambda_bar = None if grad_lambda is None else grad_lambda.contiguous()
+        if ctx.first:
+            _, _, q_bar, v_bar, x_bar = _cuda.constrained_aba_vjp_cuda(
+                ctx.cuda_batch, y_bar, lambda_bar=lambda_bar, settings=ctx.settings,
+                references=ctx.references, lambda_guess=ctx.forces, stream=stream)
+        else:
+            _, _, q_bar, v_bar = _cuda.impulse_dynamics_vjp_cuda(
+                ctx.cuda_batch, y_bar, impulse_bar=lambda_bar, restitution=ctx.restitution,
+                settings=ctx.settings, impulse_guess=ctx.forces, stream=stream)
+            x_bar = None
+        _release_contacts(ctx)
+        q_bar = q_bar if ctx.q_value_was_cuda else q_bar.cpu()
+        return (None, q_bar, v_bar, x_bar, None, None, None, None, None, None, None, None, None)
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, dv, dx, *_):
+        torch = _require_torch()
+        v_c, x_c = ctx.saved_tensors
+        stream = _current_stream_handle(torch, ctx.device_index)
+        _CudaConstrainedDynamicsImpl._upload(ctx, v_c, x_c, stream)
+        batch = ctx.cuda_batch
+        if ctx.first:
+            batch.upload_tangents_cuda(dq=_tangent(torch, dq, v_c), dv=_tangent(torch, dv, v_c),
+                                       dtau=_tangent(torch, dx, x_c), stream=stream)
+            result = _cuda.constrained_aba_jvp_cuda(batch, settings=ctx.settings,
+                                                    references=ctx.references,
+                                                    lambda_guess=ctx.forces, stream=stream)
+        else:
+            batch.upload_tangents_cuda(dq=_tangent(torch, dq, v_c), dv=_tangent(torch, dv, v_c),
+                                       stream=stream)
+            result = _cuda.impulse_dynamics_jvp_cuda(batch, restitution=ctx.restitution,
+                                                     settings=ctx.settings,
+                                                     impulse_guess=ctx.forces, stream=stream)
+        _release_contacts(ctx)
+        return result[2], result[3]
+
+
+def _constraint_guess(torch, contacts, guess, like, name):
+    """The warm start's forces, (batch, force_dimension), a constant on `like`'s device."""
+    if guess is None:
+        return None
+    if not torch.is_tensor(guess):
+        guess = torch.as_tensor(guess)
+    shape = (like.shape[0], contacts.force_dimension)
+    if tuple(guess.shape) != shape:
+        raise ValueError(f"{name} must have shape {shape}; got {tuple(guess.shape)}")
+    return guess.detach().to(dtype=like.dtype, device=like.device).contiguous()
+
+
+def _constrained_dynamics(model, q, v, x, contacts, settings, references, restitution, first,
+                          threads, threads_per_block, workspace, guess=None):
+    torch = _require_torch()
+    if workspace is not None:
+        threads = threads_per_block = workspace
+    device_index = _use_cuda_dynamics(model, q, v, x)
+    q_value, q_carrier = _contact_q(torch, model, q, device_index)
+    references = _constraint_references(torch, contacts, references, v)
+    guess = _constraint_guess(torch, contacts, guess, v,
+                              "lambda_guess" if first else "impulse_guess")
+    if device_index is None:
+        return _get_function(torch, _ConstrainedDynamicsImpl).apply(
+            q_value, q_carrier, v, x, model, contacts, settings, references, restitution, threads,
+            first, guess)
+    device = torch.device("cuda", device_index)
+    _check_cuda_companions(torch, device, (v, "v"), (x, "tau" if first else "v"), nv=model.nv)
+    return _get_function(torch, _CudaConstrainedDynamicsImpl).apply(
+        q_value, q_carrier, v, x, model, contacts, settings, references, restitution,
+        threads_per_block, device_index, first, guess)
+
+
+def constrained_aba(model: Any, contacts: Any, q: Any, v: Any, tau: Any, *, settings: Any = None,
+                    references: Any = None, lambda_guess: Any = None, threads: int = 0,
+                    threads_per_block: int = 0, workspace: Any = None):
+    """The forward dynamics under contacts: (a, lambda), (batch, nv) and (batch, force_dimension),
+    with M a + h - Jc^T lambda = tau and contact_acceleration(a) (plus the Baumgarte terms of
+    `settings`, an `articulus.ConstraintSettings`) zero. `references` ((batch, 7 * contacts): per
+    contact a unit quaternion w, x, y, z and a position, as a free-flyer configuration) are the
+    placements of the Kp term, constants for the derivatives. Differentiable in (q, v, tau), forward and reverse mode, through the converged
+    solve; with redundant contacts lambda is the least-norm force and its cotangent is projected
+    onto what can change it. Dispatch as for `aba`. The solve's status is not returned: see
+    `articulus.batch.constrained_aba` (CPU) or `Batch.download_constraint_status` (CUDA).
+    `lambda_guess` ((batch, force_dimension), a constant), for example the previous step's lambda,
+    warm-starts the recursive solver; with redundant contacts lambda is then the solution nearest
+    the guess instead of the least-norm one."""
+    return _constrained_dynamics(model, q, v, tau, contacts, settings, references, 0.0, True,
+                                 threads, threads_per_block, workspace, lambda_guess)
+
+
+def impulse_dynamics(model: Any, contacts: Any, q: Any, v: Any, *, restitution: float = 0.0,
+                     settings: Any = None, impulse_guess: Any = None, threads: int = 0,
+                     threads_per_block: int = 0, workspace: Any = None):
+    """The velocities after an impact and the impulses: (v_plus, impulse), with
+    M (v_plus - v) = Jc^T impulse and Jc v_plus = -restitution Jc v. Differentiable in (q, v),
+    forward and reverse mode. Dispatch as for `aba`. `impulse_guess` warm-starts the recursive
+    solver as `lambda_guess` does for `constrained_aba`."""
+    return _constrained_dynamics(model, q, v, v, contacts, settings, None, restitution, False,
+                                 threads, threads_per_block, workspace, impulse_guess)
 
 
 @_tracks_parameters

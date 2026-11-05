@@ -631,6 +631,20 @@ namespace articulus_py
                         b.batch.clear_contacts();
                     })
                 .def_prop_ro("has_contacts", [](B& b) { return b.batch.has_contacts(); })
+                .def(
+                    "download_constraint_status",
+                    [](B& b, bool release_gil) {
+                        std::vector<int> iterations;
+                        std::vector<T> residuals;
+                        run_native(b.mutex, release_gil, [&] {
+                            synchronize();
+                            b.batch.download_constraint_status(iterations, residuals);
+                        });
+                        return nb::make_tuple(iterations, residuals);
+                    },
+                    nb::kw_only(), "release_gil"_a = true,
+                    "(iterations, residuals): each robot's refinements and final residual in the "
+                    "last constrained call, as lists.")
                 .def_prop_ro("contact_force_dimension",
                     [](B& b) { return b.batch.contact_force_dimension(); })
                 .def(
@@ -1293,6 +1307,265 @@ namespace articulus_py
                 },
                 "batch"_a, "r_bar"_a, nb::kw_only(), "stream"_a = 0,
                 "(r, q_bar, v_bar, a_bar) for a CUDA (batch, force_dimension) cotangent r_bar.");
+
+            // ---- constrained dynamics (the batch's set and state; CUDA (batch, dims) tensors) --
+            // The references, (batch, 7 * contacts), in the device layout; None without.
+            const auto references_of = [=](B& b, const std::optional<CudaIn2<T>>& references,
+                                           cudaStream_t stream) -> nb::object {
+                if (!references) {
+                    return nb::none();
+                }
+                const std::size_t entries = static_cast<std::size_t>(b.batch.contact_count()) * 7;
+                require(references->shape(0) == b.robots() && references->shape(1) == entries,
+                    "references must have shape (batch, 7 * contacts)");
+                return from_batch(b, *references, entries, stream);
+            };
+            const auto pointer = [](nb::object& tensor) -> T* {
+                return tensor.is_none() ? nullptr : cuda_tensor_data<T>(tensor);
+            };
+            // The forces' output: the guess in the device layout (and warm start) when given.
+            const auto guessed = [=](B& b, articulus::ConstraintSettings<T>& s,
+                                     const std::optional<CudaIn2<T>>& guess, std::size_t rows,
+                                     cudaStream_t stream) -> nb::object {
+                if (!guess) {
+                    return fresh(b, rows, stream);
+                }
+                s.warm_start = true;
+                return from_batch(b, *guess, rows, stream);
+            };
+            m.def(
+                "constrained_aba_cuda",
+                [=](B& b, const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& references,
+                    const std::optional<CudaIn2<T>>& lambda_guess, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object refs = references_of(b, references, cuda_stream);
+                    auto s = constraint_settings<T>(settings);
+                    nb::object a = fresh(b, b.nv(), cuda_stream),
+                               lambda = guessed(b, s, lambda_guess, rows, cuda_stream);
+                    cu::constrained_aba(b.model.device, b.batch, s, cuda_tensor_data<T>(a),
+                        cuda_tensor_data<T>(lambda), pointer(refs), cuda_stream);
+                    return nb::make_tuple(to_batch(b, a, b.nv(), cuda_stream),
+                        to_batch(b, lambda, rows, cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "settings"_a = none, "references"_a = none,
+                "lambda_guess"_a = none, "stream"_a = 0,
+                "(a, lambda): the constrained dynamics of the uploaded q, v and tau, CUDA (batch, "
+                "nv) and (batch, force_dimension) tensors; each robot's status is in "
+                "Batch.download_constraint_status. lambda_guess, a CUDA (batch, force_dimension) "
+                "tensor, warm-starts the recursive solver.");
+            m.def(
+                "constrained_aba_jvp_cuda",
+                [=](B& b, const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& references,
+                    const std::optional<CudaIn2<T>>& lambda_guess, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b), n = b.nv();
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object refs = references_of(b, references, cuda_stream);
+                    auto s = constraint_settings<T>(settings);
+                    nb::object a = fresh(b, n, cuda_stream), da = fresh(b, n, cuda_stream),
+                               lambda = guessed(b, s, lambda_guess, rows, cuda_stream),
+                               dlambda = fresh(b, rows, cuda_stream);
+                    cu::constrained_aba_jvp(b.model.device, b.batch, s, cuda_tensor_data<T>(a),
+                        cuda_tensor_data<T>(lambda), cuda_tensor_data<T>(da),
+                        cuda_tensor_data<T>(dlambda), pointer(refs), cuda_stream);
+                    return nb::make_tuple(to_batch(b, a, n, cuda_stream),
+                        to_batch(b, lambda, rows, cuda_stream), to_batch(b, da, n, cuda_stream),
+                        to_batch(b, dlambda, rows, cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "settings"_a = none, "references"_a = none,
+                "lambda_guess"_a = none, "stream"_a = 0,
+                "(a, lambda, da, dlambda) along the dq, dv and dtau uploaded via "
+                "upload_tangents_cuda.");
+            m.def(
+                "constrained_aba_vjp_cuda",
+                [=](B& b, const CudaIn2<T>& a_bar, const std::optional<CudaIn2<T>>& lambda_bar,
+                    const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& references,
+                    const std::optional<CudaIn2<T>>& lambda_guess, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b), n = b.nv();
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object refs = references_of(b, references, cuda_stream);
+                    nb::object abar = from_batch(b, a_bar, n, cuda_stream);
+                    nb::object lbar
+                        = lambda_bar ? from_batch(b, *lambda_bar, rows, cuda_stream) : nb::none();
+                    auto s = constraint_settings<T>(settings);
+                    nb::object a = fresh(b, n, cuda_stream),
+                               lambda = guessed(b, s, lambda_guess, rows, cuda_stream),
+                               q_bar = fresh(b, n, cuda_stream), v_bar = fresh(b, n, cuda_stream),
+                               tau_bar = fresh(b, n, cuda_stream);
+                    cu::constrained_aba_vjp(b.model.device, b.batch, s, cuda_tensor_data<T>(abar),
+                        pointer(lbar), cuda_tensor_data<T>(a), cuda_tensor_data<T>(lambda),
+                        cuda_tensor_data<T>(q_bar), cuda_tensor_data<T>(v_bar),
+                        cuda_tensor_data<T>(tau_bar), pointer(refs), cuda_stream);
+                    return nb::make_tuple(to_batch(b, a, n, cuda_stream),
+                        to_batch(b, lambda, rows, cuda_stream), to_batch(b, q_bar, n, cuda_stream),
+                        to_batch(b, v_bar, n, cuda_stream), to_batch(b, tau_bar, n, cuda_stream));
+                },
+                "batch"_a, "a_bar"_a, nb::kw_only(), "lambda_bar"_a = none, "settings"_a = none,
+                "references"_a = none, "lambda_guess"_a = none, "stream"_a = 0,
+                "(a, lambda, q_bar, v_bar, tau_bar) for the CUDA (batch, nv) cotangent a_bar and "
+                "(batch, force_dimension) lambda_bar.");
+            m.def(
+                "constrained_aba_derivatives_cuda",
+                [=](B& b, const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& references, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b), n = b.nv();
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object refs = references_of(b, references, cuda_stream);
+                    nb::object a = fresh(b, n, cuda_stream), lambda = fresh(b, rows, cuda_stream);
+                    nb::object out[6];
+                    for (int k = 0; k < 6; ++k) {
+                        out[k] = fresh(b, (k < 3 ? n : rows) * n, cuda_stream);
+                    }
+                    cu::constrained_aba_derivatives(b.model.device, b.batch,
+                        constraint_settings<T>(settings), cuda_tensor_data<T>(a),
+                        cuda_tensor_data<T>(lambda), cuda_tensor_data<T>(out[0]),
+                        cuda_tensor_data<T>(out[1]), cuda_tensor_data<T>(out[2]),
+                        cuda_tensor_data<T>(out[3]), cuda_tensor_data<T>(out[4]),
+                        cuda_tensor_data<T>(out[5]), pointer(refs), cuda_stream);
+                    nb::list result;
+                    for (int k = 0; k < 6; ++k) {
+                        result.append(to_batch(b, out[k], (k < 3 ? n : rows) * n, cuda_stream));
+                    }
+                    result.append(to_batch(b, a, n, cuda_stream));
+                    result.append(to_batch(b, lambda, rows, cuda_stream));
+                    return nb::tuple(result);
+                },
+                "batch"_a, nb::kw_only(), "settings"_a = none, "references"_a = none,
+                "stream"_a = 0,
+                "(da/dq, da/dv, da/dtau, dlambda/dq, dlambda/dv, dlambda/dtau, a, lambda): CUDA "
+                "(batch, nv * nv) and (batch, force_dimension * nv) row-major matrices.");
+            m.def(
+                "impulse_dynamics_cuda",
+                [=](B& b, T restitution, const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& impulse_guess, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    auto s = constraint_settings<T>(settings);
+                    nb::object v_plus = fresh(b, b.nv(), cuda_stream),
+                               impulse = guessed(b, s, impulse_guess, rows, cuda_stream);
+                    cu::impulse_dynamics(b.model.device, b.batch, restitution, s,
+                        cuda_tensor_data<T>(v_plus), cuda_tensor_data<T>(impulse), cuda_stream);
+                    return nb::make_tuple(to_batch(b, v_plus, b.nv(), cuda_stream),
+                        to_batch(b, impulse, rows, cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "restitution"_a = T(0), "settings"_a = none,
+                "impulse_guess"_a = none, "stream"_a = 0,
+                "(v_plus, impulse) of the uploaded q and v; impulse_guess, a CUDA (batch, "
+                "force_dimension) tensor, warm-starts the recursive solver.");
+            m.def(
+                "impulse_dynamics_jvp_cuda",
+                [=](B& b, T restitution, const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& impulse_guess, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b), n = b.nv();
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    auto s = constraint_settings<T>(settings);
+                    nb::object v_plus = fresh(b, n, cuda_stream),
+                               dv_plus = fresh(b, n, cuda_stream),
+                               impulse = guessed(b, s, impulse_guess, rows, cuda_stream),
+                               dimpulse = fresh(b, rows, cuda_stream);
+                    cu::impulse_dynamics_jvp(b.model.device, b.batch, restitution, s,
+                        cuda_tensor_data<T>(v_plus), cuda_tensor_data<T>(impulse),
+                        cuda_tensor_data<T>(dv_plus), cuda_tensor_data<T>(dimpulse), cuda_stream);
+                    return nb::make_tuple(to_batch(b, v_plus, n, cuda_stream),
+                        to_batch(b, impulse, rows, cuda_stream),
+                        to_batch(b, dv_plus, n, cuda_stream),
+                        to_batch(b, dimpulse, rows, cuda_stream));
+                },
+                "batch"_a, nb::kw_only(), "restitution"_a = T(0), "settings"_a = none,
+                "impulse_guess"_a = none, "stream"_a = 0,
+                "(v_plus, impulse, dv_plus, dimpulse) along the dq and dv uploaded via "
+                "upload_tangents_cuda.");
+            m.def(
+                "impulse_dynamics_vjp_cuda",
+                [=](B& b, const CudaIn2<T>& v_plus_bar,
+                    const std::optional<CudaIn2<T>>& impulse_bar, T restitution,
+                    const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& impulse_guess, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b), n = b.nv();
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object vbar = from_batch(b, v_plus_bar, n, cuda_stream);
+                    nb::object ibar
+                        = impulse_bar ? from_batch(b, *impulse_bar, rows, cuda_stream) : nb::none();
+                    auto s = constraint_settings<T>(settings);
+                    nb::object v_plus = fresh(b, n, cuda_stream),
+                               impulse = guessed(b, s, impulse_guess, rows, cuda_stream),
+                               q_bar = fresh(b, n, cuda_stream), v_bar = fresh(b, n, cuda_stream);
+                    cu::impulse_dynamics_vjp(b.model.device, b.batch, restitution, s,
+                        cuda_tensor_data<T>(vbar), pointer(ibar), cuda_tensor_data<T>(v_plus),
+                        cuda_tensor_data<T>(impulse), cuda_tensor_data<T>(q_bar),
+                        cuda_tensor_data<T>(v_bar), cuda_stream);
+                    return nb::make_tuple(to_batch(b, v_plus, n, cuda_stream),
+                        to_batch(b, impulse, rows, cuda_stream), to_batch(b, q_bar, n, cuda_stream),
+                        to_batch(b, v_bar, n, cuda_stream));
+                },
+                "batch"_a, "v_plus_bar"_a, nb::kw_only(), "impulse_bar"_a = none,
+                "restitution"_a = T(0), "settings"_a = none, "impulse_guess"_a = none,
+                "stream"_a = 0,
+                "(v_plus, impulse, q_bar, v_bar) for the CUDA cotangents v_plus_bar and "
+                "impulse_bar.");
+            m.def(
+                "impulse_dynamics_derivatives_cuda",
+                [=](B& b, T restitution, const PyConstraintSettings* settings,
+                    std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b), n = b.nv();
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object v_plus = fresh(b, n, cuda_stream),
+                               impulse = fresh(b, rows, cuda_stream);
+                    nb::object out[4];
+                    for (int k = 0; k < 4; ++k) {
+                        out[k] = fresh(b, (k < 2 ? n : rows) * n, cuda_stream);
+                    }
+                    cu::impulse_dynamics_derivatives(b.model.device, b.batch, restitution,
+                        constraint_settings<T>(settings), cuda_tensor_data<T>(v_plus),
+                        cuda_tensor_data<T>(impulse), cuda_tensor_data<T>(out[0]),
+                        cuda_tensor_data<T>(out[1]), cuda_tensor_data<T>(out[2]),
+                        cuda_tensor_data<T>(out[3]), cuda_stream);
+                    nb::list result;
+                    for (int k = 0; k < 4; ++k) {
+                        result.append(to_batch(b, out[k], (k < 2 ? n : rows) * n, cuda_stream));
+                    }
+                    result.append(to_batch(b, v_plus, n, cuda_stream));
+                    result.append(to_batch(b, impulse, rows, cuda_stream));
+                    return nb::tuple(result);
+                },
+                "batch"_a, nb::kw_only(), "restitution"_a = T(0), "settings"_a = none,
+                "stream"_a = 0,
+                "(dv_plus/dq, dv_plus/dv, dimpulse/dq, dimpulse/dv, v_plus, impulse): CUDA "
+                "row-major (batch, rows * nv) matrices.");
+            m.def(
+                "delassus_cuda",
+                [=](B& b, T damping, std::uintptr_t stream) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    nb::object G = fresh(b, rows * rows, cuda_stream);
+                    cu::delassus(
+                        b.model.device, b.batch, cuda_tensor_data<T>(G), damping, cuda_stream);
+                    return to_batch(b, G, rows * rows, cuda_stream);
+                },
+                "batch"_a, nb::kw_only(), "damping"_a = T(0), "stream"_a = 0,
+                "Every robot's Delassus matrix of the uploaded q plus damping I, a CUDA (batch, "
+                "force_dimension * force_dimension) tensor (symmetric).");
             m.def(
                 "frame_kinematics_cuda",
                 [](B& b, const std::vector<int>& frames, bool velocity, bool acceleration,

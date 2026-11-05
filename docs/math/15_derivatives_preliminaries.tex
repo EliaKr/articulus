@@ -72,11 +72,13 @@ $s_k$ its world motion-subspace column. Write $k\preceq j$ when $b(k)$ is an
 ancestor of or equal to $b(j)$ ($k$ is ``at or above'' $j$), and $k\succ j$ when
 $b(k)$ is a strict descendant of $b(j)$. Then
 \begin{equation}
+  \begin{gathered}
   v_i=\sum_{k\in\operatorname{path}(i)}s_k\dot q_k,
   \qquad
   a_i=a_0+\sum_{k\in\operatorname{path}(i)}\Bigl[s_k\ddot q_k+\bigl(v_{b(k)}\times s_k\bigr)\dot q_k\Bigr],
-  \qquad
+  \\
   \tau_j=s_j\cdot F_j,\quad F_j=\sum_{i\in\operatorname{sub}(b(j))}f_i,
+  \end{gathered}
 \end{equation}
 which is the world-frame form of the RNEA recursions
 (equations~\eqref{eq:velocity-recursion}, \eqref{eq:acceleration-recursion},

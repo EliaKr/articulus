@@ -1,0 +1,267 @@
+#pragma once
+
+// clang-format off
+/**
+ * @file constrained_dynamics_vjp.hpp
+ * @brief Cotangents of the constrained dynamics and of the impulses (`constrained_dynamics.hpp`).
+ *
+ * @details
+ * The adjoints of the tangents of `constrained_dynamics_jvp.hpp`: one constrained solve with the transposed system,
+ * then RNEA's VJP with the contacts and the contact accelerations' VJP at the solution.
+ *
+ * @guide{math,Section "Derivatives of the constrained dynamics"}
+ */
+// clang-format on
+
+#include <articulus/algorithm/constrained_dynamics.hpp>
+#include <articulus/algorithm/detail/core/constrained_aba_vjp.hpp>
+
+#include <algorithm>
+
+namespace articulus
+{
+
+    // clang-format off
+    /**
+     * @brief `constrained_aba` and the cotangents of @f$(q,v,\tau)@f$ for @f$(\bar a,\bar\lambda)@f$.
+     *
+     * @param a_bar Cotangent of `a`, length `nv`.
+     * @param lambda_bar Cotangent of `lambda`, `set.force_dimension()` values; null is zero.
+     * @param q_bar Output, length `nv` (overwritten).
+     * @param v_bar Output, length `nv` (overwritten).
+     * @param tau_bar Output, length `nv` (overwritten).
+     */
+    // clang-format on
+    template <class T>
+    ConstraintResult<T> constrained_aba_vjp(const ModelView<T>& model, Workspace<T>& workspace,
+        VjpWorkspace<T>& vjp, const ContactSet<T>& set, const T* q, const T* v, const T* tau,
+        const T* a_bar, const T* lambda_bar, const ConstraintSettings<T>& settings, T* a, T* lambda,
+        T* q_bar, T* v_bar, T* tau_bar, const T* references = nullptr)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_constraint_settings(settings);
+        detail::require_coordinate_arrays(model, v, tau, a_bar, a, q_bar, v_bar, tau_bar);
+        detail::require_buffer(lambda, static_cast<std::size_t>(set.force_dimension()), "lambda");
+#endif
+        if (settings.solver == ConstraintSolver::Direct) {
+            auto direct = detail::constraint_direct(model, workspace, set, settings, q);
+            const std::size_t n = static_cast<std::size_t>(model.nv);
+            const std::size_t m = static_cast<std::size_t>(set.force_dimension());
+            T* vectors = workspace.constraint_vectors.data();
+            T* values = workspace.constraint_values.data();
+            std::fill(q_bar, q_bar + n, T(0));
+            std::fill(v_bar, v_bar + n, T(0));
+            ConstraintResult<T> result { };
+            detail::constraint_run(
+                model, workspace, nullptr, &vjp, set, q, v, references, [&](auto& context) {
+                    const SpatialMotion<T> root { Vec3<T> { }, -model.gravity };
+                    result = detail::direct_primal(direct, context, model, settings, tau, a, lambda,
+                        vectors + 2 * n, values + 2 * m);
+                    // K (w1, y) = (a_bar, -lambda_bar), w2 = -y, with lambda_bar projected for
+                    // redundant contacts.
+                    T* y = values;
+                    for (std::size_t c = 0; c < m; ++c) {
+                        y[c] = lambda_bar != nullptr ? -lambda_bar[c] : T(0);
+                    }
+                    if (detail::direct_singular(direct)) {
+                        detail::direct_project_cotangent(direct, y, y);
+                    }
+                    detail::direct_solve(direct, a_bar, y, tau_bar, y);
+                    detail::negate_values(y, direct.m);
+                    context.q_bar_output = q_bar;
+                    context.v_bar_output = v_bar;
+                    context.a_bar_output = vectors + n;
+                    detail::algorithm_core::constrained_aba_pullback(
+                        context, root, settings, a, lambda, vectors, y, values + m, tau_bar);
+                });
+            return result;
+        }
+        std::fill(q_bar, q_bar + model.nv, T(0));
+        std::fill(v_bar, v_bar + model.nv, T(0));
+        detail::algorithm_core::ConstraintStatus<T> status { }, cotangent { };
+        // `projection`: with redundant contacts, lambda_bar onto what can change the forces.
+        const auto run = [&](detail::ConstraintDirect<T>* projection) {
+            std::fill(q_bar, q_bar + model.nv, T(0));
+            std::fill(v_bar, v_bar + model.nv, T(0));
+            detail::constraint_run(
+                model, workspace, nullptr, &vjp, set, q, v, references, [&](auto& context) {
+                    const SpatialMotion<T> root { Vec3<T> { }, -model.gravity };
+                    const std::size_t n = static_cast<std::size_t>(model.nv);
+                    const std::size_t m = static_cast<std::size_t>(set.force_dimension());
+                    T* vectors = workspace.constraint_vectors.data();
+                    T* values = workspace.constraint_values.data();
+                    context.tau_input = tau;
+                    context.acceleration_output = a;
+                    status = detail::algorithm_core::constrained_aba(
+                        context, root, settings, a, lambda);
+                    const T* cotangent_of_lambda = lambda_bar;
+                    if (projection != nullptr && lambda_bar != nullptr) {
+                        detail::direct_frames(*projection, context);
+                        T* projected = projection->dense.R2v;
+                        detail::direct_project_cotangent(*projection, lambda_bar, projected);
+                        cotangent_of_lambda = projected;
+                    }
+                    context.q_bar_output = q_bar;
+                    context.v_bar_output = v_bar;
+                    context.a_bar_output = vectors + n;
+                    cotangent = detail::algorithm_core::constrained_aba_cotangent(context, root,
+                        settings, a, lambda, a_bar, cotangent_of_lambda, vectors, values,
+                        values + m, tau_bar);
+                });
+        };
+        run(nullptr);
+        // An unconverged cotangent solve is that of redundant contacts, whose cotangent system
+        // has no exact solution unless lambda_bar is projected (or of a contact configuration too
+        // ill-conditioned to resolve, for which the projection changes nothing).
+        if (lambda_bar != nullptr
+            && cotangent.residual_squared > settings.tolerance * settings.tolerance) {
+            auto projection = detail::constraint_direct(model, workspace, set, settings, q);
+            run(&projection);
+        }
+        return detail::constraint_result(status);
+    }
+
+    /** @overload */
+    template <class T>
+    ConstraintResult<T> constrained_aba_vjp(const Model<T>& model, Workspace<T>& workspace,
+        VjpWorkspace<T>& vjp, const ContactSet<T>& set, const T* q, const T* v, const T* tau,
+        const T* a_bar, const T* lambda_bar, const ConstraintSettings<T>& settings, T* a, T* lambda,
+        T* q_bar, T* v_bar, T* tau_bar, const T* references = nullptr)
+    {
+        return constrained_aba_vjp(model.view(), workspace, vjp, set, q, v, tau, a_bar, lambda_bar,
+            settings, a, lambda, q_bar, v_bar, tau_bar, references);
+    }
+
+    // clang-format off
+    /**
+     * @brief `impulse_dynamics` and the cotangents of @f$(q,v)@f$ for @f$(\bar v^+,\bar\Lambda)@f$.
+     *
+     * @param v_plus_bar Cotangent of `v_plus`, length `nv`.
+     * @param impulse_bar Cotangent of `impulse`; null is zero.
+     */
+    // clang-format on
+    template <class T>
+    ConstraintResult<T> impulse_dynamics_vjp(const ModelView<T>& model, Workspace<T>& workspace,
+        VjpWorkspace<T>& vjp, const ContactSet<T>& set, const T* q, const T* v, T restitution,
+        const T* v_plus_bar, const T* impulse_bar, const ConstraintSettings<T>& settings, T* v_plus,
+        T* impulse, T* q_bar, T* v_bar)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        detail::validate_constraint_settings(settings);
+        detail::require_coordinate_arrays(model, v, v_plus_bar, v_plus, q_bar, v_bar);
+        detail::require_buffer(impulse, static_cast<std::size_t>(set.force_dimension()), "impulse");
+#endif
+        if (settings.solver == ConstraintSolver::Direct) {
+            auto direct = detail::constraint_direct(model, workspace, set, settings, q);
+            const std::size_t n = static_cast<std::size_t>(model.nv);
+            const std::size_t m = static_cast<std::size_t>(set.force_dimension());
+            T* vectors = workspace.constraint_vectors.data();
+            T* values = workspace.constraint_values.data();
+            T* through = vectors + 5 * n;
+            std::fill(q_bar, q_bar + n, T(0));
+            std::fill(through, through + n, T(0));
+            ConstraintResult<T> result { };
+            detail::constraint_run(
+                model, workspace, nullptr, &vjp, set, q, v, nullptr, [&](auto& context) {
+                    T* free = values + 2 * m;
+                    T* w = vectors + 2 * n;
+                    T* zero = vectors + 3 * n;
+                    T* w1 = vectors + n;
+                    detail::algorithm_core::impulse_free_residual(context, restitution, free);
+                    detail::direct_frames(direct, context);
+                    detail::negate_values(free, direct.m);
+                    result.iterations = detail::direct_solve(
+                        direct, static_cast<const T*>(nullptr), free, v_plus, impulse);
+                    detail::negate_values(free, direct.m);
+                    result.residual = detail::direct_residual(direct, v_plus, free);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        w[i] = v_plus[i] + (T(1) + restitution) * v[i];
+                        zero[i] = T(0);
+                    }
+                    T* y = values;
+                    for (std::size_t c = 0; c < m; ++c) {
+                        y[c] = impulse_bar != nullptr ? -impulse_bar[c] : T(0);
+                    }
+                    if (detail::direct_singular(direct)) {
+                        detail::direct_project_cotangent(direct, y, y);
+                    }
+                    detail::direct_solve(direct, v_plus_bar, y, w1, y);
+                    detail::negate_values(y, direct.m);
+                    context.v_input = zero;
+                    context.dv_input = zero;
+                    context.q_bar_output = q_bar;
+                    context.v_bar_output = v_bar;
+                    context.a_bar_output = through;
+                    detail::algorithm_core::impulse_dynamics_pullback(
+                        context, v_plus, impulse, w, w1, vectors, vectors + 4 * n, y, values + m);
+                });
+            for (std::size_t i = 0; i < n; ++i) {
+                v_plus[i] += v[i];
+                v_bar[i] = v_plus_bar[i] + (T(1) + restitution) * through[i];
+            }
+            return result;
+        }
+        const std::size_t n = static_cast<std::size_t>(model.nv);
+        T* vectors = workspace.constraint_vectors.data();
+        T* through_contacts = vectors + 5 * n;
+        detail::algorithm_core::ConstraintStatus<T> status { }, cotangent { };
+        // `projection`: with redundant contacts, impulse_bar onto what can change the impulses.
+        const auto run = [&](detail::ConstraintDirect<T>* projection) {
+            std::fill(q_bar, q_bar + model.nv, T(0));
+            std::fill(through_contacts, through_contacts + n, T(0));
+            detail::constraint_run(
+                model, workspace, nullptr, &vjp, set, q, v, nullptr, [&](auto& context) {
+                    const std::size_t m = static_cast<std::size_t>(set.force_dimension());
+                    T* values = workspace.constraint_values.data();
+                    T* w = vectors + 2 * n;
+                    T* zero = vectors + 3 * n;
+                    status = detail::algorithm_core::impulse_dynamics(
+                        context, settings, restitution, v_plus, impulse);
+                    const T* cotangent_of_impulse = impulse_bar;
+                    if (projection != nullptr && impulse_bar != nullptr) {
+                        detail::direct_frames(*projection, context);
+                        T* projected = projection->dense.R2v;
+                        detail::direct_project_cotangent(*projection, impulse_bar, projected);
+                        cotangent_of_impulse = projected;
+                    }
+                    for (std::size_t i = 0; i < n; ++i) {
+                        w[i] = v_plus[i] + (T(1) + restitution) * v[i];
+                        zero[i] = T(0);
+                    }
+                    context.v_input = zero;
+                    context.dv_input = zero;
+                    context.q_bar_output = q_bar;
+                    context.v_bar_output = v_bar;
+                    context.a_bar_output = through_contacts;
+                    cotangent = detail::algorithm_core::impulse_dynamics_cotangent(context,
+                        settings, v_plus, impulse, w, v_plus_bar, cotangent_of_impulse, vectors + n,
+                        vectors, vectors + 4 * n, values, values + m);
+                });
+        };
+        run(nullptr);
+        // As in constrained_aba_vjp: an unconverged cotangent solve is that of redundant
+        // contacts.
+        if (impulse_bar != nullptr
+            && cotangent.residual_squared > settings.tolerance * settings.tolerance) {
+            auto projection = detail::constraint_direct(model, workspace, set, settings, q);
+            run(&projection);
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            v_plus[i] += v[i];
+            v_bar[i] = v_plus_bar[i] + (T(1) + restitution) * through_contacts[i];
+        }
+        return detail::constraint_result(status);
+    }
+
+    /** @overload */
+    template <class T>
+    ConstraintResult<T> impulse_dynamics_vjp(const Model<T>& model, Workspace<T>& workspace,
+        VjpWorkspace<T>& vjp, const ContactSet<T>& set, const T* q, const T* v, T restitution,
+        const T* v_plus_bar, const T* impulse_bar, const ConstraintSettings<T>& settings, T* v_plus,
+        T* impulse, T* q_bar, T* v_bar)
+    {
+        return impulse_dynamics_vjp(model.view(), workspace, vjp, set, q, v, restitution,
+            v_plus_bar, impulse_bar, settings, v_plus, impulse, q_bar, v_bar);
+    }
+
+} // namespace articulus

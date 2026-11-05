@@ -4,6 +4,8 @@
 #include <articulus/algorithm/centroidal_derivatives.hpp>
 #include <articulus/algorithm/centroidal_jvp.hpp>
 #include <articulus/algorithm/centroidal_vjp.hpp>
+#include <articulus/algorithm/constrained_dynamics_derivatives.hpp>
+#include <articulus/algorithm/constrained_dynamics_vjp.hpp>
 #include <articulus/algorithm/contacts_jvp.hpp>
 #include <articulus/algorithm/contacts_vjp.hpp>
 #include <articulus/algorithm/coriolis_jvp.hpp>
@@ -451,6 +453,29 @@ namespace articulus_test::scalar_allocations
         const articulus::ContactForces<T> with_cotangents { &set, lambda.data(), nullptr,
             lambda_bar.data() };
 
+        // The constrained dynamics, with Baumgarte's terms against references at the origin.
+        articulus::ConstraintSettings<T> settings { };
+        settings.max_iterations = 4;
+        settings.Kp = T(2);
+        settings.Kd = T(1);
+        std::vector<T> references(static_cast<std::size_t>(set.size()) * 7, T(0));
+        for (int contact = 0; contact < set.size(); ++contact) {
+            references[static_cast<std::size_t>(contact) * 7] = T(1);
+        }
+        articulus::ConstraintSettings<T> direct = settings;
+        direct.solver = articulus::ConstraintSolver::Direct;
+        std::vector<T> constrained0(dimension * nv), constrained1(dimension * nv),
+            constrained2(dimension * nv), G(dimension * dimension);
+
+        // The workspace sizes its per-contact and dense scratch on its first constrained calls with
+        // a set.
+        articulus::constrained_aba(model, workspace, set, q.data(), v.data(), tau.data(), settings,
+            out0.data(), lambda.data(), references.data());
+        articulus::constrained_aba_derivatives(model, workspace, derivatives, jvp, set, q.data(),
+            v.data(), tau.data(), settings, out0.data(), lambda.data(), matrix0.data(),
+            matrix1.data(), matrix2.data(), constrained0.data(), constrained1.data(),
+            constrained2.data(), references.data());
+
         const articulus::SpatialForce<T>* const none = nullptr;
         allocation::Report report;
         for (int iteration = 0; iteration < 3; ++iteration) {
@@ -524,6 +549,66 @@ namespace articulus_test::scalar_allocations
             report.check("contact_acceleration_vjp", [&] {
                 articulus::contact_acceleration_vjp(model, workspace, vjp, set, q.data(), v.data(),
                     a.data(), dlambda.data(), r.data(), out0.data(), out1.data(), out2.data());
+            });
+            report.check("constrained_aba", [&] {
+                articulus::constrained_aba(model, workspace, set, q.data(), v.data(), tau.data(),
+                    settings, out0.data(), lambda.data(), references.data());
+            });
+            report.check("constrained_aba_jvp", [&] {
+                articulus::constrained_aba_jvp(model, workspace, jvp, set, q.data(), v.data(),
+                    tau.data(), dq.data(), v.data(), a.data(), settings, out0.data(), lambda.data(),
+                    out1.data(), dlambda.data(), references.data());
+            });
+            report.check("constrained_aba_vjp", [&] {
+                articulus::constrained_aba_vjp(model, workspace, vjp, set, q.data(), v.data(),
+                    tau.data(), a.data(), dlambda.data(), settings, out0.data(), lambda.data(),
+                    out1.data(), out2.data(), out3.data(), references.data());
+            });
+            report.check("constrained_aba_derivatives", [&] {
+                articulus::constrained_aba_derivatives(model, workspace, derivatives, jvp, set,
+                    q.data(), v.data(), tau.data(), settings, out0.data(), lambda.data(),
+                    matrix0.data(), matrix1.data(), matrix2.data(), constrained0.data(),
+                    constrained1.data(), constrained2.data(), references.data());
+            });
+            report.check("impulse_dynamics", [&] {
+                articulus::impulse_dynamics(model, workspace, set, q.data(), v.data(), T(0.2),
+                    settings, out0.data(), lambda.data());
+            });
+            report.check("impulse_dynamics_jvp", [&] {
+                articulus::impulse_dynamics_jvp(model, workspace, jvp, set, q.data(), v.data(),
+                    T(0.2), dq.data(), a.data(), settings, out0.data(), lambda.data(), out1.data(),
+                    dlambda.data());
+            });
+            report.check("impulse_dynamics_vjp", [&] {
+                articulus::impulse_dynamics_vjp(model, workspace, vjp, set, q.data(), v.data(),
+                    T(0.2), a.data(), dlambda.data(), settings, out0.data(), lambda.data(),
+                    out1.data(), out2.data());
+            });
+            report.check("impulse_dynamics_derivatives", [&] {
+                articulus::impulse_dynamics_derivatives(model, workspace, derivatives, jvp, set,
+                    q.data(), v.data(), T(0.2), settings, out0.data(), lambda.data(),
+                    matrix0.data(), matrix1.data(), constrained0.data(), constrained1.data());
+            });
+            report.check("delassus",
+                [&] { articulus::delassus(model, workspace, set, q.data(), G.data()); });
+            report.check("constrained_aba direct", [&] {
+                articulus::constrained_aba(model, workspace, set, q.data(), v.data(), tau.data(),
+                    direct, out0.data(), lambda.data(), references.data());
+            });
+            report.check("constrained_aba_jvp direct", [&] {
+                articulus::constrained_aba_jvp(model, workspace, jvp, set, q.data(), v.data(),
+                    tau.data(), dq.data(), v.data(), a.data(), direct, out0.data(), lambda.data(),
+                    out1.data(), dlambda.data(), references.data());
+            });
+            report.check("constrained_aba_vjp direct", [&] {
+                articulus::constrained_aba_vjp(model, workspace, vjp, set, q.data(), v.data(),
+                    tau.data(), a.data(), dlambda.data(), direct, out0.data(), lambda.data(),
+                    out1.data(), out2.data(), out3.data(), references.data());
+            });
+            report.check("impulse_dynamics_vjp direct", [&] {
+                articulus::impulse_dynamics_vjp(model, workspace, vjp, set, q.data(), v.data(),
+                    T(0.2), a.data(), dlambda.data(), direct, out0.data(), lambda.data(),
+                    out1.data(), out2.data());
             });
         }
         report.require_none("contact calls");

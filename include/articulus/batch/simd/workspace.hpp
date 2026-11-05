@@ -1132,6 +1132,81 @@ namespace articulus::simd
             return contact_motion_[body_index(body, packed_robot)];
         }
 
+        // The constrained dynamics' scratch, sized on first use for `count` contacts of
+        // `dimension` values: per worker slot a force and an offset per contact, three
+        // batch-sized arrays of contact values, and each pack's iterations and residual. Not
+        // thread-safe: call before parallel_for.
+        void reserve_constraints(int count, int dimension)
+        {
+            if (count > constraint_stride_) {
+                constraint_stride_ = count;
+                const std::size_t size = static_cast<std::size_t>(count) * scratch_slots_;
+                constraint_force_.assign(size, SpatialForce<pack_type> { });
+                constraint_base_force_.assign(size, SpatialForce<pack_type> { });
+                constraint_offset_.assign(size, SpatialMotion<pack_type> { });
+            }
+            const std::size_t values
+                = static_cast<std::size_t>(dimension) * static_cast<std::size_t>(batch_size_) * 3;
+            if (constraint_values_.size() < values) {
+                constraint_values_.resize(values);
+            }
+            if (constraint_iterations_.size() < static_cast<std::size_t>(packed_batch_size_)) {
+                constraint_iterations_.resize(static_cast<std::size_t>(packed_batch_size_));
+                constraint_residual_.resize(static_cast<std::size_t>(packed_batch_size_));
+                constraint_cotangent_residual_.resize(static_cast<std::size_t>(packed_batch_size_));
+            }
+        }
+
+        // Contact-value scratch `index` (0 to 2), the whole batch in the force arrays' layout.
+        T* constraint_values(int index, int dimension)
+        {
+            return constraint_values_.data()
+                + static_cast<std::size_t>(index) * dimension * batch_size_;
+        }
+
+        // Batch-sized dense scratch of the Delassus matrices and the dense derivatives, sized on
+        // first use. Not thread-safe.
+        std::vector<T>& constraint_dense(std::size_t size)
+        {
+            if (constraint_dense_.size() < size) {
+                constraint_dense_.resize(size);
+            }
+            return constraint_dense_;
+        }
+
+        int& constraint_iterations(int packed_robot)
+        {
+            return constraint_iterations_[static_cast<std::size_t>(packed_robot)];
+        }
+
+        T& constraint_residual(int packed_robot)
+        {
+            return constraint_residual_[static_cast<std::size_t>(packed_robot)];
+        }
+
+        // The squared residual of a pack's cotangent solve (the VJPs).
+        T& constraint_cotangent_residual(int packed_robot)
+        {
+            return constraint_cotangent_residual_[static_cast<std::size_t>(packed_robot)];
+        }
+
+        SpatialForce<pack_type>& constraint_force(int contact, int slot)
+        {
+            return constraint_force_[static_cast<std::size_t>(slot) * constraint_stride_ + contact];
+        }
+
+        SpatialForce<pack_type>& constraint_base_force(int contact, int slot)
+        {
+            return constraint_base_force_[static_cast<std::size_t>(slot) * constraint_stride_
+                + contact];
+        }
+
+        SpatialMotion<pack_type>& constraint_offset(int contact, int slot)
+        {
+            return constraint_offset_[static_cast<std::size_t>(slot) * constraint_stride_
+                + contact];
+        }
+
         SpatialMotion<pack_type>& world_subspace(int velocity_index, int packed_robot)
         {
             return world_subspace_[static_cast<std::size_t>(packed_robot) * model_->nv()
@@ -1312,7 +1387,7 @@ namespace articulus::simd
         // one to spare), with two cache lines between the workers' blocks.
         static std::size_t pack_block_stride(const Model<T>& model)
         {
-            constexpr std::size_t arrays = 10;
+            constexpr std::size_t arrays = 14;
             constexpr std::size_t separation = 128 / sizeof(T);
             return (static_cast<std::size_t>(model.nq()) + arrays * model.nv()) * Width
                 + separation;
@@ -1668,6 +1743,16 @@ namespace articulus::simd
         std::vector<SpatialForce<pack_type>> contact_wrench_;
         std::vector<SpatialForce<pack_type>> contact_tangent_;
         std::vector<SpatialMotion<pack_type>> contact_motion_;
+        // The constrained dynamics: per worker slot, a frame force and an offset per contact.
+        std::vector<SpatialForce<pack_type>> constraint_force_;
+        std::vector<SpatialForce<pack_type>> constraint_base_force_;
+        std::vector<SpatialMotion<pack_type>> constraint_offset_;
+        int constraint_stride_ { };
+        std::vector<T> constraint_values_;
+        std::vector<T> constraint_dense_;
+        std::vector<int> constraint_iterations_;
+        std::vector<T> constraint_residual_;
+        std::vector<T> constraint_cotangent_residual_;
         DerivativeStorage derivative_storage_;
         JvpStorage jvp_storage_;
         VjpStorage vjp_storage_;

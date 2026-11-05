@@ -24,6 +24,7 @@
 \newtcolorbox{ataglance}[1][Section at a glance]{breakable,guidebox,colback=blue!4!white,colframe=blue!50!black,title={#1}}
 \newtcolorbox{workedexample}[1]{breakable,guidebox,colback=green!4!white,colframe=green!40!black,title={Worked example: #1}}
 \newtcolorbox{derivbox}[1]{breakable,guidebox,colback=orange!4!white,colframe=orange!60!black,title={#1}}
+\newtcolorbox{caveatbox}[1]{breakable,guidebox,colback=red!5!white,colframe=red!60!black,title={Caution: #1}}
 
 \definecolor{codegray}{RGB}{245,245,245}
 \definecolor{codecomment}{RGB}{70,110,70}
@@ -55,4 +56,7 @@
 \newcommand{\norm}[1]{\left\lVert #1\right\rVert}
 \newcommand{\transpose}{^{\mathsf T}}
 \newcommand{\inv}{^{-1}}
-\newcommand{\code}[1]{\texttt{#1}}
+% Code names in typewriter type; a line may break after an underscore, so long names do not run
+% into the margin.
+\newcommand{\codeunderscore}{\textunderscore\allowbreak}
+\newcommand{\code}[1]{\texttt{\let\_\codeunderscore#1}}

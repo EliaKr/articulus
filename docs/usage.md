@@ -1024,6 +1024,67 @@ forces are batch state, like the external forces: `Batch::upload_contacts(contac
 `upload_contact_force_tangent(...)`, and `contact_force_bar_device()` for the VJPs' `lambda_bar`; `clear_contacts()`
 detaches the set. The math is in [articulus_math.pdf](articulus_math.pdf), Section "Contacts".
 
+## Constrained dynamics
+
+The forward dynamics under contacts solve `M a + h - Jc^T lambda = tau` and `contact_acceleration(q, v, a) + gamma = 0`
+for the accelerations and the forces together, with `lambda` in the contacts' coordinates as above:
+
+```cpp
+#include <articulus/algorithm/constrained_dynamics.hpp>              // constrained_aba, impulse_dynamics, delassus
+#include <articulus/algorithm/constrained_dynamics_derivatives.hpp>  // (_jvp.hpp, _vjp.hpp: tangents, cotangents)
+
+articulus::ConstraintSettings<double> settings;           // Recursive solver, adaptive mu, tolerance 1e-10
+const auto result = articulus::constrained_aba(model, workspace, contacts, q, v, tau, settings, a, lambda);
+if (result.residual > settings.tolerance) { /* not converged in settings.max_iterations refinements */ }
+
+settings.Kp = 100.0; settings.Kd = 20.0;                  // Baumgarte: r + Kd Jc v + Kp e = 0
+articulus::constrained_aba(model, workspace, contacts, q, v, tau, settings, a, lambda, references);
+// references: 7 values per contact, a unit quaternion (w, x, y, z) and a position, as a free-flyer configuration
+
+settings.warm_start = true;                              // start from the forces already in lambda:
+articulus::constrained_aba(model, workspace, contacts, q, v, tau, settings, a, lambda);   // e.g. the previous step's
+
+articulus::impulse_dynamics(model, workspace, contacts, q, v, restitution, settings, v_plus, impulse);
+articulus::delassus(model, workspace, contacts, q, G, damping);   // Jc M^-1 Jc^T + damping I, column-major
+```
+
+The `Recursive` solver is a proximal iteration whose inner solve is ABA with each contact's constrained directions
+added to its body's inertia, `O(N)` per refinement; `mu` is the proximal parameter (each refinement shrinks the error by
+`mu / (mu + sigma)` along an eigenvalue `sigma` of the Delassus matrix) and decreases from `mu` to `mu_min` when the
+refinements stall. With `warm_start` it starts from the forces already in `lambda` (`impulse` for `impulse_dynamics`)
+instead of zero; in a simulation loop the previous step's forces typically leave nothing to refine. The `Direct` solver
+factors the mass matrix from CRBA on the tree's sparsity, forms the Delassus matrix from that factor and factors it,
+exact whenever it is not singular; it ignores `warm_start`. `constrained_aba_jvp`, `_vjp` and `_derivatives` (and the
+same for `impulse_dynamics`) are the derivatives of the converged solution by the implicit function theorem; the
+references are constants. The dense `_derivatives` take their primal from the solver of the settings, and with
+`Direct` from the factors they build anyway. `simd::` takes the batch in both
+layouts (references `[(contact * 7 + entry) * batch + robot]`, or robot-major), with the dense derivatives
+coordinate-major only; `cuda::` runs on the batch's attached set and state, with each robot's status from
+`Batch::download_constraint_status`.
+
+> [!WARNING]
+> **Redundant contacts.** When the contacts are redundant (for example four foot wrenches on flat ground, or a wrench
+> and a point on the same frame) the Delassus matrix is singular: the accelerations are unique, the forces are not.
+>
+> - **Forces:** both solvers return the forces of **least norm in the contacts' frames**. For point contacts and for
+>   `Local` or `LocalWorldAligned` wrenches that is also the least-norm `lambda`; for `World` wrenches it is not.
+> - **Warm start:** the recursive solver keeps the guess's part along the redundancy: with `warm_start` the forces are
+>   those **nearest the guess** in the contacts' frames, not those of least norm.
+> - **Tangents:** `dlambda` is the least-norm solution of the linearized system. It omits the change of the forces
+>   along the redundancy, which is nonzero when the redundancy turns with `q`. `Jc^T lambda` and the accelerations'
+>   derivatives are exact.
+> - **Cotangents:** the VJPs **project `lambda_bar`** onto what can change the least-norm forces (the range of the
+>   frame-space Delassus matrix); without it the cotangent system has no solution. The VJPs stay the exact adjoints of
+>   the JVPs.
+> - **Accuracy:** the forces' error is about `tolerance` over the Delassus matrix's smallest nonzero eigenvalue.
+>   `float` resolves condition numbers well below `1e5` only; at a kinematic singularity `float` does not converge and
+>   `result.residual` stays above the tolerance.
+> - **Roundoff:** the recursive solution carries a roundoff of about `epsilon / mu` of its size (`4e-11` on
+>   accelerations of size 100 at the default `mu = 1e-4`). Finite-difference checks of it need `mu >= 1e-2` or a step
+>   well above that; the analytic derivatives do not depend on it.
+
+The math is in [articulus_math.pdf](articulus_math.pdf), Section "Constrained dynamics".
+
 ## Armature, damping and friction
 
 These are off by default. A model can apply them to its joints, per velocity coordinate:

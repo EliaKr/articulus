@@ -79,6 +79,13 @@ namespace articulus::simd::detail
         const T* contact_force_tangents { nullptr };
         T* contact_force_cotangents { nullptr };
         bool contact_robot_major { false };
+        // The constrained dynamics (core/constrained_aba.hpp): the solve's step buffer, in the
+        // coordinate arrays' layout, and the contacts' reference placements, in the force arrays'.
+        T* constraint_step_data { nullptr };
+        T* constraint_base_data { nullptr };
+        // The mu of the current factors, shared by the pack.
+        T constraint_mu { };
+        const T* constraint_references { nullptr };
 
         ARTICULUS_FORCEINLINE int scratch() const { return WorkerScratch ? slot : packed_robot; }
 
@@ -679,6 +686,149 @@ namespace articulus::simd::detail
             return workspace.contact_wrench(body, scratch());
         }
 
+        // Value `entry` of contact `contact`'s reference, 7 values per contact:
+        // `references[(contact * 7 + entry) * batch_size + robot]`, or with contact_robot_major
+        // `references[robot * 7 * count + contact * 7 + entry]`.
+        value_type constraint_reference(int contact, int entry) const
+        {
+            const int batch_size = workspace.batch_size();
+            const int base = packed_robot * Width;
+            const int index = contact * 7 + entry;
+            if (!contact_robot_major) {
+                return load_coordinate<T, Width>(constraint_references, index, batch_size, base);
+            }
+            const int stride = contact_set->count * 7;
+            std::array<T, Width> values { };
+            for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                values[static_cast<std::size_t>(lane)]
+                    = constraint_references[static_cast<std::size_t>(base + lane) * stride + index];
+            }
+            return value_type::load(values.data());
+        }
+
+        SpatialForce<value_type>& constraint_force(int contact)
+        {
+            return workspace.constraint_force(contact, scratch());
+        }
+
+        SpatialMotion<value_type>& constraint_offset(int contact)
+        {
+            return workspace.constraint_offset(contact, scratch());
+        }
+
+        SpatialForce<value_type>& constraint_base_force(int contact)
+        {
+            return workspace.constraint_base_force(contact, scratch());
+        }
+
+        // A robot that has not converged did not shrink its residual by the stall ratio (all
+        // squared); the pack then decreases mu for all its robots.
+        // The pack's robots; the lanes past the batch's end pad the last pack and never decide.
+        int constraint_lanes() const
+        {
+            const int remaining = workspace.batch_size() - packed_robot * Width;
+            return remaining < Width ? remaining : Width;
+        }
+
+        bool constraint_stalled(value_type norm, value_type previous, T stall, T tolerance) const
+        {
+            for (int lane = 0; lane < constraint_lanes(); ++lane) {
+                if (norm.lane(lane) > tolerance && norm.lane(lane) > stall * previous.lane(lane)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // The mass solve's residual is the step buffer, b (null is zero), and so is its result.
+        void constraint_step_begin(const T* b)
+        {
+            for (int i = 0; i < model.nv(); ++i) {
+                store_coordinate<T, Width>(b != nullptr
+                        ? load_coordinate<T, Width>(b, i, io_batch_size, io_base)
+                        : value_type { },
+                    constraint_step_data, i, io_batch_size, io_base);
+            }
+            dtau_output = constraint_step_data;
+            ddq_output = constraint_step_data;
+        }
+
+        void constraint_step_store(T* x) const
+        {
+            for (int i = 0; i < model.nv(); ++i) {
+                store_coordinate<T, Width>(
+                    load_coordinate<T, Width>(constraint_step_data, i, io_batch_size, io_base), x,
+                    i, io_batch_size, io_base);
+            }
+        }
+
+        // x = base + the step.
+        void constraint_step_from(T* x, const T* base) const
+        {
+            for (int i = 0; i < model.nv(); ++i) {
+                store_coordinate<T, Width>(
+                    load_coordinate<T, Width>(base, i, io_batch_size, io_base)
+                        + load_coordinate<T, Width>(
+                            constraint_step_data, i, io_batch_size, io_base),
+                    x, i, io_batch_size, io_base);
+            }
+        }
+
+        void constraint_copy(T* target, const T* source) const
+        {
+            for (int i = 0; i < model.nv(); ++i) {
+                store_coordinate<T, Width>(
+                    load_coordinate<T, Width>(source, i, io_batch_size, io_base), target, i,
+                    io_batch_size, io_base);
+            }
+        }
+
+        // Contact `contact`'s frame transform from the world, 12 values (E row by row, then r),
+        // `frames[(contact * 12 + entry) * batch_size + robot]`.
+        void store_constraint_frame(
+            T* frames, int contact, const SpatialTransform<value_type>& W) const
+        {
+            const int batch_size = workspace.batch_size();
+            const int base = packed_robot * Width;
+            const auto put = [&](int entry, value_type value) {
+                const std::size_t index
+                    = static_cast<std::size_t>(contact * 12 + entry) * batch_size + base;
+                for (int lane = 0; lane < Width && base + lane < batch_size; ++lane) {
+                    frames[index + lane] = value.lane(lane);
+                }
+            };
+            for (int k = 0; k < 9; ++k) {
+                put(k, W.E.v[k]);
+            }
+            for (int k = 0; k < 3; ++k) {
+                put(9 + k, W.r[k]);
+            }
+        }
+
+        // rhs = x - rhs (null x is zero).
+        void constraint_subtract_from(T* rhs, const T* x) const
+        {
+            for (int i = 0; i < model.nv(); ++i) {
+                const value_type base = x != nullptr
+                    ? load_coordinate<T, Width>(x, i, io_batch_size, io_base)
+                    : value_type { };
+                store_coordinate<T, Width>(
+                    base - load_coordinate<T, Width>(rhs, i, io_batch_size, io_base), rhs, i,
+                    io_batch_size, io_base);
+            }
+        }
+
+        // Every robot: the iteration stops for the pack when all its robots have converged.
+        bool constraint_converged(value_type norm, T tolerance) const
+        {
+            for (int lane = 0; lane < constraint_lanes(); ++lane) {
+                if (!(norm.lane(lane) <= tolerance)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         SpatialForce<value_type>& contact_tangent(int body)
         {
             return workspace.contact_tangent(body, scratch());
@@ -1215,6 +1365,14 @@ namespace articulus::simd::detail
             store_coordinate<T, Width>(
                 -load_coordinate<T, Width>(v_bar_output, vi, batch_size, base), v_bar_output, vi,
                 batch_size, base);
+        }
+
+        void negate_a_bar(int body, int column) const
+        {
+            const int vi = model.v_index()[body] + column;
+            store_coordinate<T, Width>(
+                -load_coordinate<T, Width>(a_bar_output, vi, io_batch_size, io_base), a_bar_output,
+                vi, io_batch_size, io_base);
         }
 
         // Seeds a mimic body's own force_cotangent from its source's tau_bar (the

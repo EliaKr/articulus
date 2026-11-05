@@ -233,7 +233,28 @@ namespace articulus
         SpatialForce<T>* contact_wrench { };
         SpatialForce<T>* contact_tangent { };
         SpatialMotion<T>* contact_motion { };
+        // The constrained dynamics (see the CUDA constrained_dynamics.hpp), allocated on first use:
+        // per contact a frame force, its base and an offset, contact * batch_size + environment;
+        // the solve's step and base, and `constraint_vector_count` coordinate vectors of scratch,
+        // coordinate * batch_size + environment; three contact-value arrays of scratch, entry *
+        // batch_size + environment; each robot's status; and `constraint_dense_size` values of
+        // dense scratch per robot, environment * constraint_dense_size.
+        SpatialForce<T>* constraint_force { };
+        SpatialForce<T>* constraint_base_force { };
+        SpatialMotion<T>* constraint_offset { };
+        T* constraint_step { };
+        T* constraint_base { };
+        T* constraint_vectors { };
+        T* constraint_values { };
+        int* constraint_iterations { };
+        T* constraint_residual { };
+        T* constraint_cotangent_residual { };
+        T* constraint_dense { };
+        std::size_t constraint_dense_size { };
     };
+
+    // The coordinate vectors of scratch of BatchWorkspaceView::constraint_vectors.
+    inline constexpr int constraint_vector_count = 12;
 
     template <class T> struct BatchWorkspace
     {

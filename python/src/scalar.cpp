@@ -8,6 +8,9 @@
 #include <articulus/algorithm/centroidal_derivatives.hpp>
 #include <articulus/algorithm/centroidal_jvp.hpp>
 #include <articulus/algorithm/centroidal_vjp.hpp>
+#include <articulus/algorithm/constrained_dynamics_derivatives.hpp>
+#include <articulus/algorithm/constrained_dynamics_jvp.hpp>
+#include <articulus/algorithm/constrained_dynamics_vjp.hpp>
 #include <articulus/algorithm/contacts_jvp.hpp>
 #include <articulus/algorithm/contacts_vjp.hpp>
 #include <articulus/algorithm/coriolis_jvp.hpp>
@@ -1647,6 +1650,253 @@ namespace articulus_py
                 "model"_a, "q"_a, "x"_a, "z_bar"_a, nb::kw_only(), "workspace"_a = none,
                 "Reverse-mode (VJP) companion to inverse_mass_matvec: (z, q_bar, x_bar) for "
                 "z = M(q)^-1 @ x and the cotangent z_bar.");
+
+            // ---- constrained dynamics ------------------------------------------------------
+            const auto refs = [](const articulus::ContactSet<T>& contacts,
+                                  const std::optional<In1<T>>& references) -> const T* {
+                require(!references
+                        || references->size() == static_cast<std::size_t>(contacts.size()) * 7,
+                    "references must hold 7 values (quaternion w, x, y, z, then position) per "
+                    "contact");
+                return references ? references->data() : nullptr;
+            };
+            const auto rows_of = [](const articulus::ContactSet<T>& contacts) {
+                return static_cast<std::size_t>(contacts.force_dimension());
+            };
+            // The settings, warm-started from `guess` copied into the forces' output when given.
+            const auto with_guess = [](const articulus::ContactSet<T>& contacts,
+                                        const PyConstraintSettings* settings,
+                                        const std::optional<In1<T>>& guess, T* output,
+                                        const char* message) {
+                auto s = constraint_settings<T>(settings);
+                if (guess) {
+                    require(guess->size() == static_cast<std::size_t>(contacts.force_dimension()),
+                        message);
+                    std::copy(guess->data(), guess->data() + guess->size(), output);
+                    s.warm_start = true;
+                }
+                return s;
+            };
+            m.def(
+                "constrained_aba",
+                [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& v, const In1<T>& tau, const PyConstraintSettings* settings,
+                    const std::optional<In1<T>>& references,
+                    const std::optional<In1<T>>& lambda_guess, W* workspace) {
+                    auto a = vector_output<T>(nb::none(), nv(h));
+                    auto lambda = vector_output<T>(nb::none(), rows_of(contacts));
+                    const auto s = with_guess(contacts, settings, lambda_guess, lambda.data,
+                        "lambda_guess must have shape (force_dimension,)");
+                    const auto result = articulus::constrained_aba(h.model,
+                        pick_workspace(h, workspace), contacts, q.data(), v.data(), tau.data(), s,
+                        a.data, lambda.data, refs(contacts, references));
+                    return nb::make_tuple(a.object, lambda.object, PyConstraintResult(result));
+                },
+                "model"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "settings"_a = none,
+                "references"_a = none, "lambda_guess"_a = none, "workspace"_a = none,
+                "(a, lambda, result): the forward dynamics under the contacts, M a + h - Jc^T "
+                "lambda = tau with contact_acceleration(a) (plus the Baumgarte terms) zero, and "
+                "the ConstraintResult. lambda (force_dimension,) is in the contacts' coordinates; "
+                "redundant contacts give the forces of least norm in the contacts' frames. "
+                "references (7 per contact: quaternion w, x, y, z, then position, as a free-flyer "
+                "configuration) are the placements of the "
+                "Kp term. lambda_guess (force_dimension,) warm-starts the recursive solver, for "
+                "example with the previous step's lambda; with redundant contacts the forces are "
+                "then those nearest the guess instead of those of least norm.");
+            m.def(
+                "constrained_aba_jvp",
+                [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& v, const In1<T>& tau, const In1<T>& dq, const In1<T>& dv,
+                    const In1<T>& dtau, const PyConstraintSettings* settings,
+                    const std::optional<In1<T>>& references,
+                    const std::optional<In1<T>>& lambda_guess, W* workspace) {
+                    auto a = vector_output<T>(nb::none(), nv(h));
+                    auto da = vector_output<T>(nb::none(), nv(h));
+                    auto lambda = vector_output<T>(nb::none(), rows_of(contacts));
+                    auto dlambda = vector_output<T>(nb::none(), rows_of(contacts));
+                    const auto s = with_guess(contacts, settings, lambda_guess, lambda.data,
+                        "lambda_guess must have shape (force_dimension,)");
+                    const auto result = articulus::constrained_aba_jvp(h.model,
+                        pick_workspace(h, workspace), pick_jvp(h, workspace), contacts, q.data(),
+                        v.data(), tau.data(), dq.data(), dv.data(), dtau.data(), s, a.data,
+                        lambda.data, da.data, dlambda.data, refs(contacts, references));
+                    return nb::make_tuple(a.object, lambda.object, da.object, dlambda.object,
+                        PyConstraintResult(result));
+                },
+                "model"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a,
+                nb::kw_only(), "settings"_a = none, "references"_a = none, "lambda_guess"_a = none,
+                "workspace"_a = none,
+                "(a, lambda, da, dlambda, result): constrained_aba and its tangent along (dq, dv, "
+                "dtau); the references are constants.");
+            m.def(
+                "constrained_aba_vjp",
+                [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& v, const In1<T>& tau, const In1<T>& a_bar,
+                    const std::optional<In1<T>>& lambda_bar, const PyConstraintSettings* settings,
+                    const std::optional<In1<T>>& references,
+                    const std::optional<In1<T>>& lambda_guess, W* workspace) {
+                    require(!lambda_bar || lambda_bar->size() == rows_of(contacts),
+                        "lambda_bar must have force_dimension values");
+                    auto a = vector_output<T>(nb::none(), nv(h));
+                    auto lambda = vector_output<T>(nb::none(), rows_of(contacts));
+                    const auto s = with_guess(contacts, settings, lambda_guess, lambda.data,
+                        "lambda_guess must have shape (force_dimension,)");
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    auto v_bar = vector_output<T>(nb::none(), nv(h));
+                    auto tau_bar = vector_output<T>(nb::none(), nv(h));
+                    const auto result = articulus::constrained_aba_vjp(h.model,
+                        pick_workspace(h, workspace), pick_vjp(h, workspace), contacts, q.data(),
+                        v.data(), tau.data(), a_bar.data(),
+                        lambda_bar ? lambda_bar->data() : nullptr, s, a.data, lambda.data,
+                        q_bar.data, v_bar.data, tau_bar.data, refs(contacts, references));
+                    return nb::make_tuple(a.object, lambda.object, q_bar.object, v_bar.object,
+                        tau_bar.object, PyConstraintResult(result));
+                },
+                "model"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
+                "lambda_bar"_a = none, "settings"_a = none, "references"_a = none,
+                "lambda_guess"_a = none, "workspace"_a = none,
+                "(a, lambda, q_bar, v_bar, tau_bar, result) for the cotangents a_bar and "
+                "lambda_bar (zero when omitted). With redundant contacts lambda_bar is projected "
+                "onto what can change the least-norm forces.");
+            m.def(
+                "constrained_aba_derivatives",
+                [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& v, const In1<T>& tau, const PyConstraintSettings* settings,
+                    const std::optional<In1<T>>& references, W* workspace) {
+                    const std::size_t n = nv(h), rows = rows_of(contacts);
+                    auto da_dq = matrix_output<T>(nb::none(), n, n);
+                    auto da_dv = matrix_output<T>(nb::none(), n, n);
+                    auto da_dtau = matrix_output<T>(nb::none(), n, n);
+                    auto dl_dq = matrix_output<T>(nb::none(), rows, n);
+                    auto dl_dv = matrix_output<T>(nb::none(), rows, n);
+                    auto dl_dtau = matrix_output<T>(nb::none(), rows, n);
+                    auto a = vector_output<T>(nb::none(), n);
+                    auto lambda = vector_output<T>(nb::none(), rows);
+                    const auto result = articulus::constrained_aba_derivatives(h.model,
+                        pick_workspace(h, workspace), pick_derivatives(h, workspace),
+                        pick_jvp(h, workspace), contacts, q.data(), v.data(), tau.data(),
+                        constraint_settings<T>(settings), a.data, lambda.data, da_dq.data,
+                        da_dv.data, da_dtau.data, dl_dq.data, dl_dv.data, dl_dtau.data,
+                        refs(contacts, references));
+                    return nb::make_tuple(da_dq.object, da_dv.object, da_dtau.object, dl_dq.object,
+                        dl_dv.object, dl_dtau.object, a.object, lambda.object,
+                        PyConstraintResult(result));
+                },
+                "model"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(), "settings"_a = none,
+                "references"_a = none, "workspace"_a = none,
+                "(da/dq, da/dv, da/dtau, dlambda/dq, dlambda/dv, dlambda/dtau, a, lambda, "
+                "result): the dense derivatives of constrained_aba, (nv, nv) and "
+                "(force_dimension, nv); the derivative with respect to q is with respect to the "
+                "tangent.");
+            m.def(
+                "impulse_dynamics",
+                [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& v, T restitution, const PyConstraintSettings* settings,
+                    const std::optional<In1<T>>& impulse_guess, W* workspace) {
+                    auto v_plus = vector_output<T>(nb::none(), nv(h));
+                    auto impulse = vector_output<T>(nb::none(), rows_of(contacts));
+                    const auto s = with_guess(contacts, settings, impulse_guess, impulse.data,
+                        "impulse_guess must have shape (force_dimension,)");
+                    const auto result = articulus::impulse_dynamics(h.model,
+                        pick_workspace(h, workspace), contacts, q.data(), v.data(), restitution, s,
+                        v_plus.data, impulse.data);
+                    return nb::make_tuple(
+                        v_plus.object, impulse.object, PyConstraintResult(result));
+                },
+                "model"_a, "contacts"_a, "q"_a, "v"_a, nb::kw_only(), "restitution"_a = T(0),
+                "settings"_a = none, "impulse_guess"_a = none, "workspace"_a = none,
+                "(v_plus, impulse, result): the velocity after an impact, M (v_plus - v) = Jc^T "
+                "impulse with Jc v_plus = -restitution Jc v. impulse_guess warm-starts the "
+                "recursive solver as lambda_guess does for constrained_aba.");
+            m.def(
+                "impulse_dynamics_jvp",
+                [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& v, const In1<T>& dq, const In1<T>& dv, T restitution,
+                    const PyConstraintSettings* settings,
+                    const std::optional<In1<T>>& impulse_guess, W* workspace) {
+                    auto v_plus = vector_output<T>(nb::none(), nv(h));
+                    auto dv_plus = vector_output<T>(nb::none(), nv(h));
+                    auto impulse = vector_output<T>(nb::none(), rows_of(contacts));
+                    auto dimpulse = vector_output<T>(nb::none(), rows_of(contacts));
+                    const auto s = with_guess(contacts, settings, impulse_guess, impulse.data,
+                        "impulse_guess must have shape (force_dimension,)");
+                    const auto result = articulus::impulse_dynamics_jvp(h.model,
+                        pick_workspace(h, workspace), pick_jvp(h, workspace), contacts, q.data(),
+                        v.data(), restitution, dq.data(), dv.data(), s, v_plus.data, impulse.data,
+                        dv_plus.data, dimpulse.data);
+                    return nb::make_tuple(v_plus.object, impulse.object, dv_plus.object,
+                        dimpulse.object, PyConstraintResult(result));
+                },
+                "model"_a, "contacts"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(),
+                "restitution"_a = T(0), "settings"_a = none, "impulse_guess"_a = none,
+                "workspace"_a = none,
+                "(v_plus, impulse, dv_plus, dimpulse, result): impulse_dynamics and its tangent.");
+            m.def(
+                "impulse_dynamics_vjp",
+                [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& v, const In1<T>& v_plus_bar,
+                    const std::optional<In1<T>>& impulse_bar, T restitution,
+                    const PyConstraintSettings* settings,
+                    const std::optional<In1<T>>& impulse_guess, W* workspace) {
+                    require(!impulse_bar || impulse_bar->size() == rows_of(contacts),
+                        "impulse_bar must have force_dimension values");
+                    auto v_plus = vector_output<T>(nb::none(), nv(h));
+                    auto impulse = vector_output<T>(nb::none(), rows_of(contacts));
+                    const auto s = with_guess(contacts, settings, impulse_guess, impulse.data,
+                        "impulse_guess must have shape (force_dimension,)");
+                    auto q_bar = vector_output<T>(nb::none(), nv(h));
+                    auto v_bar = vector_output<T>(nb::none(), nv(h));
+                    const auto result
+                        = articulus::impulse_dynamics_vjp(h.model, pick_workspace(h, workspace),
+                            pick_vjp(h, workspace), contacts, q.data(), v.data(), restitution,
+                            v_plus_bar.data(), impulse_bar ? impulse_bar->data() : nullptr, s,
+                            v_plus.data, impulse.data, q_bar.data, v_bar.data);
+                    return nb::make_tuple(v_plus.object, impulse.object, q_bar.object, v_bar.object,
+                        PyConstraintResult(result));
+                },
+                "model"_a, "contacts"_a, "q"_a, "v"_a, "v_plus_bar"_a, nb::kw_only(),
+                "impulse_bar"_a = none, "restitution"_a = T(0), "settings"_a = none,
+                "impulse_guess"_a = none, "workspace"_a = none,
+                "(v_plus, impulse, q_bar, v_bar, result) for the cotangents v_plus_bar and "
+                "impulse_bar (zero when omitted).");
+            m.def(
+                "impulse_dynamics_derivatives",
+                [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q,
+                    const In1<T>& v, T restitution, const PyConstraintSettings* settings,
+                    W* workspace) {
+                    const std::size_t n = nv(h), rows = rows_of(contacts);
+                    auto dv_dq = matrix_output<T>(nb::none(), n, n);
+                    auto dv_dv = matrix_output<T>(nb::none(), n, n);
+                    auto di_dq = matrix_output<T>(nb::none(), rows, n);
+                    auto di_dv = matrix_output<T>(nb::none(), rows, n);
+                    auto v_plus = vector_output<T>(nb::none(), n);
+                    auto impulse = vector_output<T>(nb::none(), rows);
+                    const auto result = articulus::impulse_dynamics_derivatives(h.model,
+                        pick_workspace(h, workspace), pick_derivatives(h, workspace),
+                        pick_jvp(h, workspace), contacts, q.data(), v.data(), restitution,
+                        constraint_settings<T>(settings), v_plus.data, impulse.data, dv_dq.data,
+                        dv_dv.data, di_dq.data, di_dv.data);
+                    return nb::make_tuple(dv_dq.object, dv_dv.object, di_dq.object, di_dv.object,
+                        v_plus.object, impulse.object, PyConstraintResult(result));
+                },
+                "model"_a, "contacts"_a, "q"_a, "v"_a, nb::kw_only(), "restitution"_a = T(0),
+                "settings"_a = none, "workspace"_a = none,
+                "(dv_plus/dq, dv_plus/dv, dimpulse/dq, dimpulse/dv, v_plus, impulse, result): the "
+                "dense derivatives of impulse_dynamics.");
+            m.def(
+                "delassus",
+                [=](Handle& h, const articulus::ContactSet<T>& contacts, const In1<T>& q, T damping,
+                    W* workspace) {
+                    const std::size_t rows = rows_of(contacts);
+                    auto G = matrix_output<T>(nb::none(), rows, rows);
+                    articulus::delassus(
+                        h.model, pick_workspace(h, workspace), contacts, q.data(), G.data, damping);
+                    return G.object;
+                },
+                "model"_a, "contacts"_a, "q"_a, nb::kw_only(), "damping"_a = T(0),
+                "workspace"_a = none,
+                "The Delassus matrix Jc M^-1 Jc^T + damping I, (force_dimension, "
+                "force_dimension), in the contacts' coordinates.");
         }
 
     } // namespace

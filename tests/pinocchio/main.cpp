@@ -24,6 +24,10 @@ namespace articulus_test::pinocchio_dynamics
 {
     TestCases cases();
 }
+namespace articulus_test::pinocchio_constrained
+{
+    TestCases cases();
+}
 namespace articulus_test::pinocchio_contacts
 {
     TestCases cases();
@@ -47,6 +51,7 @@ int main(int argc, char** argv)
             { "coriolis_centroidal", &articulus_test::pinocchio_coriolis_centroidal::cases },
             { "dynamics", &articulus_test::pinocchio_dynamics::cases },
             { "contacts", &articulus_test::pinocchio_contacts::cases },
+            { "constrained_dynamics", &articulus_test::pinocchio_constrained::cases },
 #if defined(ARTICULUS_PINOCCHIO_HAS_URDF_ASSETS)
             { "asset", &articulus_test::pinocchio_asset::cases },
 #endif

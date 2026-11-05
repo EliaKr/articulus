@@ -783,9 +783,14 @@ the benchmark models have none), `computeCoriolisMatrix`, `computeCentroidalMome
 
 The `contacts` family (`articulus_benchmarks` and `articulus_cuda_benchmarks`) times the dynamics with contact forces
 and the contact functions, with point contacts in world axes at up to four leaf bodies that move (a legged robot's feet;
-`add_benchmark_contacts` in `benchmarks/support/models.hpp`), so the rows include the rotation of world-fixed forces. It
+`add_benchmark_contacts` in `benchmarks/support/models.hpp`), so the rows include the rotation of world-fixed forces.
+Each contact sits off its leaf's origin and axes: a point at a leaf's joint would not move with it, which leaves the
+constrained dynamics without a solution. Every robot of a batch gets the same tangents, cotangents and forces, so the
+rows of every backend compute the same quantity and report the same checksum. It
 has not been added to the published tables yet, and has no Pinocchio rows: Pinocchio takes contact forces as joint
-wrenches that the caller computes.
+wrenches that the caller computes. Its constrained-dynamics rows use the default settings (the recursive solver
+unless named) and no Baumgarte references. Pinocchio's
+`constraintDynamics` has no rows yet either.
 
 | Row | Computes | Inputs |
 |---|---|---|
@@ -795,6 +800,14 @@ wrenches that the caller computes.
 | `Jc` | the stacked contact Jacobian | `q` |
 | `JcT`, `JcT-jvp`, `JcT-vjp` | `Jc^T lambda` without `Jc`, and its derivatives in `(q, lambda)` | `q, lambda` |
 | `Contact-acc`, `-jvp`, `-vjp` | the contact residual and its derivatives in `(q, v, a)` | `q, v, a` |
+| `Constrained-ABA` | `constrained_aba`, recursive solver | `q, v, tau` |
+| `Constrained-ABA-direct` | `constrained_aba`, direct solver | `q, v, tau` |
+| `Constrained-ABA-warm` | `constrained_aba`, recursive solver with `warm_start` from the forces of the previous call (a simulation loop's steady state) | `q, v, tau` |
+| `Constrained-ABA-jvp`, `-vjp`, `-deriv` | its tangent, cotangent and dense derivatives (recursive solver) | `q, v, tau` |
+| `Constrained-deriv-direct` | the dense derivatives with the direct solver, whose primal comes from the same factors | `q, v, tau` |
+| `Impulse` | `impulse_dynamics` with restitution 0 | `q, v` |
+| `Impulse-deriv-direct` | `impulse_dynamics_derivatives` with restitution 0, direct solver | `q, v` |
+| `Delassus` | the Delassus matrix `Jc M^-1 Jc^T` | `q` |
 
 **What the Pinocchio rows are.** Pinocchio has no single-target time-variation call: its `JacDotTree`
 is `computeJointJacobiansTimeVariation` (the whole tree, which also computes the Jacobians), its

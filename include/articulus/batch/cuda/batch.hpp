@@ -59,6 +59,7 @@ namespace articulus::cuda
         template <class T> struct DynamicsProductAccess;
         template <class T> struct DenseDerivativeAccess;
         template <class T> struct ContactAccess;
+        template <class T> struct ConstraintAccess;
     }
 
     template <class T> void forward_kinematics(const DeviceModel<T>&, Batch<T>&, cudaStream_t);
@@ -264,6 +265,7 @@ namespace articulus::cuda
             d_joint_inertia_tolerance_ = detail::allocate<T>(njoints_);
             d_parent_v_index_ = detail::allocate<std::int32_t>(njoints_);
             d_parent_dimension_ = detail::allocate<std::int32_t>(njoints_);
+            d_coordinate_parent_ = detail::allocate<std::int32_t>(host.nv);
             d_joint_subspace_kind_
                 = detail::allocate<SubspaceKind>(static_cast<std::size_t>(njoints_) * 6);
             d_joint_info_ = detail::allocate<JointInfoView<T>>(njoints_);
@@ -310,6 +312,7 @@ namespace articulus::cuda
                 d_joint_inertia_tolerance_, host.joint_inertia_tolerance, njoints_);
             detail::copy_to_device(d_parent_v_index_, host.parent_v_index, njoints_);
             detail::copy_to_device(d_parent_dimension_, host.parent_dimension, njoints_);
+            detail::copy_to_device(d_coordinate_parent_, host.coordinate_parent, host.nv);
             detail::copy_to_device(d_joint_subspace_kind_, host.joint_subspace_kind,
                 static_cast<std::size_t>(njoints_) * 6);
             detail::copy_to_device(d_joint_info_, host.joint_info, njoints_);
@@ -326,6 +329,7 @@ namespace articulus::cuda
                 d_joint_subspace_kind_, d_ancestor_column_offset_, d_ancestor_columns_,
                 d_subtree_column_offset_, d_subtree_columns_, d_subtree_child_offset_ };
             view_.compact_inertia = d_compact_inertia_;
+            view_.coordinate_parent = d_coordinate_parent_;
             if (!model.armature().empty()) {
                 view_.armature = upload_extra(model.armature());
             }
@@ -360,6 +364,7 @@ namespace articulus::cuda
             cudaFree(d_joint_inertia_tolerance_);
             cudaFree(d_parent_v_index_);
             cudaFree(d_parent_dimension_);
+            cudaFree(d_coordinate_parent_);
             cudaFree(d_joint_subspace_kind_);
             cudaFree(d_ancestor_column_offset_);
             cudaFree(d_ancestor_columns_);
@@ -500,6 +505,7 @@ namespace articulus::cuda
         T* d_joint_inertia_tolerance_ { };
         std::int32_t* d_parent_v_index_ { };
         std::int32_t* d_parent_dimension_ { };
+        std::int32_t* d_coordinate_parent_ { };
         SubspaceKind* d_joint_subspace_kind_ { };
         std::int32_t* d_ancestor_column_offset_ { };
         std::int32_t* d_ancestor_columns_ { };
@@ -642,6 +648,9 @@ namespace articulus::cuda
             cudaFree(dtau_);
             cudaFree(external_force_tangent_);
             release_contacts();
+            release_constraint_storage();
+            cudaFree(constraint_dense_);
+            cudaFree(constraint_matrices_);
             cudaFree(contact_wrench_);
             cudaFree(contact_tangent_);
             cudaFree(contact_motion_);
@@ -734,6 +743,8 @@ namespace articulus::cuda
             automatic_nonlinear_effects_vjp_threads_ = 0;
             std::fill(
                 std::begin(automatic_contact_threads_), std::end(automatic_contact_threads_), 0);
+            std::fill(std::begin(automatic_constraint_threads_),
+                std::end(automatic_constraint_threads_), 0);
             automatic_coriolis_matvec_threads_ = 0;
             automatic_coriolis_transpose_matvec_threads_ = 0;
             automatic_coriolis_matvec_jvp_threads_ = 0;
@@ -825,9 +836,9 @@ namespace articulus::cuda
 
         BatchWorkspaceView<T> workspace_view()
         {
-            return { batch_size_, model_.njoints, model_.nframes, Xup_, v_, a_, c_, f_, pose_,
-                frame_pose_, joint_jacobian_, frame_v_, frame_a_, articulated_inertia_,
-                articulated_U_, articulated_bias_, articulated_D_factor_,
+            BatchWorkspaceView<T> view { batch_size_, model_.njoints, model_.nframes, Xup_, v_, a_,
+                c_, f_, pose_, frame_pose_, joint_jacobian_, frame_v_, frame_a_,
+                articulated_inertia_, articulated_U_, articulated_bias_, articulated_D_factor_,
                 articulated_D_inverse_scalar_, articulated_u_, crba_composite_inertia_,
                 world_transform_, world_subspace_, subtree_force_, minv_fcrb_, minv_u_, minv_udinv_,
                 world_v_, world_a_, inertia6_, coriolis6_, coord_c0_, coord_dv_, coord_e_,
@@ -838,6 +849,98 @@ namespace articulus::cuda
                 tangent_inertia6_, tangent_coriolis6_, contact_view(), contact_count_ > 0,
                 contact_forces_, has_contact_force_tangent_ ? contact_force_tangent_ : nullptr,
                 contact_force_bar_, contact_wrench_, contact_tangent_, contact_motion_ };
+            view.constraint_force = constraint_force_;
+            view.constraint_base_force = constraint_base_force_;
+            view.constraint_offset = constraint_offset_;
+            view.constraint_step = constraint_scalars_;
+            if (constraint_scalars_ != nullptr) {
+                const std::size_t coordinates = static_cast<std::size_t>(model_.nv) * batch_size_;
+                view.constraint_base = constraint_scalars_ + coordinates;
+                view.constraint_vectors = view.constraint_base + coordinates;
+                view.constraint_values
+                    = view.constraint_vectors + constraint_vector_count * coordinates;
+                view.constraint_residual = view.constraint_values
+                    + 3 * static_cast<std::size_t>(constraint_dimension_) * batch_size_;
+                view.constraint_cotangent_residual = view.constraint_residual + batch_size_;
+            }
+            view.constraint_iterations = constraint_iterations_;
+            view.constraint_dense = constraint_dense_;
+            view.constraint_dense_size = constraint_dense_size_;
+            return view;
+        }
+
+        // The constrained dynamics' scratch for the attached set, allocated on first use (and
+        // again when the set grows).
+        void ensure_constraint_storage()
+        {
+            if (constraint_force_ != nullptr && constraint_count_ >= contact_count_
+                && constraint_dimension_ >= contact_dimension_) {
+                return;
+            }
+            release_constraint_storage();
+            constraint_count_ = contact_count_;
+            constraint_dimension_ = contact_dimension_;
+            const std::size_t batch = static_cast<std::size_t>(batch_size_);
+            const std::size_t contacts = static_cast<std::size_t>(constraint_count_) * batch;
+            constraint_force_ = detail::allocate_zeroed<SpatialForce<T>>(contacts);
+            constraint_base_force_ = detail::allocate_zeroed<SpatialForce<T>>(contacts);
+            constraint_offset_ = detail::allocate_zeroed<SpatialMotion<T>>(contacts);
+            const std::size_t coordinates = static_cast<std::size_t>(model_.nv) * batch;
+            constraint_scalars_
+                = detail::allocate_zeroed<T>((2 + constraint_vector_count) * coordinates
+                    + 3 * static_cast<std::size_t>(constraint_dimension_) * batch + 2 * batch);
+            // One more int: the flag of an unconverged cotangent solve.
+            constraint_iterations_ = detail::allocate_zeroed<int>(batch + 1);
+        }
+
+        // The dense scratch of the direct solver, the dense derivatives and the projections,
+        // `size` values per robot.
+        void ensure_constraint_dense_storage(std::size_t size)
+        {
+            if (constraint_dense_ != nullptr && constraint_dense_size_ >= size) {
+                return;
+            }
+            cudaFree(constraint_dense_);
+            constraint_dense_size_ = size;
+            constraint_dense_ = detail::allocate_zeroed<T>(size * batch_size_);
+        }
+
+        // Batch-layout matrices of the direct solver and the dense derivatives, `size` values.
+        T* ensure_constraint_matrices_storage(std::size_t size)
+        {
+            if (constraint_matrices_ == nullptr || constraint_matrices_size_ < size) {
+                cudaFree(constraint_matrices_);
+                constraint_matrices_size_ = size;
+                constraint_matrices_ = detail::allocate_zeroed<T>(size);
+            }
+            return constraint_matrices_;
+        }
+
+        // Each robot's refinements and final residual of the last constrained call.
+        int* constraint_iterations_device() { return constraint_iterations_; }
+
+        T* constraint_residual_device()
+        {
+            return constraint_scalars_ == nullptr ? nullptr
+                                                  : constraint_scalars_
+                    + (2 + constraint_vector_count) * static_cast<std::size_t>(model_.nv)
+                        * batch_size_
+                    + 3 * static_cast<std::size_t>(constraint_dimension_) * batch_size_;
+        }
+
+        void download_constraint_status(std::vector<int>& iterations, std::vector<T>& residuals)
+        {
+            if (constraint_iterations_ == nullptr) {
+                throw std::logic_error("CUDA download_constraint_status: no constrained call yet");
+            }
+            iterations.resize(static_cast<std::size_t>(batch_size_));
+            residuals.resize(static_cast<std::size_t>(batch_size_));
+            detail::check(cudaMemcpy(iterations.data(), constraint_iterations_,
+                              iterations.size() * sizeof(int), cudaMemcpyDeviceToHost),
+                "cudaMemcpy constraint iterations D2H");
+            detail::check(cudaMemcpy(residuals.data(), constraint_residual_device(),
+                              residuals.size() * sizeof(T), cudaMemcpyDeviceToHost),
+                "cudaMemcpy constraint residuals D2H");
         }
 
         // The set's arrays on the device, as the cores read them.
@@ -1216,6 +1319,7 @@ namespace articulus::cuda
 
         bool has_contacts() const { return contact_count_ > 0; }
         int contact_force_dimension() const { return contact_dimension_; }
+        int contact_count() const { return contact_count_; }
 
         // forces[entry * batch_size + robot], the set's force_dimension() entries per robot.
         void upload_contact_forces(const std::vector<T>& forces)
@@ -2146,6 +2250,23 @@ namespace articulus::cuda
         SpatialForce<T>* contact_wrench_ { };
         SpatialForce<T>* contact_tangent_ { };
         SpatialMotion<T>* contact_motion_ { };
+        // The constrained dynamics' scratch (ensure_constraint_storage): its frame forces, bases
+        // and offsets, and in one array the step, base, coordinate vectors, contact values and
+        // residuals; and the dense scratch (ensure_constraint_dense_storage).
+        int constraint_count_ { };
+        int constraint_dimension_ { };
+        SpatialForce<T>* constraint_force_ { };
+        SpatialForce<T>* constraint_base_force_ { };
+        SpatialMotion<T>* constraint_offset_ { };
+        T* constraint_scalars_ { };
+        int* constraint_iterations_ { }; // batch_size_ + 1: the last is a flag of the VJPs
+        T* constraint_dense_ { };
+        std::size_t constraint_dense_size_ { };
+        // Batch-layout matrices of the direct solver and the dense derivatives
+        // (ensure_constraint_matrices_storage), and the kernels' thread counts.
+        T* constraint_matrices_ { };
+        std::size_t constraint_matrices_size_ { };
+        int automatic_constraint_threads_[16] { };
         // JVP outputs (each allocated independently on first use, nv x batch).
         T* rnea_jvp_dtau_ { };
         T* mass_matvec_Mx_ { };
@@ -2511,6 +2632,22 @@ namespace articulus::cuda
             // Forces in world coordinates read the bodies' transforms from the world.
             ensure_world_transform_storage();
             generalized_accelerations_valid_ = false;
+        }
+
+        void release_constraint_storage()
+        {
+            cudaFree(constraint_force_);
+            cudaFree(constraint_base_force_);
+            cudaFree(constraint_offset_);
+            cudaFree(constraint_scalars_);
+            cudaFree(constraint_iterations_);
+            constraint_force_ = nullptr;
+            constraint_base_force_ = nullptr;
+            constraint_offset_ = nullptr;
+            constraint_scalars_ = nullptr;
+            constraint_iterations_ = nullptr;
+            constraint_count_ = 0;
+            constraint_dimension_ = 0;
         }
 
         void release_contacts()
@@ -3140,6 +3277,7 @@ namespace articulus::cuda
         template <class U> friend struct detail::DynamicsProductAccess;
         template <class U> friend struct detail::DenseDerivativeAccess;
         template <class U> friend struct detail::ContactAccess;
+        template <class U> friend struct detail::ConstraintAccess;
         template <class U>
         friend void coriolis_matrix(const DeviceModel<U>&, Batch<U>&, cudaStream_t);
         template <class U>

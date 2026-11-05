@@ -209,7 +209,9 @@ namespace articulus::benchmarks
     }
 
     // Point contacts in world axes at up to four leaf bodies that move, as at a legged robot's
-    // feet: frames at the leaves' origins, added to `model`. A chain has one.
+    // feet: frames added to `model` off each leaf's origin and axes (a point at a leaf's joint
+    // would not move with it, which leaves the constrained dynamics without a solution). A chain
+    // has one.
     template <class T> std::vector<Contact> add_benchmark_contacts(Model<T>& model)
     {
         const int bodies = model.num_bodies();
@@ -228,8 +230,9 @@ namespace articulus::benchmarks
             if (parent_of[static_cast<std::size_t>(body)] || !moves) {
                 continue;
             }
-            const int frame = model.add_frame(
-                "articulus_benchmark_contact_" + std::to_string(contacts.size()), body);
+            const int frame
+                = model.add_frame("articulus_benchmark_contact_" + std::to_string(contacts.size()),
+                    body, SE3<T> { SO3<T>::identity(), { T(0.05), T(0.04), T(-0.12) } });
             contacts.push_back({ frame, ContactKind::Point, ReferenceFrame::LocalWorldAligned });
         }
         if (contacts.empty()) {

@@ -362,6 +362,7 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/centroidal.cu
         src/cuda/configuration.cu
         src/cuda/contacts.cu
+        src/cuda/constrained_dynamics.cu
         src/cuda/coriolis.cu
         src/cuda/dense_derivatives.cu
         src/cuda/energy.cu
@@ -688,6 +689,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/core/coriolis_tests.cpp
             tests/core/energy_tests.cpp
             tests/core/contacts_tests.cpp
+            tests/core/constrained_dynamics_tests.cpp
             tests/core/centroidal_tests.cpp
             tests/core/rnea_tests.cpp
             tests/core/aba_tests.cpp
@@ -719,6 +721,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/jacobian_tests.cpp
             tests/simd/center_of_mass_tests.cpp
             tests/simd/contacts_tests.cpp
+            tests/simd/constrained_dynamics_tests.cpp
             tests/simd/coriolis_centroidal_tests.cpp
             tests/simd/rnea_tests.cpp
             tests/simd/aba_tests.cpp
@@ -782,6 +785,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/cuda/jacobian_tests.cu
             tests/cuda/center_of_mass_tests.cu
             tests/cuda/contacts_tests.cu
+            tests/cuda/constrained_dynamics_tests.cu
             tests/cuda/coriolis_centroidal_tests.cu
             tests/cuda/rnea_tests.cu
             tests/cuda/aba_tests.cu
@@ -866,6 +870,7 @@ if(ARTICULUS_BUILD_TESTS)
                     tests/pinocchio/kinematics_tests.cpp
                     tests/pinocchio/center_of_mass_tests.cpp
                     tests/pinocchio/contacts_tests.cpp
+                    tests/pinocchio/constrained_dynamics_tests.cpp
                     tests/pinocchio/coriolis_centroidal_tests.cpp
                     tests/pinocchio/dynamics_tests.cpp)
                 set(_articulus_pinocchio_test_defs

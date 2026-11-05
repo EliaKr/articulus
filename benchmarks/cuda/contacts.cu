@@ -1,5 +1,5 @@
 // contacts: the rows of host/contacts.cpp on the device, with the set and its forces as batch
-// state. Device arrays hold the contact functions' outputs.
+// state. Device arrays hold the contact functions' and the constrained dynamics' outputs.
 
 #include "common.cuh"
 #include "families.cuh"
@@ -40,6 +40,20 @@ namespace articulus::benchmarks
             return values;
         }
 
+        // fill's values of `entries` for every robot, coordinate-major: robot 0 gets what the
+        // CPU rows use, so the rows of every backend compute the same quantity.
+        template <class T> std::vector<T> fill(std::size_t entries, std::size_t robots)
+        {
+            const std::vector<T> one = fill<T>(entries);
+            std::vector<T> values(entries * robots);
+            for (std::size_t i = 0; i < entries; ++i) {
+                for (std::size_t robot = 0; robot < robots; ++robot) {
+                    values[i * robots + robot] = one[i];
+                }
+            }
+            return values;
+        }
+
     } // namespace
 
     void run_cuda_contacts(const Options& options)
@@ -60,17 +74,16 @@ namespace articulus::benchmarks
                 const std::size_t nv = setup.nv;
                 const std::size_t dim = static_cast<std::size_t>(set.force_dimension());
                 batch.upload_contacts(set);
-                batch.upload_contact_forces(fill<T>(dim * robots));
-                batch.upload_contact_force_tangent(fill<T>(dim * robots));
-                batch.upload_dq(fill<T>(nv * robots));
-                batch.upload_dv(fill<T>(nv * robots));
-                batch.upload_da(fill<T>(nv * robots));
-                batch.upload_dtau(fill<T>(nv * robots));
-                batch.upload_tau_bar(fill<T>(nv * robots));
-                batch.upload_a_bar(fill<T>(nv * robots));
+                batch.upload_contact_forces(fill<T>(dim, robots));
+                batch.upload_contact_force_tangent(fill<T>(dim, robots));
+                batch.upload_dq(fill<T>(nv, robots));
+                batch.upload_dv(fill<T>(nv, robots));
+                batch.upload_da(fill<T>(nv, robots));
+                batch.upload_dtau(fill<T>(nv, robots));
+                batch.upload_tau_bar(fill<T>(nv, robots));
+                batch.upload_a_bar(fill<T>(nv, robots));
                 DeviceVector<T> y(nv * robots), dy(nv * robots), r(dim * robots), dr(dim * robots),
-                    Jc(dim * nv * robots), y_bar(fill<T>(nv * robots)),
-                    r_bar(fill<T>(dim * robots));
+                    Jc(dim * nv * robots), y_bar(fill<T>(nv, robots)), r_bar(fill<T>(dim, robots));
                 std::vector<T> host;
                 const auto fetch = [&](T* source, std::size_t entries) {
                     host.resize(entries * robots);
@@ -84,7 +97,9 @@ namespace articulus::benchmarks
                           cuda_rows<T>(
                               options, algorithm, compute,
                               [&, out, entries] {
+                                  // The RNEA rows write the batch's torques: the others read them.
                                   batch.upload_state(state);
+                                  batch.upload_tau(state);
                                   compute();
                                   fetch(out, entries);
                               },
@@ -137,6 +152,76 @@ namespace articulus::benchmarks
                     "Contact-acc-vjp",
                     [&] { cu::contact_acceleration_vjp(model, batch, r_bar.data, r.data); }, q_bar,
                     nv);
+
+                // The constrained dynamics, on the batch's torques; they ignore its contact forces.
+                const ConstraintSettings<T> recursive { };
+                ConstraintSettings<T> direct { };
+                direct.solver = ConstraintSolver::Direct;
+                DeviceVector<T> a(nv * robots), lambda(dim * robots), dlambda(dim * robots),
+                    v_bar(nv * robots), tau_bar(nv * robots), Dq(nv * nv * robots),
+                    Dv(nv * nv * robots), Dtau(nv * nv * robots), Ldq(dim * nv * robots),
+                    Ldv(dim * nv * robots), Ldtau(dim * nv * robots), G(dim * dim * robots);
+                row(
+                    "Constrained-ABA",
+                    [&] { cu::constrained_aba(model, batch, recursive, a.data, lambda.data); },
+                    lambda.data, dim);
+                row(
+                    "Constrained-ABA-direct",
+                    [&] { cu::constrained_aba(model, batch, direct, a.data, lambda.data); },
+                    lambda.data, dim);
+                // A simulation loop's steady state: each call starts from the forces the last
+                // left.
+                ConstraintSettings<T> warm { };
+                warm.warm_start = true;
+                DeviceVector<T> lambda_warm(dim * robots);
+                cu::constrained_aba(model, batch, recursive, a.data, lambda_warm.data);
+                row(
+                    "Constrained-ABA-warm",
+                    [&] { cu::constrained_aba(model, batch, warm, a.data, lambda_warm.data); },
+                    lambda_warm.data, dim);
+                row(
+                    "Constrained-ABA-jvp",
+                    [&] {
+                        cu::constrained_aba_jvp(
+                            model, batch, recursive, a.data, lambda.data, dy.data, dlambda.data);
+                    },
+                    dy.data, nv);
+                row(
+                    "Constrained-ABA-vjp",
+                    [&] {
+                        cu::constrained_aba_vjp(model, batch, recursive, y_bar.data, r_bar.data,
+                            a.data, lambda.data, y.data, v_bar.data, tau_bar.data);
+                    },
+                    y.data, nv);
+                row(
+                    "Constrained-ABA-deriv",
+                    [&] {
+                        cu::constrained_aba_derivatives(model, batch, recursive, a.data,
+                            lambda.data, Dq.data, Dv.data, Dtau.data, Ldq.data, Ldv.data,
+                            Ldtau.data);
+                    },
+                    Dq.data, nv * nv);
+                row(
+                    "Constrained-deriv-direct",
+                    [&] {
+                        cu::constrained_aba_derivatives(model, batch, direct, a.data, lambda.data,
+                            Dq.data, Dv.data, Dtau.data, Ldq.data, Ldv.data, Ldtau.data);
+                    },
+                    Dq.data, nv * nv);
+                row(
+                    "Impulse",
+                    [&] {
+                        cu::impulse_dynamics(model, batch, T(0), recursive, a.data, lambda.data);
+                    },
+                    lambda.data, dim);
+                row("Delassus", [&] { cu::delassus(model, batch, G.data); }, G.data, dim * dim);
+                row(
+                    "Impulse-deriv-direct",
+                    [&] {
+                        cu::impulse_dynamics_derivatives(model, batch, T(0), direct, a.data,
+                            lambda.data, Dq.data, Dv.data, Ldq.data, Ldv.data);
+                    },
+                    Dv.data, nv * nv);
             });
     }
 

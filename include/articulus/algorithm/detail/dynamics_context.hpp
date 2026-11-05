@@ -133,6 +133,16 @@ namespace articulus::detail
         SpatialForce<T>* contact_wrench_data { nullptr };
         SpatialForce<T>* contact_tangent_data { nullptr };
         SpatialMotion<T>* contact_motion_data { nullptr };
+        // The constrained dynamics (core/constrained_aba.hpp): per contact its frame force and
+        // offset, the solve's nv-length step buffer, and the contacts' reference placements.
+        SpatialForce<T>* constraint_force_data { nullptr };
+        SpatialForce<T>* constraint_base_force_data { nullptr };
+        SpatialMotion<T>* constraint_offset_data { nullptr };
+        // The mu of the current factors.
+        T constraint_mu { };
+        T* constraint_step_data { nullptr };
+        T* constraint_base_data { nullptr };
+        const T* constraint_references { nullptr };
         T* dtau_output { nullptr };
 
         // rnea_vjp()/aba_vjp() scratch (VjpWorkspace): reverse-mode (VJP)
@@ -649,6 +659,91 @@ namespace articulus::detail
 
         ARTICULUS_HD T contact_value(const T* array, int entry) const { return array[entry]; }
 
+        // Value `entry` of contact `contact`'s reference: 7 values per contact.
+        ARTICULUS_HD T constraint_reference(int contact, int entry) const
+        {
+            return constraint_references[contact * 7 + entry];
+        }
+
+        ARTICULUS_HD SpatialForce<T>& constraint_force(int contact)
+        {
+            return constraint_force_data[contact];
+        }
+
+        ARTICULUS_HD SpatialMotion<T>& constraint_offset(int contact)
+        {
+            return constraint_offset_data[contact];
+        }
+
+        ARTICULUS_HD SpatialForce<T>& constraint_base_force(int contact)
+        {
+            return constraint_base_force_data[contact];
+        }
+
+        // The residual did not shrink by the stall ratio (all squared).
+        ARTICULUS_HD bool constraint_stalled(T norm, T previous, T stall, T tolerance) const
+        {
+            return norm > tolerance && norm > stall * previous;
+        }
+
+        // The mass solve's residual is the step buffer, b (null is zero), and so is its result.
+        ARTICULUS_HD void constraint_step_begin(const T* b)
+        {
+            for (int i = 0; i < model.nv; ++i) {
+                constraint_step_data[i] = b != nullptr ? b[i] : T(0);
+            }
+            dtau_output = constraint_step_data;
+            ddq_output = constraint_step_data;
+        }
+
+        ARTICULUS_HD void constraint_step_store(T* x) const
+        {
+            for (int i = 0; i < model.nv; ++i) {
+                x[i] = constraint_step_data[i];
+            }
+        }
+
+        // x = base + the step.
+        ARTICULUS_HD void constraint_step_from(T* x, const T* base) const
+        {
+            for (int i = 0; i < model.nv; ++i) {
+                x[i] = base[i] + constraint_step_data[i];
+            }
+        }
+
+        ARTICULUS_HD void constraint_copy(T* target, const T* source) const
+        {
+            for (int i = 0; i < model.nv; ++i) {
+                target[i] = source[i];
+            }
+        }
+
+        // Contact `contact`'s frame transform from the world, 12 values (E row by row, then r).
+        ARTICULUS_HD void store_constraint_frame(
+            T* frames, int contact, const SpatialTransform<T>& W) const
+        {
+            T* values = frames + 12 * contact;
+            for (int k = 0; k < 9; ++k) {
+                values[k] = W.E.v[k];
+            }
+            for (int k = 0; k < 3; ++k) {
+                values[9 + k] = W.r[k];
+            }
+        }
+
+        // rhs = x - rhs (null x is zero).
+        ARTICULUS_HD void constraint_subtract_from(T* rhs, const T* x) const
+        {
+            for (int i = 0; i < model.nv; ++i) {
+                rhs[i] = (x != nullptr ? x[i] : T(0)) - rhs[i];
+            }
+        }
+
+        ARTICULUS_HD bool constraint_converged(T norm, T tolerance) const
+        {
+            return norm <= tolerance;
+        }
+
         // Jc[coordinate * force_dimension + row] += value, a mimic column onto its source's.
         ARTICULUS_HD void add_contact_jacobian_entry(
             T* Jc, int row, int body, int column, T value) const
@@ -881,6 +976,12 @@ namespace articulus::detail
         {
             const int vi = model.v_index[body] + column;
             v_bar_output[vi] = -v_bar_output[vi];
+        }
+
+        ARTICULUS_HD void negate_a_bar(int body, int column)
+        {
+            const int vi = model.v_index[body] + column;
+            a_bar_output[vi] = -a_bar_output[vi];
         }
 
         // Seeds a mimic body's own force_cotangent from its source's tau_bar

@@ -8,6 +8,9 @@
 #include <articulus/algorithm/simd/centroidal_derivatives.hpp>
 #include <articulus/algorithm/simd/centroidal_jvp.hpp>
 #include <articulus/algorithm/simd/centroidal_vjp.hpp>
+#include <articulus/algorithm/simd/constrained_dynamics_derivatives.hpp>
+#include <articulus/algorithm/simd/constrained_dynamics_jvp.hpp>
+#include <articulus/algorithm/simd/constrained_dynamics_vjp.hpp>
 #include <articulus/algorithm/simd/contacts_jvp.hpp>
 #include <articulus/algorithm/simd/contacts_vjp.hpp>
 #include <articulus/algorithm/simd/coriolis_jvp.hpp>
@@ -28,6 +31,7 @@
 #include <articulus/simd.hpp>
 
 #include <random>
+#include <type_traits>
 
 // Batch algorithms over the library's native layout: the batch is the LAST axis of every array.
 // State arrays are (dim, batch) C-contiguous, which is exactly the coordinate-major, robot-fastest
@@ -118,6 +122,14 @@ namespace articulus_py
             }
 
             T* data() { return buffer.data(); }
+        };
+
+        // The two layouts of the constrained-dynamics bindings.
+        template <bool RobotMajor> struct ConstraintLayout
+        {
+            static constexpr bool robot_major = RobotMajor;
+            template <class T>
+            using Out = std::conditional_t<RobotMajor, RobotMajorOut<T>, VecOut<T>>;
         };
 
         // (rows, cols, batch) output where entry (r, c) of robot k is at (rows * c + r) * batch + k
@@ -2432,6 +2444,320 @@ namespace articulus_py
                 },
                 "workspace"_a, "contacts"_a, "q"_a, "v"_a, "a"_a, "r_bar"_a, nb::kw_only(),
                 "release_gil"_a = true);
+
+            // ---- constrained dynamics: coordinate-major, and robot-major for articulus.torch --
+            const auto refs = [](const B& b, const articulus::ContactSet<T>& contacts,
+                                  const std::optional<In2<T>>& references) -> const T* {
+                require(!references
+                        || references->size()
+                            == static_cast<std::size_t>(contacts.size()) * 7 * b.robots(),
+                    "references must hold 7 values (quaternion w, x, y, z, then position) per "
+                    "contact and "
+                    "robot");
+                return references ? references->data() : nullptr;
+            };
+            const auto bar_of
+                = [](const B& b, const articulus::ContactSet<T>& contacts,
+                      const std::optional<In2<T>>& bar, const char* message) -> const T* {
+                require(!bar
+                        || bar->size()
+                            == static_cast<std::size_t>(contacts.force_dimension()) * b.robots(),
+                    message);
+                return bar ? bar->data() : nullptr;
+            };
+            const auto rows_of = [](const articulus::ContactSet<T>& contacts) {
+                return static_cast<std::size_t>(contacts.force_dimension());
+            };
+            // The settings, warm-started from `guess` (the output's layout) copied into the
+            // forces' output when given.
+            const auto with_guess = [](const B& b, const articulus::ContactSet<T>& contacts,
+                                        const PyConstraintSettings* settings,
+                                        const std::optional<In2<T>>& guess, bool robot, T* output,
+                                        const char* message) {
+                auto s = constraint_settings<T>(settings);
+                if (guess) {
+                    const std::size_t rows = static_cast<std::size_t>(contacts.force_dimension());
+                    require(guess->shape(0) == (robot ? b.robots() : rows)
+                            && guess->shape(1) == (robot ? rows : b.robots()),
+                        message);
+                    std::copy(guess->data(), guess->data() + guess->size(), output);
+                    s.warm_start = true;
+                }
+                return s;
+            };
+            // Both layouts of each call: `Out` is VecOut (dim, batch) or RobotMajorOut.
+            const auto bind_layout = [&](auto layout, const std::string& prefix,
+                                         const std::string& suffix, const char* shapes) {
+                using Out = typename decltype(layout)::template Out<T>;
+                constexpr bool robot = decltype(layout)::robot_major;
+                const auto name = [&](const char* base) { return prefix + base + suffix; };
+                sub.def(
+                    name("constrained_aba").c_str(),
+                    [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                        const In2<T>& v, const In2<T>& tau, const PyConstraintSettings* settings,
+                        const std::optional<In2<T>>& references,
+                        const std::optional<In2<T>>& lambda_guess, bool release_gil) {
+                        const T* r = refs(b, contacts, references);
+                        Out a(b, b.nv()), lambda(b, rows_of(contacts));
+                        const auto s = with_guess(b, contacts, settings, lambda_guess, robot,
+                            lambda.data(), "lambda_guess must have the shape of lambda");
+                        articulus::ConstraintResult<T> result;
+                        run_native(b.mutex, release_gil, [&] {
+                            if constexpr (robot) {
+                                result = simd::robot_major::constrained_aba(b.model(), b.workspace,
+                                    contacts, q.data(), v.data(), tau.data(), s, a.data(),
+                                    lambda.data(), r);
+                            } else {
+                                result = simd::constrained_aba(b.model(), b.workspace, contacts,
+                                    q.data(), v.data(), tau.data(), s, a.data(), lambda.data(), r);
+                            }
+                        });
+                        return nb::make_tuple(a.object, lambda.object, PyConstraintResult(result));
+                    },
+                    "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(),
+                    "settings"_a = none, "references"_a = none, "lambda_guess"_a = none,
+                    "release_gil"_a = true,
+                    (std::string(shapes)
+                        + " (a, lambda, result): see articulus.constrained_aba; the result is the "
+                          "largest over the batch. lambda_guess, the shape of lambda, warm-starts "
+                          "the recursive solver.")
+                        .c_str());
+                sub.def(
+                    name("constrained_aba_jvp").c_str(),
+                    [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                        const In2<T>& v, const In2<T>& tau, const In2<T>& dq, const In2<T>& dv,
+                        const In2<T>& dtau, const PyConstraintSettings* settings,
+                        const std::optional<In2<T>>& references,
+                        const std::optional<In2<T>>& lambda_guess, bool release_gil) {
+                        const T* r = refs(b, contacts, references);
+                        Out a(b, b.nv()), da(b, b.nv()), lambda(b, rows_of(contacts)),
+                            dlambda(b, rows_of(contacts));
+                        const auto s = with_guess(b, contacts, settings, lambda_guess, robot,
+                            lambda.data(), "lambda_guess must have the shape of lambda");
+                        articulus::ConstraintResult<T> result;
+                        run_native(b.mutex, release_gil, [&] {
+                            if constexpr (robot) {
+                                result = simd::robot_major::constrained_aba_jvp(b.model(),
+                                    b.workspace, contacts, q.data(), v.data(), tau.data(),
+                                    dq.data(), dv.data(), dtau.data(), s, a.data(), lambda.data(),
+                                    da.data(), dlambda.data(), r);
+                            } else {
+                                result = simd::constrained_aba_jvp(b.model(), b.workspace, contacts,
+                                    q.data(), v.data(), tau.data(), dq.data(), dv.data(),
+                                    dtau.data(), s, a.data(), lambda.data(), da.data(),
+                                    dlambda.data(), r);
+                            }
+                        });
+                        return nb::make_tuple(a.object, lambda.object, da.object, dlambda.object,
+                            PyConstraintResult(result));
+                    },
+                    "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a,
+                    nb::kw_only(), "settings"_a = none, "references"_a = none,
+                    "lambda_guess"_a = none, "release_gil"_a = true,
+                    (std::string(shapes) + " (a, lambda, da, dlambda, result).").c_str());
+                sub.def(
+                    name("constrained_aba_vjp").c_str(),
+                    [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                        const In2<T>& v, const In2<T>& tau, const In2<T>& a_bar,
+                        const std::optional<In2<T>>& lambda_bar,
+                        const PyConstraintSettings* settings,
+                        const std::optional<In2<T>>& references,
+                        const std::optional<In2<T>>& lambda_guess, bool release_gil) {
+                        const T* r = refs(b, contacts, references);
+                        const T* pl = bar_of(b, contacts, lambda_bar,
+                            "lambda_bar must hold force_dimension values per robot");
+                        Out a(b, b.nv()), lambda(b, rows_of(contacts)), q_bar(b, b.nv()),
+                            v_bar(b, b.nv()), tau_bar(b, b.nv());
+                        const auto s = with_guess(b, contacts, settings, lambda_guess, robot,
+                            lambda.data(), "lambda_guess must have the shape of lambda");
+                        articulus::ConstraintResult<T> result;
+                        run_native(b.mutex, release_gil, [&] {
+                            if constexpr (robot) {
+                                result = simd::robot_major::constrained_aba_vjp(b.model(),
+                                    b.workspace, contacts, q.data(), v.data(), tau.data(),
+                                    a_bar.data(), pl, s, a.data(), lambda.data(), q_bar.data(),
+                                    v_bar.data(), tau_bar.data(), r);
+                            } else {
+                                result = simd::constrained_aba_vjp(b.model(), b.workspace, contacts,
+                                    q.data(), v.data(), tau.data(), a_bar.data(), pl, s, a.data(),
+                                    lambda.data(), q_bar.data(), v_bar.data(), tau_bar.data(), r);
+                            }
+                        });
+                        return nb::make_tuple(a.object, lambda.object, q_bar.object, v_bar.object,
+                            tau_bar.object, PyConstraintResult(result));
+                    },
+                    "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "a_bar"_a, nb::kw_only(),
+                    "lambda_bar"_a = none, "settings"_a = none, "references"_a = none,
+                    "lambda_guess"_a = none, "release_gil"_a = true,
+                    (std::string(shapes) + " (a, lambda, q_bar, v_bar, tau_bar, result).").c_str());
+                sub.def(
+                    name("impulse_dynamics").c_str(),
+                    [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                        const In2<T>& v, T restitution, const PyConstraintSettings* settings,
+                        const std::optional<In2<T>>& impulse_guess, bool release_gil) {
+                        Out v_plus(b, b.nv()), impulse(b, rows_of(contacts));
+                        const auto s = with_guess(b, contacts, settings, impulse_guess, robot,
+                            impulse.data(), "impulse_guess must have the shape of impulse");
+                        articulus::ConstraintResult<T> result;
+                        run_native(b.mutex, release_gil, [&] {
+                            if constexpr (robot) {
+                                result = simd::robot_major::impulse_dynamics(b.model(), b.workspace,
+                                    contacts, q.data(), v.data(), restitution, s, v_plus.data(),
+                                    impulse.data());
+                            } else {
+                                result = simd::impulse_dynamics(b.model(), b.workspace, contacts,
+                                    q.data(), v.data(), restitution, s, v_plus.data(),
+                                    impulse.data());
+                            }
+                        });
+                        return nb::make_tuple(
+                            v_plus.object, impulse.object, PyConstraintResult(result));
+                    },
+                    "workspace"_a, "contacts"_a, "q"_a, "v"_a, nb::kw_only(),
+                    "restitution"_a = T(0), "settings"_a = none, "impulse_guess"_a = none,
+                    "release_gil"_a = true,
+                    (std::string(shapes)
+                        + " (v_plus, impulse, result). impulse_guess, the shape of impulse, "
+                          "warm-starts the recursive solver.")
+                        .c_str());
+                sub.def(
+                    name("impulse_dynamics_jvp").c_str(),
+                    [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                        const In2<T>& v, const In2<T>& dq, const In2<T>& dv, T restitution,
+                        const PyConstraintSettings* settings,
+                        const std::optional<In2<T>>& impulse_guess, bool release_gil) {
+                        Out v_plus(b, b.nv()), dv_plus(b, b.nv()), impulse(b, rows_of(contacts)),
+                            dimpulse(b, rows_of(contacts));
+                        const auto s = with_guess(b, contacts, settings, impulse_guess, robot,
+                            impulse.data(), "impulse_guess must have the shape of impulse");
+                        articulus::ConstraintResult<T> result;
+                        run_native(b.mutex, release_gil, [&] {
+                            if constexpr (robot) {
+                                result = simd::robot_major::impulse_dynamics_jvp(b.model(),
+                                    b.workspace, contacts, q.data(), v.data(), restitution,
+                                    dq.data(), dv.data(), s, v_plus.data(), impulse.data(),
+                                    dv_plus.data(), dimpulse.data());
+                            } else {
+                                result = simd::impulse_dynamics_jvp(b.model(), b.workspace,
+                                    contacts, q.data(), v.data(), restitution, dq.data(), dv.data(),
+                                    s, v_plus.data(), impulse.data(), dv_plus.data(),
+                                    dimpulse.data());
+                            }
+                        });
+                        return nb::make_tuple(v_plus.object, impulse.object, dv_plus.object,
+                            dimpulse.object, PyConstraintResult(result));
+                    },
+                    "workspace"_a, "contacts"_a, "q"_a, "v"_a, "dq"_a, "dv"_a, nb::kw_only(),
+                    "restitution"_a = T(0), "settings"_a = none, "impulse_guess"_a = none,
+                    "release_gil"_a = true,
+                    (std::string(shapes) + " (v_plus, impulse, dv_plus, dimpulse, result).")
+                        .c_str());
+                sub.def(
+                    name("impulse_dynamics_vjp").c_str(),
+                    [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                        const In2<T>& v, const In2<T>& v_plus_bar,
+                        const std::optional<In2<T>>& impulse_bar, T restitution,
+                        const PyConstraintSettings* settings,
+                        const std::optional<In2<T>>& impulse_guess, bool release_gil) {
+                        const T* pi = bar_of(b, contacts, impulse_bar,
+                            "impulse_bar must hold force_dimension values per robot");
+                        Out v_plus(b, b.nv()), impulse(b, rows_of(contacts)), q_bar(b, b.nv()),
+                            v_bar(b, b.nv());
+                        const auto s = with_guess(b, contacts, settings, impulse_guess, robot,
+                            impulse.data(), "impulse_guess must have the shape of impulse");
+                        articulus::ConstraintResult<T> result;
+                        run_native(b.mutex, release_gil, [&] {
+                            if constexpr (robot) {
+                                result = simd::robot_major::impulse_dynamics_vjp(b.model(),
+                                    b.workspace, contacts, q.data(), v.data(), restitution,
+                                    v_plus_bar.data(), pi, s, v_plus.data(), impulse.data(),
+                                    q_bar.data(), v_bar.data());
+                            } else {
+                                result
+                                    = simd::impulse_dynamics_vjp(b.model(), b.workspace, contacts,
+                                        q.data(), v.data(), restitution, v_plus_bar.data(), pi, s,
+                                        v_plus.data(), impulse.data(), q_bar.data(), v_bar.data());
+                            }
+                        });
+                        return nb::make_tuple(v_plus.object, impulse.object, q_bar.object,
+                            v_bar.object, PyConstraintResult(result));
+                    },
+                    "workspace"_a, "contacts"_a, "q"_a, "v"_a, "v_plus_bar"_a, nb::kw_only(),
+                    "impulse_bar"_a = none, "restitution"_a = T(0), "settings"_a = none,
+                    "impulse_guess"_a = none, "release_gil"_a = true,
+                    (std::string(shapes) + " (v_plus, impulse, q_bar, v_bar, result).").c_str());
+            };
+            bind_layout(ConstraintLayout<false> { }, "", "",
+                "Coordinate arrays (n, batch), contact arrays (force_dimension, batch), "
+                "references (7 * contacts, batch):");
+            bind_layout(
+                ConstraintLayout<true> { }, "_", "_robot_major", "Robot-major arrays (batch, n):");
+            sub.def(
+                "constrained_aba_derivatives",
+                [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                    const In2<T>& v, const In2<T>& tau, const PyConstraintSettings* settings,
+                    const std::optional<In2<T>>& references, bool release_gil) {
+                    const auto s = constraint_settings<T>(settings);
+                    const T* r = refs(b, contacts, references);
+                    const std::size_t n = b.nv(), rows = rows_of(contacts);
+                    MatOut<T> da_dq(b, n, n, true), da_dv(b, n, n, true), da_dtau(b, n, n, true),
+                        dl_dq(b, rows, n, true), dl_dv(b, rows, n, true), dl_dtau(b, rows, n, true);
+                    VecOut<T> a(b, n), lambda(b, rows);
+                    articulus::ConstraintResult<T> result;
+                    run_native(b.mutex, release_gil, [&] {
+                        result = simd::constrained_aba_derivatives(b.model(), b.workspace, contacts,
+                            q.data(), v.data(), tau.data(), s, a.data(), lambda.data(),
+                            da_dq.data(), da_dv.data(), da_dtau.data(), dl_dq.data(), dl_dv.data(),
+                            dl_dtau.data(), r);
+                    });
+                    return nb::make_tuple(da_dq.object, da_dv.object, da_dtau.object, dl_dq.object,
+                        dl_dv.object, dl_dtau.object, a.object, lambda.object,
+                        PyConstraintResult(result));
+                },
+                "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, nb::kw_only(),
+                "settings"_a = none, "references"_a = none, "release_gil"_a = true,
+                "(da/dq, da/dv, da/dtau, dlambda/dq, dlambda/dv, dlambda/dtau, a, lambda, "
+                "result): matrices (rows, nv, batch).");
+            sub.def(
+                "impulse_dynamics_derivatives",
+                [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                    const In2<T>& v, T restitution, const PyConstraintSettings* settings,
+                    bool release_gil) {
+                    const auto s = constraint_settings<T>(settings);
+                    const std::size_t n = b.nv(), rows = rows_of(contacts);
+                    MatOut<T> dv_dq(b, n, n, true), dv_dv(b, n, n, true), di_dq(b, rows, n, true),
+                        di_dv(b, rows, n, true);
+                    VecOut<T> v_plus(b, n), impulse(b, rows);
+                    articulus::ConstraintResult<T> result;
+                    run_native(b.mutex, release_gil, [&] {
+                        result = simd::impulse_dynamics_derivatives(b.model(), b.workspace,
+                            contacts, q.data(), v.data(), restitution, s, v_plus.data(),
+                            impulse.data(), dv_dq.data(), dv_dv.data(), di_dq.data(), di_dv.data());
+                    });
+                    return nb::make_tuple(dv_dq.object, dv_dv.object, di_dq.object, di_dv.object,
+                        v_plus.object, impulse.object, PyConstraintResult(result));
+                },
+                "workspace"_a, "contacts"_a, "q"_a, "v"_a, nb::kw_only(), "restitution"_a = T(0),
+                "settings"_a = none, "release_gil"_a = true,
+                "(dv_plus/dq, dv_plus/dv, dimpulse/dq, dimpulse/dv, v_plus, impulse, result): "
+                "matrices (rows, nv, batch).");
+            sub.def(
+                "delassus",
+                [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q, T damping,
+                    bool release_gil) {
+                    const std::size_t rows = rows_of(contacts);
+                    // Column-major per robot, which is the same array: G is symmetric.
+                    MatOut<T> G(b, rows, rows, true);
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::delassus(
+                            b.model(), b.workspace, contacts, q.data(), G.data(), damping);
+                    });
+                    return G.object;
+                },
+                "workspace"_a, "contacts"_a, "q"_a, nb::kw_only(), "damping"_a = T(0),
+                "release_gil"_a = true,
+                "Every robot's Delassus matrix plus damping I, (force_dimension, force_dimension, "
+                "batch).");
             sub.def(
                 "_mass_matvec_robot_major",
                 [](B& b, const In2<T>& q, const In2<T>& x, bool release_gil) {

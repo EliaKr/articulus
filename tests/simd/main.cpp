@@ -24,6 +24,10 @@ namespace articulus_test::simd_contacts
 {
     TestCases cases();
 }
+namespace articulus_test::simd_constrained
+{
+    TestCases cases();
+}
 namespace articulus_test::simd_center_of_mass
 {
     TestCases cases();
@@ -99,6 +103,7 @@ int main(int argc, char** argv)
             { "center_of_mass", &articulus_test::simd_center_of_mass::cases },
             { "coriolis_centroidal", &articulus_test::simd_coriolis_centroidal::cases },
             { "contacts", &articulus_test::simd_contacts::cases },
+            { "constrained_dynamics", &articulus_test::simd_constrained::cases },
             { "rnea", &articulus_test::simd_rnea::cases },
             { "aba", &articulus_test::simd_aba::cases },
             { "crba", &articulus_test::simd_crba::cases },

@@ -356,6 +356,54 @@ r = cu.contact_acceleration(b)
 b.clear_contacts()
 ```
 
+## Constrained dynamics
+
+`constrained_aba` solves the forward dynamics under a contact set, the accelerations and the forces together
+(`M a + h - Jc^T lambda = tau` with `contact_acceleration` zero), and returns a `ConstraintResult` last:
+
+```python
+S = arti.ConstraintSolver
+a, lam, result = arti.constrained_aba(model, contacts, q, v, tau)        # result.iterations, result.residual
+settings = arti.ConstraintSettings(solver=S.DIRECT, Kp=100.0, Kd=20.0)   # mu, tolerance, mu_min: None = defaults
+a, lam, _ = arti.constrained_aba(model, contacts, q, v, tau, settings=settings, references=refs)
+# refs: 7 values per contact, a unit quaternion (w, x, y, z) and a position, as a free-flyer configuration
+
+a, lam, da, dlam, _ = arti.constrained_aba_jvp(model, contacts, q, v, tau, dq, dv, dtau)
+a, lam, q_bar, v_bar, tau_bar, _ = arti.constrained_aba_vjp(model, contacts, q, v, tau, a_bar, lambda_bar=lam_bar)
+da_dq, da_dv, da_dtau, dl_dq, dl_dv, dl_dtau, a, lam, _ = arti.constrained_aba_derivatives(model, contacts, q, v, tau)
+v_plus, impulse, _ = arti.impulse_dynamics(model, contacts, q, v, restitution=0.2)   # also _jvp, _vjp, _derivatives
+G = arti.delassus(model, contacts, q, damping=1e-6)                      # (force_dimension, force_dimension)
+
+a, lam, result = arti.constrained_aba(model, contacts, q, v, tau, lambda_guess=lam)   # warm start, e.g. last step's
+```
+
+`ConstraintSettings` is one class for `Model` and `Model32`: `mu`, `tolerance` and `mu_min` left as `None` take the
+precision's defaults (float64 `1e-4`, `1e-10`, `1e-9`; float32 `1e-3`, `1e-5`, `1e-5`). A residual above the tolerance
+means the solve did not converge, and its derivatives are those of the last iterate. `arti.batch` has the same
+functions with `(dim, batch)` arrays, references `(7 * contacts, batch)` and dense outputs `(rows, nv, batch)`; its
+result is the largest over the batch. On CUDA, `cu.constrained_aba_cuda(b, settings=..., references=...)` and the other
+`*_cuda` functions take and return CUDA `(batch, dim)` tensors on the batch's attached set and state, the dense outputs
+`(batch, rows * nv)`; `b.download_constraint_status()` gives each robot's refinements and residual. `lambda_guess=`
+(`impulse_guess=` for the impulses), in the shape of the forces, warm-starts the recursive solver of `constrained_aba`,
+`impulse_dynamics` and their `_jvp` and `_vjp`, on every backend; the direct solver ignores it.
+
+> [!WARNING]
+> **Redundant contacts.** When the contacts are redundant (for example four foot wrenches on flat ground, or a wrench
+> and a point on the same frame) the accelerations are unique and the forces are not.
+>
+> - **Forces:** both solvers return the forces of **least norm in the contacts' frames** (for `WORLD` wrenches this is
+>   not the least-norm `lam` in their coordinates). With `lambda_guess` the recursive solver returns those **nearest the
+>   guess** instead.
+> - **Gradients:** the tangents of `lam` are the least-norm solution of the linearized system, and the VJPs (and
+>   `backward` in `articulus.torch`) **project the cotangent of `lam`** onto what can change the least-norm forces. The
+>   accelerations' derivatives are exact.
+> - **Accuracy:** the forces' error is about `tolerance` over the Delassus matrix's smallest nonzero eigenvalue; float32
+>   resolves condition numbers well below `1e5` only, and does not converge at a kinematic singularity (check
+>   `result.residual`).
+> - **Finite differences:** the recursive solver's values carry a roundoff of about `epsilon / mu` of their size, which
+>   central differences divide by their step. `gradcheck` of it needs `mu=1e-2` (and a step around `1e-5`); the
+>   analytic gradients do not depend on it.
+
 ## PyTorch quick start
 
 `articulus.torch` (`import articulus.torch as at`) needs PyTorch installed separately
@@ -578,6 +626,25 @@ y = at.contact_jacobian_transpose_matvec(model, contacts, q, forces)           #
 
 On CUDA the contact calls run on cached batches of their own, one per set; a `workspace=` of your own gets the set for
 the call only.
+
+### Constrained dynamics
+
+`at.constrained_aba` returns `(a, lambda)` and `at.impulse_dynamics` returns `(v_plus, impulse)`, differentiable in
+`q`, `v` and `tau` through the converged solve, in reverse and forward mode, on CPU and CUDA (with `Configuration`
+inputs as the other dynamics); the references are constants. Redundant contacts behave as described under
+"Constrained dynamics" above.
+
+```python
+a, lam = at.constrained_aba(model, contacts, q, v, tau, settings=settings, references=refs)   # refs (batch, 7 * contacts)
+a, lam = at.constrained_aba(model, contacts, q, v, tau, lambda_guess=lam.detach())          # warm start: a constant
+v_plus, impulse = at.impulse_dynamics(model, contacts, q, v, restitution=0.2)
+```
+
+`lambda_guess` (`impulse_guess`) is a constant: the values and gradients are those of the converged solve. The backward
+and forward-mode passes start from the forward's own forces, so their primal needs no refinements.
+
+The solve's status is not returned: use `arti.batch.constrained_aba` (CPU) or `Batch.download_constraint_status` (CUDA)
+to check it.
 
 ### Frames and the center of mass
 

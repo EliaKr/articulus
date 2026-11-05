@@ -546,6 +546,66 @@ namespace articulus_py
         }
     };
 
+    // The settings of the constrained dynamics, one class for both precisions: mu, tolerance and
+    // mu_min left unset (None) take the precision's defaults of articulus::ConstraintSettings.
+    struct PyConstraintSettings
+    {
+        articulus::ConstraintSolver solver { articulus::ConstraintSolver::Recursive };
+        std::optional<double> mu, tolerance, mu_min;
+        int max_iterations { 50 };
+        double mu_decrease { 0.1 };
+        double mu_stall { 0.5 };
+        double Kp { };
+        double Kd { };
+
+        template <class T> articulus::ConstraintSettings<T> get() const
+        {
+            articulus::ConstraintSettings<T> settings;
+            settings.solver = solver;
+            settings.max_iterations = max_iterations;
+            settings.mu_decrease = static_cast<T>(mu_decrease);
+            settings.mu_stall = static_cast<T>(mu_stall);
+            settings.Kp = static_cast<T>(Kp);
+            settings.Kd = static_cast<T>(Kd);
+            if (mu) {
+                settings.mu = static_cast<T>(*mu);
+            }
+            if (tolerance) {
+                settings.tolerance = static_cast<T>(*tolerance);
+            }
+            if (mu_min) {
+                settings.mu_min = static_cast<T>(*mu_min);
+            } else if (mu && settings.mu_min > settings.mu) {
+                // A mu below the default floor keeps mu fixed rather than being refused.
+                settings.mu_min = settings.mu;
+            }
+            return settings;
+        }
+    };
+
+    // The settings of a call, the defaults when none are given; checked whatever the build's
+    // runtime validation.
+    template <class T>
+    articulus::ConstraintSettings<T> constraint_settings(const PyConstraintSettings* settings)
+    {
+        const articulus::ConstraintSettings<T> result
+            = settings != nullptr ? settings->get<T>() : articulus::ConstraintSettings<T> { };
+        articulus::detail::validate_constraint_settings(result);
+        return result;
+    }
+
+    // What the iteration did, for both precisions.
+    struct PyConstraintResult
+    {
+        int iterations { };
+        double residual { };
+
+        template <class T>
+        explicit PyConstraintResult(const articulus::ConstraintResult<T>& result) :
+            iterations(result.iterations), residual(static_cast<double>(result.residual))
+        { }
+    };
+
     inline articulus::ReferenceFrame to_reference(const std::string& name)
     {
         if (name == "local") {

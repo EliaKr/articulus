@@ -36,16 +36,15 @@ namespace articulus::detail::algorithm_core
         finish_contact_cotangents(context);
     }
 
-    // r, and q_bar, v_bar, a_bar += the gradients of r_bar . r. Uses rnea_vjp's cotangent arrays,
-    // which must start at zero, and contact_tangent() as scratch.
+    // The cotangents of the bodies' velocities and accelerations, and in contact_tangent() of
+    // their pose tangents, of r_bar . r, after contact_acceleration().
     template <class Context>
-    ARTICULUS_HD void contact_acceleration_vjp(Context& context,
-        const typename Context::scalar_type* r_bar, typename Context::scalar_type* r)
+    ARTICULUS_HD void seed_contact_acceleration_cotangents(
+        Context& context, const typename Context::scalar_type* r_bar)
     {
         using value_type = typename Context::value_type;
         using motion = SpatialMotion<value_type>;
         using force = SpatialForce<value_type>;
-        contact_acceleration(context, r);
         const auto& set = *context.contact_set;
         for (int body = 0; body < context.body_count(); ++body) {
             context.contact_tangent(body) = force { };
@@ -90,11 +89,28 @@ namespace articulus::detail::algorithm_core
             context.velocity_cotangent(body) += X.apply_force_to_parent(V_bar);
             context.contact_tangent(body) += X.apply_force_to_parent(t_bar);
         }
+    }
+
+    // q_bar, v_bar, a_bar from the seeded cotangents; the pose cotangents are reduced when `pose`.
+    template <class Context>
+    ARTICULUS_HD void finish_contact_acceleration_vjp(Context& context, bool pose)
+    {
         reverse_forward_accelerations(context);
         reverse_forward_velocities(context);
-        if (set.has_world_coordinates() && context.q_bar_output != nullptr) {
+        if (pose && context.q_bar_output != nullptr) {
             reduce_contact_pose_cotangents(context);
         }
+    }
+
+    // r, and q_bar, v_bar, a_bar += the gradients of r_bar . r. Uses rnea_vjp's cotangent arrays,
+    // which must start at zero, and contact_tangent() as scratch.
+    template <class Context>
+    ARTICULUS_HD void contact_acceleration_vjp(Context& context,
+        const typename Context::scalar_type* r_bar, typename Context::scalar_type* r)
+    {
+        contact_acceleration(context, r);
+        seed_contact_acceleration_cotangents(context, r_bar);
+        finish_contact_acceleration_vjp(context, context.contact_set->has_world_coordinates());
     }
 
 } // namespace articulus::detail::algorithm_core

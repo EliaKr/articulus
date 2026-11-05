@@ -1,0 +1,822 @@
+#include <articulus/algorithm/constrained_dynamics.hpp>
+#include <articulus/algorithm/constrained_dynamics_derivatives.hpp>
+#include <articulus/algorithm/constrained_dynamics_jvp.hpp>
+#include <articulus/algorithm/constrained_dynamics_vjp.hpp>
+#include <articulus/algorithm/contacts.hpp>
+#include <articulus/algorithm/crba.hpp>
+#include <articulus/algorithm/detail/tree_factor.hpp>
+#include <articulus/algorithm/inverse_mass_matrix.hpp>
+#include <articulus/articulus.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "../support/assertions.hpp"
+#include "../support/dynamics_product_checks.hpp"
+#include "../support/models.hpp"
+#include "../support/simd_mimic_model.hpp"
+#include "../support/test_runner.hpp"
+
+namespace articulus_test::scalar_constrained
+{
+
+    using articulus::ConstraintSettings;
+    using articulus::ContactForces;
+    using articulus::ContactKind;
+    using articulus::ContactSet;
+    using articulus::Model;
+    using articulus::ReferenceFrame;
+    using articulus::Workspace;
+    using namespace dynamics_products;
+
+    namespace
+    {
+
+        constexpr double tight = 1e-9;
+
+        // The solver the cases run with.
+        articulus::ConstraintSolver solver_under_test = articulus::ConstraintSolver::Recursive;
+
+        ConstraintSettings<double> defaults()
+        {
+            ConstraintSettings<double> settings { };
+            settings.solver = solver_under_test;
+            return settings;
+        }
+
+        const articulus::SpatialForce<double>* const none = nullptr;
+
+        struct Fixture
+        {
+            const Model<double>& model;
+            const ContactSet<double>& set;
+            std::size_t n;
+            std::size_t m;
+            Vector q, v, tau;
+
+            Fixture(const Model<double>& model_, const ContactSet<double>& set_) :
+                model(model_),
+                set(set_),
+                n(static_cast<std::size_t>(model_.nv())),
+                m(static_cast<std::size_t>(set_.force_dimension())),
+                q(random_configuration(model_, 41)),
+                v(random_vector(n, 42)),
+                tau(random_vector(n, 43))
+            { }
+        };
+
+        // Jc (column-major) times x.
+        Vector jacobian_times(const Vector& Jc, const Vector& x, std::size_t m)
+        {
+            Vector y(m, 0.0);
+            for (std::size_t column = 0; column < x.size(); ++column) {
+                for (std::size_t row = 0; row < m; ++row) {
+                    y[row] += Jc[column * m + row] * x[column];
+                }
+            }
+            return y;
+        }
+
+        Vector contact_jacobian(const Fixture& f, Workspace<double>& ws, const Vector& q)
+        {
+            Vector Jc(f.m * f.n);
+            articulus::contact_jacobian(f.model, ws, f.set, q.data(), Jc.data());
+            return Jc;
+        }
+
+    } // namespace
+
+    // The solution satisfies both equations: RNEA with the forces gives tau, and the contact
+    // accelerations (plus Baumgarte's Kd term) vanish.
+    void test_primal(const Fixture& f, const ConstraintSettings<double>& settings)
+    {
+        Workspace<double> ws(f.model);
+        Vector a(f.n), lambda(f.m);
+        const auto result = articulus::constrained_aba(f.model, ws, f.set, f.q.data(), f.v.data(),
+            f.tau.data(), settings, a.data(), lambda.data());
+        expect(result.residual < settings.tolerance, "the iteration converges");
+        expect(result.iterations < settings.max_iterations, "within the iteration limit");
+
+        Vector tau(f.n);
+        articulus::rnea(f.model, ws, f.q.data(), f.v.data(), a.data(), none,
+            ContactForces<double> { &f.set, lambda.data() }, tau.data());
+        expect_vectors_near(tau, f.tau, tight, "the dynamics hold");
+
+        Vector r(f.m);
+        articulus::contact_acceleration(
+            f.model, ws, f.set, f.q.data(), f.v.data(), a.data(), r.data());
+        const Vector velocity = jacobian_times(contact_jacobian(f, ws, f.q), f.v, f.m);
+        for (std::size_t i = 0; i < f.m; ++i) {
+            r[i] += settings.Kd * velocity[i];
+        }
+        expect_vectors_near(r, Vector(f.m, 0.0), tight, "the contacts do not accelerate");
+    }
+
+    // G against Jc Minv Jc^T.
+    void test_delassus(const Fixture& f)
+    {
+        Workspace<double> ws(f.model);
+        const Vector Jc = contact_jacobian(f, ws, f.q);
+        Vector Minv(f.n * f.n), G(f.m * f.m), expected(f.m * f.m, 0.0);
+        articulus::inverse_mass_matrix(f.model, ws, f.q.data(), Minv.data());
+        for (std::size_t i = 0; i < f.m; ++i) {
+            for (std::size_t j = 0; j < f.m; ++j) {
+                double sum = 0.0;
+                for (std::size_t k = 0; k < f.n; ++k) {
+                    for (std::size_t l = 0; l < f.n; ++l) {
+                        sum += Jc[k * f.m + i] * Minv[k * f.n + l] * Jc[l * f.m + j];
+                    }
+                }
+                expected[j * f.m + i] = sum + (i == j ? 0.25 : 0.0);
+            }
+        }
+        articulus::delassus(f.model, ws, f.set, f.q.data(), G.data(), 0.25);
+        expect_vectors_near(G, expected, 1e-10, "Delassus matrix");
+    }
+
+    // M (v+ - v) = Jc^T Lambda and Jc v+ = -e Jc v.
+    void test_impulse(const Fixture& f)
+    {
+        Workspace<double> ws(f.model);
+        const double restitution = 0.3;
+        Vector v_plus(f.n), impulse(f.m), M(f.n * f.n);
+        const auto result = articulus::impulse_dynamics(f.model, ws, f.set, f.q.data(), f.v.data(),
+            restitution, defaults(), v_plus.data(), impulse.data());
+        expect(result.residual < 1e-10, "the impulse iteration converges");
+        const Vector Jc = contact_jacobian(f, ws, f.q);
+        articulus::crba(f.model, ws, f.q.data(), M.data());
+        for (std::size_t row = 0; row < f.n; ++row) {
+            double lhs = 0.0, rhs = 0.0;
+            for (std::size_t column = 0; column < f.n; ++column) {
+                lhs += M[row * f.n + column] * (v_plus[column] - f.v[column]);
+            }
+            for (std::size_t k = 0; k < f.m; ++k) {
+                rhs += Jc[row * f.m + k] * impulse[k];
+            }
+            expect_near(lhs, rhs, tight, "the impulse balances the momentum change");
+        }
+        const Vector before = jacobian_times(Jc, f.v, f.m), after = jacobian_times(Jc, v_plus, f.m);
+        for (std::size_t k = 0; k < f.m; ++k) {
+            expect_near(after[k], -restitution * before[k], tight, "the contacts rebound");
+        }
+    }
+
+    // Baumgarte's position term: references at the frames moved by a known twist, so the error
+    // in each frame is minus that twist (its linear part for a point), then in the coordinates.
+    void test_baumgarte(const Fixture& f)
+    {
+        Workspace<double> ws(f.model);
+        std::vector<articulus::SE3<double>> frames(static_cast<std::size_t>(f.model.num_frames()));
+        articulus::forward_frame_kinematics(
+            f.model, ws, f.q.data(), static_cast<articulus::SE3<double>*>(nullptr), frames.data());
+        const auto contacts = f.set.contacts();
+        Vector references(contacts.size() * 7), error(f.m);
+        for (std::size_t c = 0; c < contacts.size(); ++c) {
+            const auto& M = frames[static_cast<std::size_t>(contacts[c].frame)];
+            const articulus::Twist6<double> shift { { 0.02 * double(c + 1), -0.03, 0.01 },
+                { 0.05, 0.02 * double(c + 1), -0.04 } };
+            const bool point = contacts[c].kind == ContactKind::Point;
+            const articulus::SE3<double> reference = M
+                * articulus::SE3<double>::exp(
+                    point ? articulus::Twist6<double> { { }, shift.linear } : shift);
+            const auto quaternion = reference.rotation.quaternion();
+            const double values[7] = { quaternion.w, quaternion.x, quaternion.y, quaternion.z,
+                reference.translation.x, reference.translation.y, reference.translation.z };
+            std::copy(values, values + 7, references.begin() + static_cast<long>(c * 7));
+            // The frame error, then moved to the coordinates.
+            const articulus::Vec3<double> angular
+                = point ? articulus::Vec3<double> { } : -shift.angular;
+            const articulus::Vec3<double> linear = point ? -shift.linear : -shift.linear;
+            const auto R = M.rotation.matrix();
+            articulus::Vec3<double> e_angular = angular, e_linear = linear;
+            ReferenceFrame coordinates = contacts[c].reference;
+            if (point && coordinates == ReferenceFrame::World) {
+                coordinates = ReferenceFrame::LocalWorldAligned;
+            }
+            if (coordinates == ReferenceFrame::LocalWorldAligned) {
+                e_angular = R * angular;
+                e_linear = R * linear;
+            } else if (coordinates == ReferenceFrame::World) {
+                e_angular = R * angular;
+                e_linear = R * linear + M.translation.cross(R * angular);
+            }
+            const std::size_t offset = static_cast<std::size_t>(f.set.view().offset[c]);
+            for (std::size_t k = 0; k < 3; ++k) {
+                if (point) {
+                    error[offset + k] = e_linear[k];
+                } else {
+                    error[offset + k] = e_angular[k];
+                    error[offset + 3 + k] = e_linear[k];
+                }
+            }
+        }
+        ConstraintSettings<double> settings = defaults();
+        settings.Kp = 9.0;
+        settings.Kd = 1.5;
+        Vector a(f.n), lambda(f.m), r(f.m);
+        articulus::constrained_aba(f.model, ws, f.set, f.q.data(), f.v.data(), f.tau.data(),
+            settings, a.data(), lambda.data(), references.data());
+        articulus::contact_acceleration(
+            f.model, ws, f.set, f.q.data(), f.v.data(), a.data(), r.data());
+        const Vector velocity = jacobian_times(contact_jacobian(f, ws, f.q), f.v, f.m);
+        for (std::size_t i = 0; i < f.m; ++i) {
+            r[i] += settings.Kd * velocity[i] + settings.Kp * error[i];
+        }
+        expect_vectors_near(
+            r, Vector(f.m, 0.0), tight, "Baumgarte's terms vanish with the accelerations");
+    }
+
+    // Reference placements at the contact frames moved by small twists.
+    Vector shifted_references(const Fixture& f)
+    {
+        Workspace<double> ws(f.model);
+        std::vector<articulus::SE3<double>> frames(static_cast<std::size_t>(f.model.num_frames()));
+        articulus::forward_frame_kinematics(
+            f.model, ws, f.q.data(), static_cast<articulus::SE3<double>*>(nullptr), frames.data());
+        const auto contacts = f.set.contacts();
+        Vector references(contacts.size() * 7);
+        for (std::size_t c = 0; c < contacts.size(); ++c) {
+            const articulus::SE3<double> reference
+                = frames[static_cast<std::size_t>(contacts[c].frame)]
+                * articulus::SE3<double>::exp(
+                    { { 0.1, -0.2 * double(c + 1), 0.15 }, { 0.05, -0.04, 0.03 * double(c + 1) } });
+            const auto quaternion = reference.rotation.quaternion();
+            const double values[7] = { quaternion.w, quaternion.x, quaternion.y, quaternion.z,
+                reference.translation.x, reference.translation.y, reference.translation.z };
+            std::copy(values, values + 7, references.begin() + static_cast<long>(c * 7));
+        }
+        return references;
+    }
+
+    // The derivatives' tests iterate to the end with a soft penalty, so the differences see a
+    // solve converged to roundoff (the forces' roundoff is the penalty's multiple of the
+    // residual's).
+    ConstraintSettings<double> converged(double Kp, double Kd)
+    {
+        ConstraintSettings<double> settings = defaults();
+        // The direct solver refines only on redundant contacts: a smaller mu converges faster
+        // there, and a much smaller one lets roundoff in the null space of the Delassus matrix
+        // grow.
+        settings.mu = solver_under_test == articulus::ConstraintSolver::Direct ? 1e-4 : 1e-2;
+        settings.mu_min = settings.mu;
+        settings.tolerance = solver_under_test == articulus::ConstraintSolver::Direct ? 1e-12 : 0.0;
+        settings.max_iterations = 80;
+        settings.Kp = Kp;
+        settings.Kd = Kd;
+        return settings;
+    }
+
+    Vector joined(const Vector& first, const Vector& second)
+    {
+        Vector result = first;
+        result.insert(result.end(), second.begin(), second.end());
+        return result;
+    }
+
+    void test_derivatives(const Fixture& f, double Kp, double Kd)
+    {
+        const ConstraintSettings<double> settings = converged(Kp, Kd);
+        const Vector references = shifted_references(f);
+        const double* refs = Kp != 0.0 ? references.data() : nullptr;
+        Workspace<double> ws(f.model);
+        articulus::JvpWorkspace<double> jvp(f.model);
+        articulus::DerivativeWorkspace<double> dws(f.model);
+        articulus::VjpWorkspace<double> vjp(f.model);
+        const Vector dq = random_vector(f.n, 51), dv = random_vector(f.n, 52),
+                     dtau = random_vector(f.n, 53);
+        Vector a(f.n), lambda(f.m), da(f.n), dlambda(f.m);
+        articulus::constrained_aba_jvp(f.model, ws, jvp, f.set, f.q.data(), f.v.data(),
+            f.tau.data(), dq.data(), dv.data(), dtau.data(), settings, a.data(), lambda.data(),
+            da.data(), dlambda.data(), refs);
+        // The references stay in the world as q moves: the function keeps them fixed.
+        expect_tangent_matches_differences(
+            f.model,
+            [&](const Vector& q, const std::vector<Vector>& inputs) {
+                Workspace<double> local(f.model);
+                Vector a_(f.n), lambda_(f.m);
+                articulus::constrained_aba(f.model, local, f.set, q.data(), inputs[0].data(),
+                    inputs[1].data(), settings, a_.data(), lambda_.data(), refs);
+                return joined(a_, lambda_);
+            },
+            f.q, dq, { f.v, f.tau }, { dv, dtau }, joined(da, dlambda), "constrained JVP", 1e-6,
+            5e-6);
+
+        const Vector a_bar = random_vector(f.n, 54), lambda_bar = random_vector(f.m, 55);
+        Vector q_bar(f.n), v_bar(f.n), tau_bar(f.n);
+        articulus::constrained_aba_vjp(f.model, ws, vjp, f.set, f.q.data(), f.v.data(),
+            f.tau.data(), a_bar.data(), lambda_bar.data(), settings, a.data(), lambda.data(),
+            q_bar.data(), v_bar.data(), tau_bar.data(), refs);
+        expect_near(dot(q_bar, dq) + dot(v_bar, dv) + dot(tau_bar, dtau),
+            dot(a_bar, da) + dot(lambda_bar, dlambda), 1e-8, "constrained VJP is the adjoint");
+
+        Vector da_dq(f.n * f.n), da_dv(f.n * f.n), da_dtau(f.n * f.n), dl_dq(f.m * f.n),
+            dl_dv(f.m * f.n), dl_dtau(f.m * f.n);
+        articulus::constrained_aba_derivatives(f.model, ws, dws, jvp, f.set, f.q.data(), f.v.data(),
+            f.tau.data(), settings, a.data(), lambda.data(), da_dq.data(), da_dv.data(),
+            da_dtau.data(), dl_dq.data(), dl_dv.data(), dl_dtau.data(), refs);
+        Vector dense_a(f.n, 0.0), dense_l(f.m, 0.0);
+        for (std::size_t column = 0; column < f.n; ++column) {
+            for (std::size_t row = 0; row < f.n; ++row) {
+                dense_a[row] += da_dq[row * f.n + column] * dq[column]
+                    + da_dv[row * f.n + column] * dv[column]
+                    + da_dtau[row * f.n + column] * dtau[column];
+            }
+            for (std::size_t row = 0; row < f.m; ++row) {
+                dense_l[row] += dl_dq[row * f.n + column] * dq[column]
+                    + dl_dv[row * f.n + column] * dv[column]
+                    + dl_dtau[row * f.n + column] * dtau[column];
+            }
+        }
+        expect_vectors_near(dense_a, da, 1e-8, "dense da against the JVP");
+        expect_vectors_near(dense_l, dlambda, 1e-8, "dense dlambda against the JVP");
+    }
+
+    void test_impulse_derivatives(const Fixture& f)
+    {
+        const ConstraintSettings<double> settings = converged(0.0, 0.0);
+        const double e = 0.4;
+        Workspace<double> ws(f.model);
+        articulus::JvpWorkspace<double> jvp(f.model);
+        articulus::DerivativeWorkspace<double> dws(f.model);
+        articulus::VjpWorkspace<double> vjp(f.model);
+        const Vector dq = random_vector(f.n, 61), dv = random_vector(f.n, 62);
+        Vector v_plus(f.n), impulse(f.m), dv_plus(f.n), dimpulse(f.m);
+        articulus::impulse_dynamics_jvp(f.model, ws, jvp, f.set, f.q.data(), f.v.data(), e,
+            dq.data(), dv.data(), settings, v_plus.data(), impulse.data(), dv_plus.data(),
+            dimpulse.data());
+        expect_tangent_matches_differences(
+            f.model,
+            [&](const Vector& q, const std::vector<Vector>& inputs) {
+                Workspace<double> local(f.model);
+                Vector v_(f.n), impulse_(f.m);
+                articulus::impulse_dynamics(f.model, local, f.set, q.data(), inputs[0].data(), e,
+                    settings, v_.data(), impulse_.data());
+                return joined(v_, impulse_);
+            },
+            f.q, dq, { f.v }, { dv }, joined(dv_plus, dimpulse), "impulse JVP", 1e-6, 5e-6);
+
+        const Vector v_bar_in = random_vector(f.n, 63), impulse_bar = random_vector(f.m, 64);
+        Vector q_bar(f.n), v_bar(f.n);
+        articulus::impulse_dynamics_vjp(f.model, ws, vjp, f.set, f.q.data(), f.v.data(), e,
+            v_bar_in.data(), impulse_bar.data(), settings, v_plus.data(), impulse.data(),
+            q_bar.data(), v_bar.data());
+        expect_near(dot(q_bar, dq) + dot(v_bar, dv),
+            dot(v_bar_in, dv_plus) + dot(impulse_bar, dimpulse), 1e-8,
+            "impulse VJP is the adjoint");
+
+        Vector dv_dq(f.n * f.n), dv_dv(f.n * f.n), di_dq(f.m * f.n), di_dv(f.m * f.n);
+        articulus::impulse_dynamics_derivatives(f.model, ws, dws, jvp, f.set, f.q.data(),
+            f.v.data(), e, settings, v_plus.data(), impulse.data(), dv_dq.data(), dv_dv.data(),
+            di_dq.data(), di_dv.data());
+        Vector dense_v(f.n, 0.0), dense_i(f.m, 0.0);
+        for (std::size_t column = 0; column < f.n; ++column) {
+            for (std::size_t row = 0; row < f.n; ++row) {
+                dense_v[row] += dv_dq[row * f.n + column] * dq[column]
+                    + dv_dv[row * f.n + column] * dv[column];
+            }
+            for (std::size_t row = 0; row < f.m; ++row) {
+                dense_i[row] += di_dq[row * f.n + column] * dq[column]
+                    + di_dv[row * f.n + column] * dv[column];
+            }
+        }
+        expect_vectors_near(dense_v, dv_plus, 1e-8, "dense dv_plus against the JVP");
+        expect_vectors_near(dense_i, dimpulse, 1e-8, "dense dimpulse against the JVP");
+    }
+
+    void test_all(const Model<double>& model, const std::vector<articulus::Contact>& contacts)
+    {
+        const ContactSet<double> set(model, contacts);
+        const Fixture fixture(model, set);
+        test_primal(fixture, defaults());
+        ConstraintSettings<double> damped = defaults();
+        damped.Kd = 2.0;
+        test_primal(fixture, damped);
+        test_baumgarte(fixture);
+        test_delassus(fixture);
+        test_impulse(fixture);
+        test_derivatives(fixture, 0.0, 0.0);
+        test_derivatives(fixture, 4.0, 1.5);
+        test_impulse_derivatives(fixture);
+    }
+
+    Model<double> chain()
+    {
+        Model<double> model = models::hinge_ball_free_chain_with_frames<double>();
+        model.add_frame("ball_tip", 2,
+            articulus::SE3<double> {
+                articulus::SO3<double>::exp({ 0.3, 0.0, 0.2 }), { 0.1, 0.2, 0.0 } });
+        return model;
+    }
+
+    Model<double> mimic(bool floating)
+    {
+        Model<double> model = simd_mimic::make_model<double>(floating);
+        model.add_frame("mimic_tip", model.num_bodies() - 2,
+            articulus::SE3<double> {
+                articulus::SO3<double>::exp({ 0.1, -0.2, 0.3 }), { 0.05, 0.1, -0.1 } });
+        model.add_frame("last_tip", model.num_bodies() - 1,
+            articulus::SE3<double> { articulus::SO3<double>::identity(), { 0.0, 0.2, 0.1 } });
+        return model;
+    }
+
+    void test_chain(ReferenceFrame reference)
+    {
+        const Model<double> model = chain();
+        const int tool = model.frame_index("tool"), tip = model.frame_index("ball_tip");
+        test_all(model,
+            { { tool, ContactKind::Wrench, reference }, { tip, ContactKind::Point, reference } });
+    }
+
+    void test_mimic(bool floating)
+    {
+        const Model<double> model = mimic(floating);
+        const int mt = model.frame_index("mimic_tip"), lt = model.frame_index("last_tip");
+        if (floating) {
+            test_all(model,
+                { { lt, ContactKind::Point, ReferenceFrame::Local },
+                    { mt, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
+        } else {
+            // The last body has four coordinates to it, its mimic's leader's included.
+            test_all(model, { { lt, ContactKind::Point, ReferenceFrame::Local } });
+        }
+    }
+
+    // With redundant contacts the direct solver refines on a singular Delassus matrix, where
+    // roundoff in its null space grows by about epsilon / mu per refinement: small, but enough to
+    // spoil central differences of the forces. Its derivatives are checked against those of the
+    // recursive solver, whose forces have no null-space part.
+    void test_redundant_direct_derivatives(const Fixture& f)
+    {
+        Workspace<double> ws(f.model);
+        articulus::JvpWorkspace<double> jvp(f.model);
+        articulus::VjpWorkspace<double> vjp(f.model);
+        articulus::DerivativeWorkspace<double> dws(f.model);
+        const Vector dq = random_vector(f.n, 51), dv = random_vector(f.n, 52),
+                     dtau = random_vector(f.n, 53), a_bar = random_vector(f.n, 54),
+                     lambda_bar = random_vector(f.m, 55);
+        std::vector<Vector> results;
+        for (const auto solver :
+            { articulus::ConstraintSolver::Recursive, articulus::ConstraintSolver::Direct }) {
+            // Both converged well past the default tolerance, which bounds the residual rather
+            // than the forces.
+            ConstraintSettings<double> settings { };
+            settings.solver = solver;
+            settings.tolerance = 1e-14;
+            settings.max_iterations = 200;
+            Vector a(f.n), lambda(f.m), da(f.n), dlambda(f.m), q_bar(f.n), v_bar(f.n), tau_bar(f.n),
+                D(3 * f.n * f.n + 3 * f.m * f.n);
+            articulus::constrained_aba_jvp(f.model, ws, jvp, f.set, f.q.data(), f.v.data(),
+                f.tau.data(), dq.data(), dv.data(), dtau.data(), settings, a.data(), lambda.data(),
+                da.data(), dlambda.data());
+            articulus::constrained_aba_vjp(f.model, ws, vjp, f.set, f.q.data(), f.v.data(),
+                f.tau.data(), a_bar.data(), lambda_bar.data(), settings, a.data(), lambda.data(),
+                q_bar.data(), v_bar.data(), tau_bar.data());
+            double* d = D.data();
+            const std::size_t nn = f.n * f.n, mn = f.m * f.n;
+            articulus::constrained_aba_derivatives(f.model, ws, dws, jvp, f.set, f.q.data(),
+                f.v.data(), f.tau.data(), settings, a.data(), lambda.data(), d, d + nn, d + 2 * nn,
+                d + 3 * nn, d + 3 * nn + mn, d + 3 * nn + 2 * mn);
+            Vector all = joined(joined(joined(a, lambda), joined(da, dlambda)),
+                joined(joined(q_bar, v_bar), joined(tau_bar, D)));
+            results.push_back(all);
+        }
+        expect_vectors_near(results[1], results[0], 1e-8, "the direct derivatives");
+    }
+
+    // A point contact at a wrench contact's frame repeats three of its rows (both in world axes, as
+    // a point's classical acceleration is the linear part of a LocalWorldAligned wrench's residual,
+    // not of a Local one's): the forces are not
+    // unique, and the iteration gives those of least norm, which lie in the range of Jc.
+    void test_redundant()
+    {
+        const Model<double> model = chain();
+        const int tool = model.frame_index("tool");
+        const ContactSet<double> set(model,
+            { { tool, ContactKind::Wrench, ReferenceFrame::LocalWorldAligned },
+                { tool, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
+        const Fixture f(model, set);
+        test_primal(f, defaults());
+        if (solver_under_test == articulus::ConstraintSolver::Recursive) {
+            test_derivatives(f, 0.0, 0.0);
+        } else {
+            test_redundant_direct_derivatives(f);
+        }
+        Workspace<double> ws(model);
+        Vector a(f.n), lambda(f.m);
+        articulus::constrained_aba(model, ws, set, f.q.data(), f.v.data(), f.tau.data(), defaults(),
+            a.data(), lambda.data());
+        // The point's force and the wrench's force are the same rows, so least norm splits evenly.
+        for (std::size_t k = 0; k < 3; ++k) {
+            expect_near(lambda[3 + k], lambda[6 + k], 1e-8, "least-norm forces split evenly");
+        }
+        if (solver_under_test == articulus::ConstraintSolver::Direct) {
+            // Without mu the direct solver takes the pseudo-inverse: the same least-norm forces.
+            ConstraintSettings<double> exact = defaults();
+            exact.mu = 0.0;
+            Vector a_exact(f.n), lambda_exact(f.m);
+            articulus::constrained_aba(model, ws, set, f.q.data(), f.v.data(), f.tau.data(), exact,
+                a_exact.data(), lambda_exact.data());
+            expect_vectors_near(a_exact, a, 1e-8, "the pseudo-inverse's accelerations");
+            expect_vectors_near(lambda_exact, lambda, 1e-7, "the pseudo-inverse's forces");
+        }
+    }
+
+    // With redundant contacts the cotangent system has no exact solution for every lambda_bar;
+    // both solvers project lambda_bar onto what can change the least-norm forces, so their VJPs
+    // are the adjoints of their JVPs with the default, adaptive settings. Two World wrenches at
+    // one frame differ from their coordinates by more than a rotation: least norm is that of the
+    // frame forces for both solvers.
+    void test_redundant_adjoints()
+    {
+        const Model<double> model = chain();
+        const int tool = model.frame_index("tool"), tip = model.frame_index("ball_tip");
+        for (const auto& contacts : std::vector<std::vector<articulus::Contact>> {
+                 { { tool, ContactKind::Wrench, ReferenceFrame::LocalWorldAligned },
+                     { tool, ContactKind::Point, ReferenceFrame::LocalWorldAligned } },
+                 { { tool, ContactKind::Wrench, ReferenceFrame::World },
+                     { tool, ContactKind::Wrench, ReferenceFrame::World },
+                     { tip, ContactKind::Point, ReferenceFrame::Local } } }) {
+            const ContactSet<double> set(model, contacts);
+            const Fixture f(model, set);
+            Workspace<double> ws(model);
+            articulus::JvpWorkspace<double> jvp(model);
+            articulus::VjpWorkspace<double> vjp(model);
+            const Vector dq = random_vector(f.n, 61), dv = random_vector(f.n, 62),
+                         dtau = random_vector(f.n, 63), a_bar = random_vector(f.n, 64),
+                         lambda_bar = random_vector(f.m, 65);
+            std::vector<Vector> forces;
+            for (const auto solver :
+                { articulus::ConstraintSolver::Recursive, articulus::ConstraintSolver::Direct }) {
+                ConstraintSettings<double> settings { };
+                settings.solver = solver;
+                Vector a(f.n), lambda(f.m), da(f.n), dlambda(f.m), q_bar(f.n), v_bar(f.n),
+                    tau_bar(f.n);
+                articulus::constrained_aba_jvp(model, ws, jvp, set, f.q.data(), f.v.data(),
+                    f.tau.data(), dq.data(), dv.data(), dtau.data(), settings, a.data(),
+                    lambda.data(), da.data(), dlambda.data());
+                articulus::constrained_aba_vjp(model, ws, vjp, set, f.q.data(), f.v.data(),
+                    f.tau.data(), a_bar.data(), lambda_bar.data(), settings, a.data(),
+                    lambda.data(), q_bar.data(), v_bar.data(), tau_bar.data());
+                const double lhs = dot(q_bar, dq) + dot(v_bar, dv) + dot(tau_bar, dtau);
+                const double rhs = dot(a_bar, da) + dot(lambda_bar, dlambda);
+                expect_near(lhs, rhs, 1e-8 * (1.0 + std::abs(rhs)),
+                    "redundant contacts: the VJP is the adjoint of the JVP");
+                forces.push_back(lambda);
+            }
+            expect_vectors_near(forces[1], forces[0], 1e-7, "both solvers' least-norm forces");
+        }
+    }
+
+    // Both solvers give the same accelerations and forces, the direct one exactly with mu = 0.
+    void test_solvers_agree()
+    {
+        const Model<double> model = chain();
+        const int tool = model.frame_index("tool"), tip = model.frame_index("ball_tip");
+        const ContactSet<double> set(model,
+            { { tool, ContactKind::Wrench, ReferenceFrame::World },
+                { tip, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
+        const Fixture f(model, set);
+        Workspace<double> ws(model);
+        Vector a(f.n), lambda(f.m), a_direct(f.n), lambda_direct(f.m);
+        ConstraintSettings<double> settings { };
+        settings.Kd = 1.0;
+        articulus::constrained_aba(model, ws, set, f.q.data(), f.v.data(), f.tau.data(), settings,
+            a.data(), lambda.data());
+        settings.solver = articulus::ConstraintSolver::Direct;
+        settings.mu = 0.0;
+        const auto result = articulus::constrained_aba(model, ws, set, f.q.data(), f.v.data(),
+            f.tau.data(), settings, a_direct.data(), lambda_direct.data());
+        expect(result.iterations == 0, "the exact factorization does not refine");
+        expect(result.residual < 1e-12, "the exact solve satisfies the contacts");
+        expect_vectors_near(a_direct, a, 1e-8, "accelerations of both solvers");
+        expect_vectors_near(lambda_direct, lambda, 1e-7, "forces of both solvers");
+    }
+
+    // Warm start: from the solution there is nothing to refine, and from a perturbed guess the
+    // solution is the cold one, in every coordinate system, for the dynamics, the impulses and the
+    // JVP's primal. The direct solver ignores the guess.
+    void test_warm_start()
+    {
+        const Model<double> model = chain();
+        const int tool = model.frame_index("tool"), tip = model.frame_index("ball_tip");
+        const bool recursive = solver_under_test == articulus::ConstraintSolver::Recursive;
+        for (const auto& contacts : std::vector<std::vector<articulus::Contact>> {
+                 { { tool, ContactKind::Wrench, ReferenceFrame::World },
+                     { tip, ContactKind::Point, ReferenceFrame::LocalWorldAligned } },
+                 { { tool, ContactKind::Wrench, ReferenceFrame::Local },
+                     { tip, ContactKind::Point, ReferenceFrame::World } },
+                 { { tool, ContactKind::Wrench, ReferenceFrame::LocalWorldAligned },
+                     { tip, ContactKind::Point, ReferenceFrame::Local } } }) {
+            const ContactSet<double> set(model, contacts);
+            const Fixture f(model, set);
+            Workspace<double> ws(model);
+            ConstraintSettings<double> cold = defaults(), warm = defaults();
+            cold.Kd = warm.Kd = 1.0;
+            warm.warm_start = true;
+            Vector a(f.n), lambda(f.m);
+            articulus::constrained_aba(model, ws, set, f.q.data(), f.v.data(), f.tau.data(), cold,
+                a.data(), lambda.data());
+
+            Vector a_warm(f.n), lambda_warm = lambda;
+            const auto again = articulus::constrained_aba(model, ws, set, f.q.data(), f.v.data(),
+                f.tau.data(), warm, a_warm.data(), lambda_warm.data());
+            if (recursive) {
+                expect(again.iterations == 0, "warm start from the solution: no refinement");
+            }
+            expect(again.residual < warm.tolerance, "warm start from the solution converges");
+            expect_vectors_near(a_warm, a, 1e-8, "warm start from the solution: accelerations");
+            expect_vectors_near(lambda_warm, lambda, 1e-7, "warm start from the solution: forces");
+
+            lambda_warm = lambda;
+            const Vector noise = random_vector(f.m, 71);
+            for (std::size_t k = 0; k < f.m; ++k) {
+                lambda_warm[k] += 5.0 * noise[k];
+            }
+            const auto perturbed = articulus::constrained_aba(model, ws, set, f.q.data(),
+                f.v.data(), f.tau.data(), warm, a_warm.data(), lambda_warm.data());
+            expect(perturbed.residual < warm.tolerance, "warm start from a perturbed guess");
+            expect_vectors_near(a_warm, a, 1e-8, "perturbed warm start: accelerations");
+            expect_vectors_near(lambda_warm, lambda, 1e-7, "perturbed warm start: forces");
+
+            const double restitution = 0.2;
+            Vector v_plus(f.n), impulse(f.m), v_plus_warm(f.n);
+            articulus::impulse_dynamics(model, ws, set, f.q.data(), f.v.data(), restitution,
+                defaults(), v_plus.data(), impulse.data());
+            ConstraintSettings<double> warm_impulse = defaults();
+            warm_impulse.warm_start = true;
+            Vector impulse_warm = impulse;
+            const auto impulse_again = articulus::impulse_dynamics(model, ws, set, f.q.data(),
+                f.v.data(), restitution, warm_impulse, v_plus_warm.data(), impulse_warm.data());
+            if (recursive) {
+                expect(impulse_again.iterations == 0, "warm impulses: no refinement");
+            }
+            expect_vectors_near(v_plus_warm, v_plus, 1e-8, "warm impulses: velocities");
+            expect_vectors_near(impulse_warm, impulse, 1e-7, "warm impulses: impulses");
+
+            articulus::JvpWorkspace<double> jvp(model);
+            const Vector dq = random_vector(f.n, 72), dv = random_vector(f.n, 73),
+                         dtau = random_vector(f.n, 74);
+            Vector da(f.n), dlambda(f.m), da_warm(f.n), dlambda_warm(f.m);
+            articulus::constrained_aba_jvp(model, ws, jvp, set, f.q.data(), f.v.data(),
+                f.tau.data(), dq.data(), dv.data(), dtau.data(), cold, a.data(), lambda.data(),
+                da.data(), dlambda.data());
+            lambda_warm = lambda;
+            for (std::size_t k = 0; k < f.m; ++k) {
+                lambda_warm[k] += noise[k];
+            }
+            articulus::constrained_aba_jvp(model, ws, jvp, set, f.q.data(), f.v.data(),
+                f.tau.data(), dq.data(), dv.data(), dtau.data(), warm, a_warm.data(),
+                lambda_warm.data(), da_warm.data(), dlambda_warm.data());
+            expect_vectors_near(da_warm, da, 1e-7, "warm JVP: tangent of the accelerations");
+            expect_vectors_near(dlambda_warm, dlambda, 1e-6, "warm JVP: tangent of the forces");
+        }
+
+        // Redundant contacts: a guess that is itself a solution (the least-norm forces plus a
+        // null-space direction, the same force on the point and minus it on the wrench) is
+        // kept by the recursive solver; the direct one returns the least-norm forces.
+        const ContactSet<double> set(model,
+            { { tool, ContactKind::Wrench, ReferenceFrame::LocalWorldAligned },
+                { tool, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
+        const Fixture f(model, set);
+        Workspace<double> ws(model);
+        Vector a(f.n), lambda(f.m);
+        articulus::constrained_aba(model, ws, set, f.q.data(), f.v.data(), f.tau.data(), defaults(),
+            a.data(), lambda.data());
+        Vector guess = lambda;
+        for (std::size_t k = 0; k < 3; ++k) {
+            guess[3 + k] -= 0.5 * double(k + 1);
+            guess[6 + k] += 0.5 * double(k + 1);
+        }
+        ConstraintSettings<double> warm = defaults();
+        warm.warm_start = true;
+        Vector a_warm(f.n), lambda_warm = guess;
+        articulus::constrained_aba(model, ws, set, f.q.data(), f.v.data(), f.tau.data(), warm,
+            a_warm.data(), lambda_warm.data());
+        expect_vectors_near(a_warm, a, 1e-8, "redundant warm start: the accelerations are unique");
+        expect_vectors_near(lambda_warm, recursive ? guess : lambda, 1e-7,
+            recursive ? "redundant warm start: the nearest solution to the guess"
+                      : "redundant warm start: the direct solver's least-norm forces");
+    }
+
+    // M = L^T D L on the tree's sparsity: the factors rebuild CRBA's M, the solve applies
+    // inverse_mass_matrix, and the factor's entries off the tree's sparsity stay untouched.
+    template <class T> void test_tree_factor(const Model<double>& base)
+    {
+        const Model<T> model = base.template cast<T>();
+        const int n = model.nv();
+        const std::size_t N = static_cast<std::size_t>(n);
+        const T accuracy = sizeof(T) == 8 ? T(1e-10) : T(2e-4);
+        Workspace<T> ws(model);
+        const Vector qd = random_configuration(base, 51);
+        std::vector<T> q(qd.begin(), qd.end()), M(N * N), factor(N * N), Minv(N * N);
+        const std::vector<std::int32_t>& parent = model.coordinate_parent();
+        expect(parent.size() == N, "a parent per coordinate");
+        for (int i = 0; i < n; ++i) {
+            expect(parent[static_cast<std::size_t>(i)] < i, "parents come first");
+        }
+        if (model.num_mimic_joints() == 0) {
+            // Each parent is on the path: the coordinate's body's ancestors' columns.
+            for (int i = 0; i < n; ++i) {
+                expect(parent[static_cast<std::size_t>(i)] == i - 1
+                        || parent[static_cast<std::size_t>(i)] < i - 1,
+                    "parents are earlier coordinates");
+            }
+        }
+        articulus::crba(model, ws, q.data(), M.data());
+        articulus::inverse_mass_matrix(model, ws, q.data(), Minv.data());
+        factor = M;
+        expect(articulus::detail::tree_factor(factor.data(), parent.data(), n), "M is positive");
+        // L^T D L, with L unit lower on the tree's sparsity.
+        const auto L = [&](int i, int j) {
+            if (i == j) {
+                return T(1);
+            }
+            for (int k = parent[static_cast<std::size_t>(i)]; k >= 0;
+                k = parent[static_cast<std::size_t>(k)]) {
+                if (k == j) {
+                    return factor[static_cast<std::size_t>(i * n + j)];
+                }
+            }
+            return T(0);
+        };
+        T scale(0);
+        for (const T value : M) {
+            scale = std::max(scale, std::abs(value));
+        }
+        for (int i = 0; i < n; ++i) {
+            for (int j = 0; j < n; ++j) {
+                T sum(0);
+                for (int k = 0; k < n; ++k) {
+                    sum += L(k, i) * factor[static_cast<std::size_t>(k * n + k)] * L(k, j);
+                }
+                expect_near(sum, M[static_cast<std::size_t>(i * n + j)], accuracy * scale,
+                    "L^T D L rebuilds M");
+            }
+        }
+        // M^-1 B for three right-hand sides.
+        const int columns = 3;
+        const Vector Bd = random_vector(N * columns, 52);
+        std::vector<T> B(Bd.begin(), Bd.end()), X = B;
+        articulus::detail::tree_solve(factor.data(), parent.data(), n, X.data(), columns);
+        T inverse_scale(0);
+        for (const T value : Minv) {
+            inverse_scale = std::max(inverse_scale, std::abs(value));
+        }
+        for (int i = 0; i < n; ++i) {
+            for (int c = 0; c < columns; ++c) {
+                T expected(0);
+                for (int k = 0; k < n; ++k) {
+                    expected += Minv[static_cast<std::size_t>(i * n + k)]
+                        * B[static_cast<std::size_t>(k * columns + c)];
+                }
+                expect_near(X[static_cast<std::size_t>(i * columns + c)], expected,
+                    accuracy * 10 * inverse_scale, "the tree solve applies M^-1");
+            }
+        }
+    }
+
+    TestCases cases()
+    {
+        TestCases cases {
+            { "chain_local", [] { test_chain(ReferenceFrame::Local); } },
+            { "chain_local_world_aligned", [] { test_chain(ReferenceFrame::LocalWorldAligned); } },
+            { "chain_world", [] { test_chain(ReferenceFrame::World); } },
+            { "mimic", [] { test_mimic(false); } },
+            { "mimic_floating", [] { test_mimic(true); } },
+            { "redundant", [] { test_redundant(); } },
+            { "solvers_agree", [] { test_solvers_agree(); } },
+            { "redundant_adjoints", [] { test_redundant_adjoints(); } },
+            { "warm_start", [] { test_warm_start(); } },
+        };
+        // Every case again with the direct solver.
+        const std::size_t count = cases.size();
+        for (std::size_t index = 0; index < count; ++index) {
+            auto run = cases[index].function;
+            cases.push_back({ cases[index].name + "_direct", [run] {
+                                 solver_under_test = articulus::ConstraintSolver::Direct;
+                                 try {
+                                     run();
+                                 } catch (...) {
+                                     solver_under_test = articulus::ConstraintSolver::Recursive;
+                                     throw;
+                                 }
+                                 solver_under_test = articulus::ConstraintSolver::Recursive;
+                             } });
+        }
+        for (const auto& [name, make] : std::vector<std::pair<std::string, Model<double> (*)()>> {
+                 { "chain", &chain }, { "branching", &models::branching_tree<double> },
+                 { "floating_hinge", &models::floating_hinge<double> },
+                 { "mimic", [] { return mimic(false); } },
+                 { "mimic_floating", [] { return mimic(true); } } }) {
+            cases.push_back({ "tree_factor_" + name, [make] {
+                                 test_tree_factor<double>(make());
+                                 test_tree_factor<float>(make());
+                             } });
+        }
+        return cases;
+    }
+
+} // namespace articulus_test::scalar_constrained

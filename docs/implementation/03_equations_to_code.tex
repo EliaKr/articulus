@@ -32,6 +32,8 @@ Math. & Function & Core file & Notes\\
 \ref{math:sec:mass-products} & \code{inverse\_mass\_matvec} & \code{inverse\_mass\_matrix.hpp}, \code{aba\_jvp.hpp} & factorization, then right-hand-side solve\\
 \ref{math:sec:mass-products} & \code{mass\_matvec\_vjp}, \code{inverse\_mass\_matvec\_vjp} & built from \code{rnea\_vjp} and \code{inverse\_mass\_matvec} & CUDA: \code{src/cuda/mass\_matvec\_vjp.cu}\\
 \ref{math:sec:contacts} & \code{contact\_jacobian}, its transpose product and \code{contact\_acceleration}; contacts in RNEA and ABA & \code{contacts.hpp}, \code{contact\_kinematics.hpp} & the derivatives in their \code{\_jvp}, \code{\_vjp} and \code{\_derivatives} files\\
+\ref{math:sec:constrained-dynamics} & \code{constrained\_aba}, \code{impulse\_dynamics}, \code{delassus} & \code{constrained\_dynamics.hpp}, \code{constrained\_aba.hpp}, \code{constraint\_dense.hpp} & \\
+\ref{math:sec:constrained-derivatives} & \code{constrained\_aba\_jvp}, \code{\_vjp}, \code{\_derivatives}; the same for \code{impulse\_dynamics} & \code{constrained\_aba\_jvp.hpp}, \code{\_vjp.hpp}, \code{\_derivatives.hpp} & dense solve: \code{constraint\_dense.hpp}\\
 \ref{math:sec:manifolds} & \code{integrate}, \code{difference}, \code{interpolate} & \code{configuration.hpp} & \\
 \bottomrule
 \end{longtable}

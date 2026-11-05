@@ -15,6 +15,8 @@
 #include <articulus/algorithm/simd/center_of_mass.hpp>
 #include <articulus/algorithm/simd/centroidal.hpp>
 #include <articulus/algorithm/simd/configuration.hpp>
+#include <articulus/algorithm/simd/constrained_dynamics.hpp>
+#include <articulus/algorithm/simd/contacts.hpp>
 #include <articulus/algorithm/simd/coriolis.hpp>
 #include <articulus/algorithm/simd/crba.hpp>
 #include <articulus/algorithm/simd/energy.hpp>

@@ -22,6 +22,10 @@
 #include <articulus/algorithm/cuda/centroidal_jvp.hpp>
 #include <articulus/algorithm/cuda/centroidal_vjp.hpp>
 #include <articulus/algorithm/cuda/configuration.hpp>
+#include <articulus/algorithm/cuda/constrained_dynamics.hpp>
+#include <articulus/algorithm/cuda/constrained_dynamics_derivatives.hpp>
+#include <articulus/algorithm/cuda/constrained_dynamics_jvp.hpp>
+#include <articulus/algorithm/cuda/constrained_dynamics_vjp.hpp>
 #include <articulus/algorithm/cuda/contacts.hpp>
 #include <articulus/algorithm/cuda/contacts_jvp.hpp>
 #include <articulus/algorithm/cuda/contacts_vjp.hpp>

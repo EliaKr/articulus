@@ -94,7 +94,8 @@ of the unknown accelerations, and CRBA collects the inertia part of the equation
 Consequently each algorithm can be checked against the others (Appendix~\ref{sec:tests}): RNEA differenced
 in $a$ gives $M$, and ABA inverts RNEA. The next three sections add the joints' own armature, damping and friction,
 name the pieces of the bias (gravity, the Coriolis matrix, the energies), and collect the momentum about the center of
-mass. The last adds contact forces at frames and the contact residual of the inverse-dynamics formulations.
+mass. The next adds contact forces at frames and the contact residual of the inverse-dynamics formulations, and the
+last solves the forward dynamics under those contacts.
 \end{ataglance}
 
 \input{math/11_rnea.tex}
@@ -105,6 +106,7 @@ mass. The last adds contact forces at frames and the contact residual of the inv
 \input{math/14b_nonlinear_effects.tex}
 \input{math/14c_centroidal.tex}
 \input{math/14d_contacts.tex}
+\input{math/14e_constrained_dynamics.tex}
 
 \part{Analytical derivatives}
 \label{part:derivatives}
@@ -114,7 +116,9 @@ mass. The last adds contact forces at frames and the contact residual of the inv
 Sections~\ref{sec:guide-jvp} and~\ref{sec:guide-vjp} then compute one directional derivative or one cotangent at the
 cost of a single pass, without any dense Jacobian, and Section~\ref{sec:mass-products} specializes both to
 products with $M(q)$ and $M(q)^{-1}$. Sections~\ref{sec:kinematics-derivatives} and~\ref{sec:quantity-derivatives}
-differentiate the kinematics, the Jacobians, gravity, the Coriolis and centroidal quantities, and their dense matrices.
+differentiate the kinematics, the Jacobians, gravity, the Coriolis and centroidal quantities, and their dense matrices,
+and Section~\ref{sec:constrained-derivatives} the constrained dynamics and the impulses by the implicit function
+theorem.
 \end{ataglance}
 
 \input{math/15_derivatives_preliminaries.tex}
@@ -125,6 +129,7 @@ differentiate the kinematics, the Jacobians, gravity, the Coriolis and centroida
 \input{math/20_mass_matrix_products.tex}
 \input{math/20a_kinematics_derivatives.tex}
 \input{math/20b_quantity_derivatives.tex}
+\input{math/20c_constrained_derivatives.tex}
 
 \part{Mimic joints}
 \label{part:mimic}

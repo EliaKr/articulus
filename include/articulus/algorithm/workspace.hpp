@@ -92,6 +92,20 @@ namespace articulus
         std::vector<SpatialForce<T>> contact_wrench;
         std::vector<SpatialForce<T>> contact_tangent;
         std::vector<SpatialMotion<T>> contact_motion;
+        // The constrained dynamics: per contact its frame force and offset (sized by the set on
+        // first use), and the solve's step buffer and body accelerations.
+        std::vector<SpatialForce<T>> constraint_force;
+        std::vector<SpatialForce<T>> constraint_base_force;
+        std::vector<SpatialMotion<T>> constraint_offset;
+        std::vector<T> constraint_step;
+        std::vector<T> constraint_base;
+        // The derivatives' scratch: seven nv-length vectors, and three of the set's size.
+        std::vector<T> constraint_vectors;
+        std::vector<T> constraint_values;
+        // The dense derivatives and the Delassus matrix: matrices of the model's and the set's
+        // sizes, sized on first use.
+        std::vector<T> constraint_dense;
+        std::vector<SpatialMotion<T>> constraint_acceleration;
         // Per velocity coordinate: the joint motion subspace column expressed
         // in the world frame (crba_world()).
         std::vector<SpatialMotion<T>> world_subspace;
@@ -221,6 +235,10 @@ namespace articulus
             contact_wrench.resize(static_cast<std::size_t>(njoints));
             contact_tangent.resize(static_cast<std::size_t>(njoints));
             contact_motion.resize(static_cast<std::size_t>(njoints));
+            constraint_step.resize(static_cast<std::size_t>(nv));
+            constraint_base.resize(static_cast<std::size_t>(nv));
+            constraint_vectors.resize(static_cast<std::size_t>(nv) * 7);
+            constraint_acceleration.resize(static_cast<std::size_t>(njoints));
             world_subspace.resize(static_cast<std::size_t>(nv));
             minv_world_u.resize(static_cast<std::size_t>(nv));
             minv_world_udinv.resize(static_cast<std::size_t>(nv));

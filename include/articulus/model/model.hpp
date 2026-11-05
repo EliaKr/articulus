@@ -248,6 +248,10 @@ namespace articulus
         std::size_t armature_stride { };
         std::size_t damping_stride { };
         std::size_t friction_stride { };
+        // Per velocity coordinate, the coordinate before it on its path from the root (-1 at the
+        // root): the sparsity of M = L^T D L (algorithm/detail/tree_factor.hpp). With mimic
+        // joints M couples branches in the public coordinates and this is i - 1 (dense).
+        const std::int32_t* coordinate_parent { };
 
         ARTICULUS_HD bool has_joint_dynamics() const
         {
@@ -358,6 +362,7 @@ namespace articulus
                 model.parent_dimension = model.tree_parent_dimension;
                 model.ancestor_column_offset = model.tree_ancestor_column_offset;
                 model.ancestor_columns = model.tree_ancestor_columns;
+                model.coordinate_parent = nullptr;
                 model.nmimic = 0;
             }
             return model;
@@ -1033,6 +1038,13 @@ namespace articulus
         // clang-format on
         const std::vector<std::int32_t>& parent_dimension() const { return parent_dimension_; }
 
+        /** @brief Each velocity coordinate's parent coordinate (see ModelView::coordinate_parent).
+         */
+        const std::vector<std::int32_t>& coordinate_parent() const
+        {
+            return mimic_joints_.empty() ? coordinate_parent_ : coordinate_chain_;
+        }
+
         // clang-format off
         /** @brief CSR offsets into `ancestor_columns()`: body `i` owns `[offset[i], offset[i+1])`. */
         // clang-format on
@@ -1146,6 +1158,8 @@ namespace articulus
                 alive_vars_.data(),
                 alive_parent_slot_.data(),
             };
+            result.coordinate_parent
+                = mimic_joints_.empty() ? coordinate_parent_.data() : coordinate_chain_.data();
             result.armature = armature_.empty() ? nullptr : armature_.data();
             result.damping = damping_.empty() ? nullptr : damping_.data();
             result.friction = friction_.empty() ? nullptr : friction_.data();
@@ -1507,6 +1521,16 @@ namespace articulus
                 ancestor_columns_.insert(ancestor_columns_.end(), path.begin(), path.end());
             }
             for (int column = 0; column < nv; ++column) {
+                // The parent's path ends with the last coordinate above this body.
+                std::int32_t before = column > 0 ? nv_ + column - 1 : -1;
+                if (column == 0 && parent >= 0
+                    && ancestor_column_offset_[parent + 1] > ancestor_column_offset_[parent]) {
+                    before = ancestor_columns_[ancestor_column_offset_[parent + 1] - 1];
+                }
+                coordinate_parent_.push_back(before);
+                coordinate_chain_.push_back(nv_ + column - 1);
+            }
+            for (int column = 0; column < nv; ++column) {
                 ancestor_columns_.push_back(nv_ + column);
             }
             ancestor_column_offset_.push_back(static_cast<std::int32_t>(ancestor_columns_.size()));
@@ -1691,6 +1715,10 @@ namespace articulus
         std::vector<std::int32_t> v_index_;
         std::vector<std::int32_t> parent_v_index_;
         std::vector<std::int32_t> parent_dimension_;
+        // Each coordinate's parent coordinate (ModelView::coordinate_parent), and the dense
+        // chain i - 1 that replaces it for models with mimic joints.
+        std::vector<std::int32_t> coordinate_parent_;
+        std::vector<std::int32_t> coordinate_chain_;
         std::vector<std::int32_t> ancestor_column_offset_;
         std::vector<std::int32_t> ancestor_columns_;
         std::vector<SubspaceKind> joint_subspace_kind_;

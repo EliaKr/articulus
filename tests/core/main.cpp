@@ -44,6 +44,10 @@ namespace articulus_test::scalar_contacts
 {
     TestCases cases();
 }
+namespace articulus_test::scalar_constrained
+{
+    TestCases cases();
+}
 namespace articulus_test::scalar_centroidal
 {
     TestCases cases();
@@ -106,6 +110,7 @@ int main(int argc, char** argv)
             { "coriolis", &articulus_test::scalar_coriolis::cases },
             { "energy", &articulus_test::scalar_energy::cases },
             { "contacts", &articulus_test::scalar_contacts::cases },
+            { "constrained_dynamics", &articulus_test::scalar_constrained::cases },
             { "centroidal", &articulus_test::scalar_centroidal::cases },
             { "rnea", &articulus_test::scalar_rnea::cases },
             { "aba", &articulus_test::scalar_aba::cases },
