@@ -38,6 +38,13 @@ public core API is header-only, with no mandatory dependencies.
   than from tracing the computation in PyTorch.
 - **A real browser viewer**, in C++ and Python, for visually debugging single- or multi-robot
   scenes.
+- **Every algorithm derived and documented.** Two guides ship with the code:
+  [Mathematics and Algorithms](docs/articulus_math.pdf) (113 pages) derives every algorithm and
+  every derivative from the spatial-algebra conventions up, and the
+  [Implementation Guide](docs/articulus_implementation.pdf) (66 pages) maps that mathematics onto
+  the shared core and the three backends, with the verification strategy and the performance
+  work. Usage guides, eighteen examples and Doxygen API comments cover the rest (see
+  [Documentation](#documentation)).
 - **Checked against Pinocchio continuously**, through an extensive comparison test suite rather
   than a one-off script.
 
@@ -60,12 +67,9 @@ public core API is header-only, with no mandatory dependencies.
 - **Front ends:** the C++ API, Python bindings (NumPy, CPU and CUDA batches), `articulus.torch`
   (differentiable PyTorch ops on CPU and CUDA tensors), URDF loading, and a browser viewer.
 
-Out of scope: collision and contact detection, friction cones and complementarity solvers (the
-constrained dynamics treat contacts as bilateral constraints), and time stepping beyond the
-examples' integrators: Articulus computes dynamics and their derivatives, it is not a full
-simulator. Not supported yet: MJCF, closed kinematic loops, second-order derivatives, and code
-generation. The SIMD backend uses AVX2 on x86-64; other CPUs, ARM included, get a portable
-(non-vectorized) fallback for now.
+**Planned:** MJCF loading, closed kinematic loops, second-order derivatives, code generation, and
+NEON (ARM, Apple Silicon included) and AVX-512 SIMD backends. Today the SIMD backend uses AVX2 on
+x86-64, and other CPUs get a portable, non-vectorized fallback.
 
 ## Feature comparison
 
@@ -206,6 +210,11 @@ CMake package, formatting, benchmark CLI flags, the dependency-resolution modes
 tests — is in [docs/build.md](docs/build.md).
 
 ## Documentation
+
+The two PDF guides are the heart of the documentation: the mathematics guide states the
+conventions and derives each algorithm and its derivatives step by step, and the implementation
+guide explains how the code realizes them on every backend and how they are tested. The Markdown
+guides below cover day-to-day use.
 
 | Doc | Covers |
 |---|---|
