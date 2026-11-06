@@ -1057,7 +1057,18 @@ factors the mass matrix from CRBA on the tree's sparsity, forms the Delassus mat
 exact whenever it is not singular; it ignores `warm_start`. `constrained_aba_jvp`, `_vjp` and `_derivatives` (and the
 same for `impulse_dynamics`) are the derivatives of the converged solution by the implicit function theorem; the
 references are constants. The dense `_derivatives` take their primal from the solver of the settings, and with
-`Direct` from the factors they build anyway. `simd::` takes the batch in both
+`Direct` from the factors they build anyway.
+
+> [!TIP]
+> **Pick `Direct` for the dense derivatives.** A dense derivative has one column per coordinate, and every column is a
+> solve with the same constraint matrix, so the `_derivatives` functions always factor it (CRBA, the tree-sparse factor
+> of the mass matrix, the Delassus matrix). With `Direct` the primal comes out of those factors almost for free; with
+> `Recursive` (the default) the iterative solve runs first, so that the primal matches `constrained_aba` or
+> `impulse_dynamics` with the same settings exactly, warm start included. That costs one extra iterative solve. For a
+> single direction, the `_jvp` and `_vjp` functions (which `articulus.torch` uses) are much cheaper than a dense
+> matrix, with either solver.
+
+`simd::` takes the batch in both
 layouts (references `[(contact * 7 + entry) * batch + robot]`, or robot-major), with the dense derivatives
 coordinate-major only; `cuda::` runs on the batch's attached set and state, with each robot's status from
 `Batch::download_constraint_status`.

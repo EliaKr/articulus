@@ -69,6 +69,11 @@ namespace articulus
      * The primal follows `settings.solver`: with `Direct` it comes from the same factorization as the derivatives,
      * in the same pass.
      *
+     * @hint The derivatives factor the mass and Delassus matrices whatever the solver (one solve per column), so
+     * `Direct` is the cheaper choice here: `Recursive` adds one iterative solve for the primal, which then matches
+     * `constrained_aba` with the same settings exactly (warm start included). For one direction,
+     * `constrained_aba_jvp` and `_vjp` are much cheaper than a dense matrix.
+     *
      * @param derivatives Scratch of `rnea_derivatives`.
      * @param da_dq,da_dv,da_dtau Outputs, `nv x nv` row-major; any may be null.
      * @param dlambda_dq,dlambda_dv,dlambda_dtau Outputs, `force_dimension() x nv` row-major; any may be null.
@@ -161,6 +166,11 @@ namespace articulus
     // clang-format off
     /**
      * @brief `impulse_dynamics` and its derivatives in @f$(q,v)@f$.
+     *
+     * The primal follows `settings.solver`, as in `constrained_aba_derivatives`.
+     *
+     * @hint As there, `Direct` is the cheaper choice: the factorization is built either way, and `Recursive` adds one
+     * iterative solve for the primal.
      *
      * @param dv_plus_dq,dv_plus_dv Outputs, `nv x nv` row-major; either may be null.
      * @param dimpulse_dq,dimpulse_dv Outputs, `force_dimension() x nv` row-major; either may be null.

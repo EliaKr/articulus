@@ -387,6 +387,13 @@ result is the largest over the batch. On CUDA, `cu.constrained_aba_cuda(b, setti
 (`impulse_guess=` for the impulses), in the shape of the forces, warm-starts the recursive solver of `constrained_aba`,
 `impulse_dynamics` and their `_jvp` and `_vjp`, on every backend; the direct solver ignores it.
 
+> [!TIP]
+> **Pick `S.DIRECT` for the dense `_derivatives`.** They factor the constraint matrix whatever the solver (one solve per
+> column), and with the direct solver the primal comes from those factors too. With the default recursive solver the
+> iterative solve runs first, so that the primal matches `constrained_aba` or `impulse_dynamics` exactly, which costs
+> one extra solve. For one direction, `_jvp`, `_vjp` and `articulus.torch` are much cheaper than a dense matrix, with
+> either solver.
+
 > [!WARNING]
 > **Redundant contacts.** When the contacts are redundant (for example four foot wrenches on flat ground, or a wrench
 > and a point on the same frame) the accelerations are unique and the forces are not.
