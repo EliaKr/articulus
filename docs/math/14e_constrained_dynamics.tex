@@ -119,7 +119,8 @@ every $M^{-1}$ above is one sparse solve. $h$ and $o$ come from one RNEA pass at
 velocity products, and the joints' damping and friction), and its body accelerations give $o$ as in the iteration. $G$
 is factored by Cholesky. When $G$ is not singular this is exact. When it is singular (a pivot below the roundoff of the
 largest), it refines proximally on $G+\mu I$ for $\mu>0$, which is the iteration~\eqref{eq:constraint-proximal} on
-dense matrices, or for $\mu=0$ takes the least-norm solution from $G$'s eigendecomposition. In the frames, both solvers
+dense matrices, or for $\mu=0$ takes the least-norm solution $G^+r=Q\,(Q\transpose GQ)^{-1}Q\transpose r$, with $Q$ an
+orthonormal basis of the range of $G$. In the frames, both solvers
 have the same solution. The direct solver ignores a warm start: its solve is exact.
 
 \paragraph{The tree-sparse factorization.} Number the coordinates so that each comes after the coordinates of its

@@ -104,9 +104,16 @@ namespace articulus
                     context.q_bar_output = q_bar;
                     context.v_bar_output = v_bar;
                     context.a_bar_output = vectors + n;
-                    cotangent = detail::algorithm_core::constrained_aba_cotangent(context, root,
-                        settings, a, lambda, a_bar, cotangent_of_lambda, vectors, values,
-                        values + m, tau_bar);
+                    // The first attempt with a force cotangent stops at its first stall: the
+                    // projected rerun below takes over.
+                    const auto solve = [&](const auto& with) {
+                        return detail::algorithm_core::constrained_aba_cotangent(context, root,
+                            with, a, lambda, a_bar, cotangent_of_lambda, vectors, values,
+                            values + m, tau_bar);
+                    };
+                    cotangent = projection == nullptr && lambda_bar != nullptr
+                        ? solve(detail::algorithm_core::stop_at_stall(settings))
+                        : solve(settings);
                 });
         };
         run(nullptr);
@@ -233,9 +240,15 @@ namespace articulus
                     context.q_bar_output = q_bar;
                     context.v_bar_output = v_bar;
                     context.a_bar_output = through_contacts;
-                    cotangent = detail::algorithm_core::impulse_dynamics_cotangent(context,
-                        settings, v_plus, impulse, w, v_plus_bar, cotangent_of_impulse, vectors + n,
-                        vectors, vectors + 4 * n, values, values + m);
+                    // As in constrained_aba_vjp: the first attempt stops at its first stall.
+                    const auto solve = [&](const auto& with) {
+                        return detail::algorithm_core::impulse_dynamics_cotangent(context, with,
+                            v_plus, impulse, w, v_plus_bar, cotangent_of_impulse, vectors + n,
+                            vectors, vectors + 4 * n, values, values + m);
+                    };
+                    cotangent = projection == nullptr && impulse_bar != nullptr
+                        ? solve(detail::algorithm_core::stop_at_stall(settings))
+                        : solve(settings);
                 });
         };
         run(nullptr);

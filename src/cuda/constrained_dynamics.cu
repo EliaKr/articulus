@@ -298,10 +298,21 @@ namespace articulus::cuda
                     context.q_bar_output = arguments.q_bar;
                     context.v_bar_output = arguments.v_bar;
                     context.a_bar_output = vector_of(workspace, nv, 1);
-                    const auto cotangent_status = core::constrained_aba_cotangent(context, root,
-                        settings, arguments.a, arguments.lambda, arguments.a_bar, cotangent,
-                        vector_of(workspace, nv, 0), values_of(workspace, m, 0),
-                        values_of(workspace, m, 1), arguments.tau_bar);
+                    // The first attempt with a force cotangent stops at its first stall: the
+                    // projected launch takes over.
+                    core::ConstraintStatus<T> cotangent_status { };
+                    if (!arguments.project && cotangent != nullptr) {
+                        cotangent_status = core::constrained_aba_cotangent(context, root,
+                            core::stop_at_stall(settings), arguments.a, arguments.lambda,
+                            arguments.a_bar, cotangent, vector_of(workspace, nv, 0),
+                            values_of(workspace, m, 0), values_of(workspace, m, 1),
+                            arguments.tau_bar);
+                    } else {
+                        cotangent_status = core::constrained_aba_cotangent(context, root, settings,
+                            arguments.a, arguments.lambda, arguments.a_bar, cotangent,
+                            vector_of(workspace, nv, 0), values_of(workspace, m, 0),
+                            values_of(workspace, m, 1), arguments.tau_bar);
+                    }
                     flag_unconverged(
                         arguments, cotangent, cotangent_status.residual_squared, context);
                 }
@@ -356,11 +367,21 @@ namespace articulus::cuda
                     context.q_bar_output = arguments.q_bar;
                     context.v_bar_output = arguments.v_bar;
                     context.a_bar_output = through;
-                    const auto cotangent_status = core::impulse_dynamics_cotangent(context,
-                        settings, jump, arguments.lambda, w, arguments.a_bar, cotangent,
-                        vector_of(workspace, nv, 5), vector_of(workspace, nv, 0),
-                        vector_of(workspace, nv, 1), values_of(workspace, m, 0),
-                        values_of(workspace, m, 1));
+                    // As for the dynamics: the first attempt stops at its first stall.
+                    core::ConstraintStatus<T> cotangent_status { };
+                    if (!arguments.project && cotangent != nullptr) {
+                        cotangent_status = core::impulse_dynamics_cotangent(context,
+                            core::stop_at_stall(settings), jump, arguments.lambda, w,
+                            arguments.a_bar, cotangent, vector_of(workspace, nv, 5),
+                            vector_of(workspace, nv, 0), vector_of(workspace, nv, 1),
+                            values_of(workspace, m, 0), values_of(workspace, m, 1));
+                    } else {
+                        cotangent_status = core::impulse_dynamics_cotangent(context, settings, jump,
+                            arguments.lambda, w, arguments.a_bar, cotangent,
+                            vector_of(workspace, nv, 5), vector_of(workspace, nv, 0),
+                            vector_of(workspace, nv, 1), values_of(workspace, m, 0),
+                            values_of(workspace, m, 1));
+                    }
                     flag_unconverged(
                         arguments, cotangent, cotangent_status.residual_squared, context);
                     for (int i = 0; i < nv; ++i) {

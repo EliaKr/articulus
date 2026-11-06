@@ -26,8 +26,9 @@
 // each M^-1 one sparse solve. G is factored exactly when it is clearly positive definite; otherwise
 // (redundant contacts) with the proximal term mu I, and the solve refined,
 // (G + mu I) Y_k+1 = R + mu Y_k, which converges to the least-norm Y as the iteration of the
-// constrained dynamics does; with mu = 0 by its eigendecomposition, Y = G^+ R. project() takes
-// values onto the range of G.
+// constrained dynamics does; with mu = 0 by its pseudo-inverse, Y = G^+ R. project() takes
+// values onto the range of G. Both use an orthonormal basis Q of that range (from a pivoted
+// Cholesky of G) and the factor of Q^T G Q.
 //
 // The contacts' coordinates differ from their frames by T_c, block-diagonal per contact: a rotation
 // for points and for Local or LocalWorldAligned wrenches, the world transform for a World wrench.
@@ -140,14 +141,14 @@ namespace articulus::detail
         // frames, column-major m x n (J[column * m + row]), which is row-major n x m.
         T* M { };
         const T* Jc { };
-        // Scratch: U^T = L^-T J^T (n x m), G, its factor, its eigenvectors and a work matrix
-        // (m x m), its eigenvalues (m), two n x n blocks and three m x n.
+        // Scratch: U^T = L^-T J^T (n x m), G, its factor, a basis of its range and a work matrix
+        // (m x m), coefficients (m), two n x n blocks and three m x n.
         T* Ut { };
         T* G_kept { };
         T* factor { };
-        T* eigenvectors { };
+        T* basis { };
         T* work { };
-        T* eigenvalues { };
+        T* coefficients { };
         T* t { };
         T* Z { };
         T* r { };
@@ -157,9 +158,11 @@ namespace articulus::detail
         int max_iterations { };
         T tolerance { };
         bool refine { };
-        // G is singular and mu is 0: the solve is by the eigendecomposition.
+        // G is singular and mu is 0: the solve is by the pseudo-inverse.
         bool pseudo { };
         bool decomposed { };
+        // The numerical rank of G, set by decompose().
+        int rank { };
         // M was not positive definite: every solve gives NaN.
         bool failed { };
         // A SIMD pack (T a pack type) has a lane with a singular M or G: the exact factors do not
@@ -171,107 +174,150 @@ namespace articulus::detail
         // factorization).
         int iterations { };
 
-        // eigenvectors (columns) and eigenvalues of G, by cyclic Jacobi rotations.
+        // An orthonormal basis of the range of G (the first `rank` columns of `basis`), and the
+        // factor of H = Q^T G Q (r x r, in `work`). The range comes from a pivoted Cholesky of G
+        // (each step takes the largest remaining pivot and stops at the roundoff floor of the
+        // exact factorization), its columns orthonormalized by modified Gram-Schmidt, twice.
         ARTICULUS_HD void decompose()
         {
             if (decomposed) {
                 return;
             }
+            // The residual S = G - sum of l l^T in `work`, the columns l in `basis`.
+            T largest { };
             for (int i = 0; i < m * m; ++i) {
                 work[i] = G_kept[i];
-                eigenvectors[i] = T(0);
             }
             for (int i = 0; i < m; ++i) {
-                eigenvectors[i * m + i] = T(1);
+                largest = work[i * m + i] > largest ? work[i * m + i] : largest;
             }
-            for (int sweep = 0; sweep < 64; ++sweep) {
-                T off { };
-                for (int p = 0; p < m; ++p) {
-                    for (int q = p + 1; q < m; ++q) {
-                        off += work[p * m + q] * work[p * m + q];
+            const T floor = largest * T(m) * math::constants<T>::epsilon * T(100);
+            rank = 0;
+            while (rank < m) {
+                int pivot = -1;
+                T best = floor;
+                for (int i = 0; i < m; ++i) {
+                    if (work[i * m + i] > best) {
+                        best = work[i * m + i];
+                        pivot = i;
                     }
                 }
-                if (!(off > T(0))) {
+                if (pivot < 0) {
                     break;
                 }
-                for (int p = 0; p < m; ++p) {
-                    for (int q = p + 1; q < m; ++q) {
-                        const T apq = work[p * m + q];
-                        if (apq == T(0)) {
-                            continue;
+                T* l = basis + rank * m;
+                const T inverse = T(1) / math::sqrt(best);
+                for (int i = 0; i < m; ++i) {
+                    l[i] = work[i * m + pivot] * inverse;
+                }
+                for (int i = 0; i < m; ++i) {
+                    for (int k = 0; k < m; ++k) {
+                        work[i * m + k] -= l[i] * l[k];
+                    }
+                }
+                ++rank;
+            }
+            for (int pass = 0; pass < 2; ++pass) {
+                for (int c = 0; c < rank; ++c) {
+                    T* q = basis + c * m;
+                    for (int previous = 0; previous < c; ++previous) {
+                        const T* other = basis + previous * m;
+                        T dot { };
+                        for (int i = 0; i < m; ++i) {
+                            dot += other[i] * q[i];
                         }
-                        const T theta = (work[q * m + q] - work[p * m + p]) / (T(2) * apq);
-                        const T sign = theta >= T(0) ? T(1) : T(-1);
-                        const T tangent = sign
-                            / ((theta >= T(0) ? theta : -theta) + math::sqrt(theta * theta + T(1)));
-                        const T cosine = T(1) / math::sqrt(tangent * tangent + T(1));
-                        const T sine = tangent * cosine;
-                        for (int k = 0; k < m; ++k) {
-                            const T kp = work[k * m + p], kq = work[k * m + q];
-                            work[k * m + p] = cosine * kp - sine * kq;
-                            work[k * m + q] = sine * kp + cosine * kq;
+                        for (int i = 0; i < m; ++i) {
+                            q[i] -= dot * other[i];
                         }
-                        for (int k = 0; k < m; ++k) {
-                            const T pk = work[p * m + k], qk = work[q * m + k];
-                            work[p * m + k] = cosine * pk - sine * qk;
-                            work[q * m + k] = sine * pk + cosine * qk;
-                        }
-                        for (int k = 0; k < m; ++k) {
-                            const T kp = eigenvectors[k * m + p], kq = eigenvectors[k * m + q];
-                            eigenvectors[k * m + p] = cosine * kp - sine * kq;
-                            eigenvectors[k * m + q] = sine * kp + cosine * kq;
-                        }
+                    }
+                    T norm { };
+                    for (int i = 0; i < m; ++i) {
+                        norm += q[i] * q[i];
+                    }
+                    const T inverse = T(1) / math::sqrt(norm);
+                    for (int i = 0; i < m; ++i) {
+                        q[i] *= inverse;
                     }
                 }
             }
-            for (int i = 0; i < m; ++i) {
-                eigenvalues[i] = work[i * m + i];
+            // H = Q^T G Q, lower and row-major, then its Cholesky factor in place.
+            for (int a = 0; a < rank; ++a) {
+                for (int k = 0; k < m; ++k) {
+                    T value { };
+                    for (int i = 0; i < m; ++i) {
+                        value += G_kept[k * m + i] * basis[a * m + i];
+                    }
+                    z[k] = value;
+                }
+                for (int b = 0; b <= a; ++b) {
+                    T value { };
+                    for (int k = 0; k < m; ++k) {
+                        value += basis[b * m + k] * z[k];
+                    }
+                    work[a * rank + b] = value;
+                }
+            }
+            for (int j = 0; j < rank; ++j) {
+                T diagonal = work[j * rank + j];
+                for (int k = 0; k < j; ++k) {
+                    diagonal -= work[j * rank + k] * work[j * rank + k];
+                }
+                diagonal = math::sqrt(diagonal);
+                work[j * rank + j] = diagonal;
+                for (int i = j + 1; i < rank; ++i) {
+                    T value = work[i * rank + j];
+                    for (int k = 0; k < j; ++k) {
+                        value -= work[i * rank + k] * work[j * rank + k];
+                    }
+                    work[i * rank + j] = value / diagonal;
+                }
             }
             decomposed = true;
         }
 
-        // Whether eigenvalue i is part of the range: above the roundoff of the largest.
-        ARTICULUS_HD bool in_range(int i) const
-        {
-            T largest { };
-            for (int k = 0; k < m; ++k) {
-                largest = eigenvalues[k] > largest ? eigenvalues[k] : largest;
-            }
-            return eigenvalues[i] > largest * T(m) * math::constants<T>::epsilon * T(100);
-        }
-
-        // values (m x N, row-major) onto the range of G, or (`invert`) G^+ values.
-        ARTICULUS_HD void eigen_apply(T* values, int N, bool invert)
+        // values (m x N, row-major) onto the range of G, Q Q^T values, or (`invert`)
+        // G^+ values = Q H^-1 Q^T values.
+        ARTICULUS_HD void range_apply(T* values, int N, bool invert)
         {
             decompose();
+            T* c = coefficients;
             for (int column = 0; column < N; ++column) {
-                for (int i = 0; i < m; ++i) {
-                    z[i] = T(0);
-                }
-                for (int e = 0; e < m; ++e) {
-                    if (!in_range(e)) {
-                        continue;
-                    }
-                    T coefficient { };
+                for (int a = 0; a < rank; ++a) {
+                    T value { };
                     for (int k = 0; k < m; ++k) {
-                        coefficient += eigenvectors[k * m + e] * values[k * N + column];
+                        value += basis[a * m + k] * values[k * N + column];
                     }
-                    if (invert) {
-                        coefficient /= eigenvalues[e];
+                    c[a] = value;
+                }
+                if (invert) {
+                    for (int a = 0; a < rank; ++a) {
+                        T value = c[a];
+                        for (int k = 0; k < a; ++k) {
+                            value -= work[a * rank + k] * c[k];
+                        }
+                        c[a] = value / work[a * rank + a];
                     }
-                    for (int k = 0; k < m; ++k) {
-                        z[k] += coefficient * eigenvectors[k * m + e];
+                    for (int a = rank - 1; a >= 0; --a) {
+                        T value = c[a];
+                        for (int k = a + 1; k < rank; ++k) {
+                            value -= work[k * rank + a] * c[k];
+                        }
+                        c[a] = value / work[a * rank + a];
                     }
                 }
-                for (int i = 0; i < m; ++i) {
-                    values[i * N + column] = z[i];
+                for (int k = 0; k < m; ++k) {
+                    T value { };
+                    for (int a = 0; a < rank; ++a) {
+                        value += basis[a * m + k] * c[a];
+                    }
+                    values[k * N + column] = value;
                 }
             }
         }
 
-        ARTICULUS_HD void project(T* values, int N) { eigen_apply(values, N, false); }
+        ARTICULUS_HD void project(T* values, int N) { range_apply(values, N, false); }
 
-        ARTICULUS_HD void pseudo_solve(T* values, int N) { eigen_apply(values, N, true); }
+        ARTICULUS_HD void pseudo_solve(T* values, int N) { range_apply(values, N, true); }
 
         ARTICULUS_HD static std::size_t scratch_size(int n, int m)
         {
@@ -285,10 +331,10 @@ namespace articulus::detail
             Ut = scratch;
             G_kept = Ut + N * K;
             factor = G_kept + K * K;
-            eigenvectors = factor + K * K;
-            work = eigenvectors + K * K;
-            eigenvalues = work + K * K;
-            t = eigenvalues + K;
+            basis = factor + K * K;
+            work = basis + K * K;
+            coefficients = work + K * K;
+            t = coefficients + K;
             Z = t + N * N;
             r = Z + N * N;
             y = r + K * N;
@@ -330,7 +376,7 @@ namespace articulus::detail
         }
 
         // The factor of M, G = U D^-1 U^T, and the factor of G: exact, or with mu (`refine`), or
-        // with mu = 0 its eigendecomposition (`pseudo`); with `factorize` false only G. Returns G
+        // with mu = 0 its pseudo-inverse (`pseudo`); with `factorize` false only G. Returns G
         // itself through `G` when given.
         ARTICULUS_HD void prepare(T* G = nullptr, bool factorize = true)
         {
@@ -382,7 +428,7 @@ namespace articulus::detail
             if (!factorize) {
                 return;
             }
-            // Singular is the numerical rank of in_range: pivots below the roundoff of the
+            // Singular is the numerical rank of decompose(): pivots below the roundoff of the
             // largest.
             factor_from_kept(T(0));
             refine = !cholesky(

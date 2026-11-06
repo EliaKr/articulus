@@ -373,6 +373,67 @@ namespace articulus::simd
             }
         }
 
+        // Each robot's x and y of K (x, y) = (b1, scale_b2 * b2) on whole packs, with b2 projected
+        // for redundant contacts when `project`: x into `x_out` (added when `add_x`), scale_y * y
+        // into `y_out`. b1 and b2 are batch arrays in `Layout` (null is zero). A pack with a
+        // singular lane solves its robots one by one, and only those can need the projection.
+        template <ArrayLayout Layout, class T, int Width>
+        void direct_solves(Workspace<T, Width>& workspace, const ConstraintSettings<T>& settings,
+            ConstraintBatch<T>& d, const T* b1, const T* b2, T scale_b2, bool project, T* x_out,
+            bool add_x, T* y_out, T scale_y)
+        {
+            const std::size_t B = d.B, N = d.N, K = d.K;
+            const auto solve_robot = [&](std::size_t robot, int worker) {
+                T* vectors = nullptr;
+                auto direct = constraint_robot(d, settings, worker, robot, false, vectors);
+                T* v1 = vectors;
+                T* v2 = v1 + N;
+                T* x = v2 + K;
+                T* y = x + N;
+                gather<Layout>(b1, N, B, robot, v1);
+                gather<Layout>(b2, K, B, robot, v2, scale_b2);
+                if (project && articulus::detail::direct_singular(direct)) {
+                    articulus::detail::direct_project_cotangent(direct, v2, v2);
+                }
+                articulus::detail::direct_solve(direct, b1 != nullptr ? v1 : nullptr, v2, x, y);
+                for (std::size_t c = 0; c < K; ++c) {
+                    y[c] *= scale_y;
+                }
+                scatter<Layout>(x_out, N, B, robot, x, add_x);
+                scatter<Layout>(y_out, K, B, robot, y);
+            };
+            Pack<T, Width>* packs = reserve_constraint_packs(d, workspace);
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int pack, int worker) {
+                using P = Pack<T, Width>;
+                const int base = pack * Width;
+                P* vectors = nullptr;
+                auto direct = constraint_pack(d, settings, packs, worker, base, vectors);
+                if (direct.dense.solve.fallback) {
+                    for (int lane = 0; lane < Width && base + lane < static_cast<int>(B); ++lane) {
+                        solve_robot(static_cast<std::size_t>(base + lane), worker);
+                    }
+                    return;
+                }
+                P* v1 = vectors;
+                P* v2 = v1 + N;
+                P* x = v2 + K;
+                P* y = x + N;
+                for (std::size_t i = 0; i < N; ++i) {
+                    v1[i] = gather_pack<Layout, T, Width>(b1, i, N, B, base);
+                }
+                for (std::size_t c = 0; c < K; ++c) {
+                    v2[c] = gather_pack<Layout, T, Width>(b2, c, K, B, base, scale_b2);
+                }
+                articulus::detail::direct_solve(direct, b1 != nullptr ? v1 : nullptr, v2, x, y);
+                for (std::size_t i = 0; i < N; ++i) {
+                    scatter_pack<Layout>(x_out, i, N, B, base, x[i], add_x);
+                }
+                for (std::size_t c = 0; c < K; ++c) {
+                    scatter_pack<Layout>(y_out, c, K, B, base, y[c] * P(scale_y));
+                }
+            });
+        }
+
         // The direct solve of every robot: the free dynamics (or the impulses' free residual)
         // with the maps in a pass, then each robot's x and y of K (x, y) = (0, -r); x is added
         // to `jump`'s robot. Per-robot iterations and residuals go to `status` (2 per robot).

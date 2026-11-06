@@ -90,8 +90,10 @@ world transform (12 values per contact):
 \item \textbf{\code{ConstraintDenseSolve}} forms $U^{\mathsf T}=L^{-\mathsf T}J_{\mathrm{loc}}^{\mathsf T}$ and
   $G=UD^{-1}U^{\mathsf T}$ (skipping $U$'s zeros), factors $G$ by Cholesky with a singularity threshold of
   $100\,m\,\epsilon$ times its largest pivot, and on a singular $G$ refines on $G+\mu I$ (with a residual-based stop, so
-  roundoff in the null space does not grow) or, for $\mu=0$, takes the pseudo-inverse of a Jacobi eigendecomposition.
-  \code{project} maps onto $G$'s range. \code{solve} applies $K^{-1}$ to $N$ columns by Math.~equation~\eqref{math:eq:constraint-k-columns};
+  roundoff in the null space does not grow) or, for $\mu=0$, takes the pseudo-inverse $Q\,(Q^{\mathsf T}GQ)^{-1}Q^{\mathsf T}$.
+  \code{project} maps onto $G$'s range by $QQ^{\mathsf T}$. $Q$ comes from a pivoted Cholesky of $G$ (the largest
+  remaining pivot each step, down to the same threshold), its $r$ columns orthonormalized by modified Gram--Schmidt run
+  twice, in $O(m^2r)$. \code{solve} applies $K^{-1}$ to $N$ columns by Math.~equation~\eqref{math:eq:constraint-k-columns};
   the triangular solves with $G$'s factor skip its zero blocks.
 \end{itemize}
 \code{ConstraintDirect} pairs the scratch with its sizes. It is a value: the solve's state (singular, refined) lives in
@@ -161,7 +163,12 @@ derivatives (\code{AtRest} in \code{detail/core/rnea\_derivatives.hpp}, reached 
 on every backend.
 
 \paragraph{Redundant contacts.} The scalar and SIMD recursive VJPs read the status of their cotangent solve; when it did
-not converge they build the frame maps and the dense solve and rerun with $T\,P\,T^{-1}\bar\lambda$. A SIMD pack reruns
+not converge they build the frame maps and the dense solve and rerun with $T\,P\,T^{-1}\bar\lambda$. With a force
+cotangent the first attempt runs with \code{stop\_at\_stall(settings)} (\code{core/constrained\_aba.hpp}): its
+refinements stop at a plateau, a residual norm that shrinks by less than a tenth while still a hundred times above the
+tolerance, since an unprojected $\bar\lambda$ of redundant contacts has no exact solution and the attempt would otherwise
+lower $\mu$ to \code{mu\_min} and run to \code{max\_iterations}. Stalls near the tolerance (roundoff, in single
+precision especially) still lower $\mu$ as usual. The rerun uses the settings themselves. A SIMD pack reruns
 as a whole. CUDA does the same per robot with the device flag of the next subsection. The tangents need no special
 case: the refinements start from $y_f=0$ and return the least-norm $\delta\lambda_f$.
 

@@ -46,6 +46,31 @@ namespace articulus::detail::algorithm_core
         V residual_squared { };
     };
 
+    // The settings of a first cotangent attempt: its refinements stop at a plateau far above the
+    // tolerance instead of lowering mu down to mu_min and running to max_iterations. With
+    // redundant contacts an unprojected force cotangent has no exact solution, so the attempt
+    // cannot converge, and its caller projects the cotangent and solves again with the settings
+    // themselves.
+    template <class Settings> struct StopAtStall : Settings
+    {
+    };
+
+    template <class Settings> struct stops_at_stall : std::false_type
+    {
+    };
+
+    template <class Settings> struct stops_at_stall<StopAtStall<Settings>> : std::true_type
+    {
+    };
+
+    template <class Settings>
+    ARTICULUS_HD StopAtStall<Settings> stop_at_stall(const Settings& settings)
+    {
+        StopAtStall<Settings> attempt { };
+        static_cast<Settings&>(attempt) = settings;
+        return attempt;
+    }
+
     // P_c m: the linear part of a point contact.
     template <class Context>
     ARTICULUS_HD SpatialMotion<typename Context::value_type> constraint_projection(
@@ -438,6 +463,16 @@ namespace articulus::detail::algorithm_core
             if (iteration >= settings.max_iterations
                 || context.constraint_converged(norm, tolerance)) {
                 return status;
+            }
+            if constexpr (stops_at_stall<Settings>::value) {
+                // A plateau (the norm shrinks by less than a tenth) far above the tolerance:
+                // what is left cannot be solved. Near the tolerance, roundoff can stall a solve
+                // that has converged in all but name, which lowers mu below as usual.
+                if (compare
+                    && context.constraint_stalled(
+                        norm, previous, scalar_type(0.81), scalar_type(1e4) * tolerance)) {
+                    return status;
+                }
             }
             if (compare && context.constraint_mu > settings.mu_min
                 && context.constraint_stalled(norm, previous, stall, tolerance)) {

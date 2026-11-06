@@ -28,8 +28,7 @@ namespace articulus::simd
             const ContactSet<T>& set, const ConstraintSettings<T>& settings, const T* q,
             const T* references, ConstraintBatch<T>& d, T* x_out, T* y_out, Rhs&& rhs)
         {
-            const std::size_t B = d.B, N = d.N, K = d.K;
-            T* R = d.extra + 2 * B;
+            T* R = d.extra + 2 * d.B;
             T* Rc = workspace.constraint_values(1, set.force_dimension());
             begin_frame_pass(d);
             constraint_run<Layout>(model, workspace, set, settings, q, references, false,
@@ -37,20 +36,8 @@ namespace articulus::simd
                     rhs(context, block, packed_robot, R, Rc);
                     constraint_frame_pass(context, d);
                 });
-            workspace.parallel_for(static_cast<int>(B), [&](int index, int worker) {
-                const std::size_t robot = static_cast<std::size_t>(index);
-                T* vectors = nullptr;
-                auto direct = constraint_robot(d, settings, worker, robot, false, vectors);
-                T* b1 = vectors;
-                T* b2 = b1 + N;
-                T* x = b2 + K;
-                T* y = x + N;
-                gather<Layout>(R, N, B, robot, b1);
-                gather<Layout>(Rc, K, B, robot, b2);
-                articulus::detail::direct_solve(direct, b1, b2, x, y);
-                scatter<Layout>(x_out, N, B, robot, x, true);
-                scatter<Layout>(y_out, K, B, robot, y);
-            });
+            direct_solves<Layout>(
+                workspace, settings, d, R, Rc, T(1), false, x_out, true, y_out, T(1));
         }
 
         template <ArrayLayout Layout, class T, int Width>
