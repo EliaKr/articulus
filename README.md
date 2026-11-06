@@ -7,10 +7,11 @@
 **A dependency-light rigid-body dynamics and kinematics library that runs the same algorithm on
 one robot, a SIMD-packed batch, or thousands of robots on the GPU.**
 
-Forward/inverse kinematics, RNEA, ABA, CRBA, and their closed-form analytical derivatives are
-written once, in a shared template core, and adapted to three execution contexts — ordinary
-scalar CPU, packed SIMD lanes, and CUDA device batches — instead of being maintained as three
-separate implementations. The public core API is header-only, with no mandatory dependencies.
+Kinematics, RNEA, ABA, CRBA, contacts and constrained dynamics, centroidal quantities, and their
+closed-form analytical derivatives (dense matrices, JVPs and VJPs) are written once, in a shared
+template core, and adapted to three execution contexts — ordinary scalar CPU, packed SIMD lanes,
+and CUDA device batches — instead of being maintained as three separate implementations. The
+public core API is header-only, with no mandatory dependencies.
 
 ## Why Articulus
 
@@ -21,10 +22,17 @@ separate implementations. The public core API is header-only, with no mandatory 
   roughly 1.5–2.2x on the benchmarked models; SIMD and CUDA stack another 1.8x–69x on top,
   depending on the algorithm and precision (see [Benchmarks](#benchmarks)).
 - **Mimic joints that work on every algorithm, including ABA.** Real DOF folding for mimic
-  joints across kinematics, RNEA, ABA, CRBA, and their derivatives — a gap even Pinocchio's own
-  ABA has (its mimic-joint path is an unimplemented stub that silently no-ops in a release
-  build; see [docs/core.md](docs/core.md#mimic-joints)).
-- **Analytical derivatives on every backend**, not only on the scalar reference path.
+  joints across kinematics, RNEA, ABA, CRBA, and their derivatives (see
+  [docs/core.md](docs/core.md#mimic-joints)).
+- **Analytical derivatives on every backend**, not only on the scalar reference path: dense
+  Jacobians, forward-mode JVPs and reverse-mode VJPs, matrix-free where possible.
+- **Per-robot parameters for domain randomization.** Every robot of a batch can carry its own
+  inertias, gravity, armature, damping and friction, on SIMD and CUDA alike, for every algorithm
+  and its state derivatives (see [docs/benchmarks.md](docs/benchmarks.md#per-robot-parameters) for
+  the cost).
+- **Contacts and constrained dynamics.** Contact forces in RNEA and ABA, a proximal constrained
+  ABA and a direct solver, impulse dynamics and the Delassus matrix, all with derivatives on every
+  backend.
 - **Usable from PyTorch.** The optional `articulus.torch` module exposes batched dynamics as
   differentiable operations on CPU and CUDA tensors, with gradients from the analytical VJPs rather
   than from tracing the computation in PyTorch.
@@ -32,6 +40,32 @@ separate implementations. The public core API is header-only, with no mandatory 
   scenes.
 - **Checked against Pinocchio continuously**, through an extensive comparison test suite rather
   than a one-off script.
+
+## What's included
+
+- **Kinematics:** forward kinematics, frame poses, velocities and accelerations, frame, body and
+  center-of-mass Jacobians and their time derivatives, configuration-space operations
+  (integrate, difference, interpolate, random) on the joint manifolds.
+- **Dynamics:** RNEA, ABA, CRBA, the inverse mass matrix, mass-matrix products, nonlinear effects,
+  generalized gravity, the Coriolis matrix, kinetic and potential energy, centroidal momentum,
+  the centroidal map and its time variation; joint armature, damping and friction.
+- **Contacts:** point contacts and wrenches at frames in local, local-world-aligned or world
+  axes, taken by the RNEA and ABA families; the stacked contact Jacobian, `J_c^T lambda`, and the
+  contact acceleration `J_c a + dJ_c v`.
+- **Constrained dynamics:** constrained forward dynamics (recursive proximal solver with warm
+  start, or a direct solver on the tree-sparse factorization of the mass matrix), Baumgarte
+  stabilization, impulse dynamics and the Delassus matrix.
+- **Derivatives:** analytical first-order derivatives of all of the above, as dense matrices,
+  JVPs and VJPs, on scalar CPU, SIMD and CUDA.
+- **Front ends:** the C++ API, Python bindings (NumPy, CPU and CUDA batches), `articulus.torch`
+  (differentiable PyTorch ops on CPU and CUDA tensors), URDF loading, and a browser viewer.
+
+Out of scope: collision and contact detection, friction cones and complementarity solvers (the
+constrained dynamics treat contacts as bilateral constraints), and time stepping beyond the
+examples' integrators: Articulus computes dynamics and their derivatives, it is not a full
+simulator. Not supported yet: MJCF, closed kinematic loops, second-order derivatives, and code
+generation. The SIMD backend uses AVX2 on x86-64; other CPUs, ARM included, get a portable
+(non-vectorized) fallback for now.
 
 ## Feature comparison
 
@@ -54,9 +88,7 @@ and statically embedded during the Articulus build itself: there is nothing to i
 and no shared SLEEF runtime library to ship.
 
 Pinocchio, Bard, and GRiD are the three libraries Articulus is continuously tested and benchmarked
-against (see [Benchmarks](#benchmarks)); the mimic-joint row reflects a real discrepancy found
-and documented while building this project's own Pinocchio comparison tests, not a general
-claim about Pinocchio. Articulus' CUDA backend is a single generic kernel that reads any
+against (see [Benchmarks](#benchmarks)). Articulus' CUDA backend is a single generic kernel that reads any
 model's data at runtime, so it carries no per-robot compilation step either — unlike GRiD, whose
 GPU speed comes from generating and compiling a bespoke kernel per URDF. Articulus does not (yet)
 have a code-generation path of its own on either backend.
@@ -104,9 +136,11 @@ a2 = arti.aba(model, q, v, tau)      # forward dynamics, the inverse of the abov
 
 Real robots load the same way: `arti.load_urdf("robot.urdf")`.
 
-With PyTorch installed, `articulus.torch` provides `aba`, `rnea`, `mass_matvec`,
-`inverse_mass_matvec`, frame poses, velocities and accelerations, and the center of mass on
-`(batch, dims)` tensors, CPU or CUDA, plus differentiable SE(3), SO(3) and SE(2) poses:
+With PyTorch installed, `articulus.torch` provides `aba`, `rnea` (both with optional contacts),
+`mass_matvec`, `inverse_mass_matvec`, frame poses, velocities, accelerations and Jacobians, the
+center of mass, energies, Coriolis and centroidal quantities, `constrained_aba` and
+`impulse_dynamics` on `(batch, dims)` tensors, CPU or CUDA, plus differentiable SE(3), SO(3) and
+SE(2) poses:
 
 ```python
 import torch
@@ -125,8 +159,8 @@ through time on robots that each have their own masses, gravity, armature, dampi
 The same algorithms run batched on CPU SIMD lanes or on the GPU through the matching
 `articulus::simd`/CUDA entry points (C++) or `articulus.cuda` (Python) and a shared
 `BatchState` layout; see [docs/usage.md](docs/usage.md) and [docs/python.md](docs/python.md).
-Fourteen guided examples, identical in both languages, cover the basics through SIMD/CUDA
-batches, a multi-robot viewer, and the analytical-derivative APIs (see [docs/examples.md](docs/examples.md)).
+Eighteen guided examples cover the basics through SIMD/CUDA batches, a multi-robot viewer, the
+analytical-derivative APIs and PyTorch training loops (see [docs/examples.md](docs/examples.md)).
 
 ## Benchmarks
 
@@ -176,7 +210,7 @@ tests — is in [docs/build.md](docs/build.md).
 | Doc | Covers |
 |---|---|
 | [docs/usage.md](docs/usage.md) | Step-by-step API guide: one robot, a SIMD batch, a CUDA batch |
-| [docs/examples.md](docs/examples.md) | The fourteen guided C++/Python examples, one page each in `docs/examples/` |
+| [docs/examples.md](docs/examples.md) | The eighteen guided examples, one page each in `docs/examples/` |
 | [docs/python.md](docs/python.md) | The Python bindings |
 | [docs/build.md](docs/build.md) | Every build option, backend, and dependency mode |
 | [docs/core.md](docs/core.md) | Implementation contracts: frames, storage layouts, manifolds, limits |

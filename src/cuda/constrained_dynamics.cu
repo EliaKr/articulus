@@ -997,8 +997,8 @@ namespace articulus::cuda
 
         // RNEA's dense derivatives at the batch's q with v, a and contact forces given: the
         // batch's v, a and forces are set for the call and restored after; its dtau_dq and dtau_dv
-        // are overwritten.
-        template <class T>
+        // are overwritten. With AtRest (v zero), dtau_dq alone without gravity.
+        template <bool AtRest = false, class T>
         void rnea_derivatives_at(const DeviceModel<T>& model, Batch<T>& batch, const T* v,
             const T* a, const T* forces, T* saved, cudaStream_t stream)
         {
@@ -1020,7 +1020,11 @@ namespace articulus::cuda
                     cudaMemsetAsync(batch.contact_forces_data(), 0, K * B * sizeof(T), stream),
                     "cudaMemsetAsync constraint forces");
             }
-            rnea_derivatives(model, batch, stream);
+            if constexpr (AtRest) {
+                rnea_derivatives_at_rest(model, batch, stream);
+            } else {
+                rnea_derivatives(model, batch, stream);
+            }
             copy(batch.v_data(), saved_v, N * B, stream);
             copy(batch.a_data(), saved_a, N * B, stream);
             copy(batch.contact_forces_data(), saved_forces, K * B, stream);
@@ -1080,8 +1084,8 @@ namespace articulus::cuda
         const std::size_t B = static_cast<std::size_t>(batch.batch_size());
         const std::size_t N = static_cast<std::size_t>(batch.model_view().nv);
         const auto m = matrices(model, batch, stream, true);
-        // jump = v_plus - v and w = v_plus + e v, then R1 = RNEA at rest with the jump and the
-        // impulses, less RNEA at rest alone (its gravity).
+        // jump = v_plus - v and w = v_plus + e v, then R1 = RNEA at rest without gravity, with the
+        // jump and the impulses.
         const std::size_t K = static_cast<std::size_t>(batch.contact_force_dimension());
         T* vectors = batch.workspace_view().constraint_vectors;
         T* saved = vectors;
@@ -1092,11 +1096,8 @@ namespace articulus::cuda
         combine(w, v_plus, restitution, batch.v_data(), N * B, stream);
         detail::check(
             cudaMemsetAsync(zero, 0, N * B * sizeof(T), stream), "cudaMemsetAsync constraint zero");
-        rnea_derivatives_at(model, batch, zero, jump, impulse, saved, stream);
-        copy(m.D1, batch.dtau_dq_device(), N * N * B, stream);
-        rnea_derivatives_at(
-            model, batch, zero, zero, static_cast<const T*>(nullptr), saved, stream);
-        combine(m.D0, m.D1, T(-1), batch.dtau_dq_device(), N * N * B, stream);
+        rnea_derivatives_at<true>(model, batch, zero, jump, impulse, saved, stream);
+        copy(m.D0, batch.dtau_dq_device(), N * N * B, stream);
         detail::ConstraintAccess<T>::prepare(batch, false);
         Arguments<T> arguments;
         arguments.settings = settings;

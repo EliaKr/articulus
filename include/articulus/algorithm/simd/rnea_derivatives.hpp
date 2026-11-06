@@ -23,12 +23,14 @@ namespace articulus::simd
 {
 
     // Mimic models: the derivatives of the tree layout projected onto the independent coordinates.
-    template <class T, int Width>
+    template <bool AtRest = false, class T, int Width>
     void rnea_derivatives_mimic(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, const T* external_forces, T* dtau_dq, T* dtau_dv,
         const ContactForces<T>* contacts = nullptr);
 
-    template <bool Validate, class T, int Width>
+    // With `AtRest`, `v` must be zero, gravity is left out and only `dtau_dq` is written
+    // (`dtau_dv` may be null; see core/rnea_derivatives.hpp).
+    template <bool Validate, bool AtRest = false, class T, int Width>
     void rnea_derivatives_impl(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, const T* external_forces, T* dtau_dq, T* dtau_dv,
         const ContactForces<T>* contacts = nullptr)
@@ -50,7 +52,7 @@ namespace articulus::simd
 #endif
         detail::validate_contacts(model, workspace, contacts);
         if (workspace.has_mimic()) {
-            rnea_derivatives_mimic(
+            rnea_derivatives_mimic<AtRest>(
                 model, workspace, q, v, a, external_forces, dtau_dq, dtau_dv, contacts);
             return;
         }
@@ -71,15 +73,20 @@ namespace articulus::simd
                 // outputs are dense.
                 const std::size_t count = static_cast<std::size_t>(model.nv()) * model.nv();
                 std::fill(context.dtau_dq_block(), context.dtau_dq_block() + count, P { });
-                std::fill(context.dtau_dv_block(), context.dtau_dv_block() + count, P { });
-                articulus::detail::algorithm_core::rnea_derivatives(
-                    context, workspace.root_acceleration(packed_robot));
+                if constexpr (AtRest) {
+                    articulus::detail::algorithm_core::rnea_derivatives<true>(
+                        context, SpatialMotion<P> { });
+                } else {
+                    std::fill(context.dtau_dv_block(), context.dtau_dv_block() + count, P { });
+                    articulus::detail::algorithm_core::rnea_derivatives(
+                        context, workspace.root_acceleration(packed_robot));
+                    context.write_matrix(dtau_dv, context.dtau_dv_block());
+                }
                 context.write_matrix(dtau_dq, context.dtau_dq_block());
-                context.write_matrix(dtau_dv, context.dtau_dv_block());
             });
     }
 
-    template <class T, int Width>
+    template <bool AtRest, class T, int Width>
     void rnea_derivatives_mimic(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, const T* external_forces, T* dtau_dq, T* dtau_dv,
         const ContactForces<T>* contacts)
@@ -88,12 +95,14 @@ namespace articulus::simd
         detail::mimic_expand_positions(model, workspace, q, tree.q.data());
         detail::mimic_expand_rates(model, workspace, v, tree.v.data());
         detail::mimic_expand_rates(model, workspace, a, tree.a.data());
-        rnea_derivatives_impl<false>(workspace.tree_model(), workspace.tree_workspace(),
+        rnea_derivatives_impl<false, AtRest>(workspace.tree_model(), workspace.tree_workspace(),
             tree.q.data(), tree.v.data(), tree.a.data(), external_forces, tree.dense_a.data(),
             tree.dense_b.data(), contacts);
         detail::mimic_project_matrix(model, workspace, tree.dense_a.data(), dtau_dq);
-        detail::mimic_project_matrix(model, workspace, tree.dense_b.data(), dtau_dv);
-        detail::mimic_add_passive_slope(model, workspace, v, dtau_dv);
+        if constexpr (!AtRest) {
+            detail::mimic_project_matrix(model, workspace, tree.dense_b.data(), dtau_dv);
+            detail::mimic_add_passive_slope(model, workspace, v, dtau_dv);
+        }
     }
 
     // clang-format off

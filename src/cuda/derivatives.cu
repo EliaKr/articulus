@@ -87,7 +87,8 @@ namespace articulus::cuda
             }
         }
 
-        template <class T>
+        // With AtRest, v must be zero, gravity is left out and dtau_dv is not written.
+        template <class T, bool AtRest = false>
         __global__ void rnea_derivatives_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* a, const T* external_forces, T* dtau_dq, T* dtau_dv)
         {
@@ -108,10 +109,17 @@ namespace articulus::cuda
             // outputs are dense.
             for (int entry = 0; entry < model.nv * model.nv; ++entry) {
                 context.element(dtau_dq, entry) = T(0);
-                context.element(dtau_dv, entry) = T(0);
+                if constexpr (!AtRest) {
+                    context.element(dtau_dv, entry) = T(0);
+                }
             }
-            articulus::detail::algorithm_core::rnea_derivatives(
-                context, root_acceleration(model, env));
+            if constexpr (AtRest) {
+                articulus::detail::algorithm_core::rnea_derivatives<true>(
+                    context, SpatialMotion<T> { });
+            } else {
+                articulus::detail::algorithm_core::rnea_derivatives(
+                    context, root_acceleration(model, env));
+            }
         }
 
         template <class T>
@@ -187,8 +195,8 @@ namespace articulus::cuda
     {
 
         // Derivatives of the tree layout at the public (q, v, a), projected onto the independent
-        // coordinates into batch.dtau_dq_ / dtau_dv_.
-        template <class T>
+        // coordinates into batch.dtau_dq_ / dtau_dv_ (dtau_dq_ alone with AtRest).
+        template <bool AtRest, class T>
         void rnea_derivatives_mimic(
             const DeviceModel<T>& model, Batch<T>& batch, const T* a, cudaStream_t stream)
         {
@@ -197,13 +205,19 @@ namespace articulus::cuda
                 batch.v_data(), a, tree.q_data(), tree.v_data(), tree.a_data(), stream);
             batch.copy_external_forces_to(tree, stream);
             batch.copy_contacts_to(tree, stream);
-            rnea_derivatives(*model.tree_model(), tree, stream);
+            if constexpr (AtRest) {
+                rnea_derivatives_at_rest(*model.tree_model(), tree, stream);
+            } else {
+                rnea_derivatives(*model.tree_model(), tree, stream);
+            }
             detail::project_mimic_matrix(batch.model_view(), model.mimic_layout(),
                 batch.batch_size(), tree.dtau_dq_device(), batch.dtau_dq_device(), stream);
-            detail::project_mimic_matrix(batch.model_view(), model.mimic_layout(),
-                batch.batch_size(), tree.dtau_dv_device(), batch.dtau_dv_device(), stream);
-            detail::add_mimic_passive_slope(batch.model_view(), batch.batch_size(), batch.v_data(),
-                batch.dtau_dv_device(), stream);
+            if constexpr (!AtRest) {
+                detail::project_mimic_matrix(batch.model_view(), model.mimic_layout(),
+                    batch.batch_size(), tree.dtau_dv_device(), batch.dtau_dv_device(), stream);
+                detail::add_mimic_passive_slope(batch.model_view(), batch.batch_size(),
+                    batch.v_data(), batch.dtau_dv_device(), stream);
+            }
         }
 
     } // namespace
@@ -219,7 +233,7 @@ namespace articulus::cuda
         }
         batch.ensure_derivative_storage();
         if (model.has_mimic()) {
-            rnea_derivatives_mimic(model, batch, batch.a_data(), stream);
+            rnea_derivatives_mimic<false>(model, batch, batch.a_data(), stream);
             const bool keep_minv = batch.minv_valid_;
             const bool keep_aba = batch.aba_derivatives_valid_;
             batch.invalidate_computed_state();
@@ -239,6 +253,33 @@ namespace articulus::cuda
         batch.minv_valid_ = keep_minv;
         batch.aba_derivatives_valid_ = keep_aba;
         batch.mark_rnea_derivatives();
+    }
+
+    template <class T>
+    void rnea_derivatives_at_rest(const DeviceModel<T>& model, Batch<T>& batch, cudaStream_t stream)
+    {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+        batch.validate_model(model);
+#endif
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        batch.ensure_derivative_storage();
+        if (model.has_mimic()) {
+            rnea_derivatives_mimic<true>(model, batch, batch.a_data(), stream);
+        } else {
+            detail::launch_kernel(batch, rnea_derivatives_kernel<T, true>,
+                batch.automatic_rnea_derivatives_threads_, stream,
+                "RNEA derivatives at rest kernel launch", batch.model_view(),
+                batch.workspace_view(), batch.q_data(), batch.v_data(), batch.a_data(),
+                batch.external_forces_device(), batch.dtau_dq_, batch.dtau_dv_);
+        }
+        // Not the derivatives of the batch's state: nothing is marked valid.
+        const bool keep_minv = batch.minv_valid_;
+        const bool keep_aba = batch.aba_derivatives_valid_;
+        batch.invalidate_computed_state();
+        batch.minv_valid_ = keep_minv;
+        batch.aba_derivatives_valid_ = keep_aba;
     }
 
     template <class T>
@@ -285,7 +326,7 @@ namespace articulus::cuda
             // coordinates, and da/dx = -Minv dtau/dx.
             aba(model, batch, stream);
             inverse_mass_matrix(model, batch, stream);
-            rnea_derivatives_mimic(model, batch, batch.a_data(), stream);
+            rnea_derivatives_mimic<false>(model, batch, batch.a_data(), stream);
             detail::mimic_chain_rule(batch.model_view().nv, batch.batch_size(), batch.minv_,
                 batch.dtau_dq_, batch.dtau_dv_, batch.ddq_dq_, batch.ddq_dv_, stream);
             batch.invalidate_computed_state();
@@ -308,6 +349,10 @@ namespace articulus::cuda
 
     template void rnea_derivatives<float>(const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     template void rnea_derivatives<double>(
+        const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+    template void rnea_derivatives_at_rest<float>(
+        const DeviceModel<float>&, Batch<float>&, cudaStream_t);
+    template void rnea_derivatives_at_rest<double>(
         const DeviceModel<double>&, Batch<double>&, cudaStream_t);
     template void inverse_mass_matrix<float>(
         const DeviceModel<float>&, Batch<float>&, cudaStream_t);

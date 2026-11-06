@@ -61,12 +61,21 @@ namespace articulus::detail::algorithm_core
     // each body's own frame (they rotate with the body, so they are inside
     // "s_k x* f_i").
 
+    // At rest (AtRest = true: v = 0, and only dtau/dq wanted) every velocity
+    // term vanishes: C_i = 0 (B_i is linear in v_i), dv_k = 0 and e_k = 0, so
+    //
+    //   dtau_j/dq_k = F_j . c0_k                       (k at or above j)
+    //   dtau_j/dq_k = s_j . (Ic c0_k + s_k x* F_b(k))  (k strictly below j)
+    //
+    // with c0_k = -s_k x a_pk, and neither C nor dtau/dv is formed.
+
     // Forward pass over bodies: converts the local-frame velocity /
     // acceleration / force left in the context by the primal recursion into
     // the world frame and builds the per-body matrices and per-coordinate
     // constants. Requires compute_world_frame(), and initialize_rnea_forces()
     // having stored each body's local force.
-    template <class Context> ARTICULUS_HD void rnea_derivatives_forward(Context& context)
+    template <bool AtRest = false, class Context>
+    ARTICULUS_HD void rnea_derivatives_forward(Context& context)
     {
         using T = typename Context::value_type;
         for (int body = 0; body < context.body_count(); ++body) {
@@ -75,11 +84,26 @@ namespace articulus::detail::algorithm_core
             const int vi = context.velocity_index(body);
             const auto& world = context.minv_world_transform(body);
 
-            const SpatialMotion<T> v = world.apply_motion_to_parent(context.velocity(body));
             const SpatialMotion<T> a = world.apply_motion_to_parent(context.acceleration(body));
-            context.world_v(body) = v;
             context.world_a(body) = a;
             context.force(body) = world.apply_force_to_parent(context.force(body));
+            if constexpr (AtRest) {
+                if (context.ancestor_column_begin(body) != context.ancestor_column_end(body)) {
+                    context.inertia6(body)
+                        = context.inertia_matrix(body).transform_symmetric_to_parent(world);
+                }
+                if (dimension > 0) {
+                    const SpatialMotion<T> parent_a
+                        = parent >= 0 ? context.world_a(parent) : SpatialMotion<T> { };
+                    for (int column = 0; column < dimension; ++column) {
+                        const int k = vi + column;
+                        context.coord_c0(k) = -cross_motion(context.world_subspace(k), parent_a);
+                    }
+                }
+                continue;
+            }
+            const SpatialMotion<T> v = world.apply_motion_to_parent(context.velocity(body));
+            context.world_v(body) = v;
 
             // Bodies with no joint at or above them do not depend on any
             // coordinate, so their matrices are never needed.
@@ -131,10 +155,44 @@ namespace articulus::detail::algorithm_core
         }
     }
 
+    // One body of the backward pass at rest (see above): dtau/dq only.
+    template <class Context>
+    ARTICULUS_HD void rnea_derivatives_backward_at_rest(
+        Context& context, int body, int begin, int end)
+    {
+        using T = typename Context::value_type;
+        const int dimension = context.joint_dimension(body);
+        const int vi = context.velocity_index(body);
+        const int parent = context.parent(body);
+        const SpatialMatrix6<T>& inertia = context.inertia6(body);
+        for (int column = 0; column < dimension; ++column) {
+            const SpatialForce<T> f_j = inertia.transpose_mul(context.world_subspace(vi + column));
+            for (int idx = begin; idx < end; ++idx) {
+                const int k = context.ancestor_column(idx);
+                context.store_dtau_dq(body, column, k, motion_force_dot(context.coord_c0(k), f_j));
+            }
+        }
+        if (parent < 0 || dimension == 0) {
+            return;
+        }
+        const int parent_begin = context.ancestor_column_begin(parent);
+        const int parent_end = context.ancestor_column_end(parent);
+        for (int column = 0; parent_begin != parent_end && column < dimension; ++column) {
+            const int k = vi + column;
+            const SpatialForce<T> h_q = inertia.transpose_mul(context.coord_c0(k))
+                + cross_force(context.world_subspace(k), context.force(body));
+            for (int idx = parent_begin; idx < parent_end; ++idx) {
+                const int j = context.ancestor_column(idx);
+                context.store_dtau_dq_entry(j, k, motion_force_dot(context.world_subspace(j), h_q));
+            }
+        }
+    }
+
     // Backward pass (leaf -> root): accumulates the subtree sums of I and C,
     // writes every structurally nonzero dtau entry with 6-dot products, and
     // accumulates the subtree force F into force(parent).
-    template <class Context> ARTICULUS_HD void rnea_derivatives_backward(Context& context)
+    template <bool AtRest = false, class Context>
+    ARTICULUS_HD void rnea_derivatives_backward(Context& context)
     {
         using T = typename Context::value_type;
         for (int body = context.body_count() - 1; body >= 0; --body) {
@@ -144,7 +202,11 @@ namespace articulus::detail::algorithm_core
             const int begin = context.ancestor_column_begin(body);
             const int end = context.ancestor_column_end(body);
 
-            if (begin != end) {
+            if constexpr (AtRest) {
+                if (begin != end) {
+                    rnea_derivatives_backward_at_rest(context, body, begin, end);
+                }
+            } else if (begin != end) {
                 const SpatialMatrix6<T>& inertia = context.inertia6(body);
                 const SpatialMatrix6<T>& coriolis = context.coriolis6(body); // holds C^T
 
@@ -197,7 +259,9 @@ namespace articulus::detail::algorithm_core
             }
             if (context.ancestor_column_begin(parent) != context.ancestor_column_end(parent)) {
                 context.inertia6(parent) += context.inertia6(body);
-                context.coriolis6(parent) += context.coriolis6(body);
+                if constexpr (!AtRest) {
+                    context.coriolis6(parent) += context.coriolis6(body);
+                }
             }
             context.force(parent) += context.force(body);
         }
@@ -205,15 +269,20 @@ namespace articulus::detail::algorithm_core
 
     // Everything after the primal recursion (which must have left the
     // local-frame v / a / force in the context): world frame -> derivatives.
-    template <class Context> ARTICULUS_HD void rnea_derivatives_world_passes(Context& context)
+    // With AtRest, dtau/dv is not written (its output may be null).
+    template <bool AtRest = false, class Context>
+    ARTICULUS_HD void rnea_derivatives_world_passes(Context& context)
     {
-        rnea_derivatives_forward(context);
-        rnea_derivatives_backward(context);
+        rnea_derivatives_forward<AtRest>(context);
+        rnea_derivatives_backward<AtRest>(context);
         contact_derivatives_hook(context);
-        add_passive_slope_to_dtau_dv(context);
+        if constexpr (!AtRest) {
+            add_passive_slope_to_dtau_dv(context);
+        }
     }
 
-    template <class Context>
+    // AtRest: the context's v must be zero; only dtau/dq is written.
+    template <bool AtRest = false, class Context>
     ARTICULUS_HD void rnea_derivatives(
         Context& context, const SpatialMotion<typename Context::value_type>& root_acceleration)
     {
@@ -221,7 +290,7 @@ namespace articulus::detail::algorithm_core
         forward_accelerations(context, root_acceleration);
         initialize_rnea_forces(context);
         compute_world_frame(context);
-        rnea_derivatives_world_passes(context);
+        rnea_derivatives_world_passes<AtRest>(context);
     }
 
 } // namespace articulus::detail::algorithm_core

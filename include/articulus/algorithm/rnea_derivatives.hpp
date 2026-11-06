@@ -33,8 +33,10 @@ namespace articulus
         // of a mimic model, `q`, `v`, `a` are the expanded (tree) state, the workspace's
         // mimic_tree tables are used, and the entries of the tree derivatives are
         // accumulated onto the public coordinates: the outputs are then n x n with
-        // n = `public_nv` (see mimic_tree.hpp).
-        template <bool TreeLayout, class T>
+        // n = `public_nv` (see mimic_tree.hpp). With `AtRest`, `v` must be zero, gravity is
+        // left out and only `dtau_dq` is written (`dtau_dv` may be null; see
+        // core/rnea_derivatives.hpp).
+        template <bool TreeLayout, bool AtRest = false, class T>
         void rnea_derivatives_run(const ModelView<T>& model, Workspace<T>& workspace,
             DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
             const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv, int public_nv,
@@ -77,13 +79,15 @@ namespace articulus
             const std::size_t nv2
                 = static_cast<std::size_t>(output_nv) * static_cast<std::size_t>(output_nv);
             std::fill(dtau_dq, dtau_dq + nv2, T(0));
-            std::fill(dtau_dv, dtau_dv + nv2, T(0));
+            if constexpr (!AtRest) {
+                std::fill(dtau_dv, dtau_dv + nv2, T(0));
+            }
             context.dtau_dq_output = dtau_dq;
             context.dtau_dv_output = dtau_dv;
             AttachedContacts<T> attached;
             attach_contacts(context, workspace, contacts, attached);
-            algorithm_core::rnea_derivatives(
-                context, SpatialMotion<T> { Vec3<T> { }, -model.gravity });
+            algorithm_core::rnea_derivatives<AtRest>(context,
+                AtRest ? SpatialMotion<T> { } : SpatialMotion<T> { Vec3<T> { }, -model.gravity });
         }
 
         template <class T>
@@ -98,7 +102,7 @@ namespace articulus
 
         // RNEA derivatives of a model with mimic joints:
         // d tau_r / d(q, v) = G^T (d tau / d(q_tree, v_tree)) G at (G y + b, G yd, G ydd).
-        template <class T>
+        template <bool AtRest = false, class T>
         void rnea_derivatives_mimic(const ModelView<T>& model, Workspace<T>& workspace,
             DerivativeWorkspace<T>& derivatives, const T* q, const T* v, const T* a,
             const SpatialForce<T>* external_forces, T* dtau_dq, T* dtau_dv,
@@ -108,10 +112,10 @@ namespace articulus
             mimic_expand_positions(model, q, tree.q.data());
             mimic_expand_rates(model, v, tree.v.data());
             mimic_expand_rates(model, a, tree.a.data());
-            rnea_derivatives_run<true>(tree_view(model), workspace, derivatives, tree.q.data(),
-                tree.v.data(), tree.a.data(), external_forces, dtau_dq, dtau_dv, model.nv,
-                kinematics_ready, contacts);
-            if (model.damping != nullptr || model.friction != nullptr) {
+            rnea_derivatives_run<true, AtRest>(tree_view(model), workspace, derivatives,
+                tree.q.data(), tree.v.data(), tree.a.data(), external_forces, dtau_dq, dtau_dv,
+                model.nv, kinematics_ready, contacts);
+            if (!AtRest && (model.damping != nullptr || model.friction != nullptr)) {
                 for (int i = 0; i < model.nv; ++i) {
                     dtau_dv[i * model.nv + i] += model.joint_passive_slope(i, 0, v[i]);
                 }
@@ -130,6 +134,24 @@ namespace articulus
             } else {
                 rnea_derivatives_unchecked(model, workspace, derivatives, q, v, a, external_forces,
                     dtau_dq, dtau_dv, contacts);
+            }
+        }
+
+        // dtau/dq alone at v = 0 (`zero` holds nv zeros) and without gravity, as in
+        // M a - J_c^T lambda: the velocity terms and dtau/dv are skipped.
+        template <class T>
+        void rnea_derivatives_at_rest(const ModelView<T>& model, Workspace<T>& workspace,
+            DerivativeWorkspace<T>& derivatives, const T* q, const T* zero, const T* a,
+            const ContactForces<T>* contacts, T* dtau_dq)
+        {
+            if (model.nmimic > 0) {
+                rnea_derivatives_mimic<true>(model, workspace, derivatives, q, zero, a,
+                    static_cast<const SpatialForce<T>*>(nullptr), dtau_dq, static_cast<T*>(nullptr),
+                    false, contacts);
+            } else {
+                rnea_derivatives_run<false, true>(model, workspace, derivatives, q, zero, a,
+                    static_cast<const SpatialForce<T>*>(nullptr), dtau_dq, static_cast<T*>(nullptr),
+                    0, false, contacts);
             }
         }
 

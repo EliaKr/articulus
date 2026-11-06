@@ -154,7 +154,11 @@ the impulses, eq.~\eqref{math:eq:impulse-residuals}--\eqref{math:eq:impulse-cota
 contact accelerations, and the $K$-solve's refinements, which reuse the primal's factors (the recursive solver's
 factors depend on $(q,\mu)$ only). The dense derivatives add \code{rnea\_derivatives}, \code{crba} and its factor, one
 walk per contact and the column solves; the factored $M$ and $G$ serve all three inputs $(q,v,\tau)$, and with the direct
-solver the primal too.
+solver the primal too. The impulses' dense derivatives take $\partial R_1/\partial q$ from the at-rest form of the RNEA
+derivatives (\code{AtRest} in \code{detail/core/rnea\_derivatives.hpp}, reached through
+\code{detail::rnea\_derivatives\_at\_rest}, \code{simd::rnea\_derivatives\_impl<false, true>} and the internal
+\code{cuda::rnea\_derivatives\_at\_rest}): no gravity, no $C_i$ matrices and no $\partial\tau/\partial v$, in one call
+on every backend.
 
 \paragraph{Redundant contacts.} The scalar and SIMD recursive VJPs read the status of their cotangent solve; when it did
 not converge they build the frame maps and the dense solve and rerun with $T\,P\,T^{-1}\bar\lambda$. A SIMD pack reruns

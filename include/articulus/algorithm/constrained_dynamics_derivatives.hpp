@@ -245,11 +245,9 @@ namespace articulus
             scratch.solve.prepare();
         }
         // R1 = M dv_jump - J_c^T Lambda is RNEA at rest without gravity.
-        ModelView<T> still = model;
-        still.gravity = Vec3<T> { };
-        rnea_derivatives(still, workspace, derivatives, q, zero, jump,
-            static_cast<const SpatialForce<T>*>(nullptr), ContactForces<T> { &set, impulse },
-            scratch.Dq, scratch.Dv);
+        const ContactForces<T> impulses { &set, impulse };
+        detail::rnea_derivatives_at_rest(
+            model, workspace, derivatives, q, zero, jump, &impulses, scratch.Dq);
         if (dv_plus_dq != nullptr || dimpulse_dq != nullptr) {
             T* X = dv_plus_dq != nullptr ? dv_plus_dq : scratch.X;
             T* Y = dimpulse_dq != nullptr ? dimpulse_dq : scratch.Y;

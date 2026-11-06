@@ -289,7 +289,16 @@ The impulses (equation~\eqref{eq:constraint-impulse}) solve the same system with
   \label{eq:impulse-residuals}
 \end{equation}
 so $R_1$ is RNEA at rest without gravity, with $a=\Delta v$ and the contact forces $\Lambda$, and $R_2$ is the contact
-accelerations at rest with $a=w=\Delta v+(1+e)v$ (with $v=0$ the velocity products vanish and $r=J_cw$). The
+accelerations at rest with $a=w=\Delta v+(1+e)v$ (with $v=0$ the velocity products vanish and $r=J_cw$). At rest the
+RNEA derivatives of Section~\ref{sec:rnea-derivatives} lose every velocity term: $C_i$, $\delta v_k$ and $e_k$ vanish, so
+$c_{0,k}=-s_k\times a_{p_k}$ and equations~\eqref{eq:guide-rnea-derivative-entry}
+and~\eqref{eq:guide-rnea-derivative-below} reduce to
+\begin{equation}
+  \frac{\partial R_{1,j}}{\partial q_k}=F^I_j\cdot c_{0,k}\quad(k\preceq j),\qquad
+  \frac{\partial R_{1,j}}{\partial q_k}=s_j\cdot\bigl(I^c_{b(k)}c_{0,k}+s_k\times^*F_{b(k)}\bigr)\quad(\text{$k$ below $j$}),
+\end{equation}
+plus the turning of the contact forces given in world axes (Section~\ref{sec:contacts}); neither $C_i$ nor
+$\partial R_1/\partial v$, which is zero, is formed. The
 tangent~\eqref{eq:constraint-tangent} holds with $\delta\tau=0$ and
 \begin{equation}
   \delta R_2=\delta J_c\,w+(1+e)\,J_c\,\delta v ,\qquad \delta v^+=\delta v+\delta(\Delta v) ,

@@ -219,24 +219,20 @@ namespace articulus::simd
         const std::size_t B = static_cast<std::size_t>(workspace.batch_size());
         const std::size_t N = static_cast<std::size_t>(model.nv());
         const std::size_t K = static_cast<std::size_t>(set.force_dimension());
-        auto d = detail::constraint_batch(model, workspace, set, q, 3 * B * N + B * N * N);
-        // R1 = M dv_jump - J_c^T Lambda: RNEA at rest with the jump and the impulses, less RNEA
-        // at rest alone (its gravity); the velocity derivatives go to Dv as scratch.
+        auto d = detail::constraint_batch(model, workspace, set, q, 3 * B * N);
+        // R1 = M dv_jump - J_c^T Lambda: RNEA at rest without gravity, with the jump and the
+        // impulses.
         T* jump = d.extra;
         T* w = jump + B * N;
         T* zero = w + B * N;
-        T* rest = zero + B * N;
         for (std::size_t i = 0; i < B * N; ++i) {
             jump[i] = v_plus[i] - v[i];
             w[i] = v_plus[i] + restitution * v[i];
             zero[i] = T(0);
         }
-        rnea_derivatives(model, workspace, q, zero, jump, static_cast<const T*>(nullptr),
-            ContactForces<T> { &set, impulse }, d.Dq, d.Dv);
-        rnea_derivatives(model, workspace, q, zero, zero, rest, d.Dv);
-        for (std::size_t i = 0; i < B * N * N; ++i) {
-            d.Dq[i] -= rest[i];
-        }
+        const ContactForces<T> impulses { &set, impulse };
+        rnea_derivatives_impl<false, true>(model, workspace, q, zero, jump,
+            static_cast<const T*>(nullptr), d.Dq, static_cast<T*>(nullptr), &impulses);
         // R2 = J_c (dv_jump + (1 + e) v): the contact accelerations at rest with a = w.
         const ConstraintSettings<T> plain { };
         detail::constraint_residual_batch(

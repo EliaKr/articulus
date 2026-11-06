@@ -233,6 +233,22 @@ namespace articulus_test::scalar_contacts
             }
         }
 
+        // At rest without gravity (the impulses' residual): dtau/dq alone, as the full
+        // derivatives at v = 0 on the model without gravity.
+        {
+            articulus::ModelView<double> still = f.model.view();
+            still.gravity = articulus::Vec3<double> { };
+            Vector rest(f.n * f.n, 1.0);
+            const ContactForces<double> forces = f.forces(f.lambda);
+            articulus::rnea_derivatives(still, ws, derivatives, f.q.data(), zero.data(), f.a.data(),
+                none, forces, Dq.data(), Dv.data());
+            articulus::detail::rnea_derivatives_at_rest(f.model.view(), ws, derivatives, f.q.data(),
+                zero.data(), f.a.data(), &forces, rest.data());
+            for (std::size_t i = 0; i < f.n * f.n; ++i) {
+                expect_near(rest[i], Dq[i], tight, "rnea_derivatives at rest");
+            }
+        }
+
         Vector a(f.n), da(f.n), tau_bar(f.n);
         articulus::aba_jvp(f.model, ws, jvp, f.q.data(), f.v.data(), f.tau.data(), f.dq.data(),
             f.dv.data(), f.dtau.data(), none, none, with_tangents, a.data(), da.data());
