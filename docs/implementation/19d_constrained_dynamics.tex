@@ -172,9 +172,16 @@ case: the refinements start from $y_f=0$ and return the least-norm $\delta\lambd
   \code{ConstraintBatch} holds \code{simd::crba}'s $M$, and $J_{\mathrm{loc}}$ and the frames' transforms from the
   pass that needs them (\code{constraint\_frame\_pass}, after \code{begin\_frame\_pass} zeroes $J_{\mathrm{loc}}$: the walk
   adds). $J_{\mathrm{loc}}$ is in the layout of that pass, robot-major for the robot-major functions
-  (\code{robot\_major}); the frames are always coordinate-major. The dense work runs the scalar dense solve robot by robot
-  on the worker threads (\code{constraint\_robot}); a robot-major configuration is transposed for the dense SIMD
-  functions. \code{simd::delassus} is one pass and a per-robot $TG_fT^{\mathsf T}$.
+  (\code{robot\_major}); the frames are always coordinate-major. The dense work runs on whole packs on the worker
+  threads: \code{constraint\_pack} gathers a pack's $M$, $J_{\mathrm{loc}}$ and frames (contiguous loads of the
+  coordinate-major arrays; a short last pack repeats its last robot) into the pack scratch of
+  \code{Workspace::constraint\_packs}, sized before the parallel loop (\code{reserve\_constraint\_packs}), and the dense
+  solve runs with $T$ a pack (\code{simd/detail/pack\_dense.hpp} gives its lane-wise tests). A pack takes that path only
+  when every lane's $M$ and $G$ factor exactly; otherwise the solve sets \code{fallback} and the pack's robots go through
+  the scalar solve one by one (\code{constraint\_robot}), so redundant contacts keep their least-norm semantics. The direct
+  primal (\code{direct\_run}), the dense derivatives (\code{constraint\_dense\_packs}; with the direct solver on the
+  primal's batch, one CRBA) and \code{simd::delassus} run this way; the direct JVPs and VJPs still solve robot by robot.
+  A robot-major configuration is transposed for the dense SIMD functions.
 \item \textbf{CUDA.} \code{src/cuda/constrained\_dynamics.cu}: one thread per robot for the recursive solver, per-robot
   dense scratch for the direct solver and the derivatives (\code{ensure\_constraint\_dense\_storage}), $M$ from
   \code{cuda::crba}, and $J_{\mathrm{loc}}$ and the frames written by each thread for its robot (\code{frame\_pass}). The

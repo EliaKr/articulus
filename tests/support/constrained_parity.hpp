@@ -145,8 +145,8 @@ namespace articulus_test::constrained_parity
     // reference both float backends are off by up to 2e-2 in the forces and 4e-2 in the dense
     // derivatives; they agree with each other to 5e-4 and 8e-3.
     template <class T>
-    void expect_constrained_match(
-        const Results<T>& expected, const Results<T>& actual, int batch, const std::string& label)
+    void expect_constrained_match(const Results<T>& expected, const Results<T>& actual, int batch,
+        const std::string& label, T float_solve_tolerance = tolerance_of<T>())
     {
         if (sizeof(T) == 8) {
             // The dense derivatives go through the inverse of the Delassus matrix, which
@@ -174,7 +174,7 @@ namespace articulus_test::constrained_parity
             expect(found->second.size() == values.size(), label + ": size of " + name);
             const bool dense = name.rfind("da_", 0) == 0 || name.rfind("dl_", 0) == 0
                 || name.rfind("dvp_", 0) == 0 || name.rfind("di_", 0) == 0;
-            const T tolerance = dense ? T(2e-2) : tolerance_of<T>();
+            const T tolerance = dense ? T(2e-2) : float_solve_tolerance;
             const std::size_t entries = values.size() / static_cast<std::size_t>(batch);
             for (std::size_t robot = 0; robot < static_cast<std::size_t>(batch); ++robot) {
                 T scale = T(1);

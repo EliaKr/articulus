@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <type_traits>
 
 // The constrained system K (x, y) = (b1, b2), K = [M -J^T; J 0], solved in closed form for many
 // right-hand sides at once, in the contacts' frames (J = J_f, the frames' Jacobian, so that least
@@ -112,9 +113,9 @@ namespace articulus::detail
 
     // X (the contacts' values in rows, row-major m x N) through T, T^-1 or T^-T column by
     // column, contact by contact; Local contacts are left as they are. N = 1 maps one vector.
-    template <class T>
+    template <class S, class T>
     ARTICULUS_HD void constraint_frame_map(
-        const ContactSetView<T>& set, const T* transforms, ConstraintMap map, T* X, int N = 1)
+        const ContactSetView<S>& set, const T* transforms, ConstraintMap map, T* X, int N = 1)
     {
         for (int contact = 0; contact < set.count; ++contact) {
             const ReferenceFrame coordinates = set.coordinates(contact);
@@ -161,6 +162,11 @@ namespace articulus::detail
         bool decomposed { };
         // M was not positive definite: every solve gives NaN.
         bool failed { };
+        // A SIMD pack (T a pack type) has a lane with a singular M or G: the exact factors do not
+        // hold for the whole pack, and its robots go through the scalar solve one by one.
+        bool fallback { };
+        static constexpr bool lanes = !std::is_arithmetic_v<T>;
+        using scalar = typename dense_scalar<T>::type;
         // The proximal refinements of the last solve, after its first (0 for the exact
         // factorization).
         int iterations { };
@@ -297,10 +303,10 @@ namespace articulus::detail
                 for (int k = 0; k < j; ++k) {
                     diagonal -= factor[j * m + k] * factor[j * m + k];
                 }
-                if (!(diagonal > floor)) {
+                if (!dense_greater(diagonal, floor)) {
                     return false;
                 }
-                diagonal = math::sqrt(diagonal);
+                diagonal = dense_sqrt(diagonal);
                 factor[j * m + j] = diagonal;
                 for (int i = j + 1; i < m; ++i) {
                     T value = factor[i * m + j];
@@ -331,7 +337,14 @@ namespace articulus::detail
             decomposed = false;
             pseudo = false;
             refine = false;
+            fallback = false;
             failed = !tree_factor(M, parent, n);
+            if constexpr (lanes) {
+                if (failed) {
+                    fallback = true;
+                    return;
+                }
+            }
             const std::size_t count = static_cast<std::size_t>(n) * static_cast<std::size_t>(m);
             for (std::size_t i = 0; i < count; ++i) {
                 Ut[i] = Jc[i];
@@ -345,7 +358,7 @@ namespace articulus::detail
                 const T inverse = T(1) / M[i * n + i];
                 for (int a = 0; a < m; ++a) {
                     const T scaled = row[a] * inverse;
-                    if (scaled == T(0)) {
+                    if (dense_zero(scaled)) {
                         continue;
                     }
                     T* target = G_kept + a * m;
@@ -359,7 +372,7 @@ namespace articulus::detail
                 for (int b = 0; b < a; ++b) {
                     G_kept[b * m + a] = G_kept[a * m + b];
                 }
-                largest = G_kept[a * m + a] > largest ? G_kept[a * m + a] : largest;
+                largest = dense_max(G_kept[a * m + a], largest);
             }
             if (G != nullptr) {
                 for (int i = 0; i < m * m; ++i) {
@@ -372,8 +385,12 @@ namespace articulus::detail
             // Singular is the numerical rank of in_range: pivots below the roundoff of the
             // largest.
             factor_from_kept(T(0));
-            refine = !cholesky(largest * T(m) * math::constants<T>::epsilon * T(100));
-            if (refine) {
+            refine = !cholesky(
+                largest * T(scalar(m) * math::constants<scalar>::epsilon * scalar(100)));
+            if constexpr (lanes) {
+                fallback = refine;
+                return;
+            } else if (refine) {
                 if (!(mu > T(0))) {
                     refine = false;
                     pseudo = true;
@@ -391,7 +408,7 @@ namespace articulus::detail
                 T* row = values + i * N;
                 for (int k = 0; k < i; ++k) {
                     const T l = factor[i * m + k];
-                    if (l == T(0)) {
+                    if (dense_zero(l)) {
                         continue;
                     }
                     const T* other = values + k * N;
@@ -408,7 +425,7 @@ namespace articulus::detail
                 T* row = values + i * N;
                 for (int k = i + 1; k < m; ++k) {
                     const T l = factor[k * m + i];
-                    if (l == T(0)) {
+                    if (dense_zero(l)) {
                         continue;
                     }
                     const T* other = values + k * N;
@@ -428,6 +445,20 @@ namespace articulus::detail
         {
             const int size = m * N;
             iterations = 0;
+            if constexpr (lanes) {
+                // A pack only solves with an exact factor (prepare sets fallback otherwise).
+                for (int i = 0; i < size; ++i) {
+                    Y[i] = r[i];
+                }
+                factor_solve(Y, N);
+            } else {
+                delassus_solve_scalar(N, Y);
+            }
+        }
+
+        ARTICULUS_HD void delassus_solve_scalar(int N, T* Y)
+        {
+            const int size = m * N;
             if (pseudo) {
                 for (int i = 0; i < size; ++i) {
                     Y[i] = r[i];
@@ -483,16 +514,18 @@ namespace articulus::detail
         ARTICULUS_HD void solve(const T* B1, T s1, const T* B2, T s2, int N, T* X, T* Y)
         {
             if (failed) {
-                const T nan = std::numeric_limits<T>::quiet_NaN();
-                for (int i = 0; i < n * N; ++i) {
-                    X[i] = nan;
-                }
-                for (int i = 0; i < m * N; ++i) {
-                    Y[i] = nan;
+                if constexpr (!lanes) {
+                    const T nan = std::numeric_limits<T>::quiet_NaN();
+                    for (int i = 0; i < n * N; ++i) {
+                        X[i] = nan;
+                    }
+                    for (int i = 0; i < m * N; ++i) {
+                        Y[i] = nan;
+                    }
                 }
                 return;
             }
-            const bool free = s1 != T(0);
+            const bool free = !dense_zero(s1);
             for (int i = 0; i < n; ++i) {
                 T* row = t + i * N;
                 for (int column = 0; column < N; ++column) {
@@ -514,7 +547,7 @@ namespace articulus::detail
                 const T* base = t + i * N;
                 for (int c = 0; c < m; ++c) {
                     const T value = Jc[i * m + c];
-                    if (value == T(0)) {
+                    if (dense_zero(value)) {
                         continue;
                     }
                     T* row = r + c * N;
@@ -531,7 +564,7 @@ namespace articulus::detail
                 }
                 for (int c = 0; c < m; ++c) {
                     const T value = Jc[i * m + c];
-                    if (value == T(0)) {
+                    if (dense_zero(value)) {
                         continue;
                     }
                     const T* other = Y + c * N;
@@ -561,7 +594,7 @@ namespace articulus::detail
         T* R2v;
         T* Y;
         T* frames;
-        ContactSetView<T> set;
+        ContactSetView<typename dense_scalar<T>::type> set;
         ConstraintDenseSolve<T> solve;
     };
 
@@ -573,9 +606,10 @@ namespace articulus::detail
     }
 
     // The scratch laid out in `data` (constraint_dense_size values).
-    template <class T, class Settings>
+    // T is the scalar or a SIMD pack of it (S), whose robots then share the model and the set.
+    template <class T, class S, class Settings>
     ARTICULUS_HD ConstraintDenseScratch<T> constraint_dense_layout(
-        T* data, const ModelView<T>& model, const ContactSetView<T>& set, const Settings& settings)
+        T* data, const ModelView<S>& model, const ContactSetView<S>& set, const Settings& settings)
     {
         const int n = model.nv, m = set.force_dimension;
         const std::size_t N = static_cast<std::size_t>(n), K = static_cast<std::size_t>(m);
@@ -596,9 +630,9 @@ namespace articulus::detail
         solve.parent = model.coordinate_parent;
         solve.M = scratch.M;
         solve.Jc = scratch.Jc;
-        solve.mu = settings.mu;
+        solve.mu = T(settings.mu);
         solve.max_iterations = settings.max_iterations;
-        solve.tolerance = settings.tolerance;
+        solve.tolerance = T(settings.tolerance);
         solve.attach(scratch.frames + 12 * static_cast<std::size_t>(set.count));
         return scratch;
     }
@@ -672,7 +706,7 @@ namespace articulus::detail
         for (int c = 0; c < direct.m; ++c) {
             norm += values[c] * values[c];
         }
-        return math::sqrt(norm);
+        return dense_sqrt(norm);
     }
 
     // The cotangent of forces that are least-norm in the frames, onto what can change them:
@@ -719,7 +753,7 @@ namespace articulus::detail
         for (int c = 0; c < direct.m; ++c) {
             norm += values[c] * values[c];
         }
-        return math::sqrt(norm);
+        return dense_sqrt(norm);
     }
 
     template <class T> ARTICULUS_HD void negate_values(T* values, int m)

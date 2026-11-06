@@ -1174,6 +1174,15 @@ namespace articulus::simd
             return constraint_dense_;
         }
 
+        // Pack-sized dense scratch of the same solves run on whole packs, sized on first use.
+        Pack<T, Width>* constraint_packs(std::size_t size)
+        {
+            if (constraint_packs_.size() < size) {
+                constraint_packs_.resize(size);
+            }
+            return constraint_packs_.data();
+        }
+
         int& constraint_iterations(int packed_robot)
         {
             return constraint_iterations_[static_cast<std::size_t>(packed_robot)];
@@ -1750,6 +1759,7 @@ namespace articulus::simd
         int constraint_stride_ { };
         std::vector<T> constraint_values_;
         std::vector<T> constraint_dense_;
+        std::vector<Pack<T, Width>> constraint_packs_;
         std::vector<int> constraint_iterations_;
         std::vector<T> constraint_residual_;
         std::vector<T> constraint_cotangent_residual_;

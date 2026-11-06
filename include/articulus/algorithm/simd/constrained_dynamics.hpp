@@ -21,6 +21,7 @@
 #include <articulus/algorithm/detail/core/constrained_aba.hpp>
 #include <articulus/algorithm/simd/contacts.hpp>
 #include <articulus/algorithm/simd/crba.hpp>
+#include <articulus/algorithm/simd/detail/pack_dense.hpp>
 #include <articulus/algorithm/simd/inverse_mass_matrix.hpp>
 
 #include <algorithm>
@@ -265,6 +266,92 @@ namespace articulus::simd
             return { scratch, n, m };
         }
 
+        // The pack scratch of each worker: the dense solve of a pack, and 2 n + 2 m vectors.
+        template <class T, int Width> std::size_t constraint_pack_size(const ConstraintBatch<T>& d)
+        {
+            return articulus::detail::constraint_dense_size<Pack<T, Width>>(
+                       static_cast<int>(d.N), static_cast<int>(d.K), static_cast<int>(d.count))
+                + 2 * d.N + 2 * d.K;
+        }
+
+        // The workers' pack scratch, sized before a parallel loop (a resize inside one would move
+        // the storage under the other workers).
+        template <class T, int Width>
+        Pack<T, Width>* reserve_constraint_packs(
+            ConstraintBatch<T>& d, Workspace<T, Width>& workspace)
+        {
+            return workspace.constraint_packs(constraint_pack_size<T, Width>(d)
+                * static_cast<std::size_t>(workspace.thread_count()));
+        }
+
+        // The pack of robots base .. base + Width - 1's dense solve in their frames, on worker
+        // `worker`'s pack scratch (`packs`, from reserve_constraint_packs), factored (check
+        // `dense.solve.fallback`: a pack with a singular lane is solved robot by robot); `vectors`
+        // gets 2 n + 2 m packs of scratch.
+        template <class T, int Width>
+        articulus::detail::ConstraintDirect<Pack<T, Width>> constraint_pack(ConstraintBatch<T>& d,
+            const ConstraintSettings<T>& settings, Pack<T, Width>* packs, int worker, int base,
+            Pack<T, Width>*& vectors)
+        {
+            using P = Pack<T, Width>;
+            const int B = static_cast<int>(d.B);
+            const std::size_t N = d.N, K = d.K;
+            const std::size_t size = constraint_pack_size<T, Width>(d);
+            P* own = packs + static_cast<std::size_t>(worker) * size;
+            auto scratch
+                = articulus::detail::constraint_dense_layout(own, d.model, d.set, settings);
+            vectors = own + (size - 2 * N - 2 * K);
+            for (std::size_t i = 0; i < N * N; ++i) {
+                scratch.M[i] = load_dense_lanes<T, Width>(d.M, i, B, base);
+            }
+            for (std::size_t i = 0; i < K * N; ++i) {
+                if (!d.robot_major) {
+                    scratch.Jc[i] = load_dense_lanes<T, Width>(d.Jc, i, B, base);
+                    continue;
+                }
+                std::array<T, Width> lanes { };
+                for (int lane = 0; lane < Width; ++lane) {
+                    const int robot = base + lane < B ? base + lane : B - 1;
+                    lanes[static_cast<std::size_t>(lane)]
+                        = d.Jc[static_cast<std::size_t>(robot) * K * N + i];
+                }
+                scratch.Jc[i] = P::load(lanes.data());
+            }
+            for (std::size_t i = 0; i < 12 * d.count; ++i) {
+                scratch.frames[i] = load_dense_lanes<T, Width>(d.frames, i, B, base);
+            }
+            scratch.solve.prepare();
+            return { scratch, static_cast<int>(N), static_cast<int>(K) };
+        }
+
+        // Entry `entry` (of `entries` per robot) of a pack's robots in a batch array of layout
+        // `Layout` (a short last pack repeats its last robot), scaled; and the store back.
+        template <ArrayLayout Layout, class T, int Width>
+        Pack<T, Width> gather_pack(const T* batch_array, std::size_t entry, std::size_t entries,
+            std::size_t B, int base, T scale = T(1))
+        {
+            std::array<T, Width> lanes { };
+            for (int lane = 0; lane < Width; ++lane) {
+                const std::size_t robot = static_cast<std::size_t>(
+                    base + lane < static_cast<int>(B) ? base + lane : static_cast<int>(B) - 1);
+                lanes[static_cast<std::size_t>(lane)] = batch_array != nullptr
+                    ? scale * batch_array[batch_index<Layout>(entry, entries, B, robot)]
+                    : T(0);
+            }
+            return Pack<T, Width>::load(lanes.data());
+        }
+
+        template <ArrayLayout Layout, class T, int Width>
+        void scatter_pack(T* batch_array, std::size_t entry, std::size_t entries, std::size_t B,
+            int base, const Pack<T, Width>& value, bool add = false)
+        {
+            for (int lane = 0; lane < Width && base + lane < static_cast<int>(B); ++lane) {
+                T& target = batch_array[batch_index<Layout>(
+                    entry, entries, B, static_cast<std::size_t>(base + lane))];
+                target = add ? target + value.lane(lane) : value.lane(lane);
+            }
+        }
+
         template <ArrayLayout Layout, class T>
         void gather(const T* batch_array, std::size_t entries, std::size_t B, std::size_t robot,
             T* values, T scale = T(1))
@@ -303,8 +390,8 @@ namespace articulus::simd
                     constraint_frame_pass(context, d);
                 });
             T* status = d.extra;
-            workspace.parallel_for(static_cast<int>(B), [&](int index, int worker) {
-                const std::size_t robot = static_cast<std::size_t>(index);
+            // One robot's solve: a pack with a singular lane falls back to it.
+            const auto solve_robot = [&](std::size_t robot, int worker) {
                 T* vectors = nullptr;
                 auto direct = constraint_robot(d, settings, worker, robot, false, vectors);
                 T* b2 = vectors;
@@ -319,6 +406,39 @@ namespace articulus::simd
                 status[2 * robot + 1] = articulus::detail::direct_residual(direct, x, b2);
                 scatter<Layout>(jump, N, B, robot, x, true);
                 scatter<Layout>(forces, K, B, robot, y);
+            };
+            Pack<T, Width>* packs = reserve_constraint_packs(d, workspace);
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int pack, int worker) {
+                using P = Pack<T, Width>;
+                const int base = pack * Width;
+                P* vectors = nullptr;
+                auto direct = constraint_pack(d, settings, packs, worker, base, vectors);
+                if (direct.dense.solve.fallback) {
+                    for (int lane = 0; lane < Width && base + lane < static_cast<int>(B); ++lane) {
+                        solve_robot(static_cast<std::size_t>(base + lane), worker);
+                    }
+                    return;
+                }
+                P* b2 = vectors;
+                P* x = b2 + K;
+                P* y = x + N;
+                for (std::size_t c = 0; c < K; ++c) {
+                    b2[c] = gather_pack<Layout, T, Width>(r, c, K, B, base, T(-1));
+                }
+                const int iterations = articulus::detail::direct_solve(
+                    direct, static_cast<const P*>(nullptr), b2, x, y);
+                articulus::detail::negate_values(b2, static_cast<int>(K));
+                const P residual = articulus::detail::direct_residual(direct, x, b2);
+                for (std::size_t i = 0; i < N; ++i) {
+                    scatter_pack<Layout>(jump, i, N, B, base, x[i], true);
+                }
+                for (std::size_t c = 0; c < K; ++c) {
+                    scatter_pack<Layout>(forces, c, K, B, base, y[c]);
+                }
+                for (int lane = 0; lane < Width && base + lane < static_cast<int>(B); ++lane) {
+                    status[2 * (base + lane)] = T(iterations);
+                    status[2 * (base + lane) + 1] = residual.lane(lane);
+                }
             });
             ConstraintResult<T> result { };
             for (std::size_t robot = 0; robot < B; ++robot) {
@@ -445,13 +565,9 @@ namespace articulus::simd
                 articulus::detail::algorithm_core::contact_world_transforms(context);
                 detail::constraint_frame_pass(context, d);
             });
-        workspace.parallel_for(static_cast<int>(B), [&](int index, int worker) {
-            const std::size_t robot = static_cast<std::size_t>(index);
-            T* vectors = nullptr;
-            auto direct = detail::constraint_robot(d, settings, worker, robot, false, vectors);
-            auto& scratch = direct.dense;
-            // The robot's G_f, then T G_f T^T, in the m x m work matrix of the eigendecomposition.
-            T* values = scratch.solve.work;
+        // T G_f T^T of one scratch (a pack's or a robot's), in its m x m work matrix.
+        const auto delassus_of = [&](auto& scratch) {
+            auto* values = scratch.solve.work;
             for (int i = 0; i < m * m; ++i) {
                 values[i] = scratch.solve.G_kept[i];
             }
@@ -461,8 +577,32 @@ namespace articulus::simd
                 articulus::detail::constraint_frame_map(scratch.set, scratch.frames,
                     articulus::detail::ConstraintMap::motion_to_coordinates, values + row * m);
             }
-            for (std::size_t i = 0; i < K * K; ++i) {
-                G[i * B + robot] = values[i] + (i % (K + 1) == 0 ? damping : T(0));
+            return values;
+        };
+        Pack<T, Width>* packs = detail::reserve_constraint_packs(d, workspace);
+        workspace.parallel_for(workspace.packed_batch_size(), [&](int pack, int worker) {
+            const int base = pack * Width;
+            Pack<T, Width>* pack_vectors = nullptr;
+            auto packed = detail::constraint_pack(d, settings, packs, worker, base, pack_vectors);
+            // G_f is formed before the factors: only a mass matrix that is not positive in some
+            // lane sends the pack robot by robot.
+            if (!packed.dense.solve.failed) {
+                const auto* values = delassus_of(packed.dense);
+                for (std::size_t i = 0; i < K * K; ++i) {
+                    detail::store_dense_lanes<T, Width>(
+                        values[i] + Pack<T, Width>(i % (K + 1) == 0 ? damping : T(0)), G, i,
+                        static_cast<int>(B), base);
+                }
+                return;
+            }
+            for (int lane = 0; lane < Width && base + lane < static_cast<int>(B); ++lane) {
+                const std::size_t robot = static_cast<std::size_t>(base + lane);
+                T* vectors = nullptr;
+                auto direct = detail::constraint_robot(d, settings, worker, robot, false, vectors);
+                const T* values = delassus_of(direct.dense);
+                for (std::size_t i = 0; i < K * K; ++i) {
+                    G[i * B + robot] = values[i] + (i % (K + 1) == 0 ? damping : T(0));
+                }
             }
         });
     }

@@ -20,10 +20,12 @@
 #include <articulus/algorithm/detail/constraint_dense.hpp>
 #include <articulus/algorithm/detail/core/constrained_aba_derivatives.hpp>
 #include <articulus/algorithm/simd/constrained_dynamics.hpp>
+#include <articulus/algorithm/simd/detail/pack_dense.hpp>
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 
 #include <algorithm>
 #include <cstddef>
+#include <type_traits>
 
 namespace articulus::simd
 {
@@ -56,20 +58,63 @@ namespace articulus::simd
                 });
         }
 
-        // Each robot's closed-form solves in its frames: `solve(scratch, robot)` with its matrices
-        // gathered.
-        template <class T, int Width, class Solve>
-        void constraint_dense_robots(Workspace<T, Width>& workspace,
-            const ConstraintSettings<T>& settings, ConstraintBatch<T>& d, bool velocity,
-            Solve&& solve)
+        // The closed-form solves in the frames, a pack of robots at a time: `pack_solve(scratch,
+        // base)` with the pack's matrices gathered (contiguous loads of the coordinate-major batch
+        // arrays) and factored. A pack whose factors are not exact in every lane (a singular M or
+        // G: redundant contacts) goes robot by robot through `robot_solve(scratch, robot)`.
+        template <class T, int Width, class PackSolve, class RobotSolve>
+        void constraint_dense_packs(Workspace<T, Width>& workspace,
+            const ConstraintSettings<T>& settings, ConstraintBatch<T>& d, PackSolve&& pack_solve,
+            RobotSolve&& robot_solve)
         {
-            (void)velocity;
-            workspace.parallel_for(static_cast<int>(d.B), [&](int index, int worker) {
-                const std::size_t robot = static_cast<std::size_t>(index);
-                T* vectors = nullptr;
-                auto direct = constraint_robot(d, settings, worker, robot, true, vectors);
-                solve(direct.dense, robot);
+            using P = Pack<T, Width>;
+            const int B = static_cast<int>(d.B);
+            const std::size_t N = d.N, K = d.K;
+            const std::size_t size = articulus::detail::constraint_dense_size<P>(
+                static_cast<int>(N), static_cast<int>(K), static_cast<int>(d.count));
+            P* packs = workspace.constraint_packs(
+                size * static_cast<std::size_t>(workspace.thread_count()));
+            workspace.parallel_for(workspace.packed_batch_size(), [&](int pack, int worker) {
+                const int base = pack * Width;
+                auto scratch = articulus::detail::constraint_dense_layout(
+                    packs + static_cast<std::size_t>(worker) * size, d.model, d.set, settings);
+                const auto gather = [&](const T* batch, std::size_t count, P* values) {
+                    for (std::size_t i = 0; i < count; ++i) {
+                        values[i] = load_dense_lanes<T, Width>(batch, i, B, base);
+                    }
+                };
+                gather(d.M, N * N, scratch.M);
+                gather(d.Jc, K * N, scratch.Jc);
+                gather(d.frames, 12 * d.count, scratch.frames);
+                gather(d.Dq, N * N, scratch.Dq);
+                gather(d.Dv, N * N, scratch.Dv);
+                gather(d.R2q, K * N, scratch.R2q);
+                gather(d.R2v, K * N, scratch.R2v);
+                scratch.solve.prepare();
+                if (!scratch.solve.fallback) {
+                    pack_solve(scratch, base);
+                    return;
+                }
+                for (int lane = 0; lane < Width && base + lane < B; ++lane) {
+                    const std::size_t robot = static_cast<std::size_t>(base + lane);
+                    T* vectors = nullptr;
+                    auto direct = constraint_robot(d, settings, worker, robot, true, vectors);
+                    robot_solve(direct.dense, robot);
+                }
             });
+        }
+
+        // A pack's rows of a solve (count each) into a coordinate-major batch output when given.
+        template <class T, int Width>
+        void store_pack_rows(
+            T* output, const Pack<T, Width>* values, std::size_t count, int B, int base)
+        {
+            if (output == nullptr) {
+                return;
+            }
+            for (std::size_t i = 0; i < count; ++i) {
+                store_dense_lanes<T, Width>(values[i], output, i, B, base);
+            }
         }
 
         template <class T>
@@ -95,33 +140,67 @@ namespace articulus::simd
         const T* tau, const ConstraintSettings<T>& settings, T* a, T* lambda, T* da_dq, T* da_dv,
         T* da_dtau, T* dlambda_dq, T* dlambda_dv, T* dlambda_dtau, const T* references = nullptr)
     {
-        const ConstraintResult<T> result
-            = constrained_aba(model, workspace, set, q, v, tau, settings, a, lambda, references);
-        auto d = detail::constraint_batch(model, workspace, set, q);
+        // With the direct solver the primal runs on the same batch: one CRBA for both.
+        auto d = detail::constraint_batch(
+            model, workspace, set, q, 2 * static_cast<std::size_t>(workspace.batch_size()));
+        ConstraintResult<T> result { };
+        if (settings.solver == ConstraintSolver::Direct) {
+            const int nv = model.nv();
+            result = detail::direct_run<ArrayLayout::coordinate_major>(model, workspace, set,
+                settings, q, references, d, a, lambda,
+                [&](auto& context, auto& block, int packed_robot, T* r) {
+                    context.v_input = block.input(v, nv);
+                    context.tau_input = block.input(tau, nv);
+                    T* pack_a = block.output(nv);
+                    context.acceleration_output = pack_a;
+                    articulus::detail::algorithm_core::forward_velocities(context);
+                    articulus::detail::algorithm_core::constraint_free_dynamics(
+                        context, workspace.root_acceleration(packed_robot), settings, r);
+                    block.store(pack_a, a, nv);
+                });
+        } else {
+            result = constrained_aba(
+                model, workspace, set, q, v, tau, settings, a, lambda, references);
+        }
         rnea_derivatives(model, workspace, q, v, a, static_cast<const T*>(nullptr),
             ContactForces<T> { &set, lambda }, d.Dq, d.Dv);
         detail::constraint_residual_batch(
             model, workspace, set, settings, q, v, a, references, d, true);
         const std::size_t B = d.B, N = d.N, K = d.K;
         const int n = static_cast<int>(N);
-        detail::constraint_dense_robots(
-            workspace, settings, d, true, [&](auto& scratch, std::size_t robot) {
-                for (int kind = 0; kind < 3; ++kind) {
-                    T* da = kind == 0 ? da_dq : kind == 1 ? da_dv : da_dtau;
-                    T* dl = kind == 0 ? dlambda_dq : kind == 1 ? dlambda_dv : dlambda_dtau;
-                    if (da == nullptr && dl == nullptr) {
-                        continue;
-                    }
-                    if (kind == 2) {
-                        scratch.solve.solve(nullptr, T(1), nullptr, T(0), n, scratch.X, scratch.Y);
-                    } else {
-                        scratch.solve.solve(kind == 0 ? scratch.Dq : scratch.Dv, T(-1),
-                            kind == 0 ? scratch.R2q : scratch.R2v, T(-1), n, scratch.X, scratch.Y);
-                    }
-                    articulus::detail::forces_rows_to_coordinates(scratch, n, scratch.Y);
-                    detail::scatter_rows(da, scratch.X, N * N, B, robot);
-                    detail::scatter_rows(dl, scratch.Y, K * N, B, robot);
+        // The three inputs' solves on one scratch (a pack's or a robot's); `store(kind, X, Y)`.
+        const auto solves = [&](auto& scratch, auto&& store) {
+            using V = std::remove_pointer_t<decltype(scratch.X)>;
+            for (int kind = 0; kind < 3; ++kind) {
+                T* da = kind == 0 ? da_dq : kind == 1 ? da_dv : da_dtau;
+                T* dl = kind == 0 ? dlambda_dq : kind == 1 ? dlambda_dv : dlambda_dtau;
+                if (da == nullptr && dl == nullptr) {
+                    continue;
                 }
+                if (kind == 2) {
+                    scratch.solve.solve(
+                        nullptr, V(T(1)), nullptr, V(T(0)), n, scratch.X, scratch.Y);
+                } else {
+                    scratch.solve.solve(kind == 0 ? scratch.Dq : scratch.Dv, V(T(-1)),
+                        kind == 0 ? scratch.R2q : scratch.R2v, V(T(-1)), n, scratch.X, scratch.Y);
+                }
+                articulus::detail::forces_rows_to_coordinates(scratch, n, scratch.Y);
+                store(da, dl, scratch.X, scratch.Y);
+            }
+        };
+        detail::constraint_dense_packs(
+            workspace, settings, d,
+            [&](auto& scratch, int base) {
+                solves(scratch, [&](T* da, T* dl, const auto* X, const auto* Y) {
+                    detail::store_pack_rows<T, Width>(da, X, N * N, int(B), base);
+                    detail::store_pack_rows<T, Width>(dl, Y, K * N, int(B), base);
+                });
+            },
+            [&](auto& scratch, std::size_t robot) {
+                solves(scratch, [&](T* da, T* dl, const T* X, const T* Y) {
+                    detail::scatter_rows(da, X, N * N, B, robot);
+                    detail::scatter_rows(dl, Y, K * N, B, robot);
+                });
             });
         return result;
     }
@@ -164,26 +243,39 @@ namespace articulus::simd
             model, workspace, set, plain, q, zero, w, static_cast<const T*>(nullptr), d, false);
         const int n = static_cast<int>(N);
         const T scale = T(1) + restitution;
-        detail::constraint_dense_robots(
-            workspace, settings, d, false, [&](auto& scratch, std::size_t robot) {
-                if (dv_plus_dq != nullptr || dimpulse_dq != nullptr) {
-                    scratch.solve.solve(
-                        scratch.Dq, T(-1), scratch.R2q, T(-1), n, scratch.X, scratch.Y);
-                    articulus::detail::forces_rows_to_coordinates(scratch, n, scratch.Y);
-                    detail::scatter_rows(dv_plus_dq, scratch.X, N * N, B, robot);
-                    detail::scatter_rows(dimpulse_dq, scratch.Y, K * N, B, robot);
+        // Both inputs' solves on one scratch (a pack's or a robot's); `store(X_out, Y_out, X, Y)`.
+        const auto solves = [&](auto& scratch, auto&& store) {
+            using V = std::remove_pointer_t<decltype(scratch.X)>;
+            if (dv_plus_dq != nullptr || dimpulse_dq != nullptr) {
+                scratch.solve.solve(
+                    scratch.Dq, V(T(-1)), scratch.R2q, V(T(-1)), n, scratch.X, scratch.Y);
+                articulus::detail::forces_rows_to_coordinates(scratch, n, scratch.Y);
+                store(dv_plus_dq, dimpulse_dq, scratch.X, scratch.Y);
+            }
+            if (dv_plus_dv != nullptr || dimpulse_dv != nullptr) {
+                // R1 does not depend on v: B1 is zero.
+                scratch.solve.solve(
+                    nullptr, V(T(0)), scratch.Jc, V(-scale), n, scratch.X, scratch.Y);
+                for (std::size_t i = 0; i < N; ++i) {
+                    scratch.X[i * N + i] += V(T(1));
                 }
-                if (dv_plus_dv != nullptr || dimpulse_dv != nullptr) {
-                    std::fill(scratch.Dv, scratch.Dv + N * N, T(0));
-                    scratch.solve.solve(
-                        scratch.Dv, T(1), scratch.Jc, -scale, n, scratch.X, scratch.Y);
-                    for (std::size_t i = 0; i < N; ++i) {
-                        scratch.X[i * N + i] += T(1);
-                    }
-                    articulus::detail::forces_rows_to_coordinates(scratch, n, scratch.Y);
-                    detail::scatter_rows(dv_plus_dv, scratch.X, N * N, B, robot);
-                    detail::scatter_rows(dimpulse_dv, scratch.Y, K * N, B, robot);
-                }
+                articulus::detail::forces_rows_to_coordinates(scratch, n, scratch.Y);
+                store(dv_plus_dv, dimpulse_dv, scratch.X, scratch.Y);
+            }
+        };
+        detail::constraint_dense_packs(
+            workspace, settings, d,
+            [&](auto& scratch, int base) {
+                solves(scratch, [&](T* dx, T* dy, const auto* X, const auto* Y) {
+                    detail::store_pack_rows<T, Width>(dx, X, N * N, int(B), base);
+                    detail::store_pack_rows<T, Width>(dy, Y, K * N, int(B), base);
+                });
+            },
+            [&](auto& scratch, std::size_t robot) {
+                solves(scratch, [&](T* dx, T* dy, const T* X, const T* Y) {
+                    detail::scatter_rows(dx, X, N * N, B, robot);
+                    detail::scatter_rows(dy, Y, K * N, B, robot);
+                });
             });
         return result;
     }
