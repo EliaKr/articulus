@@ -80,7 +80,7 @@ x86-64, and other CPUs get a portable, non-vectorized fallback.
 | Requires per-robot kernel compilation | ❌ | ❌ | ❌ | ✅ (generates and `nvcc`-compiles a kernel per URDF) | ⚠️ (automatic: XLA traces and JIT-compiles each robot and batch shape on first call) |
 | CPU batch | ✅ (SIMD lanes)* | ❌ | ✅ (Torch) | ❌ (GPU only) | ✅ (JAX `vmap`) |
 | GPU batch | ✅ (CUDA; needs the CUDA toolkit, no per-robot compile step) | ❌ | ✅ (Torch; needs a CUDA-enabled PyTorch) | ✅ (CUDA; needs a per-robot generated/compiled kernel) | ✅ (JAX; needs a CUDA-enabled `jaxlib`) |
-| PyTorch autograd | ✅ (optional; custom ops with analytical VJPs, on CPU and CUDA tensors) | ❌ | ✅ (written in PyTorch) | ✅ (optional; custom ops that build the dense Jacobian in each backward; also JAX) | ❌ (JAX autodiff instead) |
+| Autograd integration | ✅ PyTorch (optional; custom ops with analytical VJPs, on CPU and CUDA tensors) | ❌ | ✅ PyTorch (written in PyTorch) | ✅ PyTorch and JAX (optional; custom ops that build the dense Jacobian in each backward) | ✅ JAX (written in JAX; autodiff through the computation) |
 | Floating base | ✅ | ✅ | ✅ | ✅ | ✅ |
 | RNEA · ABA · CRBA | ✅ | ✅ | ✅ | ✅ | ⚠️ RNEA and CRBA; forward dynamics by CRBA and a dense solve, no ABA |
 | Closed-form analytical derivatives | ✅ | ✅ | ❌ (autograd instead) | ✅ | ❌ (JAX autodiff instead) |
