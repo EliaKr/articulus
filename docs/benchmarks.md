@@ -37,6 +37,20 @@ intentionally excluded. With both backends enabled, the script also performs
 untimed checksum and maximum-difference checks, including the necessary
 linear/angular Jacobian row-order conversion.
 
+[`scripts/benchmarks/frax_benchmark.py`](../scripts/benchmarks/frax_benchmark.py) compares
+the JAX library [frax](https://github.com/StanfordASL/frax) with Articulus SIMD and CUDA for
+G1 and Go2, for RNEA, forward dynamics, CRBA, and the VJPs of RNEA and forward dynamics.
+Every frax row is one call of a `jax.jit(jax.vmap(...))` of a frax method, compiled during
+the warmup, with its inputs already on the device; the timed region ends when the result is
+ready. frax computes forward dynamics as CRBA plus a dense solve rather than ABA, and its
+VJPs by reverse-mode autodiff (`jax.vjp`), against Articulus's analytical `aba_vjp` and
+`rnea_vjp`; both sides return the primal with the cotangents, for an all-ones cotangent.
+frax has no public frame Jacobian for an arbitrary frame, so there is no Jacobian row, and,
+like Bard, it does not support the mimic joints of Panda and Talos. Every row is also checked
+against Articulus, untimed, after converting frax's breadth-first joint order and, with
+`--floating-base`, its MuJoCo-style base (position first, `[linear; angular]` velocity, and a
+classical rather than spatial base acceleration).
+
 A second, CUDA-only cross-library benchmark is provided by
 [`scripts/benchmarks/grid_benchmark.py`](../scripts/benchmarks/grid_benchmark.py), comparing
 [GRiD](https://github.com/A2R-Lab/GRiD) with Articulus CUDA for G1 and Go2, for RNEA, ABA, CRBA,
@@ -1613,23 +1627,27 @@ and they are kept apart from the main tables for four reasons:
 - **Timed from Python.** Every cell, Articulus included, crosses a Python binding, so an
   Articulus cell here is slower than the matching C++ cell above by the binding cost
   ("Python overhead" below).
-- **Batch-size sweeps.** Bard and GRiD are built for large batches, so the scripts sweep from
+- **Batch-size sweeps.** Bard, frax and GRiD are built for large batches, so the scripts sweep from
   1 to 4096 robots instead of the fixed 32 (SIMD) and 4096 (CUDA) of the main tables.
-- **Modes differ by library.** Bard and Articulus are timed compute-only (results stay in the
-  batch); GRiD's NumPy handle always returns host arrays, so GRiD is compared with Articulus's
+- **Modes differ by library.** Bard, frax and Articulus are timed compute-only (results stay
+  on the device); GRiD's NumPy handle always returns host arrays, so GRiD is compared with Articulus's
   end-to-end time (the compute-only Articulus time is given for context).
 - **Their own states.** Every robot at the neutral configuration with random `v`, `a`, `tau`,
-  on G1 and Go2 only (Bard does not support the mimic joints of Panda and Talos; GRiD's
+  on G1 and Go2 only (Bard and frax do not support the mimic joints of Panda and Talos; GRiD's
   shipped configurations are G1 and Go2). Every run also checks the two libraries' outputs
   against each other (all checks passed), but their checksums are not comparable with the
   main tables'.
 
-Each cell is a single run (`--warmup 50 --iterations 200` for Bard and GRiD, `20 + 100`
+Each cell is a single run (`--warmup 50 --iterations 200` for Bard, frax and GRiD, `20 + 100`
 for the backward comparison; GRiD's backward pass is timed at 1, 16, 64, 256, 1024 and
 4096 robots), in nanoseconds per robot, written `other / Articulus
 (other / Articulus)`: above 1x means Articulus is faster. Snapshot: 2026-10-30, the
 machine of the main report, Bard 0.4.3, GRiD (`grid-rbd`) 0.6.0, PyTorch 2.14.1, single
 Articulus SIMD thread (`--threads 1`) and single PyTorch CPU thread (`--torch-threads 1`).
+The frax tables are from 2026-11-07, the same machine, frax 0.2.0, JAX and `jaxlib` 0.12.0.1
+(`jax-cuda12-plugin`), with JAX's CPU backend on one thread (frax's recommended `XLA_FLAGS`).
+frax's own paper timed its CPU results with JAX 0.4.30, and its source notes that JAX versions
+before 0.4.32 were faster on the CPU, so its CPU cells may be pessimistic for frax.
 Regenerate them with `make_tables.py --compare DIR --doc docs/benchmarks.md
 --cross-library-tex docs/implementation/benchmark_cross_library.tex`, where `DIR` holds the
 scripts' `--csv` files; the second option also updates the summary in the implementation guide.
@@ -1709,6 +1727,90 @@ dynamics algorithms at 4096 robots (0.7-4.3x for the Jacobian). On the GPU, Arti
 | 2048 | 174 / 152 (1.1x) | 81.8 / 4.7 (17.4x) | 22644 / 687 (33.0x) | 1575 / 95.0 (16.6x) | 51930 / 2157 (24.1x) | 5288 / 239 (22.2x) | 34705 / 1763 (19.7x) | 3702 / 105 (35.3x) |
 | 4096 | 150 / 220 (0.7x) | 40.7 / 4.8 (8.5x) | 23044 / 787 (29.3x) | 817 / 60.8 (13.4x) | 55399 / 2270 (24.4x) | 2651 / 169 (15.7x) | 37884 / 2333 (16.2x) | 2023 / 75.2 (26.9x) |
 <!-- bench:end compare-bard-g1-double -->
+
+
+### frax
+
+frax's JAX implementation (`jax.jit` of `jax.vmap`) is compared with Articulus's SIMD batch
+on the CPU and with the CUDA batch on the GPU, for RNEA, forward dynamics (the ABA columns;
+frax solves CRBA's mass matrix instead), CRBA, and the VJPs of RNEA and forward dynamics,
+where frax differentiates its primal with `jax.vjp`.
+
+Articulus is faster in every CPU cell, 3.3-7.1x for the dynamics at one robot and 5.9-14x at
+4096 robots, and further ahead on the VJPs (12-50x at 4096 robots), where frax's `jax.vjp`
+replays its dense, mask-based primal backwards while Articulus runs one analytical reverse
+pass. On the GPU the two are close at small batches, and frax is ahead in 36 of the 180 CUDA
+cells: forward dynamics and its VJP from 1 to 256 robots (0.7-0.9x), and, on G1 in double
+precision, CRBA at one robot and the RNEA VJP at 1-32 robots (0.8-0.9x). frax computes forward dynamics as batched dense matrix products and a
+dense Cholesky solve, one XLA program over the whole batch, which spreads each robot's work
+over many GPU threads, while Articulus runs one robot per thread. From 1024 robots Articulus is
+ahead in every cell, by 1.4-13x at 4096 robots. Some frax CPU cells do not follow the batch
+size smoothly (Go2 float forward dynamics is 4458 ns at 256 robots and 18281 ns at 1024), which
+is XLA's CPU code for that shape; each cell is a single run.
+
+#### Go2 (float)
+
+<!-- bench:begin compare-frax-go2-float -->
+| Robots | RNEA frax / Articulus CPU | RNEA frax / Articulus CUDA | ABA frax / Articulus CPU | ABA frax / Articulus CUDA | CRBA frax / Articulus CPU | CRBA frax / Articulus CUDA | RNEA-VJP frax / Articulus CPU | RNEA-VJP frax / Articulus CUDA | ABA-VJP frax / Articulus CPU | ABA-VJP frax / Articulus CUDA |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 14204 / 2429 (5.8x) | 70434 / 35958 (2.0x) | 18828 / 4921 (3.8x) | 107084 / 78668 (1.4x) | 12824 / 1811 (7.1x) | 60449 / 31594 (1.9x) | 51567 / 5389 (9.6x) | 123754 / 74164 (1.7x) | 56132 / 8869 (6.3x) | 181361 / 148979 (1.2x) |
+| 16 | 3363 / 225 (15.0x) | 4325 / 2344 (1.8x) | 5649 / 497 (11.4x) | 6490 / 5790 (1.1x) | 4206 / 223 (18.9x) | 3969 / 2072 (1.9x) | 18963 / 512 (37.1x) | 8216 / 5010 (1.6x) | 23942 / 932 (25.7x) | 11866 / 10649 (1.1x) |
+| 32 | 3056 / 189 (16.2x) | 2251 / 1223 (1.8x) | 5231 / 476 (11.0x) | 3377 / 4177 (0.8x) | 4070 / 197 (20.7x) | 2034 / 1047 (1.9x) | 16655 / 435 (38.3x) | 4515 / 2715 (1.7x) | 21368 / 845 (25.3x) | 6463 / 6904 (0.9x) |
+| 64 | 2993 / 177 (16.9x) | 1203 / 619 (1.9x) | 5063 / 436 (11.6x) | 1775 / 2082 (0.9x) | 3731 / 179 (20.9x) | 1053 / 526 (2.0x) | 16794 / 402 (41.8x) | 2496 / 1395 (1.8x) | 21549 / 805 (26.8x) | 3310 / 3468 (1.0x) |
+| 128 | 2865 / 160 (17.9x) | 634 / 316 (2.0x) | 5151 / 432 (11.9x) | 910 / 1055 (0.9x) | 3641 / 236 (15.4x) | 535 / 268 (2.0x) | 27770 / 371 (74.9x) | 1465 / 723 (2.0x) | 24815 / 773 (32.1x) | 1841 / 1770 (1.0x) |
+| 256 | 2543 / 164 (15.5x) | 342 / 159 (2.2x) | 4458 / 425 (10.5x) | 488 / 530 (0.9x) | 2891 / 183 (15.8x) | 287 / 133 (2.2x) | 33491 / 376 (89.0x) | 780 / 363 (2.1x) | 47230 / 762 (62.0x) | 1042 / 888 (1.2x) |
+| 1024 | 1901 / 166 (11.4x) | 114 / 40.2 (2.8x) | 18281 / 429 (42.6x) | 170 / 148 (1.1x) | 1866 / 232 (8.0x) | 99.7 / 33.6 (3.0x) | 23620 / 379 (62.3x) | 261 / 95.8 (2.7x) | 47932 / 773 (62.0x) | 359 / 247 (1.5x) |
+| 2048 | 1695 / 158 (10.7x) | 76.5 / 27.3 (2.8x) | 10833 / 420 (25.8x) | 122 / 98.0 (1.2x) | 1962 / 233 (8.4x) | 67.5 / 17.3 (3.9x) | 20669 / 366 (56.4x) | 188 / 60.5 (3.1x) | 34118 / 751 (45.4x) | 279 / 153 (1.8x) |
+| 4096 | 1706 / 155 (11.0x) | 65.0 / 18.5 (3.5x) | 3583 / 429 (8.3x) | 108 / 77.2 (1.4x) | 2044 / 232 (8.8x) | 58.5 / 13.6 (4.3x) | 15000 / 364 (41.2x) | 155 / 41.4 (3.7x) | 18613 / 758 (24.6x) | 242 / 113 (2.1x) |
+<!-- bench:end compare-frax-go2-float -->
+
+#### Go2 (double)
+
+<!-- bench:begin compare-frax-go2-double -->
+| Robots | RNEA frax / Articulus CPU | RNEA frax / Articulus CUDA | ABA frax / Articulus CPU | ABA frax / Articulus CUDA | CRBA frax / Articulus CPU | CRBA frax / Articulus CUDA | RNEA-VJP frax / Articulus CPU | RNEA-VJP frax / Articulus CUDA | ABA-VJP frax / Articulus CPU | ABA-VJP frax / Articulus CUDA |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 13932 / 2157 (6.5x) | 89751 / 81330 (1.1x) | 16598 / 4550 (3.6x) | 223274 / 178558 (1.3x) | 12064 / 1845 (6.5x) | 80164 / 64606 (1.2x) | 34674 / 5472 (6.3x) | 182762 / 177786 (1.0x) | 49609 / 8533 (5.8x) | 353604 / 340437 (1.0x) |
+| 16 | 3715 / 360 (10.3x) | 5785 / 5370 (1.1x) | 6237 / 919 (6.8x) | 9525 / 12673 (0.8x) | 5105 / 335 (15.3x) | 5203 / 4243 (1.2x) | 12356 / 867 (14.3x) | 12259 / 11767 (1.0x) | 17224 / 1648 (10.5x) | 19073 / 23446 (0.8x) |
+| 32 | 3866 / 346 (11.2x) | 3265 / 2846 (1.1x) | 6245 / 882 (7.1x) | 5101 / 7586 (0.7x) | 5360 / 341 (15.7x) | 2788 / 2265 (1.2x) | 12324 / 801 (15.4x) | 6577 / 6348 (1.0x) | 16874 / 1588 (10.6x) | 9882 / 13275 (0.7x) |
+| 64 | 3416 / 312 (10.9x) | 1763 / 1422 (1.2x) | 6117 / 877 (7.0x) | 2674 / 3805 (0.7x) | 4712 / 439 (10.7x) | 1616 / 1141 (1.4x) | 11789 / 758 (15.6x) | 3826 / 3193 (1.2x) | 15999 / 1532 (10.4x) | 5570 / 6673 (0.8x) |
+| 128 | 3419 / 308 (11.1x) | 1131 / 718 (1.6x) | 6046 / 854 (7.1x) | 1621 / 1917 (0.8x) | 4280 / 354 (12.1x) | 1030 / 578 (1.8x) | 11633 / 727 (16.0x) | 2403 / 1617 (1.5x) | 15020 / 1516 (9.9x) | 3514 / 3375 (1.0x) |
+| 256 | 3122 / 296 (10.6x) | 699 / 360 (1.9x) | 5500 / 853 (6.4x) | 999 / 963 (1.0x) | 3760 / 416 (9.0x) | 659 / 291 (2.3x) | 10624 / 748 (14.2x) | 1798 / 810 (2.2x) | 13916 / 1505 (9.2x) | 2498 / 1698 (1.5x) |
+| 1024 | 2567 / 303 (8.5x) | 439 / 98.4 (4.5x) | 4642 / 847 (5.5x) | 542 / 269 (2.0x) | 2548 / 339 (7.5x) | 386 / 72.6 (5.3x) | 10093 / 719 (14.0x) | 1090 / 233 (4.7x) | 13324 / 1486 (9.0x) | 1429 / 472 (3.0x) |
+| 2048 | 2582 / 302 (8.6x) | 404 / 56.4 (7.2x) | 6213 / 872 (7.1x) | 501 / 154 (3.2x) | 2879 / 466 (6.2x) | 357 / 44.7 (8.0x) | 12008 / 727 (16.5x) | 920 / 125 (7.4x) | 16073 / 1507 (10.7x) | 1283 / 263 (4.9x) |
+| 4096 | 3226 / 301 (10.7x) | 352 / 39.2 (9.0x) | 8446 / 839 (10.1x) | 483 / 112 (4.3x) | 3917 / 503 (7.8x) | 348 / 33.8 (10.3x) | 14646 / 725 (20.2x) | 913 / 85.9 (10.6x) | 18658 / 1498 (12.5x) | 1258 / 185 (6.8x) |
+<!-- bench:end compare-frax-go2-double -->
+
+#### G1 (float)
+
+<!-- bench:begin compare-frax-g1-float -->
+| Robots | RNEA frax / Articulus CPU | RNEA frax / Articulus CUDA | ABA frax / Articulus CPU | ABA frax / Articulus CUDA | CRBA frax / Articulus CPU | CRBA frax / Articulus CUDA | RNEA-VJP frax / Articulus CPU | RNEA-VJP frax / Articulus CUDA | ABA-VJP frax / Articulus CPU | ABA-VJP frax / Articulus CUDA |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 16326 / 3589 (4.5x) | 107306 / 71786 (1.5x) | 25776 / 7893 (3.3x) | 143216 / 164870 (0.9x) | 14375 / 3094 (4.6x) | 104701 / 80826 (1.3x) | 73682 / 8237 (8.9x) | 204655 / 131211 (1.6x) | 96106 / 14639 (6.6x) | 268562 / 284621 (0.9x) |
+| 16 | 5517 / 384 (14.4x) | 6612 / 4161 (1.6x) | 11372 / 901 (12.6x) | 9769 / 11205 (0.9x) | 8191 / 476 (17.2x) | 6290 / 4560 (1.4x) | 42800 / 874 (49.0x) | 13842 / 9259 (1.5x) | 53636 / 1670 (32.1x) | 18581 / 20560 (0.9x) |
+| 32 | 5626 / 332 (17.0x) | 3582 / 2279 (1.6x) | 11546 / 843 (13.7x) | 5224 / 7773 (0.7x) | 8032 / 580 (13.9x) | 3304 / 2372 (1.4x) | 40149 / 772 (52.0x) | 7339 / 5470 (1.3x) | 113972 / 1542 (73.9x) | 9802 / 13160 (0.7x) |
+| 64 | 5073 / 328 (15.5x) | 1892 / 1150 (1.6x) | 10867 / 829 (13.1x) | 2658 / 3891 (0.7x) | 7151 / 466 (15.3x) | 1681 / 1209 (1.4x) | 38926 / 751 (51.8x) | 3953 / 2769 (1.4x) | 145988 / 1508 (96.8x) | 5263 / 6658 (0.8x) |
+| 128 | 4604 / 307 (15.0x) | 997 / 587 (1.7x) | 8978 / 805 (11.1x) | 1385 / 1974 (0.7x) | 5253 / 525 (10.0x) | 877 / 611 (1.4x) | 79781 / 710 (112.3x) | 2222 / 1423 (1.6x) | 112488 / 1445 (77.9x) | 2877 / 3393 (0.8x) |
+| 256 | 4515 / 323 (14.0x) | 547 / 298 (1.8x) | 8533 / 830 (10.3x) | 764 / 989 (0.8x) | 4644 / 564 (8.2x) | 468 / 308 (1.5x) | 57210 / 735 (77.9x) | 1217 / 712 (1.7x) | 105739 / 1496 (70.7x) | 1625 / 1698 (1.0x) |
+| 1024 | 3214 / 305 (10.6x) | 190 / 83.6 (2.3x) | 20854 / 807 (25.8x) | 316 / 289 (1.1x) | 3666 / 678 (5.4x) | 176 / 80.2 (2.2x) | 40390 / 708 (57.1x) | 461 / 228 (2.0x) | 59653 / 1459 (40.9x) | 679 / 506 (1.3x) |
+| 2048 | 3191 / 313 (10.2x) | 146 / 52.3 (2.8x) | 7610 / 806 (9.4x) | 262 / 181 (1.4x) | 4048 / 676 (6.0x) | 140 / 51.2 (2.7x) | 35735 / 708 (50.5x) | 349 / 126 (2.8x) | 44430 / 1487 (29.9x) | 547 / 300 (1.8x) |
+| 4096 | 3626 / 300 (12.1x) | 137 / 33.6 (4.1x) | 10992 / 800 (13.7x) | 242 / 139 (1.7x) | 4560 / 773 (5.9x) | 140 / 32.8 (4.3x) | 34898 / 699 (49.9x) | 329 / 83.7 (3.9x) | 47301 / 1443 (32.8x) | 535 / 217 (2.5x) |
+<!-- bench:end compare-frax-g1-float -->
+
+#### G1 (double)
+
+<!-- bench:begin compare-frax-g1-double -->
+| Robots | RNEA frax / Articulus CPU | RNEA frax / Articulus CUDA | ABA frax / Articulus CPU | ABA frax / Articulus CUDA | CRBA frax / Articulus CPU | CRBA frax / Articulus CUDA | RNEA-VJP frax / Articulus CPU | RNEA-VJP frax / Articulus CUDA | ABA-VJP frax / Articulus CPU | ABA-VJP frax / Articulus CUDA |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 17022 / 3486 (4.9x) | 145361 / 147364 (1.0x) | 26591 / 7796 (3.4x) | 293529 / 379401 (0.8x) | 15803 / 3032 (5.2x) | 132394 / 163935 (0.8x) | 63536 / 8034 (7.9x) | 303286 / 327076 (0.9x) | 78098 / 14451 (5.4x) | 486659 / 660705 (0.7x) |
+| 16 | 7365 / 647 (11.4x) | 9651 / 9870 (1.0x) | 13519 / 1680 (8.0x) | 19076 / 24051 (0.8x) | 10772 / 1160 (9.3x) | 9006 / 9465 (1.0x) | 28712 / 1540 (18.6x) | 20123 / 22344 (0.9x) | 38423 / 3085 (12.5x) | 36174 / 44204 (0.8x) |
+| 32 | 6696 / 646 (10.4x) | 5172 / 5253 (1.0x) | 13142 / 1663 (7.9x) | 9869 / 14170 (0.7x) | 10126 / 958 (10.6x) | 5027 / 5202 (1.0x) | 25275 / 1470 (17.2x) | 11302 / 11956 (0.9x) | 36041 / 3011 (12.0x) | 19873 / 25108 (0.8x) |
+| 64 | 6716 / 599 (11.2x) | 3030 / 2628 (1.2x) | 12452 / 1609 (7.7x) | 5462 / 7096 (0.8x) | 8071 / 1065 (7.6x) | 2809 / 2613 (1.1x) | 25486 / 1423 (17.9x) | 6541 / 5991 (1.1x) | 34096 / 2947 (11.6x) | 11257 / 12549 (0.9x) |
+| 128 | 6119 / 602 (10.2x) | 1805 / 1326 (1.4x) | 11021 / 1599 (6.9x) | 3174 / 3579 (0.9x) | 6688 / 1175 (5.7x) | 1722 / 1318 (1.3x) | 23696 / 1404 (16.9x) | 4463 / 3020 (1.5x) | 31942 / 2922 (10.9x) | 7203 / 6331 (1.1x) |
+| 256 | 5039 / 626 (8.0x) | 1280 / 666 (1.9x) | 9585 / 1638 (5.9x) | 2081 / 1808 (1.2x) | 5103 / 1335 (3.8x) | 1129 / 657 (1.7x) | 21695 / 1490 (14.6x) | 3318 / 1511 (2.2x) | 30406 / 3027 (10.0x) | 4872 / 3291 (1.5x) |
+| 1024 | 4685 / 608 (7.7x) | 863 / 201 (4.3x) | 9934 / 1612 (6.2x) | 1526 / 503 (3.0x) | 5453 / 935 (5.8x) | 824 / 194 (4.3x) | 26213 / 1415 (18.5x) | 2088 / 458 (4.6x) | 40592 / 2925 (13.9x) | 3454 / 922 (3.7x) |
+| 2048 | 5805 / 596 (9.7x) | 768 / 107 (7.2x) | 16414 / 1601 (10.3x) | 1371 / 282 (4.9x) | 7101 / 1883 (3.8x) | 786 / 104 (7.5x) | 32478 / 1402 (23.2x) | 2050 / 247 (8.3x) | 45424 / 2924 (15.5x) | 3385 / 502 (6.7x) |
+| 4096 | 8554 / 602 (14.2x) | 748 / 68.8 (10.9x) | 18792 / 1596 (11.8x) | 1360 / 202 (6.7x) | 12173 / 1340 (9.1x) | 768 / 75.0 (10.2x) | 36804 / 1404 (26.2x) | 2043 / 156 (13.1x) | 51391 / 2909 (17.7x) | 3357 / 338 (9.9x) |
+<!-- bench:end compare-frax-g1-double -->
 
 
 ### GRiD
@@ -2002,9 +2104,33 @@ untimed checksum/max-difference check against Bard; the Jacobian's
 spatial-row ordering is normalized before comparison. As noted above, the
 comparison is restricted to G1 and Go2, whose URDFs have no mimic joints.
 
-The Bard and GRiD scripts share `scripts/benchmarks/common.py` and accept
+The Bard, frax and GRiD scripts share `scripts/benchmarks/common.py` and accept
 `--csv PATH` to also write their rows in the C++ executables' CSV schema (with
 an empty checksum column: their random states differ from the C++ ones).
+
+### frax comparison script
+
+For an optional comparison with the JAX library [frax](https://github.com/StanfordASL/frax),
+install frax and a JAX with the backends you want (`jax[cuda12]` for the GPU rows) in a
+separate Python environment and run `scripts/benchmarks/frax_benchmark.py`:
+
+```sh
+PYTHONPATH=build-prebuilt-pinocchio/python \
+  python3 scripts/benchmarks/frax_benchmark.py \
+  --precision both --device both --backend all
+```
+
+The script reports batch and per-robot times for RNEA, forward dynamics (`ABA`), CRBA and
+the two VJPs (`RNEA-VJP`, `ABA-VJP`). Before importing JAX it applies frax's recommended
+single-threaded CPU settings (`XLA_FLAGS`, `OPENBLAS_NUM_THREADS`) and turns off JAX's GPU
+memory preallocation, which would otherwise starve the Articulus CUDA rows of the same
+process; values already set in the environment are kept. Double precision turns on
+`jax_enable_x64` and single precision turns it off, so that frax's internal constants
+follow the run's precision. `--floating-base` builds both models with a floating base
+(frax's quaternion base), and `--threads` controls the Articulus SIMD workers. With
+`--backend all`, every row is also checked against frax, untimed, in Articulus's
+coordinates, with a tolerance scaled by the output's largest entry: G1's accelerations reach
+`1e4`, and its mass matrix is poorly conditioned.
 
 ### Python overhead
 

@@ -73,26 +73,26 @@ x86-64, and other CPUs get a portable, non-vectorized fallback.
 
 ## Feature comparison
 
-| | Articulus | [Pinocchio](https://github.com/stack-of-tasks/pinocchio) | [Bard](https://github.com/YueWang996/bard-pytorch-dynamics) | [GRiD](https://github.com/A2R-Lab/GRiD) |
-|---|:---:|:---:|:---:|:---:|
-| Header-only C++ core | ✅ | ✅ (optionally precompiled) | ❌ (Python/PyTorch) | ❌ |
-| Zero mandatory third-party dependencies | ✅ | ❌ (Eigen, Boost) | ❌ (PyTorch) | ❌ (CUDA toolkit, codegen tool) |
-| Requires per-robot kernel compilation | ❌ | ❌ | ❌ | ✅ (generates and `nvcc`-compiles a kernel per URDF) |
-| CPU batch | ✅ (SIMD lanes)* | ❌ | ✅ (Torch) | ❌ (GPU only) |
-| GPU batch | ✅ (CUDA; needs the CUDA toolkit, no per-robot compile step) | ❌ | ✅ (Torch; needs a CUDA-enabled PyTorch) | ✅ (CUDA; needs a per-robot generated/compiled kernel) |
-| PyTorch autograd | ✅ (optional; custom ops with analytical VJPs, on CPU and CUDA tensors) | ❌ | ✅ (written in PyTorch) | ✅ (optional; custom ops that build the dense Jacobian in each backward; also JAX) |
-| Floating base | ✅ | ✅ | ✅ | ✅ |
-| RNEA · ABA · CRBA | ✅ | ✅ | ✅ | ✅ |
-| Closed-form analytical derivatives | ✅ | ✅ | ❌ (autograd instead) | ✅ |
-| Mimic joints, every algorithm incl. ABA | ✅ | ⚠️ not for ABA | ❌ | ✅ |
-| URDF loading | ✅ (optional) | ✅ (optional) | ✅ | ✅ (drives the per-robot codegen) |
+| | Articulus | [Pinocchio](https://github.com/stack-of-tasks/pinocchio) | [Bard](https://github.com/YueWang996/bard-pytorch-dynamics) | [GRiD](https://github.com/A2R-Lab/GRiD) | [frax](https://github.com/StanfordASL/frax) |
+|---|:---:|:---:|:---:|:---:|:---:|
+| Header-only C++ core | ✅ | ✅ (optionally precompiled) | ❌ (Python/PyTorch) | ❌ | ❌ (Python/JAX) |
+| Zero mandatory third-party dependencies | ✅ | ❌ (Eigen, Boost) | ❌ (PyTorch) | ❌ (CUDA toolkit, codegen tool) | ❌ (JAX, NumPy) |
+| Requires per-robot kernel compilation | ❌ | ❌ | ❌ | ✅ (generates and `nvcc`-compiles a kernel per URDF) | ⚠️ (automatic: XLA traces and JIT-compiles each robot and batch shape on first call) |
+| CPU batch | ✅ (SIMD lanes)* | ❌ | ✅ (Torch) | ❌ (GPU only) | ✅ (JAX `vmap`) |
+| GPU batch | ✅ (CUDA; needs the CUDA toolkit, no per-robot compile step) | ❌ | ✅ (Torch; needs a CUDA-enabled PyTorch) | ✅ (CUDA; needs a per-robot generated/compiled kernel) | ✅ (JAX; needs a CUDA-enabled `jaxlib`) |
+| PyTorch autograd | ✅ (optional; custom ops with analytical VJPs, on CPU and CUDA tensors) | ❌ | ✅ (written in PyTorch) | ✅ (optional; custom ops that build the dense Jacobian in each backward; also JAX) | ❌ (JAX autodiff instead) |
+| Floating base | ✅ | ✅ | ✅ | ✅ | ✅ |
+| RNEA · ABA · CRBA | ✅ | ✅ | ✅ | ✅ | ⚠️ RNEA and CRBA; forward dynamics by CRBA and a dense solve, no ABA |
+| Closed-form analytical derivatives | ✅ | ✅ | ❌ (autograd instead) | ✅ | ❌ (JAX autodiff instead) |
+| Mimic joints, every algorithm incl. ABA | ✅ | ⚠️ not for ABA | ❌ | ✅ | ❌ |
+| URDF loading | ✅ (optional) | ✅ (optional) | ✅ | ✅ (drives the per-robot codegen) | ✅ |
 
 \* The CPU SIMD backend uses SLEEF for vectorized transcendentals, but SLEEF is fetched, built,
 and statically embedded during the Articulus build itself: there is nothing to install separately
 and no shared SLEEF runtime library to ship.
 
-Pinocchio, Bard, and GRiD are the three libraries Articulus is continuously tested and benchmarked
-against (see [Benchmarks](#benchmarks)). Articulus' CUDA backend is a single generic kernel that reads any
+Pinocchio, Bard, frax, and GRiD are the four libraries Articulus is continuously tested and
+benchmarked against (see [Benchmarks](#benchmarks)). Articulus' CUDA backend is a single generic kernel that reads any
 model's data at runtime, so it carries no per-robot compilation step either — unlike GRiD, whose
 GPU speed comes from generating and compiling a bespoke kernel per URDF. Articulus does not (yet)
 have a code-generation path of its own on either backend.
@@ -187,13 +187,18 @@ RNEA and ABA are already ahead before SIMD or CUDA get involved, and both backen
 order of magnitude on top of all three.
 
 Optional cross-library comparisons are also in `scripts/benchmarks/`: against
-[Bard](https://github.com/YueWang996/bard-pytorch-dynamics) in `bard_benchmark.py`, and against
+[Bard](https://github.com/YueWang996/bard-pytorch-dynamics) in `bard_benchmark.py`, against
+[frax](https://github.com/StanfordASL/frax) (RNEA, forward dynamics, CRBA and their VJPs, JAX
+autodiff against the analytical VJPs) in `frax_benchmark.py`, and against
 [GRiD](https://github.com/A2R-Lab/GRiD) (RNEA/ABA/CRBA/Minv, fed Articulus's own Go2/G1 URDFs so
 both libraries load byte-identical models) in `grid_benchmark.py`; see
 [docs/benchmarks.md](docs/benchmarks.md#running-the-benchmark-executables-directly) for the exact
 invocations and [Cross-library comparisons](docs/benchmarks.md#cross-library-comparisons) for the
 results: Articulus is ahead of Bard in all but one cell at every batch size (the G1 double-precision
-Jacobian on the CPU at 4096 robots) and, from about 1024 robots, of GRiD on RNEA, ABA and Minv, with
+Jacobian on the CPU at 4096 robots); ahead of frax in every CPU cell (3.3–14x on the dynamics,
+up to 50x on the VJPs at 4096 robots) and on the GPU from 1024 robots, while frax's
+batched dense forward dynamics is level or ahead on small GPU batches; and, from about 1024
+robots, of GRiD on RNEA, ABA and Minv, with
 CRBA level; GRiD's per-robot-parallel kernels are faster on small GPU batches.
 
 ## Build and test

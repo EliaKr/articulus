@@ -77,7 +77,8 @@ options, timing, output checks and `RESULT` / CSV rows):
 
 - `python_overhead.py` times the Python bindings and the PyTorch layer against the C++ rows of
   the same call.
-- `bard_benchmark.py`, `grid_benchmark.py` and `grid_backward_benchmark.py` compare Articulus
-  with [Bard](https://github.com/YueWang996/bard-pytorch-dynamics) and
-  [GRiD](https://github.com/A2R-Lab/GRiD), which are installed separately.
+- `bard_benchmark.py`, `frax_benchmark.py`, `grid_benchmark.py` and `grid_backward_benchmark.py`
+  compare Articulus with [Bard](https://github.com/YueWang996/bard-pytorch-dynamics),
+  [frax](https://github.com/StanfordASL/frax) and [GRiD](https://github.com/A2R-Lab/GRiD),
+  which are installed separately.
 - `batch_sweep.py` measures SIMD time per robot across batch sizes.

@@ -99,23 +99,26 @@ in \code{docs/benchmarks.md}.
 
 \input{implementation/benchmark_teaser.tex}
 
-\subsection{Comparison with Bard and GRiD}
+\subsection{Comparison with Bard, frax and GRiD}
 \label{sec:impl-cross-library}
 
-Bard~\cite{bard} and GRiD~\cite{plancher2022} target batches rather than a single robot, so
+Bard~\cite{bard}, frax~\cite{frax} and GRiD~\cite{plancher2022} target batches rather than a
+single robot, so
 they are compared across batch sizes by the Python scripts in \code{scripts/benchmarks/}. These
 numbers do not compare directly with the tables above, for four reasons. Every cell, Articulus
 included, is timed from Python and crosses a binding. Each cell is a single run, not a median of
 repetitions. The states are the scripts' own: every robot at the neutral configuration with
 random velocity, acceleration and torque, on G1 and Go2 only. And the modes differ by library:
-Bard and Articulus are timed compute-only, with the results left in the batch, while GRiD's
+Bard, frax and Articulus are timed compute-only, with the results left on the device, while GRiD's
 NumPy handle always returns host arrays, so it is compared with the end-to-end Articulus time.
 Each run also checks the two libraries' outputs against each other.
 
 The tables give the ratio of the other library's time to Articulus's, as a range over G1 and Go2
 in both precisions; above $1$ means Articulus is faster. Column headings give the backend, where
 it varies, and the number of robots. Against Bard, the CPU columns use the Articulus SIMD batch on
-one thread and PyTorch on one thread, and the CUDA columns use the Articulus CUDA batch. The GRiD
+one thread and PyTorch on one thread, and the CUDA columns use the Articulus CUDA batch; the frax
+tables do the same, with JAX's CPU backend on one thread, and compare frax's \code{jax.vjp} with
+the analytical Articulus VJPs. The GRiD
 tables use CUDA on both sides, and the last one times GRiD-torch's autograd backward pass against
 the matrix-free Articulus VJP. The full tables and the library versions are in
 \code{docs/benchmarks.md}, from which this summary is generated.
@@ -127,6 +130,12 @@ per call, which a large batch amortizes, so the gap to it narrows as the batch g
 generates and compiles one kernel per robot model, and those kernels parallelize inside each robot,
 so GRiD uses the GPU well on small batches; Articulus runs one robot per thread with a single
 generic kernel, and so needs a large batch to fill the GPU.
+frax compiles one XLA program per robot model and batch shape, built from dense, mask-based
+matrix products, and solves forward dynamics through the mass matrix: on the CPU this costs it
+a factor of $3$ to $14$ against the Articulus SIMD batch, and more on the VJPs, which reverse-mode
+autodiff takes back through that dense primal; on the GPU its batched matrix products spread
+each robot over many threads, which puts it level with or ahead of Articulus on forward dynamics
+at small batches, until a large batch fills the GPU for both.
 
 \subsection{Benchmark controls}
 
