@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -667,8 +668,12 @@ namespace articulus::cuda
             cudaFree(vjp_force_cotangent_);
             cudaFree(vjp_tau_bar_);
             cudaFree(vjp_a_bar_);
-            cudaFree(frame_list_device_);
-            cudaFree(body_support_device_);
+            for (const auto& entry : frame_lists_) {
+                cudaFree(entry.second.device);
+            }
+            for (const auto& entry : body_supports_) {
+                cudaFree(entry.second.device);
+            }
             cudaFree(rnea_vjp_q_bar_);
             cudaFree(rnea_vjp_v_bar_);
             cudaFree(rnea_vjp_a_bar_);
@@ -1505,11 +1510,14 @@ namespace articulus::cuda
         /** @brief Its velocity after `cuda::center_of_mass` at level 1 or above. */
         const T* center_of_mass_velocity_device() const { return com_velocity_; }
 
-        // The frames of frame_kinematics on the device. The last list is kept, since a training
-        // loop asks for the same frames every step.
+        // The frames of frame_kinematics on the device. Every list asked for is kept for the
+        // batch's lifetime: a loop alternates between a few lists (IK: all its frames for the
+        // placements, then one per Jacobian), and a list built once needs no synchronization,
+        // allocation or copy later, which also keeps the calls capturable in a CUDA graph.
         const int* frame_list_device(const std::vector<int>& frames)
         {
-            if (frames != frame_list_) {
+            auto found = frame_lists_.find(frames);
+            if (found == frame_lists_.end()) {
                 for (const int frame : frames) {
                     if (frame < 0 || frame >= model_.nframes) {
                         throw std::out_of_range("CUDA frame index is out of range");
@@ -1520,42 +1528,41 @@ namespace articulus::cuda
                 list.resize(frames.size() + static_cast<std::size_t>(model_.njoints));
                 const Model<T>& host = model_owner_->host_model();
                 const ModelView<T> view = host.view();
-                frame_support_count_ = articulus::detail::algorithm_core::frame_support(
+                const int count = articulus::detail::algorithm_core::frame_support(
                     frames.data(), static_cast<int>(frames.size()), model_.njoints,
                     [&](int body) { return view.parent[body]; },
                     [&](int frame) { return view.frames[frame].parent_body; },
                     list.data() + frames.size());
-                detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
-                cudaFree(frame_list_device_);
-                frame_list_device_ = detail::allocate<int>(list.size());
-                detail::copy_to_device(frame_list_device_, list.data(), list.size());
-                frame_list_ = frames;
+                int* device = detail::allocate<int>(list.size());
+                detail::copy_to_device(device, list.data(), list.size());
+                found = frame_lists_.emplace(frames, SupportList { device, count }).first;
             }
-            return frame_list_device_;
+            frame_support_count_ = found->second.count;
+            return found->second.device;
         }
 
         int frame_support_count() const { return frame_support_count_; }
 
-        // A body and its ancestors on the device, the last list kept as frame_list_device does.
+        // A body and its ancestors on the device, every one kept as frame_list_device does.
         const int* body_support_device(int body)
         {
-            if (body != body_support_body_) {
+            auto found = body_supports_.find(body);
+            if (found == body_supports_.end()) {
                 if (body < 0 || body >= model_.njoints) {
                     throw std::out_of_range("CUDA body index is out of range");
                 }
                 std::vector<int> list(static_cast<std::size_t>(model_.njoints));
                 const Model<T>& host = model_owner_->host_model();
                 const ModelView<T> view = host.view();
-                body_support_count_ = articulus::detail::algorithm_core::frame_support(
+                const int count = articulus::detail::algorithm_core::frame_support(
                     &body, 1, model_.njoints, [&](int index) { return view.parent[index]; },
                     [](int index) { return index; }, list.data());
-                detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
-                cudaFree(body_support_device_);
-                body_support_device_ = detail::allocate<int>(list.size());
-                detail::copy_to_device(body_support_device_, list.data(), list.size());
-                body_support_body_ = body;
+                int* device = detail::allocate<int>(list.size());
+                detail::copy_to_device(device, list.data(), list.size());
+                found = body_supports_.emplace(body, SupportList { device, count }).first;
             }
-            return body_support_device_;
+            body_support_count_ = found->second.count;
+            return found->second.device;
         }
 
         int body_support_count() const { return body_support_count_; }
@@ -2167,11 +2174,14 @@ namespace articulus::cuda
         CompactInertia<T>* robot_inertia_ { };
         T* robot_joint_inertia_tolerance_ { };
         Vec3<T>* robot_gravity_ { };
-        std::vector<int> frame_list_;
-        int* frame_list_device_ { };
+        struct SupportList
+        {
+            int* device;
+            int count;
+        };
+        std::map<std::vector<int>, SupportList> frame_lists_;
         int frame_support_count_ { };
-        int* body_support_device_ { };
-        int body_support_body_ { -1 };
+        std::map<int, SupportList> body_supports_;
         int body_support_count_ { };
         T* robot_armature_ { };
         T* robot_damping_ { };

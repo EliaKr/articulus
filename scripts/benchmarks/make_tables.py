@@ -507,15 +507,17 @@ def variability(cells, reps):
 def parse_compare(directory):
     """{(family, model, precision, backend, algorithm, mode, robots): ns per robot} from the CSV
     files of the Python scripts (bard_benchmark.py, frax_benchmark.py, grid_benchmark.py,
-    grid_backward_benchmark.py, python_overhead.py --csv). One run each, so these cells are single measurements, except that
-    python_overhead.py keeps the fastest of its rounds."""
+    grid_backward_benchmark.py, python_overhead.py, problem_benchmark.py --csv). One run each, so these cells are single
+    measurements, except that python_overhead.py keeps the fastest of its rounds. A later row of
+    the same cell replaces an earlier one; a mode "oom" row (problem_benchmark.py) has no time and
+    marks the batch at which a library ran out of device memory."""
     data = {}
     for path in sorted(glob.glob(os.path.join(directory, "*.csv"))):
         with open(path, newline="") as handle:
             for row in csv.DictReader(handle):
                 key = (row["family"], row["model"], row["precision"], row["backend"],
                        row["algorithm"], row["mode"], int(row["robots"]))
-                data[key] = float(row["ns_per_robot"])
+                data[key] = None if row["mode"] == "oom" else float(row["ns_per_robot"])
     return data
 
 
@@ -585,6 +587,8 @@ def compare_tables(data):
             continue
         blocks[f"compare-{family.replace('_', '-')}-{model}-{precision}"] = block(header, rows)
 
+    blocks.update(problem_tables(data))
+
     overhead = sorted(k for k in data if k[0] == "python_overhead" and not k[3].startswith("C++/"))
     if overhead:
         lines = ["| Model | Precision | Algorithm | Python call | Robots | Python ns/robot "
@@ -595,6 +599,73 @@ def compare_tables(data):
             lines.append(f"| {model} | {precision} | {algorithm} | `{backend}` | {robots} "
                          f"| {ns(python)} | {ns(cpp)} | {'-' if cpp is None else ns(python - cpp)} |")
         blocks["compare-python-overhead"] = lines
+    return blocks
+
+
+# The whole-problem columns: (header, backend, modes tried in order). Articulus's CUDA rows of the
+# rollout problems are CUDA graphs (mode cuda-graph), with the eager rows beside them; its trajopt
+# rows are one native batched call per iteration, which a graph would not change.
+PROBLEM_COLUMNS = [("Articulus CPU", "Articulus-CPU", ("end-to-end",)),
+                   ("frax CPU", "frax-CPU", ("end-to-end",)),
+                   ("Bard CPU", "Bard-CPU", ("end-to-end",)),
+                   ("Articulus CUDA", "Articulus-CUDA", ("cuda-graph", "end-to-end")),
+                   ("Articulus CUDA eager", "Articulus-CUDA", ("eager",)),
+                   ("GRiD", "GRiD-CUDA", ("end-to-end",)),
+                   ("frax CUDA", "frax-CUDA", ("end-to-end",)),
+                   ("Bard CUDA", "Bard-CUDA", ("end-to-end",))]
+
+
+def ms(value):
+    return f"{value:.3g}" if value < 1000 else f"{value:.0f}"
+
+
+def problem_tables(data):
+    """problems-<problem>-<model>-<precision>: milliseconds per whole batch, the fastest of each
+    row in bold, OOM from the batch at which a library ran out of device memory; a library with
+    no row for a problem has no column."""
+    blocks = {}
+    groups = sorted({(k[4], k[1], k[2]) for k in data if k[0] == "problems"})
+    for problem, model, precision in groups:
+        def get(backend, mode, robots):
+            value = data.get(("problems", model, precision, backend, problem, mode, robots))
+            return None if value is None else value * robots / 1e6
+
+        def out_of_memory(backend, robots):
+            return any(k[:6] == ("problems", model, precision, backend, problem, "oom")
+                       and k[6] <= robots for k in data)
+
+        robots = sorted({k[6] for k in data
+                         if k[0] == "problems" and (k[4], k[1], k[2]) == (problem, model, precision)})
+        graphed = any(get("Articulus-CUDA", "cuda-graph", n) is not None for n in robots)
+        columns = []
+        for header, backend, modes in PROBLEM_COLUMNS:
+            if modes == ("eager",):
+                if not graphed:
+                    continue
+                modes = ("end-to-end",)
+            values = []
+            for n in robots:
+                value = next((v for v in (get(backend, mode, n) for mode in modes)
+                              if v is not None), None)
+                values.append("OOM" if value is None and out_of_memory(backend, n) else value)
+            if any(v is not None for v in values):
+                columns.append((header, values))
+        rows = []
+        for i, n in enumerate(robots):
+            times = [values[i] for _, values in columns if isinstance(values[i], float)]
+            best = min(times) if times else None
+            cells = []
+            for _, values in columns:
+                value = values[i]
+                if isinstance(value, float):
+                    cells.append(f"**{ms(value)}**" if value == best else ms(value))
+                else:
+                    cells.append("-" if value is None else value)
+            rows.append([str(n)] + cells)
+        header = [name for name, _ in columns]
+        blocks[f"problems-{problem.replace('_', '-')}-{model}-{precision}"] = (
+            ["| Robots | " + " | ".join(header) + " |", "|---:|" + "---:|" * len(header)]
+            + ["| " + " | ".join(row) + " |" for row in rows])
     return blocks
 
 

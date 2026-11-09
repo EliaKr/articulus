@@ -43,7 +43,7 @@ public core API is header-only, with no mandatory dependencies.
   every derivative from the spatial-algebra conventions up, and the
   [Implementation Guide](docs/articulus_implementation.pdf) (66 pages) maps that mathematics onto
   the shared core and the three backends, with the verification strategy and the performance
-  work. Usage guides, eighteen examples and Doxygen API comments cover the rest (see
+  work. Usage guides, nineteen examples and Doxygen API comments cover the rest (see
   [Documentation](#documentation)).
 - **Checked against Pinocchio continuously**, through an extensive comparison test suite rather
   than a one-off script.
@@ -163,7 +163,7 @@ through time on robots that each have their own masses, gravity, armature, dampi
 The same algorithms run batched on CPU SIMD lanes or on the GPU through the matching
 `articulus::simd`/CUDA entry points (C++) or `articulus.cuda` (Python) and a shared
 `BatchState` layout; see [docs/usage.md](docs/usage.md) and [docs/python.md](docs/python.md).
-Eighteen guided examples cover the basics through SIMD/CUDA batches, a multi-robot viewer, the
+Nineteen guided examples cover the basics through SIMD/CUDA batches, a multi-robot viewer, the
 analytical-derivative APIs and PyTorch training loops (see [docs/examples.md](docs/examples.md)).
 
 ## Benchmarks
@@ -201,6 +201,18 @@ batched dense forward dynamics is level or ahead on small GPU batches; and, from
 robots, of GRiD on RNEA, ABA and Minv, with
 CRBA level; GRiD's per-robot-parallel kernels are faster on small GPU batches.
 
+`problem_benchmark.py` times [whole problems](docs/benchmarks.md#whole-problems) instead of
+single calls, the same math in Articulus, GRiD, frax and Bard, from 1 to 4096 robots: a PD-controlled
+rollout (with and without per-robot inertias), a trajectory-optimization iteration on forward and
+on inverse dynamics, backpropagation through time and differentiable IK. On the CPU, Articulus's
+SIMD batch is the fastest of any library for rollouts and trajopt at small batches (a one-robot
+G1 rollout of 100 steps in 1.7 ms). On the GPU, GRiD leads trajopt at a few hundred knots and
+Articulus at 4096 on most models; frax, which compiles each whole problem, leads the float rollouts
+up to about a thousand robots, and Articulus, with its loops replayed as CUDA graphs
+(`at.cuda_graph`), from there on and in differentiable IK from 128 robots; frax runs out of
+device memory first. Bard, which supports only the rollout and IK, is dispatch-bound on the GPU
+(about 1 s for either at every batch size).
+
 ## Build and test
 
 ```sh
@@ -224,7 +236,7 @@ guides below cover day-to-day use.
 | Doc | Covers |
 |---|---|
 | [docs/usage.md](docs/usage.md) | Step-by-step API guide: one robot, a SIMD batch, a CUDA batch |
-| [docs/examples.md](docs/examples.md) | The eighteen guided examples, one page each in `docs/examples/` |
+| [docs/examples.md](docs/examples.md) | The nineteen guided examples, one page each in `docs/examples/` |
 | [docs/python.md](docs/python.md) | The Python bindings |
 | [docs/build.md](docs/build.md) | Every build option, backend, and dependency mode |
 | [docs/core.md](docs/core.md) | Implementation contracts: frames, storage layouts, manifolds, limits |

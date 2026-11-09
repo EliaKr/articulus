@@ -444,7 +444,10 @@ output, so it composes with `torch.optim`, `nn.Module`, an unrolled rollout, etc
 else (example 16 trains a small policy this way). Calling `at.aba`/`at.rnea`/etc. repeatedly
 (e.g. once per training step) is the expected usage, not an anti-pattern -- the underlying
 `BatchWorkspace` is created once and cached per `(model, batch size, threads)`, not rebuilt on
-every call.
+every call. The cache does not keep a model alive: once nothing else holds a model, its cached
+workspaces (CPU and CUDA, and the CUDA batches of its contact sets) are released at the next call
+that needs a new one, so a process that loads one model after another, one per experiment, does
+not accumulate them.
 
 With a CUDA build and a CUDA-enabled PyTorch, the exact same code runs on the GPU by passing
 CUDA tensors instead of CPU ones -- same function, same shapes, nothing else changes:
@@ -787,6 +790,46 @@ graph into the manifold op's own CPU backward. `v`/`tau`/`a`/`x` are never touch
 and stay fully CUDA-resident throughout. A plain tensor `q` for a model that needs a
 `Configuration` still raises `TypeError` regardless of device -- that is a model/`q` mismatch,
 not a CUDA limitation.
+
+### CUDA graphs
+
+On the GPU, a loop of small calls -- a rollout of a few hundred robots, a BPTT step, an IK solve
+-- costs what launching its kernels costs, not what running them does: each call's Python,
+autograd and launch overhead is paid on the host, step after step. `at.cuda_graph` captures such
+a function once as a CUDA graph; each later call copies its arguments into the graph's own inputs
+and replays every kernel with none of that overhead:
+
+```python
+def rollout(base, joints, v):                 # base an at.SE3, joints and v CUDA tensors
+    for _ in range(100):
+        config = at.Configuration(model)
+        ...                                   # fill config from base and joints
+        v = v + dt * at.aba(model, config, v, tau)
+        base = base @ at.SE3.exp(dt * v[:, :6])
+        joints = joints + dt * v[:, 6:]
+    return base, joints, v
+
+graphed = at.cuda_graph(rollout, base, joints, v)   # warm-up and capture, once
+base_T, joints_T, v_T = graphed(base, joints, v)    # replay; any new arguments of the same shapes
+```
+
+The arguments may be tensors, `SE3`/`SO3`/`SE2` poses, and tuples, lists and dicts of these, all
+on CUDA; anything else is a constant fixed at capture. Everything the function does is captured,
+a `torch.autograd.grad` inside it included, so a whole training step can be one graph; the graph
+has no autograd connection to its arguments, and its outputs are the graph's own tensors,
+overwritten by the next call (`.clone()` what must outlive it). The function must launch the same
+kernels on every call: no data-dependent Python control flow and no host transfers or
+synchronizations inside it (`.item()`, `.cpu()`, CPU tensors; `torch.linalg.solve` synchronizes to
+check for singular matrices -- use `torch.linalg.solve_ex` -- and cannot be captured at all for
+1-3 matrices). The dynamics, frame kinematics and Jacobians, `Configuration` and the SE3/SO3/SE2
+maps capture, backward passes included; `constrained_aba` does not. A failed capture can leave
+the CUDA context unusable, so fix it and restart the process.
+
+The gain is largest at small batches, where the kernels are short: on an RTX 3080 in float32, a
+100-step G1 rollout of one robot takes 56 ms eagerly and 26 ms as a graph, and 20 iterations of
+differentiable IK with their backward pass 167 ms and 24 ms; at 4096 robots the kernels dominate
+and the two are within a few percent. `examples/python/19_pytorch_cuda_graphs.py` checks a rollout,
+a BPTT step and inverse dynamics against their eager runs (bit-identical) and times both.
 
 See `examples/python/18_pytorch_randomized_reaching.py` for backpropagation through time on randomized robots, with
 frames, forward mode and a floating base, and `examples/python/17_pytorch_cuda_dynamics.py` for a worked example (correctness against the
