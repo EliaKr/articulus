@@ -53,3 +53,4 @@
 #include <articulus/algorithm/cuda/rnea_derivatives.hpp>
 #include <articulus/algorithm/cuda/rnea_jvp.hpp>
 #include <articulus/algorithm/cuda/rnea_vjp.hpp>
+#include <articulus/algorithm/cuda/step.hpp>

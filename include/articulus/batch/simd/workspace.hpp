@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <initializer_list>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -408,6 +409,37 @@ namespace articulus::simd
                 vjp_storage_.ready = true;
             }
             return vjp_storage_;
+        }
+
+        // Scratch for the steps (simd::step, simd::constrained_step and their JVPs and VJPs),
+        // flat over the batch: the arrays passed between the algorithms a step composes.
+        // Allocated on the first step call; nothing is allocated after it.
+        struct StepStorage
+        {
+            std::vector<T> tau;
+            std::vector<T> dtau;
+            std::vector<T> a;
+            std::vector<T> da;
+            std::vector<T> a_bar;
+            std::vector<T> q_bar;
+            std::vector<T> v_bar;
+            bool ready { false };
+        };
+
+        // Not thread-safe: call before parallel_for.
+        StepStorage& step_storage()
+        {
+            if (!step_storage_.ready) {
+                const std::size_t flat = static_cast<std::size_t>(model_->nv())
+                    * static_cast<std::size_t>(batch_size());
+                for (auto* array :
+                    { &step_storage_.tau, &step_storage_.dtau, &step_storage_.a, &step_storage_.da,
+                        &step_storage_.a_bar, &step_storage_.q_bar, &step_storage_.v_bar }) {
+                    array->resize(flat);
+                }
+                step_storage_.ready = true;
+            }
+            return step_storage_;
         }
 
         // Not thread-safe: call before parallel_for.
@@ -1766,6 +1798,7 @@ namespace articulus::simd
         DerivativeStorage derivative_storage_;
         JvpStorage jvp_storage_;
         VjpStorage vjp_storage_;
+        StepStorage step_storage_;
         std::vector<SpatialMotion<pack_type>> world_subspace_;
         std::vector<SpatialForce<pack_type>> articulated_U_;
         std::vector<SpatialForce<pack_type>> articulated_bias_;

@@ -1555,6 +1555,179 @@ namespace articulus_py
                 nb::arg("out").none() = nb::none(),
                 "(a, lambda, q_bar, v_bar, tau_bar) for the CUDA (batch, nv) cotangent a_bar and "
                 "(batch, force_dimension) lambda_bar.");
+            // ---- semi-implicit Euler steps (cu::step, cu::constrained_step) ------------------
+            const auto optional_from_batch
+                = [=](B& b, int slot, const std::optional<CudaIn2<T>>& tensor, std::size_t dims,
+                      cudaStream_t stream) -> T* {
+                return tensor ? from_batch(b, slot, *tensor, dims, stream) : nullptr;
+            };
+            m.def(
+                "step_cuda",
+                [=](B& b, T dt, std::uintptr_t stream, nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 2, b.robots(), b.model.device_id);
+                    T* q_next = fresh(b, 0, b.nq());
+                    T* v_next = fresh(b, 1, b.nv());
+                    cu::step(b.model.device, b.batch, dt, q_next, v_next, cuda_stream);
+                    return nb::make_tuple(outputs.to_batch(0, q_next, b.nq(), cuda_stream),
+                        outputs.to_batch(1, v_next, b.nv(), cuda_stream));
+                },
+                "batch"_a, "dt"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(q_next, v_next), CUDA (batch, nq) and (batch, nv) tensors: one semi-implicit "
+                "Euler "
+                "step of aba (with the forces of the batch's contact set) from the uploaded q, v "
+                "and tau.");
+            m.def(
+                "step_jvp_cuda",
+                [=](B& b, T dt, std::uintptr_t stream, nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id);
+                    T* q_next = fresh(b, 0, b.nq());
+                    T* v_next = fresh(b, 1, b.nv());
+                    T* dq_next = fresh(b, 2, b.nv());
+                    T* dv_next = fresh(b, 3, b.nv());
+                    cu::step_jvp(
+                        b.model.device, b.batch, dt, q_next, v_next, dq_next, dv_next, cuda_stream);
+                    return nb::make_tuple(outputs.to_batch(0, q_next, b.nq(), cuda_stream),
+                        outputs.to_batch(1, v_next, b.nv(), cuda_stream),
+                        outputs.to_batch(2, dq_next, b.nv(), cuda_stream),
+                        outputs.to_batch(3, dv_next, b.nv(), cuda_stream));
+                },
+                "batch"_a, "dt"_a, nb::kw_only(), "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(q_next, v_next, dq_next, dv_next) along the uploaded dq, dv, dtau (and contact "
+                "force tangents); dq_next in the tangent layout of v.");
+            m.def(
+                "step_vjp_cuda",
+                [=](B& b, T dt, const CudaIn2<T>& v_next,
+                    const std::optional<CudaIn2<T>>& q_next_bar,
+                    const std::optional<CudaIn2<T>>& v_next_bar, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    const T* next = from_batch(b, 0, v_next, b.nv(), cuda_stream);
+                    const T* pq = optional_from_batch(b, 1, q_next_bar, b.nv(), cuda_stream);
+                    const T* pv = optional_from_batch(b, 2, v_next_bar, b.nv(), cuda_stream);
+                    T* q_bar = fresh(b, 3, b.nv());
+                    T* v_bar = fresh(b, 4, b.nv());
+                    T* tau_bar = fresh(b, 5, b.nv());
+                    cu::step_vjp(b.model.device, b.batch, dt, next, pq, pv, q_bar, v_bar, tau_bar,
+                        cuda_stream);
+                    return nb::make_tuple(outputs.to_batch(0, q_bar, b.nv(), cuda_stream),
+                        outputs.to_batch(1, v_bar, b.nv(), cuda_stream),
+                        outputs.to_batch(2, tau_bar, b.nv(), cuda_stream));
+                },
+                "batch"_a, "dt"_a, "v_next"_a, nb::kw_only(), "q_next_bar"_a = none,
+                "v_next_bar"_a = none, "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "(q_bar, v_bar, tau_bar) for the CUDA (batch, nv) cotangents of q_next (tangent "
+                "layout) and v_next; v_next is step_cuda's own output, the state the uploaded one. "
+                "The contact forces' cotangent is then contact_force_bar_cuda().");
+            m.def(
+                "constrained_step_cuda",
+                [=](B& b, T dt, const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& references,
+                    const std::optional<CudaIn2<T>>& lambda_guess, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 3, b.robots(), b.model.device_id);
+                    T* refs = references_of(b, 0, references, cuda_stream);
+                    auto s = constraint_settings<T>(settings);
+                    T* q_next = fresh(b, 1, b.nq());
+                    T* v_next = fresh(b, 2, b.nv());
+                    T* lambda = guessed(b, 3, s, lambda_guess, rows, cuda_stream);
+                    cu::constrained_step(
+                        b.model.device, b.batch, s, dt, q_next, v_next, lambda, refs, cuda_stream);
+                    return nb::make_tuple(outputs.to_batch(0, q_next, b.nq(), cuda_stream),
+                        outputs.to_batch(1, v_next, b.nv(), cuda_stream),
+                        outputs.to_batch(2, lambda, rows, cuda_stream));
+                },
+                "batch"_a, "dt"_a, nb::kw_only(), "settings"_a = none, "references"_a = none,
+                "lambda_guess"_a = none, "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "(q_next, v_next, lambda): one semi-implicit Euler step of constrained_aba from "
+                "the "
+                "uploaded q, v and tau (add external forces to tau first: J_e^T f_e from "
+                "contact_jacobian_transpose_matvec_cuda on a batch holding their set).");
+            m.def(
+                "constrained_step_jvp_cuda",
+                [=](B& b, T dt, const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& references,
+                    const std::optional<CudaIn2<T>>& lambda_guess, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 6, b.robots(), b.model.device_id);
+                    T* refs = references_of(b, 0, references, cuda_stream);
+                    auto s = constraint_settings<T>(settings);
+                    T* q_next = fresh(b, 1, b.nq());
+                    T* v_next = fresh(b, 2, b.nv());
+                    T* lambda = guessed(b, 3, s, lambda_guess, rows, cuda_stream);
+                    T* dq_next = fresh(b, 4, b.nv());
+                    T* dv_next = fresh(b, 5, b.nv());
+                    T* dlambda = fresh(b, 6, rows);
+                    cu::constrained_step_jvp(b.model.device, b.batch, s, dt, q_next, v_next, lambda,
+                        dq_next, dv_next, dlambda, refs, cuda_stream);
+                    return nb::make_tuple(outputs.to_batch(0, q_next, b.nq(), cuda_stream),
+                        outputs.to_batch(1, v_next, b.nv(), cuda_stream),
+                        outputs.to_batch(2, lambda, rows, cuda_stream),
+                        outputs.to_batch(3, dq_next, b.nv(), cuda_stream),
+                        outputs.to_batch(4, dv_next, b.nv(), cuda_stream),
+                        outputs.to_batch(5, dlambda, rows, cuda_stream));
+                },
+                "batch"_a, "dt"_a, nb::kw_only(), "settings"_a = none, "references"_a = none,
+                "lambda_guess"_a = none, "stream"_a = 0, nb::arg("out").none() = nb::none(),
+                "(q_next, v_next, lambda, dq_next, dv_next, dlambda) along the uploaded dq, dv and "
+                "dtau.");
+            m.def(
+                "constrained_step_vjp_cuda",
+                [=](B& b, T dt, const CudaIn2<T>& v_next,
+                    const std::optional<CudaIn2<T>>& q_next_bar,
+                    const std::optional<CudaIn2<T>>& v_next_bar,
+                    const std::optional<CudaIn2<T>>& lambda_bar,
+                    const PyConstraintSettings* settings,
+                    const std::optional<CudaIn2<T>>& references,
+                    const std::optional<CudaIn2<T>>& lambda_guess, std::uintptr_t stream,
+                    nb::handle out) {
+                    const cudaStream_t cuda_stream = to_stream(stream);
+                    const std::size_t rows = contact_dimension(b);
+                    select_device(b.model.device_id);
+                    std::lock_guard<std::mutex> lock(b.mutex);
+                    const Outputs<T> outputs(out, 4, b.robots(), b.model.device_id);
+                    T* refs = references_of(b, 0, references, cuda_stream);
+                    const T* next = from_batch(b, 1, v_next, b.nv(), cuda_stream);
+                    const T* pq = optional_from_batch(b, 2, q_next_bar, b.nv(), cuda_stream);
+                    const T* pv = optional_from_batch(b, 3, v_next_bar, b.nv(), cuda_stream);
+                    const T* pl = optional_from_batch(b, 4, lambda_bar, rows, cuda_stream);
+                    auto s = constraint_settings<T>(settings);
+                    T* lambda = guessed(b, 5, s, lambda_guess, rows, cuda_stream);
+                    T* q_bar = fresh(b, 6, b.nv());
+                    T* v_bar = fresh(b, 7, b.nv());
+                    T* tau_bar = fresh(b, 8, b.nv());
+                    cu::constrained_step_vjp(b.model.device, b.batch, s, dt, next, pq, pv, pl,
+                        lambda, q_bar, v_bar, tau_bar, refs, cuda_stream);
+                    return nb::make_tuple(outputs.to_batch(0, lambda, rows, cuda_stream),
+                        outputs.to_batch(1, q_bar, b.nv(), cuda_stream),
+                        outputs.to_batch(2, v_bar, b.nv(), cuda_stream),
+                        outputs.to_batch(3, tau_bar, b.nv(), cuda_stream));
+                },
+                "batch"_a, "dt"_a, "v_next"_a, nb::kw_only(), "q_next_bar"_a = none,
+                "v_next_bar"_a = none, "lambda_bar"_a = none, "settings"_a = none,
+                "references"_a = none, "lambda_guess"_a = none, "stream"_a = 0,
+                nb::arg("out").none() = nb::none(),
+                "(lambda, q_bar, v_bar, tau_bar) for the CUDA cotangents of q_next (tangent "
+                "layout), v_next and lambda; tau_bar is also the cotangent of any external J_e^T "
+                "f_e added to tau.");
             m.def(
                 "constrained_aba_derivatives_cuda",
                 [=](B& b, const PyConstraintSettings* settings,

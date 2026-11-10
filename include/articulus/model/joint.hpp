@@ -897,6 +897,143 @@ namespace articulus
             }
         };
 
+        // The tangent maps of q' = integrate(q, v, dt) = q Exp(v dt) on each joint's own group,
+        // tangents and cotangents of q in its body tangent (the layout of v): with xi = v dt,
+        // dq' = Ad_{Exp(xi)^-1} dq + J_r(xi) dt dv. Neither depends on q itself; on the
+        // Euclidean and angle joints both maps are the identity in dq and dt in dv.
+        template <class T, class Joint>
+        ARTICULUS_HD void joint_integrate_jvp(
+            const Joint& joint, const T* v, T dt, const T* dq, const T* dv, T* dq_next)
+        {
+            (void)joint;
+            if constexpr (std::is_same_v<Joint, SO3Joint<T>>) {
+                const Vec3<T> xi { v[0] * dt, v[1] * dt, v[2] * dt };
+                const Vec3<T> value
+                    = SO3<T>::compose_jvp(SO3<T>::exp(xi), Vec3<T> { dq[0], dq[1], dq[2] },
+                        SO3<T>::exp_right_jacobian_action(
+                            xi, Vec3<T> { dv[0] * dt, dv[1] * dt, dv[2] * dt }));
+                dq_next[0] = value.x;
+                dq_next[1] = value.y;
+                dq_next[2] = value.z;
+            } else if constexpr (std::is_same_v<Joint, SE2Joint<T>>) {
+                const Twist3<T> xi { v[0] * dt, { v[1] * dt, v[2] * dt } };
+                const Twist3<T> value
+                    = SE2<T>::compose_jvp(SE2<T>::exp(xi), Twist3<T> { dq[0], { dq[1], dq[2] } },
+                        SE2<T>::exp_right_jacobian_action(
+                            xi, Twist3<T> { dv[0] * dt, { dv[1] * dt, dv[2] * dt } }));
+                dq_next[0] = value.angular;
+                dq_next[1] = value.linear.x;
+                dq_next[2] = value.linear.y;
+            } else if constexpr (std::is_same_v<Joint, SE3Joint<T>>) {
+                const Twist6<T> xi { { v[0] * dt, v[1] * dt, v[2] * dt },
+                    { v[3] * dt, v[4] * dt, v[5] * dt } };
+                const Twist6<T> value = SE3<T>::compose_jvp(SE3<T>::exp(xi),
+                    Twist6<T> { { dq[0], dq[1], dq[2] }, { dq[3], dq[4], dq[5] } },
+                    SE3<T>::exp_right_jacobian_action(xi,
+                        Twist6<T> { { dv[0] * dt, dv[1] * dt, dv[2] * dt },
+                            { dv[3] * dt, dv[4] * dt, dv[5] * dt } }));
+                dq_next[0] = value.angular.x;
+                dq_next[1] = value.angular.y;
+                dq_next[2] = value.angular.z;
+                dq_next[3] = value.linear.x;
+                dq_next[4] = value.linear.y;
+                dq_next[5] = value.linear.z;
+            } else {
+                (void)v;
+                for (int coordinate = 0; coordinate < joint.nv(); ++coordinate) {
+                    dq_next[coordinate] = dq[coordinate] + dv[coordinate] * dt;
+                }
+            }
+        }
+
+        // The transpose of joint_integrate_jvp: q_bar = Ad_{Exp(xi)^-1}^T q_next_bar and
+        // v_bar = dt J_r(xi)^T q_next_bar.
+        template <class T, class Joint>
+        ARTICULUS_HD void joint_integrate_vjp(
+            const Joint& joint, const T* v, T dt, const T* q_next_bar, T* q_bar, T* v_bar)
+        {
+            (void)joint;
+            if constexpr (std::is_same_v<Joint, SO3Joint<T>>) {
+                const Vec3<T> xi { v[0] * dt, v[1] * dt, v[2] * dt };
+                const auto [previous, increment] = SO3<T>::compose_vjp(
+                    SO3<T>::exp(xi), Vec3<T> { q_next_bar[0], q_next_bar[1], q_next_bar[2] });
+                const Vec3<T> velocity
+                    = SO3<T>::exp_right_jacobian_transpose_action(xi, increment) * dt;
+                q_bar[0] = previous.x;
+                q_bar[1] = previous.y;
+                q_bar[2] = previous.z;
+                v_bar[0] = velocity.x;
+                v_bar[1] = velocity.y;
+                v_bar[2] = velocity.z;
+            } else if constexpr (std::is_same_v<Joint, SE2Joint<T>>) {
+                const Twist3<T> xi { v[0] * dt, { v[1] * dt, v[2] * dt } };
+                const auto [previous, increment] = SE2<T>::compose_vjp(
+                    SE2<T>::exp(xi), Twist3<T> { q_next_bar[0], { q_next_bar[1], q_next_bar[2] } });
+                const Twist3<T> velocity
+                    = SE2<T>::exp_right_jacobian_transpose_action(xi, increment);
+                q_bar[0] = previous.angular;
+                q_bar[1] = previous.linear.x;
+                q_bar[2] = previous.linear.y;
+                v_bar[0] = velocity.angular * dt;
+                v_bar[1] = velocity.linear.x * dt;
+                v_bar[2] = velocity.linear.y * dt;
+            } else if constexpr (std::is_same_v<Joint, SE3Joint<T>>) {
+                const Twist6<T> xi { { v[0] * dt, v[1] * dt, v[2] * dt },
+                    { v[3] * dt, v[4] * dt, v[5] * dt } };
+                const auto [previous, increment] = SE3<T>::compose_vjp(SE3<T>::exp(xi),
+                    Twist6<T> { { q_next_bar[0], q_next_bar[1], q_next_bar[2] },
+                        { q_next_bar[3], q_next_bar[4], q_next_bar[5] } });
+                const Twist6<T> velocity
+                    = SE3<T>::exp_right_jacobian_transpose_action(xi, increment);
+                q_bar[0] = previous.angular.x;
+                q_bar[1] = previous.angular.y;
+                q_bar[2] = previous.angular.z;
+                q_bar[3] = previous.linear.x;
+                q_bar[4] = previous.linear.y;
+                q_bar[5] = previous.linear.z;
+                v_bar[0] = velocity.angular.x * dt;
+                v_bar[1] = velocity.angular.y * dt;
+                v_bar[2] = velocity.angular.z * dt;
+                v_bar[3] = velocity.linear.x * dt;
+                v_bar[4] = velocity.linear.y * dt;
+                v_bar[5] = velocity.linear.z * dt;
+            } else {
+                (void)v;
+                for (int coordinate = 0; coordinate < joint.nv(); ++coordinate) {
+                    q_bar[coordinate] = q_next_bar[coordinate];
+                    v_bar[coordinate] = q_next_bar[coordinate] * dt;
+                }
+            }
+        }
+
+        template <class T> struct JointIntegrateJvpVisitor
+        {
+            const T* v;
+            T dt;
+            const T* dq;
+            const T* dv;
+            T* dq_next;
+
+            template <class Joint> ARTICULUS_HD void operator()(const Joint& joint) const
+            {
+                joint_integrate_jvp(joint, v, dt, dq, dv, dq_next);
+            }
+        };
+
+        template <class T> struct JointIntegrateVjpVisitor
+        {
+            const T* v;
+            T dt;
+            const T* q_next_bar;
+            T* q_bar;
+            T* v_bar;
+
+            template <class Joint> ARTICULUS_HD void operator()(const Joint& joint) const
+            {
+                joint_integrate_vjp(joint, v, dt, q_next_bar, q_bar, v_bar);
+            }
+        };
+
         template <class T> struct JointDifferenceVisitor
         {
             const T* q_from;
@@ -992,6 +1129,23 @@ namespace articulus
         ARTICULUS_HD void integrate(const T* q, const T* v, T dt, T* q_next) const
         {
             std::visit(detail::JointIntegrateVisitor<T> { q, v, dt, q_next }, model);
+        }
+
+        // Tangent dq_next of integrate's output for the tangent dq of q and dv of v, all in the
+        // joint's tangent layout; `q` itself does not enter.
+        ARTICULUS_HD void integrate_jvp(
+            const T* v, T dt, const T* dq, const T* dv, T* dq_next) const
+        {
+            std::visit(detail::JointIntegrateJvpVisitor<T> { v, dt, dq, dv, dq_next }, model);
+        }
+
+        // Cotangents q_bar and v_bar of integrate's inputs for the cotangent q_next_bar of its
+        // output, all in the joint's tangent layout.
+        ARTICULUS_HD void integrate_vjp(
+            const T* v, T dt, const T* q_next_bar, T* q_bar, T* v_bar) const
+        {
+            std::visit(
+                detail::JointIntegrateVjpVisitor<T> { v, dt, q_next_bar, q_bar, v_bar }, model);
         }
 
         ARTICULUS_HD void difference(const T* q_from, const T* q_to, T* tangent) const

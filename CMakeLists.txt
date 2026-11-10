@@ -361,6 +361,7 @@ if(ARTICULUS_BUILD_CUDA)
         src/cuda/center_of_mass.cu
         src/cuda/centroidal.cu
         src/cuda/configuration.cu
+        src/cuda/step.cu
         src/cuda/contacts.cu
         src/cuda/constrained_dynamics.cu
         src/cuda/coriolis.cu
@@ -731,6 +732,7 @@ if(ARTICULUS_BUILD_TESTS)
             tests/simd/vjp_tests.cpp
             tests/simd/parameters_tests.cpp
             tests/simd/robot_major_tests.cpp
+            tests/simd/step_tests.cpp
             tests/simd/thread_team_tests.cpp
             tests/simd/frame_kinematics_tests.cpp
             tests/simd/batch_tests.cpp

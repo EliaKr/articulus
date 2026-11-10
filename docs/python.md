@@ -416,6 +416,23 @@ result is the largest over the batch. On CUDA, `cu.constrained_aba_cuda(b, setti
 (`impulse_guess=` for the impulses), in the shape of the forces, warm-starts the recursive solver of `constrained_aba`,
 `impulse_dynamics` and their `_jvp` and `_vjp`, on every backend; the direct solver ignores it.
 
+`arti.batch.step` and `constrained_step` advance the batch by one semi-implicit Euler step, `v' = v + dt a` and
+`q' = integrate(q, v', dt)` with `a` from `aba` or `constrained_aba`, with their `_jvp` and `_vjp` (see "Semi-implicit
+Euler steps" in [usage.md](usage.md)):
+
+```python
+q_next, v_next = B.step(ws, q, v, tau, dt, contacts=contacts, contact_forces=f)   # forces optional
+q_next, v_next, dq_next, dv_next = B.step_jvp(ws, q, v, tau, dq, dv, dtau, dt)
+q_bar, v_bar, tau_bar = B.step_vjp(ws, q, v, tau, dt, v_next, q_next_bar=qb, v_next_bar=vb)  # [, f_bar] with forces
+q_next, v_next, lam, result = B.constrained_step(ws, contacts, q, v, tau, dt, settings=settings,
+                                                 external=wrenches, external_forces=w)        # tau + J_e^T w
+```
+
+`q_next_bar` and `q_bar` are in the tangent layout of `v`. On CUDA, `cu.step_cuda(b, dt)`, `step_jvp_cuda`,
+`step_vjp_cuda(b, dt, v_next, q_next_bar=..., v_next_bar=...)` and the `constrained_step*_cuda` functions take the
+uploaded state (and the batch's contact set) and return CUDA `(batch, dim)` tensors, with `out=`; external forces go into
+the uploaded `tau` (`contact_jacobian_transpose_matvec_cuda` on a batch holding their set).
+
 > [!TIP]
 > **Pick `S.DIRECT` for the dense `_derivatives`.** They factor the constraint matrix whatever the solver (one solve per
 > column), and with the direct solver the primal comes from those factors too. With the default recursive solver the
@@ -705,6 +722,27 @@ and forward-mode passes start from the forward's own forces, so their primal nee
 The solve's status is not returned: use `arti.batch.constrained_aba` (CPU) or `Batch.download_constraint_status` (CUDA)
 to check it.
 
+### Simulation steps
+
+`at.step` and `at.constrained_step` are one semi-implicit Euler step each, `v_next = v + dt a` and
+`q_next = integrate(q, v_next, dt)`, as one autograd node, on CPU and CUDA, differentiable in reverse and forward mode:
+
+```python
+q, v = at.Configuration.from_blocks(model, base, joints), v0
+for k in range(steps):
+    q, v = at.step(model, q, v, tau[k], dt)                        # q a Configuration again
+    base_k, joints_k = q.blocks()
+    q, v = at.step(model, q, v, tau[k], dt, contacts=feet, contact_forces=f[k])   # given forces (or external wrenches)
+q, v, lam = at.constrained_step(model, contacts, q, v, tau, dt, settings=settings, lambda_guess=lam.detach(),
+                                external=wrenches, external_forces=w)               # solved contacts, plus tau + J_e^T w
+```
+
+`q_next` is a `Configuration` when `q` is one (a `(batch, nv)` tensor for a model without `so3`/`se2`/`se3` joints),
+ready for the next step or any other op; `blocks()` gives its blocks. `dt` is a constant; the given and external
+forces are differentiable, and `constrained_step` is differentiable through the converged solve as `constrained_aba`.
+On the CPU a step costs one node instead of the `aba`, `SE3.integrate` and update nodes it replaces (see "Cost of
+`articulus.torch`" below); a loop of `at.step` captures in `at.cuda_graph` (`constrained_step` does not).
+
 ### Frames and the center of mass
 
 `at.frame_pose`, `at.frame_placement`, `at.frame_velocity`, `at.frame_acceleration`, `at.frame_kinematics`,
@@ -947,13 +985,16 @@ So, in a loop:
 - build `q` with `Configuration.from_blocks` (above), not per body: one concatenation of two
   tensors instead of 24, and no slices in the backward pass;
 - integrate a floating base with `base.integrate(dt * v[:, :6])`, one node, rather than
-  `base @ SE3.exp(dt * v[:, :6])`, two;
+  `base @ SE3.exp(dt * v[:, :6])`, two; or take the whole step with `at.step`, one node for the
+  dynamics, the velocity update and the integration;
 - differentiate the whole loop at once (one `torch.autograd.grad` over the rollout), so its fixed
   cost is paid once.
 
 Together these halve a BPTT step on G1 (forward dynamics, semi-implicit Euler and a tracking
-loss: 640 µs per step per-body with `@`, about 320 µs with both), against about 50 µs for the
-same loop written on `articulus.batch` with the VJPs called by hand. At large batches, or on
+loss: 640 µs per step per-body with `@`, about 320 µs with both), and `at.step` takes it to about
+210 µs, against about 50 µs for the same loop written on `articulus.batch` with the VJPs called by
+hand. What remains is about 130 µs for the step's own node (forward and backward) and the loop's
+glue: each small op of the loss and the torques costs 5-15 µs through autograd. At large batches, or on
 CUDA (with `at.cuda_graph`, above), the per-node cost no longer dominates.
 
 ## Viewer

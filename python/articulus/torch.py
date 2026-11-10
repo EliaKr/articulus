@@ -83,6 +83,7 @@ import ctypes
 import functools
 import inspect
 import itertools
+import math
 import sys
 import warnings
 import weakref
@@ -112,7 +113,7 @@ __all__ = [
     "centroidal_map_matvec", "centroidal_map_transpose_matvec", "centroidal_map_time_variation",
     "centroidal_map_time_variation_matvec", "centroidal_map_time_variation_transpose_matvec",
     "contact_acceleration", "contact_jacobian_transpose_matvec",
-    "constrained_aba", "impulse_dynamics", "cuda_graph", "CudaGraph",
+    "constrained_aba", "impulse_dynamics", "step", "constrained_step", "cuda_graph", "CudaGraph",
 ]
 
 
@@ -128,9 +129,9 @@ def _require_torch() -> "_torch_module":
 
 
 def _native_dtype(torch, dtype):
-    if dtype == torch.float64:
+    if dtype is torch.float64:
         return np.float64
-    if dtype == torch.float32:
+    if dtype is torch.float32:
         return np.float32
     raise TypeError(f"expected a float32 or float64 tensor; got {dtype}")
 
@@ -138,7 +139,7 @@ def _native_dtype(torch, dtype):
 def _check_tensor(torch, tensor: Any, name: str, last_dim: int) -> None:
     if not isinstance(tensor, torch.Tensor):
         raise TypeError(f"{name} must be a torch.Tensor; got {type(tensor).__name__}")
-    if tensor.device.type != "cpu":
+    if not tensor.is_cpu:
         raise ValueError(f"{name} must be a CPU tensor here (the other arguments of this call are "
                          f"on the CPU; for aba/rnea/mass_matvec/inverse_mass_matvec, either pass "
                          f"CUDA tensors for every argument to use the CUDA path, or CPU tensors "
@@ -1357,7 +1358,7 @@ _LIVE_CONTEXTS: "weakref.WeakSet[Any]" = weakref.WeakSet()
 def _clear_workspace_cache() -> None:
     import gc
     for context in list(_LIVE_CONTEXTS):
-        for name in ("model", "workspace", "device_model", "cuda_batch"):
+        for name in ("model", "workspace", "device_model", "cuda_batch", "external_batch"):
             context.__dict__.pop(name, None)
     _WORKSPACE_CACHE.clear()
     gc.collect()
@@ -1631,8 +1632,8 @@ class Configuration:
     `Configuration.from_blocks(model, base, joints)` builds the same `q` from whole blocks
     instead, a floating base's `SE3` and one `(batch, nq - 7)` tensor of every other joint, which
     is cheaper (one concatenation of two tensors, one node in the backward pass); see
-    `from_blocks`. `step` and `rollout` return their configurations in this form, and
-    `.blocks()` gives them back.
+    `from_blocks`. `step` and `constrained_step` return their configurations assembled, and
+    `.blocks()` gives the blocks back.
     """
 
     __slots__ = ("model", "_layout", "_values", "_parts", "_checked")
@@ -1681,7 +1682,7 @@ class Configuration:
     @classmethod
     def _assembled(cls, model: Any, value: Any, carrier: Any) -> "Configuration":
         """A Configuration of an already assembled (value, carrier), whose carrier holds every
-        trivial joint's own coordinates (the native step and rollout write them there)."""
+        trivial joint's own coordinates (the native step writes them there)."""
         config = cls(model)
         config._values = None
         config._parts = ((value,), (carrier,))
@@ -1729,13 +1730,16 @@ class Configuration:
                          for (wrapper, *_), value, carrier in
                          zip(self._layout.segments, values, carriers))
         value, carrier = self.assemble()
-        return tuple(carrier[..., v_offset:v_offset + nv] if wrapper is None else
-                     wrapper(value[..., q_offset:q_offset + nq], carrier[..., v_offset:v_offset + nv])
-                     for wrapper, q_offset, nq, v_offset, nv in self._layout.segments)
+        blocks = []
+        for wrapper, q_offset, nq, v_offset, nv in self._layout.segments:
+            part = carrier[..., v_offset:v_offset + nv]
+            blocks.append(part if wrapper is None else
+                          wrapper(value[..., q_offset:q_offset + nq], part))
+        return tuple(blocks)
 
     def select(self, index: int) -> "Configuration":
-        """Entry `index` of the first batch dimension, for the `(steps, batch, ...)`
-        configurations of `rollout`: `q_seq.select(-1)` is the last state."""
+        """Entry `index` of the first dimension of a configuration with two batch dimensions
+        (`(steps, batch, ...)` blocks): `q_seq.select(-1)` is the last one."""
         value, carrier = self.assemble()
         return Configuration._assembled(self.model, value[index], carrier[index])
 
@@ -3651,6 +3655,445 @@ def impulse_dynamics(model: Any, contacts: Any, q: Any, v: Any, *, restitution: 
     solver as `lambda_guess` does for `constrained_aba`."""
     return _constrained_dynamics(model, q, v, v, contacts, settings, None, restitution, False,
                                  threads, threads_per_block, workspace, impulse_guess)
+
+
+# ---- semi-implicit Euler steps ------------------------------------------------------------------
+# step and constrained_step: (q, v, tau) -> (q_next, v_next[, lambda]) as one autograd node. q_next
+# leaves as (value, carrier) like any Configuration: the value is the native q_next, the carrier
+# its tangent-shaped stand-in, holding the trivial joints' own coordinates, so that it is q_next
+# itself for a model without manifold joints.
+def _step_carrier(torch, model, q_next: np.ndarray, dtype) -> Any:
+    carrier = np.zeros((q_next.shape[0], model.nv), dtype=q_next.dtype)
+    for wrapper, q_offset, nq, v_offset, nv in _model_layout(model).segments:
+        if wrapper is None:
+            carrier[:, v_offset:v_offset + nv] = q_next[:, q_offset:q_offset + nq]
+    return _unflatten(torch, carrier, (carrier.shape[0],), dtype)
+
+
+def _step_result(model, q, value, carrier):
+    if isinstance(q, Configuration):
+        return Configuration._assembled(model, value, carrier)
+    return carrier
+
+
+def _optional_host(torch, tensor):
+    """A cotangent or tangent's memory, or None for a zero one."""
+    if tensor is None:
+        return None
+    return _host_array(tensor.contiguous())
+
+
+@_tracks_parameters
+class _StepImpl:
+    """step on the CPU: forces are the given contact forces (None without contacts)."""
+
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, v, tau, forces, model, contacts, dt, threads):
+        torch = _require_torch()
+        _check_tensor(torch, v, "v", model.nv)
+        _check_tensor(torch, tau, "tau", model.nv)
+        ctx.model, ctx.contacts, ctx.dt = model, contacts, dt
+        ctx.workspace = _workspace(model, v.shape[0], threads)
+        ctx.dtype = v.dtype
+        native_forces = None if contacts is None else _host_array(forces)
+        q_next, v_next = _batch._step_robot_major(
+            ctx.workspace, _host_array(q_value), _host_array(v), _host_array(tau), dt,
+            contacts=contacts, contact_forces=native_forces)
+        ctx.v_next = v_next
+        ctx.save_for_backward(q_value, v, tau, forces)
+        ctx.save_for_forward(q_value, v, tau, forces)
+        value = _unflatten(torch, q_next, (q_next.shape[0],), v.dtype)
+        ctx.mark_non_differentiable(value)
+        return (value, _step_carrier(torch, model, q_next, v.dtype),
+                _unflatten(torch, v_next, (v_next.shape[0],), v.dtype))
+
+    @staticmethod
+    def backward(ctx, _grad_value, grad_carrier, grad_v):
+        torch = _require_torch()
+        q_value, v, tau, forces = ctx.saved_tensors
+        native_forces = None if ctx.contacts is None else _host_array(forces)
+        result = _batch._step_vjp_robot_major(
+            ctx.workspace, _host_array(q_value), _host_array(v), _host_array(tau), ctx.dt,
+            ctx.v_next, q_next_bar=_optional_host(torch, grad_carrier),
+            v_next_bar=_optional_host(torch, grad_v), contacts=ctx.contacts,
+            contact_forces=native_forces)
+        q_bar, v_bar, tau_bar = result[:3]
+        forces_bar = result[3] if ctx.contacts is not None else None
+        return (None, _gradient(torch, ctx, 1, q_bar), _gradient(torch, ctx, 2, v_bar),
+                _gradient(torch, ctx, 3, tau_bar),
+                None if forces_bar is None else _gradient(torch, ctx, 4, forces_bar),
+                None, None, None, None)
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, dv, dtau, dforces, *_):
+        torch = _require_torch()
+        q_value, v, tau, forces = ctx.saved_tensors
+        native_forces = None if ctx.contacts is None else _host_array(forces)
+        force_tangents = (None if ctx.contacts is None or dforces is None
+                          else _host_array(dforces.contiguous()))
+        _, _, dq_next, dv_next = _batch._step_jvp_robot_major(
+            ctx.workspace, _host_array(q_value), _host_array(v), _host_array(tau),
+            _host_array(_tangent(torch, dq, v)), _host_array(_tangent(torch, dv, v)),
+            _host_array(_tangent(torch, dtau, tau)), ctx.dt, contacts=ctx.contacts,
+            contact_forces=native_forces, contact_force_tangents=force_tangents)
+        return (None, torch.from_numpy(dq_next).to(dtype=ctx.dtype),
+                torch.from_numpy(dv_next).to(dtype=ctx.dtype))
+
+
+@_tracks_parameters
+class _ConstrainedStepImpl:
+    """constrained_step on the CPU: forces are the external forces (None without them)."""
+
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, v, tau, forces, model, contacts, settings, references,
+                guess, external, dt, threads):
+        torch = _require_torch()
+        _check_tensor(torch, v, "v", model.nv)
+        _check_tensor(torch, tau, "tau", model.nv)
+        ctx.model, ctx.contacts, ctx.external, ctx.dt = model, contacts, external, dt
+        ctx.settings = settings
+        ctx.references = None if references is None else _host_array(references)
+        ctx.workspace = _workspace(model, v.shape[0], threads)
+        ctx.dtype = v.dtype
+        native_forces = None if external is None else _host_array(forces)
+        q_next, v_next, lam, _ = _batch._constrained_step_robot_major(
+            ctx.workspace, contacts, _host_array(q_value), _host_array(v), _host_array(tau), dt,
+            settings=settings, references=ctx.references,
+            lambda_guess=None if guess is None else _host_array(guess), external=external,
+            external_forces=native_forces)
+        # The derivatives start from these forces, as constrained_aba's.
+        ctx.forces, ctx.v_next = lam, v_next
+        ctx.save_for_backward(q_value, v, tau, forces)
+        ctx.save_for_forward(q_value, v, tau, forces)
+        value = _unflatten(torch, q_next, (q_next.shape[0],), v.dtype)
+        ctx.mark_non_differentiable(value)
+        return (value, _step_carrier(torch, model, q_next, v.dtype),
+                _unflatten(torch, v_next, (v_next.shape[0],), v.dtype),
+                _unflatten(torch, lam, (lam.shape[0],), v.dtype))
+
+    @staticmethod
+    def backward(ctx, _grad_value, grad_carrier, grad_v, grad_lambda):
+        torch = _require_torch()
+        q_value, v, tau, forces = ctx.saved_tensors
+        native_forces = None if ctx.external is None else _host_array(forces)
+        result = _batch._constrained_step_vjp_robot_major(
+            ctx.workspace, ctx.contacts, _host_array(q_value), _host_array(v), _host_array(tau),
+            ctx.dt, ctx.v_next, q_next_bar=_optional_host(torch, grad_carrier),
+            v_next_bar=_optional_host(torch, grad_v),
+            lambda_bar=_optional_host(torch, grad_lambda), settings=ctx.settings,
+            references=ctx.references, lambda_guess=ctx.forces, external=ctx.external,
+            external_forces=native_forces)
+        q_bar, v_bar, tau_bar = result[1:4]
+        forces_bar = result[4] if ctx.external is not None else None
+        return (None, _gradient(torch, ctx, 1, q_bar), _gradient(torch, ctx, 2, v_bar),
+                _gradient(torch, ctx, 3, tau_bar),
+                None if forces_bar is None else _gradient(torch, ctx, 4, forces_bar),
+                None, None, None, None, None, None, None, None)
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, dv, dtau, dforces, *_):
+        torch = _require_torch()
+        q_value, v, tau, forces = ctx.saved_tensors
+        native_forces = None if ctx.external is None else _host_array(forces)
+        force_tangents = (None if ctx.external is None or dforces is None
+                          else _host_array(dforces.contiguous()))
+        result = _batch._constrained_step_jvp_robot_major(
+            ctx.workspace, ctx.contacts, _host_array(q_value), _host_array(v), _host_array(tau),
+            _host_array(_tangent(torch, dq, v)), _host_array(_tangent(torch, dv, v)),
+            _host_array(_tangent(torch, dtau, tau)), ctx.dt, settings=ctx.settings,
+            references=ctx.references, lambda_guess=ctx.forces, external=ctx.external,
+            external_forces=native_forces, external_force_tangents=force_tangents)
+        dq_next, dv_next, dlam = result[3:6]
+        return (None, torch.from_numpy(dq_next).to(dtype=ctx.dtype),
+                torch.from_numpy(dv_next).to(dtype=ctx.dtype),
+                torch.from_numpy(dlam).to(dtype=ctx.dtype))
+
+
+def _step_cuda_carrier(torch, model, q_next):
+    """The CUDA counterpart of _step_carrier, from the (batch, nq) device q_next."""
+    carrier = torch.zeros(q_next.shape[0], model.nv, dtype=q_next.dtype, device=q_next.device)
+    for wrapper, q_offset, nq, v_offset, nv in _model_layout(model).segments:
+        if wrapper is None:
+            carrier[:, v_offset:v_offset + nv] = q_next[:, q_offset:q_offset + nq]
+    return carrier
+
+
+class _ContactBatch:
+    """A CUDA batch with a contact set attached, as _attach_contacts/_release_contacts use it."""
+
+    __slots__ = ("cuda_batch", "owned", "contacts")
+
+    def __init__(self, model, contacts, batch_size, threads_per_block, device_index):
+        self.contacts = contacts
+        self.cuda_batch, self.owned = _cuda_contact_workspace(
+            model, contacts, batch_size, threads_per_block, device_index)
+
+
+@_tracks_parameters
+class _CudaStepImpl:
+    """step on CUDA tensors; q_value may be a CPU-built Configuration's, uploaded once (q_bar
+    downloaded once), as for the other CUDA dynamics. forces are the given contact forces."""
+
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, v, tau, forces, model, contacts, dt, threads_per_block,
+                device_index):
+        torch = _require_torch()
+        ctx.model, ctx.contacts, ctx.dt, ctx.device_index = model, contacts, dt, device_index
+        ctx.q_value_was_cuda = q_value.is_cuda
+        if contacts is None:
+            ctx.device_model, ctx.cuda_batch = _cuda_workspace(
+                model, v.shape[0], threads_per_block, device_index)
+            ctx.owned = True
+        else:
+            holder = _ContactBatch(model, contacts, v.shape[0], threads_per_block, device_index)
+            ctx.cuda_batch, ctx.owned = holder.cuda_batch, holder.owned
+        ctx.q_cuda = q_value.detach().contiguous().to(device=v.device, non_blocking=True)
+        v_c, tau_c = v.contiguous(), tau.contiguous()
+        f_c = None if forces is None else forces.contiguous()
+        ctx.save_for_backward(v_c, tau_c, f_c)
+        ctx.save_for_forward(v_c, tau_c, f_c)
+        stream = _current_stream_handle(torch, device_index)
+        _CudaStepImpl._upload(ctx, v_c, tau_c, f_c, stream)
+        q_next, v_next = _cuda.step_cuda(ctx.cuda_batch, dt, stream=stream)
+        if contacts is not None:
+            _release_contacts(ctx)
+        # Detached: an output kept on ctx would close a cycle through its grad_fn.
+        ctx.v_next = v_next.detach()
+        ctx.mark_non_differentiable(q_next)
+        return q_next, _step_cuda_carrier(torch, model, q_next), v_next
+
+    @staticmethod
+    def _upload(ctx, v, tau, forces, stream, tangents=None):
+        if ctx.contacts is not None:
+            _attach_contacts(ctx)
+        ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, v=v, tau=tau, stream=stream)
+        if ctx.contacts is not None:
+            ctx.cuda_batch.upload_contact_forces_cuda(forces=forces, tangents=tangents,
+                                                      stream=stream)
+
+    @staticmethod
+    def backward(ctx, _grad_value, grad_carrier, grad_v):
+        torch = _require_torch()
+        v_c, tau_c, f_c = ctx.saved_tensors
+        stream = _current_stream_handle(torch, ctx.device_index)
+        _CudaStepImpl._upload(ctx, v_c, tau_c, f_c, stream)
+        q_bar, v_bar, tau_bar = _cuda.step_vjp_cuda(
+            ctx.cuda_batch, ctx.dt, ctx.v_next,
+            q_next_bar=None if grad_carrier is None else grad_carrier.contiguous(),
+            v_next_bar=None if grad_v is None else grad_v.contiguous(), stream=stream)
+        forces_bar = None
+        if ctx.contacts is not None:
+            forces_bar = ctx.cuda_batch.contact_force_bar_cuda(stream=stream)
+            _release_contacts(ctx)
+        q_bar = q_bar if ctx.q_value_was_cuda else q_bar.cpu()
+        return None, q_bar, v_bar, tau_bar, forces_bar, None, None, None, None, None
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, dv, dtau, dforces, *_):
+        torch = _require_torch()
+        v_c, tau_c, f_c = ctx.saved_tensors
+        stream = _current_stream_handle(torch, ctx.device_index)
+        tangents = None if ctx.contacts is None else _tangent(torch, dforces, f_c)
+        _CudaStepImpl._upload(ctx, v_c, tau_c, f_c, stream, tangents=tangents)
+        ctx.cuda_batch.upload_tangents_cuda(
+            dq=_tangent(torch, dq, v_c), dv=_tangent(torch, dv, v_c),
+            dtau=_tangent(torch, dtau, tau_c), stream=stream)
+        _, _, dq_next, dv_next = _cuda.step_jvp_cuda(ctx.cuda_batch, ctx.dt, stream=stream)
+        if ctx.contacts is not None:
+            ctx.cuda_batch.clear_contact_force_tangents()
+            _release_contacts(ctx)
+        return None, dq_next, dv_next
+
+
+@_tracks_parameters
+class _CudaConstrainedStepImpl:
+    """constrained_step on CUDA tensors. The external forces' J_e^T f_e comes from a second batch,
+    holding their set, and is added to tau before the step's batch reads it."""
+
+    @staticmethod
+    def forward(ctx, q_value, q_carrier, v, tau, forces, model, contacts, settings, references,
+                guess, external, dt, threads_per_block, device_index):
+        torch = _require_torch()
+        ctx.model, ctx.contacts, ctx.external, ctx.dt = model, contacts, external, dt
+        ctx.settings, ctx.references, ctx.device_index = settings, references, device_index
+        ctx.q_value_was_cuda = q_value.is_cuda
+        holder = _ContactBatch(model, contacts, v.shape[0], threads_per_block, device_index)
+        ctx.cuda_batch, ctx.owned = holder.cuda_batch, holder.owned
+        ctx.external_batch = (None if external is None else
+                              _ContactBatch(model, external, v.shape[0], threads_per_block,
+                                            device_index))
+        ctx.q_cuda = q_value.detach().contiguous().to(device=v.device, non_blocking=True)
+        v_c, tau_c = v.contiguous(), tau.contiguous()
+        f_c = None if forces is None else forces.contiguous()
+        ctx.save_for_backward(v_c, tau_c, f_c)
+        ctx.save_for_forward(v_c, tau_c, f_c)
+        stream = _current_stream_handle(torch, device_index)
+        effective = _CudaConstrainedStepImpl._effective_torque(ctx, tau_c, f_c, stream)
+        _CudaConstrainedStepImpl._upload(ctx, v_c, effective, stream)
+        q_next, v_next, lam = _cuda.constrained_step_cuda(
+            ctx.cuda_batch, dt, settings=settings, references=references, lambda_guess=guess,
+            stream=stream)
+        _release_contacts(ctx)
+        # The derivatives start from these forces, as constrained_aba's (detached: an output
+        # kept on ctx would close a cycle through its grad_fn).
+        ctx.forces, ctx.v_next = lam.detach(), v_next.detach()
+        ctx.mark_non_differentiable(q_next)
+        return q_next, _step_cuda_carrier(torch, model, q_next), v_next, lam
+
+    @staticmethod
+    def _effective_torque(ctx, tau, forces, stream, dq=None, dforces=None):
+        """tau + J_e^T f_e, and with dq its tangent J_e^T df_e + d(J_e^T)[dq] f_e."""
+        holder = ctx.external_batch
+        if holder is None:
+            return tau if dq is None else (tau, None)
+        _attach_contacts(holder)
+        batch = holder.cuda_batch
+        batch.upload_cuda(q=ctx.q_cuda, stream=stream)
+        batch.upload_contact_forces_cuda(forces=forces, tangents=dforces, stream=stream)
+        if dq is None:
+            y = _cuda.contact_jacobian_transpose_matvec_cuda(batch, stream=stream)
+            _release_contacts(holder)
+            return tau + y
+        batch.upload_tangents_cuda(dq=dq, stream=stream)
+        y, dy = _cuda.contact_jacobian_transpose_matvec_jvp_cuda(batch, stream=stream)
+        batch.clear_contact_force_tangents()
+        _release_contacts(holder)
+        return tau + y, dy
+
+    @staticmethod
+    def _upload(ctx, v, tau, stream):
+        _attach_contacts(ctx)
+        ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, v=v, tau=tau, stream=stream)
+
+    @staticmethod
+    def backward(ctx, _grad_value, grad_carrier, grad_v, grad_lambda):
+        torch = _require_torch()
+        v_c, tau_c, f_c = ctx.saved_tensors
+        stream = _current_stream_handle(torch, ctx.device_index)
+        effective = _CudaConstrainedStepImpl._effective_torque(ctx, tau_c, f_c, stream)
+        _CudaConstrainedStepImpl._upload(ctx, v_c, effective, stream)
+        _, q_bar, v_bar, tau_bar = _cuda.constrained_step_vjp_cuda(
+            ctx.cuda_batch, ctx.dt, ctx.v_next,
+            q_next_bar=None if grad_carrier is None else grad_carrier.contiguous(),
+            v_next_bar=None if grad_v is None else grad_v.contiguous(),
+            lambda_bar=None if grad_lambda is None else grad_lambda.contiguous(),
+            settings=ctx.settings, references=ctx.references, lambda_guess=ctx.forces,
+            stream=stream)
+        _release_contacts(ctx)
+        forces_bar = None
+        holder = ctx.external_batch
+        if holder is not None:
+            # tau_bar is also the cotangent of J_e^T f_e: its q_bar and f_bar.
+            _attach_contacts(holder)
+            holder.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
+            holder.cuda_batch.upload_contact_forces_cuda(forces=f_c, stream=stream)
+            _, external_q_bar, forces_bar = _cuda.contact_jacobian_transpose_matvec_vjp_cuda(
+                holder.cuda_batch, tau_bar.contiguous(), stream=stream)
+            _release_contacts(holder)
+            q_bar = q_bar + external_q_bar
+        q_bar = q_bar if ctx.q_value_was_cuda else q_bar.cpu()
+        return (None, q_bar, v_bar, tau_bar, forces_bar,
+                None, None, None, None, None, None, None, None, None)
+
+    @staticmethod
+    def jvp(ctx, _q_value, dq, dv, dtau, dforces, *_):
+        torch = _require_torch()
+        v_c, tau_c, f_c = ctx.saved_tensors
+        stream = _current_stream_handle(torch, ctx.device_index)
+        dq_c = _tangent(torch, dq, v_c)
+        dtau_c = _tangent(torch, dtau, tau_c)
+        if ctx.external_batch is None:
+            effective = tau_c
+        else:
+            effective, dy = _CudaConstrainedStepImpl._effective_torque(
+                ctx, tau_c, f_c, stream, dq=dq_c, dforces=_tangent(torch, dforces, f_c))
+            dtau_c = dtau_c + dy
+        _CudaConstrainedStepImpl._upload(ctx, v_c, effective, stream)
+        ctx.cuda_batch.upload_tangents_cuda(dq=dq_c, dv=_tangent(torch, dv, v_c), dtau=dtau_c,
+                                            stream=stream)
+        result = _cuda.constrained_step_jvp_cuda(
+            ctx.cuda_batch, ctx.dt, settings=ctx.settings, references=ctx.references,
+            lambda_guess=ctx.forces, stream=stream)
+        _release_contacts(ctx)
+        return None, result[3], result[4], result[5]
+
+
+def _step_dt(dt) -> float:
+    dt = float(dt)
+    if not math.isfinite(dt):
+        raise ValueError("dt must be finite")
+    return dt
+
+
+def step(model: Any, q: Any, v: Any, tau: Any, dt: float, *, contacts: Any = None,
+         contact_forces: Any = None, threads: int = 0, threads_per_block: int = 0,
+         workspace: Any = None):
+    """One semi-implicit Euler step of the forward dynamics, as one autograd node:
+    v_next = v + dt aba(q, v, tau) and q_next = integrate(q, v_next, dt) (the floating base on
+    SE(3), every joint on its own group). -> (q_next, v_next): q_next is a `Configuration` when
+    `q` is one (`q_next.blocks()` gives its blocks), else a `(batch, nv)` tensor. `contacts` with
+    `contact_forces` adds given contact forces (or external forces: wrenches at frames), as for
+    `aba`. Differentiable in q, v, tau and the forces, forward and reverse mode; `dt` is a
+    constant."""
+    if contacts is None and contact_forces is not None:
+        raise ValueError("contact_forces needs contacts=")
+    torch = _require_torch()
+    dt = _step_dt(dt)
+    if workspace is not None:
+        threads = threads_per_block = workspace
+    device_index = _use_cuda_dynamics(model, q, v, tau)
+    q_value, q_carrier = _contact_q(torch, model, q, device_index)
+    forces = None if contacts is None else _contact_forces(torch, contacts, contact_forces, v)
+    if device_index is None:
+        value, carrier, v_next = _get_function(torch, _StepImpl).apply(
+            q_value, q_carrier, v, tau, forces, model, contacts, dt, threads)
+    else:
+        device = torch.device("cuda", device_index)
+        _check_cuda_companions(torch, device, (v, "v"), (tau, "tau"), nv=model.nv)
+        if not isinstance(q, Configuration):
+            _check_cuda_tensor(torch, q, "q", model.nv)
+        value, carrier, v_next = _get_function(torch, _CudaStepImpl).apply(
+            q_value, q_carrier, v, tau, forces, model, contacts, dt, threads_per_block,
+            device_index)
+    return _step_result(model, q, value, carrier), v_next
+
+
+def constrained_step(model: Any, contacts: Any, q: Any, v: Any, tau: Any, dt: float, *,
+                     settings: Any = None, references: Any = None, lambda_guess: Any = None,
+                     external: Any = None, external_forces: Any = None, threads: int = 0,
+                     threads_per_block: int = 0, workspace: Any = None):
+    """One semi-implicit Euler step of the constrained dynamics, as one autograd node:
+    (a, lambda) = constrained_aba(q, v, tau + J_e^T f_e), v_next = v + dt a and
+    q_next = integrate(q, v_next, dt). -> (q_next, v_next, lambda), q_next as for `step`.
+    `contacts`, `settings`, `references` and `lambda_guess` are `constrained_aba`'s (pass the
+    previous step's lambda as `lambda_guess` to warm-start the recursive solver); `external` (an
+    `articulus.ContactSet`) with `external_forces` ((batch, its force_dimension)) are external
+    forces, e.g. wrenches at body frames. Differentiable in q, v, tau and the external forces,
+    forward and reverse mode, through the converged solve; `dt` is a constant."""
+    if external is None and external_forces is not None:
+        raise ValueError("external_forces needs external=")
+    torch = _require_torch()
+    dt = _step_dt(dt)
+    if workspace is not None:
+        threads = threads_per_block = workspace
+    device_index = _use_cuda_dynamics(model, q, v, tau)
+    q_value, q_carrier = _contact_q(torch, model, q, device_index)
+    references = _constraint_references(torch, contacts, references, v)
+    guess = _constraint_guess(torch, contacts, lambda_guess, v, "lambda_guess")
+    forces = None if external is None else _contact_forces(torch, external, external_forces, v)
+    if device_index is None:
+        value, carrier, v_next, lam = _get_function(torch, _ConstrainedStepImpl).apply(
+            q_value, q_carrier, v, tau, forces, model, contacts, settings, references, guess,
+            external, dt, threads)
+    else:
+        device = torch.device("cuda", device_index)
+        _check_cuda_companions(torch, device, (v, "v"), (tau, "tau"), nv=model.nv)
+        if not isinstance(q, Configuration):
+            _check_cuda_tensor(torch, q, "q", model.nv)
+        value, carrier, v_next, lam = _get_function(torch, _CudaConstrainedStepImpl).apply(
+            q_value, q_carrier, v, tau, forces, model, contacts, settings, references, guess,
+            external, dt, threads_per_block, device_index)
+    return _step_result(model, q, value, carrier), v_next, lam
 
 
 @_tracks_parameters

@@ -1,0 +1,335 @@
+#include <articulus/algorithm/cuda/aba.hpp>
+#include <articulus/algorithm/cuda/aba_jvp.hpp>
+#include <articulus/algorithm/cuda/aba_vjp.hpp>
+#include <articulus/algorithm/cuda/constrained_dynamics_jvp.hpp>
+#include <articulus/algorithm/cuda/constrained_dynamics_vjp.hpp>
+#include <articulus/algorithm/cuda/step.hpp>
+
+#include "detail/launch.hpp"
+
+#include <cstddef>
+
+namespace articulus::cuda
+{
+    namespace detail
+    {
+
+        // Reaches the Batch's private launch caches.
+        template <class T> struct StepAccess
+        {
+            static int& threads(Batch<T>& batch, int operation)
+            {
+                return batch.automatic_step_threads_[operation];
+            }
+        };
+
+    } // namespace detail
+
+    namespace
+    {
+
+        enum StepKernel
+        {
+            update_kernel_index,
+            update_jvp_kernel_index,
+            update_vjp_kernel_index,
+            finish_kernel_index,
+        };
+
+        // v_next = v + dt a, then q_next = integrate(q, v_next, dt), for one robot.
+        template <class T>
+        __global__ void step_update_kernel(ModelView<T> model, int batch_size, const T* q,
+            const T* v, const T* a, T dt, T* q_next, T* v_next)
+        {
+            const int robot = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (robot >= batch_size) {
+                return;
+            }
+            const std::size_t B = static_cast<std::size_t>(batch_size);
+            for (int i = 0; i < model.nv; ++i) {
+                const std::size_t entry = i * B + robot;
+                v_next[entry] = v[entry] + dt * a[entry];
+            }
+            for (int joint = 0; joint < model.njoints; ++joint) {
+                const int qi = model.q_index[joint];
+                if (qi < 0) {
+                    continue;
+                }
+                const int vi = model.v_index[joint];
+                T joint_q[7] { };
+                T joint_v[6] { };
+                T joint_q_next[7] { };
+                for (int i = 0; i < model.joint_nq[joint]; ++i) {
+                    joint_q[i] = q[(qi + i) * B + robot];
+                }
+                for (int i = 0; i < model.joint_nv[joint]; ++i) {
+                    joint_v[i] = v_next[(vi + i) * B + robot];
+                }
+                model.joint_models[joint].integrate(joint_q, joint_v, dt, joint_q_next);
+                for (int i = 0; i < model.joint_nq[joint]; ++i) {
+                    q_next[(qi + i) * B + robot] = joint_q_next[i];
+                }
+            }
+        }
+
+        // dv_next = dv + dt da, then dq_next = d integrate [dq, dv_next] at v_next = v + dt a.
+        template <class T>
+        __global__ void step_update_jvp_kernel(ModelView<T> model, int batch_size, const T* v,
+            const T* a, T dt, const T* dq, const T* dv, const T* da, T* dq_next, T* dv_next)
+        {
+            const int robot = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (robot >= batch_size) {
+                return;
+            }
+            const std::size_t B = static_cast<std::size_t>(batch_size);
+            for (int i = 0; i < model.nv; ++i) {
+                const std::size_t entry = i * B + robot;
+                dv_next[entry] = dv[entry] + dt * da[entry];
+            }
+            for (int joint = 0; joint < model.njoints; ++joint) {
+                if (model.q_index[joint] < 0) {
+                    continue;
+                }
+                const int vi = model.v_index[joint];
+                const int count = model.joint_nv[joint];
+                T velocity[6] { };
+                T tangent[6] { };
+                T velocity_tangent[6] { };
+                T result[6] { };
+                for (int i = 0; i < count; ++i) {
+                    const std::size_t entry = (vi + i) * B + robot;
+                    velocity[i] = v[entry] + dt * a[entry];
+                    tangent[i] = dq[entry];
+                    velocity_tangent[i] = dv_next[entry];
+                }
+                model.joint_models[joint].integrate_jvp(
+                    velocity, dt, tangent, velocity_tangent, result);
+                for (int i = 0; i < count; ++i) {
+                    dq_next[(vi + i) * B + robot] = result[i];
+                }
+            }
+        }
+
+        // The integration's cotangents: q_bar its q's, v_bar = v_next_bar + its v_next's and
+        // a_bar = dt v_bar, the cotangent passed to the dynamics.
+        template <class T>
+        __global__ void step_update_vjp_kernel(ModelView<T> model, int batch_size, const T* v_next,
+            T dt, const T* q_next_bar, const T* v_next_bar, T* q_bar, T* v_bar, T* a_bar)
+        {
+            const int robot = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (robot >= batch_size) {
+                return;
+            }
+            const std::size_t B = static_cast<std::size_t>(batch_size);
+            for (int joint = 0; joint < model.njoints; ++joint) {
+                if (model.q_index[joint] < 0) {
+                    continue;
+                }
+                const int vi = model.v_index[joint];
+                const int count = model.joint_nv[joint];
+                T velocity[6] { };
+                T bar[6] { };
+                T joint_q_bar[6] { };
+                T joint_v_bar[6] { };
+                for (int i = 0; i < count; ++i) {
+                    const std::size_t entry = (vi + i) * B + robot;
+                    velocity[i] = v_next[entry];
+                    bar[i] = q_next_bar != nullptr ? q_next_bar[entry] : T(0);
+                }
+                model.joint_models[joint].integrate_vjp(
+                    velocity, dt, bar, joint_q_bar, joint_v_bar);
+                for (int i = 0; i < count; ++i) {
+                    const std::size_t entry = (vi + i) * B + robot;
+                    const T total
+                        = joint_v_bar[i] + (v_next_bar != nullptr ? v_next_bar[entry] : T(0));
+                    q_bar[entry] = joint_q_bar[i];
+                    v_bar[entry] = total;
+                    a_bar[entry] = dt * total;
+                }
+            }
+            // Mimic and fixed joints own no coordinates; every tangent entry belongs to a joint
+            // visited above.
+        }
+
+        // q_bar += the dynamics' q_bar, v_bar += its v_bar.
+        template <class T>
+        __global__ void step_finish_kernel(int nv, int batch_size, const T* dynamics_q_bar,
+            const T* dynamics_v_bar, T* q_bar, T* v_bar)
+        {
+            const int robot = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
+            if (robot >= batch_size) {
+                return;
+            }
+            const std::size_t B = static_cast<std::size_t>(batch_size);
+            for (int i = 0; i < nv; ++i) {
+                const std::size_t entry = i * B + robot;
+                q_bar[entry] += dynamics_q_bar[entry];
+                v_bar[entry] += dynamics_v_bar[entry];
+            }
+        }
+
+        template <class T> void validate_step(const DeviceModel<T>& model, Batch<T>& batch, T dt)
+        {
+#if ARTICULUS_ENABLE_RUNTIME_VALIDATION
+            batch.validate_model(model);
+#else
+            (void)model;
+            (void)batch;
+#endif
+            articulus::detail::require_finite(dt, "step dt");
+        }
+
+        template <class T>
+        void update(const DeviceModel<T>& model, Batch<T>& batch, T dt, T* q_next, T* v_next,
+            cudaStream_t stream)
+        {
+            detail::launch_kernel(batch, step_update_kernel<T>,
+                detail::StepAccess<T>::threads(batch, update_kernel_index), stream,
+                "step update kernel launch", model.view(), batch.batch_size(),
+                static_cast<const T*>(batch.q_data()), static_cast<const T*>(batch.v_data()),
+                static_cast<const T*>(batch.a_data()), dt, q_next, v_next);
+        }
+
+        // Before update(), which may write v_next over the batch's own v.
+        template <class T>
+        void update_jvp(const DeviceModel<T>& model, Batch<T>& batch, T dt, T* dq_next, T* dv_next,
+            cudaStream_t stream)
+        {
+            detail::launch_kernel(batch, step_update_jvp_kernel<T>,
+                detail::StepAccess<T>::threads(batch, update_jvp_kernel_index), stream,
+                "step update tangent kernel launch", model.view(), batch.batch_size(),
+                static_cast<const T*>(batch.v_data()), static_cast<const T*>(batch.a_data()), dt,
+                static_cast<const T*>(batch.dq_data()), static_cast<const T*>(batch.dv_data()),
+                static_cast<const T*>(batch.aba_jvp_da_device()), dq_next, dv_next);
+        }
+
+        // The integration's VJP; leaves a_bar in vjp_a_bar_data() for the dynamics' VJP.
+        template <class T>
+        void update_vjp(const DeviceModel<T>& model, Batch<T>& batch, T dt, const T* v_next,
+            const T* q_next_bar, const T* v_next_bar, T* q_bar, T* v_bar, cudaStream_t stream)
+        {
+            detail::launch_kernel(batch, step_update_vjp_kernel<T>,
+                detail::StepAccess<T>::threads(batch, update_vjp_kernel_index), stream,
+                "step update cotangent kernel launch", model.view(), batch.batch_size(), v_next, dt,
+                q_next_bar, v_next_bar, q_bar, v_bar, batch.vjp_a_bar_data());
+        }
+
+        template <class T>
+        void finish(Batch<T>& batch, const T* dynamics_q_bar, const T* dynamics_v_bar, T* q_bar,
+            T* v_bar, cudaStream_t stream)
+        {
+            detail::launch_kernel(batch, step_finish_kernel<T>,
+                detail::StepAccess<T>::threads(batch, finish_kernel_index), stream,
+                "step finish kernel launch", batch.nv(), batch.batch_size(), dynamics_q_bar,
+                dynamics_v_bar, q_bar, v_bar);
+        }
+
+    } // namespace
+
+    template <class T>
+    void step(const DeviceModel<T>& model, Batch<T>& batch, T dt, T* q_next, T* v_next,
+        cudaStream_t stream)
+    {
+        validate_step(model, batch, dt);
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        aba(model, batch, stream);
+        update(model, batch, dt, q_next, v_next, stream);
+    }
+
+    template <class T>
+    void step_jvp(const DeviceModel<T>& model, Batch<T>& batch, T dt, T* q_next, T* v_next,
+        T* dq_next, T* dv_next, cudaStream_t stream)
+    {
+        validate_step(model, batch, dt);
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        aba_jvp(model, batch, stream);
+        update_jvp(model, batch, dt, dq_next, dv_next, stream);
+        update(model, batch, dt, q_next, v_next, stream);
+    }
+
+    template <class T>
+    void step_vjp(const DeviceModel<T>& model, Batch<T>& batch, T dt, const T* v_next,
+        const T* q_next_bar, const T* v_next_bar, T* q_bar, T* v_bar, T* tau_bar,
+        cudaStream_t stream)
+    {
+        validate_step(model, batch, dt);
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        update_vjp(model, batch, dt, v_next, q_next_bar, v_next_bar, q_bar, v_bar, stream);
+        aba_vjp(model, batch, stream);
+        detail::check(cudaMemcpyAsync(tau_bar, batch.aba_vjp_tau_bar_device(),
+                          sizeof(T) * static_cast<std::size_t>(batch.nv()) * batch.batch_size(),
+                          cudaMemcpyDeviceToDevice, stream),
+            "step tau_bar copy");
+        finish(batch, batch.aba_vjp_q_bar_device(), batch.aba_vjp_v_bar_device(), q_bar, v_bar,
+            stream);
+    }
+
+    template <class T>
+    void constrained_step(const DeviceModel<T>& model, Batch<T>& batch,
+        const ConstraintSettings<T>& settings, T dt, T* q_next, T* v_next, T* lambda,
+        const T* references, cudaStream_t stream)
+    {
+        validate_step(model, batch, dt);
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        constrained_aba(model, batch, settings, batch.a_data(), lambda, references, stream);
+        update(model, batch, dt, q_next, v_next, stream);
+    }
+
+    template <class T>
+    void constrained_step_jvp(const DeviceModel<T>& model, Batch<T>& batch,
+        const ConstraintSettings<T>& settings, T dt, T* q_next, T* v_next, T* lambda, T* dq_next,
+        T* dv_next, T* dlambda, const T* references, cudaStream_t stream)
+    {
+        validate_step(model, batch, dt);
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        constrained_aba_jvp(model, batch, settings, batch.a_data(), lambda,
+            batch.aba_jvp_da_device(), dlambda, references, stream);
+        update_jvp(model, batch, dt, dq_next, dv_next, stream);
+        update(model, batch, dt, q_next, v_next, stream);
+    }
+
+    template <class T>
+    void constrained_step_vjp(const DeviceModel<T>& model, Batch<T>& batch,
+        const ConstraintSettings<T>& settings, T dt, const T* v_next, const T* q_next_bar,
+        const T* v_next_bar, const T* lambda_bar, T* lambda, T* q_bar, T* v_bar, T* tau_bar,
+        const T* references, cudaStream_t stream)
+    {
+        validate_step(model, batch, dt);
+        if (batch.batch_size() == 0) {
+            return;
+        }
+        update_vjp(model, batch, dt, v_next, q_next_bar, v_next_bar, q_bar, v_bar, stream);
+        T* dynamics_q_bar = batch.aba_vjp_q_bar_device();
+        T* dynamics_v_bar = batch.aba_vjp_v_bar_device();
+        constrained_aba_vjp(model, batch, settings, batch.vjp_a_bar_data(), lambda_bar,
+            batch.a_data(), lambda, dynamics_q_bar, dynamics_v_bar, tau_bar, references, stream);
+        finish(batch, dynamics_q_bar, dynamics_v_bar, q_bar, v_bar, stream);
+    }
+
+#define ARTICULUS_CUDA_STEP_INSTANTIATE(T)                                                         \
+    template void step<T>(const DeviceModel<T>&, Batch<T>&, T, T*, T*, cudaStream_t);              \
+    template void step_jvp<T>(const DeviceModel<T>&, Batch<T>&, T, T*, T*, T*, T*, cudaStream_t);  \
+    template void step_vjp<T>(const DeviceModel<T>&, Batch<T>&, T, const T*, const T*, const T*,   \
+        T*, T*, T*, cudaStream_t);                                                                 \
+    template void constrained_step<T>(const DeviceModel<T>&, Batch<T>&,                            \
+        const ConstraintSettings<T>&, T, T*, T*, T*, const T*, cudaStream_t);                      \
+    template void constrained_step_jvp<T>(const DeviceModel<T>&, Batch<T>&,                        \
+        const ConstraintSettings<T>&, T, T*, T*, T*, T*, T*, T*, const T*, cudaStream_t);          \
+    template void constrained_step_vjp<T>(const DeviceModel<T>&, Batch<T>&,                        \
+        const ConstraintSettings<T>&, T, const T*, const T*, const T*, const T*, T*, T*, T*, T*,   \
+        const T*, cudaStream_t);
+    ARTICULUS_CUDA_STEP_INSTANTIATE(float)
+    ARTICULUS_CUDA_STEP_INSTANTIATE(double)
+#undef ARTICULUS_CUDA_STEP_INSTANTIATE
+
+} // namespace articulus::cuda

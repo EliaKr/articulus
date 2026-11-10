@@ -1,0 +1,423 @@
+#include <articulus/algorithm/simd/step.hpp>
+#include <articulus/simd.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <random>
+#include <string>
+#include <vector>
+
+#include "../support/constrained_parity.hpp"
+#include "../support/contact_parity.hpp"
+#include "../support/mixed_joint_model.hpp"
+#include "../support/models.hpp"
+#include "../support/per_robot_parameters.hpp"
+#include "../support/simd_mimic_model.hpp"
+#include "../support/test_runner.hpp"
+
+namespace articulus_test::simd_step
+{
+    using articulus::ContactKind;
+    using articulus::ReferenceFrame;
+    using articulus_test::constrained_parity::settings_of;
+
+    template <class T> T relative_tolerance()
+    {
+        return std::is_same_v<T, float> ? T(2e-4) : T(1e-10);
+    }
+
+    template <class T>
+    void expect_close(const std::string& name, const std::vector<T>& actual,
+        const std::vector<T>& expected, T tolerance)
+    {
+        expect(actual.size() == expected.size(), name + ": sizes differ");
+        T scale = T(1);
+        for (const T value : expected) {
+            scale = std::max(scale, std::abs(value));
+        }
+        for (std::size_t i = 0; i < expected.size(); ++i) {
+            expect(std::abs(actual[i] - expected[i]) <= tolerance * scale,
+                name + " differs at entry " + std::to_string(i) + ": " + std::to_string(actual[i])
+                    + " against " + std::to_string(expected[i]));
+        }
+    }
+
+    template <class T> T dot(const std::vector<T>& a, const std::vector<T>& b)
+    {
+        long double sum = 0;
+        for (std::size_t i = 0; i < a.size(); ++i) {
+            sum += static_cast<long double>(a[i]) * b[i];
+        }
+        return static_cast<T>(sum);
+    }
+
+    template <class T>
+    std::vector<T> robot_major(const std::vector<T>& coordinate_major, int dimension, int batch)
+    {
+        std::vector<T> values(coordinate_major.size());
+        for (int robot = 0; robot < batch; ++robot) {
+            for (int coordinate = 0; coordinate < dimension; ++coordinate) {
+                values[static_cast<std::size_t>(robot) * dimension + coordinate]
+                    = coordinate_major[static_cast<std::size_t>(coordinate) * batch + robot];
+            }
+        }
+        return values;
+    }
+
+    template <class T> std::vector<T> random_vector(std::size_t size, unsigned seed, T range)
+    {
+        std::mt19937_64 rng(seed);
+        std::uniform_real_distribution<T> uniform(-range, range);
+        std::vector<T> values(size);
+        for (T& value : values) {
+            value = uniform(rng);
+        }
+        return values;
+    }
+
+    enum class Mode
+    {
+        plain,
+        given_forces,
+        constrained,
+        constrained_external,
+    };
+
+    std::string name_of(Mode mode)
+    {
+        switch (mode) {
+        case Mode::plain:
+            return "step";
+        case Mode::given_forces:
+            return "step with contact forces";
+        case Mode::constrained:
+            return "constrained_step";
+        default:
+            return "constrained_step with external forces";
+        }
+    }
+
+    // One step family on coordinate-major arrays, for any mode: `f` are the given forces (the
+    // contact forces of step, the external forces of constrained_step), `lambda` the solved
+    // ones (constrained modes only).
+    template <class T, int Width> struct Family
+    {
+        using Workspace = articulus::simd::Workspace<T, Width>;
+
+        Mode mode;
+        const articulus::Model<T>& model;
+        const articulus::ContactSet<T>* given;
+        const articulus::ContactSet<T>* constraints;
+        articulus::ConstraintSettings<T> settings;
+        bool robot_major_layout { false };
+
+        bool constrained() const
+        {
+            return mode == Mode::constrained || mode == Mode::constrained_external;
+        }
+
+        bool has_given() const
+        {
+            return mode == Mode::given_forces || mode == Mode::constrained_external;
+        }
+
+        articulus::ContactForces<T> forces(
+            const T* f, const T* df = nullptr, T* f_bar = nullptr) const
+        {
+            return { given, f, df, f_bar };
+        }
+
+        void forward(Workspace& ws, const T* q, const T* v, const T* tau, const T* f, T dt,
+            T* q_next, T* v_next, T* lambda) const
+        {
+            const T* none = nullptr;
+            namespace simd = articulus::simd;
+            namespace major = articulus::simd::robot_major;
+            const auto contacts = forces(f);
+            const auto* external = has_given() ? &contacts : nullptr;
+            if (robot_major_layout) {
+                if (constrained()) {
+                    major::constrained_step(model, ws, *constraints, q, v, tau, dt, settings,
+                        q_next, v_next, lambda, none, external);
+                } else {
+                    major::step(model, ws, q, v, tau, dt, external, q_next, v_next);
+                }
+            } else if (constrained()) {
+                simd::constrained_step(model, ws, *constraints, q, v, tau, dt, settings, q_next,
+                    v_next, lambda, none, external);
+            } else if (has_given()) {
+                simd::step(model, ws, q, v, tau, dt, contacts, q_next, v_next);
+            } else {
+                simd::step(model, ws, q, v, tau, dt, q_next, v_next);
+            }
+        }
+
+        void jvp(Workspace& ws, const T* q, const T* v, const T* tau, const T* f, const T* dq,
+            const T* dv, const T* dtau, const T* df, T dt, T* q_next, T* v_next, T* lambda,
+            T* dq_next, T* dv_next, T* dlambda) const
+        {
+            const T* none = nullptr;
+            namespace simd = articulus::simd;
+            const auto contacts = forces(f, df);
+            if (constrained()) {
+                simd::constrained_step_jvp(model, ws, *constraints, q, v, tau, dq, dv, dtau, dt,
+                    settings, q_next, v_next, lambda, dq_next, dv_next, dlambda, none,
+                    has_given() ? &contacts : nullptr);
+            } else if (has_given()) {
+                simd::step_jvp(model, ws, q, v, tau, dq, dv, dtau, dt, contacts, q_next, v_next,
+                    dq_next, dv_next);
+            } else {
+                simd::step_jvp(
+                    model, ws, q, v, tau, dq, dv, dtau, dt, q_next, v_next, dq_next, dv_next);
+            }
+        }
+
+        void vjp(Workspace& ws, const T* q, const T* v, const T* tau, const T* f, T dt,
+            const T* v_next, const T* q_next_bar, const T* v_next_bar, const T* lambda_bar,
+            T* lambda, T* q_bar, T* v_bar, T* tau_bar, T* f_bar) const
+        {
+            const T* none = nullptr;
+            namespace simd = articulus::simd;
+            namespace major = articulus::simd::robot_major;
+            const auto contacts = forces(f, nullptr, f_bar);
+            const auto* external = has_given() ? &contacts : nullptr;
+            if (robot_major_layout) {
+                if (constrained()) {
+                    major::constrained_step_vjp(model, ws, *constraints, q, v, tau, dt, v_next,
+                        q_next_bar, v_next_bar, lambda_bar, settings, lambda, q_bar, v_bar, tau_bar,
+                        none, external);
+                } else {
+                    major::step_vjp(model, ws, q, v, tau, dt, v_next, q_next_bar, v_next_bar,
+                        external, q_bar, v_bar, tau_bar);
+                }
+            } else if (constrained()) {
+                simd::constrained_step_vjp(model, ws, *constraints, q, v, tau, dt, v_next,
+                    q_next_bar, v_next_bar, lambda_bar, settings, lambda, q_bar, v_bar, tau_bar,
+                    none, external);
+            } else if (has_given()) {
+                simd::step_vjp(model, ws, q, v, tau, dt, v_next, q_next_bar, v_next_bar, contacts,
+                    q_bar, v_bar, tau_bar);
+            } else {
+                simd::step_vjp(model, ws, q, v, tau, dt, v_next, q_next_bar, v_next_bar, q_bar,
+                    v_bar, tau_bar);
+            }
+        }
+
+        // The composition of the existing algorithms the step must equal.
+        void reference(Workspace& ws, const T* q, const T* v, const T* tau, const T* f, T dt,
+            T* q_next, T* v_next, T* lambda) const
+        {
+            namespace simd = articulus::simd;
+            const std::size_t count = static_cast<std::size_t>(model.nv()) * ws.batch_size();
+            std::vector<T> a(count), effective(tau, tau + count);
+            if (constrained()) {
+                if (has_given()) {
+                    std::vector<T> y(count);
+                    simd::contact_jacobian_transpose_matvec(model, ws, forces(f), q, y.data());
+                    for (std::size_t i = 0; i < count; ++i) {
+                        effective[i] += y[i];
+                    }
+                }
+                simd::constrained_aba(
+                    model, ws, *constraints, q, v, effective.data(), settings, a.data(), lambda);
+            } else if (has_given()) {
+                simd::aba(
+                    model, ws, q, v, tau, static_cast<const T*>(nullptr), forces(f), a.data());
+            } else {
+                simd::aba(model, ws, q, v, tau, a.data());
+            }
+            for (std::size_t i = 0; i < count; ++i) {
+                v_next[i] = v[i] + dt * a[i];
+            }
+            simd::integrate(model, ws, q, v_next, dt, q_next);
+        }
+    };
+
+    // The step against the composition, in place and robot-major; the JVP against central
+    // differences (double; q on the manifold); the VJP as the transpose of the JVP.
+    template <class T, int Width>
+    void test_family(const articulus::Model<T>& model, Mode mode, int threads,
+        articulus::ConstraintSolver solver)
+    {
+        namespace simd = articulus::simd;
+        const int nq = model.nq();
+        const int nv = model.nv();
+        const T dt = T(0.01);
+        const int tip = model.frame_index("contact_tip");
+        const int middle = model.frame_index("contact_middle");
+        const articulus::ContactSet<T> given_set(model,
+            { { middle, ContactKind::Wrench, ReferenceFrame::Local },
+                { tip, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
+        const articulus::ContactSet<T> constraint_set(
+            model, { { tip, ContactKind::Point, ReferenceFrame::LocalWorldAligned } });
+        Family<T, Width> family { mode, model, &given_set, &constraint_set,
+            settings_of<T>(false, solver) };
+        const std::string label = name_of(mode);
+        const int fdim = family.has_given() ? given_set.force_dimension() : 0;
+        const int ldim = family.constrained() ? constraint_set.force_dimension() : 0;
+        for (const int batch : { 1, Width + 1, 3 * Width + 1 }) {
+            const per_robot::Inputs<T> in(model, batch);
+            simd::Workspace<T, Width> ws(model, batch, threads);
+            const std::vector<T>& q = in.state.q;
+            const std::vector<T>& v = in.state.v;
+            const std::vector<T>& tau = in.state.tau;
+            const std::size_t nq_size = static_cast<std::size_t>(nq) * batch;
+            const std::size_t nv_size = static_cast<std::size_t>(nv) * batch;
+            const std::size_t f_size = static_cast<std::size_t>(fdim) * batch;
+            const std::size_t l_size = static_cast<std::size_t>(ldim) * batch;
+            const auto f = random_vector<T>(f_size, 21, T(2));
+            const auto df = random_vector<T>(f_size, 22, T(1));
+
+            std::vector<T> q_expected(nq_size), v_expected(nv_size), l_expected(l_size);
+            family.reference(ws, q.data(), v.data(), tau.data(), f.data(), dt, q_expected.data(),
+                v_expected.data(), l_expected.data());
+            std::vector<T> q_next(nq_size), v_next(nv_size), lambda(l_size);
+            family.forward(ws, q.data(), v.data(), tau.data(), f.data(), dt, q_next.data(),
+                v_next.data(), lambda.data());
+            expect_close(label + " q_next", q_next, q_expected, relative_tolerance<T>());
+            expect_close(label + " v_next", v_next, v_expected, relative_tolerance<T>());
+            expect_close(label + " lambda", lambda, l_expected, relative_tolerance<T>());
+
+            std::vector<T> q_in_place = q, v_in_place = v, l_in_place(l_size);
+            family.forward(ws, q_in_place.data(), v_in_place.data(), tau.data(), f.data(), dt,
+                q_in_place.data(), v_in_place.data(), l_in_place.data());
+            expect_close(label + " in place q_next", q_in_place, q_next, relative_tolerance<T>());
+            expect_close(label + " in place v_next", v_in_place, v_next, relative_tolerance<T>());
+
+            std::vector<T> jq(nq_size), jv(nv_size), jl(l_size), dq_next(nv_size), dv_next(nv_size),
+                dlambda(l_size);
+            family.jvp(ws, q.data(), v.data(), tau.data(), f.data(), in.dq.data(), in.dv.data(),
+                in.dtau.data(), df.data(), dt, jq.data(), jv.data(), jl.data(), dq_next.data(),
+                dv_next.data(), dlambda.data());
+            expect_close(label + " jvp q_next", jq, q_next, relative_tolerance<T>());
+            expect_close(label + " jvp v_next", jv, v_next, relative_tolerance<T>());
+            expect_close(label + " jvp lambda", jl, lambda, relative_tolerance<T>());
+
+            const bool converged
+                = !family.constrained() || solver == articulus::ConstraintSolver::Direct;
+            if (std::is_same_v<T, double> && converged) {
+                const T h = T(1e-6);
+                std::vector<T> qp(nq_size), qm(nq_size), vp(nv_size), vm(nv_size), tp(nv_size),
+                    tm(nv_size), fp(f_size), fm(f_size);
+                simd::integrate(model, ws, q.data(), in.dq.data(), h, qp.data());
+                simd::integrate(model, ws, q.data(), in.dq.data(), -h, qm.data());
+                for (std::size_t i = 0; i < nv_size; ++i) {
+                    vp[i] = v[i] + h * in.dv[i];
+                    vm[i] = v[i] - h * in.dv[i];
+                    tp[i] = tau[i] + h * in.dtau[i];
+                    tm[i] = tau[i] - h * in.dtau[i];
+                }
+                for (std::size_t i = 0; i < f_size; ++i) {
+                    fp[i] = f[i] + h * df[i];
+                    fm[i] = f[i] - h * df[i];
+                }
+                std::vector<T> qnp(nq_size), qnm(nq_size), vnp(nv_size), vnm(nv_size), lp(l_size),
+                    lm(l_size);
+                family.forward(ws, qp.data(), vp.data(), tp.data(), fp.data(), dt, qnp.data(),
+                    vnp.data(), lp.data());
+                family.forward(ws, qm.data(), vm.data(), tm.data(), fm.data(), dt, qnm.data(),
+                    vnm.data(), lm.data());
+                std::vector<T> dq_fd(nv_size), dv_fd(nv_size), dl_fd(l_size);
+                simd::difference(model, ws, qnm.data(), qnp.data(), dq_fd.data());
+                for (std::size_t i = 0; i < nv_size; ++i) {
+                    dq_fd[i] /= 2 * h;
+                    dv_fd[i] = (vnp[i] - vnm[i]) / (2 * h);
+                }
+                for (std::size_t i = 0; i < l_size; ++i) {
+                    dl_fd[i] = (lp[i] - lm[i]) / (2 * h);
+                }
+                expect_close(label + " jvp dq_next", dq_next, dq_fd, T(1e-6));
+                expect_close(label + " jvp dv_next", dv_next, dv_fd, T(1e-6));
+                expect_close(label + " jvp dlambda", dlambda, dl_fd, T(1e-5));
+            }
+
+            const auto q_next_bar = random_vector<T>(nv_size, 3, T(1));
+            const auto v_next_bar = random_vector<T>(nv_size, 4, T(1));
+            const auto lambda_bar = random_vector<T>(l_size, 5, T(1));
+            std::vector<T> q_bar(nv_size), v_bar(nv_size), tau_bar(nv_size), f_bar(f_size),
+                vjp_lambda(l_size);
+            family.vjp(ws, q.data(), v.data(), tau.data(), f.data(), dt, v_next.data(),
+                q_next_bar.data(), v_next_bar.data(), lambda_bar.data(), vjp_lambda.data(),
+                q_bar.data(), v_bar.data(), tau_bar.data(), f_bar.data());
+            expect_close(label + " vjp lambda", vjp_lambda, lambda, relative_tolerance<T>());
+            const T forward
+                = dot(q_next_bar, dq_next) + dot(v_next_bar, dv_next) + dot(lambda_bar, dlambda);
+            const T reverse
+                = dot(q_bar, in.dq) + dot(v_bar, in.dv) + dot(tau_bar, in.dtau) + dot(f_bar, df);
+            expect(std::abs(forward - reverse)
+                    <= 100 * relative_tolerance<T>() * std::max(T(1), std::abs(forward)),
+                label + " vjp is not the transpose of the jvp: " + std::to_string(forward)
+                    + " against " + std::to_string(reverse));
+
+            // Robot-major, and the cotangent of v_next alone (a null q_next_bar).
+            family.robot_major_layout = true;
+            const auto rq = robot_major(q, nq, batch), rv = robot_major(v, nv, batch),
+                       rtau = robot_major(tau, nv, batch), rf = robot_major(f, fdim, batch);
+            std::vector<T> rq_next(nq_size), rv_next(nv_size), rl(l_size);
+            family.forward(ws, rq.data(), rv.data(), rtau.data(), rf.data(), dt, rq_next.data(),
+                rv_next.data(), rl.data());
+            expect_close(label + " robot-major q_next", rq_next, robot_major(q_next, nq, batch),
+                relative_tolerance<T>());
+            expect_close(label + " robot-major v_next", rv_next, robot_major(v_next, nv, batch),
+                relative_tolerance<T>());
+            std::vector<T> rq_bar(nv_size), rv_bar(nv_size), rtau_bar(nv_size), rf_bar(f_size),
+                rvl(l_size);
+            family.vjp(ws, rq.data(), rv.data(), rtau.data(), rf.data(), dt, rv_next.data(),
+                robot_major(q_next_bar, nv, batch).data(),
+                robot_major(v_next_bar, nv, batch).data(),
+                robot_major(lambda_bar, ldim, batch).data(), rvl.data(), rq_bar.data(),
+                rv_bar.data(), rtau_bar.data(), rf_bar.data());
+            expect_close(label + " robot-major q_bar", rq_bar, robot_major(q_bar, nv, batch),
+                relative_tolerance<T>());
+            expect_close(label + " robot-major tau_bar", rtau_bar, robot_major(tau_bar, nv, batch),
+                relative_tolerance<T>());
+            expect_close(label + " robot-major f_bar", rf_bar, robot_major(f_bar, fdim, batch),
+                relative_tolerance<T>());
+            family.robot_major_layout = false;
+
+            std::vector<T> zero(nv_size, T(0)), nq_bar(nv_size), nv_bar(nv_size), ntau_bar(nv_size),
+                nf_bar(f_size), nl(l_size), zq_bar(nv_size), zv_bar(nv_size), ztau_bar(nv_size),
+                zf_bar(f_size), zl(l_size);
+            family.vjp(ws, q.data(), v.data(), tau.data(), f.data(), dt, v_next.data(),
+                static_cast<const T*>(nullptr), v_next_bar.data(), lambda_bar.data(), nl.data(),
+                nq_bar.data(), nv_bar.data(), ntau_bar.data(), nf_bar.data());
+            family.vjp(ws, q.data(), v.data(), tau.data(), f.data(), dt, v_next.data(), zero.data(),
+                v_next_bar.data(), lambda_bar.data(), zl.data(), zq_bar.data(), zv_bar.data(),
+                ztau_bar.data(), zf_bar.data());
+            expect_close(
+                label + " vjp with a null q_next_bar", nq_bar, zq_bar, relative_tolerance<T>());
+        }
+    }
+
+    template <class T, int Width> void test_all(int threads)
+    {
+        using articulus_test::contact_parity::with_contact_frames;
+        const std::vector<articulus::Model<T>> models { with_contact_frames(
+                                                            make_mixed_joint_model<T>()),
+            with_contact_frames(models::hinge_ball_free_chain<T>()),
+            with_contact_frames(models::branching_tree<T>()),
+            with_contact_frames(simd_mimic::make_model<T>(true)) };
+        for (const auto& model : models) {
+            for (const Mode mode : { Mode::plain, Mode::given_forces, Mode::constrained,
+                     Mode::constrained_external }) {
+                test_family<T, Width>(model, mode, threads, articulus::ConstraintSolver::Direct);
+            }
+            test_family<T, Width>(
+                model, Mode::constrained_external, threads, articulus::ConstraintSolver::Recursive);
+        }
+    }
+
+    TestCases cases()
+    {
+        constexpr int float_width = articulus::simd::native_width_v<float>;
+        constexpr int double_width = articulus::simd::native_width_v<double>;
+        return {
+            { "step<double, native>", [] { test_all<double, double_width>(1); } },
+            { "step<double, native, 3 threads>", [] { test_all<double, double_width>(3); } },
+            { "step<double, 1>", [] { test_all<double, 1>(1); } },
+            { "step<float, native>", [] { test_all<float, float_width>(1); } },
+        };
+    }
+
+} // namespace articulus_test::simd_step

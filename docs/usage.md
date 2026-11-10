@@ -1096,6 +1096,40 @@ coordinate-major only; `cuda::` runs on the batch's attached set and state, with
 
 The math is in [articulus_math.pdf](articulus_math.pdf), Section "Constrained dynamics".
 
+## Semi-implicit Euler steps
+
+A step advances every robot by one semi-implicit Euler step, `v' = v + dt a` then `q' = integrate(q, v', dt)` (the
+floating base on SE(3), every joint on its own group), with `a` from `aba` (given contact forces optional) or from
+`constrained_aba`. External forces of a second contact set (for example wrenches at body frames) enter the constrained
+step as `tau + J_e^T f_e`. The JVPs and VJPs are those of the composition; tangents and cotangents of `q` are in the
+tangent layout of `v`, as for `aba_vjp`.
+
+```cpp
+#include <articulus/algorithm/simd/step.hpp>
+
+simd::step(model, ws, q, v, tau, dt, q_next, v_next);                     // outputs may be q and v
+simd::step(model, ws, q, v, tau, dt, articulus::ContactForces<double> { &contacts, forces }, q_next, v_next);
+simd::step_jvp(model, ws, q, v, tau, dq, dv, dtau, dt, q_next, v_next, dq_next, dv_next);
+simd::step_vjp(model, ws, q, v, tau, dt, v_next, q_next_bar, v_next_bar, q_bar, v_bar, tau_bar);
+
+const articulus::ContactForces<double> external { &wrenches, wrench_values };   // optional
+simd::constrained_step(model, ws, contacts, q, v, tau, dt, settings, q_next, v_next, lambda, references, &external);
+simd::constrained_step_vjp(model, ws, contacts, q, v, tau, dt, v_next, q_next_bar, v_next_bar, lambda_bar, settings,
+    lambda, q_bar, v_bar, tau_bar, references, &external);   // external.cotangents receives f_e's
+```
+
+The VJPs take the step's own `v_next` and recompute the dynamics; a null `q_next_bar`, `v_next_bar` or `lambda_bar` is
+zero. Given forces' tangents and cotangents go through `ContactForces::tangents` and `::cotangents`, as for `aba`. With
+`settings.warm_start`, `lambda` is also the solver's initial guess (pass the previous step's). `simd::robot_major::` has
+the same functions (taking the contact forces by pointer, null for none); the scratch is allocated in the workspace on
+the first call.
+
+`cuda::step`, `step_jvp`, `step_vjp`, `constrained_step`, `constrained_step_jvp` and `constrained_step_vjp` run on the
+batch's uploaded state, tangents and attached contact set, into device arrays of the caller in the batch layout (which
+may be the batch's own `q_data()` and `v_data()`). A batch holds one contact set, so external forces go into `tau`:
+compute `J_e^T f_e` with `cuda::contact_jacobian_transpose_matvec` on a batch holding their set and add it before
+uploading; its cotangent is the step's `tau_bar`.
+
 ## Armature, damping and friction
 
 These are off by default. A model can apply them to its joints, per velocity coordinate:

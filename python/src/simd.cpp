@@ -28,6 +28,7 @@
 #include <articulus/algorithm/simd/rnea_derivatives.hpp>
 #include <articulus/algorithm/simd/rnea_jvp.hpp>
 #include <articulus/algorithm/simd/rnea_vjp.hpp>
+#include <articulus/algorithm/simd/step.hpp>
 #include <articulus/simd.hpp>
 
 #include <random>
@@ -2743,6 +2744,274 @@ namespace articulus_py
                 "Coordinate arrays (n, batch), contact arrays (force_dimension, batch), "
                 "references (7 * contacts, batch):");
             bind_layout(
+                ConstraintLayout<true> { }, "_", "_robot_major", "Robot-major arrays (batch, n):");
+
+            // ---- semi-implicit Euler steps, both layouts ----------------------------------------
+            const auto tangent_of = [](const B& b, const std::optional<In2<T>>& values,
+                                        const char* message) -> const T* {
+                require(!values || values->size() == static_cast<std::size_t>(b.nv()) * b.robots(),
+                    message);
+                return values ? values->data() : nullptr;
+            };
+            const auto bind_steps = [&](auto layout, const std::string& prefix,
+                                        const std::string& suffix, const char* shapes) {
+                using Out = typename decltype(layout)::template Out<T>;
+                constexpr bool robot = decltype(layout)::robot_major;
+                const auto name = [&](const char* base) { return prefix + base + suffix; };
+                sub.def(
+                    name("step").c_str(),
+                    [=](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, T dt,
+                        const articulus::ContactSet<T>* contacts,
+                        const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                        Out q_next(b, b.nq()), v_next(b, b.nv());
+                        ContactArguments<T> contact(
+                            contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
+                        const auto* forces = contact ? &contact.forces : nullptr;
+                        run_native(b.mutex, release_gil, [&] {
+                            if constexpr (robot) {
+                                simd::robot_major::step(b.model(), b.workspace, q.data(), v.data(),
+                                    tau.data(), dt, forces, q_next.data(), v_next.data());
+                            } else {
+                                simd::detail::step<simd::ArrayLayout::coordinate_major>(b.model(),
+                                    b.workspace, q.data(), v.data(), tau.data(), dt, forces,
+                                    q_next.data(), v_next.data());
+                            }
+                        });
+                        return nb::make_tuple(q_next.object, v_next.object);
+                    },
+                    "workspace"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, nb::kw_only(),
+                    "contacts"_a = none, "contact_forces"_a = none, "release_gil"_a = true,
+                    (std::string(shapes)
+                        + " (q_next, v_next): one semi-implicit Euler step, v_next = v + dt aba(q, "
+                          "v, "
+                          "tau), q_next = integrate(q, v_next, dt), with the given contact forces.")
+                        .c_str());
+                sub.def(
+                    name("step_jvp").c_str(),
+                    [=](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, const In2<T>& dq,
+                        const In2<T>& dv, const In2<T>& dtau, T dt,
+                        const articulus::ContactSet<T>* contacts,
+                        const std::optional<In2<T>>& contact_forces,
+                        const std::optional<In2<T>>& contact_force_tangents, bool release_gil) {
+                        Out q_next(b, b.nq()), v_next(b, b.nv()), dq_next(b, b.nv()),
+                            dv_next(b, b.nv());
+                        ContactArguments<T> contact(
+                            contacts, contact_forces, contact_force_tangents, b.robots());
+                        const auto* forces = contact ? &contact.forces : nullptr;
+                        run_native(b.mutex, release_gil, [&] {
+                            if constexpr (robot) {
+                                simd::robot_major::step_jvp(b.model(), b.workspace, q.data(),
+                                    v.data(), tau.data(), dq.data(), dv.data(), dtau.data(), dt,
+                                    forces, q_next.data(), v_next.data(), dq_next.data(),
+                                    dv_next.data());
+                            } else {
+                                simd::detail::step_jvp<simd::ArrayLayout::coordinate_major>(
+                                    b.model(), b.workspace, q.data(), v.data(), tau.data(),
+                                    dq.data(), dv.data(), dtau.data(), dt, forces, q_next.data(),
+                                    v_next.data(), dq_next.data(), dv_next.data());
+                            }
+                        });
+                        return nb::make_tuple(
+                            q_next.object, v_next.object, dq_next.object, dv_next.object);
+                    },
+                    "workspace"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a, "dt"_a,
+                    nb::kw_only(), "contacts"_a = none, "contact_forces"_a = none,
+                    "contact_force_tangents"_a = none, "release_gil"_a = true,
+                    (std::string(shapes)
+                        + " (q_next, v_next, dq_next, dv_next); dq and dq_next "
+                          "in the tangent layout of v.")
+                        .c_str());
+                sub.def(
+                    name("step_vjp").c_str(),
+                    [=](B& b, const In2<T>& q, const In2<T>& v, const In2<T>& tau, T dt,
+                        const In2<T>& v_next, const std::optional<In2<T>>& q_next_bar,
+                        const std::optional<In2<T>>& v_next_bar,
+                        const articulus::ContactSet<T>* contacts,
+                        const std::optional<In2<T>>& contact_forces, bool release_gil) {
+                        const T* pq_bar
+                            = tangent_of(b, q_next_bar, "q_next_bar must hold nv values per robot");
+                        const T* pv_bar
+                            = tangent_of(b, v_next_bar, "v_next_bar must hold nv values per robot");
+                        Out q_bar(b, b.nv()), v_bar(b, b.nv()), tau_bar(b, b.nv());
+                        ContactArguments<T> contact(
+                            contacts, contact_forces, std::optional<In2<T>> { }, b.robots());
+                        std::optional<Out> forces_bar;
+                        if (contact) {
+                            forces_bar.emplace(
+                                b, static_cast<std::size_t>(contact.set->force_dimension()));
+                            contact.forces.cotangents = forces_bar->data();
+                        }
+                        const auto* forces = contact ? &contact.forces : nullptr;
+                        run_native(b.mutex, release_gil, [&] {
+                            if constexpr (robot) {
+                                simd::robot_major::step_vjp(b.model(), b.workspace, q.data(),
+                                    v.data(), tau.data(), dt, v_next.data(), pq_bar, pv_bar, forces,
+                                    q_bar.data(), v_bar.data(), tau_bar.data());
+                            } else {
+                                simd::detail::step_vjp<simd::ArrayLayout::coordinate_major>(
+                                    b.model(), b.workspace, q.data(), v.data(), tau.data(), dt,
+                                    v_next.data(), pq_bar, pv_bar, forces, q_bar.data(),
+                                    v_bar.data(), tau_bar.data());
+                            }
+                        });
+                        return contact ? nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object,
+                                             forces_bar->object)
+                                       : nb::make_tuple(q_bar.object, v_bar.object, tau_bar.object);
+                    },
+                    "workspace"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, "v_next"_a, nb::kw_only(),
+                    "q_next_bar"_a = none, "v_next_bar"_a = none, "contacts"_a = none,
+                    "contact_forces"_a = none, "release_gil"_a = true,
+                    (std::string(shapes)
+                        + " (q_bar, v_bar, tau_bar[, contact_forces_bar]); v_next is step's own "
+                          "output, q_next_bar and q_bar in the tangent layout of v.")
+                        .c_str());
+                sub.def(
+                    name("constrained_step").c_str(),
+                    [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                        const In2<T>& v, const In2<T>& tau, T dt,
+                        const PyConstraintSettings* settings,
+                        const std::optional<In2<T>>& references,
+                        const std::optional<In2<T>>& lambda_guess,
+                        const articulus::ContactSet<T>* external,
+                        const std::optional<In2<T>>& external_forces, bool release_gil) {
+                        const T* r = refs(b, contacts, references);
+                        Out q_next(b, b.nq()), v_next(b, b.nv()), lambda(b, rows_of(contacts));
+                        const auto s = with_guess(b, contacts, settings, lambda_guess, robot,
+                            lambda.data(), "lambda_guess must have the shape of lambda");
+                        ContactArguments<T> given(
+                            external, external_forces, std::optional<In2<T>> { }, b.robots());
+                        const auto* forces = given ? &given.forces : nullptr;
+                        articulus::ConstraintResult<T> result;
+                        run_native(b.mutex, release_gil, [&] {
+                            if constexpr (robot) {
+                                result = simd::robot_major::constrained_step(b.model(), b.workspace,
+                                    contacts, q.data(), v.data(), tau.data(), dt, s, q_next.data(),
+                                    v_next.data(), lambda.data(), r, forces);
+                            } else {
+                                result = simd::constrained_step(b.model(), b.workspace, contacts,
+                                    q.data(), v.data(), tau.data(), dt, s, q_next.data(),
+                                    v_next.data(), lambda.data(), r, forces);
+                            }
+                        });
+                        return nb::make_tuple(q_next.object, v_next.object, lambda.object,
+                            PyConstraintResult(result));
+                    },
+                    "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, nb::kw_only(),
+                    "settings"_a = none, "references"_a = none, "lambda_guess"_a = none,
+                    "external"_a = none, "external_forces"_a = none, "release_gil"_a = true,
+                    (std::string(shapes)
+                        + " (q_next, v_next, lambda, result): one semi-implicit Euler step of "
+                          "constrained_aba, with the external forces (a contact set and its "
+                          "forces) added to tau as J_e^T f_e.")
+                        .c_str());
+                sub.def(
+                    name("constrained_step_jvp").c_str(),
+                    [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                        const In2<T>& v, const In2<T>& tau, const In2<T>& dq, const In2<T>& dv,
+                        const In2<T>& dtau, T dt, const PyConstraintSettings* settings,
+                        const std::optional<In2<T>>& references,
+                        const std::optional<In2<T>>& lambda_guess,
+                        const articulus::ContactSet<T>* external,
+                        const std::optional<In2<T>>& external_forces,
+                        const std::optional<In2<T>>& external_force_tangents, bool release_gil) {
+                        const T* r = refs(b, contacts, references);
+                        Out q_next(b, b.nq()), v_next(b, b.nv()), lambda(b, rows_of(contacts)),
+                            dq_next(b, b.nv()), dv_next(b, b.nv()), dlambda(b, rows_of(contacts));
+                        const auto s = with_guess(b, contacts, settings, lambda_guess, robot,
+                            lambda.data(), "lambda_guess must have the shape of lambda");
+                        ContactArguments<T> given(
+                            external, external_forces, external_force_tangents, b.robots());
+                        const auto* forces = given ? &given.forces : nullptr;
+                        articulus::ConstraintResult<T> result;
+                        run_native(b.mutex, release_gil, [&] {
+                            if constexpr (robot) {
+                                result = simd::robot_major::constrained_step_jvp(b.model(),
+                                    b.workspace, contacts, q.data(), v.data(), tau.data(),
+                                    dq.data(), dv.data(), dtau.data(), dt, s, q_next.data(),
+                                    v_next.data(), lambda.data(), dq_next.data(), dv_next.data(),
+                                    dlambda.data(), r, forces);
+                            } else {
+                                result = simd::constrained_step_jvp(b.model(), b.workspace,
+                                    contacts, q.data(), v.data(), tau.data(), dq.data(), dv.data(),
+                                    dtau.data(), dt, s, q_next.data(), v_next.data(), lambda.data(),
+                                    dq_next.data(), dv_next.data(), dlambda.data(), r, forces);
+                            }
+                        });
+                        return nb::make_tuple(q_next.object, v_next.object, lambda.object,
+                            dq_next.object, dv_next.object, dlambda.object,
+                            PyConstraintResult(result));
+                    },
+                    "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dq"_a, "dv"_a, "dtau"_a,
+                    "dt"_a, nb::kw_only(), "settings"_a = none, "references"_a = none,
+                    "lambda_guess"_a = none, "external"_a = none, "external_forces"_a = none,
+                    "external_force_tangents"_a = none, "release_gil"_a = true,
+                    (std::string(shapes)
+                        + " (q_next, v_next, lambda, dq_next, dv_next, dlambda, result).")
+                        .c_str());
+                sub.def(
+                    name("constrained_step_vjp").c_str(),
+                    [=](B& b, const articulus::ContactSet<T>& contacts, const In2<T>& q,
+                        const In2<T>& v, const In2<T>& tau, T dt, const In2<T>& v_next,
+                        const std::optional<In2<T>>& q_next_bar,
+                        const std::optional<In2<T>>& v_next_bar,
+                        const std::optional<In2<T>>& lambda_bar,
+                        const PyConstraintSettings* settings,
+                        const std::optional<In2<T>>& references,
+                        const std::optional<In2<T>>& lambda_guess,
+                        const articulus::ContactSet<T>* external,
+                        const std::optional<In2<T>>& external_forces, bool release_gil) {
+                        const T* r = refs(b, contacts, references);
+                        const T* pq_bar
+                            = tangent_of(b, q_next_bar, "q_next_bar must hold nv values per robot");
+                        const T* pv_bar
+                            = tangent_of(b, v_next_bar, "v_next_bar must hold nv values per robot");
+                        const T* pl = bar_of(b, contacts, lambda_bar,
+                            "lambda_bar must hold force_dimension values per robot");
+                        Out lambda(b, rows_of(contacts)), q_bar(b, b.nv()), v_bar(b, b.nv()),
+                            tau_bar(b, b.nv());
+                        const auto s = with_guess(b, contacts, settings, lambda_guess, robot,
+                            lambda.data(), "lambda_guess must have the shape of lambda");
+                        ContactArguments<T> given(
+                            external, external_forces, std::optional<In2<T>> { }, b.robots());
+                        std::optional<Out> forces_bar;
+                        if (given) {
+                            forces_bar.emplace(
+                                b, static_cast<std::size_t>(given.set->force_dimension()));
+                            given.forces.cotangents = forces_bar->data();
+                        }
+                        const auto* forces = given ? &given.forces : nullptr;
+                        articulus::ConstraintResult<T> result;
+                        run_native(b.mutex, release_gil, [&] {
+                            if constexpr (robot) {
+                                result = simd::robot_major::constrained_step_vjp(b.model(),
+                                    b.workspace, contacts, q.data(), v.data(), tau.data(), dt,
+                                    v_next.data(), pq_bar, pv_bar, pl, s, lambda.data(),
+                                    q_bar.data(), v_bar.data(), tau_bar.data(), r, forces);
+                            } else {
+                                result = simd::constrained_step_vjp(b.model(), b.workspace,
+                                    contacts, q.data(), v.data(), tau.data(), dt, v_next.data(),
+                                    pq_bar, pv_bar, pl, s, lambda.data(), q_bar.data(),
+                                    v_bar.data(), tau_bar.data(), r, forces);
+                            }
+                        });
+                        return given
+                            ? nb::make_tuple(lambda.object, q_bar.object, v_bar.object,
+                                  tau_bar.object, forces_bar->object, PyConstraintResult(result))
+                            : nb::make_tuple(lambda.object, q_bar.object, v_bar.object,
+                                  tau_bar.object, PyConstraintResult(result));
+                    },
+                    "workspace"_a, "contacts"_a, "q"_a, "v"_a, "tau"_a, "dt"_a, "v_next"_a,
+                    nb::kw_only(), "q_next_bar"_a = none, "v_next_bar"_a = none,
+                    "lambda_bar"_a = none, "settings"_a = none, "references"_a = none,
+                    "lambda_guess"_a = none, "external"_a = none, "external_forces"_a = none,
+                    "release_gil"_a = true,
+                    (std::string(shapes)
+                        + " (lambda, q_bar, v_bar, tau_bar[, external_forces_bar], result).")
+                        .c_str());
+            };
+            bind_steps(ConstraintLayout<false> { }, "", "",
+                "Coordinate arrays (n, batch), contact arrays (force_dimension, batch):");
+            bind_steps(
                 ConstraintLayout<true> { }, "_", "_robot_major", "Robot-major arrays (batch, n):");
             sub.def(
                 "constrained_aba_derivatives",
