@@ -279,6 +279,27 @@ def test_scalar_and_batch_bindings():
         np.testing.assert_allclose(com_q_bar[:, i], arti.center_of_mass_vjp(model, q[:, i], com_bar[:, i]), atol=1e-10)
 
 
+@pytest.mark.parametrize("make_model", [fixed_base_model, floating_model])
+def test_batch_jacobian_vjps_match_the_scalar_library(make_model):
+    import articulus.batch as batch
+    model = make_model()
+    count = 5
+    rng = np.random.default_rng(4)
+    q = np.stack([np.asarray(arti.random_configuration(model, seed=i)) for i in range(count)], 1)
+    workspace = batch.BatchWorkspace(model, count)
+    jacobian_bar = rng.uniform(-1, 1, (6, model.nv, count))     # the shape frame_jacobian returns
+    frame, body = frames_of(model)[0], model.num_bodies - 1
+    frame_q_bar = batch.frame_jacobian_vjp(workspace, q, frame, jacobian_bar)
+    body_q_bar = batch.body_jacobian_vjp(workspace, q, body, jacobian_bar)
+    assert frame_q_bar.shape == (model.nv, count)
+    for i in range(count):
+        bar = np.ascontiguousarray(jacobian_bar[..., i].T)
+        np.testing.assert_allclose(frame_q_bar[:, i], arti.frame_jacobian_vjp(model, q[:, i], frame, bar), atol=1e-10)
+        np.testing.assert_allclose(body_q_bar[:, i], arti.body_jacobian_vjp(model, q[:, i], body, bar), atol=1e-10)
+    with pytest.raises(ValueError, match="shape"):
+        batch.frame_jacobian_vjp(workspace, q, frame, np.zeros((model.nv, 6, count)))
+
+
 @pytest.mark.parametrize("device", DEVICES)
 def test_bad_frame_raises(device):
     model = fixed_base_model()

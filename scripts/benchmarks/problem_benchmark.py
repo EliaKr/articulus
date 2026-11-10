@@ -55,6 +55,10 @@ def parse_args():
     parser.add_argument("--cuda-graphs", choices=("on", "off"), default="on",
                         help="torch libraries on CUDA: replay each cell as a CUDA graph (frax "
                              "compiles its whole cell anyway); the CSV's mode column says which")
+    parser.add_argument("--articulus-cpu", choices=("native", "torch"), default="native",
+                        help="Articulus's CPU bptt and ik: on articulus.batch with hand-written "
+                             "backward passes, or on articulus.torch with autograd (the row "
+                             "'Articulus torch-CPU')")
     parser.add_argument("--out", help="directory for the CSV rows and the outputs")
     parser.add_argument("--check", metavar="DIR", help="compare the outputs saved in DIR")
     return parser.parse_args()
@@ -143,7 +147,7 @@ def main():
                     try:
                         cell = make_cell(args.library, impl, native_impl, problem, model_name,
                                          robots, args.precision, device, inputs, info,
-                                         args.trajopt_io == "device")
+                                         args.trajopt_io == "device", args.articulus_cpu)
                     except NotSupported as reason:
                         print(f"SKIP {args.library} {problem} {model_name} {device}: {reason}",
                               flush=True)
@@ -194,7 +198,7 @@ def cell_mode(cell) -> str:
 
 
 def make_cell(library, impl, native_impl, problem, model_name, robots, precision, device,
-              inputs, info, resident=False):
+              inputs, info, resident=False, articulus_cpu="native"):
     if library == "bard" and problem in ("trajopt_fd", "trajopt_id", "bptt"):
         raise NotSupported("Bard's autograd does not differentiate ABA or RNEA with respect to q")
     if problem in ("trajopt_fd", "trajopt_id"):
@@ -208,7 +212,13 @@ def make_cell(library, impl, native_impl, problem, model_name, robots, precision
         return native_impl.ArticulusSimdSimulation(model_name, robots, precision, inputs, info)
     if library == "articulus" and problem == "sim_dr" and device == "cpu":
         return native_impl.ArticulusSimdSimulation(model_name, robots, precision, inputs, info)
+    if library == "articulus" and device == "cpu" and articulus_cpu == "native":
+        native = {"bptt": native_impl.ArticulusSimdBptt,
+                  "ik": native_impl.ArticulusSimdInverseKinematics}[problem]
+        return native(model_name, robots, precision, inputs, info)
     lib = impl.LIBRARIES[library](model_name, robots, precision, device, ik=problem == "ik")
+    if library == "articulus" and device == "cpu":
+        lib.name = "Articulus torch"
     return impl.PROBLEMS[problem](lib, inputs, info)
 
 

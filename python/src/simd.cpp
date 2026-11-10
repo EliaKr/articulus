@@ -124,6 +124,24 @@ namespace articulus_py
             T* data() { return buffer.data(); }
         };
 
+        // A (6, nv, batch) Jacobian cotangent, in the column-major storage of the Jacobian
+        // outputs below (entry (r, c) of robot k at (6 * c + r) * batch + k).
+        template <class T>
+        std::vector<T> jacobian_cotangent(const PyBatch<T>& b, const In3<T>& bar, const char* name)
+        {
+            const std::size_t nv = b.nv(), robots = b.robots();
+            require(bar.shape(0) == 6 && bar.shape(1) == nv && bar.shape(2) == robots,
+                std::string(name) + " must have shape (6, nv, batch)");
+            std::vector<T> columns(6 * nv * robots);
+            for (std::size_t r = 0; r < 6; ++r) {
+                for (std::size_t c = 0; c < nv; ++c) {
+                    std::copy_n(bar.data() + (r * nv + c) * robots, robots,
+                        columns.data() + (6 * c + r) * robots);
+                }
+            }
+            return columns;
+        }
+
         // The two layouts of the constrained-dynamics bindings.
         template <bool RobotMajor> struct ConstraintLayout
         {
@@ -737,6 +755,40 @@ namespace articulus_py
                 "release_gil"_a = true,
                 "Analytical cotangents of frame_kinematics, each given bar (frames, 6, batch): "
                 "(q_bar, v_bar, a_bar), each (nv, batch).");
+            sub.def(
+                "frame_jacobian_vjp",
+                [](B& b, const In2<T>& q, int frame, const In3<T>& jacobian_bar, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const std::vector<T> columns
+                        = jacobian_cotangent(b, jacobian_bar, "jacobian_bar");
+                    VecOut<T> q_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::frame_jacobian_vjp(
+                            b.model(), b.workspace, pq, frame, columns.data(), q_bar.data());
+                    });
+                    return q_bar.object;
+                },
+                "workspace"_a, "q"_a, "frame"_a, "jacobian_bar"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "The q cotangent (nv, batch) of a frame's local Jacobian, for a cotangent "
+                "(6, nv, batch) on it, without any second-order tensor.");
+            sub.def(
+                "body_jacobian_vjp",
+                [](B& b, const In2<T>& q, int body, const In3<T>& jacobian_bar, bool release_gil) {
+                    const T* pq = input(b, q, b.nq(), "q");
+                    const std::vector<T> columns
+                        = jacobian_cotangent(b, jacobian_bar, "jacobian_bar");
+                    VecOut<T> q_bar(b, b.nv());
+                    run_native(b.mutex, release_gil, [&] {
+                        simd::body_jacobian_vjp(
+                            b.model(), b.workspace, pq, body, columns.data(), q_bar.data());
+                    });
+                    return q_bar.object;
+                },
+                "workspace"_a, "q"_a, "body"_a, "jacobian_bar"_a, nb::kw_only(),
+                "release_gil"_a = true,
+                "The q cotangent (nv, batch) of a body's local Jacobian, for a cotangent "
+                "(6, nv, batch) on it, without any second-order tensor.");
             sub.def(
                 "center_of_mass_vjp",
                 [](B& b, const In2<T>& q, const In2<T>& com_bar, bool release_gil) {

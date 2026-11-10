@@ -606,6 +606,7 @@ def compare_tables(data):
 # rollout problems are CUDA graphs (mode cuda-graph), with the eager rows beside them; its trajopt
 # rows are one native batched call per iteration, which a graph would not change.
 PROBLEM_COLUMNS = [("Articulus CPU", "Articulus-CPU", ("end-to-end",)),
+                   ("Articulus torch CPU", "Articulus torch-CPU", ("end-to-end",)),
                    ("frax CPU", "frax-CPU", ("end-to-end",)),
                    ("Bard CPU", "Bard-CPU", ("end-to-end",)),
                    ("Articulus CUDA", "Articulus-CUDA", ("cuda-graph", "end-to-end")),

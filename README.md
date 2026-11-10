@@ -205,8 +205,9 @@ CRBA level; GRiD's per-robot-parallel kernels are faster on small GPU batches.
 single calls, the same math in Articulus, GRiD, frax and Bard, from 1 to 4096 robots: a PD-controlled
 rollout (with and without per-robot inertias), a trajectory-optimization iteration on forward and
 on inverse dynamics, backpropagation through time and differentiable IK. On the CPU, Articulus's
-SIMD batch is the fastest of any library for rollouts and trajopt at small batches (a one-robot
-G1 rollout of 100 steps in 1.7 ms). On the GPU, GRiD leads trajopt at a few hundred knots and
+SIMD batch is the fastest of any library in every problem at small batches (a one-robot G1
+rollout of 100 steps in 1.7 ms, BPTT in 26 ms against frax's 61, differentiable IK in 5.6 ms
+against 10.2). On the GPU, GRiD leads trajopt at a few hundred knots and
 Articulus at 4096 on most models; frax, which compiles each whole problem, leads the float rollouts
 up to about a thousand robots, and Articulus, with its loops replayed as CUDA graphs
 (`at.cuda_graph`), from there on and in differentiable IK from 128 robots; frax runs out of

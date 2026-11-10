@@ -2068,9 +2068,13 @@ the mean of a 2 s run after one untimed warm-up; the fastest of each row is bold
 
 How each library runs them:
 
-- **Articulus CPU**: the SIMD batch (one thread) for `sim`, `sim_dr` and the trajopt problems;
-  `articulus.torch` on the CPU (one PyTorch thread) for `bptt` and `ik`, where autograd is
-  needed, so those two pay PyTorch's per-op dispatch.
+- **Articulus CPU**: the SIMD batch (`articulus.batch`, one thread) for every problem. `sim`,
+  `sim_dr` and the trajopt problems call it directly; `bptt` and `ik` run their loops in NumPy,
+  with the backward passes written out from the batch's VJPs (`aba_vjp`,
+  `frame_kinematics_vjp`, `frame_jacobian_vjp`) and `articulus.manifold`'s SE(3) ones
+  (`problems/native_impl.py`).
+- **Articulus torch CPU**: `bptt` and `ik` on `articulus.torch` on the CPU (one PyTorch
+  thread), differentiated by autograd, so they pay PyTorch's per-op dispatch.
 - **Articulus CUDA**: the trajopt problems are one native batched call per derivative; the
   others run `articulus.torch` on CUDA tensors, replayed as a CUDA graph (`at.cuda_graph`, see
   docs/python.md, "CUDA graphs"), with the same code run eagerly beside it ("Articulus CUDA
@@ -2093,27 +2097,35 @@ How each library runs them:
   `ik` clones them; and its "world" Jacobian of a floating base is not world-aligned, so `ik`
   uses the local one, rotated.
 
-Snapshot: 2026-11-09, the machine of the main report, PyTorch 2.14.1 (CUDA 13.4), single runs.
+Snapshot: 2026-11-09 (Articulus CPU's `bptt` and `ik` rows 2026-11-10), the machine of the main
+report, PyTorch 2.14.1 (CUDA 13.4), single runs.
 Regenerate with `make_tables.py --compare DIR --doc docs/benchmarks.md` on a directory of
 `problem_benchmark.py --out` results.
 
 What the tables show:
 
-- **CPU.** Articulus's SIMD batch is the fastest of all for `sim`, `sim_dr` and both trajopt
-  problems at small batches: a single-robot G1 `sim` takes 1.7 ms, against 17 ms for frax on
-  the GPU, and a trajopt knot 0.04 ms. frax on the CPU is faster at one robot for `bptt` and
-  `ik`, where Articulus goes through `articulus.torch`'s per-op dispatch, and falls behind as the
-  batch grows: about 10 times slower in `sim` and 10-170 times in trajopt from 16 robots, about
-  10 times in `bptt` and `ik` from 256.
+- **CPU.** Articulus's SIMD batch is the fastest of all libraries at small batches in every
+  problem. For one G1 in float, `sim` takes 1.7 ms against 17 ms for frax on the GPU, a trajopt
+  knot 0.04 ms, `bptt` 26 ms against frax's 61 on the CPU and 332 on the GPU, and `ik` 5.6 ms
+  against 10.2 and 22.3. It stays the fastest up to 128-256 robots in `bptt` and 16-32 in `ik`,
+  where the GPU takes over. frax on the CPU falls behind as the batch grows: about 10 times
+  slower in `sim` and 10-170 times in trajopt from 16 robots, 7-30 times in `bptt` and `ik` from
+  256.
+- **`articulus.torch` on the CPU** costs 11-13 times the native loop at one robot in `bptt` and
+  `ik` (G1 `bptt` in float: 322 ms against 26): about 600 µs of per-op dispatch and autograd
+  bookkeeping per `bptt` step, where the whole native step takes about 50 µs. The gap closes as
+  the batch grows (1.3-1.4 times in `bptt` at 4096), and in `ik` from about a thousand robots the
+  torch path is up to 1.3 times faster than the native one, whose batched NumPy linear algebra
+  (the solves, and products of transposed copies) costs more than PyTorch's.
 - **Trajopt on CUDA.** GRiD is fastest at a few hundred to a thousand knots, Articulus at 4096
   except on Go2 in float (G1 `trajopt_fd` float: 14.1 ms against GRiD's 16.3 and frax's 116).
   At one knot frax and Articulus are even; from a few hundred, frax's dense `jacfwd` derivatives
   are 3-10 times slower than both, and they run out of memory first.
-- **Rollouts on CUDA.** frax compiles each whole cell into one XLA program and leads in float
-  from one to about a thousand robots in `sim`, `sim_dr` and `bptt` (except Go2 `bptt` at one
-  robot); graphed Articulus leads from 2048 robots, and in double from about a thousand. In `ik`,
-  graphed Articulus leads from 128 robots in float (64 ms at 1024 against frax's 106) and from
-  one in double; frax runs out of memory from 2048. Without a graph, Articulus's rollouts are
+- **Rollouts on CUDA.** frax compiles each whole cell into one XLA program and leads the CUDA
+  columns in float from one to about a thousand robots in `sim`, `sim_dr` and `bptt` (except Go2
+  `bptt` at one robot); graphed Articulus leads from 2048 robots, and in double from about a
+  thousand. In `ik`, graphed Articulus leads the CUDA columns from 128 robots in float (64 ms at
+  1024 against frax's 106) and from one in double; frax runs out of memory from 2048. Without a graph, Articulus's rollouts are
   dispatch-bound, flat at about 50-60 ms (`sim`) or 170 ms (`ik`) up to a thousand robots. GRiD
   pays the same dispatch and cannot be graphed.
 - **Bard** is the slowest library on the GPU at every batch size, and slower than Articulus on
@@ -2546,65 +2558,65 @@ tables above. Every output matches the others (`--check`, as above).
 ##### G1 (float)
 
 <!-- bench:begin problems-bptt-g1-float -->
-| Robots | Articulus CPU | frax CPU | Articulus CUDA | Articulus CUDA eager | GRiD | frax CUDA |
-|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 322 | **61** | 351 | 841 | 1919 | 332 |
-| 16 | 370 | 532 | 413 | 839 | 1944 | **281** |
-| 32 | 398 | 1177 | 502 | 834 | 1941 | **276** |
-| 64 | 455 | 3783 | 504 | 832 | 1947 | **316** |
-| 128 | 568 | 11021 | 524 | 837 | 1956 | **334** |
-| 256 | 794 | 11229 | 549 | 833 | 1972 | **352** |
-| 1024 | 2172 | 31253 | 640 | 835 | 2589 | **608** |
-| 2048 | 4330 | 56207 | **742** | 836 | 3576 | 970 |
-| 4096 | 8521 | 123375 | **1048** | 1097 | 5457 | OOM |
+| Robots | Articulus CPU | Articulus torch CPU | frax CPU | Articulus CUDA | Articulus CUDA eager | GRiD | frax CUDA |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | **26.1** | 322 | 61 | 351 | 841 | 1919 | 332 |
+| 16 | **38.5** | 370 | 532 | 413 | 839 | 1944 | 281 |
+| 32 | **62.8** | 398 | 1177 | 502 | 834 | 1941 | 276 |
+| 64 | **110** | 455 | 3783 | 504 | 832 | 1947 | 316 |
+| 128 | **202** | 568 | 11021 | 524 | 837 | 1956 | 334 |
+| 256 | 394 | 794 | 11229 | 549 | 833 | 1972 | **352** |
+| 1024 | 1567 | 2172 | 31253 | 640 | 835 | 2589 | **608** |
+| 2048 | 3095 | 4330 | 56207 | **742** | 836 | 3576 | 970 |
+| 4096 | 6243 | 8521 | 123375 | **1048** | 1097 | 5457 | OOM |
 <!-- bench:end problems-bptt-g1-float -->
 
 ##### G1 (double)
 
 <!-- bench:begin problems-bptt-g1-double -->
-| Robots | Articulus CPU | frax CPU | Articulus CUDA | Articulus CUDA eager | GRiD | frax CUDA |
-|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 311 | **54.9** | 685 | 746 | 1971 | 466 |
-| 16 | **384** | 505 | 762 | 803 | 2008 | 466 |
-| 32 | **440** | 933 | 855 | 896 | 2019 | 493 |
-| 64 | 550 | 1804 | 860 | 902 | 2028 | **545** |
-| 128 | 771 | 3475 | 886 | 928 | 2010 | **658** |
-| 256 | 1197 | 6283 | 932 | 976 | 2189 | **876** |
-| 1024 | 4043 | 28969 | **1038** | 1085 | 3759 | 2576 |
-| 2048 | 8121 | 71845 | **1157** | 1205 | 5806 | OOM |
-| 4096 | 16484 | 157628 | **1599** | 1643 | 10569 | OOM |
+| Robots | Articulus CPU | Articulus torch CPU | frax CPU | Articulus CUDA | Articulus CUDA eager | GRiD | frax CUDA |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | **24** | 311 | 54.9 | 685 | 746 | 1971 | 466 |
+| 16 | **60.1** | 384 | 505 | 762 | 803 | 2008 | 466 |
+| 32 | **107** | 440 | 933 | 855 | 896 | 2019 | 493 |
+| 64 | **203** | 550 | 1804 | 860 | 902 | 2028 | 545 |
+| 128 | **392** | 771 | 3475 | 886 | 928 | 2010 | 658 |
+| 256 | **776** | 1197 | 6283 | 932 | 976 | 2189 | 876 |
+| 1024 | 3076 | 4043 | 28969 | **1038** | 1085 | 3759 | 2576 |
+| 2048 | 6091 | 8121 | 71845 | **1157** | 1205 | 5806 | OOM |
+| 4096 | 12605 | 16484 | 157628 | **1599** | 1643 | 10569 | OOM |
 <!-- bench:end problems-bptt-g1-double -->
 
 ##### Go2 (float)
 
 <!-- bench:begin problems-bptt-go2-float -->
-| Robots | Articulus CPU | frax CPU | Articulus CUDA | Articulus CUDA eager | GRiD | frax CUDA |
-|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 258 | **39.9** | 237 | 676 | 1918 | 245 |
-| 16 | 286 | 281 | 261 | 671 | 1949 | **208** |
-| 32 | 304 | 530 | 316 | 672 | 1945 | **215** |
-| 64 | 341 | 1045 | 320 | 674 | 1955 | **222** |
-| 128 | 403 | 3434 | 328 | 676 | 1960 | **239** |
-| 256 | 532 | 4494 | 346 | 675 | 1961 | **259** |
-| 1024 | 1306 | 20194 | 392 | 675 | 1997 | **388** |
-| 2048 | 2395 | 32131 | **450** | 675 | 2093 | 581 |
-| 4096 | 4762 | 61043 | **627** | 676 | 2523 | 1003 |
+| Robots | Articulus CPU | Articulus torch CPU | frax CPU | Articulus CUDA | Articulus CUDA eager | GRiD | frax CUDA |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | **21.2** | 258 | 39.9 | 237 | 676 | 1918 | 245 |
+| 16 | **29.4** | 286 | 281 | 261 | 671 | 1949 | 208 |
+| 32 | **43.9** | 304 | 530 | 316 | 672 | 1945 | 215 |
+| 64 | **72.9** | 341 | 1045 | 320 | 674 | 1955 | 222 |
+| 128 | **130** | 403 | 3434 | 328 | 676 | 1960 | 239 |
+| 256 | **240** | 532 | 4494 | 346 | 675 | 1961 | 259 |
+| 1024 | 923 | 1306 | 20194 | 392 | 675 | 1997 | **388** |
+| 2048 | 1846 | 2395 | 32131 | **450** | 675 | 2093 | 581 |
+| 4096 | 3653 | 4762 | 61043 | **627** | 676 | 2523 | 1003 |
 <!-- bench:end problems-bptt-go2-float -->
 
 ##### Go2 (double)
 
 <!-- bench:begin problems-bptt-go2-double -->
-| Robots | Articulus CPU | frax CPU | Articulus CUDA | Articulus CUDA eager | GRiD | frax CUDA |
-|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 244 | **34** | 440 | 591 | 1979 | 365 |
-| 16 | 289 | **258** | 482 | 582 | 2016 | 300 |
-| 32 | 323 | 484 | 538 | 580 | 2026 | **320** |
-| 64 | 383 | 913 | 542 | 581 | 2032 | **346** |
-| 128 | 502 | 1726 | 552 | 586 | 2039 | **424** |
-| 256 | 756 | 3186 | 581 | 613 | 2066 | **569** |
-| 1024 | 2259 | 14538 | **646** | 681 | 2475 | 1422 |
-| 2048 | 4627 | 32586 | **715** | 752 | 3181 | 2658 |
-| 4096 | 9385 | 76365 | **981** | 1016 | 4591 | OOM |
+| Robots | Articulus CPU | Articulus torch CPU | frax CPU | Articulus CUDA | Articulus CUDA eager | GRiD | frax CUDA |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | **18.5** | 244 | 34 | 440 | 591 | 1979 | 365 |
+| 16 | **39.1** | 289 | 258 | 482 | 582 | 2016 | 300 |
+| 32 | **65.7** | 323 | 484 | 538 | 580 | 2026 | 320 |
+| 64 | **121** | 383 | 913 | 542 | 581 | 2032 | 346 |
+| 128 | **231** | 502 | 1726 | 552 | 586 | 2039 | 424 |
+| 256 | **449** | 756 | 3186 | 581 | 613 | 2066 | 569 |
+| 1024 | 1806 | 2259 | 14538 | **646** | 681 | 2475 | 1422 |
+| 2048 | 3625 | 4627 | 32586 | **715** | 752 | 3181 | 2658 |
+| 4096 | 7215 | 9385 | 76365 | **981** | 1016 | 4591 | OOM |
 <!-- bench:end problems-bptt-go2-double -->
 
 #### Differentiable IK (`ik`)
@@ -2612,33 +2624,33 @@ tables above. Every output matches the others (`--check`, as above).
 ##### G1 (float)
 
 <!-- bench:begin problems-ik-g1-float -->
-| Robots | Articulus CPU | frax CPU | Bard CPU | Articulus CUDA | Articulus CUDA eager | GRiD | frax CUDA | Bard CUDA |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 63.6 | **10.2** | 485 | 23.9 | 167 | 143 | 22.3 | 1043 |
-| 16 | 78 | 136 | 523 | 26.1 | 172 | 146 | **22.7** | 1066 |
-| 32 | 88.2 | 266 | 551 | 27.2 | 171 | 146 | **23.6** | 1069 |
-| 64 | 109 | 553 | 595 | 28.3 | 172 | 147 | **25.8** | 1078 |
-| 128 | 142 | 1149 | 673 | **31** | 174 | 147 | 31.3 | 1084 |
-| 256 | 210 | 2248 | 800 | **37.6** | 175 | 147 | 41.8 | 1089 |
-| 1024 | 660 | 9725 | 1549 | **64.1** | 175 | 161 | 106 | 1090 |
-| 2048 | 1274 | 20102 | 2688 | **98.6** | 176 | 195 | OOM | 1092 |
-| 4096 | 2601 | 41634 | 5421 | **169** | 193 | 285 | OOM | 1094 |
+| Robots | Articulus CPU | Articulus torch CPU | frax CPU | Bard CPU | Articulus CUDA | Articulus CUDA eager | GRiD | frax CUDA | Bard CUDA |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | **5.59** | 63.6 | 10.2 | 485 | 23.9 | 167 | 143 | 22.3 | 1043 |
+| 16 | **17.3** | 78 | 136 | 523 | 26.1 | 172 | 146 | 22.7 | 1066 |
+| 32 | 28.3 | 88.2 | 266 | 551 | 27.2 | 171 | 146 | **23.6** | 1069 |
+| 64 | 51.3 | 109 | 553 | 595 | 28.3 | 172 | 147 | **25.8** | 1078 |
+| 128 | 97.9 | 142 | 1149 | 673 | **31** | 174 | 147 | 31.3 | 1084 |
+| 256 | 192 | 210 | 2248 | 800 | **37.6** | 175 | 147 | 41.8 | 1089 |
+| 1024 | 804 | 660 | 9725 | 1549 | **64.1** | 175 | 161 | 106 | 1090 |
+| 2048 | 1632 | 1274 | 20102 | 2688 | **98.6** | 176 | 195 | OOM | 1092 |
+| 4096 | 3403 | 2601 | 41634 | 5421 | **169** | 193 | 285 | OOM | 1094 |
 <!-- bench:end problems-ik-g1-float -->
 
 ##### G1 (double)
 
 <!-- bench:begin problems-ik-g1-double -->
-| Robots | Articulus CPU | frax CPU | Bard CPU | Articulus CUDA | Articulus CUDA eager | GRiD | frax CUDA | Bard CUDA |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 1 | 61.6 | **13.4** | 472 | 29.1 | 145 | 146 | 38.4 | 1060 |
-| 16 | 81.3 | 223 | 525 | **30.6** | 148 | 150 | 42.6 | 1095 |
-| 32 | 94.4 | 461 | 558 | **32.3** | 150 | 152 | 40.9 | 1112 |
-| 64 | 116 | 984 | 621 | **34.5** | 151 | 154 | 51.5 | 1102 |
-| 128 | 157 | 1997 | 694 | **38.5** | 152 | 153 | 73.9 | 1104 |
-| 256 | 245 | 4061 | 881 | **47** | 153 | 155 | 123 | 1093 |
-| 1024 | 856 | 17435 | 2062 | **95.4** | 152 | 220 | 411 | 1102 |
-| 2048 | 1742 | 35789 | 4154 | **162** | 173 | 336 | OOM | 1096 |
-| 4096 | 3569 | 105497 | 8388 | **301** | 306 | 567 | OOM | 1266 |
+| Robots | Articulus CPU | Articulus torch CPU | frax CPU | Bard CPU | Articulus CUDA | Articulus CUDA eager | GRiD | frax CUDA | Bard CUDA |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | **5.07** | 61.6 | 13.4 | 472 | 29.1 | 145 | 146 | 38.4 | 1060 |
+| 16 | **16.8** | 81.3 | 223 | 525 | 30.6 | 148 | 150 | 42.6 | 1095 |
+| 32 | **29.4** | 94.4 | 461 | 558 | 32.3 | 150 | 152 | 40.9 | 1112 |
+| 64 | 55 | 116 | 984 | 621 | **34.5** | 151 | 154 | 51.5 | 1102 |
+| 128 | 107 | 157 | 1997 | 694 | **38.5** | 152 | 153 | 73.9 | 1104 |
+| 256 | 210 | 245 | 4061 | 881 | **47** | 153 | 155 | 123 | 1093 |
+| 1024 | 875 | 856 | 17435 | 2062 | **95.4** | 152 | 220 | 411 | 1102 |
+| 2048 | 1840 | 1742 | 35789 | 4154 | **162** | 173 | 336 | OOM | 1096 |
+| 4096 | 3831 | 3569 | 105497 | 8388 | **301** | 306 | 567 | OOM | 1266 |
 <!-- bench:end problems-ik-g1-double -->
 
 
@@ -2740,6 +2752,11 @@ for library in articulus grid frax; do
       --library $library --precision $precision --device both --out problem-results
   done
 done
+for precision in float double; do    # the "Articulus torch CPU" rows
+  PYTHONPATH=build-prebuilt-pinocchio/python python3 scripts/benchmarks/problem_benchmark.py \
+    --library articulus --articulus-cpu torch --device cpu --problems bptt ik \
+    --precision $precision --out problem-results
+done
 python3 scripts/benchmarks/problem_benchmark.py --check problem-results
 scripts/benchmarks/make_tables.py --compare problem-results --doc docs/benchmarks.md
 ```
@@ -2747,9 +2764,10 @@ scripts/benchmarks/make_tables.py --compare problem-results --doc docs/benchmark
 Every cell appends a row to `<library>-<precision>.csv` and saves its outputs next to it;
 `--check` compares every library's outputs with Articulus's. `--problems`, `--models` and
 `--robots` restrict a run, `--trajopt-io device` times the trajopt problems on CUDA with their
-inputs and outputs on the device (mode `device-resident`), and `--cuda-graphs off` times the torch
-libraries' CUDA cells eagerly
-(the CSV's `mode` column says which, and the tables show both). A cell that runs out of device
+inputs and outputs on the device (mode `device-resident`), `--cuda-graphs off` times the torch
+libraries' CUDA cells eagerly (the CSV's `mode` column says which, and the tables show both), and
+`--articulus-cpu torch` runs Articulus's CPU `bptt` and `ik` on `articulus.torch` instead of the
+native loops (the backend `Articulus torch-CPU`). A cell that runs out of device
 memory ends that model and device's batch sweep with a mode `oom` row. Before importing its
 framework the script sets one CPU thread for every library, and for frax its single-threaded
 `XLA_FLAGS`, no preallocation, a 95% memory cap and float32 matmuls on the GPU (JAX's default
