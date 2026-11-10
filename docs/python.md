@@ -758,7 +758,7 @@ rotation, position = at.frame_placement(model, q, frames)     # (batch, 2, 3, 3)
 pose = at.frame_pose(model, q, frames)                        # an SE3, (batch, 2, 7)
 velocity = at.frame_velocity(model, q, v, frames, reference=arti.ReferenceFrame.LOCAL_WORLD_ALIGNED)  # (batch, 2, 6)
 acceleration = at.frame_acceleration(model, q, v, a, frames)  # (batch, 2, 6), without gravity
-pose, velocity, acceleration = at.frame_kinematics(model, q, v, a, frames)          # one pass (reference= too)
+pose, velocity, acceleration = at.frame_kinematics(model, q, v, a, frames, reference=arti.ReferenceFrame.WORLD)  # one pass; reference= sets velocity and acceleration
 jacobian = at.frame_jacobian(model, q, frame)                 # (batch, 6, nv), one frame
 com = at.center_of_mass(model, q)                             # (batch, 3)
 body = at.body_jacobian(model, q, body_index)                 # (batch, 6, nv), in the body's axes
