@@ -20,7 +20,7 @@ namespace articulus::cuda
         __global__ void frame_kinematics_kernel(ModelView<T> model, BatchWorkspaceView<T> workspace,
             const T* q, const T* v, const T* a, const int* frames, int frame_count,
             const int* support, int support_count, T* pose, T* velocity, T* acceleration,
-            bool robot_major)
+            bool robot_major, ReferenceFrame reference)
         {
             const int env = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
             if (env >= workspace.batch_size) {
@@ -32,8 +32,8 @@ namespace articulus::cuda
             detail::DynamicsContext<T, HasMimic> context { model, workspace, v, a, env, nullptr,
                 nullptr };
             context.frame_major_count = robot_major ? frame_count : 0;
-            articulus::detail::algorithm_core::frame_kinematics(
-                context, frames, frame_count, support, support_count, pose, velocity, acceleration);
+            articulus::detail::algorithm_core::frame_kinematics(context, frames, frame_count,
+                support, support_count, pose, velocity, acceleration, reference);
         }
 
         template <class T, bool HasMimic>
@@ -254,7 +254,7 @@ namespace articulus::cuda
     template <class T>
     void frame_kinematics(const DeviceModel<T>& model, Batch<T>& batch,
         const std::vector<int>& frames, T* pose, T* velocity, T* acceleration, bool robot_major,
-        cudaStream_t stream)
+        ReferenceFrame reference, cudaStream_t stream)
     {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
         batch.validate_model(model);
@@ -272,7 +272,7 @@ namespace articulus::cuda
         detail::launch_kernel(batch, kernel, batch.automatic_frame_kinematics_threads_, stream,
             "frame kinematics kernel launch", batch.model_view(), batch.workspace_view(),
             batch.q_data(), batch.v_data(), batch.a_data(), list, count, list + count,
-            batch.frame_support_count(), pose, velocity, acceleration, robot_major);
+            batch.frame_support_count(), pose, velocity, acceleration, robot_major, reference);
         batch.invalidate_computed_state();
     }
 
@@ -338,9 +338,9 @@ namespace articulus::cuda
     }
 
     template void frame_kinematics<float>(const DeviceModel<float>&, Batch<float>&,
-        const std::vector<int>&, float*, float*, float*, bool, cudaStream_t);
+        const std::vector<int>&, float*, float*, float*, bool, ReferenceFrame, cudaStream_t);
     template void frame_kinematics<double>(const DeviceModel<double>&, Batch<double>&,
-        const std::vector<int>&, double*, double*, double*, bool, cudaStream_t);
+        const std::vector<int>&, double*, double*, double*, bool, ReferenceFrame, cudaStream_t);
     template void frame_kinematics_jvp<float>(const DeviceModel<float>&, Batch<float>&,
         const std::vector<int>&, float*, float*, float*, bool, cudaStream_t);
     template void frame_kinematics_jvp<double>(const DeviceModel<double>&, Batch<double>&,

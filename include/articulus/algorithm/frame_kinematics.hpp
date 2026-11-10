@@ -75,13 +75,13 @@ namespace articulus
         template <bool HasMimic, class T>
         void frame_kinematics_impl(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
             const T* v, const T* a, const int* frames, int frame_count, T* pose, T* velocity,
-            T* acceleration)
+            T* acceleration, ReferenceFrame reference)
         {
             const int support
                 = compute_frame_support<HasMimic>(model, q, workspace, frames, frame_count);
             auto context = frame_kinematics_context<HasMimic>(model, workspace, v, a);
             algorithm_core::frame_kinematics(context, frames, frame_count,
-                workspace.frame_support.data(), support, pose, velocity, acceleration);
+                workspace.frame_support.data(), support, pose, velocity, acceleration, reference);
         }
 
         template <class T> void check_body_target(const ModelView<T>& model, int body)
@@ -129,31 +129,34 @@ namespace articulus
      * @param pose Output or `nullptr`: `pose[index * 12 + entry]`, the rotation row-major and then the translation.
      * @param velocity Output or `nullptr`: `velocity[index * 6 + component]`, angular first.
      * @param acceleration Output or `nullptr`: same layout, without gravity.
+     * @param reference The motions' frame: `Local` (the frame's axes), `LocalWorldAligned` or
+     * `World` (see `express_motion`).
      * @throws std::out_of_range When validation is on and a frame is not in the model.
      */
     // clang-format on
     template <class T>
     void frame_kinematics(const ModelView<T>& model, Workspace<T>& workspace, const T* q,
         const T* v, const T* a, const int* frames, int frame_count, T* pose, T* velocity,
-        T* acceleration)
+        T* acceleration, ReferenceFrame reference = ReferenceFrame::Local)
     {
         detail::check_frame_list(model, frames, frame_count);
         if (model.nmimic > 0) {
-            detail::frame_kinematics_impl<true>(
-                model, workspace, q, v, a, frames, frame_count, pose, velocity, acceleration);
+            detail::frame_kinematics_impl<true>(model, workspace, q, v, a, frames, frame_count,
+                pose, velocity, acceleration, reference);
         } else {
-            detail::frame_kinematics_impl<false>(
-                model, workspace, q, v, a, frames, frame_count, pose, velocity, acceleration);
+            detail::frame_kinematics_impl<false>(model, workspace, q, v, a, frames, frame_count,
+                pose, velocity, acceleration, reference);
         }
     }
 
     /** @brief Overload taking an owning `Model`. */
     template <class T>
     void frame_kinematics(const Model<T>& model, Workspace<T>& workspace, const T* q, const T* v,
-        const T* a, const int* frames, int frame_count, T* pose, T* velocity, T* acceleration)
+        const T* a, const int* frames, int frame_count, T* pose, T* velocity, T* acceleration,
+        ReferenceFrame reference = ReferenceFrame::Local)
     {
-        frame_kinematics(
-            model.view(), workspace, q, v, a, frames, frame_count, pose, velocity, acceleration);
+        frame_kinematics(model.view(), workspace, q, v, a, frames, frame_count, pose, velocity,
+            acceleration, reference);
     }
 
 } // namespace articulus

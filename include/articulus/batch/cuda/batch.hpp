@@ -1526,6 +1526,9 @@ namespace articulus::cuda
         /** @brief Its velocity after `cuda::center_of_mass` at level 1 or above. */
         const T* center_of_mass_velocity_device() const { return com_velocity_; }
 
+        /** @brief Its acceleration after `cuda::center_of_mass` at level 2. */
+        const T* center_of_mass_acceleration_device() const { return com_acceleration_; }
+
         // The frames of frame_kinematics on the device. Every list asked for is kept for the
         // batch's lifetime: a loop alternates between a few lists (IK: all its frames for the
         // placements, then one per Jacobian), and a list built once needs no synchronization,
@@ -3420,7 +3423,7 @@ namespace articulus::cuda
             const DeviceModel<U>&, Batch<U>&, const U*, bool, cudaStream_t);
         template <class U>
         friend void frame_kinematics(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&, U*,
-            U*, U*, bool, cudaStream_t);
+            U*, U*, bool, ReferenceFrame, cudaStream_t);
         template <class U>
         friend void body_states(
             const DeviceModel<U>&, Batch<U>&, U*, U*, U*, ReferenceFrame, bool, cudaStream_t);

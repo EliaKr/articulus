@@ -58,7 +58,7 @@ namespace articulus::simd
         template <bool HasMimic, ArrayLayout Layout, class T, int Width>
         void frame_kinematics_pass(const Model<T>& model, Workspace<T, Width>& workspace,
             const T* q, const T* v, const T* a, const int* frames, int frame_count, T* pose,
-            T* velocity, T* acceleration)
+            T* velocity, T* acceleration, ReferenceFrame reference)
         {
             const int nv = model.nv();
             const int* support = workspace.frame_support();
@@ -74,7 +74,8 @@ namespace articulus::simd
                     context.frame_major_count
                         = Layout == ArrayLayout::robot_major ? frame_count : 0;
                     articulus::detail::algorithm_core::frame_kinematics(context, frames,
-                        frame_count, support, support_count, pose, velocity, acceleration);
+                        frame_count, support, support_count, pose, velocity, acceleration,
+                        reference);
                 });
         }
 
@@ -108,16 +109,16 @@ namespace articulus::simd
         template <ArrayLayout Layout, class T, int Width>
         void frame_kinematics_impl(const Model<T>& model, Workspace<T, Width>& workspace,
             const T* q, const T* v, const T* a, const int* frames, int frame_count, T* pose,
-            T* velocity, T* acceleration)
+            T* velocity, T* acceleration, ReferenceFrame reference = ReferenceFrame::Local)
         {
             validate_frame_kinematics(model, workspace, frames, frame_count);
             workspace.invalidate_body_state();
             if (model.num_mimic_joints() > 0) {
-                frame_kinematics_pass<true, Layout>(
-                    model, workspace, q, v, a, frames, frame_count, pose, velocity, acceleration);
+                frame_kinematics_pass<true, Layout>(model, workspace, q, v, a, frames, frame_count,
+                    pose, velocity, acceleration, reference);
             } else {
-                frame_kinematics_pass<false, Layout>(
-                    model, workspace, q, v, a, frames, frame_count, pose, velocity, acceleration);
+                frame_kinematics_pass<false, Layout>(model, workspace, q, v, a, frames, frame_count,
+                    pose, velocity, acceleration, reference);
             }
         }
 
@@ -127,10 +128,10 @@ namespace articulus::simd
     template <class T, int Width>
     void frame_kinematics(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
         const T* v, const T* a, const int* frames, int frame_count, T* pose, T* velocity,
-        T* acceleration)
+        T* acceleration, ReferenceFrame reference = ReferenceFrame::Local)
     {
-        detail::frame_kinematics_impl<ArrayLayout::coordinate_major>(
-            model, workspace, q, v, a, frames, frame_count, pose, velocity, acceleration);
+        detail::frame_kinematics_impl<ArrayLayout::coordinate_major>(model, workspace, q, v, a,
+            frames, frame_count, pose, velocity, acceleration, reference);
     }
 
     namespace robot_major
@@ -139,10 +140,10 @@ namespace articulus::simd
         template <class T, int Width>
         void frame_kinematics(const Model<T>& model, Workspace<T, Width>& workspace, const T* q,
             const T* v, const T* a, const int* frames, int frame_count, T* pose, T* velocity,
-            T* acceleration)
+            T* acceleration, ReferenceFrame reference = ReferenceFrame::Local)
         {
-            detail::frame_kinematics_impl<ArrayLayout::robot_major>(
-                model, workspace, q, v, a, frames, frame_count, pose, velocity, acceleration);
+            detail::frame_kinematics_impl<ArrayLayout::robot_major>(model, workspace, q, v, a,
+                frames, frame_count, pose, velocity, acceleration, reference);
         }
 
     } // namespace robot_major

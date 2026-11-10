@@ -249,7 +249,10 @@ PyTorch's own work). That includes the dense ones: `crba_cuda`, `inverse_mass_ma
 row-major per robot, and `frame_`/`body_`/`center_of_mass_jacobian_time_derivative_cuda` and `contact_jacobian_cuda`,
 `(batch, nv * rows)` with columns contiguous, and the body states: `forward_kinematics_cuda`, `(batch, num_bodies *
 12)`, each body's rotation row-major then its translation, and `forward_velocities_cuda`/`forward_accelerations_cuda`
-with `reference=`, `(batch, num_bodies * 6)`, angular first. Every `*_cuda` call takes `out=`: a tensor for a call with one output, or
+with `reference=`, `(batch, num_bodies * 6)`, angular first. `frame_jacobian_cuda` and `body_jacobian_cuda` take
+`reference=` too (`(J, dJ)`, each `(batch, nv * 6)` with columns contiguous; the tangent `dJ`, with `tangent=True`, is
+the LOCAL Jacobian's only), and `center_of_mass_cuda(batch, velocity=True, acceleration=True)` returns the velocity and
+acceleration of the uploaded `v` and `a` as well. Every `*_cuda` call takes `out=`: a tensor for a call with one output, or
 a tuple with an entry per output (`None` for one it should allocate), each a contiguous CUDA tensor of the batch's
 device and dtype with `batch * dims` values and the batch first, so `(batch, nv, nv)` serves a matrix. The call writes
 into it and returns it:
@@ -755,7 +758,7 @@ rotation, position = at.frame_placement(model, q, frames)     # (batch, 2, 3, 3)
 pose = at.frame_pose(model, q, frames)                        # an SE3, (batch, 2, 7)
 velocity = at.frame_velocity(model, q, v, frames, reference=arti.ReferenceFrame.LOCAL_WORLD_ALIGNED)  # (batch, 2, 6)
 acceleration = at.frame_acceleration(model, q, v, a, frames)  # (batch, 2, 6), without gravity
-pose, velocity, acceleration = at.frame_kinematics(model, q, v, a, frames)          # one pass
+pose, velocity, acceleration = at.frame_kinematics(model, q, v, a, frames)          # one pass (reference= too)
 jacobian = at.frame_jacobian(model, q, frame)                 # (batch, 6, nv), one frame
 com = at.center_of_mass(model, q)                             # (batch, 3)
 body = at.body_jacobian(model, q, body_index)                 # (batch, 6, nv), in the body's axes
@@ -772,7 +775,10 @@ position or orientation loss. `threads=`,
 Gradients are analytical and never assemble a Jacobian, and only the frames' ancestors are visited. A pose's cotangent is
 a local twist, so `q_bar = J^T w` is one pass from the frames to the root. `frame_jacobian` itself differentiates through
 the closed form `dJ_k = -[xi, J_k]`, with `xi` the twist of the frame relative to the joint of column `k`, which needs no
-second-order tensor. `body_jacobian` is the same with the body as the target; it is in the body's own axes, so for another
+second-order tensor. With `reference=LOCAL_WORLD_ALIGNED` or `WORLD` it is still one autograd node: the forward is the
+native Jacobian in that frame, and its derivatives add the placement's (whose tangent is the frame's twist `J dq`) to
+the local Jacobian's. Frame velocities and accelerations in a reference work the same way: the native call returns
+them expressed, and their derivatives combine the local motions' with the placement's. `body_jacobian` is the same with the body as the target; it is in the body's own axes, so for another
 `reference` add a frame on the body and use `frame_jacobian`. `center_of_mass_jacobian` also needs no such tensor: its tangent is the Jacobian's time derivative at `v = dq`, and
 its gradient is one pass from the root and one back.
 

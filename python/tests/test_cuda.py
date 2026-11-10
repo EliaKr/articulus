@@ -249,3 +249,39 @@ def test_cuda_threads_and_release_gil(release_gil):
     for i in range(1, 3):
         for x, y in zip(results[0], results[i]):
             np.testing.assert_allclose(x, y)
+
+
+@pytest.mark.parametrize("seed,floating,mimic", TREES)
+def test_cuda_tensor_jacobians_and_center_of_mass_match_host(seed, floating, mimic):
+    """The *_cuda tensor calls, kept on the device, in every reference frame and with the center of
+    mass's velocity and acceleration, against the host-download calls."""
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("PyTorch has no CUDA")
+    model = make_tree(seed, floating, mimic)
+    count = 37
+    _, b, q, v, a = make_batch(model, count, seed)
+    tensor = lambda x: torch.tensor(np.ascontiguousarray(x.T), device="cuda")  # noqa: E731
+    as_host = lambda J: J.reshape(count, model.nv, 6).permute(2, 1, 0).cpu().numpy()  # noqa: E731
+    tol = dict(rtol=1e-10, atol=1e-10)
+    last = model.num_bodies - 1
+    R = arti.ReferenceFrame
+    for reference in (R.LOCAL, R.LOCAL_WORLD_ALIGNED, R.WORLD):
+        b.upload_cuda(q=tensor(q), v=tensor(v), a=tensor(a))
+        J, none = cu.frame_jacobian_cuda(b, 0, reference=reference)
+        assert J.is_cuda and none is None
+        np.testing.assert_allclose(as_host(J), cu.frame_jacobian(b, 0, reference), **tol)
+        J, _ = cu.body_jacobian_cuda(b, last, reference=reference)
+        np.testing.assert_allclose(as_host(J), cu.body_jacobian(b, last, reference), **tol)
+    with pytest.raises(Exception, match="reference=LOCAL"):
+        cu.frame_jacobian_cuda(b, 0, reference=R.WORLD, tangent=True)
+
+    b.upload_cuda(q=tensor(q), v=tensor(v), a=tensor(a))
+    c, vc, ac = cu.center_of_mass_cuda(b, velocity=True, acceleration=True)
+    for got, expected in zip((c, vc, ac), cu.center_of_mass(b, velocity=True, acceleration=True)):
+        assert got.is_cuda
+        np.testing.assert_allclose(got.cpu().numpy().T, expected, **tol)
+    assert len(cu.center_of_mass_cuda(b, velocity=True)) == 2
+    np.testing.assert_allclose(cu.center_of_mass_cuda(b).cpu().numpy().T, cu.center_of_mass(b), **tol)
+    with pytest.raises(Exception, match="needs the velocity"):
+        cu.center_of_mass_cuda(b, acceleration=True)

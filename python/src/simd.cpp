@@ -682,7 +682,7 @@ namespace articulus_py
                 "frame_kinematics",
                 [](B& b, const In2<T>& q, const std::vector<int>& frames,
                     const std::optional<In2<T>>& v, const std::optional<In2<T>>& a,
-                    bool release_gil) {
+                    ReferenceFrame reference, bool release_gil) {
                     require(!a || v, "frame_kinematics needs v when a is given");
                     const std::size_t count = frames.size();
                     Owned<T> pose(count * 12 * b.robots()), velocity(count * 6 * b.robots()),
@@ -691,18 +691,18 @@ namespace articulus_py
                         simd::frame_kinematics(b.model(), b.workspace, q.data(),
                             v ? v->data() : nullptr, a ? a->data() : nullptr, frames.data(),
                             static_cast<int>(count), pose.data(), v ? velocity.data() : nullptr,
-                            a ? acceleration.data() : nullptr);
+                            a ? acceleration.data() : nullptr, reference);
                     });
                     return nb::make_tuple(make_tensor(pose, count, 12, b.robots()),
                         v ? make_tensor(velocity, count, 6, b.robots()) : nb::none(),
                         a ? make_tensor(acceleration, count, 6, b.robots()) : nb::none());
                 },
                 "workspace"_a, "q"_a, "frames"_a, "v"_a = none, "a"_a = none, nb::kw_only(),
-                "release_gil"_a = true,
-                "World poses and local velocities and accelerations of some frames: (pose, "
-                "velocity, acceleration). pose is (frames, 12, batch), the rotation row-major and "
-                "then the translation; the others are (frames, 6, batch), angular first, or None "
-                "without v or a. Accelerations exclude gravity.");
+                "reference"_a = ReferenceFrame::Local, "release_gil"_a = true,
+                "World poses and velocities and accelerations of some frames in `reference` "
+                "(local by default): (pose, velocity, acceleration). pose is (frames, 12, batch), "
+                "the rotation row-major and then the translation; the others are (frames, 6, "
+                "batch), angular first, or None without v or a. Accelerations exclude gravity.");
             sub.def(
                 "frame_kinematics_jvp",
                 [](B& b, const In2<T>& q, const std::vector<int>& frames, const In2<T>& dq,
@@ -806,7 +806,7 @@ namespace articulus_py
                 "_frame_kinematics_robot_major",
                 [](B& b, const In2<T>& q, const std::vector<int>& frames,
                     const std::optional<In2<T>>& v, const std::optional<In2<T>>& a,
-                    bool release_gil) {
+                    ReferenceFrame reference, bool release_gil) {
                     const std::size_t count = frames.size();
                     RobotMajorOut<T> pose(b, count * 12), velocity(b, count * 6),
                         acceleration(b, count * 6);
@@ -814,13 +814,13 @@ namespace articulus_py
                         simd::robot_major::frame_kinematics(b.model(), b.workspace, q.data(),
                             v ? v->data() : nullptr, a ? a->data() : nullptr, frames.data(),
                             static_cast<int>(count), pose.data(), v ? velocity.data() : nullptr,
-                            a ? acceleration.data() : nullptr);
+                            a ? acceleration.data() : nullptr, reference);
                     });
                     return nb::make_tuple(pose.object, v ? velocity.object : nb::none(),
                         a ? acceleration.object : nb::none());
                 },
                 "workspace"_a, "q"_a, "frames"_a, "v"_a = none, "a"_a = none, nb::kw_only(),
-                "release_gil"_a = true);
+                "reference"_a = ReferenceFrame::Local, "release_gil"_a = true);
             sub.def(
                 "_frame_kinematics_jvp_robot_major",
                 [](B& b, const In2<T>& q, const std::vector<int>& frames, const In2<T>& dq,

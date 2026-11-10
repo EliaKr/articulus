@@ -3,12 +3,14 @@
 #include <articulus/algorithm/detail/core/frame_support.hpp>
 #include <articulus/algorithm/detail/core/motion.hpp>
 #include <articulus/algorithm/detail/core/rnea.hpp>
+#include <articulus/spatial/reference.hpp>
 
 namespace articulus::detail::algorithm_core
 {
 
-    // The poses, velocities and accelerations of some frames, all in the local frame and without
-    // gravity (like forward_accelerations); their tangents and cotangents are in
+    // The poses, velocities and accelerations of some frames, the motions in the local frame (or in
+    // `reference`, see express_motion) and without gravity (like forward_accelerations); the
+    // tangents and cotangents of the local ones are in
     // core/frame_kinematics_jvp.hpp and core/frame_kinematics_vjp.hpp. A null array skips that
     // quantity. Only the frames' support matters: `support` lists the frames' parents and their
     // ancestors in ascending order (frame_support), and every pass walks only those bodies, whose
@@ -27,7 +29,8 @@ namespace articulus::detail::algorithm_core
     template <class Context>
     ARTICULUS_HD void frame_kinematics(Context& context, const int* frames, int frame_count,
         const int* support, int support_count, typename Context::scalar_type* pose,
-        typename Context::scalar_type* velocity, typename Context::scalar_type* acceleration)
+        typename Context::scalar_type* velocity, typename Context::scalar_type* acceleration,
+        ReferenceFrame reference = ReferenceFrame::Local)
     {
         using value_type = typename Context::value_type;
         for (int index = 0; index < support_count; ++index) {
@@ -42,16 +45,33 @@ namespace articulus::detail::algorithm_core
         for (int index = 0; index < frame_count; ++index) {
             const int frame = frames[index];
             const int parent = context.frame_parent(frame);
+            const bool local = reference == ReferenceFrame::Local;
+            if (pose == nullptr && local) {
+                if (velocity != nullptr) {
+                    context.store_frame_motion(velocity, index,
+                        context.frame_transform(frame).apply_motion(context.velocity(parent)));
+                }
+                if (acceleration != nullptr) {
+                    context.store_frame_motion(acceleration, index,
+                        context.frame_transform(frame).apply_motion(context.acceleration(parent)));
+                }
+                continue;
+            }
+            const auto world = frame_world_pose(context, frame);
             if (pose != nullptr) {
-                context.store_frame_pose(pose, index, frame_world_pose(context, frame));
+                context.store_frame_pose(pose, index, world);
             }
             if (velocity != nullptr) {
                 context.store_frame_motion(velocity, index,
-                    context.frame_transform(frame).apply_motion(context.velocity(parent)));
+                    express_motion(
+                        context.frame_transform(frame).apply_motion(context.velocity(parent)),
+                        world, reference));
             }
             if (acceleration != nullptr) {
                 context.store_frame_motion(acceleration, index,
-                    context.frame_transform(frame).apply_motion(context.acceleration(parent)));
+                    express_motion(
+                        context.frame_transform(frame).apply_motion(context.acceleration(parent)),
+                        world, reference));
             }
         }
     }

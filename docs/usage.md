@@ -887,9 +887,10 @@ rather than every step; [benchmarks.md](benchmarks.md#per-robot-parameters) has 
 
 ### Frame kinematics and their derivatives
 
-`frame_kinematics` computes the world poses, local velocities and local accelerations of a list of frames in one pass,
-and `frame_kinematics_jvp` and `frame_kinematics_vjp` their closed-form tangents and cotangents, without assembling a
-Jacobian. `center_of_mass_vjp` is `J_com(q)^T c`; its JVP is the center-of-mass velocity at `v = dq`.
+`frame_kinematics` computes the world poses, velocities and accelerations of a list of frames in one pass, the motions
+in the frames' own axes or, with a last `reference` argument, `LocalWorldAligned` or `World` (as `express_motion`), and
+`frame_kinematics_jvp` and `frame_kinematics_vjp` the closed-form tangents and cotangents of the local ones, without
+assembling a Jacobian. `center_of_mass_vjp` is `J_com(q)^T c`; its JVP is the center-of-mass velocity at `v = dq`.
 
 ```cpp
 const int frames[] = { left_foot, right_foot };

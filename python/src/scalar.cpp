@@ -709,24 +709,25 @@ namespace articulus_py
             m.def(
                 "frame_kinematics",
                 [](Handle& h, const In1<T>& q, const std::vector<int>& frames,
-                    const std::optional<In1<T>>& v, const std::optional<In1<T>>& a, W* workspace) {
+                    const std::optional<In1<T>>& v, const std::optional<In1<T>>& a, W* workspace,
+                    ReferenceFrame reference) {
                     require(!a || v, "frame_kinematics needs v when a is given");
                     const std::size_t count = frames.size();
                     Owned<T> pose(count * 12), velocity(count * 6), acceleration(count * 6);
                     articulus::frame_kinematics(h.model, pick_workspace(h, workspace), q.data(),
                         v ? v->data() : nullptr, a ? a->data() : nullptr, frames.data(),
                         static_cast<int>(count), pose.data(), v ? velocity.data() : nullptr,
-                        a ? acceleration.data() : nullptr);
+                        a ? acceleration.data() : nullptr, reference);
                     return nb::make_tuple(make_matrix(pose, count, 12, false),
                         v ? make_matrix(velocity, count, 6, false) : nb::none(),
                         a ? make_matrix(acceleration, count, 6, false) : nb::none());
                 },
                 "model"_a, "q"_a, "frames"_a, "v"_a = none, "a"_a = none, nb::kw_only(),
-                "workspace"_a = none,
-                "World poses and local velocities and accelerations of some frames: (pose, "
-                "velocity, acceleration). pose is (frames, 12), the rotation row-major and then "
-                "the translation; the others are (frames, 6), angular first, or None without v "
-                "or a. Accelerations exclude gravity.");
+                "workspace"_a = none, "reference"_a = ReferenceFrame::Local,
+                "World poses and velocities and accelerations of some frames in `reference` "
+                "(local by default): (pose, velocity, acceleration). pose is (frames, 12), the "
+                "rotation row-major and then the translation; the others are (frames, 6), angular "
+                "first, or None without v or a. Accelerations exclude gravity.");
             m.def(
                 "frame_kinematics_jvp",
                 [](Handle& h, const In1<T>& q, const std::vector<int>& frames, const In1<T>& dq,
