@@ -186,7 +186,6 @@ class ArticulusTorch(Library):
         import articulus.torch as at
         self.at = at
         self.model = spec.load_articulus(articulus, model_name, precision, ik_frames=ik)
-        self.joint_bodies = list(range(2, self.model.num_bodies))
         self.workspace = None
         if ik:
             self.frame_ids = spec.ik_frame_indices(self.model)
@@ -220,15 +219,10 @@ class ArticulusTorch(Library):
 
     def integrate(self, q, v, dt):
         base, joints = q
-        return (base @ self.at.SE3.exp(dt * v[:, 0:6]), joints + dt * v[:, 6:])
+        return (base.integrate(dt * v[:, 0:6]), joints + dt * v[:, 6:])
 
     def _configuration(self, q):
-        base, joints = q
-        config = self.at.Configuration(self.model)
-        config[1] = base
-        for k, body in enumerate(self.joint_bodies):
-            config[body] = joints[:, k:k + 1]
-        return config
+        return self.at.Configuration.from_blocks(self.model, *q)
 
     def forward_dynamics(self, q, v, tau):
         return self.at.aba(self.model, self._configuration(q), v, tau, threads=1,

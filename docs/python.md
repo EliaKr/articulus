@@ -547,7 +547,10 @@ sections of `articulus_math.pdf`). `SE3.exp(xi)`
 (exponential coordinates, `(..., 6)`) and `SE3.from_gram_schmidt(z)` (`(..., 9)` raw Gram-Schmidt coordinates `(a,b,t)`,
 degenerate when `a` is near zero or `a`,`b` are nearly collinear) each decode an unconstrained NN
 output into an `SE3`; `.compose()`/`@`, `.inverse()` and `.act()` operate on `SE3`s;
-`SE3.from_value(pose)` wraps a constant (non-differentiable) pose.
+`SE3.from_value(pose)` wraps a constant (non-differentiable) pose. `p.integrate(xi)` is
+`p @ SE3.exp(xi)` -- the semi-implicit Euler update of a floating base, `base.integrate(dt * v[:, :6])` --
+with the same values and gradients, as one autograd node instead of two (see "Cost of
+`articulus.torch`" below).
 
 ### CUDA
 
@@ -561,7 +564,7 @@ pose = at.SE3.exp(xi.cuda())    # value, carrier: both CUDA, computed by cu.se3_
 
 This is `arti.cuda`'s raw `se3_exp_cuda`/`se3_gram_schmidt_cuda` (and `so3_`/`se2_`) functions
 underneath (see "CUDA batches" above) -- `.backward()` likewise calls the matching `*_vjp_cuda`.
-`.compose()`/`@`, `.inverse()`, `.act()` and `log6()`/`log3()`/`se2_log()` run the same way on CUDA poses, with no host
+`.compose()`/`@`, `.integrate()`, `.inverse()`, `.act()` and `log6()`/`log3()`/`se2_log()` run the same way on CUDA poses, with no host
 round trip, and forward mode (`torch.autograd.forward_ad`) reaches the closed-form JVPs on both devices. All of a call's
 poses and points must be on one device.
 
@@ -591,9 +594,26 @@ assigning the wrong wrapper for a body's kind (or a plain tensor for a manifold 
 `TypeError`. For a model with no `so3`/`se2`/`se3` joint at all, a plain `(batch, nv)` tensor
 works directly in place of a `Configuration`.
 
+`Configuration.from_blocks(model, *blocks)` builds the same `q` from whole blocks in coordinate
+order instead: each `se3`/`so3`/`se2` joint is an `SE3`/`SO3`/`SE2` of its own, and each run of
+consecutive other joints is one plain tensor of their coordinates. For a floating-base robot whose
+other joints all have one coordinate, that is the base and one `(batch, nq - 7)` tensor:
+
+```python
+q = at.Configuration.from_blocks(model, base, joints)   # base an at.SE3, joints (batch, nq - 7)
+a = at.aba(model, q, v, tau)
+base, joints = q.blocks()                               # the same blocks back
+```
+
+Gradients reach the blocks exactly as through the per-body form, and the blocks are checked once,
+when it is built (a wrong count raises `ValueError`, a wrong wrapper `TypeError`). It is the form
+to use in a loop: per body, a G1 `q` is 24 blocks, so assembling it costs a concatenation of 24
+tensors and 23 slices in the backward pass; from blocks it is a concatenation of two. `blocks()`
+also works on a `Configuration` filled per body, slicing its blocks out of the assembled `q`.
+
 `SO3` (a `(..., 4)` quaternion value plus a `(..., 3)` carrier) and `SE2` (a `(..., 3)`
 `(angle, translation[2])` value plus a `(..., 3)` carrier) work exactly like `SE3`, scaled down:
-`.exp`, `.from_gram_schmidt`, `.compose`/`@`, `.inverse()`, `.act()`, and `log3()`/`se2_log()` (the
+`.exp`, `.from_gram_schmidt`, `.compose`/`@`, `.integrate()`, `.inverse()`, `.act()`, and `log3()`/`se2_log()` (the
 SE(3)-style `log(p, other=None)` -- `so3`'s own two-rotation residual is named `log3`, not `log`,
 since that name is reserved: see `docs/core.md`'s naming note). `SO3.from_gram_schmidt(z)` takes
 `(..., 6)` raw coordinates `(a,b)` (SE(3)'s decoder with the translation trimmed off);
@@ -854,10 +874,9 @@ and replays every kernel with none of that overhead:
 ```python
 def rollout(base, joints, v):                 # base an at.SE3, joints and v CUDA tensors
     for _ in range(100):
-        config = at.Configuration(model)
-        ...                                   # fill config from base and joints
+        config = at.Configuration.from_blocks(model, base, joints)
         v = v + dt * at.aba(model, config, v, tau)
-        base = base @ at.SE3.exp(dt * v[:, :6])
+        base = base.integrate(dt * v[:, :6])
         joints = joints + dt * v[:, 6:]
     return base, joints, v
 
@@ -914,6 +933,28 @@ This is why every example under `examples/python/` that uses the dynamics (e.g.
 `16_pytorch_policy_training.py`) is structured this way. It never comes up inside `pytest` (or
 any caller that already keeps these objects as function locals), since each test function's
 locals go out of scope the same way at the end of the function.
+
+### Cost of `articulus.torch`
+
+Each `articulus.torch` op is a custom `torch.autograd.Function`, and on the CPU at small batches
+the cost of a differentiated loop is PyTorch's per node, not the dynamics. Measured on the
+i7-10700K (PyTorch 2.14, one G1 robot, float64, one thread): `aba` itself takes 9 µs forward and
+17 µs for its VJP, while `at.aba` costs about 45 µs forward and 170 µs forward plus backward,
+including the 31-40 µs that `torch.autograd.grad` costs on any graph, a single `x * 2` included.
+The SE(3) maps are below a microsecond natively and 13-17 µs forward each through autograd.
+So, in a loop:
+
+- build `q` with `Configuration.from_blocks` (above), not per body: one concatenation of two
+  tensors instead of 24, and no slices in the backward pass;
+- integrate a floating base with `base.integrate(dt * v[:, :6])`, one node, rather than
+  `base @ SE3.exp(dt * v[:, :6])`, two;
+- differentiate the whole loop at once (one `torch.autograd.grad` over the rollout), so its fixed
+  cost is paid once.
+
+Together these halve a BPTT step on G1 (forward dynamics, semi-implicit Euler and a tracking
+loss: 640 µs per step per-body with `@`, about 320 µs with both), against about 50 µs for the
+same loop written on `articulus.batch` with the VJPs called by hand. At large batches, or on
+CUDA (with `at.cuda_graph`, above), the per-node cost no longer dominates.
 
 ## Viewer
 

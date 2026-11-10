@@ -82,6 +82,7 @@ import contextvars
 import ctypes
 import functools
 import inspect
+import itertools
 import sys
 import warnings
 import weakref
@@ -191,15 +192,21 @@ def _check_cuda_manifold_tensor(torch, tensor: Any, name: str, last_dim: int) ->
 
 def _flatten(tensor) -> tuple[np.ndarray, tuple[int, ...]]:
     """(*batch, dims) torch tensor -> (contiguous (-1, dims) numpy array, batch shape)."""
-    last_dim = tensor.shape[-1]
-    batch_shape = tuple(tensor.shape[:-1])
-    flat = tensor.detach().reshape(-1, last_dim).numpy()
-    return np.ascontiguousarray(flat), batch_shape
+    shape = tensor.shape
+    if len(shape) == 2:
+        # The common (batch, dims) case: no reshape, which costs as much as the native op.
+        return np.ascontiguousarray(tensor.detach().numpy()), (shape[0],)
+    flat = tensor.detach().reshape(-1, shape[-1]).numpy()
+    return np.ascontiguousarray(flat), tuple(shape[:-1])
 
 
 def _unflatten(torch, array: np.ndarray, batch_shape: tuple[int, ...], dtype) -> "_torch_module.Tensor":
-    last_dim = array.shape[-1]
-    return torch.from_numpy(np.ascontiguousarray(array)).to(dtype=dtype).reshape(*batch_shape, last_dim)
+    result = torch.from_numpy(np.ascontiguousarray(array))
+    if result.dtype != dtype:
+        result = result.to(dtype=dtype)
+    if len(batch_shape) == 1:
+        return result
+    return result.reshape(*batch_shape, array.shape[-1])
 
 
 def _check_manifold_value(torch, tensor: Any, name: str, last_dim: int) -> None:
@@ -1042,6 +1049,85 @@ def _make_cuda_manifold_impl(group: str, operation: str):
     return Impl
 
 
+_INTEGRATE_IMPLS: dict[tuple[str, bool], Any] = {}
+
+
+def _integrate_impl(group: str, value):
+    """The Function of `p.integrate(xi)` = `p @ exp(xi)`: both natives in one autograd node."""
+    cuda = bool(getattr(value, "is_cuda", False))
+    key = (group, cuda)
+    if key not in _INTEGRATE_IMPLS:
+        _INTEGRATE_IMPLS[key] = _make_integrate_impl(group, cuda)
+    return _INTEGRATE_IMPLS[key]
+
+
+def _make_integrate_impl(group: str, cuda: bool):
+    V, D, _P, _log_name = _MANIFOLD_DIMS[group]
+    natives = _cuda if cuda else _manifold
+    suffix = "_cuda" if cuda else ""
+    exp, exp_jvp, exp_vjp, compose, compose_jvp, compose_vjp = (
+        getattr(natives, f"{group}_{name}{suffix}") for name in
+        ("exp", "exp_jvp", "exp_vjp", "compose", "compose_jvp", "compose_vjp"))
+    check = _check_cuda_manifold_tensor if cuda else _check_tensor
+
+    if cuda:
+        def call(ctx, function, *args):
+            return function(*args, stream=ctx.stream)
+
+        def flat(ctx, tensor, dims):
+            return tensor.detach().contiguous().reshape(-1, dims)
+
+        def unflat(ctx, result):
+            return result.reshape(*ctx.batch_shape, result.shape[-1])
+
+        def zeros(ctx, dims):
+            return ctx.xi_native.new_zeros(ctx.xi_native.shape[0], dims)
+    else:
+        def call(ctx, function, *args):
+            return function(*args)
+
+        def flat(ctx, tensor, dims):
+            return _flatten(tensor)[0]
+
+        def unflat(ctx, result):
+            return _unflatten(_require_torch(), result, ctx.batch_shape, ctx.dtype)
+
+        def zeros(ctx, dims):
+            return np.zeros((ctx.xi_native.shape[0], dims), dtype=ctx.xi_native.dtype)
+
+    def forward(ctx, av, ac, xi):
+        torch = _require_torch()
+        check(torch, av, "p.value", V)
+        check(torch, xi, "xi", D)
+        if tuple(av.shape[:-1]) != tuple(xi.shape[:-1]):
+            raise ValueError(f"p and xi must have the same batch shape; got {tuple(av.shape[:-1])} "
+                             f"and {tuple(xi.shape[:-1])}")
+        ctx.batch_shape, ctx.dtype = tuple(xi.shape[:-1]), xi.dtype
+        if cuda:
+            ctx.stream = _current_stream_handle(torch, xi.device.index)
+        ctx.xi_native = flat(ctx, xi, D)
+        ctx.step_native = call(ctx, exp, ctx.xi_native)
+        value = unflat(ctx, call(ctx, compose, flat(ctx, av, V), ctx.step_native))
+        ctx.mark_non_differentiable(value)
+        return value, torch.empty_like(ac)
+
+    def backward(ctx, _grad_value, grad_carrier):
+        da, db = call(ctx, compose_vjp, ctx.step_native, flat(ctx, grad_carrier, D))
+        return None, unflat(ctx, da), unflat(ctx, call(ctx, exp_vjp, ctx.xi_native, db))
+
+    def jvp(ctx, _av, dac, dxi):
+        da = zeros(ctx, D) if dac is None else flat(ctx, dac, D)
+        db = zeros(ctx, D) if dxi is None else call(ctx, exp_jvp, ctx.xi_native, flat(ctx, dxi, D))
+        return None, unflat(ctx, call(ctx, compose_jvp, ctx.step_native, da, db))
+
+    class Impl:
+        pass
+
+    Impl.forward, Impl.backward, Impl.jvp = staticmethod(forward), staticmethod(backward), staticmethod(jvp)
+    Impl.__name__ = f"_{'Cuda_' if cuda else ''}{group}_integrate_Impl"
+    return Impl
+
+
 @dataclass(frozen=True, slots=True)
 class SE3:
     """A differentiable SE(3) pose: a `(..., 7)` quaternion-translation value plus a `(..., 6)`
@@ -1083,6 +1169,14 @@ class SE3:
         return SE3(value, carrier)
 
     __matmul__ = compose
+
+    def integrate(self, xi) -> "SE3":
+        """`self @ SE3.exp(xi)`, as one autograd node instead of two (the same values and
+        gradients; `xi` has the batch shape of `self`)."""
+        torch = _require_torch()
+        value, carrier = _get_function(torch, _integrate_impl("se3", self.value)).apply(
+            self.value, self.carrier, xi)
+        return SE3(value, carrier)
 
     def inverse(self) -> "SE3":
         torch = _require_torch()
@@ -1148,6 +1242,14 @@ class SO3:
 
     __matmul__ = compose
 
+    def integrate(self, xi) -> "SO3":
+        """`self @ SO3.exp(xi)`, as one autograd node instead of two (the same values and
+        gradients; `xi` has the batch shape of `self`)."""
+        torch = _require_torch()
+        value, carrier = _get_function(torch, _integrate_impl("so3", self.value)).apply(
+            self.value, self.carrier, xi)
+        return SO3(value, carrier)
+
     def inverse(self) -> "SO3":
         torch = _require_torch()
         value, carrier = _get_function(torch, _cuda_or(_SO3InverseImpl, "so3", "inverse", self.value)).apply(self.value, self.carrier)
@@ -1210,6 +1312,14 @@ class SE2:
         return SE2(value, carrier)
 
     __matmul__ = compose
+
+    def integrate(self, xi) -> "SE2":
+        """`self @ SE2.exp(xi)`, as one autograd node instead of two (the same values and
+        gradients; `xi` has the batch shape of `self`)."""
+        torch = _require_torch()
+        value, carrier = _get_function(torch, _integrate_impl("se2", self.value)).apply(
+            self.value, self.carrier, xi)
+        return SE2(value, carrier)
 
     def inverse(self) -> "SE2":
         torch = _require_torch()
@@ -1409,13 +1519,16 @@ def _release_unused_workspaces() -> None:
     else. Dropping an entry is always safe: a graph still using its workspace holds the
     workspace, which keeps the model alive. Run on every cache miss, before building the new
     workspace, so a run that alternates between models finds the old ones gone."""
-    models = _unreferenced((entry[0], 2) for cache in
-                           (_WORKSPACE_CACHE, _CUDA_WORKSPACE_CACHE, _CUDA_CONTACT_CACHE)
-                           for entry in cache.values())
+    models = _unreferenced(itertools.chain(
+        ((entry[0], 2) for cache in (_WORKSPACE_CACHE, _CUDA_WORKSPACE_CACHE, _CUDA_CONTACT_CACHE)
+         for entry in cache.values()),
+        ((entry[0], 1) for entry in _LAYOUT_CACHE.values())))
     contact_sets = _unreferenced((entry[1], 1) for entry in _CUDA_CONTACT_CACHE.values())
     for cache in (_WORKSPACE_CACHE, _CUDA_WORKSPACE_CACHE):
         for key in [key for key in cache if key[0] in models]:
             del cache[key]
+    for key in [key for key in _LAYOUT_CACHE if key in models]:
+        del _LAYOUT_CACHE[key]
     for key in [key for key in _CUDA_CONTACT_CACHE if key[0] in models or key[1] in contact_sets]:
         del _CUDA_CONTACT_CACHE[key]
 
@@ -1436,7 +1549,8 @@ def _gradient(torch, ctx: Any, index: int, array: np.ndarray) -> "_torch_module.
     """The gradient of input `index` of a CPU dynamics function, None when it is not needed."""
     if not ctx.needs_input_grad[index]:
         return None
-    return torch.from_numpy(array).to(dtype=ctx.dtype)
+    result = torch.from_numpy(array)
+    return result if result.dtype == ctx.dtype else result.to(dtype=ctx.dtype)
 
 
 # Joint kinds whose ambient (nq) and tangent (nv) coordinates coincide 1:1: a plain tensor is a
@@ -1449,20 +1563,52 @@ _TRIVIAL_JOINT_KINDS = frozenset({
 _MANIFOLD_JOINT_KINDS = {"se3": SE3, "so3": SO3, "se2": SE2}
 
 
-def _block_layout(model: Any) -> list[tuple[int, str, int, int, int, int]]:
-    """[(body, kind, q_offset, nq_i, v_offset, nv_i), ...], one entry per body that owns
-    coordinates (skipping fixed and mimic bodies, whose q_index is -1)."""
+@dataclass(frozen=True, slots=True)
+class _Layout:
+    """What `Configuration` needs from a model, read once per model: `bodies` is
+    [(body, kind, q_offset, nq_i, v_offset, nv_i), ...], one entry per body that owns coordinates
+    (skipping fixed and mimic bodies, whose q_index is -1), and `segments` the blocks of
+    `Configuration.from_blocks`: [(wrapper or None, q_offset, nq, v_offset, nv), ...], each
+    manifold joint on its own and each run of consecutive trivial joints merged."""
+
+    bodies: tuple
+    segments: tuple
+    names: tuple
+    requires_configuration: bool
+
+
+# id(model) -> (model, layout); entries are released with the model's workspaces (see
+# _release_unused_workspaces).
+_LAYOUT_CACHE: dict[int, tuple[Any, _Layout]] = {}
+atexit.register(_LAYOUT_CACHE.clear)
+
+
+def _model_layout(model: Any) -> _Layout:
+    cached = _LAYOUT_CACHE.get(id(model))
+    if cached is not None and cached[0] is model:
+        return cached[1]
     kinds = list(model.joint_kinds)
     q_index = list(model.q_index)
     v_index = list(model.v_index)
     owning = [body for body in range(len(kinds)) if q_index[body] >= 0]
-    layout = []
+    bodies = []
     for position, body in enumerate(owning):
         has_next = position + 1 < len(owning)
         next_q = q_index[owning[position + 1]] if has_next else model.nq
         next_v = v_index[owning[position + 1]] if has_next else model.nv
-        layout.append((body, kinds[body], q_index[body], next_q - q_index[body], v_index[body],
+        bodies.append((body, kinds[body], q_index[body], next_q - q_index[body], v_index[body],
             next_v - v_index[body]))
+    segments = []
+    for _body, kind, q_offset, nq_i, v_offset, nv_i in bodies:
+        wrapper = _MANIFOLD_JOINT_KINDS.get(kind)
+        if wrapper is None and segments and segments[-1][0] is None:
+            _, first_q, nq, first_v, nv = segments[-1]
+            segments[-1] = (None, first_q, nq + nq_i, first_v, nv + nv_i)
+        else:
+            segments.append((wrapper, q_offset, nq_i, v_offset, nv_i))
+    layout = _Layout(tuple(bodies), tuple(segments), tuple(model.body_names),
+                     any(kind in _MANIFOLD_JOINT_KINDS for kind in kinds))
+    _LAYOUT_CACHE[id(model)] = (model, layout)
     return layout
 
 
@@ -1481,56 +1627,165 @@ class Configuration:
 
     Bodies may be indexed by number or by name. Every joint-owning body must be assigned before
     `aba`/`rnea`/`mass_matvec`/`inverse_mass_matvec` read it (via `.assemble()`).
+
+    `Configuration.from_blocks(model, base, joints)` builds the same `q` from whole blocks
+    instead, a floating base's `SE3` and one `(batch, nq - 7)` tensor of every other joint, which
+    is cheaper (one concatenation of two tensors, one node in the backward pass); see
+    `from_blocks`. `step` and `rollout` return their configurations in this form, and
+    `.blocks()` gives them back.
     """
 
-    __slots__ = ("model", "_layout", "_values")
+    __slots__ = ("model", "_layout", "_values", "_parts", "_checked")
 
     def __init__(self, model: Any):
         self.model = model
-        self._layout = _block_layout(model)
-        self._values: dict[int, Any] = {}
+        self._layout = _model_layout(model)
+        # Per-body blocks, or (values, carriers): the tensors whose concatenations are q's value
+        # and carrier, one pair per block of from_blocks, or a single assembled pair.
+        self._values: "dict[int, Any] | None" = {}
+        self._parts: "tuple[tuple, tuple] | None" = None
+        self._checked = False
+
+    @classmethod
+    def from_blocks(cls, model: Any, *blocks: Any) -> "Configuration":
+        """`q` from whole blocks, in coordinate order: each `se3`/`so3`/`se2` joint is an
+        `SE3`/`SO3`/`SE2` of its own, and each run of consecutive other joints one plain tensor
+        of their coordinates. For a floating-base robot with 1-dof joints that is
+        `Configuration.from_blocks(model, base, joints)`, `base` an `SE3` and `joints` a
+        `(batch, nq - 7)` tensor; for a model without manifold joints, one `(batch, nq)` tensor.
+        Gradients reach the blocks exactly as through the per-body form."""
+        config = cls(model)
+        segments = config._layout.segments
+        if len(blocks) != len(segments):
+            raise ValueError(f"this model's configuration has {len(segments)} blocks "
+                             f"({_describe_segments(segments)}); got {len(blocks)}")
+        torch = _require_torch()
+        values, carriers = [], []
+        for index, ((wrapper, _q_offset, _nq, _v_offset, nv), block) in enumerate(
+                zip(segments, blocks)):
+            if wrapper is not None:
+                if not isinstance(block, wrapper):
+                    raise TypeError(f"block {index} is a {wrapper.__name__} joint; expected "
+                                    f"{wrapper.__name__}, got {type(block).__name__}")
+                values.append(block.value)
+                carriers.append(block.carrier)
+            else:
+                _check_configuration_block(torch, block, f"block {index}", nv)
+                values.append(block)
+                carriers.append(block)
+        config._values = None
+        config._parts = (tuple(values), tuple(carriers))
+        config._checked = True
+        return config
+
+    @classmethod
+    def _assembled(cls, model: Any, value: Any, carrier: Any) -> "Configuration":
+        """A Configuration of an already assembled (value, carrier), whose carrier holds every
+        trivial joint's own coordinates (the native step and rollout write them there)."""
+        config = cls(model)
+        config._values = None
+        config._parts = ((value,), (carrier,))
+        config._checked = True
+        return config
 
     def _resolve(self, body: Any) -> int:
         return self.model.body_index(body) if isinstance(body, str) else int(body)
 
+    def _per_body(self) -> dict:
+        """The per-body blocks, sliced out of the assembled q for a Configuration built whole."""
+        if self._values is None:
+            value, carrier = self.assemble()
+            values = {}
+            for body, kind, q_offset, nq_i, v_offset, nv_i in self._layout.bodies:
+                wrapper = _MANIFOLD_JOINT_KINDS.get(kind)
+                part = carrier[..., v_offset:v_offset + nv_i]
+                values[body] = part if wrapper is None else wrapper(
+                    value[..., q_offset:q_offset + nq_i], part)
+            self._values, self._parts = values, None
+        return self._values
+
     def __setitem__(self, body: Any, value: Any) -> None:
-        self._values[self._resolve(body)] = value
+        self._per_body()[self._resolve(body)] = value
+        self._checked = False
 
     def __getitem__(self, body: Any) -> Any:
-        return self._values[self._resolve(body)]
+        if self._values is not None:
+            return self._values[self._resolve(body)]
+        body = self._resolve(body)
+        for owner, kind, q_offset, nq_i, v_offset, nv_i in self._layout.bodies:
+            if owner == body:
+                value, carrier = self.assemble()
+                part = carrier[..., v_offset:v_offset + nv_i]
+                wrapper = _MANIFOLD_JOINT_KINDS.get(kind)
+                return part if wrapper is None else wrapper(value[..., q_offset:q_offset + nq_i],
+                                                            part)
+        raise KeyError(body)
 
-    def assemble(self) -> tuple[Any, Any]:
-        """-> (value, carrier), each `(batch, nq)` / `(batch, nv)`, ready for aba/rnea/etc."""
+    def blocks(self) -> tuple:
+        """The blocks of `from_blocks`: for a floating-base robot, `(base, joints)`."""
+        if self._parts is not None and len(self._parts[0]) == len(self._layout.segments):
+            values, carriers = self._parts
+            return tuple(carrier if wrapper is None else wrapper(value, carrier)
+                         for (wrapper, *_), value, carrier in
+                         zip(self._layout.segments, values, carriers))
+        value, carrier = self.assemble()
+        return tuple(carrier[..., v_offset:v_offset + nv] if wrapper is None else
+                     wrapper(value[..., q_offset:q_offset + nq], carrier[..., v_offset:v_offset + nv])
+                     for wrapper, q_offset, nq, v_offset, nv in self._layout.segments)
+
+    def select(self, index: int) -> "Configuration":
+        """Entry `index` of the first batch dimension, for the `(steps, batch, ...)`
+        configurations of `rollout`: `q_seq.select(-1)` is the last state."""
+        value, carrier = self.assemble()
+        return Configuration._assembled(self.model, value[index], carrier[index])
+
+    def _check(self) -> None:
         torch = _require_torch()
-        values, carriers = [], []
-        for body, kind, _q_offset, _nq_i, _v_offset, nv_i in self._layout:
+        for body, kind, _q_offset, _nq_i, _v_offset, nv_i in self._layout.bodies:
             if body not in self._values:
                 raise ValueError(
                     f"Configuration is missing a value for body {body} "
-                    f"({self.model.body_names[body]!r}, a {kind!r} joint)")
+                    f"({self._layout.names[body]!r}, a {kind!r} joint)")
             block = self._values[body]
             wrapper = _MANIFOLD_JOINT_KINDS.get(kind)
             if wrapper is not None:
                 if not isinstance(block, wrapper):
                     raise TypeError(
-                        f"body {body} ({self.model.body_names[body]!r}) is a {kind!r} joint; "
+                        f"body {body} ({self._layout.names[body]!r}) is a {kind!r} joint; "
                         f"expected {wrapper.__name__}, got {type(block).__name__}")
-                values.append(block.value)
-                carriers.append(block.carrier)
             else:
                 assert kind in _TRIVIAL_JOINT_KINDS
                 _check_configuration_block(torch, block, f"body {body}", nv_i)
+        self._checked = True
+
+    def assemble(self) -> tuple[Any, Any]:
+        """-> (value, carrier), each `(batch, nq)` / `(batch, nv)`, ready for aba/rnea/etc."""
+        torch = _require_torch()
+        if self._parts is not None:
+            values, carriers = self._parts
+            if len(values) == 1:
+                return values[0], carriers[0]
+            return torch.cat(values, dim=-1), torch.cat(carriers, dim=-1)
+        if not self._checked:
+            self._check()
+        values, carriers = [], []
+        for body, kind, *_ in self._layout.bodies:
+            block = self._values[body]
+            if kind in _MANIFOLD_JOINT_KINDS:
+                values.append(block.value)
+                carriers.append(block.carrier)
+            else:
                 values.append(block)
                 carriers.append(block)
-        value = torch.cat(values, dim=-1)
-        if value.ndim != 2:
-            raise ValueError(f"Configuration's blocks must be (batch, dims); got batch shape "
-                f"{tuple(value.shape[:-1])}")
-        return value, torch.cat(carriers, dim=-1)
+        return torch.cat(values, dim=-1), torch.cat(carriers, dim=-1)
+
+def _describe_segments(segments) -> str:
+    return ", ".join(f"an {wrapper.__name__}" if wrapper is not None else f"a (batch, {nq}) tensor"
+                     for wrapper, _q_offset, nq, _v_offset, _nv in segments)
 
 
 def _requires_configuration(model: Any) -> bool:
-    return any(kind in _MANIFOLD_JOINT_KINDS for kind in model.joint_kinds)
+    return _model_layout(model).requires_configuration
 
 
 def _assemble_configuration(model: Any, q: "Configuration") -> tuple[Any, Any]:
@@ -1544,7 +1799,11 @@ def _assemble_configuration(model: Any, q: "Configuration") -> tuple[Any, Any]:
     bounded `q`/`q_bar` round trip the mixed CPU-manifold/CUDA-companion case still pays."""
     if q.model is not model:
         raise ValueError("q's Configuration was built for a different model")
-    return q.assemble()
+    value, carrier = q.assemble()
+    if value.ndim != 2:
+        raise ValueError(f"Configuration's blocks must be (batch, dims); got batch shape "
+            f"{tuple(value.shape[:-1])}")
+    return value, carrier
 
 
 def _resolve_q(model: Any, q: Any) -> tuple[Any, Any]:
@@ -2168,9 +2427,14 @@ def frame_jacobian(model: Any, q: Any, frame: int, *, reference: ReferenceFrame 
             q_value, q_carrier, model, threads_per_block, device_index, frame)
     if reference == ReferenceFrame.LOCAL:
         return jacobian
-    rotation, translation = frame_placement(model, q, frame, threads=threads if workspace is None else 0,
-                                            threads_per_block=threads_per_block if workspace is None else 0,
-                                            workspace=workspace)
+    # This call's out= is not frame_placement's.
+    token = _PENDING_OUT.set(None)
+    try:
+        rotation, translation = frame_placement(
+            model, q, frame, threads=threads if workspace is None else 0,
+            threads_per_block=threads_per_block if workspace is None else 0, workspace=workspace)
+    finally:
+        _PENDING_OUT.reset(token)
     expressed = _in_reference(torch, reference, rotation[:, None], translation[:, None],
                               jacobian.transpose(1, 2))
     return expressed.transpose(1, 2)
@@ -4260,6 +4524,8 @@ def _requires_grad(item) -> bool:
     if isinstance(item, (SE3, SO3, SE2)):
         return item.value.requires_grad or item.carrier.requires_grad
     if isinstance(item, Configuration):
+        if item._parts is not None:
+            return _requires_grad(item._parts)
         return any(_requires_grad(value) for value in item._values.values())
     if isinstance(item, (tuple, list)):
         return any(_requires_grad(entry) for entry in item)
@@ -4295,17 +4561,12 @@ def _with_out(function):
     several outputs. As in PyTorch, an op with out= is not differentiated: it refuses arguments
     that require grad while grad mode is on."""
 
+    # No op calls another with an out= pending (frame_jacobian clears it around its
+    # frame_placement), so a call without out= goes straight to the op.
     @functools.wraps(function)
     def call(*args, out=None, **kwargs):
         if out is None:
-            if _PENDING_OUT.get() is None:
-                return function(*args, **kwargs)
-            # Called inside another op's out= call: this one's native call must not take it.
-            token = _PENDING_OUT.set(None)
-            try:
-                return function(*args, **kwargs)
-            finally:
-                _PENDING_OUT.reset(token)
+            return function(*args, **kwargs)
         torch = _require_torch()
         if torch.is_grad_enabled() and _requires_grad((args, kwargs)):
             raise RuntimeError(

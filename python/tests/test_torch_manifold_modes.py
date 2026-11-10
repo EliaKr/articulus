@@ -31,6 +31,7 @@ def operations(group, log):
     return {
         "exp": lambda x, y, p: group.exp(x).act(p),
         "compose": lambda x, y, p: group.exp(x).compose(group.exp(y)).act(p),
+        "integrate": lambda x, y, p: group.exp(x).integrate(y).act(p),
         "inverse": lambda x, y, p: group.exp(x).inverse().act(p),
         "act": lambda x, y, p: group.exp(x).act(p),
         "log": lambda x, y, p: log(group.exp(x), group.exp(y)),
@@ -38,7 +39,20 @@ def operations(group, log):
     }
 
 
-OPERATIONS = ["exp", "compose", "inverse", "act", "log", "log_of_one"]
+OPERATIONS = ["exp", "compose", "integrate", "inverse", "act", "log", "log_of_one"]
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize("group,dims,point_dims,log", GROUPS, ids=IDS)
+def test_integrate_is_compose_with_exp(device, group, dims, point_dims, log):
+    x, y = leaf((3, dims), device, 1), leaf((3, dims), device, 2)
+    fused, pair = group.exp(x).integrate(y), group.exp(x) @ group.exp(y)
+    torch.testing.assert_close(fused.value, pair.value, rtol=0, atol=1e-14)
+    weight = leaf((3, dims), device, 3).detach()
+    fused_grads = torch.autograd.grad((fused.carrier * weight).sum(), (x, y))
+    pair_grads = torch.autograd.grad((pair.carrier * weight).sum(), (x, y))
+    for a, b in zip(fused_grads, pair_grads):
+        torch.testing.assert_close(a, b, rtol=0, atol=1e-13)
 
 
 @pytest.mark.parametrize("device", DEVICES)
@@ -127,12 +141,17 @@ def floating_model():
     return model
 
 
-def config(model, xi, a0, a1):
+def config(model, xi, a0, a1, build="per_body"):
+    if build == "from_blocks":
+        return at.Configuration.from_blocks(model, at.SE3.exp(xi), torch.cat([a0, a1], dim=-1))
     configuration = at.Configuration(model)
     configuration[1] = at.SE3.exp(xi)
     configuration[2] = a0
     configuration[3] = a1
     return configuration
+
+
+BUILDS = ["per_body", "from_blocks"]
 
 
 CONFIG_DEVICES = [("cpu", "cpu"), pytest.param("cuda:0", "cpu", marks=needs_cuda),
@@ -153,7 +172,8 @@ def configuration_operations(model):
 
 @pytest.mark.parametrize("device,xi_device", CONFIG_DEVICES)
 @pytest.mark.parametrize("name", ["aba", "rnea", "mass_matvec", "inverse_mass_matvec", "frame_velocity", "frame_acceleration"])
-def test_forward_mode_through_configuration(device, xi_device, name):
+@pytest.mark.parametrize("build", BUILDS)
+def test_forward_mode_through_configuration(device, xi_device, name, build):
     model = floating_model()
     count = 3
     xi, a0, a1 = leaf((count, 6), xi_device, 1), leaf((count, 1), xi_device, 2), leaf((count, 1), xi_device, 3)
@@ -163,14 +183,45 @@ def test_forward_mode_through_configuration(device, xi_device, name):
     function = configuration_operations(model)[name]
     with fwad.dual_level():
         q = config(model, fwad.make_dual(xi.detach(), dxi), fwad.make_dual(a0.detach(), da0),
-                   fwad.make_dual(a1.detach(), da1))
+                   fwad.make_dual(a1.detach(), da1), build)
         out, tangent = fwad.unpack_dual(function(q, fwad.make_dual(v.detach(), dv), fwad.make_dual(x.detach(), dx)))
     assert tangent is not None
     weight = leaf(out.shape, device, 11).detach()
-    (function(config(model, xi, a0, a1), v, x) * weight).sum().backward()
+    (function(config(model, xi, a0, a1, build), v, x) * weight).sum().backward()
     pairs = ((xi, dxi), (a0, da0), (a1, da1), (v, dv), (x, dx))
     adjoint = sum(float((a.grad.to(b.device) * b).sum()) for a, b in pairs if a.grad is not None)
     assert abs(adjoint - float((tangent * weight).sum())) < 1e-8
+
+
+@pytest.mark.parametrize("device,xi_device", CONFIG_DEVICES)
+@pytest.mark.parametrize("name", ["aba", "rnea", "frame_velocity"])
+def test_from_blocks_matches_per_body(device, xi_device, name):
+    model = floating_model()
+    count = 3
+    v, x = leaf((count, model.nv), device, 4), leaf((count, model.nv), device, 5)
+    function = configuration_operations(model)[name]
+    results = []
+    for build in BUILDS:
+        xi, a0, a1 = (leaf((count, 6), xi_device, 1), leaf((count, 1), xi_device, 2),
+                      leaf((count, 1), xi_device, 3))
+        out = function(config(model, xi, a0, a1, build), v, x)
+        weight = leaf(out.shape, device, 11).detach()
+        results.append((out, torch.autograd.grad((out * weight).sum(), (xi, a0, a1, v))))
+    (out_a, grads_a), (out_b, grads_b) = results
+    torch.testing.assert_close(out_a, out_b, rtol=0, atol=1e-12)
+    for a, b in zip(grads_a, grads_b):
+        torch.testing.assert_close(a, b, rtol=0, atol=1e-12)
+
+
+def test_from_blocks_checks_its_blocks():
+    model = floating_model()
+    xi, joints = leaf((2, 6), "cpu", 1), leaf((2, 2), "cpu", 2)
+    with pytest.raises(ValueError, match="2 blocks"):
+        at.Configuration.from_blocks(model, at.SE3.exp(xi))
+    with pytest.raises(TypeError, match="SE3"):
+        at.Configuration.from_blocks(model, xi, joints)
+    with pytest.raises(ValueError, match="last dimension 2"):
+        at.Configuration.from_blocks(model, at.SE3.exp(xi), joints[:, :1])
 
 
 @pytest.mark.parametrize("device", DEVICES)
