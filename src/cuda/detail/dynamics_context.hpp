@@ -62,6 +62,9 @@ namespace articulus::cuda::detail
         // the set, and its forces, tangents and cotangents (entry * batch_size + environment).
         // With a set, the external wrenches include its contacts'.
         const ContactSetView<T>* contact_set { nullptr };
+        // add_contact_jacobian_entry writes Jc robot-major, each robot's (nv * force_dimension)
+        // entries contiguous, instead of environment-fastest.
+        bool contact_robot_major { false };
         const T* contact_forces { nullptr };
         const T* contact_force_tangents { nullptr };
         T* contact_force_cotangents { nullptr };
@@ -634,8 +637,9 @@ namespace articulus::cuda::detail
             array[static_cast<std::size_t>(entry) * workspace.batch_size + environment] = value;
         }
 
-        // Jc[(coordinate * force_dimension + row) * batch_size + environment] += value, a mimic
-        // column onto its source's.
+        // Jc[(coordinate * force_dimension + row) * batch_size + environment] += value (with
+        // contact_robot_major, Jc[environment * nv * force_dimension + coordinate *
+        // force_dimension + row]), a mimic column onto its source's.
         __device__ void add_contact_jacobian_entry(
             T* Jc, int row, int body, int column, T value) const
         {
@@ -646,9 +650,14 @@ namespace articulus::cuda::detail
                     value *= model.mimic_multiplier[body];
                 }
             }
-            Jc[(static_cast<std::size_t>(coordinate) * contact_set->force_dimension + row)
-                    * workspace.batch_size
-                + environment] += value;
+            const std::size_t entry
+                = static_cast<std::size_t>(coordinate) * contact_set->force_dimension + row;
+            if (contact_robot_major) {
+                Jc[static_cast<std::size_t>(environment) * model.nv * contact_set->force_dimension
+                    + entry] += value;
+            } else {
+                Jc[entry * workspace.batch_size + environment] += value;
+            }
         }
 
         __device__ void add_dtau_dq_entry(int row, int k, T value)

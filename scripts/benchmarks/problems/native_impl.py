@@ -129,15 +129,67 @@ class ArticulusTrajopt(Trajopt):
         return {"x": last(tau), "dq": last(dq), "dv": last(dv), "dx": last(mass)}
 
 
-def make_trajopt(library, problem, model_name, robots, precision, device, inputs, not_supported):
+class ArticulusResidentTrajopt(Trajopt):
+    """The same iteration on inputs already on the device, as PyTorch tensors, results left there:
+    upload_cuda, then the dense *_cuda calls writing into preallocated out= tensors."""
+
+    mode = "device-resident"
+
+    def __init__(self, problem, model_name, robots, precision, inputs):
+        import articulus
+        import torch
+        self.torch, self.cu, self.problem = torch, articulus.cuda, problem
+        model = spec.load_articulus(articulus, model_name, precision)
+        self.lib = _named("Articulus")
+        dtype = torch.float32 if precision == "float" else torch.float64
+        tensor = lambda x: torch.tensor(np.ascontiguousarray(x), dtype=dtype, device="cuda")
+        self.q, self.v = tensor(inputs.q), tensor(inputs.v)
+        self.x = tensor(inputs.tau if problem == "trajopt_fd" else inputs.a)
+        float32 = precision == "float"
+        device_model = (self.cu.DeviceModel32 if float32 else self.cu.DeviceModel)(model)
+        self.batch = (self.cu.Batch32 if float32 else self.cu.Batch)(device_model, model, robots)
+        self._device_model = device_model
+        nv = model.nv
+        matrix = lambda: torch.empty(robots, nv * nv, dtype=dtype, device="cuda")
+        self.out = (matrix(), matrix(), matrix(), torch.empty(robots, nv, dtype=dtype, device="cuda"))
+
+    def run(self):
+        cu, out = self.cu, self.out
+        if self.problem == "trajopt_fd":
+            self.batch.upload_cuda(q=self.q, v=self.v, tau=self.x)
+            cu.aba_derivatives_cuda(self.batch, out=out)       # (da/dq, da/dv, da/dtau, a)
+        else:
+            self.batch.upload_cuda(q=self.q, v=self.v, a=self.x)
+            cu.rnea_cuda(self.batch, out=out[3])
+            cu.rnea_derivatives_cuda(self.batch, out=(out[0], out[1]))
+            cu.crba_cuda(self.batch, out=out[2])
+        self.torch.cuda.synchronize()
+        return out
+
+    def canonical(self, result):
+        dq, dv, dx, x = (t.double().cpu().numpy() for t in result)
+        robots, nv = x.shape
+        square = lambda m: m.reshape(robots, nv, nv)
+        return {"x": x, "dq": square(dq), "dv": square(dv), "dx": square(dx)}
+
+
+def make_trajopt(library, problem, model_name, robots, precision, device, inputs, not_supported,
+                 resident=False):
+    if resident and device != "cuda":
+        raise not_supported("device-resident inputs and outputs are a CUDA mode")
     if library == "articulus":
+        if resident:
+            return ArticulusResidentTrajopt(problem, model_name, robots, precision, inputs)
         return ArticulusTrajopt(problem, model_name, robots, precision, device, inputs)
     if library == "frax":
         from . import frax_impl
-        return frax_impl.Trajopt(problem, model_name, robots, precision, device, inputs)
+        return frax_impl.Trajopt(problem, model_name, robots, precision, device, inputs, resident)
     from . import torch_impl
     if library == "grid":
         if device == "cpu":
             raise not_supported("GRiD runs on CUDA only")
-        return torch_impl.GridTrajopt(problem, model_name, robots, precision, device, inputs)
+        return torch_impl.GridTrajopt(problem, model_name, robots, precision, device, inputs,
+                                      resident)
+    if resident:
+        raise not_supported("Bard's autograd does not differentiate ABA or RNEA with respect to q")
     return torch_impl.BardTrajopt(problem, model_name, robots, precision, device, inputs)

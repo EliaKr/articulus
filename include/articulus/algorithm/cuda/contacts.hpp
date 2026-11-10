@@ -29,6 +29,15 @@ namespace articulus::cuda
     void contact_jacobian(
         const DeviceModel<T>& model, Batch<T>& batch, T* Jc, cudaStream_t stream = nullptr);
 
+    /**
+     * @brief The same, with `robot_major` into `Jc[robot * nv * force_dimension + column *
+     * force_dimension + row]` instead: each robot's Jacobian contiguous, columns contiguous, the
+     * layout of a `(batch, nv * force_dimension)` tensor.
+     */
+    template <class T>
+    void contact_jacobian(
+        const DeviceModel<T>& model, Batch<T>& batch, T* Jc, bool robot_major, cudaStream_t stream);
+
     // clang-format off
     /** @brief @f$y=J_c^{\mathsf T}\lambda@f$ of the uploaded contact forces, into a device array `y[coordinate * batch_size + robot]`. */
     // clang-format on
@@ -47,6 +56,10 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, float*, cudaStream_t);
     extern template void contact_jacobian<double>(
         const DeviceModel<double>&, Batch<double>&, double*, cudaStream_t);
+    extern template void contact_jacobian<float>(
+        const DeviceModel<float>&, Batch<float>&, float*, bool, cudaStream_t);
+    extern template void contact_jacobian<double>(
+        const DeviceModel<double>&, Batch<double>&, double*, bool, cudaStream_t);
     extern template void contact_jacobian_transpose_matvec<float>(
         const DeviceModel<float>&, Batch<float>&, float*, cudaStream_t);
     extern template void contact_jacobian_transpose_matvec<double>(

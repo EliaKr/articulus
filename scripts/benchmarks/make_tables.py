@@ -615,6 +615,14 @@ PROBLEM_COLUMNS = [("Articulus CPU", "Articulus-CPU", ("end-to-end",)),
                    ("Bard CUDA", "Bard-CUDA", ("end-to-end",))]
 
 
+# The trajopt problems with device-resident inputs and outputs (mode device-resident), beside
+# Articulus's own iteration from host inputs to host outputs.
+RESIDENT_COLUMNS = [("Articulus CUDA, host I/O", "Articulus-CUDA", ("end-to-end",)),
+                    ("Articulus CUDA", "Articulus-CUDA", ("device-resident",)),
+                    ("GRiD", "GRiD-CUDA", ("device-resident",)),
+                    ("frax CUDA", "frax-CUDA", ("device-resident",))]
+
+
 def ms(value):
     return f"{value:.3g}" if value < 1000 else f"{value:.0f}"
 
@@ -625,7 +633,11 @@ def problem_tables(data):
     no row for a problem has no column."""
     blocks = {}
     groups = sorted({(k[4], k[1], k[2]) for k in data if k[0] == "problems"})
-    for problem, model, precision in groups:
+    resident = sorted({(k[4], k[1], k[2]) for k in data
+                       if k[0] == "problems" and k[5] == "device-resident"})
+    jobs = [(group, PROBLEM_COLUMNS, "") for group in groups]
+    jobs += [(group, RESIDENT_COLUMNS, "-resident") for group in resident]
+    for (problem, model, precision), table_columns, suffix in jobs:
         def get(backend, mode, robots):
             value = data.get(("problems", model, precision, backend, problem, mode, robots))
             return None if value is None else value * robots / 1e6
@@ -638,7 +650,7 @@ def problem_tables(data):
                          if k[0] == "problems" and (k[4], k[1], k[2]) == (problem, model, precision)})
         graphed = any(get("Articulus-CUDA", "cuda-graph", n) is not None for n in robots)
         columns = []
-        for header, backend, modes in PROBLEM_COLUMNS:
+        for header, backend, modes in table_columns:
             if modes == ("eager",):
                 if not graphed:
                     continue
@@ -663,7 +675,7 @@ def problem_tables(data):
                     cells.append("-" if value is None else value)
             rows.append([str(n)] + cells)
         header = [name for name, _ in columns]
-        blocks[f"problems-{problem.replace('_', '-')}-{model}-{precision}"] = (
+        blocks[f"problems-{problem.replace('_', '-')}-{model}-{precision}{suffix}"] = (
             ["| Robots | " + " | ".join(header) + " |", "|---:|" + "---:|" * len(header)]
             + ["| " + " | ".join(row) + " |" for row in rows])
     return blocks

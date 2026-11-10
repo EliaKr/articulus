@@ -211,7 +211,10 @@ Articulus at 4096 on most models; frax, which compiles each whole problem, leads
 up to about a thousand robots, and Articulus, with its loops replayed as CUDA graphs
 (`at.cuda_graph`), from there on and in differentiable IK from 128 robots; frax runs out of
 device memory first. Bard, which supports only the rollout and IK, is dispatch-bound on the GPU
-(about 1 s for either at every batch size).
+(about 1 s for either at every batch size). With the data already on the GPU, as in a learning
+pipeline, Articulus's trajectory-optimization iteration (`arti.cuda`'s `*_cuda` derivatives into
+`out=` tensors) is 2.6-4.4x faster than from the host at 4096 robots, and 1.6-2.1x faster than
+GRiD's on G1.
 
 ## Build and test
 

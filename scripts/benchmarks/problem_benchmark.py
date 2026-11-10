@@ -48,6 +48,10 @@ def parse_args():
                         help="time each cell for at least this many seconds (after one warmup)")
     parser.add_argument("--max-iterations", type=int, default=20)
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--trajopt-io", choices=("host", "device"), default="host",
+                        help="trajopt_fd/trajopt_id on CUDA: from host inputs to host outputs, or "
+                             "on inputs already on the device with the results left there "
+                             "(mode device-resident)")
     parser.add_argument("--cuda-graphs", choices=("on", "off"), default="on",
                         help="torch libraries on CUDA: replay each cell as a CUDA graph (frax "
                              "compiles its whole cell anyway); the CSV's mode column says which")
@@ -138,7 +142,8 @@ def main():
                     inputs = spec.make_inputs(articulus, problem, model_name, robots, args.seed)
                     try:
                         cell = make_cell(args.library, impl, native_impl, problem, model_name,
-                                         robots, args.precision, device, inputs, info)
+                                         robots, args.precision, device, inputs, info,
+                                         args.trajopt_io == "device")
                     except NotSupported as reason:
                         print(f"SKIP {args.library} {problem} {model_name} {device}: {reason}",
                               flush=True)
@@ -163,8 +168,9 @@ def main():
                                      backend, robots, problem, cell_mode(cell),
                                      f"{seconds * 1e9:.10g}", f"{seconds * 1e9 / robots:.10g}", ""])
                     handle.flush()
-                    np.savez(out / f"{problem}-{model_name}-{args.precision}-{robots}-{backend}.npz",
-                             **cell.outputs(result))
+                    suffix = "-resident" if cell_mode(cell) == "device-resident" else ""
+                    np.savez(out / f"{problem}-{model_name}-{args.precision}-{robots}-{backend}"
+                             f"{suffix}.npz", **cell.outputs(result))
                     print(f"RESULT problem={problem} model={model_name} backend={backend} "
                           f"precision={args.precision} robots={robots} iterations={iterations} "
                           f"ms={seconds * 1e3:.4f} us_per_robot={seconds * 1e6 / robots:.4f}",
@@ -188,12 +194,12 @@ def cell_mode(cell) -> str:
 
 
 def make_cell(library, impl, native_impl, problem, model_name, robots, precision, device,
-              inputs, info):
+              inputs, info, resident=False):
     if library == "bard" and problem in ("trajopt_fd", "trajopt_id", "bptt"):
         raise NotSupported("Bard's autograd does not differentiate ABA or RNEA with respect to q")
     if problem in ("trajopt_fd", "trajopt_id"):
         return native_impl.make_trajopt(library, problem, model_name, robots, precision, device,
-                                        inputs, NotSupported)
+                                        inputs, NotSupported, resident)
     if library == "grid" and device == "cpu":
         raise NotSupported("GRiD runs on CUDA only")
     if problem == "sim_dr" and library in ("grid", "bard"):

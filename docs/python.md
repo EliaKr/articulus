@@ -241,6 +241,35 @@ caches are `compute_jacobians` and `compute_jacobians_time_derivative`: they cac
 on the device, and later Jacobian calls on the same state reuse them; like the C++ API, a call reuses the poses and
 velocities the batch already holds and recomputes them from `q`, `v` after an upload.
 
+**Tensors in, tensors out.** Every compute function also has a `*_cuda` form on CUDA PyTorch tensors that never goes
+through the host: `batch.upload_cuda(q=, v=, a=, tau=)` takes `(batch, dims)` tensors, and the call returns fresh
+`(batch, dims)` tensors, enqueued on `stream=` (PyTorch's `torch.cuda.current_stream().cuda_stream` to order them with
+PyTorch's own work). That includes the dense ones: `crba_cuda`, `inverse_mass_matrix_cuda`, `rnea_derivatives_cuda`
+(`dtau/dq`, `dtau/dv`), `aba_derivatives_cuda` (`da/dq`, `da/dv`, `da/dtau`, `a`), each matrix `(batch, nv * nv)`
+row-major per robot, and `frame_`/`body_`/`center_of_mass_jacobian_time_derivative_cuda` and `contact_jacobian_cuda`,
+`(batch, nv * rows)` with columns contiguous, and the body states: `forward_kinematics_cuda`, `(batch, num_bodies *
+12)`, each body's rotation row-major then its translation, and `forward_velocities_cuda`/`forward_accelerations_cuda`
+with `reference=`, `(batch, num_bodies * 6)`, angular first. Every `*_cuda` call takes `out=`: a tensor for a call with one output, or
+a tuple with an entry per output (`None` for one it should allocate), each a contiguous CUDA tensor of the batch's
+device and dtype with `batch * dims` values and the batch first, so `(batch, nv, nv)` serves a matrix. The call writes
+into it and returns it:
+
+```python
+f64 = dict(dtype=torch.float64, device="cuda")              # a Batch32 takes float32 tensors
+dq, dv, dtau = (torch.empty(4096, nv, nv, **f64) for _ in range(3))
+a = torch.empty(4096, nv, **f64)
+batch.upload_cuda(q=q, v=v, tau=tau)
+cu.aba_derivatives_cuda(batch, out=(dq, dv, dtau, a))      # nothing allocated: writes into the four tensors
+```
+
+A batch allocates its device arrays once, when it is built or at a call's first use of them, and never again: the
+per-robot parameter uploads stage through one buffer, the calls' scratch (the transposes between the batch's and
+PyTorch's layouts, the host calls' device results) is kept per batch, and with `out=` a `*_cuda` call allocates nothing
+at all, which also lets a loop of them be captured in a CUDA graph. The scratch is the batch's, like its state, so a
+batch serves one stream at a time. A contact set's arrays are kept when the set changes and grow only for a set larger
+than any the batch has held; `batch.upload_contacts(contacts, reallocate=True)` frees them and allocates them for this
+set, to give back what a larger earlier one took.
+
 The state lives on the device. `batch.upload(q=, v=, a=, tau=)` transfers the arrays given (the others keep their
 last values, zero at first; uploading `q`, `v` or `a` invalidates every computed result), and
 `upload_external_forces((num_bodies, 6, batch))` / `clear_external_forces()` set the body wrenches used by `rnea`, `aba`
@@ -790,6 +819,29 @@ graph into the manifold op's own CPU backward. `v`/`tau`/`a`/`x` are never touch
 and stay fully CUDA-resident throughout. A plain tensor `q` for a model that needs a
 `Configuration` still raises `TypeError` regardless of device -- that is a model/`q` mismatch,
 not a CUDA limitation.
+
+### `out=`
+
+Every op that returns tensors takes `out=`, PyTorch's convention: a tensor of the result's shape, dtype and device, or
+a tuple with an entry per output (`None` for one to allocate), which the op writes into and returns:
+
+```python
+a = torch.empty(batch, model.nv, dtype=torch.float64, device="cuda")
+with torch.no_grad():
+    for _ in range(steps):
+        at.aba(model, q, v, tau, out=a)        # the same tensor every step
+        v += dt * a
+```
+
+As in PyTorch, an op given `out=` is not differentiated: it refuses arguments that require grad while grad mode is on
+(call it under `torch.no_grad()`, or on detached tensors), since autograd may still need an earlier result the next
+call would overwrite. On CUDA, `aba`, `rnea`, `mass_matvec`, `inverse_mass_matvec` and the single-output products
+(`nonlinear_effects`, `generalized_gravity`, `coriolis_matvec`, `coriolis_transpose_matvec`, `centroidal_momentum`,
+`centroidal_map_matvec` and the other matrix-vector products) write straight into
+`out`, with no allocation at all, for a plain-tensor `q`; with an `at.Configuration`, assembling `q` from its blocks
+still allocates `q`'s value and carrier. The other ops, and the CPU path, compute the result and copy it into `out`.
+`frame_pose` and `frame_kinematics`, which return poses, take no `out=`. For a differentiated loop, the tool is the
+next section's `at.cuda_graph`, not `out=`.
 
 ### CUDA graphs
 

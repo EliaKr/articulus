@@ -614,19 +614,27 @@ class _TorchTrajopt:
             self.q, self.v, self.x = (t.pin_memory() for t in (self.q, self.v, self.x))
 
     def outputs(self, result):
-        x, dq, dv, dx = (t.double().numpy() for t in result)
+        x, dq, dv, dx = (t.detach().double().cpu().numpy() for t in result)
         swap = spec.swap_tangent_matrix
         return {"x": spec.swap_base(x), "dq": swap(dq), "dv": swap(dv), "dx": swap(dx)}
 
 
 class GridTrajopt(_TorchTrajopt):
-    def __init__(self, problem, model_name, robots, precision, device, inputs):
+    def __init__(self, problem, model_name, robots, precision, device, inputs, resident=False):
         super().__init__(GridTorch(model_name, robots, precision, device), problem, inputs)
         self.h = self.lib.handle
+        self.resident = resident
+        if resident:
+            # Inputs already on the device, results left there.
+            self.mode = "device-resident"
+            self.device_inputs = tuple(t.to(self.lib.device) for t in (self.q, self.v, self.x))
 
     def run(self):
         dev = self.lib.device
-        q, v, x = (t.to(dev, non_blocking=True) for t in (self.q, self.v, self.x))
+        if self.resident:
+            q, v, x = self.device_inputs
+        else:
+            q, v, x = (t.to(dev, non_blocking=True) for t in (self.q, self.v, self.x))
         nv = v.shape[1]
         if self.problem == "trajopt_fd":
             value = self.h.forward_dynamics(q, v, x)
@@ -637,7 +645,11 @@ class GridTrajopt(_TorchTrajopt):
             gradient = self.h.inverse_dynamics_gradient(q, v, x)
             dx = self.h.crba(q)
         dx = dx.reshape(-1, nv, nv)
-        return tuple(t.cpu() for t in (value, gradient[:, :, :nv], gradient[:, :, nv:], dx))
+        result = (value, gradient[:, :, :nv], gradient[:, :, nv:], dx)
+        if self.resident:
+            torch.cuda.synchronize()
+            return result
+        return tuple(t.cpu() for t in result)
 
 
 class BardTrajopt(_TorchTrajopt):

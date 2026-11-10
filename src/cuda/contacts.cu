@@ -54,6 +54,7 @@ namespace articulus::cuda
             T* q_bar { };
             T* v_bar { };
             T* a_bar { };
+            bool robot_major { };
         };
 
     } // namespace detail
@@ -78,6 +79,7 @@ namespace articulus::cuda
                 arguments.a, env, nullptr, nullptr };
             detail::attach_contacts(context);
             if constexpr (Operation == ContactOperation::jacobian) {
+                context.contact_robot_major = arguments.robot_major;
                 core::contact_jacobian(context, arguments.output);
             } else if constexpr (Operation == ContactOperation::transpose_matvec) {
                 core::contact_jacobian_transpose_matvec(context, arguments.output);
@@ -159,9 +161,17 @@ namespace articulus::cuda
     template <class T>
     void contact_jacobian(const DeviceModel<T>& model, Batch<T>& batch, T* Jc, cudaStream_t stream)
     {
+        contact_jacobian(model, batch, Jc, false, stream);
+    }
+
+    template <class T>
+    void contact_jacobian(
+        const DeviceModel<T>& model, Batch<T>& batch, T* Jc, bool robot_major, cudaStream_t stream)
+    {
         zero(Jc, coordinates(batch) * batch.contact_force_dimension(), stream);
         detail::ContactArguments<T> arguments;
         arguments.output = Jc;
+        arguments.robot_major = robot_major;
         run_contact<ContactOperation::jacobian>(
             model, batch, arguments, stream, "CUDA contact_jacobian");
     }
@@ -257,6 +267,10 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, float*, cudaStream_t);
     template void contact_jacobian<double>(
         const DeviceModel<double>&, Batch<double>&, double*, cudaStream_t);
+    template void contact_jacobian<float>(
+        const DeviceModel<float>&, Batch<float>&, float*, bool, cudaStream_t);
+    template void contact_jacobian<double>(
+        const DeviceModel<double>&, Batch<double>&, double*, bool, cudaStream_t);
     template void contact_jacobian_transpose_matvec<float>(
         const DeviceModel<float>&, Batch<float>&, float*, cudaStream_t);
     template void contact_jacobian_transpose_matvec<double>(

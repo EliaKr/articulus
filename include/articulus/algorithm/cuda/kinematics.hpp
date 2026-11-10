@@ -94,6 +94,27 @@ namespace articulus::cuda
         const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     extern template void forward_accelerations<double>(
         const DeviceModel<double>&, Batch<double>&, cudaStream_t);
+
+    // clang-format off
+    /**
+     * @brief The body poses, velocities and accelerations the batch holds, those of the last
+     * `forward_kinematics`, `forward_velocities` and `forward_accelerations`, into device arrays: 12
+     * entries per pose (rotation row-major, then translation) and 6 per motion (angular first), the
+     * motions expressed in `reference` (as `Batch::download_body_velocities` does), at
+     * `array[(body * entries + entry) * batch_size + robot]`, or with `robot_major`,
+     * `array[robot * num_bodies * entries + body * entries + entry]`. A null array is skipped.
+     * @throws std::logic_error With runtime validation, when an array is asked for that the batch
+     * has not computed.
+     */
+    // clang-format on
+    template <class T>
+    void body_states(const DeviceModel<T>& model, Batch<T>& batch, T* pose, T* velocity,
+        T* acceleration, ReferenceFrame reference, bool robot_major, cudaStream_t stream);
+
+    extern template void body_states<float>(const DeviceModel<float>&, Batch<float>&, float*,
+        float*, float*, ReferenceFrame, bool, cudaStream_t);
+    extern template void body_states<double>(const DeviceModel<double>&, Batch<double>&, double*,
+        double*, double*, ReferenceFrame, bool, cudaStream_t);
     extern template void update_frame_accelerations<float>(
         const DeviceModel<float>&, Batch<float>&, cudaStream_t);
     extern template void update_frame_accelerations<double>(

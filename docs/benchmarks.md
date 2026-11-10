@@ -2391,6 +2391,156 @@ What the tables show:
 | 4096 | 18.4 | 1417 | **9.25** | 10.1 | 99.2 |
 <!-- bench:end problems-trajopt-id-go2-double -->
 
+#### Trajopt with the data on the device
+
+The trajopt tables above time an iteration from host inputs to host outputs. In a pipeline whose
+state already lives on the GPU, as PyTorch tensors or JAX arrays, the inputs are uploaded and the
+derivatives consumed there: these tables time the same iteration with the inputs already on the
+device and the results left there (`problem_benchmark.py --trajopt-io device`). Articulus uploads
+with `Batch.upload_cuda` and computes with `aba_derivatives_cuda`, or `rnea_cuda`,
+`rnea_derivatives_cuda` and `crba_cuda`, into preallocated `out=` tensors, so the iteration
+allocates nothing; GRiD takes device tensors and leaves its outputs on the device; frax's arrays
+are placed on the device once. The first column repeats Articulus's host-to-host time from the
+tables above. Every output matches the others (`--check`, as above).
+
+- **What staying on the device saves** grows with the batch: at 4096 robots Articulus's
+  iteration is 2.6-4.4 times faster than from the host (G1 `trajopt_fd` float 14.1 -> 5.0 ms,
+  `trajopt_id` double 23.0 -> 5.3 ms); at a few robots, where the derivative kernels dominate,
+  it changes little.
+- **Against GRiD**, GRiD's block of threads per robot is fastest up to a few hundred robots; at
+  4096, Articulus is 1.6-2.1 times faster on G1 and on Go2 in double, and GRiD slightly faster
+  on Go2 in float (2.2 against 2.2 ms for `trajopt_fd`, 1.3 against 1.5 ms for `trajopt_id`).
+  frax's dense `jacfwd` derivatives are 4-40 times slower than both from 256 robots, and run out
+  of memory on G1 in double at 4096.
+
+##### `trajopt_fd`, G1 (float)
+
+<!-- bench:begin problems-trajopt-fd-g1-float-resident -->
+| Robots | Articulus CUDA, host I/O | Articulus CUDA | GRiD | frax CUDA |
+|---:|---:|---:|---:|---:|
+| 1 | 1.2 | 1.35 | **0.286** | 0.833 |
+| 16 | 1.54 | 1.68 | **0.285** | 1.35 |
+| 32 | 1.96 | 2.11 | **0.295** | 2.43 |
+| 64 | 2.07 | 2.12 | **0.332** | 3.08 |
+| 128 | 2.31 | 2.2 | **0.398** | 5 |
+| 256 | 2.78 | 2.03 | **0.712** | 7.55 |
+| 1024 | 4.81 | 2.56 | **2.49** | 24.1 |
+| 2048 | 8.05 | **3.32** | 4.86 | 45.6 |
+| 4096 | 14.1 | **4.99** | 8.67 | 89.1 |
+<!-- bench:end problems-trajopt-fd-g1-float-resident -->
+
+##### `trajopt_fd`, G1 (double)
+
+<!-- bench:begin problems-trajopt-fd-g1-double-resident -->
+| Robots | Articulus CUDA, host I/O | Articulus CUDA | GRiD | frax CUDA |
+|---:|---:|---:|---:|---:|
+| 1 | 2.33 | 2.3 | **0.504** | 2.51 |
+| 16 | 2.87 | 2.75 | **0.463** | 4.04 |
+| 32 | 3.48 | 3.26 | **0.48** | 5.97 |
+| 64 | 3.74 | 3.32 | **0.504** | 8.37 |
+| 128 | 4.23 | 3.44 | **0.712** | 15.4 |
+| 256 | 4.87 | 3.6 | **1.32** | 28.5 |
+| 1024 | 9.08 | **4.79** | 4.85 | 104 |
+| 2048 | 15.2 | **5.8** | 9.44 | 207 |
+| 4096 | 27.1 | **8.78** | 18.6 | OOM |
+<!-- bench:end problems-trajopt-fd-g1-double-resident -->
+
+##### `trajopt_fd`, Go2 (float)
+
+<!-- bench:begin problems-trajopt-fd-go2-float-resident -->
+| Robots | Articulus CUDA, host I/O | Articulus CUDA | GRiD | frax CUDA |
+|---:|---:|---:|---:|---:|
+| 1 | 0.6 | 0.583 | **0.269** | 0.565 |
+| 16 | 0.734 | 0.687 | **0.272** | 0.839 |
+| 32 | 0.891 | 0.829 | **0.275** | 0.938 |
+| 64 | 0.932 | 0.834 | **0.275** | 1.28 |
+| 128 | 1.01 | 0.85 | **0.276** | 1.78 |
+| 256 | 1.2 | 0.886 | **0.275** | 3.47 |
+| 1024 | 2.19 | 1.06 | **0.649** | 10.1 |
+| 2048 | 3.19 | 1.36 | **1.17** | 18.1 |
+| 4096 | 5.69 | 2.22 | **2.18** | 34.4 |
+<!-- bench:end problems-trajopt-fd-go2-float-resident -->
+
+##### `trajopt_fd`, Go2 (double)
+
+<!-- bench:begin problems-trajopt-fd-go2-double-resident -->
+| Robots | Articulus CUDA, host I/O | Articulus CUDA | GRiD | frax CUDA |
+|---:|---:|---:|---:|---:|
+| 1 | 1.18 | 1.15 | **0.266** | 0.971 |
+| 16 | 1.34 | 1.28 | **0.27** | 2.47 |
+| 32 | 1.57 | 1.46 | **0.269** | 2.2 |
+| 64 | 1.63 | 1.48 | **0.283** | 3.58 |
+| 128 | 1.83 | 1.52 | **0.34** | 6.27 |
+| 256 | 2.19 | 1.6 | **0.64** | 11.6 |
+| 1024 | 3.84 | **1.92** | 1.95 | 41.6 |
+| 2048 | 6.02 | **2.44** | 4.13 | 81.5 |
+| 4096 | 10.6 | **4** | 7.91 | 160 |
+<!-- bench:end problems-trajopt-fd-go2-double-resident -->
+
+##### `trajopt_id`, G1 (float)
+
+<!-- bench:begin problems-trajopt-id-g1-float-resident -->
+| Robots | Articulus CUDA, host I/O | Articulus CUDA | GRiD | frax CUDA |
+|---:|---:|---:|---:|---:|
+| 1 | 0.564 | 0.52 | **0.273** | 0.727 |
+| 16 | 0.743 | 0.663 | **0.275** | 1.03 |
+| 32 | 0.91 | 0.771 | **0.278** | 1.8 |
+| 64 | 0.999 | 0.787 | **0.273** | 2.43 |
+| 128 | 1.21 | 0.81 | **0.296** | 2.4 |
+| 256 | 1.62 | 0.854 | **0.476** | 4.75 |
+| 1024 | 3.48 | **1.22** | 1.46 | 14.4 |
+| 2048 | 5.92 | **1.82** | 2.54 | 25.8 |
+| 4096 | 11 | **2.97** | 4.68 | 49.8 |
+<!-- bench:end problems-trajopt-id-g1-float-resident -->
+
+##### `trajopt_id`, G1 (double)
+
+<!-- bench:begin problems-trajopt-id-g1-double-resident -->
+| Robots | Articulus CUDA, host I/O | Articulus CUDA | GRiD | frax CUDA |
+|---:|---:|---:|---:|---:|
+| 1 | 1.23 | 1.19 | **0.274** | 1.06 |
+| 16 | 1.4 | 1.28 | **0.284** | 1.88 |
+| 32 | 1.71 | 1.48 | **0.294** | 2.8 |
+| 64 | 1.9 | 1.5 | **0.319** | 4.67 |
+| 128 | 2.34 | 1.54 | **0.473** | 7.93 |
+| 256 | 2.89 | 1.64 | **0.806** | 14.9 |
+| 1024 | 6.58 | **2.34** | 2.79 | 52 |
+| 2048 | 11.3 | **3.16** | 5.2 | 102 |
+| 4096 | 23 | **5.25** | 10.2 | OOM |
+<!-- bench:end problems-trajopt-id-g1-double-resident -->
+
+##### `trajopt_id`, Go2 (float)
+
+<!-- bench:begin problems-trajopt-id-go2-float-resident -->
+| Robots | Articulus CUDA, host I/O | Articulus CUDA | GRiD | frax CUDA |
+|---:|---:|---:|---:|---:|
+| 1 | 0.318 | 0.296 | **0.275** | 0.583 |
+| 16 | 0.408 | 0.363 | **0.276** | 0.754 |
+| 32 | 0.485 | 0.422 | **0.276** | 1.39 |
+| 64 | 0.525 | 0.425 | **0.278** | 1.62 |
+| 128 | 0.603 | 0.438 | **0.277** | 1.92 |
+| 256 | 0.764 | 0.45 | **0.277** | 2.64 |
+| 1024 | 1.69 | 0.581 | **0.409** | 6.29 |
+| 2048 | 2.64 | 0.833 | **0.704** | 10.7 |
+| 4096 | 4.92 | 1.51 | **1.28** | 19.4 |
+<!-- bench:end problems-trajopt-id-go2-float-resident -->
+
+##### `trajopt_id`, Go2 (double)
+
+<!-- bench:begin problems-trajopt-id-go2-double-resident -->
+| Robots | Articulus CUDA, host I/O | Articulus CUDA | GRiD | frax CUDA |
+|---:|---:|---:|---:|---:|
+| 1 | 0.706 | 0.656 | **0.271** | 0.821 |
+| 16 | 0.765 | 0.697 | **0.265** | 1.15 |
+| 32 | 0.906 | 0.803 | **0.263** | 1.54 |
+| 64 | 0.972 | 0.802 | **0.262** | 2.18 |
+| 128 | 1.13 | 0.819 | **0.262** | 3.48 |
+| 256 | 1.44 | 0.84 | **0.355** | 5.83 |
+| 1024 | 3.01 | **1.13** | 1.17 | 22.7 |
+| 2048 | 5.14 | **1.62** | 2.48 | 42 |
+| 4096 | 9.25 | **2.71** | 4.8 | 82 |
+<!-- bench:end problems-trajopt-id-go2-double-resident -->
+
 #### Backpropagation through time (`bptt`)
 
 ##### G1 (float)
@@ -2596,7 +2746,9 @@ scripts/benchmarks/make_tables.py --compare problem-results --doc docs/benchmark
 
 Every cell appends a row to `<library>-<precision>.csv` and saves its outputs next to it;
 `--check` compares every library's outputs with Articulus's. `--problems`, `--models` and
-`--robots` restrict a run, and `--cuda-graphs off` times the torch libraries' CUDA cells eagerly
+`--robots` restrict a run, `--trajopt-io device` times the trajopt problems on CUDA with their
+inputs and outputs on the device (mode `device-resident`), and `--cuda-graphs off` times the torch
+libraries' CUDA cells eagerly
 (the CSV's `mode` column says which, and the tables show both). A cell that runs out of device
 memory ends that model and device's batch sweep with a mode `oom` row. Before importing its
 framework the script sets one CPU thread for every library, and for frax its single-threaded

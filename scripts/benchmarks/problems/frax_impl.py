@@ -282,9 +282,10 @@ class InverseKinematics(_Cell):
 
 class Trajopt(_Cell):
     """Dynamics and dense derivatives at every knot, by jax.jacfwd, with the configuration
-    perturbed in the tangent space; from host inputs to host outputs."""
+    perturbed in the tangent space; from host inputs to host outputs, or with `resident` from
+    device arrays to device arrays."""
 
-    def __init__(self, problem, model_name, robots, precision, device, inputs):
+    def __init__(self, problem, model_name, robots, precision, device, inputs, resident=False):
         import articulus
         super().__init__(Frax(articulus, model_name, robots, precision, device))
         lib = self.lib
@@ -305,8 +306,14 @@ class Trajopt(_Cell):
                      np.ascontiguousarray(spec.swap_base(inputs.v), dtype=lib.dtype),
                      np.ascontiguousarray(spec.swap_base(
                          inputs.tau if problem == "trajopt_fd" else inputs.a), dtype=lib.dtype))
+        self.resident = resident
+        if resident:
+            self.mode = "device-resident"
+            self.device_args = [jax.device_put(x, lib.device) for x in self.host]
 
     def run(self):
+        if self.resident:
+            return jax.block_until_ready(self.fn(*self.device_args))
         args = [jax.device_put(x, self.lib.device) for x in self.host]
         return tuple(np.asarray(x) for x in self.fn(*args))
 

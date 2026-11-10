@@ -78,7 +78,10 @@ package does not need it installed.
 from __future__ import annotations
 
 import atexit
+import contextvars
 import ctypes
+import functools
+import inspect
 import sys
 import warnings
 import weakref
@@ -1685,7 +1688,7 @@ class _CudaAbaImpl:
         ctx.save_for_backward(q_c, v_c, tau_c)
         ctx.save_for_forward(q_c, v_c, tau_c)
         ctx.cuda_batch.upload_cuda(q=q_c, v=v_c, tau=tau_c, stream=stream)
-        return _cuda.aba_cuda(ctx.cuda_batch, stream=stream)
+        return _cuda.aba_cuda(ctx.cuda_batch, stream=stream, out=_take_out())
 
     @staticmethod
     def backward(ctx, grad_a):
@@ -1735,7 +1738,7 @@ class _CudaConfigurationAbaImpl:
         ctx.save_for_forward(v_c, tau_c)
         ctx.q_cuda = q_value.detach().contiguous().to(device=v.device, non_blocking=True)
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, v=v_c, tau=tau_c, stream=stream)
-        return _cuda.aba_cuda(ctx.cuda_batch, stream=stream)
+        return _cuda.aba_cuda(ctx.cuda_batch, stream=stream, out=_take_out())
 
     @staticmethod
     def backward(ctx, grad_a):
@@ -2666,7 +2669,7 @@ class _CudaRneaImpl:
         ctx.save_for_backward(q_c, v_c, a_c)
         ctx.save_for_forward(q_c, v_c, a_c)
         ctx.cuda_batch.upload_cuda(q=q_c, v=v_c, a=a_c, stream=stream)
-        return _cuda.rnea_cuda(ctx.cuda_batch, stream=stream)
+        return _cuda.rnea_cuda(ctx.cuda_batch, stream=stream, out=_take_out())
 
     @staticmethod
     def backward(ctx, grad_tau):
@@ -2701,7 +2704,7 @@ class _CudaConfigurationRneaImpl:
         ctx.save_for_forward(v_c, a_c)
         ctx.q_cuda = q_value.detach().contiguous().to(device=v.device, non_blocking=True)
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, v=v_c, a=a_c, stream=stream)
-        return _cuda.rnea_cuda(ctx.cuda_batch, stream=stream)
+        return _cuda.rnea_cuda(ctx.cuda_batch, stream=stream, out=_take_out())
 
     @staticmethod
     def backward(ctx, grad_tau):
@@ -3433,7 +3436,7 @@ class _CudaMassMatvecImpl:
         ctx.save_for_forward(q_c, x_c)
         ctx.cuda_batch.upload_cuda(q=q_c, stream=stream)
         ctx.cuda_batch.upload_tangents_cuda(da=x_c, stream=stream)
-        return _cuda.mass_matvec_cuda(ctx.cuda_batch, stream=stream)
+        return _cuda.mass_matvec_cuda(ctx.cuda_batch, stream=stream, out=_take_out())
 
     @staticmethod
     def backward(ctx, grad_y):
@@ -3467,7 +3470,7 @@ class _CudaConfigurationMassMatvecImpl:
         ctx.q_cuda = q_value.detach().contiguous().to(device=x.device, non_blocking=True)
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
         ctx.cuda_batch.upload_tangents_cuda(da=x_c, stream=stream)
-        return _cuda.mass_matvec_cuda(ctx.cuda_batch, stream=stream)
+        return _cuda.mass_matvec_cuda(ctx.cuda_batch, stream=stream, out=_take_out())
 
     @staticmethod
     def backward(ctx, grad_y):
@@ -3554,7 +3557,7 @@ class _CudaInverseMassMatvecImpl:
         ctx.save_for_forward(q_c, x_c)
         ctx.cuda_batch.upload_cuda(q=q_c, stream=stream)
         ctx.cuda_batch.upload_tangents_cuda(dtau=x_c, stream=stream)
-        return _cuda.inverse_mass_matvec_cuda(ctx.cuda_batch, stream=stream)
+        return _cuda.inverse_mass_matvec_cuda(ctx.cuda_batch, stream=stream, out=_take_out())
 
     @staticmethod
     def backward(ctx, grad_z):
@@ -3588,7 +3591,7 @@ class _CudaConfigurationInverseMassMatvecImpl:
         ctx.q_cuda = q_value.detach().contiguous().to(device=x.device, non_blocking=True)
         ctx.cuda_batch.upload_cuda(q=ctx.q_cuda, stream=stream)
         ctx.cuda_batch.upload_tangents_cuda(dtau=x_c, stream=stream)
-        return _cuda.inverse_mass_matvec_cuda(ctx.cuda_batch, stream=stream)
+        return _cuda.inverse_mass_matvec_cuda(ctx.cuda_batch, stream=stream, out=_take_out())
 
     @staticmethod
     def backward(ctx, grad_z):
@@ -3668,8 +3671,9 @@ _PRODUCT_ARGUMENTS = {
 }
 
 
-def _run_product(torch, ctx, name: str, q, **arrays):
-    """One native product with its results as tensors, on whichever device `ctx` runs on."""
+def _run_product(torch, ctx, name: str, q, _out=False, **arrays):
+    """One native product with its results as tensors, on whichever device `ctx` runs on; with
+    `_out` on CUDA, into the pending out= of the public call (see _with_out)."""
     coordinates, vectors = _PRODUCT_ARGUMENTS[name]
     if hasattr(ctx, "workspace"):
         result = getattr(_batch, f"_{name}_robot_major")(
@@ -3700,7 +3704,8 @@ def _run_product(torch, ctx, name: str, q, **arrays):
     if cotangents:
         ctx.cuda_batch.upload_cotangents_cuda(stream=stream, **cotangents)
     return getattr(_cuda, f"{name}_cuda")(
-        ctx.cuda_batch, *[arrays[key].contiguous() for key in vectors], stream=stream)
+        ctx.cuda_batch, *[arrays[key].contiguous() for key in vectors], stream=stream,
+        out=_take_out() if _out else None)
 
 
 def _product_impl(name: str, inputs: "tuple[tuple[str, int], ...]", primal, cotangent, tangent):
@@ -3770,8 +3775,8 @@ def _saved_inputs(ctx):
 def _runner(torch, ctx):
     q = ctx.saved_tensors[0] if ctx.q_is_saved else ctx.q_cuda
 
-    def run(name, **arrays):
-        return _run_product(torch, ctx, name, q, **arrays)
+    def run(name, _out=False, **arrays):
+        return _run_product(torch, ctx, name, q, _out=_out, **arrays)
 
     run.ctx = ctx
     run.q = q
@@ -3819,7 +3824,7 @@ def _matvec_impl(name, inputs, primal_name, vjp_name, jvp_name, primal_index, vj
         return result if index is None else result[index]
 
     def primal(run, **values):
-        return pick(run(primal_name, **rename(values)), primal_index)
+        return pick(run(primal_name, _out=primal_index is None, **rename(values)), primal_index)
 
     def cotangent(run, grad, **values):
         result = run(vjp_name, **rename(values), **{bar_key: grad})
@@ -4225,3 +4230,103 @@ def cuda_graph(fn: Any, *example_args: Any, warmup: int = 3) -> CudaGraph:
     SE3/SO3/SE2 maps capture, their backward passes included; `constrained_aba` does not (its
     solver reads a convergence flag on the host)."""
     return CudaGraph(fn, example_args, warmup)
+
+
+
+# ============================================================================================
+# out=: every public op can write its result into the caller's tensors, PyTorch's convention.
+# ============================================================================================
+
+# The out= tensor of the public call in progress. The CUDA paths whose native output is the
+# public one (aba, rnea, mass_matvec, inverse_mass_matvec, the single-output products) pass it to
+# their native call, which writes into it, so nothing is allocated; every other path computes its
+# result and `_with_out` copies it in.
+_PENDING_OUT: "contextvars.ContextVar[Any]" = contextvars.ContextVar("articulus_out", default=None)
+
+
+def _take_out():
+    """The pending out= tensor, once, when it can be a native (batch, dims) output; else None."""
+    out = _PENDING_OUT.get()
+    if out is None or out.dim() != 2:
+        return None
+    _PENDING_OUT.set(None)
+    return out
+
+
+def _requires_grad(item) -> bool:
+    torch = _require_torch()
+    if isinstance(item, torch.Tensor):
+        return item.requires_grad
+    if isinstance(item, (SE3, SO3, SE2)):
+        return item.value.requires_grad or item.carrier.requires_grad
+    if isinstance(item, Configuration):
+        return any(_requires_grad(value) for value in item._values.values())
+    if isinstance(item, (tuple, list)):
+        return any(_requires_grad(entry) for entry in item)
+    if isinstance(item, dict):
+        return any(_requires_grad(entry) for entry in item.values())
+    return False
+
+
+def _write_out(name: str, result, out):
+    """`out` holding `result`: the same tensor when the op wrote into it, else a copy."""
+    torch = _require_torch()
+    if isinstance(result, torch.Tensor):
+        if not isinstance(out, torch.Tensor):
+            raise TypeError(f"{name}(): out= must be a tensor")
+        if result is out:
+            return out
+        if out.shape != result.shape or out.dtype != result.dtype or out.device != result.device:
+            raise ValueError(
+                f"{name}(): out= must be a {result.dtype} tensor of shape {tuple(result.shape)} on "
+                f"{result.device}; got {out.dtype} {tuple(out.shape)} on {out.device}")
+        return out.copy_(result)
+    if isinstance(result, tuple):
+        if not isinstance(out, (tuple, list)) or len(out) != len(result):
+            raise TypeError(f"{name}(): out= must be a sequence of {len(result)} entries "
+                            "(None for an output to allocate)")
+        return tuple(entry if given is None else _write_out(name, entry, given)
+                     for entry, given in zip(result, out))
+    raise TypeError(f"{name}() returns {type(result).__name__}, which out= does not support")
+
+
+def _with_out(function):
+    """`function` with an `out=`: a tensor, or a sequence (None entries allocate) for an op with
+    several outputs. As in PyTorch, an op with out= is not differentiated: it refuses arguments
+    that require grad while grad mode is on."""
+
+    @functools.wraps(function)
+    def call(*args, out=None, **kwargs):
+        if out is None:
+            if _PENDING_OUT.get() is None:
+                return function(*args, **kwargs)
+            # Called inside another op's out= call: this one's native call must not take it.
+            token = _PENDING_OUT.set(None)
+            try:
+                return function(*args, **kwargs)
+            finally:
+                _PENDING_OUT.reset(token)
+        torch = _require_torch()
+        if torch.is_grad_enabled() and _requires_grad((args, kwargs)):
+            raise RuntimeError(
+                f"{function.__name__}(): out= does not support automatic differentiation, but an "
+                "argument requires grad (call it under torch.no_grad(), or detach the arguments)")
+        token = _PENDING_OUT.set(out if isinstance(out, torch.Tensor) else None)
+        try:
+            result = function(*args, **kwargs)
+        finally:
+            _PENDING_OUT.reset(token)
+        return _write_out(function.__name__, result, out)
+
+    signature = inspect.signature(function)
+    call.__signature__ = signature.replace(parameters=[*signature.parameters.values(),
+        inspect.Parameter("out", inspect.Parameter.KEYWORD_ONLY, default=None)])
+    return call
+
+
+_WITHOUT_OUT = {"SE3", "SO3", "SE2", "Configuration", "make_workspace", "upload_inertias",
+                "upload_gravity", "upload_armature", "upload_damping", "upload_friction",
+                "cuda_graph", "CudaGraph"}
+for _name in __all__:
+    if _name not in _WITHOUT_OUT and callable(globals()[_name]):
+        globals()[_name] = _with_out(globals()[_name])

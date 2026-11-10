@@ -15,6 +15,7 @@
 #include <cuda_runtime_api.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -652,7 +653,8 @@ namespace articulus::cuda
             cudaFree(da_);
             cudaFree(dtau_);
             cudaFree(external_force_tangent_);
-            release_contacts();
+            free_contact_storage();
+            cudaFree(staging_);
             release_constraint_storage();
             cudaFree(constraint_dense_);
             cudaFree(constraint_matrices_);
@@ -799,6 +801,7 @@ namespace articulus::cuda
             automatic_inverse_mass_matvec_threads_ = 0;
             automatic_rnea_vjp_threads_ = 0;
             automatic_frame_kinematics_threads_ = 0;
+            automatic_body_states_threads_ = 0;
             automatic_frame_kinematics_jvp_threads_ = 0;
             automatic_frame_kinematics_vjp_threads_ = 0;
             automatic_frame_jacobian_jvp_threads_ = 0;
@@ -1081,8 +1084,9 @@ namespace articulus::cuda
                         staged_inertias + i * inertia_words + body * 10, &compact, sizeof(compact));
                 }
             }
-            staging.scatter({ { reinterpret_cast<T*>(robot_inertia_), inertia_words },
-                { robot_joint_inertia_tolerance_, bodies } });
+            staging.scatter(staging_device(),
+                { { reinterpret_cast<T*>(robot_inertia_), inertia_words },
+                    { robot_joint_inertia_tolerance_, bodies } });
             invalidate_computed_state();
         }
 
@@ -1129,7 +1133,8 @@ namespace articulus::cuda
             static_assert(sizeof(Vec3<T>) == 3 * sizeof(T), "Vec3 layout");
             RobotStaging staging(robots, 3);
             std::memcpy(staging.values(), gravity.data(), gravity.size() * sizeof(Vec3<T>));
-            staging.scatter({ { reinterpret_cast<T*>(robot_gravity_), std::size_t { 3 } } });
+            staging.scatter(
+                staging_device(), { { reinterpret_cast<T*>(robot_gravity_), std::size_t { 3 } } });
             invalidate_computed_state();
         }
 
@@ -1298,7 +1303,11 @@ namespace articulus::cuda
          * for setup: it allocates and copies the set's arrays.
          */
         // clang-format on
-        void upload_contacts(const ContactSet<T>& set)
+        // The set's arrays are kept when the set changes, and grow only for a set larger than any
+        // the batch has held: a loop that attaches and detaches sets allocates nothing. With
+        // `reallocate`, every contact-sized array (the constrained dynamics' too) is freed first
+        // and allocated again for this set, to give back what a larger earlier set took.
+        void upload_contacts(const ContactSet<T>& set, bool reallocate = false)
         {
 #if ARTICULUS_ENABLE_RUNTIME_VALIDATION
             if (set.num_bodies() != model_.njoints) {
@@ -1316,13 +1325,16 @@ namespace articulus::cuda
                 flags[contact] = view.kind[contact];
                 flags[view.count + contact] = view.reference[contact];
             }
+            if (reallocate) {
+                free_contact_storage();
+            }
             attach_contact_arrays(view.count, view.force_dimension, index, flags, placement);
         }
 
-        // Detach the set: the dynamics no longer take contacts.
+        // Detach the set: the dynamics no longer take contacts. Its arrays are kept for the next.
         void clear_contacts()
         {
-            release_contacts();
+            detach_contacts();
             generalized_accelerations_valid_ = false;
         }
 
@@ -1753,6 +1765,40 @@ namespace articulus::cuda
             return jacobian_;
         }
 
+        /// Scratch arrays a binding can use for one call, `scratch_slots` of them.
+        static constexpr int scratch_slots = 12;
+
+        /**
+         * @brief Scratch device array `slot` with room for `count` values, for one call at a time
+         * (the coordinate-major side of a transpose, a result before its download): allocated at
+         * first use, and again only for a request larger than any before, which only a larger
+         * contact set makes. `upload_contacts(set, true)` gives them back.
+         */
+        T* scratch_device(int slot, std::size_t count)
+        {
+            if (slot < 0 || slot >= scratch_slots) {
+                throw std::out_of_range("CUDA scratch slot is out of range");
+            }
+            const auto index = static_cast<std::size_t>(slot);
+            if (count > scratch_capacity_[index]) {
+                cudaFree(scratch_[index]);
+                scratch_[index] = detail::allocate<T>(count);
+                scratch_capacity_[index] = count;
+            }
+            return scratch_[index];
+        }
+
+        /** @brief The last body or frame Jacobian time derivative, `(6 * nv, batch)` column-major.
+         */
+        const T* jacobian_time_derivative_device() const { return jacobian_derivative_; }
+
+        /** @brief The last center-of-mass Jacobian time derivative, `(3 * nv, batch)` column-major.
+         */
+        const T* center_of_mass_jacobian_time_derivative_device() const
+        {
+            return com_jacobian_derivative_;
+        }
+
         T* mass_matrix_device()
         {
             ensure_mass_matrix_storage();
@@ -1793,6 +1839,8 @@ namespace articulus::cuda
         }
 
         bool has_rnea_derivatives() const { return rnea_derivatives_valid_; }
+        bool has_body_velocities() const { return body_velocities_valid_; }
+        bool has_body_accelerations() const { return body_accelerations_valid_; }
         bool has_inverse_mass_matrix() const { return minv_valid_; }
         bool has_aba_derivatives() const { return aba_derivatives_valid_; }
 
@@ -2251,6 +2299,12 @@ namespace articulus::cuda
         // entry * batch_size + robot; and the per-body scratch, allocated with the first set.
         int contact_count_ { };
         int contact_dimension_ { };
+        // What the contact arrays hold room for: the largest set since the last reallocation.
+        int contact_capacity_count_ { };
+        T* staging_ { };
+        std::array<T*, scratch_slots> scratch_ { };
+        std::array<std::size_t, scratch_slots> scratch_capacity_ { };
+        int contact_capacity_dimension_ { };
         std::vector<std::int32_t> contact_host_index_;
         std::vector<std::uint8_t> contact_host_flags_;
         std::vector<SpatialTransform<T>> contact_host_placement_;
@@ -2335,6 +2389,7 @@ namespace articulus::cuda
         int automatic_inverse_mass_matvec_threads_ { };
         int automatic_rnea_vjp_threads_ { };
         int automatic_frame_kinematics_threads_ { };
+        int automatic_body_states_threads_ { };
         int automatic_frame_kinematics_jvp_threads_ { };
         int automatic_frame_kinematics_vjp_threads_ { };
         int automatic_frame_jacobian_jvp_threads_ { };
@@ -2445,13 +2500,13 @@ namespace articulus::cuda
 
             T* values() { return host_.data(); }
 
-            void scatter(std::initializer_list<Target> targets)
+            // `device` is the batch's staging buffer (staging_device), room for any upload.
+            void scatter(T* device, std::initializer_list<Target> targets)
             {
                 if (robots_.empty()) {
                     return;
                 }
                 detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
-                T* device = detail::allocate<T>(host_.size());
                 detail::copy_to_device(device, host_.data(), host_.size());
                 const int* device_robots = reinterpret_cast<const int*>(device + value_count_);
                 const T* source = device;
@@ -2461,7 +2516,6 @@ namespace articulus::cuda
                     source += robots_.size() * target.words;
                 }
                 detail::check(cudaDeviceSynchronize(), "cudaDeviceSynchronize");
-                cudaFree(device);
             }
 
         private:
@@ -2469,6 +2523,21 @@ namespace articulus::cuda
             std::size_t value_count_;
             std::vector<T> host_;
         };
+
+        // The staging buffer of the per-robot uploads, allocated at the first one with room for the
+        // largest any upload needs (every robot's inertias and tolerances, gravity, or two joint
+        // arrays) and the robot indices, so that no upload allocates again.
+        T* staging_device()
+        {
+            if (staging_ == nullptr) {
+                const std::size_t batch = static_cast<std::size_t>(batch_size_);
+                const std::size_t words = std::max({ static_cast<std::size_t>(model_.njoints) * 11,
+                    std::size_t { 3 }, static_cast<std::size_t>(model_.nv) * 2 });
+                staging_ = detail::allocate<T>(
+                    batch * words + (batch * sizeof(int) + sizeof(T) - 1) / sizeof(T));
+            }
+            return staging_;
+        }
 
         // First per-robot upload: every robot starts from the model's values.
         void ensure_inertia_overrides()
@@ -2582,10 +2651,11 @@ namespace articulus::cuda
                 staged += robots.size() * nv;
             }
             if (arrays.size() == 1) {
-                staging.scatter({ { *arrays.begin()->robot_array, nv } });
+                staging.scatter(staging_device(), { { *arrays.begin()->robot_array, nv } });
             } else {
-                staging.scatter({ { *arrays.begin()->robot_array, nv },
-                    { *(arrays.begin() + 1)->robot_array, nv } });
+                staging.scatter(staging_device(),
+                    { { *arrays.begin()->robot_array, nv },
+                        { *(arrays.begin() + 1)->robot_array, nv } });
             }
             invalidate_computed_state();
         }
@@ -2618,25 +2688,41 @@ namespace articulus::cuda
             const std::vector<std::uint8_t>& flags,
             const std::vector<SpatialTransform<T>>& placement)
         {
-            release_contacts();
+            detach_contacts();
             if (count == 0) {
                 return;
+            }
+            if (count > contact_capacity_count_) {
+                cudaFree(contact_index_);
+                cudaFree(contact_flags_);
+                cudaFree(contact_placement_);
+                contact_index_ = detail::allocate<std::int32_t>(index.size());
+                contact_flags_ = detail::allocate<std::uint8_t>(flags.size());
+                contact_placement_ = detail::allocate<SpatialTransform<T>>(placement.size());
+                contact_capacity_count_ = count;
+            }
+            const std::size_t values = static_cast<std::size_t>(dimension) * batch_size_;
+            if (dimension > contact_capacity_dimension_) {
+                cudaFree(contact_forces_);
+                cudaFree(contact_force_tangent_);
+                cudaFree(contact_force_bar_);
+                contact_forces_ = detail::allocate<T>(values);
+                contact_force_tangent_ = detail::allocate<T>(values);
+                contact_force_bar_ = detail::allocate<T>(values);
+                contact_capacity_dimension_ = dimension;
             }
             contact_count_ = count;
             contact_dimension_ = dimension;
             contact_host_index_ = index;
             contact_host_flags_ = flags;
             contact_host_placement_ = placement;
-            contact_index_ = detail::allocate<std::int32_t>(index.size());
             detail::copy_to_device(contact_index_, index.data(), index.size());
-            contact_flags_ = detail::allocate<std::uint8_t>(flags.size());
             detail::copy_to_device(contact_flags_, flags.data(), flags.size());
-            contact_placement_ = detail::allocate<SpatialTransform<T>>(placement.size());
             detail::copy_to_device(contact_placement_, placement.data(), placement.size());
-            const std::size_t values = static_cast<std::size_t>(dimension) * batch_size_;
-            contact_forces_ = detail::allocate_zeroed<T>(values);
-            contact_force_tangent_ = detail::allocate_zeroed<T>(values);
-            contact_force_bar_ = detail::allocate_zeroed<T>(values);
+            for (T* array : { contact_forces_, contact_force_tangent_, contact_force_bar_ }) {
+                detail::check(
+                    cudaMemset(array, 0, values * sizeof(T)), "cudaMemset contact values");
+            }
             if (contact_wrench_ == nullptr) {
                 const std::size_t bodies = static_cast<std::size_t>(model_.njoints) * batch_size_;
                 contact_wrench_ = detail::allocate<SpatialForce<T>>(bodies);
@@ -2664,8 +2750,11 @@ namespace articulus::cuda
             constraint_dimension_ = 0;
         }
 
-        void release_contacts()
+        // Every contact-sized array, the constrained dynamics' included, freed; they are allocated
+        // again for the next set.
+        void free_contact_storage()
         {
+            detach_contacts();
             cudaFree(contact_index_);
             cudaFree(contact_flags_);
             cudaFree(contact_placement_);
@@ -2678,6 +2767,25 @@ namespace articulus::cuda
             contact_forces_ = nullptr;
             contact_force_tangent_ = nullptr;
             contact_force_bar_ = nullptr;
+            contact_capacity_count_ = 0;
+            contact_capacity_dimension_ = 0;
+            for (std::size_t slot = 0; slot < scratch_.size(); ++slot) {
+                cudaFree(scratch_[slot]);
+                scratch_[slot] = nullptr;
+                scratch_capacity_[slot] = 0;
+            }
+            release_constraint_storage();
+            cudaFree(constraint_dense_);
+            cudaFree(constraint_matrices_);
+            constraint_dense_ = nullptr;
+            constraint_matrices_ = nullptr;
+            constraint_dense_size_ = 0;
+            constraint_matrices_size_ = 0;
+        }
+
+        // No set attached; the arrays stay for the next one.
+        void detach_contacts()
+        {
             contact_count_ = 0;
             contact_dimension_ = 0;
             has_contact_force_tangent_ = false;
@@ -3306,6 +3414,9 @@ namespace articulus::cuda
         template <class U>
         friend void frame_kinematics(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&, U*,
             U*, U*, bool, cudaStream_t);
+        template <class U>
+        friend void body_states(
+            const DeviceModel<U>&, Batch<U>&, U*, U*, U*, ReferenceFrame, bool, cudaStream_t);
         template <class U>
         friend void frame_kinematics_jvp(const DeviceModel<U>&, Batch<U>&, const std::vector<int>&,
             U*, U*, U*, bool, cudaStream_t);
